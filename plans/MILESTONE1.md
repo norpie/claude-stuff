@@ -68,6 +68,10 @@ Per limit, from the samples and the token history:
 4. Project to the reset: expected percent at reset, and the time it crosses 100% if it does, with a spread
    from the past weeks' residuals. Also a budget: percent per remaining day that lands at 100%.
 
+9. **A blocked scoped limit (default, 2026-11-29).** While a scoped limit (Fable) is at 100%, the
+   projection of the limits that contain it (`weekly_all`) leaves that model's usage out of the forecast
+   until its reset, since it can't be used. The user may change this.
+
 ## Stages
 
 1. **Crate and API client.** `crates/claude-usage`: read the token, call the endpoint, parse `limits` (and
@@ -119,3 +123,11 @@ Milestone 2 is the desktop app, planned once this one is done.
   session files. Open: the ingester's state (offsets, about 22k counted responses a month) goes into SQLite
   once stage 2 lands, with the buckets (decision 8). Stage 4 started (`briefs/m1-s4-predictor.md`) on pure
   inputs, so it doesn't wait for the store.
+- 20:33 Stage 4 code merged (`47c040f`): calibration (one dollar-weighted scale per limit), profile,
+  intensity, projection, spread, budget, blocked state, and the replay backtest; 35 tests pass. JSONL replay
+  over the three past weeks: predictor MAE 2.8, linear 3.4 (81 points). Those weeks ended at 2–12% against
+  this week's 77%+, so this doesn't rank the methods; the exit still waits on a week of daemon readings.
+  Found: list-price ratios put Fable at 34% of `weekly_all` where `weekly_scoped_shares` says 50%, so the
+  plan weighs Fable about 2.3× its list price relative to Opus. To do: parse `weekly_scoped_shares` and fit
+  a per-model factor; decision 9 for the blocked Fable limit; the damping after a quiet start (a heavy day
+  after three idle ones lifts the forecast 1.4×) is to be judged on the API replay.
