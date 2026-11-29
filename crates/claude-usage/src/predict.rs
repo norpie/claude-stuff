@@ -39,6 +39,10 @@ const QUIET_BEFORE_INCREMENT: i64 = 30 * 60;
 /// Percent added to a past window's predicted remainder before dividing by it, so a nearly idle
 /// window doesn't give an unbounded relative error.
 const RELATIVE_FLOOR: f64 = 1.0;
+/// The readings' pace spans at least this many percent steps when they are there...
+const PACE_MIN_STEPS: f64 = 3.0;
+/// ...and no more than this many seconds.
+const PACE_MAX_SPAN: i64 = 6 * HOUR;
 /// The relative spread when no past window gives a residual.
 const DEFAULT_RELATIVE_SPREAD: f64 = 0.5;
 
@@ -207,6 +211,18 @@ impl Usage {
         usage
     }
 
+    /// This usage plus `(unix second, value)` points; the coverage start is kept.
+    pub fn with_points(&self, extra: impl IntoIterator<Item = (i64, f64)>) -> Self {
+        let own = self.minutes.iter().enumerate().map(|(i, &m)| {
+            let before = if i == 0 { 0.0 } else { self.cum[i - 1] };
+            (ts(m), self.cum[i] - before)
+        });
+        let extra: Vec<(Timestamp, f64)> = extra.into_iter().map(|(t, v)| (ts(t), v)).collect();
+        let mut out = Self::from_points(own.chain(extra));
+        out.coverage_start = self.coverage_start.or(out.coverage_start);
+        out
+    }
+
     pub fn with_coverage_start(mut self, start: Timestamp) -> Self {
         self.coverage_start = Some(start);
         self
@@ -364,32 +380,141 @@ pub struct Calibration {
 /// Fits the scale per limit by least squares through the origin: each reading's attributed
 /// percent against the weighted usage from its window's start to the reading.
 ///
-/// The attributed percent leaves out unattributed usage: the breakdown's non-Claude-Code rows when
-/// the reading has them, otherwise increments that came with no JSONL tokens in the half hour
-/// before them (claude.ai, other machines). Readings at 100% are capped, so they are used only
-/// when nothing else is.
+/// The attributed percent leaves out the usage the JSONL doesn't see (claude.ai, Claude Code on
+/// other machines): see [`Elsewhere`]. Readings at 100% are capped, so they are used only when
+/// nothing else is.
 pub fn calibrate(
     readings: &[Reading],
     usage: &Usage,
     spec: &LimitSpec,
     now: Timestamp,
 ) -> Option<Calibration> {
-    let attributed = attributed_readings(readings, usage, spec, now);
-    let fit: Vec<&(f64, f64, bool)> = attributed
+    calibrate_elsewhere(readings, usage, spec, now).map(|(c, _)| c)
+}
+
+/// Readings' percent that the local tokens don't explain, per reading, oldest first.
+///
+/// Its lower bound is the breakdown's non-Claude-Code rows when the reading has them, otherwise
+/// increments that came with no JSONL tokens in the half hour before them. On top of that, within
+/// each window, it is the smallest non-decreasing series that keeps every reading within
+/// [`ELSEWHERE_TOLERANCE`] of the scaled local usage plus it, so whole-percent steps and small
+/// scale errors aren't taken for usage elsewhere.
+#[derive(Clone, Debug, Default)]
+pub struct Elsewhere {
+    /// `(reading time, end of its window, percent elsewhere so far in that window, lower bound)`.
+    pub points: Vec<(Timestamp, Timestamp, f64, f64)>,
+}
+
+impl Elsewhere {
+    /// The percent elsewhere in the window ending `end` as of its last reading, and its lower
+    /// bound.
+    pub fn in_window(&self, end: Timestamp) -> (f64, f64) {
+        self.points
+            .iter()
+            .rev()
+            .find(|p| p.1 == end)
+            .map_or((0.0, 0.0), |p| (p.2, p.3))
+    }
+
+    /// `usage` with the elsewhere percent added as usage at `scale`, each increase spread evenly
+    /// over the time since the reading before it (or the window start).
+    pub fn added_to(&self, usage: &Usage, scale: f64, spec: &LimitSpec) -> Usage {
+        let mut extra = Vec::new();
+        let mut prev: Option<(i64, i64, f64)> = None;
+        for &(at, end, e, _) in &self.points {
+            let (at, end) = (at.as_second(), end.as_second());
+            let (from, before) = match prev {
+                Some((p_at, p_end, p_e)) if p_end == end => (p_at, p_e),
+                _ => (end - spec.window_s(), 0.0),
+            };
+            let increase = e - before;
+            let minutes = ((at - from) / 60).max(1);
+            if increase > 0.0 && scale > 0.0 {
+                let each = increase / scale / minutes as f64;
+                extra.extend((0..minutes).map(|m| (from + m * 60, each)));
+            }
+            prev = Some((at, end, e));
+        }
+        if extra.is_empty() {
+            return usage.clone();
+        }
+        usage.with_points(extra)
+    }
+}
+
+/// Elsewhere usage up to this many percent is put down to whole-percent readings and scale error.
+pub const ELSEWHERE_TOLERANCE: f64 = 1.0;
+/// At most this many rounds of fitting the scale and the elsewhere series in turn; they stop
+/// once the scale moves by less than `ELSEWHERE_CONVERGED` of itself.
+const ELSEWHERE_ROUNDS: usize = 50;
+const ELSEWHERE_CONVERGED: f64 = 1e-4;
+
+/// One reading as the calibration sees it.
+struct Point {
+    at: i64,
+    end: i64,
+    percent: f64,
+    /// Lower bound of the percent elsewhere.
+    lower: f64,
+    /// Local usage from the window start to the reading.
+    usage: f64,
+    capped: bool,
+}
+
+/// [`calibrate`], with the elsewhere series at the fitted scale.
+///
+/// The scale and the series are fitted in turn. The scale is fitted on stretches where the series
+/// stays flat ([`fit_stretches`]), so the level of the series never enters the fit, only where it
+/// rises: an estimate of it that is off by a constant can't pull the scale.
+fn calibrate_elsewhere(
+    readings: &[Reading],
+    usage: &Usage,
+    spec: &LimitSpec,
+    now: Timestamp,
+) -> Option<(Calibration, Elsewhere)> {
+    let points = calibration_points(readings, usage, spec, now);
+    let lower: Vec<f64> = points.iter().map(|p| p.lower).collect();
+    let mut cal = fit(&points, &lower)?;
+    let mut elsewhere = lower;
+    if !cal.lower_bound_only {
+        for _ in 0..ELSEWHERE_ROUNDS {
+            let (levels, _) = envelope(&points, cal.scale);
+            let Some(next) = fit_stretches(&points, &levels) else {
+                break;
+            };
+            let moved = (next.scale - cal.scale).abs() / cal.scale;
+            cal = next;
+            if moved < ELSEWHERE_CONVERGED {
+                break;
+            }
+        }
+        elsewhere = envelope(&points, cal.scale).1;
+    }
+    let series = Elsewhere {
+        points: points
+            .iter()
+            .zip(elsewhere)
+            .map(|(p, e)| (ts(p.at), ts(p.end), e, p.lower))
+            .collect(),
+    };
+    Some((cal, series))
+}
+
+/// Least squares through the origin of each reading's percent less `elsewhere` against its usage
+/// since the window start.
+fn fit(points: &[Point], elsewhere: &[f64]) -> Option<Calibration> {
+    let attributed: Vec<(f64, f64, bool)> = points
+        .iter()
+        .zip(elsewhere)
+        .map(|(p, e)| ((p.percent - e).max(0.0), p.usage, p.capped))
+        .collect();
+    let used: Vec<(f64, f64)> = attributed
         .iter()
         .filter(|(p, u, capped)| !*capped && *p > 0.0 && *u > 0.0)
+        .map(|(p, u, _)| (*p, *u))
         .collect();
-    if !fit.is_empty() {
-        let pu: f64 = fit.iter().map(|(p, u, _)| p * u).sum();
-        let uu: f64 = fit.iter().map(|(_, u, _)| u * u).sum();
-        let scale = pu / uu;
-        let sq: f64 = fit.iter().map(|(p, u, _)| (p - scale * u).powi(2)).sum();
-        return Some(Calibration {
-            scale,
-            readings_used: fit.len(),
-            lower_bound_only: false,
-            rms_error: (sq / fit.len() as f64).sqrt(),
-        });
+    if let Some(cal) = least_squares(&used) {
+        return Some(cal);
     }
     let (p, u, _) = attributed
         .iter()
@@ -402,19 +527,99 @@ pub fn calibrate(
     })
 }
 
-/// `(attributed percent, usage since the window start, capped at 100)` per reading up to `now`.
-fn attributed_readings(
+/// The scale from the stretches of each window where `levels` stays the same: the first from the
+/// window start (its percent less the level against its usage), later ones from their first
+/// reading (the rise in percent against the rise in usage).
+fn fit_stretches(points: &[Point], levels: &[f64]) -> Option<Calibration> {
+    let mut pairs = Vec::new();
+    let mut anchor: Option<(i64, f64, f64, f64)> = None;
+    for (p, &level) in points.iter().zip(levels) {
+        if p.capped {
+            continue;
+        }
+        match anchor {
+            Some((end, a_percent, a_usage, a_level)) if end == p.end && a_level == level => {
+                pairs.push((p.percent - a_percent, p.usage - a_usage));
+            }
+            Some((end, ..)) if end == p.end => {
+                anchor = Some((p.end, p.percent, p.usage, level));
+            }
+            _ => {
+                anchor = Some((p.end, level, 0.0, level));
+                pairs.push((p.percent - level, p.usage));
+            }
+        }
+    }
+    pairs.retain(|(_, u)| *u > 0.0);
+    least_squares(&pairs)
+}
+
+fn least_squares(pairs: &[(f64, f64)]) -> Option<Calibration> {
+    if pairs.is_empty() {
+        return None;
+    }
+    let pu: f64 = pairs.iter().map(|(p, u)| p * u).sum();
+    let uu: f64 = pairs.iter().map(|(_, u)| u * u).sum();
+    let scale = pu / uu;
+    (scale > 0.0).then(|| {
+        let sq: f64 = pairs.iter().map(|(p, u)| (p - scale * u).powi(2)).sum();
+        Calibration {
+            scale,
+            readings_used: pairs.len(),
+            lower_bound_only: false,
+            rms_error: (sq / pairs.len() as f64).sqrt(),
+        }
+    })
+}
+
+/// The elsewhere series at `scale` (see [`Elsewhere`]) as `(levels, estimate)`. The levels rise
+/// only past the tolerance, which keeps them from following the scale's own error; once they have
+/// risen, the estimate adds the tolerance back. Capped readings say nothing about it.
+fn envelope(points: &[Point], scale: f64) -> (Vec<f64>, Vec<f64>) {
+    let mut levels = Vec::with_capacity(points.len());
+    let mut estimate = Vec::with_capacity(points.len());
+    let (mut e, mut detected) = (0.0, false);
+    let mut window = None;
+    for p in points {
+        if window != Some(p.end) {
+            (e, detected) = (0.0, false);
+            window = Some(p.end);
+        }
+        let excess = p.percent - scale * p.usage;
+        if !p.capped && excess - ELSEWHERE_TOLERANCE > e {
+            e = excess - ELSEWHERE_TOLERANCE;
+            detected = true;
+        }
+        e = e.max(p.lower);
+        levels.push(e);
+        let shown = if detected {
+            (e + ELSEWHERE_TOLERANCE).min(p.percent)
+        } else {
+            e
+        };
+        estimate.push(shown);
+    }
+    (levels, estimate)
+}
+
+/// The readings up to `now` that fall inside their window, oldest first.
+fn calibration_points(
     readings: &[Reading],
     usage: &Usage,
     spec: &LimitSpec,
     now: Timestamp,
-) -> Vec<(f64, f64, bool)> {
+) -> Vec<Point> {
     let w = spec.window_s();
     let now = now.as_second();
+    let mut sorted: Vec<&Reading> = readings
+        .iter()
+        .filter(|r| r.at.as_second() <= now)
+        .collect();
+    sorted.sort_by_key(|r| r.at);
     let mut out = Vec::new();
     let mut prev: Option<&Reading> = None;
     let mut estimated_unattributed = 0.0;
-    for r in readings.iter().filter(|r| r.at.as_second() <= now) {
+    for r in sorted {
         let (at, end) = (r.at.as_second(), r.resets_at.as_second());
         let start = end - w;
         if at < start || at >= end {
@@ -424,7 +629,7 @@ fn attributed_readings(
         if !same_window {
             estimated_unattributed = 0.0;
         }
-        let unattributed = match r.unattributed {
+        let lower = match r.unattributed {
             Some(u) => u,
             None => {
                 if let Some(p) = prev.filter(|_| same_window) {
@@ -437,8 +642,14 @@ fn attributed_readings(
                 estimated_unattributed
             }
         };
-        let u = usage.between_s(start, at);
-        out.push(((r.percent - unattributed).max(0.0), u, r.percent >= 100.0));
+        out.push(Point {
+            at,
+            end,
+            percent: r.percent,
+            lower,
+            usage: usage.between_s(start, at),
+            capped: r.percent >= 100.0,
+        });
         prev = Some(r);
     }
     out
@@ -579,8 +790,11 @@ pub struct Projection {
     pub method: Method,
     /// `None` when no reading could be matched to usage, and the forecast is linear on readings.
     pub calibration: Option<Calibration>,
-    /// Percent of the current window that came from outside the JSONL.
+    /// Percent of the current window known to come from outside Claude Code on this machine: the
+    /// lower bound of `elsewhere`.
     pub unattributed: f64,
+    /// Percent of the current window the local tokens don't explain (see [`Elsewhere`]).
+    pub elsewhere: f64,
     /// Until when the projection leaves out a blocked model's usage (decision 9).
     pub excluded_until: Option<Timestamp>,
     /// Percent an hour over the last [`Params::pace_window`], from the usage of the models that
@@ -640,29 +854,43 @@ pub fn forecast_excluding(
         return Some(Forecast::Blocked { until: ts(end) });
     }
 
-    let calibration = calibrate(&known, usage, spec, now);
-    let scale = calibration.as_ref().map(|c| c.scale);
-    let (current, unattributed) = match (in_window, scale) {
-        (true, Some(s)) => {
-            let attributed = attributed_readings(&known, usage, spec, now);
-            let (p, _, _) = attributed
-                .last()
-                .copied()
-                .unwrap_or((last.percent, 0.0, false));
-            (
-                last.percent + s * usage.between_s(last.at.as_second(), now_s),
-                last.percent - p,
-            )
+    let calibrated = calibrate_elsewhere(&known, usage, spec, now);
+    let scale = calibrated.as_ref().map(|(c, _)| c.scale);
+    let (elsewhere, unattributed) = match &calibrated {
+        Some((_, e)) if in_window => e.in_window(ts(end)),
+        Some(_) => (0.0, 0.0),
+        None => {
+            let lower = if in_window {
+                last.unattributed.unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            (lower, lower)
         }
-        (true, None) => (last.percent, last.unattributed.unwrap_or(0.0)),
-        (false, Some(s)) => (s * usage.between_s(start, now_s), 0.0),
-        (false, None) => (0.0, 0.0),
+    };
+    let current = match (in_window, scale) {
+        (true, Some(s)) => last.percent + s * usage.between_s(last.at.as_second(), now_s),
+        (true, None) => last.percent,
+        (false, Some(s)) => s * usage.between_s(start, now_s),
+        (false, None) => 0.0,
     };
 
+    // From here on, usage includes what was used elsewhere, so the profile, the intensity and the
+    // pace see it.
+    let with_elsewhere = |u: &Usage| match &calibrated {
+        Some((c, e)) => e.added_to(u, c.scale, spec),
+        None => u.clone(),
+    };
+    let local = usage;
+    let usage = &with_elsewhere(local);
+    let rest = exclusion.map(|e| with_elsewhere(e.rest));
+    let demand = exclusion.and_then(|e| e.demand).map(with_elsewhere);
     let exclusion = exclusion
         .filter(|e| e.until.as_second() > now_s && scale.is_some())
         .map(|e| Exclusion {
             until: ts(e.until.as_second().min(end)),
+            rest: rest.as_ref().unwrap_or(e.rest),
+            demand: demand.as_ref().or(e.demand),
             ..e
         });
     let core = match scale {
@@ -688,13 +916,15 @@ pub fn forecast_excluding(
     let days_left = (end - now_s) as f64 / DAY as f64;
 
     let window = params.pace_window.as_secs();
-    let pace_per_hour = match scale {
-        Some(s) => {
-            let usable = exclusion.as_ref().map_or(usage, |e| e.rest);
-            let from = (now_s - window).max(start);
-            Some(s * usable.between_s(from, now_s) * HOUR as f64 / window as f64)
-        }
-        None => reading_pace(&known, end, now_s, window),
+    let from_readings = reading_pace(&known, end, now_s, window);
+    let from_usage = scale.map(|s| {
+        let usable = exclusion.as_ref().map_or(usage, |e| e.rest);
+        let from = (now_s - window).max(start);
+        s * usable.between_s(from, now_s) * HOUR as f64 / (now_s - from).max(1) as f64
+    });
+    let pace_per_hour = match (from_usage, from_readings) {
+        (Some(u), Some(r)) => Some(u.max(r)),
+        (u, r) => u.or(r),
     };
     let pace_crosses_at = pace_per_hour.and_then(|rate| {
         let at = if current >= 100.0 {
@@ -721,29 +951,41 @@ pub fn forecast_excluding(
             0.0
         },
         method: core.method,
-        calibration,
+        calibration: calibrated.map(|(c, _)| c),
         unattributed,
+        elsewhere,
         excluded_until: exclusion.map(|e| e.until),
         pace_per_hour,
         pace_crosses_at,
     }))
 }
 
-/// Percent an hour between the last reading and the latest one at least `window` before it, both
-/// in the window ending at `end`; `None` without two such readings.
+/// Percent an hour from the readings in the window ending `end`: from the last one back to the
+/// latest that is at least `window` and [`PACE_MIN_STEPS`] percent before it, or failing the
+/// steps, [`PACE_MAX_SPAN`] before it. A whole-percent reading is off by up to a percent, so a span
+/// with a few steps keeps that error to a fraction of the rate. `None` without two readings in that
+/// span.
 fn reading_pace(known: &[Reading], end: i64, now: i64, window: i64) -> Option<f64> {
     let in_window: Vec<&Reading> = known
         .iter()
-        .filter(|r| r.resets_at.as_second() == end)
+        .filter(|r| r.resets_at.as_second() == end && r.at.as_second() <= now)
         .collect();
     let last = in_window.last()?;
-    let first = in_window
+    let last_at = last.at.as_second();
+    let candidates = in_window
         .iter()
         .rev()
-        .find(|r| r.at.as_second() <= now - window)
-        .or(in_window.first())?;
-    let hours = (last.at.as_second() - first.at.as_second()) as f64 / HOUR as f64;
-    (hours > 0.0).then(|| (last.percent - first.percent).max(0.0) / hours)
+        .take_while(|r| last_at - r.at.as_second() <= PACE_MAX_SPAN);
+    let mut first = None;
+    for r in candidates {
+        first = Some(*r);
+        if last_at - r.at.as_second() >= window && last.percent - r.percent >= PACE_MIN_STEPS {
+            break;
+        }
+    }
+    let first = first?;
+    let hours = (last_at - first.at.as_second()) as f64 / HOUR as f64;
+    (hours >= window as f64 / HOUR as f64).then(|| (last.percent - first.percent).max(0.0) / hours)
 }
 
 struct Core {

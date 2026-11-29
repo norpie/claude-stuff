@@ -184,8 +184,13 @@ pub enum LimitForecast {
         scale: Option<f64>,
         /// `scale` is only a lower bound, from readings at 100%.
         scale_lower_bound: bool,
-        /// Percent of the current window from outside Claude Code on this machine.
+        /// Percent of the current window the breakdown puts outside Claude Code: the lower bound
+        /// of `elsewhere`.
         unattributed: f64,
+        /// Percent of the current window the local tokens don't explain: claude.ai, and Claude
+        /// Code on other machines.
+        #[serde(default)]
+        elsewhere: f64,
         /// Scoped models whose usage is left out of the remainder while their limit is blocked.
         #[serde(default)]
         excluded: Vec<String>,
@@ -225,6 +230,7 @@ impl LimitForecast {
                     scale: p.calibration.as_ref().map(|c| c.scale),
                     scale_lower_bound: p.calibration.is_some_and(|c| c.lower_bound_only),
                     unattributed: p.unattributed,
+                    elsewhere: p.elsewhere,
                     excluded,
                     excluded_until: p.excluded_until,
                     pace_per_hour: p.pace_per_hour,

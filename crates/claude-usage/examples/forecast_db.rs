@@ -76,12 +76,16 @@ fn main() -> anyhow::Result<()> {
                     }
                     Some(Forecast::Projected(p)) => println!(
                         "  {label:>14}  {name}: now {:.1}%, at reset {:.1}% ± {:.1}, crosses {}, \
-                         could cross {}, pace {}/h crossing {}, {:?}, excluding {:?}",
+                         could cross {}, elsewhere {:.1}% (at least {:.1}), 1% = ${:.2}, \
+                         pace {}/h crossing {}, {:?}, excluding {:?}",
                         p.current,
                         p.expected_at_reset,
                         p.spread,
                         p.crosses_at.map_or("never".into(), show),
                         p.upper_crosses_at.map_or("never".into(), show),
+                        p.elsewhere,
+                        p.unattributed,
+                        p.calibration.as_ref().map_or(f64::NAN, |c| 1.0 / c.scale),
                         p.pace_per_hour.map_or("-".into(), |r| format!("{r:.2}%")),
                         p.pace_crosses_at.map_or("never".into(), show),
                         p.method,

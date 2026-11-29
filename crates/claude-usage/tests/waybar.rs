@@ -272,3 +272,24 @@ fn a_state_without_pace_fields_has_no_pace_line() {
         o.tooltip
     );
 }
+
+#[test]
+fn usage_elsewhere_gets_a_line_when_there_is_some() {
+    let mut state = read(&fixture("pace.json")).unwrap();
+    let Some(Some(LimitForecast::Projected { elsewhere, .. })) =
+        state.forecasts.get_mut("weekly_all")
+    else {
+        panic!("weekly_all isn't projected");
+    };
+    *elsewhere = 6.2;
+    let o = render(Ok(&state), now(), &TimeZone::UTC);
+    assert!(
+        o.tooltip.contains(
+            "pace (2.9% an hour): 100% Mon 30 Nov 04:09\n  \
+             6% of it from elsewhere (claude.ai, other machines)\n"
+        ),
+        "{}",
+        o.tooltip
+    );
+    assert!(!utc("pace.json").tooltip.contains("elsewhere"));
+}

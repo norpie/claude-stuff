@@ -58,6 +58,7 @@ enum Reading {
         resets_at: Timestamp,
         pace_per_hour: Option<f64>,
         pace_crosses_at: Option<Timestamp>,
+        elsewhere: f64,
     },
     /// No forecast (a v1 state, or the predictor had none): the API's percent only.
     Current {
@@ -125,6 +126,7 @@ fn views<'a>(state: &'a State, now: Timestamp) -> Vec<View<'a>> {
                     daily_budget,
                     pace_per_hour,
                     pace_crosses_at,
+                    elsewhere,
                     ..
                 }) => Reading::Projected {
                     current,
@@ -136,6 +138,7 @@ fn views<'a>(state: &'a State, now: Timestamp) -> Vec<View<'a>> {
                     resets_at,
                     pace_per_hour,
                     pace_crosses_at,
+                    elsewhere,
                 },
                 None => match limit.resets_at {
                     Some(until) if limit.percent >= 100.0 => Reading::Blocked { until },
@@ -331,6 +334,7 @@ fn tooltip(state: &State, views: &[View], now: Timestamp, tz: &TimeZone, stale: 
                 resets_at,
                 pace_per_hour,
                 pace_crosses_at,
+                elsewhere,
             } => {
                 lines.push(format!(
                     "{name}: {} now, {} ± {} at reset",
@@ -352,6 +356,12 @@ fn tooltip(state: &State, views: &[View], now: Timestamp, tz: &TimeZone, stale: 
                     };
                     lines.push(format!(
                         "  at the last 2 h's pace ({rate:.1}% an hour): {outcome}"
+                    ));
+                }
+                if *elsewhere >= 0.5 {
+                    lines.push(format!(
+                        "  {} of it from elsewhere (claude.ai, other machines)",
+                        pct(*elsewhere)
                     ));
                 }
                 if *current < 100.0 {
