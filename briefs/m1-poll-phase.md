@@ -27,3 +27,27 @@ Lint and `nix develop -c cargo nextest run --workspace` pass. Stop any process y
 API. Write findings under Findings.
 
 ## Findings
+
+Stopped before implementing: the rule as the brief states it doesn't settle two hosts, so it needs a decision.
+
+I simulated two hosts (interval 300 s, jitter 0-5%, skip rule at 80%, peer readings visible after a sync
+latency of 20, 40 and 60 s, host b starting 2 s after host a) with the "shift next poll to half an interval
+after the peer's latest reading" rule. Both hosts see the other's previous reading, so in lock-step both
+compute nearly the same target and move together; jitter decides whether they end up apart. Over 12 seeds
+the number of API calls less than 120 s after another host's call among the last 20 calls was 0 to 10 per
+seed: 8 of 12 seeds still double-poll at 40 s latency. Allowing the shift to be earlier or later doesn't
+change this, since the move is symmetric.
+
+What did settle: only one host shifts. With a tie-break where the host whose name sorts later is the only one
+that moves (and only later, never earlier, when the peer's reading is 0 to half an interval before its poll:
+extra wait = half - phase, where phase = (now - peer reading) mod interval), all 12 seeds at all three
+latencies reached 0 double polls, one API call per interval between the two hosts. The peer reading counts
+only if it is under 2 intervals old and not in the future, so a stopped peer is ignored and the lone host
+resumes its own cadence.
+
+Question for the lead: is the tie-break by host name (`Shared::host()`, already known to the poller)
+acceptable? Without it the symmetric rule can't meet "separate within a couple of polls". It needs a small
+`Store::latest_peer_fetch` (newest snapshot with `host != ''`) in `store.rs`, outside the files the brief
+allows, because `latest_fetch` returns the newest of all hosts, which after this host's own poll is its own.
+No code was changed; the sketch of the pure function is `stagger(delay, now, peer, interval)` returning
+`delay + (interval/2 - phase)` when `phase < interval/2`, else `delay`.
