@@ -241,3 +241,14 @@ Milestone 2 is the desktop app, planned once this one is done.
   plans a weekly reset soon (the high usage this week is another project at full pace). Worker on it
   (`briefs/m1-resets.md`): reset events found in the stored readings, the zeroed models' earlier tokens
   dropped from everything that measures this window.
+- 23:30 Merged the reset handling (`b16db63`, `b265cba`); 126 tests and the nix build pass. Resets are found in
+  the stored readings (a fall of more than 1.5 points with the same reset time), told apart by `weekly_all`
+  falling to about zero (weekly) or to about its non-Fable part (Fable), and the zeroed models' earlier
+  tokens are dropped from calibration, factor fit, elsewhere and the readings' pace. The worker kept
+  intensity on all tokens, against the brief: a reset returns percent, not demand, and the brief's version
+  projected 24.7% at reset after a simulated weekly reset against a pace of 2.5%/h; kept. Simulated on copies
+  of the real database: Fable reset 85→35 gives 89.8% at reset; weekly reset 85→0 gives 100.5%.
+  Stage 7 live: jupiter and mars exchange buckets and readings through `~/persist`, but both poll about 2 s
+  apart every interval (syncthing is slower than that), so the skip rule never fires. Chore on it
+  (`briefs/m1-poll-phase.md`): settle the hosts half an interval apart. No 429s since the stray daemons
+  were stopped.
