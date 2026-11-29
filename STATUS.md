@@ -1,4 +1,4 @@
-# Status (2026-11-29 20:58)
+# Status (2026-11-29 21:00)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -6,8 +6,8 @@ is described in `docs/code.md`.
 ## Now
 
 - The lead: the real daemon runs on the latest build since 20:58 (state in `~/.local/state/claude-usage/`),
-  backing off a 429 from the endpoint. Reviewing stage 5 when it reports.
-- Workers: `briefs/m1-s5-waybar.md` (the waybar subcommand).
+  backing off a 429 from the endpoint. Stage 6 (nix packaging) next.
+- Workers: none.
 - Waiting on you: nothing blocking. Decision 9 in `plans/MILESTONE1.md` (a blocked Fable limit is left out of
   the weekly forecast) is a default you may change. At stage 6 the lead will ask you to publish the repo for the nix input.
 
@@ -24,6 +24,6 @@ is described in `docs/code.md`.
     - [x] Leave a blocked model out of `weekly_all`'s forecast (decision 9)
     - [x] Session limit fallback by `group`
     - [x] Shares stored, and the daemon forecasting through `forecast_limits`
-  - [ ] 5. Waybar module (worker on it)
+  - [x] 5. Waybar module (in the bar; the tooltip is for you to check)
   - [ ] 6. Nix packaging
 - [ ] 2. Desktop app

@@ -156,3 +156,9 @@ Milestone 2 is the desktop app, planned once this one is done.
   daemon polled every 60 s beside the real one; the daemon backs off. Until a reading with shares is stored,
   no Fable factor is fitted and `weekly_all` shows 109% at reset instead of about 97%. Stage 2's hour-long run
   restarts from here.
+- 21:00 Merged stage 5 (`8b57afe`, `82f25df`): `claude-usage waybar` with classes ok, warning, critical,
+  partly-blocked, blocked, stale and missing; 94 tests pass. Applied it: the release binary installed at
+  `~/.local/bin/claude-usage` (the nix package replaces it at stage 6), `custom/claude` first in
+  `modules-right` and its CSS appended to `style.css` (originals backed up in the scratchpad), waybar reloaded
+  with SIGUSR2. A screenshot shows `󰧑 80% → 109% · Fable blocked ⚠` in red, dimmed as stale while the daemon
+  waits out the 429. Open: the bar's current percent is the forecast's (80) rather than the API's (79).
