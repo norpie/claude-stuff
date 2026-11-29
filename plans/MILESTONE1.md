@@ -115,6 +115,12 @@ Per limit, from the samples and the token history:
      jupiter, venus and mars; the user switches each.
    - Exit: with two machines running, both bars show the same forecast within one poll, the merged buckets
      equal the sum of each host's own, and the account is polled about once per interval in total.
+8. **Usage per project and an MCP server.** Token buckets carry the project (the git root of the request's
+   `cwd`, worktrees mapped to their repo) through ingest, store and the shared files, and `claude-usage mcp`
+   serves `usage_now`, `usage_history`, `usage_by_model` and `usage_by_project` over stdio to Claude Code
+   sessions, reading only `state.json` and the database. Registered per machine with
+   `claude mcp add -s user`. Exit: a Claude Code session answers "how much of my week did this repo use"
+   and "when do I run out" from the tools on jupiter.
 
 Milestone 2 is the desktop app, planned once this one is done.
 
@@ -256,3 +262,6 @@ Milestone 2 is the desktop app, planned once this one is done.
   simulation (both hosts move together); the host ranked r of n by name aims for r × interval / n after the
   first host's latest reading, and rank 0 never moves. Simulated with 20–60 s sync latency, 2 and 3 hosts end
   at one API call per interval; the worst seed takes about 15 intervals to settle.
+- 23:50 The user wants a small MCP so Claude Code sessions can query usage, with per-project usage (user's
+  choice). Planned as stage 8; worker on it (`briefs/m1-s8-mcp.md`). The weekly reset test waits for the
+  user.

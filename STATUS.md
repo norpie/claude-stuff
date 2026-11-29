@@ -1,4 +1,4 @@
-# Status (2026-11-29 23:36)
+# Status (2026-11-29 23:50)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -7,10 +7,9 @@ is described in `docs/code.md`.
 
 - The lead: the service runs on jupiter; after the deploy, check stage 7's exit and stage 2's hour of
   readings, then wait for a week of readings (about 2026-12-06) for stage 4's backtest.
-- Workers: none.
-- Waiting on you: push `main`; then the lead updates the lock and you switch jupiter and mars (the reset
-  handling and the stagger go out together). Then the weekly reset as a live test. Decision 9 in
-  `plans/MILESTONE1.md` is a default you may change.
+- Workers: `briefs/m1-s8-mcp.md` (usage per project and the MCP server).
+- Waiting on you: switch jupiter and mars (the lock points at `a4f9a59`), then the weekly reset as a live
+  test when you're ready. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
 
 ## Milestones
 
@@ -39,6 +38,7 @@ is described in `docs/code.md`.
     - [x] Sharing through `~/persist`, poll skipping, `sharedDir` option
     - [x] Deployed on jupiter and mars
     - [x] Hosts poll staggered, so only one calls the API
-    - [ ] Deployed
+    - [ ] Deployed (lock updated; you switch)
     - [ ] The exit checked with real machines
+  - [ ] 8. Usage per project and an MCP server (worker on it)
 - [ ] 2. Desktop app
