@@ -16,7 +16,7 @@ is described in `docs/code.md`.
 - [x] 0. Workflow and workspace setup
 - [ ] 1. Usage monitor and waybar module
   - [x] 1. Crate and API client
-  - [ ] 2. Daemon and store (merged; the hour-long run started 20:53)
+  - [ ] 2. Daemon and store (merged; the hour-long run is on the service since 21:08)
   - [x] 3. JSONL ingestion
     - [x] Ingester state and buckets in SQLite, ingested by the daemon, forecasts in `state.json`
   - [ ] 4. Predictor and backtest (code merged; the exit waits on a week of daemon readings)
