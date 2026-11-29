@@ -35,6 +35,5 @@ rustPlatform.buildRustPackage {
   meta = {
     description = "Records Claude plan usage and predicts when each limit runs out";
     mainProgram = "claude-usage";
-    license = lib.licenses.mit;
   };
 }
