@@ -1,4 +1,4 @@
-# Status (2026-11-29 23:50)
+# Status (2026-11-30 00:12)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -7,9 +7,10 @@ is described in `docs/code.md`.
 
 - The lead: the service runs on jupiter; after the deploy, check stage 7's exit and stage 2's hour of
   readings, then wait for a week of readings (about 2026-12-06) for stage 4's backtest.
-- Workers: `briefs/m1-s8-mcp.md` (usage per project and the MCP server).
-- Waiting on you: switch jupiter and mars (the lock points at `a4f9a59`), then the weekly reset as a live
-  test when you're ready. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
+- Workers: none.
+- Waiting on you: push `main` for stage 8; then the lead updates the lock, you switch jupiter and mars and
+  run `claude mcp add -s user claude-usage -- claude-usage mcp` on each. The weekly reset test whenever you're
+  ready. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
 
 ## Milestones
 
@@ -28,17 +29,20 @@ is described in `docs/code.md`.
     - [x] Usage the local logs can't explain as an "elsewhere" stream
     - [x] Deployed
     - [x] Limit resets used mid-window (weekly and Fable) handled
-    - [ ] Deployed; checked on a real reset
+    - [x] Deployed
+    - [ ] Checked on a real reset
   - [x] 5. Waybar module (in the bar; the tooltip is for you to check)
   - [x] 6. Nix packaging
     - [x] Package and home-manager module in this repo
     - [x] You publish the repo
     - [x] Input and service in `~/repos/nix`; you switch
-  - [ ] 7. Several machines
+  - [x] 7. Several machines
     - [x] Sharing through `~/persist`, poll skipping, `sharedDir` option
     - [x] Deployed on jupiter and mars
     - [x] Hosts poll staggered, so only one calls the API
-    - [ ] Deployed (lock updated; you switch)
-    - [ ] The exit checked with real machines
-  - [ ] 8. Usage per project and an MCP server (worker on it)
+    - [x] Deployed
+    - [x] The exit checked with real machines (one host polls, the other skips)
+  - [ ] 8. Usage per project and an MCP server
+    - [x] Projects in the token data; `claude-usage mcp` with four tools
+    - [ ] Deployed and registered on jupiter and mars; a session answers from the tools
 - [ ] 2. Desktop app

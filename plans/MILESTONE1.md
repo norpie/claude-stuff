@@ -265,3 +265,12 @@ Milestone 2 is the desktop app, planned once this one is done.
 - 23:50 The user wants a small MCP so Claude Code sessions can query usage, with per-project usage (user's
   choice). Planned as stage 8; worker on it (`briefs/m1-s8-mcp.md`). The weekly reset test waits for the
   user.
+- 00:12 (2026-11-30) Merged stage 8 (`626c2f2`, `138aedf`); 149 tests and the nix build pass. Buckets carry the
+  project (migration 5 recounts this host's logs once at the next start, without re-exporting); on a copy
+  of the real database the per-minute, per-model totals are unchanged and every token got a project
+  (`Leonida/tandem` 75.5% of `weekly_all`, the project sum equal to the 86.3% total). `claude-usage mcp`
+  (rmcp 3.12, stdio) serves `usage_now`, `usage_history`, `usage_by_model`, `usage_by_project`, reading only
+  `state.json` and the database (opened read-only, schema 4 or 5). Register per machine with
+  `claude mcp add -s user claude-usage -- claude-usage mcp`.
+  Stage 7 on the real machines, after the user switched to `a4f9a59`: since 22:40Z only jupiter stores
+  readings (every 5 min) and mars none, so mars skips; mars's journal not checked from here.
