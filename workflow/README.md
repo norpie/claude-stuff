@@ -1,0 +1,45 @@
+# Lead and workers: a workflow template
+
+Templates for running Claude Code in a repo as one lead session with a few subagents, taken from tandem
+(`~/repos/Leonida/tandem`) and stripped of what is specific to it. The lead talks to the user, owns `main`
+and the shared notes, and merges; workers take one deliverable each in a git worktree and report back.
+Problems that stay stuck go to an investigator on a stronger model.
+
+## Files
+
+| File | Goes to | What it is |
+| --- | --- | --- |
+| `AGENTS.md` | repo root, with `ln -s AGENTS.md CLAUDE.md` | The working notes every session and agent reads first |
+| `STATUS.md` | repo root | The user's at-a-glance view: checkboxes, who is on what, what waits on the user |
+| `plans/PLAN.md` | `plans/` | Milestones in order, each with an exit and what was done |
+| `plans/MILESTONE1.md` | `plans/` | One milestone's stages, the user's decisions, and a timed log |
+| `briefs/TEMPLATE.md` | `briefs/` | The shape of a brief handed to an agent; finished ones move to `briefs/done/` |
+| `.claude/agents/*.md` | `.claude/agents/` | The roles: `triage`, `chore`, `worker`, `investigator`, `investigator-fallback` |
+| `.claude/skills/reflect/` | `.claude/skills/reflect/` | `/reflect`: reviews a past session from its logs and proposes rule changes |
+| `tools/seed-build.sh` | `tools/` (optional) | Copies the main checkout's build output into a new worktree by reflink |
+| `tools/lock.sh` | `tools/` (optional) | Runs a command holding a lock on a shared resource (a device, a database, a port) |
+
+## Adopting it
+
+1. Copy the files in, link `CLAUDE.md` to `AGENTS.md`, and fill in every `<...>` placeholder. The command
+   table and the "read first" order matter most; agents run whatever the table says.
+2. Start with `triage` and `worker`. Add `chore`, the investigator and the worktree cleanup rules once more than
+   one agent runs at a time.
+3. Edit the models in `.claude/agents/` to what the account has. The investigator gets the strongest model at
+   high effort; the fallback is for when that model's usage runs out.
+4. Keep `tools/lock.sh` and the run-queue section of `AGENTS.md` only if the repo has a resource two sessions
+   can't use at once. `tools/seed-build.sh` only pays when a full build is slow or large and the file system
+   supports reflinks (Btrfs, XFS).
+5. Add `.claude/worktrees/` to `.gitignore`.
+
+## What makes it work
+
+- State is in files, not in a session's context: a new session, a worker or a resumed agent picks up from
+  `STATUS.md`, the plan's log and the brief.
+- A rule is written with the incident that produced it (date, what went wrong, what it cost). That keeps the
+  rule from being dropped later as arbitrary, and tells the reader when it applies.
+- The stuck signs are concrete triggers, so handing a problem on doesn't wait on the lead judging that it is
+  "hard".
+- The lead doesn't read big files itself; `triage` answers exact questions about them on a cheap model.
+- `/reflect` after a long session turns what went wrong into proposed changes to these files. The rules in
+  tandem's `AGENTS.md` mostly came from that.
