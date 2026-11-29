@@ -9,7 +9,7 @@ is described in `docs/code.md`.
   readings, then wait for a week of readings (about 2026-12-06) for stage 4's backtest.
 - Workers: none.
 - Waiting on you: push `main`; then the lead updates the `claude-stuff` lock in `~/repos/nix` and you switch
-  jupiter, venus and mars. The `~/repos/nix` changes are uncommitted. Decision 9 in `plans/MILESTONE1.md` is
+  jupiter and mars. The `~/repos/nix` changes are uncommitted. Decision 9 in `plans/MILESTONE1.md` is
   a default you may change.
 
 ## Milestones
@@ -35,5 +35,5 @@ is described in `docs/code.md`.
     - [x] Input and service in `~/repos/nix`; you switch
   - [ ] 7. Several machines
     - [x] Sharing through `~/persist`, poll skipping, `sharedDir` option
-    - [ ] Deployed on jupiter, venus and mars; the exit checked with real machines
+    - [ ] Deployed on jupiter and mars; the exit checked with real machines
 - [ ] 2. Desktop app

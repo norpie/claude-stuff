@@ -231,6 +231,6 @@ Milestone 2 is the desktop app, planned once this one is done.
   before the fetch). Found and stopped two daemons left running by the wiring worker's live run (interval 60 s,
   since 20:49 and 20:51): they, not Claude Code, are the likely cause of the evening's 429s. Workers are now
   told to stop their processes before reporting (`.claude/agents/worker.md`). In `~/repos/nix`, uncommitted:
-  `sharedDir = /home/norpie/persist/claude-usage` in `hosts/common/optional/claude-usage.nix`, now imported by
-  venus and mars too. Deploying needs the user to push, the `claude-stuff` lock updated, and a switch on each
+  `sharedDir = /home/norpie/persist/claude-usage` in `hosts/common/optional/claude-usage.nix`, which the user
+  had already enabled on jupiter and mars (not venus). Deploying needs the user to push, the `claude-stuff` lock updated, and a switch on each
   machine.
