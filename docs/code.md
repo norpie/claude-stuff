@@ -2,14 +2,20 @@
 
 - `Cargo.toml`: the workspace. Members are every directory under `crates/`; shared dependency versions,
   edition and lints are set here.
-- `crates/claude-usage/`: the usage monitor (milestone 1), one binary with `snapshot`, `daemon` and `waybar`.
+- `crates/claude-usage/`: the usage monitor (milestone 1), one binary with `snapshot`, `daemon`, `waybar`
+  and `mcp`.
   - `src/api.rs`: the usage endpoint client and the token (read-only).
-  - `src/jsonl.rs`: incremental, deduplicated reading of Claude Code's JSONL logs into per-minute buckets.
-  - `src/store.rs`: SQLite with numbered migrations: readings, scoped shares, buckets, ingest state.
+  - `src/jsonl.rs`: incremental, deduplicated reading of Claude Code's JSONL logs into per-minute buckets,
+    also per project (`project_of`: the git root of the line's `cwd`, worktrees mapped to their repo).
+  - `src/store.rs`: SQLite with numbered migrations: readings, scoped shares, buckets by host and project,
+    ingest state, the shared-dir offsets and outbox; `Store::open_read_only` for readers.
+  - `src/shared.rs`: the exchange of buckets and readings with other hosts through a synced dir.
   - `src/daemon.rs`: the poll loop, backoff, `state.json`; `daemon::forecasts` is the one call into the
     predictor.
   - `src/predict.rs` and `src/predict/`: calibration, per-model factors, profile, projection, the backtest.
   - `src/waybar.rs`: the module JSON from `state.json`.
+  - `src/mcp.rs`: the MCP server over stdio (`rmcp`): `usage_now`, `usage_history`, `usage_by_model`,
+    `usage_by_project`, from `state.json` and the database opened read-only.
   - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals and the backtest.
 - `contrib/waybar/`: the waybar module entry and its CSS.
 - `nix/`: the package (`claude-usage.nix`) and the home-manager module (`home-manager.nix`,
