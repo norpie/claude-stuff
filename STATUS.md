@@ -1,4 +1,4 @@
-# Status (2026-11-29 22:52)
+# Status (2026-11-29 23:07)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -7,10 +7,9 @@ is described in `docs/code.md`.
 
 - The lead: the service runs on jupiter; after the deploy, check stage 7's exit and stage 2's hour of
   readings, then wait for a week of readings (about 2026-12-06) for stage 4's backtest.
-- Workers: none.
-- Waiting on you: push `main`; then the lead updates the `claude-stuff` lock in `~/repos/nix` and you switch
-  jupiter and mars. The `~/repos/nix` changes are uncommitted. Decision 9 in `plans/MILESTONE1.md` is
-  a default you may change.
+- Workers: `briefs/m1-resets.md` (limit resets).
+- Waiting on you: nothing now; a push and a switch once the reset handling merges. Decision 9 in
+  `plans/MILESTONE1.md` is a default you may change.
 
 ## Milestones
 
@@ -27,7 +26,8 @@ is described in `docs/code.md`.
     - [x] Shares stored, and the daemon forecasting through `forecast_limits`
     - [x] Forecast after a block follows the switch to other models; current-pace run-out in the tooltip
     - [x] Usage the local logs can't explain as an "elsewhere" stream
-    - [ ] Deployed (you push; then the lock is updated and you switch)
+    - [x] Deployed
+    - [ ] Limit resets used mid-window (weekly and Fable) handled (worker on it)
   - [x] 5. Waybar module (in the bar; the tooltip is for you to check)
   - [x] 6. Nix packaging
     - [x] Package and home-manager module in this repo
@@ -35,5 +35,6 @@ is described in `docs/code.md`.
     - [x] Input and service in `~/repos/nix`; you switch
   - [ ] 7. Several machines
     - [x] Sharing through `~/persist`, poll skipping, `sharedDir` option
-    - [ ] Deployed on jupiter and mars; the exit checked with real machines
+    - [x] Deployed on jupiter and mars
+    - [ ] The exit checked with real machines
 - [ ] 2. Desktop app

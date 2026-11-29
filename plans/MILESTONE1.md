@@ -234,3 +234,10 @@ Milestone 2 is the desktop app, planned once this one is done.
   `sharedDir = /home/norpie/persist/claude-usage` in `hosts/common/optional/claude-usage.nix`, which the user
   had already enabled on jupiter and mars (not venus). Deploying needs the user to push, the `claude-stuff` lock updated, and a switch on each
   machine.
+- 23:07 Limit resets (support articles 17007452 and 17506494): a weekly reset puts the weekly usage back to
+  full at once and keeps the reset day and time; a Fable reset removes Fable's usage from both the Fable
+  limit and `weekly_all` (80% with 50 Fable → 30%). Max gets one to three Fable resets until 2027-03-08. The
+  predictor assumed usage only grows within a fixed window, so a reset would collapse the scale. The user
+  plans a weekly reset soon (the high usage this week is another project at full pace). Worker on it
+  (`briefs/m1-resets.md`): reset events found in the stored readings, the zeroed models' earlier tokens
+  dropped from everything that measures this window.
