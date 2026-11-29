@@ -2,7 +2,10 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use std::time::Duration;
+
 use claude_usage::api::{self, Credentials, Snapshot};
+use claude_usage::{daemon, store};
 use jiff::tz::TimeZone;
 
 #[derive(Parser)]
@@ -25,6 +28,21 @@ enum Command {
         #[arg(long, default_value = api::DEFAULT_BASE_URL)]
         base_url: String,
     },
+    /// Poll the usage endpoint, record every reading and keep state.json current.
+    Daemon {
+        /// Directory for usage.db and state.json [default: $XDG_STATE_HOME/claude-usage, or
+        /// ~/.local/state/claude-usage].
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+        /// Seconds between polls.
+        #[arg(long, default_value_t = daemon::DEFAULT_INTERVAL.as_secs())]
+        interval: u64,
+        /// Credentials file to read the OAuth token from; re-read before each poll.
+        #[arg(long)]
+        credentials: Option<PathBuf>,
+        #[arg(long, default_value = api::DEFAULT_BASE_URL)]
+        base_url: String,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -34,14 +52,33 @@ fn main() -> anyhow::Result<()> {
             credentials,
             base_url,
         } => snapshot(json, credentials, &base_url),
+        Command::Daemon {
+            state_dir,
+            interval,
+            credentials,
+            base_url,
+        } => {
+            anyhow::ensure!(interval > 0, "--interval must be at least 1 second");
+            daemon::run(daemon::Config {
+                state_dir: state_dir
+                    .or_else(store::default_state_dir)
+                    .context("no state dir: neither XDG_STATE_HOME nor HOME is set")?,
+                credentials_path: credentials_path(credentials)?,
+                base_url,
+                interval: Duration::from_secs(interval),
+            })
+        }
     }
 }
 
-fn snapshot(json: bool, credentials: Option<PathBuf>, base_url: &str) -> anyhow::Result<()> {
-    let path = credentials
+fn credentials_path(given: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    given
         .or_else(api::default_credentials_path)
-        .context("no credentials path: HOME is not set")?;
-    let credentials = Credentials::read(&path)?;
+        .context("no credentials path: HOME is not set")
+}
+
+fn snapshot(json: bool, credentials: Option<PathBuf>, base_url: &str) -> anyhow::Result<()> {
+    let credentials = Credentials::read(&credentials_path(credentials)?)?;
     let snapshot = api::fetch(base_url, &credentials)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&snapshot)?);
