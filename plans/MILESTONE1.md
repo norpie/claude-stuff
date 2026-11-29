@@ -149,3 +149,10 @@ Milestone 2 is the desktop app, planned once this one is done.
   to the minute, so it was taken back off `main` and redone with the test updated. With the factor and decision 9 the
   forecast for `weekly_all` drops from about 132% to 97.5% ± 7.7, with no crossing. The shares aren't stored
   or used by the daemon yet: a chore is on it (`briefs/m1-shares-wiring.md`).
+- 20:58 Merged the shares chore (`ec1aebe`): shares on the snapshot and in the store (migration 3), the daemon
+  forecasts through `forecast_limits`, `state.json` gains `excluded`, `excluded_until` and `factors`; 79 tests
+  pass. Restarted the real daemon on this build (schema-1 database backed up in the scratchpad): the upgrade
+  and full ingest (103 files, 0.8 s) worked. The endpoint has answered 429 since 19:56Z, after a worker's test
+  daemon polled every 60 s beside the real one; the daemon backs off. Until a reading with shares is stored,
+  no Fable factor is fitted and `weekly_all` shows 109% at reset instead of about 97%. Stage 2's hour-long run
+  restarts from here.
