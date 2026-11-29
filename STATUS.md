@@ -1,4 +1,4 @@
-# Status (2026-11-29 20:05)
+# Status (2026-11-29 20:10)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -7,8 +7,7 @@ is described in `docs/code.md`.
 
 - The lead: milestone 1 planned; stage 1 next.
 - Workers: none.
-- Waiting on you: a look at the prediction design in `plans/MILESTONE1.md`, and whether the nix input should
-  be `git+file:///home/norpie/repos/claude` (no remote yet).
+- Waiting on you: whether the nix input should be `git+file:///home/norpie/repos/claude` (no remote yet).
 
 ## Milestones
 

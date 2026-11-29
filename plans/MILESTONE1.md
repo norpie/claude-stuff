@@ -11,8 +11,12 @@ out, shown in waybar.
   it returned `five_hour: null` (Max 20x, no session window), `seven_day.utilization: 76.0` resetting
   2026-12-02T23:00Z, and a `limits` array: `weekly_all` at 76 and `weekly_scoped` (model Fable) at 100.
   Percentages are whole numbers. Most other top-level fields are null codenames.
-- `~/.claude/projects/*/*.jsonl` has every request with `timestamp`, `message.model` and `message.usage`
-  (input, output, cache creation 5m/1h, cache read). The oldest file is from 2026-11-01.
+- `~/.claude/projects/` has every request with `timestamp`, `message.model` and `message.usage` (input,
+  output, cache creation 5m/1h, cache read): sessions at `<project>/<session>.jsonl` (62 files) and their
+  subagents at `<project>/<session>/subagents/agent-*.jsonl` (31 files). The oldest file is from 2026-11-01;
+  `cleanupPeriodDays` isn't set, so Claude Code's default cleanup keeps about 30 days.
+- The JSONL covers Claude Code on this machine only. Usage from claude.ai, the desktop app or other machines
+  counts toward the limits but isn't in it.
 - Waybar config is a plain file at `~/.config/waybar/config.jsonc` (not managed by nix); other custom modules
   are scripts in `~/.local/bin` with `return-type: json`.
 - The system config is `~/repos/nix` (flake, home-manager). Its AGENTS.md forbids agents building or
@@ -38,15 +42,25 @@ out, shown in waybar.
    and give history from before the daemon ran.
 5. **Crate name (default).** `claude-usage`, one binary with subcommands (`daemon`, `snapshot`, `waybar`).
 6. **The exit (default).** The waybar module shows live numbers from the nix-installed daemon, and the
-   predictor's backtest on the JSONL history beats the linear pace on the same data.
+   predictor's backtest beats the linear pace when scored against recorded API samples (at least a week of
+   them). The JSONL replay of older windows is a sanity check, not the measure: its percentages come from
+   the predictor's own calibration.
+7. **Several limits in the bar (2026-11-29).** The bar shows the limit most at risk. A limit at 100% shows
+   as blocked until its reset instead of a projection. A stale reading (expired token, which will be common
+   since the daemon never refreshes it) is marked in the bar and dated in the tooltip.
+8. **History kept (2026-11-29).** Ingested token buckets stay in SQLite, so history outlasts Claude Code's
+   30-day cleanup of the JSONL files.
 
 ## Prediction design
 
 Per limit, from the samples and the token history:
 
-1. Calibrate percent per weighted token: fit the ratio between JSONL token totals (weighted per model and
-   token kind) and the API's percent increments, refit as samples come in. Gives a sub-percent estimate
-   between API steps and turns past JSONL history into percent.
+1. Calibrate percent per weighted token: weight JSONL tokens per model and token kind with fixed relative
+   weights (API price ratios to start), and fit one scale per limit against the API's percent increments,
+   refit as samples come in. Fitting every weight from whole-percent steps is underdetermined. API increments
+   the JSONL can't account for are recorded as unattributed usage (claude.ai, other machines) and kept out
+   of the scale fit, so the ratio doesn't drift. Gives a sub-percent estimate between API steps and turns
+   past JSONL history into percent.
 2. Usage profile: expected usage per hour of the week from past weeks, recent weeks weighted more.
 3. Intensity: how the current window compares with the profile so far, weighted toward recent days, so a
    quiet start followed by heavy use raises the forecast instead of averaging it away.
@@ -61,12 +75,16 @@ Per limit, from the samples and the token history:
 2. **Daemon and store.** SQLite under `$XDG_STATE_HOME/claude-usage/`; poll every 5 minutes with backoff on
    errors and 429; stale state on an expired token; write a current-state JSON for readers. Exit: the daemon
    runs for an hour and records samples; tests on the store and poll logic.
-3. **JSONL ingestion.** Incremental reads of the project logs into per-minute token buckets by model and
-   kind, deduplicated by message and request id. Exit: totals match a direct count over the files.
-4. **Predictor.** The design above, plus a backtest that replays past windows from JSONL and compares with
-   the linear pace. Exit: backtest numbers in the log, better than linear.
-5. **Waybar module.** `claude-usage waybar` prints the module JSON from the state file; add `custom/claude`
-   to `~/.config/waybar/config.jsonc` and its styles. Exit: the module shows in the bar with the tooltip.
+3. **JSONL ingestion.** Incremental reads of the project logs, walking the tree recursively so subagent
+   transcripts are included, into per-minute token buckets by model and kind in SQLite, deduplicated by
+   message and request id. Buckets are kept after the files are cleaned up. Exit: totals match a direct
+   count over all the files, subagents included.
+4. **Predictor.** The design above, plus a backtest against the linear pace: scored on recorded API samples
+   once a week of them exists, with a JSONL replay of older windows as a sanity check. Exit: backtest
+   numbers in the log, better than linear on the API samples.
+5. **Waybar module.** `claude-usage waybar` prints the module JSON from the state file, per decision 7; add
+   `custom/claude` to `~/.config/waybar/config.jsonc` and its styles. Exit: the module shows in the bar
+   with the tooltip, including the blocked and stale cases.
 6. **Nix packaging.** Flake package and home-manager module here; the input and module enabled in
    `~/repos/nix`. The user switches. Exit: the service runs from the nix build.
 
@@ -76,3 +94,7 @@ Milestone 2 is the desktop app, planned once this one is done.
 
 - 20:05 Researched the existing tools and the data sources (above). User answered the four questions
   (decisions 1–4).
+- 20:10 Reviewed the plan against the data. Changed: ingestion includes subagent transcripts and keeps
+  history past the 30-day cleanup (decision 8); calibration fixes relative weights, fits one scale and sets
+  aside unattributed usage; the backtest is scored on API samples (decision 6); the bar picks the limit most
+  at risk and shows blocked and stale states (decision 7). User agreed.

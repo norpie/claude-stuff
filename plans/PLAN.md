@@ -11,6 +11,6 @@ there, and `../STATUS.md` shows where every stage stands.
    - Exit: `nix develop -c cargo metadata` succeeds. Met 2026-11-29.
 1. **Usage monitor and waybar module.** A daemon that records Claude plan usage and predicts when each limit
    runs out, a waybar module showing it, installed through nix. Stages in `MILESTONE1.md`.
-   - Exit: the module shows live numbers from the nix-installed daemon, and the predictor's backtest beats
-     the linear pace.
+   - Exit: the module shows live numbers from the nix-installed daemon, and the predictor's backtest, scored on
+     recorded API samples, beats the linear pace.
 2. **Desktop app.** A small app showing the same information persistently. Planned after milestone 1.
