@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 use std::time::Duration;
 
 use claude_usage::api::{self, Credentials, Snapshot};
-use claude_usage::{daemon, shared, store, waybar};
+use claude_usage::{daemon, mcp, shared, store, waybar};
 use jiff::tz::TimeZone;
 
 #[derive(Parser)]
@@ -58,6 +58,13 @@ enum Command {
     /// Print one line of waybar custom-module JSON from the daemon's state.json.
     Waybar {
         /// Directory with state.json [default: as for `daemon`].
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
+    /// Serve usage to Claude Code sessions as an MCP server over stdio, from the daemon's
+    /// state.json and usage.db (read only; the usage endpoint is never called).
+    Mcp {
+        /// Directory with state.json and usage.db [default: as for `daemon`].
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
@@ -116,6 +123,12 @@ fn main() -> anyhow::Result<()> {
             );
             println!("{}", serde_json::to_string(&output)?);
             Ok(())
+        }
+        Command::Mcp { state_dir } => {
+            let dir = state_dir
+                .or_else(store::default_state_dir)
+                .context("no state dir: neither XDG_STATE_HOME nor HOME is set")?;
+            mcp::serve(mcp::Usage::new(dir))
         }
     }
 }
