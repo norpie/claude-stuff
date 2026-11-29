@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "status": "ok",
+  "message": null,
+  "fetched_at": "2026-11-29T19:55:00Z",
+  "last_attempt_at": "2026-11-29T19:55:00Z",
+  "next_poll_at": "2026-11-29T20:00:00Z",
+  "snapshot": {
+    "fetched_at": "2026-11-29T19:55:00Z",
+    "limits": [
+      { "kind": "weekly_all", "group": "weekly", "label": "Weekly, all models", "model": null,
+        "percent": 41.0, "resets_at": "2026-12-02T22:59:59.9Z", "severity": "normal", "active": false },
+      { "kind": "weekly_scoped", "group": "weekly", "label": "Weekly, Fable", "model": "Fable",
+        "percent": 55.0, "resets_at": "2026-12-02T22:59:59.9Z", "severity": "normal", "active": true }
+    ],
+    "breakdown": {
+      "as_of": "2026-11-29T19:55:00Z",
+      "window_started_at": "2026-11-25T22:59:59.9Z",
+      "rows": [
+        { "key": "claude_code", "display_name": "Claude Code", "percent": 90.0, "percent_of_limit": 37.0 },
+        { "key": "chat", "display_name": "Chats & <other>", "percent": 10.0, "percent_of_limit": 4.0 }
+      ]
+    }
+  },
+  "forecasts": {
+    "weekly_all": {
+      "state": "projected", "resets_at": "2026-12-02T22:59:59Z", "current": 41.3,
+      "expected_at_reset": 62.4, "spread": 8.2, "residuals": 3, "crosses_at": null,
+      "daily_budget": 19.1, "method": "profile", "profile_windows": 3, "intensity": 1.1,
+      "scale": 0.03, "scale_lower_bound": false, "unattributed": 4.0
+    },
+    "weekly_scoped:Fable": {
+      "state": "projected", "resets_at": "2026-12-02T22:59:59Z", "current": 55.0,
+      "expected_at_reset": 81.6, "spread": 10.4, "residuals": 3, "crosses_at": null,
+      "daily_budget": 14.6, "method": "linear", "profile_windows": 0, "intensity": 1.0,
+      "scale": null, "scale_lower_bound": false, "unattributed": 0.0
+    }
+  },
+  "ingest": null
+}

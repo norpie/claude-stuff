@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "status": "stale",
+  "message": "rate limited, retry after 0s",
+  "fetched_at": "2026-11-29T19:51:00.826076165Z",
+  "last_attempt_at": "2026-11-29T19:56:00.850132209Z",
+  "next_poll_at": "2026-11-29T20:06:00.850132209Z",
+  "snapshot": {
+    "fetched_at": "2026-11-29T19:51:00.826076165Z",
+    "limits": [
+      {
+        "kind": "weekly_all",
+        "group": "weekly",
+        "label": "Weekly, all models",
+        "model": null,
+        "percent": 79.0,
+        "resets_at": "2026-12-02T22:59:59.753028Z",
+        "severity": "warning",
+        "active": false
+      },
+      {
+        "kind": "weekly_scoped",
+        "group": "weekly",
+        "label": "Weekly, Fable",
+        "model": "Fable",
+        "percent": 100.0,
+        "resets_at": "2026-12-02T22:59:59.75317Z",
+        "severity": "critical",
+        "active": true
+      }
+    ],
+    "breakdown": {
+      "as_of": "2026-11-29T19:51:00.768476Z",
+      "window_started_at": "2026-11-25T22:59:59.753028Z",
+      "rows": [
+        {
+          "key": "claude_code",
+          "display_name": "Claude Code",
+          "percent": 100.0,
+          "percent_of_limit": 79.0
+        },
+        {
+          "key": "chat",
+          "display_name": "Chats",
+          "percent": 0.0,
+          "percent_of_limit": 0.0
+        },
+        {
+          "key": "cowork",
+          "display_name": "Cowork",
+          "percent": 0.0,
+          "percent_of_limit": 0.0
+        },
+        {
+          "key": "other",
+          "display_name": "Other",
+          "percent": 0.0,
+          "percent_of_limit": 0.0
+        }
+      ]
+    }
+  }
+}
