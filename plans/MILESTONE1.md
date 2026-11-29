@@ -252,3 +252,7 @@ Milestone 2 is the desktop app, planned once this one is done.
   apart every interval (syncthing is slower than that), so the skip rule never fires. Chore on it
   (`briefs/m1-poll-phase.md`): settle the hosts half an interval apart. No 429s since the stray daemons
   were stopped.
+- 23:36 Merged the polling stagger (`493fe94`); 135 tests and the nix build pass. The brief's rule failed in
+  simulation (both hosts move together); the host ranked r of n by name aims for r × interval / n after the
+  first host's latest reading, and rank 0 never moves. Simulated with 20–60 s sync latency, 2 and 3 hosts end
+  at one API call per interval; the worst seed takes about 15 intervals to settle.
