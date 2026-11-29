@@ -214,3 +214,14 @@ Milestone 2 is the desktop app, planned once this one is done.
   projection. Planned stage 7 (decision 10): daemons on every machine share buckets and readings through
   `~/persist`; syncing the raw JSONL was dropped (hundreds of MB per machine, and two-way sync into
   `~/.claude/projects` would break `/resume` and spread each machine's cleanup).
+- 22:26 Merged the pace work (`df809fe`..`77d97b2`); 106 tests pass. Intensity after a block is measured from
+  the blocked model's last use (19:07 tonight); half-life 24 h (replay MAE 1.59 against 1.62 at 48 h and 1.97
+  linear: within noise, chosen for evening out a day); current pace over 2 h as the larger of the scaled
+  tokens plus elsewhere and the readings' rate (at least 3 steps in 2–6 h); the "elsewhere" stream refits the
+  scale only on stretches where it stays flat. On a copy of the real database at 21:58: pace 2.91%/h, reaching
+  100% Mon 04:09 (the user expected 8–9 h); the projection at reset is 182% ± 38, which extrapolates the
+  evening's rate over three days and is probably high. Open: the first-hour prior after a block reprices the
+  blocked model's tokens at Opus prices and came out about 4× low tonight.
+  The service gets 429s often even at 5 minutes (20:48Z, 21:03Z, 21:13Z), with nothing else of ours polling.
+  Claude Code itself probably calls the same endpoint on the same token, so stage 7's poll sharing matters
+  more than planned, and the interval may need to be longer.

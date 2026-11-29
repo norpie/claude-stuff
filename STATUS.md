@@ -1,4 +1,4 @@
-# Status (2026-11-29 22:18)
+# Status (2026-11-29 22:26)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -7,9 +7,9 @@ is described in `docs/code.md`.
 
 - The lead: the daemon runs as `claude-usage.service` from the nix build since 21:08. Next: check the hour
   of readings after 22:08, then wait for a week of readings (about 2026-12-06) for stage 4's backtest.
-- Workers: `briefs/m1-pace.md` (the forecast after Fable blocked, and the current-pace line).
-- Waiting on you: commit the changes in `~/repos/nix` when you're happy with them. Decision 9 in
-  `plans/MILESTONE1.md` is a default you may change.
+- Workers: none. Stage 7 next.
+- Waiting on you: push `main` so the pace work can be deployed; commit the changes in `~/repos/nix` when
+  you're happy with them. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
 
 ## Milestones
 
@@ -24,8 +24,9 @@ is described in `docs/code.md`.
     - [x] Leave a blocked model out of `weekly_all`'s forecast (decision 9)
     - [x] Session limit fallback by `group`
     - [x] Shares stored, and the daemon forecasting through `forecast_limits`
-    - [ ] Forecast after a block follows the switch to other models; current-pace run-out in the tooltip
-    - [ ] Usage the local logs can't explain as an "elsewhere" stream
+    - [x] Forecast after a block follows the switch to other models; current-pace run-out in the tooltip
+    - [x] Usage the local logs can't explain as an "elsewhere" stream
+    - [ ] Deployed (you push; then the lock is updated and you switch)
   - [x] 5. Waybar module (in the bar; the tooltip is for you to check)
   - [x] 6. Nix packaging
     - [x] Package and home-manager module in this repo
