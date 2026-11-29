@@ -168,3 +168,9 @@ Milestone 2 is the desktop app, planned once this one is done.
   input. `nix flake check` passes; the module evaluates against `~/repos/nix`'s home-manager to the expected
   unit. Waiting on the user to publish the repo; then the input and `services.claude-usage.enable` go into
   `~/repos/nix`, the user switches, and the session daemon and `~/.local/bin/claude-usage` are removed.
+- 21:06 The user published the repo (github:norpie/claude-stuff, `main` at `8a24ace`). In `~/repos/nix`,
+  uncommitted, beside the user's own uncommitted changes: the `claude-stuff` input (nixpkgs follows), a new
+  `hosts/common/optional/claude-usage.nix` (staged as intent-to-add so the flake sees it) importing the
+  home-manager module with `services.claude-usage.enable = true`, imported by jupiter. `flake.lock` gained only
+  the new input (the previous lock is in the scratchpad). The unit evaluates to the same store path built here.
+  Waiting on the user to switch.

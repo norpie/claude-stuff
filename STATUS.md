@@ -1,4 +1,4 @@
-# Status (2026-11-29 21:02)
+# Status (2026-11-29 21:06)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -8,8 +8,8 @@ is described in `docs/code.md`.
 - The lead: the real daemon runs on the latest build since 20:58 (state in `~/.local/state/claude-usage/`),
   backing off a 429 from the endpoint. Stage 6's part in this repo is done.
 - Workers: none.
-- Waiting on you: publishing the repo, so `~/repos/nix` can take it as an input (stage 6). Decision 9 in
-  `plans/MILESTONE1.md` is a default you may change.
+- Waiting on you: `./switch.sh` in `~/repos/nix` (stage 6). The changes there are left uncommitted for you.
+  Decision 9 in `plans/MILESTONE1.md` is a default you may change.
 
 ## Milestones
 
@@ -27,6 +27,6 @@ is described in `docs/code.md`.
   - [x] 5. Waybar module (in the bar; the tooltip is for you to check)
   - [ ] 6. Nix packaging
     - [x] Package and home-manager module in this repo
-    - [ ] You publish the repo
+    - [x] You publish the repo
     - [ ] Input and service in `~/repos/nix`; you switch
 - [ ] 2. Desktop app
