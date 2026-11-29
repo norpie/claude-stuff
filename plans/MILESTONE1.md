@@ -105,3 +105,6 @@ Milestone 2 is the desktop app, planned once this one is done.
   which the calibration's unattributed term needs. Crate skeleton on `main`; stages 1 and 3 started in
   parallel (`briefs/m1-s1-api-client.md`, `briefs/m1-s3-jsonl.md`), stage 3 without SQLite until stage 2
   lands.
+- 20:17 Stage 1 merged (`e186eeb`): `claude-usage snapshot` prints the live limits; 11 tests pass. Not yet
+  known: the session limit's `kind` (this plan has no five-hour window), so `session` and `five_hour` both
+  map to it. Stage 2 started (`briefs/m1-s2-daemon-store.md`).
