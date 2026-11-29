@@ -42,6 +42,10 @@ enum Command {
         credentials: Option<PathBuf>,
         #[arg(long, default_value = api::DEFAULT_BASE_URL)]
         base_url: String,
+        /// Claude Code's JSONL logs, ingested on every poll [default: $CLAUDE_CONFIG_DIR/projects,
+        /// or ~/.claude/projects].
+        #[arg(long)]
+        projects_dir: Option<PathBuf>,
     },
 }
 
@@ -57,6 +61,7 @@ fn main() -> anyhow::Result<()> {
             interval,
             credentials,
             base_url,
+            projects_dir,
         } => {
             anyhow::ensure!(interval > 0, "--interval must be at least 1 second");
             daemon::run(daemon::Config {
@@ -66,6 +71,9 @@ fn main() -> anyhow::Result<()> {
                 credentials_path: credentials_path(credentials)?,
                 base_url,
                 interval: Duration::from_secs(interval),
+                projects_dir: projects_dir
+                    .or_else(daemon::default_projects_dir)
+                    .context("no projects dir: neither CLAUDE_CONFIG_DIR nor HOME is set")?,
             })
         }
     }

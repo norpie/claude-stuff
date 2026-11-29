@@ -1,9 +1,12 @@
+use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
 use claude_usage::api::{ApiError, Credentials, LimitKind, Snapshot, parse_snapshot};
 use claude_usage::daemon::{
-    Backoff, Outcome, Poller, STATE_VERSION, State, Status, next_delay, read_state, write_state,
+    Backoff, LimitForecast, Outcome, Poller, STATE_VERSION, State, Status, next_delay, read_state,
+    write_state,
 };
 use claude_usage::store::Store;
 use jiff::{SignedDuration, Timestamp};
@@ -156,7 +159,11 @@ fn a_successful_poll_is_recorded_and_written_out() {
         last_attempt_at: t0(),
         next_poll_at: t0() + SignedDuration::from_mins(5),
         snapshot: Some(parse_snapshot(FIXTURE, t0()).unwrap()),
+        forecasts: poll.state.forecasts.clone(),
+        ingest: None,
     };
+    let keys: Vec<_> = want.forecasts.keys().collect();
+    assert_eq!(keys, ["weekly_all", "weekly_scoped:Fable"]);
     assert_eq!(poll.state, want);
     assert_eq!(read_state(&dir.path().join("state.json")).unwrap(), want);
     assert!(!dir.path().join("state.json.tmp").exists());
@@ -304,6 +311,8 @@ fn the_state_file_is_replaced_whole() {
         last_attempt_at: t0(),
         next_poll_at: t0(),
         snapshot: None,
+        forecasts: BTreeMap::new(),
+        ingest: None,
     };
     write_state(&path, &state).unwrap();
     state.status = Status::Ok;
@@ -319,6 +328,141 @@ fn the_state_file_is_replaced_whole() {
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(json["status"], "ok");
-    assert_eq!(json["version"], 1);
+    assert_eq!(json["version"], 2);
     assert!(json["message"].is_null());
+}
+
+/// One Opus response every six hours from `from` to `to`.
+fn synthetic_logs(dir: &Path, from: Timestamp, to: Timestamp) {
+    fs::create_dir_all(dir.join("proj")).unwrap();
+    let mut text = String::new();
+    let mut t = from;
+    let mut i = 0;
+    while t < to {
+        text.push_str(&format!(
+            r#"{{"type":"assistant","timestamp":"{t}","requestId":"r{i}","message":{{"id":"m{i}","model":"claude-opus-5-5","usage":{{"input_tokens":1000,"output_tokens":20000}}}}}}"#
+        ));
+        text.push('\n');
+        t += SignedDuration::from_hours(6);
+        i += 1;
+    }
+    fs::write(dir.join("proj/session.jsonl"), text).unwrap();
+}
+
+#[test]
+fn a_poll_ingests_the_logs_and_writes_a_forecast_per_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let projects = dir.path().join("projects");
+    let first: Timestamp = "2026-11-08T00:00:00Z".parse().unwrap();
+    synthetic_logs(&projects, first, t0());
+    let mut p = poller(dir.path()).with_projects(projects).unwrap();
+
+    let poll = p.poll(t0(), valid_credentials(), fixture_at(t0())).unwrap();
+    assert!(poll.warnings.is_empty(), "{:?}", poll.warnings);
+    let ingest = poll.state.ingest.clone().unwrap();
+    assert_eq!(ingest.files_read, 1);
+    assert_eq!(ingest.new_buckets, 88);
+    assert_eq!(ingest.error, None);
+    assert_eq!(
+        ingest.usage_through,
+        Some("2026-11-29T18:00:00Z".parse().unwrap())
+    );
+
+    let resets: Timestamp = "2026-12-02T22:59:59Z".parse().unwrap();
+    assert_eq!(
+        poll.state.forecasts["weekly_scoped:Fable"],
+        Some(LimitForecast::Blocked { until: resets })
+    );
+    match &poll.state.forecasts["weekly_all"] {
+        Some(LimitForecast::Projected {
+            resets_at,
+            current,
+            expected_at_reset,
+            method,
+            profile_windows,
+            scale,
+            unattributed,
+            ..
+        }) => {
+            assert_eq!(*resets_at, resets);
+            assert!((current - 77.0).abs() < 1e-9, "{current}");
+            // Steady use: about the same rate for the 3.2 days left as for the 3.8 days so far.
+            assert!(
+                (130.0..150.0).contains(expected_at_reset),
+                "{expected_at_reset}"
+            );
+            assert_eq!(method, "profile");
+            assert_eq!(*profile_windows, 2);
+            assert!(scale.is_some());
+            assert_eq!(*unattributed, 0.0);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        poll.log.contains("weekly_scoped:Fable blocked"),
+        "{}",
+        poll.log
+    );
+
+    let path = dir.path().join("state.json");
+    assert_eq!(read_state(&path).unwrap(), poll.state);
+    let json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(json["version"], 2);
+    assert_eq!(json["forecasts"]["weekly_scoped:Fable"]["state"], "blocked");
+    assert_eq!(json["forecasts"]["weekly_all"]["state"], "projected");
+
+    // A later poll reads nothing new, and a restart doesn't ingest the logs again.
+    let later = t0() + SignedDuration::from_mins(5);
+    let poll = p
+        .poll(later, valid_credentials(), fixture_at(later))
+        .unwrap();
+    assert_eq!(poll.state.ingest.as_ref().unwrap().new_buckets, 0);
+    drop(p);
+    let mut p = poller(dir.path())
+        .with_projects(dir.path().join("projects"))
+        .unwrap();
+    let expired = t0() + SignedDuration::from_hours(9);
+    let poll = p
+        .poll(expired, valid_credentials(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(poll.state.ingest.as_ref().unwrap().files_read, 0);
+    assert_eq!(poll.state.status, Status::Stale);
+    assert!(matches!(
+        poll.state.forecasts["weekly_all"],
+        Some(LimitForecast::Projected { .. })
+    ));
+}
+
+#[test]
+fn an_ingest_error_is_reported_and_the_forecast_still_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = poller(dir.path())
+        .with_projects(dir.path().join("missing"))
+        .unwrap();
+    let poll = p
+        .poll(t0(), valid_credentials(), |_| {
+            Err(ApiError::Transport("down".into()))
+        })
+        .unwrap();
+    assert!(poll.state.forecasts.is_empty());
+    assert!(poll.state.ingest.as_ref().unwrap().error.is_some());
+    assert_eq!(poll.warnings.len(), 1, "{:?}", poll.warnings);
+
+    let poll = p.poll(t0(), valid_credentials(), fixture_at(t0())).unwrap();
+    let ingest = poll.state.ingest.as_ref().unwrap();
+    assert!(ingest.error.as_deref().unwrap().contains("missing"));
+    assert_eq!(ingest.usage_through, None);
+    // Without usage the weekly limit falls back to the linear pace on the reading.
+    match &poll.state.forecasts["weekly_all"] {
+        Some(LimitForecast::Projected { method, scale, .. }) => {
+            assert_eq!(method, "linear");
+            assert_eq!(*scale, None);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        read_state(&dir.path().join("state.json")).unwrap(),
+        poll.state
+    );
 }

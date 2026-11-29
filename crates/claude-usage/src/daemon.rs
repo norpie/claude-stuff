@@ -1,25 +1,41 @@
-//! The poll loop: fetch the usage, record it, and keep `state.json` current for readers.
+//! The poll loop: fetch the usage, record it, ingest the JSONL logs, forecast each limit, and keep
+//! `state.json` current for readers.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
-use crate::api::{self, ApiError, Credentials, Snapshot};
+use crate::api::{self, ApiError, Credentials, Limit, Snapshot};
+use crate::jsonl::{Bucket, Ingester};
+use crate::predict::{self, Forecast, LimitSpec, Method, Params, Scope, Usage, Weights};
 use crate::store::{DB_FILE, Store};
 
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(5 * 60);
 pub const MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
 pub const STATE_FILE: &str = "state.json";
-pub const STATE_VERSION: u32 = 1;
+pub const STATE_VERSION: u32 = 2;
+/// How far back the forecast reads readings and token buckets. Past windows are weighted down by
+/// half every two windows, so the eighth back counts for under a tenth of the first.
+pub const HISTORY: SignedDuration = SignedDuration::from_hours(8 * 7 * 24);
+
+/// `$CLAUDE_CONFIG_DIR/projects`, or `~/.claude/projects`.
+pub fn default_projects_dir() -> Option<PathBuf> {
+    match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir).join("projects")),
+        _ => Some(PathBuf::from(std::env::var_os("HOME")?).join(".claude/projects")),
+    }
+}
 
 /// What a poll came to, as far as the timing of the next one is concerned.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +128,144 @@ pub struct State {
     pub next_poll_at: Timestamp,
     /// The latest successful reading, kept through later failures.
     pub snapshot: Option<Snapshot>,
+    /// One entry per limit in `snapshot`, keyed by [`limit_key`]; null when the limit couldn't be
+    /// forecast.
+    pub forecasts: BTreeMap<String, Option<LimitForecast>>,
+    /// The JSONL ingest of this poll; null when the daemon doesn't read the logs.
+    pub ingest: Option<IngestState>,
+}
+
+/// `kind`, or `kind:model` for a limit scoped to a model, e.g. `weekly_scoped:Fable`.
+pub fn limit_key(limit: &Limit) -> String {
+    let kind = String::from(limit.kind.clone());
+    match &limit.model {
+        Some(m) => format!("{kind}:{m}"),
+        None => kind,
+    }
+}
+
+/// A [`Forecast`] as written into `state.json`. Percentages are of the limit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum LimitForecast {
+    /// The last reading is at 100%.
+    Blocked { until: Timestamp },
+    Projected {
+        resets_at: Timestamp,
+        /// The last reading plus the calibrated usage since it.
+        current: f64,
+        expected_at_reset: f64,
+        /// About one standard deviation of `expected_at_reset`.
+        spread: f64,
+        /// Past windows the spread comes from; with none it is half the expected remainder.
+        residuals: usize,
+        /// When it reaches 100%, if it does before the reset.
+        crosses_at: Option<Timestamp>,
+        /// Percent per remaining day that lands exactly at 100% at the reset.
+        daily_budget: f64,
+        /// `profile` or `linear`.
+        method: String,
+        /// Past windows in the profile; 0 for `linear`.
+        profile_windows: usize,
+        /// The current window's usage against the profile so far; 1 for `linear`.
+        intensity: f64,
+        /// Percent per dollar of usage at list price; null when no reading could be matched to
+        /// usage.
+        scale: Option<f64>,
+        /// `scale` is only a lower bound, from readings at 100%.
+        scale_lower_bound: bool,
+        /// Percent of the current window from outside Claude Code on this machine.
+        unattributed: f64,
+    },
+}
+
+impl From<Forecast> for LimitForecast {
+    fn from(f: Forecast) -> Self {
+        match f {
+            Forecast::Blocked { until } => Self::Blocked { until },
+            Forecast::Projected(p) => {
+                let (method, profile_windows, intensity) = match p.method {
+                    Method::Profile { windows, intensity } => ("profile", windows, intensity),
+                    Method::Linear => ("linear", 0, 1.0),
+                };
+                Self::Projected {
+                    resets_at: p.resets_at,
+                    current: p.current,
+                    expected_at_reset: p.expected_at_reset,
+                    spread: p.spread,
+                    residuals: p.residuals,
+                    crosses_at: p.crosses_at,
+                    daily_budget: p.daily_budget,
+                    method: method.into(),
+                    profile_windows,
+                    intensity,
+                    scale: p.calibration.as_ref().map(|c| c.scale),
+                    scale_lower_bound: p.calibration.is_some_and(|c| c.lower_bound_only),
+                    unattributed: p.unattributed,
+                }
+            }
+        }
+    }
+}
+
+/// What a poll's JSONL ingest did.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IngestState {
+    /// Files read past their last offset.
+    pub files_read: usize,
+    /// Minute buckets that got new tokens.
+    pub new_buckets: usize,
+    pub malformed_lines: usize,
+    /// The latest minute with tokens in the store.
+    pub usage_through: Option<Timestamp>,
+    /// Why the ingest failed; the store keeps what earlier polls ingested.
+    pub error: Option<String>,
+}
+
+/// Forecasts every limit of `latest` at `now`, from the snapshots and buckets of the last
+/// [`HISTORY`] and the time the bucket history starts. The one place the daemon calls the
+/// predictor. A limit the predictor can't forecast (or panics on) gets `None`, logged to
+/// `errors`.
+pub fn forecasts(
+    now: Timestamp,
+    latest: &Snapshot,
+    snapshots: &[Snapshot],
+    buckets: &[Bucket],
+    coverage_start: Option<Timestamp>,
+    errors: &mut Vec<String>,
+) -> BTreeMap<String, Option<LimitForecast>> {
+    let weights = Weights::default();
+    let spec = LimitSpec::default();
+    let params = Params::default();
+    latest
+        .limits
+        .iter()
+        .map(|limit| {
+            let key = limit_key(limit);
+            let result = panic::catch_unwind(AssertUnwindSafe(|| {
+                let readings = predict::readings(snapshots, &limit.kind, limit.model.as_deref());
+                let mut usage = Usage::from_buckets(buckets, &weights, &Scope::for_limit(limit));
+                if let Some(start) = coverage_start {
+                    usage = usage.with_coverage_start(start);
+                }
+                predict::forecast(now, &spec, &readings, &usage, &params)
+            }));
+            let forecast = match result {
+                Ok(Some(f)) => Some(f.into()),
+                Ok(None) => {
+                    errors.push(format!(
+                        "{key}: no reading with a reset time to forecast from"
+                    ));
+                    None
+                }
+                Err(_) => {
+                    errors.push(format!("{key}: the predictor panicked"));
+                    None
+                }
+            };
+            (key, forecast)
+        })
+        .collect()
 }
 
 /// Writes `state` to `path` through a temporary file in the same directory and a rename, so a reader
@@ -141,6 +295,8 @@ pub struct Poll {
     pub state: State,
     /// One line for the log; never holds the token.
     pub log: String,
+    /// Ingest and forecast problems that didn't stop the poll, one log line each.
+    pub warnings: Vec<String>,
 }
 
 /// The daemon's state between polls, without the network or the clock.
@@ -151,6 +307,7 @@ pub struct Poller {
     max_backoff: Duration,
     backoff: Backoff,
     last: Option<Snapshot>,
+    projects: Option<(PathBuf, Ingester)>,
 }
 
 impl Poller {
@@ -169,7 +326,16 @@ impl Poller {
             max_backoff,
             backoff: Backoff::default(),
             last,
+            projects: None,
         })
+    }
+
+    /// Ingests the JSONL logs under `dir` on every poll, carrying on from the state saved in the
+    /// store.
+    pub fn with_projects(mut self, dir: PathBuf) -> anyhow::Result<Self> {
+        let ingester = self.store.load_ingester()?;
+        self.projects = Some((dir, ingester));
+        Ok(self)
     }
 
     pub fn store(&self) -> &Store {
@@ -217,6 +383,14 @@ impl Poller {
             Err(e) => (Status::Error, Some(e.to_string())),
         };
 
+        let mut warnings = Vec::new();
+        let started = Instant::now();
+        let ingest = self.ingest(&mut warnings);
+        let ingest_time = started.elapsed();
+        let started = Instant::now();
+        let forecasts = self.forecast(now, &mut warnings);
+        let forecast_time = started.elapsed();
+
         let state = State {
             version: STATE_VERSION,
             status,
@@ -225,16 +399,77 @@ impl Poller {
             last_attempt_at: now,
             next_poll_at,
             snapshot: self.last.clone(),
+            forecasts,
+            ingest,
         };
         write_state(&self.state_path, &state)?;
 
-        let log = log_line(&state, delay, self.backoff);
+        let mut log = log_line(&state, delay, self.backoff);
+        log.push_str(&format!(
+            "; ingest {}ms, forecast {}ms",
+            ingest_time.as_millis(),
+            forecast_time.as_millis()
+        ));
         Ok(Poll {
             outcome,
             delay,
             state,
             log,
+            warnings,
         })
+    }
+
+    fn ingest(&mut self, warnings: &mut Vec<String>) -> Option<IngestState> {
+        let (dir, ingester) = self.projects.as_mut()?;
+        let (batch, error) = match self.store.ingest(ingester, dir) {
+            Ok(batch) => (batch, None),
+            Err(e) => {
+                let msg = format!("{e:#}");
+                warnings.push(format!("ingest: {msg}"));
+                (Default::default(), Some(msg))
+            }
+        };
+        let usage_through = match self.store.bucket_span() {
+            Ok(span) => span.map(|(_, last)| last),
+            Err(e) => {
+                warnings.push(format!("ingest: {e:#}"));
+                None
+            }
+        };
+        Some(IngestState {
+            files_read: batch.files_read,
+            new_buckets: batch.buckets.len(),
+            malformed_lines: batch.malformed_lines,
+            usage_through,
+            error,
+        })
+    }
+
+    fn forecast(
+        &self,
+        now: Timestamp,
+        warnings: &mut Vec<String>,
+    ) -> BTreeMap<String, Option<LimitForecast>> {
+        let Some(latest) = &self.last else {
+            return BTreeMap::new();
+        };
+        let from = now.checked_sub(HISTORY).unwrap_or(Timestamp::MIN);
+        let loaded = (|| {
+            let snapshots = self.store.snapshots(from, now)?;
+            let buckets = self.store.buckets(from)?;
+            let span = self.store.bucket_span()?;
+            anyhow::Ok((snapshots, buckets, span))
+        })();
+        match loaded {
+            Ok((snapshots, buckets, span)) => {
+                let coverage_start = span.map(|(first, _)| first.max(from));
+                forecasts(now, latest, &snapshots, &buckets, coverage_start, warnings)
+            }
+            Err(e) => {
+                warnings.push(format!("forecast: {e:#}"));
+                latest.limits.iter().map(|l| (limit_key(l), None)).collect()
+            }
+        }
     }
 }
 
@@ -264,6 +499,20 @@ fn log_line(state: &State, delay: Duration, backoff: Backoff) -> String {
         (_, _, Some(msg)) => line.push_str(&format!(": {msg}")),
         _ => {}
     }
+    if !state.forecasts.is_empty() {
+        let parts: Vec<String> = state
+            .forecasts
+            .iter()
+            .map(|(key, f)| match f {
+                Some(LimitForecast::Blocked { .. }) => format!("{key} blocked"),
+                Some(LimitForecast::Projected {
+                    expected_at_reset, ..
+                }) => format!("{key} {expected_at_reset:.0}%"),
+                None => format!("{key} -"),
+            })
+            .collect();
+        line.push_str(&format!("; at reset {}", parts.join(", ")));
+    }
     line.push_str(&format!("; next poll in {}s", delay.as_secs()));
     if backoff.failures > 0 {
         line.push_str(&format!(" ({} failed in a row)", backoff.failures));
@@ -276,6 +525,7 @@ pub struct Config {
     pub credentials_path: PathBuf,
     pub base_url: String,
     pub interval: Duration,
+    pub projects_dir: PathBuf,
 }
 
 /// Polls until SIGTERM or SIGINT. Logs one line per poll to stderr.
@@ -301,11 +551,13 @@ pub fn run(config: Config) -> anyhow::Result<()> {
         config.state_dir.join(STATE_FILE),
         config.interval,
         MAX_BACKOFF.max(config.interval),
-    )?;
+    )?
+    .with_projects(config.projects_dir.clone())?;
 
     eprintln!(
-        "claude-usage daemon: state in {}, polling every {}s",
+        "claude-usage daemon: state in {}, logs from {}, polling every {}s",
         config.state_dir.display(),
+        config.projects_dir.display(),
         config.interval.as_secs()
     );
     loop {
@@ -313,6 +565,9 @@ pub fn run(config: Config) -> anyhow::Result<()> {
         let poll = poller.poll(Timestamp::now(), credentials, |c| {
             api::fetch(&config.base_url, c)
         })?;
+        for warning in &poll.warnings {
+            eprintln!("warning: {warning}");
+        }
         eprintln!("{}", poll.log);
         match rx.recv_timeout(poll.delay) {
             Ok(signal) => {
