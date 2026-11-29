@@ -180,3 +180,8 @@ Milestone 2 is the desktop app, planned once this one is done.
   factor fitted, `weekly_all` now projects 99% at reset. The service's first poll, 8 s later, got a 429
   and backs off 10 minutes. Stage 6's exit is met. Left: stage 2's hour-long run (on the service, from
   21:08) and stage 4's week of readings (until about 2026-12-06).
+- 22:04 The user expects to run out in 8–9 h at the current pace; the tooltip said Wednesday 17:35.
+  Readings since 20:41 climb 2.7–3%/h (6–7 h for the 18% left). Likely cause: decision 9 projects from the
+  non-Fable models with a 48 h intensity half-life, while Opus took over Fable's work only once Fable
+  blocked. Worker on it (`briefs/m1-pace.md`): measure intensity since the block, a shorter half-life, and
+  a current-pace run-out in `state.json` and the tooltip.
