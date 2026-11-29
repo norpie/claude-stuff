@@ -658,6 +658,8 @@ impl Poller {
         let Some(latest) = &self.last else {
             return Default::default();
         };
+        // `now` was taken before the fetch, so the reading just stored is a little after it.
+        let now = now.max(latest.fetched_at);
         let from = now.checked_sub(HISTORY).unwrap_or(Timestamp::MIN);
         let loaded = (|| {
             let snapshots = self.store.snapshots(from, now)?;

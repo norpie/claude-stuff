@@ -179,6 +179,18 @@ fn a_successful_poll_is_recorded_and_written_out() {
 }
 
 #[test]
+fn the_first_reading_is_forecast_although_fetched_after_the_poll_began() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = poller(dir.path());
+    let fetched = t0() + SignedDuration::from_millis(700);
+    let poll = p
+        .poll(t0(), valid_credentials(), fixture_at(fetched))
+        .unwrap();
+    assert!(poll.warnings.is_empty(), "{:?}", poll.warnings);
+    assert!(poll.state.forecasts.values().all(Option::is_some));
+}
+
+#[test]
 fn an_expired_token_is_not_sent_and_the_last_reading_goes_stale() {
     let dir = tempfile::tempdir().unwrap();
     let mut p = poller(dir.path());
