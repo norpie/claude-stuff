@@ -1,4 +1,4 @@
-use claude_usage::api::{Limit, LimitKind, ScopedShare, Snapshot, parse_response};
+use claude_usage::api::{Limit, LimitKind, ScopedShare, Snapshot, parse_snapshot};
 use claude_usage::jsonl::{Bucket, Counts};
 use claude_usage::predict::{
     Exclusion, Forecast, LimitSpec, ModelFactor, Params, Projection, Reading, Scope, ShareReading,
@@ -169,22 +169,20 @@ fn no_scoped_usage_or_no_share_gives_no_factor() {
 fn share_readings_come_from_the_fixture() {
     let body = include_str!("fixtures/usage-2026-11-29.json");
     let fetched: Timestamp = "2026-11-29T19:13:45Z".parse().unwrap();
-    let r = parse_response(body, fetched).unwrap();
-    let s = share_reading(&r.snapshot, &r.scoped_shares).unwrap();
+    let snapshot = parse_snapshot(body, fetched).unwrap();
+    let s = share_reading(&snapshot).unwrap();
     assert_eq!(s.at, fetched);
     assert_eq!(s.weekly, 77.0);
     assert_eq!(s.unattributed, 0.0);
     assert_eq!(s.shares, [(fable(), 50.0)]);
-    let no_model = ScopedShare {
-        model: None,
-        ..r.scoped_shares[0].clone()
+    let no_model = Snapshot {
+        scoped_shares: vec![ScopedShare {
+            model: None,
+            ..snapshot.scoped_shares[0].clone()
+        }],
+        ..snapshot
     };
-    assert!(
-        share_reading(&r.snapshot, &[no_model])
-            .unwrap()
-            .shares
-            .is_empty()
-    );
+    assert!(share_reading(&no_model).unwrap().shares.is_empty());
 }
 
 /// Three past weeks and this one up to hour 84 of Opus and Fable at $4 and $8 an hour, with Fable
@@ -297,6 +295,7 @@ fn forecast_limits_fits_the_factor_and_excludes_the_blocked_model() {
                 limit(LimitKind::Other("monthly".into()), None, 1.0),
             ],
             breakdown: None,
+            scoped_shares: vec![],
         })
         .collect();
     // Fable's share says it costs twice its list-price ratio: of 0.02 * $12/h, $8/h is Fable.
@@ -351,6 +350,7 @@ fn reset_times_are_rounded_to_the_minute() {
             ..limit(LimitKind::WeeklyAll, None, 10.0)
         }],
         breakdown: None,
+        scoped_shares: vec![],
     };
     let rs = readings(
         &[

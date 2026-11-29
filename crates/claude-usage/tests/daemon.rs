@@ -160,6 +160,7 @@ fn a_successful_poll_is_recorded_and_written_out() {
         next_poll_at: t0() + SignedDuration::from_mins(5),
         snapshot: Some(parse_snapshot(FIXTURE, t0()).unwrap()),
         forecasts: poll.state.forecasts.clone(),
+        factors: poll.state.factors.clone(),
         ingest: None,
     };
     let keys: Vec<_> = want.forecasts.keys().collect();
@@ -312,6 +313,7 @@ fn the_state_file_is_replaced_whole() {
         next_poll_at: t0(),
         snapshot: None,
         forecasts: BTreeMap::new(),
+        factors: BTreeMap::new(),
         ingest: None,
     };
     write_state(&path, &state).unwrap();
@@ -383,9 +385,13 @@ fn a_poll_ingests_the_logs_and_writes_a_forecast_per_limit() {
             profile_windows,
             scale,
             unattributed,
+            excluded,
+            excluded_until,
             ..
         }) => {
             assert_eq!(*resets_at, resets);
+            assert_eq!(excluded, &["fable"]);
+            assert_eq!(*excluded_until, Some(resets));
             assert!((current - 77.0).abs() < 1e-9, "{current}");
             // Steady use: about the same rate for the 3.2 days left as for the 3.8 days so far.
             assert!(
@@ -412,6 +418,8 @@ fn a_poll_ingests_the_logs_and_writes_a_forecast_per_limit() {
     assert_eq!(json["version"], 2);
     assert_eq!(json["forecasts"]["weekly_scoped:Fable"]["state"], "blocked");
     assert_eq!(json["forecasts"]["weekly_all"]["state"], "projected");
+    assert_eq!(json["forecasts"]["weekly_all"]["excluded"][0], "fable");
+    assert!(json["factors"].is_object());
 
     // A later poll reads nothing new, and a restart doesn't ingest the logs again.
     let later = t0() + SignedDuration::from_mins(5);

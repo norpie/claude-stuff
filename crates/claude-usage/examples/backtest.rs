@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
-use claude_usage::api::{Limit, LimitKind, parse_response};
+use claude_usage::api::{Limit, LimitKind, parse_snapshot};
 use claude_usage::jsonl::{Bucket, Ingester, totals_by_model};
 use claude_usage::predict::backtest::{replay, score, score_by_hours, synthetic_readings};
 use claude_usage::predict::{
@@ -45,9 +45,8 @@ fn main() -> anyhow::Result<()> {
     println!("{} buckets, {first} to {last}", batch.buckets.len());
 
     let fixture_at: Timestamp = FIXTURE_AT.parse()?;
-    let response = parse_response(FIXTURE, fixture_at)?;
-    let shares = [share_reading(&response.snapshot, &response.scoped_shares)
-        .context("no share reading in the fixture")?];
+    let fixture = parse_snapshot(FIXTURE, fixture_at)?;
+    let shares = [share_reading(&fixture).context("no share reading in the fixture")?];
     let spec = LimitSpec::default();
     let base = Weights::default();
     let factors = fit_factors(&shares, &batch.buckets, &base, &spec, fixture_at);
@@ -59,9 +58,9 @@ fn main() -> anyhow::Result<()> {
         section(&batch.buckets, weights, first, last, fixture_at)?;
     }
 
-    let mut snapshots = vec![response.snapshot.clone()];
+    let mut snapshots = vec![fixture.clone()];
     for (at, percent) in READINGS {
-        let mut s = response.snapshot.clone();
+        let mut s = fixture.clone();
         s.fetched_at = at.parse()?;
         s.breakdown = None;
         for l in &mut s.limits {
@@ -90,7 +89,7 @@ fn main() -> anyhow::Result<()> {
             &Params::default(),
         );
         println!("  {label}:");
-        for (l, lf) in response.snapshot.limits.iter().zip(&f.limits) {
+        for (l, lf) in fixture.limits.iter().zip(&f.limits) {
             let excluded = if lf.excluded.is_empty() {
                 String::new()
             } else {
@@ -103,7 +102,7 @@ fn main() -> anyhow::Result<()> {
     let rs = claude_usage::predict::readings(&snapshots, &LimitKind::WeeklyAll, None);
     let f = claude_usage::predict::forecast(now, &spec, &rs, &all, &Params::default());
     println!("  fitted factor, without decision 9:");
-    print_forecast(&response.snapshot.limits[0], f.as_ref(), "");
+    print_forecast(&fixture.limits[0], f.as_ref(), "");
 
     let since_fixture = all.between(fixture_at, "2026-11-29T19:37:45Z".parse()?);
     let fable_since = Usage::from_buckets(&batch.buckets, &fitted, &Scope::Model("fable".into()))

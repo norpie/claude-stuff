@@ -15,7 +15,7 @@ use anyhow::{Context, bail};
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::api::{Breakdown, BreakdownRow, Limit, LimitKind, Severity, Snapshot};
+use crate::api::{Breakdown, BreakdownRow, Limit, LimitKind, ScopedShare, Severity, Snapshot};
 use crate::jsonl::{Batch, Bucket, Counts, FileState, Ingester, Seen};
 
 const MIGRATIONS: &[&str] = &[
@@ -82,6 +82,17 @@ CREATE TABLE ingest_seen (
     cache_read INTEGER NOT NULL,
     PRIMARY KEY (key, model)
 ) WITHOUT ROWID;
+"#,
+    r#"
+CREATE TABLE scoped_shares (
+    snapshot_id INTEGER NOT NULL REFERENCES snapshots (id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    model TEXT,
+    used_percent REAL,
+    allowance_percent REAL,
+    PRIMARY KEY (snapshot_id, position)
+);
 "#,
 ];
 
@@ -210,6 +221,21 @@ impl Store {
                 params![id, i, r.key, r.display_name, r.percent, r.percent_of_limit],
             )?;
         }
+        for (i, sh) in s.scoped_shares.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO scoped_shares (snapshot_id, position, kind, model, used_percent,
+                     allowance_percent)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    id,
+                    i,
+                    String::from(sh.kind.clone()),
+                    sh.model,
+                    sh.used_percent_of_weekly,
+                    sh.allowance_percent_of_weekly,
+                ],
+            )?;
+        }
         tx.commit()?;
         Ok(id)
     }
@@ -269,10 +295,19 @@ impl Store {
             None
         };
 
+        let mut stmt = self.conn.prepare(
+            "SELECT kind, model, used_percent, allowance_percent
+             FROM scoped_shares WHERE snapshot_id = ?1 ORDER BY position",
+        )?;
+        let scoped_shares = stmt
+            .query_map([id], share_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
         Ok(Some(Snapshot {
             fetched_at: ts(fetched_at)?,
             limits,
             breakdown,
+            scoped_shares,
         }))
     }
 
@@ -359,6 +394,17 @@ impl Store {
             rows.entry(id).or_default().push(row);
         }
 
+        let mut shares: HashMap<i64, Vec<ScopedShare>> = HashMap::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT h.kind, h.model, h.used_percent, h.allowance_percent, h.snapshot_id
+             FROM scoped_shares h JOIN snapshots s ON s.id = h.snapshot_id
+             WHERE s.fetched_at BETWEEN ?1 AND ?2 ORDER BY h.snapshot_id, h.position",
+        )?;
+        for row in stmt.query_map(range, |r| Ok((r.get::<_, i64>(4)?, share_from_row(r)?)))? {
+            let (id, share) = row?;
+            shares.entry(id).or_default().push(share);
+        }
+
         heads
             .into_iter()
             .map(
@@ -376,6 +422,7 @@ impl Store {
                         fetched_at: ts(fetched_at)?,
                         limits: limits.remove(&id).unwrap_or_default(),
                         breakdown,
+                        scoped_shares: shares.remove(&id).unwrap_or_default(),
                     })
                 },
             )
@@ -572,6 +619,15 @@ fn limit_from_row(r: &Row) -> rusqlite::Result<Limit> {
             .transpose()?,
         severity: r.get::<_, Option<String>>(6)?.map(Severity::from),
         active: r.get(7)?,
+    })
+}
+
+fn share_from_row(r: &Row) -> rusqlite::Result<ScopedShare> {
+    Ok(ScopedShare {
+        kind: LimitKind::from(r.get::<_, String>(0)?),
+        model: r.get(1)?,
+        used_percent_of_weekly: r.get(2)?,
+        allowance_percent_of_weekly: r.get(3)?,
     })
 }
 

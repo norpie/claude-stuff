@@ -3,7 +3,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use claude_usage::api::{LimitKind, Snapshot, parse_snapshot};
+use claude_usage::api::{LimitKind, ScopedShare, Snapshot, parse_snapshot};
 use claude_usage::jsonl::{Counts, Ingester, totals_by_model};
 use claude_usage::store::{SCHEMA_VERSION, Store};
 use jiff::{SignedDuration, Timestamp};
@@ -43,6 +43,7 @@ fn a_snapshot_without_limits_or_breakdown_round_trips() {
         fetched_at: t0(),
         limits: vec![],
         breakdown: None,
+        scoped_shares: vec![],
     };
     store.insert(&s).unwrap();
     assert_eq!(store.latest().unwrap(), Some(s));
@@ -167,7 +168,8 @@ fn tables(path: &Path) -> Vec<String> {
 fn a_schema_1_database_is_upgraded_and_keeps_its_snapshots() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("usage.db");
-    let s = parse_snapshot(FIXTURE, t0()).unwrap();
+    let mut s = parse_snapshot(FIXTURE, t0()).unwrap();
+    s.scoped_shares.clear();
     {
         let mut v1 = Store::open_at_version(&path, 1).unwrap();
         assert_eq!(v1.schema_version().unwrap(), 1);
@@ -176,8 +178,8 @@ fn a_schema_1_database_is_upgraded_and_keeps_its_snapshots() {
     assert!(!tables(&path).contains(&"token_buckets".to_string()));
 
     let store = Store::open(&path).unwrap();
-    assert_eq!(SCHEMA_VERSION, 2);
-    assert_eq!(store.schema_version().unwrap(), 2);
+    assert_eq!(SCHEMA_VERSION, 3);
+    assert_eq!(store.schema_version().unwrap(), 3);
     assert_eq!(store.latest().unwrap(), Some(s));
     assert!(store.buckets(Timestamp::MIN).unwrap().is_empty());
     assert!(store.bucket_span().unwrap().is_none());
@@ -187,6 +189,56 @@ fn a_schema_1_database_is_upgraded_and_keeps_its_snapshots() {
     for t in ["ingest_files", "ingest_seen", "token_buckets"] {
         assert!(tables(&path).contains(&t.to_string()), "{t}");
     }
+}
+
+#[test]
+fn a_schema_2_database_is_upgraded_and_keeps_its_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.db");
+    let mut s = parse_snapshot(FIXTURE, t0()).unwrap();
+    let shares = std::mem::take(&mut s.scoped_shares);
+    assert!(!shares.is_empty());
+    {
+        let mut v2 = Store::open_at_version(&path, 2).unwrap();
+        v2.insert(&s).unwrap();
+    }
+    assert!(!tables(&path).contains(&"scoped_shares".to_string()));
+
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 3);
+    assert_eq!(store.latest().unwrap(), Some(s));
+
+    let next = Snapshot {
+        fetched_at: t0() + SignedDuration::from_mins(5),
+        scoped_shares: shares,
+        ..parse_snapshot(FIXTURE, t0()).unwrap()
+    };
+    store.insert(&next).unwrap();
+    assert_eq!(store.latest().unwrap(), Some(next));
+}
+
+#[test]
+fn shares_round_trip_through_latest_and_the_range_query() {
+    let mut store = Store::open_in_memory().unwrap();
+    let a = parse_snapshot(FIXTURE, t0()).unwrap();
+    assert_eq!(a.scoped_shares.len(), 1);
+    let mut b = snapshot_at(t0() + SignedDuration::from_mins(5), 78.0);
+    b.scoped_shares.push(ScopedShare {
+        kind: LimitKind::WeeklyScoped,
+        model: None,
+        used_percent_of_weekly: None,
+        allowance_percent_of_weekly: Some(10.0),
+    });
+    let c = Snapshot {
+        scoped_shares: vec![],
+        ..snapshot_at(t0() + SignedDuration::from_mins(10), 79.0)
+    };
+    for s in [&a, &b, &c] {
+        store.insert(s).unwrap();
+    }
+    assert_eq!(store.latest().unwrap().as_ref(), Some(&c));
+    let all = store.snapshots(t0(), c.fetched_at).unwrap();
+    assert_eq!(all, [a, b, c]);
 }
 
 #[test]
