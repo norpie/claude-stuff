@@ -153,6 +153,7 @@ pub fn limit_key(limit: &Limit) -> String {
 /// A [`Forecast`] as written into `state.json`. Percentages are of the limit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
+#[allow(clippy::large_enum_variant)]
 pub enum LimitForecast {
     /// The last reading is at 100%.
     Blocked { until: Timestamp },
@@ -167,6 +168,9 @@ pub enum LimitForecast {
         residuals: usize,
         /// When it reaches 100%, if it does before the reset.
         crosses_at: Option<Timestamp>,
+        /// When `expected_at_reset + spread`'s path reaches 100%, if it does before the reset.
+        #[serde(default)]
+        upper_crosses_at: Option<Timestamp>,
         /// Percent per remaining day that lands exactly at 100% at the reset.
         daily_budget: f64,
         /// `profile` or `linear`.
@@ -180,14 +184,25 @@ pub enum LimitForecast {
         scale: Option<f64>,
         /// `scale` is only a lower bound, from readings at 100%.
         scale_lower_bound: bool,
-        /// Percent of the current window from outside Claude Code on this machine.
+        /// Percent of the current window the breakdown puts outside Claude Code: the lower bound
+        /// of `elsewhere`.
         unattributed: f64,
+        /// Percent of the current window the local tokens don't explain: claude.ai, and Claude
+        /// Code on other machines.
+        #[serde(default)]
+        elsewhere: f64,
         /// Scoped models whose usage is left out of the remainder while their limit is blocked.
         #[serde(default)]
         excluded: Vec<String>,
         /// Until when `excluded` is left out.
         #[serde(default)]
         excluded_until: Option<Timestamp>,
+        /// Percent an hour over the last two hours, of the models that can still be used.
+        #[serde(default)]
+        pace_per_hour: Option<f64>,
+        /// When it reaches 100% at `pace_per_hour`, if it does before the reset.
+        #[serde(default)]
+        pace_crosses_at: Option<Timestamp>,
     },
 }
 
@@ -207,6 +222,7 @@ impl LimitForecast {
                     spread: p.spread,
                     residuals: p.residuals,
                     crosses_at: p.crosses_at,
+                    upper_crosses_at: p.upper_crosses_at,
                     daily_budget: p.daily_budget,
                     method: method.into(),
                     profile_windows,
@@ -214,8 +230,11 @@ impl LimitForecast {
                     scale: p.calibration.as_ref().map(|c| c.scale),
                     scale_lower_bound: p.calibration.is_some_and(|c| c.lower_bound_only),
                     unattributed: p.unattributed,
+                    elsewhere: p.elsewhere,
                     excluded,
                     excluded_until: p.excluded_until,
+                    pace_per_hour: p.pace_per_hour,
+                    pace_crosses_at: p.pace_crosses_at,
                 }
             }
         }

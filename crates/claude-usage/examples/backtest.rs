@@ -57,6 +57,7 @@ fn main() -> anyhow::Result<()> {
         println!("\n######## {label} ########");
         section(&batch.buckets, weights, first, last, fixture_at)?;
     }
+    half_lives(&batch.buckets, &fitted, first, fixture_at)?;
 
     let mut snapshots = vec![fixture.clone()];
     for (at, percent) in READINGS {
@@ -250,6 +251,67 @@ fn section(
         .map(|(from, s)| format!("d{} {:.1}/{:.1}", from / 24.0 + 1.0, s.predictor, s.linear))
         .collect();
     println!("  by day (predictor/linear): {}", days.join("  "));
+    Ok(())
+}
+
+/// The replay at the fitted factor for several intensity half-lives, the rest of the parameters
+/// at their defaults.
+fn half_lives(
+    buckets: &[Bucket],
+    weights: &Weights,
+    first: Timestamp,
+    reading_at: Timestamp,
+) -> anyhow::Result<()> {
+    let spec = LimitSpec::default();
+    let reset: Timestamp = "2026-12-02T23:00:00Z".parse()?;
+    let all = Usage::from_buckets(buckets, weights, &Scope::All).with_coverage_start(first);
+    let reading = Reading {
+        at: reading_at,
+        percent: 77.0,
+        resets_at: reset,
+        unattributed: Some(0.0),
+    };
+    let scale = calibrate(&[reading], &all, &spec, reading_at)
+        .context("no calibration")?
+        .scale;
+    let mut ends = Vec::new();
+    let mut end = reset - spec.window;
+    while end - spec.window >= first {
+        ends.push(end);
+        end -= spec.window;
+    }
+    ends.reverse();
+    let readings = synthetic_readings(&all, scale, &ends, &spec, SignedDuration::from_hours(1));
+    println!(
+        "
+== weekly_all replay at the fitted factor, by intensity half-life =="
+    );
+    for hours in [6, 12, 24, 48, 96] {
+        let params = Params {
+            intensity_half_life: SignedDuration::from_hours(hours),
+            ..Params::default()
+        };
+        let points = replay(
+            &readings,
+            &all,
+            &spec,
+            &params,
+            SignedDuration::from_hours(6),
+            SignedDuration::from_hours(2),
+        );
+        let s = score(&points);
+        let days: Vec<String> = score_by_hours(&points, 24.0)
+            .iter()
+            .map(|(from, s)| format!("d{} {:.1}", from / 24.0 + 1.0, s.predictor))
+            .collect();
+        println!(
+            "  {hours:3} h: MAE predictor {:.2}  linear {:.2}  ({} points)  {}",
+            s.predictor,
+            s.linear,
+            s.points,
+            days.join(" ")
+        );
+    }
     Ok(())
 }
 

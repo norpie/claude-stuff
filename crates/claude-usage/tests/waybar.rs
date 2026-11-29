@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use claude_usage::daemon::LimitForecast;
 use claude_usage::waybar::{GLYPH, Output, STALE_MARK, read, render};
 use jiff::Timestamp;
 use jiff::tz::{self, TimeZone};
@@ -40,9 +41,11 @@ fn the_tooltip_has_every_limit_the_breakdown_and_the_reading_time() {
     let o = utc("normal.json");
     let expected = "\
 <b>Weekly, all models</b>: 41% now, 62% ± 8 at reset
+  stays under 100% at the expected pace
   budget 19.1% a day to stay under 100%
   resets Wed 2 Dec 22:59
 <b>Weekly, Fable</b>: 55% now, 82% ± 10 at reset
+  stays under 100% at the expected pace
   budget 14.6% a day to stay under 100%
   resets Wed 2 Dec 22:59
 
@@ -216,4 +219,77 @@ fn the_output_is_one_line_of_waybar_json() {
     for key in ["text", "tooltip", "class", "percentage"] {
         assert!(v.get(key).is_some(), "{key} missing from {line}");
     }
+}
+
+#[test]
+fn the_tooltip_has_the_spread_crossing_and_the_current_pace() {
+    let o = utc("pace.json");
+    assert_eq!(o.text, format!("{GLYPH} 82% → 98% · Fable blocked"));
+    let expected = "\
+<b>Weekly, all models</b>: 82% now, 98% ± 9 at reset
+  could reach 100% around Wed 2 Dec 15:00
+  at the last 2 h's pace (2.9% an hour): 100% Mon 30 Nov 04:09
+  budget 5.8% a day to stay under 100%
+  resets Wed 2 Dec 22:59
+<b>Weekly, Fable</b>: blocked until Wed 2 Dec 22:59
+";
+    assert!(o.tooltip.starts_with(expected), "{}", o.tooltip);
+}
+
+#[test]
+fn a_pace_that_does_not_cross_stays_under_100() {
+    let mut state = read(&fixture("pace.json")).unwrap();
+    let Some(Some(LimitForecast::Projected {
+        upper_crosses_at,
+        pace_crosses_at,
+        pace_per_hour,
+        ..
+    })) = state.forecasts.get_mut("weekly_all")
+    else {
+        panic!("weekly_all isn't projected");
+    };
+    *upper_crosses_at = None;
+    *pace_crosses_at = None;
+    *pace_per_hour = Some(0.04);
+    let o = render(Ok(&state), now(), &TimeZone::UTC);
+    assert!(
+        o.tooltip.contains(
+            "  stays under 100% at the expected pace\n  \
+             at the last 2 h's pace (0.0% an hour): stays under 100%\n"
+        ),
+        "{}",
+        o.tooltip
+    );
+}
+
+#[test]
+fn a_state_without_pace_fields_has_no_pace_line() {
+    let o = utc("one-blocked.json");
+    assert!(!o.tooltip.contains("pace ("), "{}", o.tooltip);
+    assert!(
+        o.tooltip.contains("reaches 100% Tue 1 Dec 01:45"),
+        "{}",
+        o.tooltip
+    );
+}
+
+#[test]
+fn usage_elsewhere_gets_a_line_when_there_is_some() {
+    let mut state = read(&fixture("pace.json")).unwrap();
+    let Some(Some(LimitForecast::Projected { elsewhere, .. })) =
+        state.forecasts.get_mut("weekly_all")
+    else {
+        panic!("weekly_all isn't projected");
+    };
+    *elsewhere = 6.2;
+    let o = render(Ok(&state), now(), &TimeZone::UTC);
+    assert!(
+        o.tooltip.contains(
+            "pace (2.9% an hour): 100% Mon 30 Nov 04:09\n  \
+             6% of it from elsewhere (claude.ai, other machines)\n"
+        ),
+        "{}",
+        o.tooltip
+    );
+    assert!(!utc("pace.json").tooltip.contains("elsewhere"));
 }
