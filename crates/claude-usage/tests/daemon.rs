@@ -161,6 +161,7 @@ fn a_successful_poll_is_recorded_and_written_out() {
         snapshot: Some(parse_snapshot(FIXTURE, t0()).unwrap()),
         forecasts: poll.state.forecasts.clone(),
         factors: poll.state.factors.clone(),
+        resets: BTreeMap::new(),
         ingest: None,
         shared: None,
     };
@@ -327,6 +328,7 @@ fn the_state_file_is_replaced_whole() {
         snapshot: None,
         forecasts: BTreeMap::new(),
         factors: BTreeMap::new(),
+        resets: BTreeMap::new(),
         ingest: None,
         shared: None,
     };

@@ -6,7 +6,7 @@
 
 use jiff::Timestamp;
 
-use super::{LimitSpec, Scope, Usage, Weights, readings};
+use super::{LimitReset, LimitSpec, Scope, Usage, Weights, readings};
 use crate::api::{LimitKind, Snapshot};
 use crate::jsonl::Bucket;
 
@@ -66,6 +66,20 @@ pub fn fit_factors(
     spec: &LimitSpec,
     now: Timestamp,
 ) -> Vec<ModelFactor> {
+    fit_factors_with_resets(share_readings, buckets, weights, spec, &[], now)
+}
+
+/// [`fit_factors`] with `weekly_all`'s resets: each model's usage is counted from the latest reset
+/// before the reading that gave it back, and each stretch between resets gives its own latest
+/// reading.
+pub fn fit_factors_with_resets(
+    share_readings: &[ShareReading],
+    buckets: &[Bucket],
+    weights: &Weights,
+    spec: &LimitSpec,
+    resets: &[LimitReset],
+    now: Timestamp,
+) -> Vec<ModelFactor> {
     let base = Weights {
         factors: Vec::new(),
         ..weights.clone()
@@ -91,27 +105,47 @@ pub fn fit_factors(
         .map(|s| Usage::from_buckets(buckets, &base, s))
         .collect();
 
-    // The latest reading per window: whole percents make the rest's part, a difference of two of
-    // them, coarse early in a window, and later readings in the same window add little else.
-    let mut latest: Vec<&ShareReading> = Vec::new();
+    let window_resets = |r: &ShareReading| {
+        let start = r.resets_at.as_second() - spec.window_s();
+        let (resets_at, at) = (r.resets_at, r.at);
+        resets.iter().filter(move |x| {
+            x.resets_at == resets_at && x.event.at.as_second() >= start && x.event.at <= at
+        })
+    };
+    // From when the usage of the models `scope` matches counts toward reading `r`.
+    let counted_from = |r: &ShareReading, scope: &Scope| {
+        let start = r.resets_at.as_second() - spec.window_s();
+        window_resets(r)
+            .filter(|x| x.zeroed == Scope::All || &x.zeroed == scope)
+            .map(|x| x.event.at.as_second())
+            .fold(start, i64::max)
+    };
+
+    // The latest reading per window and stretch between resets: whole percents make the rest's
+    // part, a difference of two of them, coarse early in a window, and later readings in the same
+    // stretch add little else.
+    let mut latest: Vec<(&ShareReading, usize)> = Vec::new();
     for r in share_readings {
         let (at, end) = (r.at.as_second(), r.resets_at.as_second());
         if r.at > now || at < end - spec.window_s() || at >= end || r.weekly >= 100.0 {
             continue;
         }
-        match latest.iter_mut().find(|l| l.resets_at == r.resets_at) {
-            Some(l) if l.at < r.at => *l = r,
+        let stretch = window_resets(r).count();
+        match latest
+            .iter_mut()
+            .find(|(l, n)| l.resets_at == r.resets_at && *n == stretch)
+        {
+            Some((l, _)) if l.at < r.at => *l = r,
             Some(_) => {}
-            None => latest.push(r),
+            None => latest.push((r, stretch)),
         }
     }
 
     // Per scope: (share sum, usage sum, readings); the same for the rest.
     let mut sums = vec![(0.0, 0.0, 0usize); scopes.len()];
     let mut rest_sums = (0.0, 0.0);
-    for r in latest {
-        let (at, end) = (r.at.as_second(), r.resets_at.as_second());
-        let start = end - spec.window_s();
+    for (r, _) in latest {
+        let at = r.at.as_second();
         let mut scoped_total = 0.0;
         for (scope, share) in &r.shares {
             let i = scopes
@@ -119,12 +153,12 @@ pub fn fit_factors(
                 .position(|s| s == scope)
                 .expect("collected above");
             sums[i].0 += share;
-            sums[i].1 += scoped[i].between_s(start, at);
+            sums[i].1 += scoped[i].between_s(counted_from(r, scope), at);
             sums[i].2 += 1;
             scoped_total += share;
         }
         rest_sums.0 += (r.weekly - r.unattributed - scoped_total).max(0.0);
-        rest_sums.1 += rest.between_s(start, at);
+        rest_sums.1 += rest.between_s(counted_from(r, &Scope::All), at);
     }
     let (rest_share, rest_usage) = rest_sums;
     if rest_share <= 0.0 || rest_usage <= 0.0 {

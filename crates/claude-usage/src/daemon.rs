@@ -21,7 +21,8 @@ use signal_hook::iterator::Signals;
 use crate::api::{self, ApiError, Credentials, Limit, Snapshot};
 use crate::jsonl::{Bucket, Ingester};
 use crate::predict::{
-    self, Forecast, LimitForecast as PredictedLimit, Method, Params, Scope, Weights,
+    self, Forecast, LimitForecast as PredictedLimit, LimitReset, Method, Params, ResetKind, Scope,
+    Weights,
 };
 use crate::shared::{Import, Shared};
 use crate::store::{DB_FILE, Store};
@@ -152,6 +153,10 @@ pub struct State {
     /// name; empty until a share reading and usage let one be fitted.
     #[serde(default)]
     pub factors: BTreeMap<String, f64>,
+    /// Limit resets used in each limit's current window, oldest first, keyed like `forecasts`;
+    /// limits without one are left out.
+    #[serde(default)]
+    pub resets: BTreeMap<String, Vec<ResetState>>,
     /// The JSONL ingest of this poll; null when the daemon doesn't read the logs.
     pub ingest: Option<IngestState>,
     /// The exchange with other hosts; null when the daemon runs without a shared dir.
@@ -172,6 +177,50 @@ pub struct SharedState {
     /// Null while the shared dir doesn't exist or when the exchange failed.
     pub import: Option<Import>,
     pub error: Option<String>,
+}
+
+/// A limit reset found in the readings, as one limit saw it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResetState {
+    /// The midpoint of `before` and `after`, the readings on either side of it.
+    pub at: Timestamp,
+    pub before: Timestamp,
+    pub after: Timestamp,
+    /// `weekly` (every model's usage given back) or `model` (only `model`'s).
+    pub kind: String,
+    /// The scoped model of a `model` reset, lowercase.
+    pub model: Option<String>,
+    /// Whose earlier usage this limit dropped: `all`, or a lowercase model name.
+    pub zeroed: String,
+    /// The limit's percent before and after.
+    pub from: f64,
+    pub to: f64,
+    /// The fall fits neither kind clearly; `kind` is the nearer one.
+    #[serde(default)]
+    pub ambiguous: bool,
+}
+
+impl From<&LimitReset> for ResetState {
+    fn from(r: &LimitReset) -> Self {
+        let (kind, model) = match &r.event.kind {
+            ResetKind::Weekly => ("weekly", None),
+            ResetKind::Model(m) => ("model", Some(m.clone())),
+        };
+        Self {
+            at: r.event.at,
+            before: r.event.before,
+            after: r.event.after,
+            kind: kind.into(),
+            model,
+            zeroed: match &r.zeroed {
+                Scope::Model(m) => m.clone(),
+                _ => "all".into(),
+            },
+            from: r.from,
+            to: r.to,
+            ambiguous: r.event.ambiguous,
+        }
+    }
 }
 
 /// `kind`, or `kind:model` for a limit scoped to a model, e.g. `weekly_scoped:Fable`.
@@ -288,10 +337,19 @@ pub struct IngestState {
     pub error: Option<String>,
 }
 
+/// What [`forecasts`] gives `state.json`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Forecasted {
+    pub forecasts: BTreeMap<String, Option<LimitForecast>>,
+    pub factors: BTreeMap<String, f64>,
+    pub resets: BTreeMap<String, Vec<ResetState>>,
+}
+
 /// Forecasts every limit of `latest` at `now` through [`predict::forecast_limits`], from the
 /// snapshots (with their scoped shares) and buckets of the last [`HISTORY`] and the time the
 /// bucket history starts. The one place the daemon calls the predictor. A limit the predictor can't
-/// forecast (or panics on) gets `None`, logged to `errors`. Also returns the fitted model factors.
+/// forecast (or panics on) gets `None`, logged to `errors`. Also returns the fitted model factors
+/// and the limits' resets this window.
 pub fn forecasts(
     now: Timestamp,
     latest: &Snapshot,
@@ -299,10 +357,7 @@ pub fn forecasts(
     buckets: &[Bucket],
     coverage_start: Option<Timestamp>,
     errors: &mut Vec<String>,
-) -> (
-    BTreeMap<String, Option<LimitForecast>>,
-    BTreeMap<String, f64>,
-) {
+) -> Forecasted {
     let share_readings: Vec<_> = snapshots
         .iter()
         .filter(|s| !s.scoped_shares.is_empty())
@@ -321,8 +376,10 @@ pub fn forecasts(
     }));
     let Ok(all) = result else {
         errors.push("the predictor panicked".into());
-        let nulls = latest.limits.iter().map(|l| (limit_key(l), None)).collect();
-        return (nulls, BTreeMap::new());
+        return Forecasted {
+            forecasts: latest.limits.iter().map(|l| (limit_key(l), None)).collect(),
+            ..Forecasted::default()
+        };
     };
     let factors = all
         .factors
@@ -330,6 +387,20 @@ pub fn forecasts(
         .filter_map(|f| match &f.scope {
             Scope::Model(m) => Some((m.clone(), f.factor)),
             _ => None,
+        })
+        .collect();
+    let resets = latest
+        .limits
+        .iter()
+        .filter_map(|limit| {
+            let found = all
+                .limits
+                .iter()
+                .find(|f| f.kind == limit.kind && f.model == limit.model)?;
+            (!found.resets.is_empty()).then(|| {
+                let rs = found.resets.iter().map(ResetState::from).collect();
+                (limit_key(limit), rs)
+            })
         })
         .collect();
     let forecasts = latest
@@ -357,7 +428,11 @@ pub fn forecasts(
             (key, forecast)
         })
         .collect();
-    (forecasts, factors)
+    Forecasted {
+        forecasts,
+        factors,
+        resets,
+    }
 }
 
 /// Writes `state` to `path` through a temporary file in the same directory and a rename, so a reader
@@ -526,7 +601,11 @@ impl Poller {
         }
         let ingest_time = started.elapsed();
         let started = Instant::now();
-        let (forecasts, factors) = self.forecast(now, &mut warnings);
+        let Forecasted {
+            forecasts,
+            factors,
+            resets,
+        } = self.forecast(now, &mut warnings);
         let forecast_time = started.elapsed();
 
         let state = State {
@@ -539,6 +618,7 @@ impl Poller {
             snapshot: self.last.clone(),
             forecasts,
             factors,
+            resets,
             ingest,
             shared,
         };
@@ -647,14 +727,7 @@ impl Poller {
         })
     }
 
-    fn forecast(
-        &self,
-        now: Timestamp,
-        warnings: &mut Vec<String>,
-    ) -> (
-        BTreeMap<String, Option<LimitForecast>>,
-        BTreeMap<String, f64>,
-    ) {
+    fn forecast(&self, now: Timestamp, warnings: &mut Vec<String>) -> Forecasted {
         let Some(latest) = &self.last else {
             return Default::default();
         };
@@ -674,8 +747,10 @@ impl Poller {
             }
             Err(e) => {
                 warnings.push(format!("forecast: {e:#}"));
-                let nulls = latest.limits.iter().map(|l| (limit_key(l), None)).collect();
-                (nulls, BTreeMap::new())
+                Forecasted {
+                    forecasts: latest.limits.iter().map(|l| (limit_key(l), None)).collect(),
+                    ..Forecasted::default()
+                }
             }
         }
     }
@@ -734,6 +809,21 @@ fn log_line(state: &State, delay: Duration, backoff: Backoff) -> String {
             })
             .collect();
         line.push_str(&format!("; at reset {}", parts.join(", ")));
+    }
+    for (key, rs) in &state.resets {
+        for r in rs {
+            let at = r.at.round(jiff::Unit::Second).unwrap_or(r.at);
+            let kind = match &r.model {
+                Some(m) => format!("{m} reset"),
+                None => format!("{} reset", r.kind),
+            };
+            line.push_str(&format!(
+                "; {key}: {kind} near {at} ({}% to {}%{})",
+                r.from,
+                r.to,
+                if r.ambiguous { ", ambiguous" } else { "" }
+            ));
+        }
     }
     line.push_str(&format!("; next poll in {}s", delay.as_secs()));
     if backoff.failures > 0 {

@@ -93,6 +93,17 @@ fn main() -> anyhow::Result<()> {
                     ),
                     None => println!("  {label:>14}  {name}: no forecast"),
                 }
+                for r in &l.resets {
+                    println!(
+                        "  {label:>14}  {name}: {:?} reset near {} ({}% to {}%), dropped {:?}{}",
+                        r.event.kind,
+                        show(r.event.at),
+                        r.from,
+                        r.to,
+                        r.zeroed,
+                        if r.event.ambiguous { ", ambiguous" } else { "" }
+                    );
+                }
             }
         }
     }

@@ -3,8 +3,9 @@
 use jiff::{SignedDuration, Timestamp};
 
 use super::{
-    Exclusion, Forecast, LimitSpec, ModelFactor, Params, Reading, Scope, ShareReading, Usage, WEEK,
-    Weights, fit_factors, forecast_excluding, readings,
+    Exclusion, Forecast, LimitReset, LimitSpec, ModelFactor, Params, Reading, Reset, Scope,
+    ShareReading, Usage, WEEK, Weights, detect_resets, fit_factors_with_resets,
+    forecast_with_resets, limit_resets, readings,
 };
 use crate::api::{LimitKind, Snapshot};
 use crate::jsonl::Bucket;
@@ -19,6 +20,8 @@ pub struct LimitForecast {
     pub forecast: Option<Forecast>,
     /// Scoped models left out of this projection while their limit is blocked (decision 9).
     pub excluded: Vec<String>,
+    /// The limit's resets in the window forecast, oldest first.
+    pub resets: Vec<LimitReset>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +40,9 @@ pub struct Forecasts {
 /// leaves that model's usage out until the earliest such reset. The session limit is projected
 /// over a fixed 5-hour window like the weekly ones, which is rough for a window that starts at
 /// first use.
+///
+/// Limit resets are found in the snapshots ([`detect_resets`]), so they apply to stored readings
+/// as much as to new ones.
 pub fn forecast_limits(
     now: Timestamp,
     snapshots: &[Snapshot],
@@ -46,7 +52,22 @@ pub fn forecast_limits(
     weights: &Weights,
     params: &Params,
 ) -> Forecasts {
-    let factors = fit_factors(share_readings, buckets, weights, &LimitSpec::default(), now);
+    let seen: Vec<Snapshot> = snapshots
+        .iter()
+        .filter(|s| s.fetched_at <= now)
+        .cloned()
+        .collect();
+    let events = detect_resets(&seen);
+    let resets_of =
+        |kind: &LimitKind, model: Option<&str>| limit_resets(&events, &seen, kind, model);
+    let factors = fit_factors_with_resets(
+        share_readings,
+        buckets,
+        weights,
+        &LimitSpec::default(),
+        &resets_of(&LimitKind::WeeklyAll, None),
+        now,
+    );
     let weights = weights.with_factors(&factors);
     let usage = |scope: &Scope| {
         let u = Usage::from_buckets(buckets, &weights, scope);
@@ -79,14 +100,19 @@ pub fn forecast_limits(
                         model: l.model.clone(),
                         forecast: None,
                         excluded: Vec::new(),
+                        resets: Vec::new(),
                     };
                 }
             };
             let rs = readings(snapshots, &l.kind, l.model.as_deref());
-            let f = forecast_excluding(now, &spec, &rs, &usage(&Scope::for_limit(l)), None, params);
+            let scope = Scope::for_limit(l);
+            let found = resets_of(&l.kind, l.model.as_deref());
+            let given = given_back(&found, buckets, &weights, &scope, &spec);
+            let f = forecast_with_resets(now, &spec, &rs, &usage(&scope), None, &given, params);
             LimitForecast {
                 kind: l.kind.clone(),
                 model: l.model.clone(),
+                resets: in_window(found, f.as_ref()),
                 forecast: f,
                 excluded: Vec::new(),
             }
@@ -100,7 +126,8 @@ pub fn forecast_limits(
             (Some(Forecast::Blocked { until }), Some(m)) => {
                 let name = m.to_lowercase();
                 let rs = readings(snapshots, &l.kind, Some(m));
-                let since = block_start(&rs, *until, buckets, &name, now);
+                let after_reset = l.resets.last().map(|r| r.event.at);
+                let since = block_start(&rs, *until, after_reset, buckets, &name, now);
                 Some((name, *until, since))
             }
             _ => None,
@@ -116,9 +143,12 @@ pub fn forecast_limits(
     let demand = moved_demand(buckets, &weights, &names, until, now, coverage_start);
     for l in limits.iter_mut().filter(|l| l.kind == LimitKind::WeeklyAll) {
         let rs = readings(snapshots, &l.kind, None);
-        l.forecast = forecast_excluding(
+        let spec = LimitSpec::default();
+        let found = resets_of(&l.kind, None);
+        let given = given_back(&found, buckets, &weights, &Scope::All, &spec);
+        l.forecast = forecast_with_resets(
             now,
-            &LimitSpec::default(),
+            &spec,
             &rs,
             &usage(&Scope::All),
             Some(Exclusion {
@@ -127,8 +157,10 @@ pub fn forecast_limits(
                 since,
                 demand: Some(&demand),
             }),
+            &given,
             params,
         );
+        l.resets = in_window(found, l.forecast.as_ref());
         if let Some(Forecast::Projected(p)) = &l.forecast
             && p.excluded_until.is_some()
         {
@@ -138,17 +170,70 @@ pub fn forecast_limits(
     Forecasts { factors, limits }
 }
 
+/// `resets` in the window `forecast` is for.
+fn in_window(resets: Vec<LimitReset>, forecast: Option<&Forecast>) -> Vec<LimitReset> {
+    let end = match forecast {
+        Some(Forecast::Blocked { until }) => *until,
+        Some(Forecast::Projected(p)) => p.resets_at,
+        None => return Vec::new(),
+    };
+    resets.into_iter().filter(|r| r.resets_at == end).collect()
+}
+
+/// `found` (oldest first) as the forecast takes them, for a limit counting the models `scope`
+/// matches: each with the usage it gave back, the models it zeroed in its window before it, less
+/// what an earlier reset in the window already gave back.
+fn given_back(
+    found: &[LimitReset],
+    buckets: &[Bucket],
+    weights: &Weights,
+    scope: &Scope,
+    spec: &LimitSpec,
+) -> Vec<Reset> {
+    found
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let start = r.resets_at - spec.window;
+            let earlier = &found[..i];
+            let dropped = buckets
+                .iter()
+                .filter(|b| {
+                    b.minute >= start
+                        && b.minute < r.event.at
+                        && scope.matches(&b.model)
+                        && r.zeroed.matches(&b.model)
+                        && !earlier.iter().any(|e| {
+                            e.resets_at == r.resets_at
+                                && b.minute < e.event.at
+                                && e.zeroed.matches(&b.model)
+                        })
+                })
+                .map(|b| weights.weigh(&b.model, &b.counts))
+                .sum();
+            Reset {
+                at: r.event.at,
+                resets_at: r.resets_at,
+                dropped,
+                all: r.all,
+            }
+        })
+        .collect()
+}
+
 /// When the block of the scoped limit whose readings are `rs` (oldest first) began, for the window
 /// ending `until`: just after the model's last use before the first reading at 100%, and not before
 /// the reading below 100% that preceded it. Without use in that span, the first reading at 100%.
+/// Only readings after `after_reset`, the limit's latest reset in the window, count.
 fn block_start(
     rs: &[Reading],
     until: Timestamp,
+    after_reset: Option<Timestamp>,
     buckets: &[Bucket],
     model: &str,
     now: Timestamp,
 ) -> Option<Timestamp> {
-    let window_start = until - WEEK;
+    let window_start = after_reset.map_or(until - WEEK, |t| t.max(until - WEEK));
     let in_window: Vec<&Reading> = rs
         .iter()
         .filter(|r| r.resets_at == until && r.at >= window_start && r.at <= now)
