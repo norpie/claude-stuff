@@ -387,9 +387,11 @@ fn a_poll_ingests_the_logs_and_writes_a_forecast_per_limit() {
             unattributed,
             excluded,
             excluded_until,
+            pace_per_hour,
             ..
         }) => {
             assert_eq!(*resets_at, resets);
+            assert!(pace_per_hour.is_some_and(|r| r > 0.0), "{pace_per_hour:?}");
             assert_eq!(excluded, &["fable"]);
             assert_eq!(*excluded_until, Some(resets));
             assert!((current - 77.0).abs() < 1e-9, "{current}");
@@ -419,6 +421,17 @@ fn a_poll_ingests_the_logs_and_writes_a_forecast_per_limit() {
     assert_eq!(json["forecasts"]["weekly_scoped:Fable"]["state"], "blocked");
     assert_eq!(json["forecasts"]["weekly_all"]["state"], "projected");
     assert_eq!(json["forecasts"]["weekly_all"]["excluded"][0], "fable");
+    assert!(json["forecasts"]["weekly_all"]["pace_per_hour"].is_number());
+    assert!(
+        json["forecasts"]["weekly_all"]
+            .get("pace_crosses_at")
+            .is_some()
+    );
+    assert!(
+        json["forecasts"]["weekly_all"]
+            .get("upper_crosses_at")
+            .is_some()
+    );
     assert!(json["factors"].is_object());
 
     // A later poll reads nothing new, and a restart doesn't ingest the logs again.

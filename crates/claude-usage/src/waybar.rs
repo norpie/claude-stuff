@@ -53,8 +53,11 @@ enum Reading {
         expected: f64,
         spread: f64,
         crosses_at: Option<Timestamp>,
+        upper_crosses_at: Option<Timestamp>,
         daily_budget: f64,
         resets_at: Timestamp,
+        pace_per_hour: Option<f64>,
+        pace_crosses_at: Option<Timestamp>,
     },
     /// No forecast (a v1 state, or the predictor had none): the API's percent only.
     Current {
@@ -118,15 +121,21 @@ fn views<'a>(state: &'a State, now: Timestamp) -> Vec<View<'a>> {
                     expected_at_reset,
                     spread,
                     crosses_at,
+                    upper_crosses_at,
                     daily_budget,
+                    pace_per_hour,
+                    pace_crosses_at,
                     ..
                 }) => Reading::Projected {
                     current,
                     expected: expected_at_reset,
                     spread,
                     crosses_at,
+                    upper_crosses_at,
                     daily_budget,
                     resets_at,
+                    pace_per_hour,
+                    pace_crosses_at,
                 },
                 None => match limit.resets_at {
                     Some(until) if limit.percent >= 100.0 => Reading::Blocked { until },
@@ -317,8 +326,11 @@ fn tooltip(state: &State, views: &[View], now: Timestamp, tz: &TimeZone, stale: 
                 expected,
                 spread,
                 crosses_at,
+                upper_crosses_at,
                 daily_budget,
                 resets_at,
+                pace_per_hour,
+                pace_crosses_at,
             } => {
                 lines.push(format!(
                     "{name}: {} now, {} ± {} at reset",
@@ -326,8 +338,21 @@ fn tooltip(state: &State, views: &[View], now: Timestamp, tz: &TimeZone, stale: 
                     pct(*expected),
                     spread.round() as i64
                 ));
-                if let Some(t) = crosses_at {
-                    lines.push(format!("  reaches 100% {}", long_time(*t, tz)));
+                match (crosses_at, upper_crosses_at) {
+                    (Some(t), _) => lines.push(format!("  reaches 100% {}", long_time(*t, tz))),
+                    (None, Some(t)) => {
+                        lines.push(format!("  could reach 100% around {}", long_time(*t, tz)))
+                    }
+                    (None, None) => lines.push("  stays under 100% at the expected pace".into()),
+                }
+                if let Some(rate) = pace_per_hour {
+                    let outcome = match pace_crosses_at {
+                        Some(t) => format!("100% {}", long_time(*t, tz)),
+                        None => "stays under 100%".into(),
+                    };
+                    lines.push(format!(
+                        "  at the last 2 h's pace ({rate:.1}% an hour): {outcome}"
+                    ));
                 }
                 if *current < 100.0 {
                     lines.push(format!(
