@@ -131,3 +131,10 @@ Milestone 2 is the desktop app, planned once this one is done.
   plan weighs Fable about 2.3× its list price relative to Opus. To do: parse `weekly_scoped_shares` and fit
   a per-model factor; decision 9 for the blocked Fable limit; the damping after a quiet start (a heavy day
   after three idle ones lifts the forecast 1.4×) is to be judged on the API replay.
+- 20:41 Stage 2 merged (`dba436d`): the daemon polls, records into SQLite and writes `state.json` v1; 57
+  tests pass. Started the real daemon from a copy of the release binary (state in
+  `~/.local/state/claude-usage/`) at 20:41, for stage 2's hour-long run and the week of readings stage 4's
+  exit needs. Notes: `resets_at` jitters by about half a second between polls (compare rounded); a 401
+  before `expiresAt` is retried every interval. Started two workers: the daemon ingests the JSONL and
+  writes forecasts into `state.json` (`briefs/m1-wire-forecast.md`), and per-model weights, decision 9 and
+  the session fallback (`briefs/m1-weights-session.md`).
