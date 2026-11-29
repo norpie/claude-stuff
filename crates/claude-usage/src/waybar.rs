@@ -9,7 +9,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
 use crate::api::{Limit, LimitKind};
-use crate::daemon::{LimitForecast, State, Status, limit_key};
+use crate::daemon::{LimitForecast, ResetState, State, Status, limit_key};
 
 /// The bar's prefix, Material Design "brain" from the Nerd Fonts set the other modules use.
 pub const GLYPH: &str = "\u{f09d1}";
@@ -75,6 +75,8 @@ enum Reading {
 struct View<'a> {
     limit: &'a Limit,
     reading: Reading,
+    /// Limit resets used this window.
+    resets: &'a [ResetState],
 }
 
 impl View<'_> {
@@ -113,7 +115,9 @@ fn views<'a>(state: &'a State, now: Timestamp) -> Vec<View<'a>> {
         .limits
         .iter()
         .map(|limit| {
-            let forecast = state.forecasts.get(&limit_key(limit)).cloned().flatten();
+            let key = limit_key(limit);
+            let forecast = state.forecasts.get(&key).cloned().flatten();
+            let resets = state.resets.get(&key).map_or(&[][..], Vec::as_slice);
             let reading = match forecast {
                 Some(LimitForecast::Blocked { until }) => Reading::Blocked { until },
                 Some(LimitForecast::Projected {
@@ -154,11 +158,15 @@ fn views<'a>(state: &'a State, now: Timestamp) -> Vec<View<'a>> {
                 Reading::Current { resets_at, .. } => *resets_at,
                 Reading::Reset { .. } => None,
             };
-            let reading = match reset_at {
-                Some(at) if at <= now => Reading::Reset { at },
-                _ => reading,
+            let (reading, resets) = match reset_at {
+                Some(at) if at <= now => (Reading::Reset { at }, &[][..]),
+                _ => (reading, resets),
             };
-            View { limit, reading }
+            View {
+                limit,
+                reading,
+                resets,
+            }
         })
         .collect()
 }
@@ -190,6 +198,14 @@ fn escape(s: &str) -> String {
         }
     }
     out
+}
+
+fn capitalized(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 fn short_time(t: Timestamp, tz: &TimeZone) -> String {
@@ -384,6 +400,23 @@ fn tooltip(state: &State, views: &[View], now: Timestamp, tz: &TimeZone, stale: 
                     long_time(*at, tz)
                 ));
             }
+        }
+        for r in v.resets {
+            let what = match &r.model {
+                Some(m) if r.kind == "model" => format!("{} reset", escape(&capitalized(m))),
+                _ => "weekly reset".into(),
+            };
+            lines.push(format!(
+                "  {what} used around {}: {} to {}{}",
+                long_time(r.at, tz),
+                pct(r.from),
+                pct(r.to),
+                if r.ambiguous {
+                    " (unclear which kind)"
+                } else {
+                    ""
+                }
+            ));
         }
     }
     if let Some(b) = state.snapshot.as_ref().and_then(|s| s.breakdown.as_ref()) {

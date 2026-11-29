@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use claude_usage::daemon::LimitForecast;
+use claude_usage::daemon::{LimitForecast, ResetState};
 use claude_usage::waybar::{GLYPH, Output, STALE_MARK, read, render};
 use jiff::Timestamp;
 use jiff::tz::{self, TimeZone};
@@ -292,4 +292,47 @@ fn usage_elsewhere_gets_a_line_when_there_is_some() {
         o.tooltip
     );
     assert!(!utc("pace.json").tooltip.contains("elsewhere"));
+}
+
+#[test]
+fn a_reset_this_window_is_noted_under_its_limit() {
+    let mut state = read(&fixture("normal.json")).unwrap();
+    assert!(state.resets.is_empty());
+    let reset = |kind: &str, model: Option<&str>, zeroed: &str, from, to, ambiguous| ResetState {
+        at: "2026-11-29T18:02:30Z".parse().unwrap(),
+        before: "2026-11-29T18:00:00Z".parse().unwrap(),
+        after: "2026-11-29T18:05:00Z".parse().unwrap(),
+        kind: kind.into(),
+        model: model.map(Into::into),
+        zeroed: zeroed.into(),
+        from,
+        to,
+        ambiguous,
+    };
+    state.resets.insert(
+        "weekly_all".into(),
+        vec![reset("model", Some("fable"), "fable", 80.0, 30.0, false)],
+    );
+    state.resets.insert(
+        "weekly_scoped:Fable".into(),
+        vec![reset("weekly", None, "all", 100.0, 0.0, true)],
+    );
+    let o = render(Ok(&state), now(), &TimeZone::UTC);
+    let lines: Vec<&str> = o.tooltip.lines().collect();
+    let all = lines
+        .iter()
+        .position(|l| l.contains("Weekly, all"))
+        .unwrap();
+    let fable = lines
+        .iter()
+        .position(|l| l.contains("Weekly, Fable"))
+        .unwrap();
+    assert_eq!(
+        lines[all + 4],
+        "  Fable reset used around Sun 29 Nov 18:02: 80% to 30%"
+    );
+    assert_eq!(
+        lines[fable + 4],
+        "  weekly reset used around Sun 29 Nov 18:02: 100% to 0% (unclear which kind)"
+    );
 }
