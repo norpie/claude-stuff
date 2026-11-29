@@ -2,8 +2,18 @@
 
 - `Cargo.toml`: the workspace. Members are every directory under `crates/`; shared dependency versions,
   edition and lints are set here.
-- `crates/claude-usage/`: the usage monitor (milestone 1). `src/api.rs` is the usage endpoint client,
-  `src/jsonl.rs` reads Claude Code's JSONL logs, `src/main.rs` the CLI. Fixtures in `tests/fixtures/`.
+- `crates/claude-usage/`: the usage monitor (milestone 1), one binary with `snapshot`, `daemon` and `waybar`.
+  - `src/api.rs`: the usage endpoint client and the token (read-only).
+  - `src/jsonl.rs`: incremental, deduplicated reading of Claude Code's JSONL logs into per-minute buckets.
+  - `src/store.rs`: SQLite with numbered migrations: readings, scoped shares, buckets, ingest state.
+  - `src/daemon.rs`: the poll loop, backoff, `state.json`; `daemon::forecasts` is the one call into the
+    predictor.
+  - `src/predict.rs` and `src/predict/`: calibration, per-model factors, profile, projection, the backtest.
+  - `src/waybar.rs`: the module JSON from `state.json`.
+  - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals and the backtest.
+- `contrib/waybar/`: the waybar module entry and its CSS.
+- `nix/`: the package (`claude-usage.nix`) and the home-manager module (`home-manager.nix`,
+  `services.claude-usage`), exported by `flake.nix`.
 - `flake.nix`, `rust-toolchain.toml`, `.envrc`: the dev shell and its toolchain.
 - `AGENTS.md` (linked as `CLAUDE.md`), `STATUS.md`, `plans/`, `briefs/`: the working notes.
 - `.claude/agents/`, `.claude/skills/reflect/`: the agent roles and `/reflect`.

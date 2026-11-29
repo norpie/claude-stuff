@@ -162,3 +162,9 @@ Milestone 2 is the desktop app, planned once this one is done.
   `modules-right` and its CSS appended to `style.css` (originals backed up in the scratchpad), waybar reloaded
   with SIGUSR2. A screenshot shows `󰧑 80% → 109% · Fable blocked ⚠` in red, dimmed as stale while the daemon
   waits out the 429. Open: the bar's current percent is the forecast's (80) rather than the API's (79).
+- 21:02 Stage 6, this repo's part: `packages.claude-usage` (tests run in the build) and
+  `homeManagerModules.default` (`services.claude-usage`: the package on PATH and a systemd user service
+  running `daemon`). rusqlite's `bundled` still links `-lsqlite3` in the nix build, so `sqlite` is a build
+  input. `nix flake check` passes; the module evaluates against `~/repos/nix`'s home-manager to the expected
+  unit. Waiting on the user to publish the repo; then the input and `services.claude-usage.enable` go into
+  `~/repos/nix`, the user switches, and the session daemon and `~/.local/bin/claude-usage` are removed.

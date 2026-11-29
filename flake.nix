@@ -9,14 +9,31 @@
     };
   };
 
-  outputs = { nixpkgs, rust-overlay, ... }:
+  outputs =
+    {
+      self,
+      nixpkgs,
+      rust-overlay,
+      ...
+    }:
     let
-      systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
-      forAllSystems = f: nixpkgs.lib.genAttrs systems (system:
-        f (import nixpkgs {
-          inherit system;
-          overlays = [ rust-overlay.overlays.default ];
-        }));
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "x86_64-darwin"
+        "aarch64-darwin"
+      ];
+      forAllSystems =
+        f:
+        nixpkgs.lib.genAttrs systems (
+          system:
+          f (
+            import nixpkgs {
+              inherit system;
+              overlays = [ rust-overlay.overlays.default ];
+            }
+          )
+        );
     in
     {
       devShells = forAllSystems (pkgs: {
@@ -28,6 +45,16 @@
           ];
         };
       });
+
+      packages = forAllSystems (pkgs: rec {
+        claude-usage = pkgs.callPackage ./nix/claude-usage.nix { };
+        default = claude-usage;
+      });
+
+      homeManagerModules = rec {
+        claude-usage = import ./nix/home-manager.nix self;
+        default = claude-usage;
+      };
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt-rfc-style);
     };
