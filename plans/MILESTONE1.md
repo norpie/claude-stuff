@@ -113,3 +113,9 @@ Milestone 2 is the desktop app, planned once this one is done.
   `group` isn't `weekly` as a session window. Only its hand-written test fixtures use
   `"kind": "session", "group": "session"`, which matches our guess. To do after stage 2 merges: also map an
   unknown kind with a non-weekly `group` to the session limit in `src/api.rs`.
+- 20:20 Stage 3 merged (`bf50628`): totals match an independent count exactly on a frozen copy (98 files,
+  22,640 responses); 20 tests pass. Found: the top-level `usage` misses advisor tokens and is zeroed in
+  forked copies, so counts come from `usage.iterations` per iteration model; 312 responses repeat across
+  session files. Open: the ingester's state (offsets, about 22k counted responses a month) goes into SQLite
+  once stage 2 lands, with the buckets (decision 8). Stage 4 started (`briefs/m1-s4-predictor.md`) on pure
+  inputs, so it doesn't wait for the store.
