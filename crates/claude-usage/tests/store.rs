@@ -1,4 +1,10 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+
 use claude_usage::api::{LimitKind, Snapshot, parse_snapshot};
+use claude_usage::jsonl::{Counts, Ingester, totals_by_model};
 use claude_usage::store::{SCHEMA_VERSION, Store};
 use jiff::{SignedDuration, Timestamp};
 
@@ -124,4 +130,180 @@ fn a_database_from_a_newer_build_is_refused() {
         .unwrap();
     let err = Store::open(&path).err().unwrap().to_string();
     assert!(err.contains("newer"), "{err}");
+}
+
+fn response(ts: &str, id: &str, model: &str, output: u64) -> String {
+    format!(
+        r#"{{"type":"assistant","timestamp":"{ts}","requestId":"req_{id}","message":{{"id":"msg_{id}","model":"{model}","usage":{{"input_tokens":10,"output_tokens":{output}}}}}}}"#
+    ) + "\n"
+}
+
+fn append(path: &Path, text: &str) {
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+}
+
+fn stored_totals(store: &Store) -> BTreeMap<String, Counts> {
+    totals_by_model(&store.buckets(Timestamp::MIN).unwrap())
+}
+
+fn tables(path: &Path) -> Vec<String> {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .unwrap();
+    stmt.query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn a_schema_1_database_is_upgraded_and_keeps_its_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.db");
+    let s = parse_snapshot(FIXTURE, t0()).unwrap();
+    {
+        let mut v1 = Store::open_at_version(&path, 1).unwrap();
+        assert_eq!(v1.schema_version().unwrap(), 1);
+        v1.insert(&s).unwrap();
+    }
+    assert!(!tables(&path).contains(&"token_buckets".to_string()));
+
+    let store = Store::open(&path).unwrap();
+    assert_eq!(SCHEMA_VERSION, 2);
+    assert_eq!(store.schema_version().unwrap(), 2);
+    assert_eq!(store.latest().unwrap(), Some(s));
+    assert!(store.buckets(Timestamp::MIN).unwrap().is_empty());
+    assert!(store.bucket_span().unwrap().is_none());
+    let ingester = store.load_ingester().unwrap();
+    assert!(ingester.files.is_empty() && ingester.seen.is_empty());
+    drop(store);
+    for t in ["ingest_files", "ingest_seen", "token_buckets"] {
+        assert!(tables(&path).contains(&t.to_string()), "{t}");
+    }
+}
+
+#[test]
+fn ingest_state_round_trips_and_nothing_is_counted_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("usage.db");
+    let projects = dir.path().join("projects");
+    fs::create_dir_all(projects.join("p/s1/subagents")).unwrap();
+    let main = projects.join("p/s1.jsonl");
+    let sub = projects.join("p/s1/subagents/agent-a.jsonl");
+    append(
+        &main,
+        &(response("2026-11-29T10:00:10Z", "A", "claude-opus-5-5", 100)
+            + &response("2026-11-29T10:01:10Z", "B", "claude-fable-5-2", 7)),
+    );
+    append(
+        &sub,
+        &response("2026-11-29T10:00:40Z", "C", "claude-opus-5-5", 5),
+    );
+
+    let first = {
+        let mut store = Store::open(&db).unwrap();
+        let mut ingester = store.load_ingester().unwrap();
+        let batch = store.ingest(&mut ingester, &projects).unwrap();
+        assert_eq!(batch.files_read, 2);
+        assert_eq!(batch.buckets.len(), 2);
+        stored_totals(&store)
+    };
+    assert_eq!(first["claude-opus-5-5"].output, 105);
+    assert_eq!(first["claude-opus-5-5"].input, 20);
+    assert_eq!(first["claude-fable-5-2"].output, 7);
+
+    // After a restart nothing new is read. Then a streamed response grows, a copy of A appears in
+    // another file (as in a forked session), and a new response arrives.
+    let mut store = Store::open(&db).unwrap();
+    let mut ingester = store.load_ingester().unwrap();
+    assert_eq!(ingester.files.len(), 2);
+    assert_eq!(ingester.seen.len(), 3);
+    let batch = store.ingest(&mut ingester, &projects).unwrap();
+    assert_eq!(batch.files_read, 0);
+    assert!(batch.buckets.is_empty());
+    assert_eq!(stored_totals(&store), first);
+
+    append(
+        &main,
+        &response("2026-11-29T10:01:10Z", "B", "claude-fable-5-2", 9),
+    );
+    append(
+        &projects.join("p/fork.jsonl"),
+        &response("2026-11-29T10:00:10Z", "A", "claude-opus-5-5", 100),
+    );
+    append(
+        &sub,
+        &response("2026-11-29T10:02:00Z", "D", "claude-opus-5-5", 1),
+    );
+    store.ingest(&mut ingester, &projects).unwrap();
+    drop(store);
+
+    let mut store = Store::open(&db).unwrap();
+    let totals = stored_totals(&store);
+    assert_eq!(totals["claude-opus-5-5"].output, 106);
+    assert_eq!(totals["claude-fable-5-2"].output, 9);
+    let mut ingester = store.load_ingester().unwrap();
+    let batch = store.ingest(&mut ingester, &projects).unwrap();
+    assert!(batch.buckets.is_empty());
+    assert_eq!(stored_totals(&store), totals);
+
+    let direct = Ingester::new().ingest(&projects).unwrap();
+    assert_eq!(store.buckets(Timestamp::MIN).unwrap(), direct.buckets);
+    let (first_minute, last_minute) = store.bucket_span().unwrap().unwrap();
+    assert_eq!(first_minute.to_string(), "2026-11-29T10:00:00Z");
+    assert_eq!(last_minute.to_string(), "2026-11-29T10:02:00Z");
+}
+
+#[test]
+fn a_failed_ingest_leaves_the_store_and_reloads_the_ingester() {
+    let dir = tempfile::tempdir().unwrap();
+    let projects = dir.path().join("projects");
+    fs::create_dir_all(&projects).unwrap();
+    append(
+        &projects.join("s.jsonl"),
+        &response("2026-11-29T10:00:10Z", "A", "claude-opus-5-5", 100),
+    );
+    let mut store = Store::open_in_memory().unwrap();
+    let mut ingester = store.load_ingester().unwrap();
+    store.ingest(&mut ingester, &projects).unwrap();
+    let before = stored_totals(&store);
+
+    assert!(
+        store
+            .ingest(&mut ingester, &dir.path().join("missing"))
+            .is_err()
+    );
+    assert_eq!(ingester.files.len(), 1);
+    assert_eq!(stored_totals(&store), before);
+    let batch = store.ingest(&mut ingester, &projects).unwrap();
+    assert!(batch.buckets.is_empty());
+}
+
+#[test]
+fn snapshots_in_a_range_come_back_whole_and_in_order() {
+    let mut store = Store::open_in_memory().unwrap();
+    let mut want = Vec::new();
+    for i in 0..4 {
+        let mut s = snapshot_at(t0() + SignedDuration::from_mins(5 * i), 70.0 + i as f64);
+        if i == 2 {
+            s.breakdown = None;
+        }
+        want.push(s);
+    }
+    for s in want.iter().rev() {
+        store.insert(s).unwrap();
+    }
+    let got = store
+        .snapshots(want[1].fetched_at, want[3].fetched_at)
+        .unwrap();
+    assert_eq!(got, want[1..].to_vec());
+    let before = t0() - SignedDuration::from_hours(1);
+    assert!(store.snapshots(Timestamp::MIN, before).unwrap().is_empty());
 }
