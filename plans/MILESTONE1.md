@@ -36,8 +36,9 @@ out, shown in waybar.
 2. **Bar text (user, 2026-11-29).** Current percent and projected percent at reset, e.g. `76% → 94%`, colored
    by risk. Everything else in the tooltip.
 3. **Install (user, 2026-11-29).** Through nix: this repo's flake exports the package and a home-manager
-   module with the systemd user service; `~/repos/nix` takes it as an input. Until there is a remote, the
-   input is `git+file:///home/norpie/repos/claude` (default; the user may change it).
+   module with the systemd user service; `~/repos/nix` takes it as an input. The input is the published repo,
+   not a local path: the user publishes it at stage 6, and the lead stops and asks for that before wiring the
+   input (user, 2026-11-29).
 4. **Data (user, 2026-11-29).** Both sources: API percent is the truth, JSONL tokens fill in between 1% steps
    and give history from before the daemon ran.
 5. **Crate name (default).** `claude-usage`, one binary with subcommands (`daemon`, `snapshot`, `waybar`).
@@ -85,8 +86,8 @@ Per limit, from the samples and the token history:
 5. **Waybar module.** `claude-usage waybar` prints the module JSON from the state file, per decision 7; add
    `custom/claude` to `~/.config/waybar/config.jsonc` and its styles. Exit: the module shows in the bar
    with the tooltip, including the blocked and stale cases.
-6. **Nix packaging.** Flake package and home-manager module here; the input and module enabled in
-   `~/repos/nix`. The user switches. Exit: the service runs from the nix build.
+6. **Nix packaging.** Flake package and home-manager module here. Then the lead asks the user to publish
+   the repo and waits; with the remote in place, the input and module are enabled in `~/repos/nix`. The user switches. Exit: the service runs from the nix build.
 
 Milestone 2 is the desktop app, planned once this one is done.
 
@@ -98,3 +99,4 @@ Milestone 2 is the desktop app, planned once this one is done.
   history past the 30-day cleanup (decision 8); calibration fixes relative weights, fits one scale and sets
   aside unattributed usage; the backtest is scored on API samples (decision 6); the bar picks the limit most
   at risk and shows blocked and stale states (decision 7). User agreed.
+- 20:12 User: no `git+file` input; they publish the repo at stage 6, and the lead asks them to then.
