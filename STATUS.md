@@ -1,15 +1,15 @@
-# Status (2026-11-29 21:06)
+# Status (2026-11-29 21:10)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
 
 ## Now
 
-- The lead: the real daemon runs on the latest build since 20:58 (state in `~/.local/state/claude-usage/`),
-  backing off a 429 from the endpoint. Stage 6's part in this repo is done.
+- The lead: the daemon runs as `claude-usage.service` from the nix build since 21:08. Next: check the hour
+  of readings after 22:08, then wait for a week of readings (about 2026-12-06) for stage 4's backtest.
 - Workers: none.
-- Waiting on you: `./switch.sh` in `~/repos/nix` (stage 6). The changes there are left uncommitted for you.
-  Decision 9 in `plans/MILESTONE1.md` is a default you may change.
+- Waiting on you: commit the changes in `~/repos/nix` when you're happy with them. Decision 9 in
+  `plans/MILESTONE1.md` is a default you may change.
 
 ## Milestones
 
@@ -25,8 +25,8 @@ is described in `docs/code.md`.
     - [x] Session limit fallback by `group`
     - [x] Shares stored, and the daemon forecasting through `forecast_limits`
   - [x] 5. Waybar module (in the bar; the tooltip is for you to check)
-  - [ ] 6. Nix packaging
+  - [x] 6. Nix packaging
     - [x] Package and home-manager module in this repo
     - [x] You publish the repo
-    - [ ] Input and service in `~/repos/nix`; you switch
+    - [x] Input and service in `~/repos/nix`; you switch
 - [ ] 2. Desktop app

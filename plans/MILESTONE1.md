@@ -174,3 +174,9 @@ Milestone 2 is the desktop app, planned once this one is done.
   home-manager module with `services.claude-usage.enable = true`, imported by jupiter. `flake.lock` gained only
   the new input (the previous lock is in the scratchpad). The unit evaluates to the same store path built here.
   Waiting on the user to switch.
+- 21:10 The user switched. `claude-usage.service` runs from the nix store (`/nix/store/zh36y5bk…`) since
+  21:08; stopped the session daemon and removed `~/.local/bin/claude-usage`, so waybar runs the nix binary.
+  The session daemon's last poll (20:08:25Z) was `ok` and stored the first reading with shares; with the Fable
+  factor fitted, `weekly_all` now projects 99% at reset. The service's first poll, 8 s later, got a 429
+  and backs off 10 minutes. Stage 6's exit is met. Left: stage 2's hour-long run (on the service, from
+  21:08) and stage 4's week of readings (until about 2026-12-06).
