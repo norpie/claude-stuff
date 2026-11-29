@@ -18,7 +18,9 @@ use signal_hook::iterator::Signals;
 
 use crate::api::{self, ApiError, Credentials, Limit, Snapshot};
 use crate::jsonl::{Bucket, Ingester};
-use crate::predict::{self, Forecast, LimitSpec, Method, Params, Scope, Usage, Weights};
+use crate::predict::{
+    self, Forecast, LimitForecast as PredictedLimit, Method, Params, Scope, Weights,
+};
 use crate::store::{DB_FILE, Store};
 
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -131,6 +133,10 @@ pub struct State {
     /// One entry per limit in `snapshot`, keyed by [`limit_key`]; null when the limit couldn't be
     /// forecast.
     pub forecasts: BTreeMap<String, Option<LimitForecast>>,
+    /// Each scoped model's fitted weight factor relative to the list prices, by lowercase model
+    /// name; empty until a share reading and usage let one be fitted.
+    #[serde(default)]
+    pub factors: BTreeMap<String, f64>,
     /// The JSONL ingest of this poll; null when the daemon doesn't read the logs.
     pub ingest: Option<IngestState>,
 }
@@ -176,11 +182,17 @@ pub enum LimitForecast {
         scale_lower_bound: bool,
         /// Percent of the current window from outside Claude Code on this machine.
         unattributed: f64,
+        /// Scoped models whose usage is left out of the remainder while their limit is blocked.
+        #[serde(default)]
+        excluded: Vec<String>,
+        /// Until when `excluded` is left out.
+        #[serde(default)]
+        excluded_until: Option<Timestamp>,
     },
 }
 
-impl From<Forecast> for LimitForecast {
-    fn from(f: Forecast) -> Self {
+impl LimitForecast {
+    fn new(f: Forecast, excluded: Vec<String>) -> Self {
         match f {
             Forecast::Blocked { until } => Self::Blocked { until },
             Forecast::Projected(p) => {
@@ -202,6 +214,8 @@ impl From<Forecast> for LimitForecast {
                     scale: p.calibration.as_ref().map(|c| c.scale),
                     scale_lower_bound: p.calibration.is_some_and(|c| c.lower_bound_only),
                     unattributed: p.unattributed,
+                    excluded,
+                    excluded_until: p.excluded_until,
                 }
             }
         }
@@ -222,10 +236,10 @@ pub struct IngestState {
     pub error: Option<String>,
 }
 
-/// Forecasts every limit of `latest` at `now`, from the snapshots and buckets of the last
-/// [`HISTORY`] and the time the bucket history starts. The one place the daemon calls the
-/// predictor. A limit the predictor can't forecast (or panics on) gets `None`, logged to
-/// `errors`.
+/// Forecasts every limit of `latest` at `now` through [`predict::forecast_limits`], from the
+/// snapshots (with their scoped shares) and buckets of the last [`HISTORY`] and the time the
+/// bucket history starts. The one place the daemon calls the predictor. A limit the predictor can't
+/// forecast (or panics on) gets `None`, logged to `errors`. Also returns the fitted model factors.
 pub fn forecasts(
     now: Timestamp,
     latest: &Snapshot,
@@ -233,39 +247,65 @@ pub fn forecasts(
     buckets: &[Bucket],
     coverage_start: Option<Timestamp>,
     errors: &mut Vec<String>,
-) -> BTreeMap<String, Option<LimitForecast>> {
-    let weights = Weights::default();
-    let spec = LimitSpec::default();
-    let params = Params::default();
-    latest
+) -> (
+    BTreeMap<String, Option<LimitForecast>>,
+    BTreeMap<String, f64>,
+) {
+    let share_readings: Vec<_> = snapshots
+        .iter()
+        .filter(|s| !s.scoped_shares.is_empty())
+        .filter_map(predict::share_reading)
+        .collect();
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        predict::forecast_limits(
+            now,
+            snapshots,
+            &share_readings,
+            buckets,
+            coverage_start,
+            &Weights::default(),
+            &Params::default(),
+        )
+    }));
+    let Ok(all) = result else {
+        errors.push("the predictor panicked".into());
+        let nulls = latest.limits.iter().map(|l| (limit_key(l), None)).collect();
+        return (nulls, BTreeMap::new());
+    };
+    let factors = all
+        .factors
+        .iter()
+        .filter_map(|f| match &f.scope {
+            Scope::Model(m) => Some((m.clone(), f.factor)),
+            _ => None,
+        })
+        .collect();
+    let forecasts = latest
         .limits
         .iter()
         .map(|limit| {
             let key = limit_key(limit);
-            let result = panic::catch_unwind(AssertUnwindSafe(|| {
-                let readings = predict::readings(snapshots, &limit.kind, limit.model.as_deref());
-                let mut usage = Usage::from_buckets(buckets, &weights, &Scope::for_limit(limit));
-                if let Some(start) = coverage_start {
-                    usage = usage.with_coverage_start(start);
-                }
-                predict::forecast(now, &spec, &readings, &usage, &params)
-            }));
-            let forecast = match result {
-                Ok(Some(f)) => Some(f.into()),
-                Ok(None) => {
+            let found = all
+                .limits
+                .iter()
+                .find(|f| f.kind == limit.kind && f.model == limit.model);
+            let forecast = match found {
+                Some(PredictedLimit {
+                    forecast: Some(f),
+                    excluded,
+                    ..
+                }) => Some(LimitForecast::new(f.clone(), excluded.clone())),
+                _ => {
                     errors.push(format!(
                         "{key}: no reading with a reset time to forecast from"
                     ));
                     None
                 }
-                Err(_) => {
-                    errors.push(format!("{key}: the predictor panicked"));
-                    None
-                }
             };
             (key, forecast)
         })
-        .collect()
+        .collect();
+    (forecasts, factors)
 }
 
 /// Writes `state` to `path` through a temporary file in the same directory and a rename, so a reader
@@ -388,7 +428,7 @@ impl Poller {
         let ingest = self.ingest(&mut warnings);
         let ingest_time = started.elapsed();
         let started = Instant::now();
-        let forecasts = self.forecast(now, &mut warnings);
+        let (forecasts, factors) = self.forecast(now, &mut warnings);
         let forecast_time = started.elapsed();
 
         let state = State {
@@ -400,6 +440,7 @@ impl Poller {
             next_poll_at,
             snapshot: self.last.clone(),
             forecasts,
+            factors,
             ingest,
         };
         write_state(&self.state_path, &state)?;
@@ -449,9 +490,12 @@ impl Poller {
         &self,
         now: Timestamp,
         warnings: &mut Vec<String>,
-    ) -> BTreeMap<String, Option<LimitForecast>> {
+    ) -> (
+        BTreeMap<String, Option<LimitForecast>>,
+        BTreeMap<String, f64>,
+    ) {
         let Some(latest) = &self.last else {
-            return BTreeMap::new();
+            return Default::default();
         };
         let from = now.checked_sub(HISTORY).unwrap_or(Timestamp::MIN);
         let loaded = (|| {
@@ -467,7 +511,8 @@ impl Poller {
             }
             Err(e) => {
                 warnings.push(format!("forecast: {e:#}"));
-                latest.limits.iter().map(|l| (limit_key(l), None)).collect()
+                let nulls = latest.limits.iter().map(|l| (limit_key(l), None)).collect();
+                (nulls, BTreeMap::new())
             }
         }
     }

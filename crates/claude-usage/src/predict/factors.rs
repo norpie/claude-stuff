@@ -7,7 +7,7 @@
 use jiff::Timestamp;
 
 use super::{LimitSpec, Scope, Usage, Weights, readings};
-use crate::api::{LimitKind, ScopedShare, Snapshot};
+use crate::api::{LimitKind, Snapshot};
 use crate::jsonl::Bucket;
 
 /// The weekly limit and the scoped shares from one response.
@@ -25,14 +25,15 @@ pub struct ShareReading {
 
 /// The share reading of one response, or `None` without a `weekly_all` limit with a reset time.
 /// Shares without a model or a percent are left out.
-pub fn share_reading(snapshot: &Snapshot, shares: &[ScopedShare]) -> Option<ShareReading> {
+pub fn share_reading(snapshot: &Snapshot) -> Option<ShareReading> {
     let weekly = readings(std::slice::from_ref(snapshot), &LimitKind::WeeklyAll, None).pop()?;
     Some(ShareReading {
         at: weekly.at,
         resets_at: weekly.resets_at,
         weekly: weekly.percent,
         unattributed: weekly.unattributed.unwrap_or(0.0),
-        shares: shares
+        shares: snapshot
+            .scoped_shares
             .iter()
             .filter_map(|s| {
                 Some((

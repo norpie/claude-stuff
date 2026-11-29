@@ -34,3 +34,16 @@ Don't touch the running daemon or `~/.local/state/claude-usage/`. Write what you
 open under Findings.
 
 ## Findings
+
+Done on `worktree-agent-ae92a024c5f2aa93c`. `Snapshot.scoped_shares` (serde default) is filled by
+`parse_snapshot`/`fetch`; `Response`, `parse_response` and `fetch_response` are gone. `share_reading` takes
+only the snapshot. Store migration 3 adds `scoped_shares` (snapshot id, position, kind, model, used and
+allowance percent), written by `insert` and read by `latest` and `snapshots`. `daemon::forecasts` now
+calls `forecast_limits` once inside `catch_unwind`, with share readings from every stored snapshot that has
+shares; it returns the per-limit map and the factors. A limit missing from the result, or with no forecast,
+is null with a warning as before; a panic nulls every limit. `state.json` stays version 2, with
+`excluded` and `excluded_until` on each projected entry and a top-level `factors` (lowercase model to
+factor; `serde(default)`, so older files still read). The existing daemon test's numbers didn't change; it
+now also asserts `excluded == ["fable"]`, `excluded_until` equal to the reset, and `factors` in the JSON.
+Open: the synthetic-logs daemon test yields no fitted factor (one share reading, no Fable usage), so the
+factor path is covered by `predict_weights`, not the daemon test.

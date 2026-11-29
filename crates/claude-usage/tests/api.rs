@@ -4,8 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use claude_usage::api::{
-    ApiError, Credentials, LimitKind, ScopedShare, Severity, fetch, fetch_response, parse_response,
-    parse_snapshot,
+    ApiError, Credentials, LimitKind, ScopedShare, Severity, fetch, parse_snapshot,
 };
 use jiff::{SignedDuration, Timestamp};
 
@@ -90,10 +89,9 @@ fn unknown_kind_and_severity_parse() {
 
 #[test]
 fn scoped_shares_point_at_their_limit() {
-    let r = parse_response(FIXTURE, now()).unwrap();
-    assert_eq!(r.snapshot, parse_snapshot(FIXTURE, now()).unwrap());
+    let s = parse_snapshot(FIXTURE, now()).unwrap();
     assert_eq!(
-        r.scoped_shares,
+        s.scoped_shares,
         [ScopedShare {
             kind: LimitKind::WeeklyScoped,
             model: Some("Fable".into()),
@@ -112,18 +110,18 @@ fn a_share_counts_limits_skipped_for_having_no_percent() {
         {"limit_index":1,"used_percent_of_weekly":12,"allowance_percent_of_weekly":30},
         {"limit_index":7,"used_percent_of_weekly":1,"allowance_percent_of_weekly":1}
     ]}"#;
-    let r = parse_response(body, now()).unwrap();
-    assert_eq!(r.snapshot.limits.len(), 1);
-    assert_eq!(r.scoped_shares.len(), 1);
-    assert_eq!(r.scoped_shares[0].model.as_deref(), Some("Opus"));
-    assert_eq!(r.scoped_shares[0].used_percent_of_weekly, Some(12.0));
+    let s = parse_snapshot(body, now()).unwrap();
+    assert_eq!(s.limits.len(), 1);
+    assert_eq!(s.scoped_shares.len(), 1);
+    assert_eq!(s.scoped_shares[0].model.as_deref(), Some("Opus"));
+    assert_eq!(s.scoped_shares[0].used_percent_of_weekly, Some(12.0));
 }
 
 #[test]
 fn no_shares_is_an_empty_list() {
     let body = r#"{"limits":[{"kind":"weekly_all","group":"weekly","percent":3}]}"#;
     assert!(
-        parse_response(body, now())
+        parse_snapshot(body, now())
             .unwrap()
             .scoped_shares
             .is_empty()
@@ -254,11 +252,11 @@ fn fetch_sends_headers_and_parses() {
 }
 
 #[test]
-fn fetch_response_carries_the_shares() {
+fn fetch_carries_the_shares() {
     let (base, server) = serve_once(http("200 OK", "", FIXTURE));
-    let r = fetch_response(&base, &fresh()).unwrap();
-    assert_eq!(r.scoped_shares.len(), 1);
-    assert_eq!(r.snapshot.limits.len(), 2);
+    let s = fetch(&base, &fresh()).unwrap();
+    assert_eq!(s.scoped_shares.len(), 1);
+    assert_eq!(s.limits.len(), 2);
     server.join().unwrap();
 }
 

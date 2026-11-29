@@ -139,6 +139,9 @@ pub struct Snapshot {
     pub fetched_at: Timestamp,
     pub limits: Vec<Limit>,
     pub breakdown: Option<Breakdown>,
+    /// The scoped limits' share of the weekly limit, from `weekly_scoped_shares`.
+    #[serde(default)]
+    pub scoped_shares: Vec<ScopedShare>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -255,13 +258,6 @@ pub struct ScopedShare {
     pub allowance_percent_of_weekly: Option<f64>,
 }
 
-/// A parsed response: the snapshot and the scoped shares, which the store doesn't keep yet.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Response {
-    pub snapshot: Snapshot,
-    pub scoped_shares: Vec<ScopedShare>,
-}
-
 #[derive(Deserialize)]
 struct RawResponse {
     five_hour: Option<RawWindow>,
@@ -321,11 +317,6 @@ fn label(kind: &LimitKind, model: Option<&str>) -> String {
 /// Parses a usage response body. Uses `limits` when it has entries, and `five_hour`/`seven_day`
 /// otherwise.
 pub fn parse_snapshot(body: &str, fetched_at: Timestamp) -> Result<Snapshot, ApiError> {
-    parse_response(body, fetched_at).map(|r| r.snapshot)
-}
-
-/// [`parse_snapshot`] with the `weekly_scoped_shares`.
-pub fn parse_response(body: &str, fetched_at: Timestamp) -> Result<Response, ApiError> {
     let raw: RawResponse =
         serde_json::from_str(body).map_err(|e| ApiError::Parse(e.to_string()))?;
 
@@ -400,12 +391,10 @@ pub fn parse_response(body: &str, fetched_at: Timestamp) -> Result<Response, Api
         }
     }
 
-    Ok(Response {
-        snapshot: Snapshot {
-            fetched_at,
-            limits,
-            breakdown: raw.seven_day_breakdown,
-        },
+    Ok(Snapshot {
+        fetched_at,
+        limits,
+        breakdown: raw.seven_day_breakdown,
         scoped_shares,
     })
 }
@@ -422,11 +411,6 @@ fn limit_kind(kind: LimitKind, group: Option<&str>) -> LimitKind {
 /// Fetches the usage from `base_url` (normally [`DEFAULT_BASE_URL`]). An expired token is reported
 /// without a request.
 pub fn fetch(base_url: &str, credentials: &Credentials) -> Result<Snapshot, ApiError> {
-    fetch_response(base_url, credentials).map(|r| r.snapshot)
-}
-
-/// [`fetch`] with the `weekly_scoped_shares`.
-pub fn fetch_response(base_url: &str, credentials: &Credentials) -> Result<Response, ApiError> {
     if credentials.is_expired(Timestamp::now()) {
         return Err(ApiError::TokenExpired {
             expires_at: Some(credentials.expires_at),
@@ -464,7 +448,7 @@ pub fn fetch_response(base_url: &str, credentials: &Credentials) -> Result<Respo
         .map_err(|e| ApiError::Transport(e.to_string()))?;
 
     match status {
-        200..=299 => parse_response(&body, fetched_at),
+        200..=299 => parse_snapshot(&body, fetched_at),
         401 => Err(ApiError::TokenExpired { expires_at: None }),
         429 => Err(ApiError::RateLimited { retry_after }),
         _ => Err(ApiError::Status {
