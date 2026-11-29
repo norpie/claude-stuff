@@ -1,4 +1,4 @@
-# Status (2026-11-29 22:04)
+# Status (2026-11-29 22:18)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -25,9 +25,11 @@ is described in `docs/code.md`.
     - [x] Session limit fallback by `group`
     - [x] Shares stored, and the daemon forecasting through `forecast_limits`
     - [ ] Forecast after a block follows the switch to other models; current-pace run-out in the tooltip
+    - [ ] Usage the local logs can't explain as an "elsewhere" stream
   - [x] 5. Waybar module (in the bar; the tooltip is for you to check)
   - [x] 6. Nix packaging
     - [x] Package and home-manager module in this repo
     - [x] You publish the repo
     - [x] Input and service in `~/repos/nix`; you switch
+  - [ ] 7. Several machines (after the pace work merges)
 - [ ] 2. Desktop app

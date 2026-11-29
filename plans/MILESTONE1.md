@@ -71,6 +71,13 @@ Per limit, from the samples and the token history:
 9. **A blocked scoped limit (default, 2026-11-29).** While a scoped limit (Fable) is at 100%, the
    projection of the limits that contain it (`weekly_all`) leaves that model's usage out of the forecast
    until its reset, since it can't be used. The user may change this.
+10. **Several machines (user, 2026-11-29).** Every machine running Claude Code (jupiter, venus, mars) runs
+    the daemon and forecasts from all machines' usage. Machines share the daemon's summary, not the JSONL:
+    each daemon appends its own token buckets and API readings to `~/persist/claude-usage/<host>/` (already
+    synced by syncthing between jupiter, venus, mars and luna) and reads the other hosts' folders. Nothing is
+    synced into `~/.claude`. A daemon skips its API poll when another host stored a reading within the
+    interval, so the account isn't polled three times as often. Usage none of them sees (claude.ai, the
+    desktop app) stays the "elsewhere" stream.
 
 ## Stages
 
@@ -92,6 +99,22 @@ Per limit, from the samples and the token history:
    with the tooltip, including the blocked and stale cases.
 6. **Nix packaging.** Flake package and home-manager module here. Then the lead asks the user to publish
    the repo and waits; with the remote in place, the input and module are enabled in `~/repos/nix`. The user switches. Exit: the service runs from the nix build.
+7. **Several machines (decision 10).** After the pace work merges, since it touches the same files.
+   - Export: after each ingest, the new buckets are appended to
+     `<shared>/<host>/buckets-<YYYY-MM>.jsonl` (minute, model, five counts; deltas, added on import) and each
+     stored reading to `readings-<YYYY-MM>.jsonl` (the snapshot JSON). Append-only, monthly files, written only
+     by their own host, so syncthing never sees two writers on one file. The host is the machine's hostname.
+   - Import: each poll reads the other hosts' files from a stored offset per file, holding back a partial
+     last line, into the store with a `host` column (migration 4): buckets keyed by host, minute and model so
+     a re-import can't double count, readings deduplicated by fetch time. The own host's folder is never
+     imported. A missing or empty shared dir means single-machine behaviour.
+   - Polling: before polling, a daemon looks for a reading from any host newer than 80% of the interval and
+     skips its poll if there is one; a little jitter keeps the hosts apart.
+   - Config: `--shared-dir` on the daemon; a home-manager option `services.claude-usage.sharedDir` (default
+     null, set to `~/persist/claude-usage` here). `~/repos/nix` enables the service and the option on
+     jupiter, venus and mars; the user switches each.
+   - Exit: with two machines running, both bars show the same forecast within one poll, the merged buckets
+     equal the sum of each host's own, and the account is polled about once per interval in total.
 
 Milestone 2 is the desktop app, planned once this one is done.
 
@@ -185,3 +208,9 @@ Milestone 2 is the desktop app, planned once this one is done.
   non-Fable models with a 48 h intensity half-life, while Opus took over Fable's work only once Fable
   blocked. Worker on it (`briefs/m1-pace.md`): measure intensity since the block, a shorter half-life, and
   a current-pace run-out in `state.json` and the tooltip.
+- 22:18 User asked how usage on other machines is handled. Today the breakdown files remote Claude Code under
+  `claude_code`, so the fit treats it as local. Added to the pace worker (user-approved): an "elsewhere"
+  stream for increases the local tokens don't explain, kept out of the fit and included in pace and
+  projection. Planned stage 7 (decision 10): daemons on every machine share buckets and readings through
+  `~/persist`; syncing the raw JSONL was dropped (hundreds of MB per machine, and two-way sync into
+  `~/.claude/projects` would break `/resume` and spread each machine's cleanup).
