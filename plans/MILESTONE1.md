@@ -143,3 +143,9 @@ Milestone 2 is the desktop app, planned once this one is done.
   forecast has intensity 17.6 against the three light past weeks, giving 132% at reset. Started stage 5
   (`briefs/m1-s5-waybar.md`); the lead applies the waybar config after the merge. Decision 7's "most at
   risk" read as: the non-blocked limit with the highest projection, blocked limits as a marker beside it.
+- 20:55 Merged the weights change (`5ddfe38`, merge `827bf34`): the Fable factor fitted from
+  `weekly_scoped_shares` (2.30× its list-price weight relative to Opus), decision 9, and the session
+  fallback by `group`; 77 tests pass. The first merge broke a daemon test, because reset times are now rounded
+  to the minute, so it was taken back off `main` and redone with the test updated. With the factor and decision 9 the
+  forecast for `weekly_all` drops from about 132% to 97.5% ± 7.7, with no crossing. The shares aren't stored
+  or used by the daemon yet: a chore is on it (`briefs/m1-shares-wiring.md`).
