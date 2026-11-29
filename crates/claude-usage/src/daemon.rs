@@ -102,6 +102,46 @@ pub fn next_delay(
     }
 }
 
+/// Spreads the polls of hosts that share readings, so they settle an interval apart in turn instead
+/// of polling in lock-step. The hosts with a reading less than two intervals old, and this one, are
+/// ranked by name; the host ranked `r` of `n` aims for `r * interval / n` after the first host's
+/// latest reading, and the first never moves. A later host that would poll earlier in that cycle
+/// than its aim waits longer; the wait is never shortened. `peers` are the other hosts' latest
+/// reading times.
+pub fn stagger(
+    delay: Duration,
+    now: Timestamp,
+    me: &str,
+    peers: &[(String, Timestamp)],
+    interval: Duration,
+) -> Duration {
+    let Ok(period) = SignedDuration::try_from(interval) else {
+        return delay;
+    };
+    if period.is_zero() {
+        return delay;
+    }
+    let mut live: Vec<(&str, SignedDuration)> = peers
+        .iter()
+        .filter(|(host, _)| host != me)
+        .map(|(host, at)| (host.as_str(), now.duration_since(*at)))
+        .filter(|(_, age)| *age >= SignedDuration::ZERO && *age < period * 2)
+        .collect();
+    live.push((me, SignedDuration::ZERO));
+    live.sort_by_key(|(host, _)| *host);
+    let rank = live.iter().position(|(host, _)| *host == me).unwrap_or(0);
+    if rank == 0 {
+        return delay;
+    }
+    let period = period.as_nanos();
+    let phase = live[0].1.as_nanos().rem_euclid(period);
+    let aim = period * rank as i128 / live.len() as i128;
+    if phase >= aim {
+        return delay;
+    }
+    delay + Duration::from_nanos((aim - phase) as u64)
+}
+
 /// A random wait below `max`, so hosts started together drift apart.
 fn jitter(max: Duration) -> Duration {
     let nanos = max.as_nanos() as u64;
@@ -572,7 +612,11 @@ impl Poller {
         };
 
         let mut delay = next_delay(&outcome, &mut self.backoff, self.interval, self.max_backoff);
-        if self.shared.is_some() {
+        if let Some(sh) = &self.shared {
+            if matches!(outcome, Outcome::Ok | Outcome::Skipped) {
+                let peers = self.store.peer_fetches()?;
+                delay = stagger(delay, now, sh.host(), &peers, self.interval);
+            }
             delay += jitter(self.interval / 20);
         }
         let next_poll_at = now

@@ -345,6 +345,24 @@ fn the_poll_is_skipped_while_any_hosts_reading_is_fresh() {
 }
 
 #[test]
+fn the_later_host_waits_to_poll_half_an_interval_after_the_first() {
+    let (_tmp, root) = root();
+    let mut a = Host::new(&root, "a");
+    let mut b = Host::new(&root, "b");
+    a.poll(t0());
+    // b sees a's reading 100 s old: it aims for 300 s after it, so waits 200 s more.
+    let skipped = b.poller.poll(after(100), credentials(), no_fetch).unwrap();
+    assert_eq!(skipped.outcome, Outcome::Skipped);
+    let extra = INTERVAL + Duration::from_secs(200);
+    assert!(skipped.delay >= extra && skipped.delay < extra + INTERVAL / 20);
+    // a is first by name: it keeps its interval whatever b's readings are.
+    b.poll(after(450));
+    let polled = a.poll(after(600));
+    assert_eq!(polled.outcome, Outcome::Ok);
+    assert!(polled.delay >= INTERVAL && polled.delay < INTERVAL + INTERVAL / 20);
+}
+
+#[test]
 fn readings_within_a_second_of_a_stored_one_are_not_imported() {
     let mut store = Store::open_in_memory().unwrap();
     store

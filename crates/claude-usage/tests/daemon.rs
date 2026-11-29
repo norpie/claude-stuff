@@ -6,7 +6,7 @@ use std::time::Duration;
 use claude_usage::api::{ApiError, Credentials, LimitKind, Snapshot, parse_snapshot};
 use claude_usage::daemon::{
     Backoff, LimitForecast, Outcome, Poller, STATE_VERSION, State, Status, next_delay, read_state,
-    write_state,
+    stagger, write_state,
 };
 use claude_usage::store::Store;
 use jiff::{SignedDuration, Timestamp};
@@ -503,4 +503,164 @@ fn an_ingest_error_is_reported_and_the_forecast_still_written() {
         read_state(&dir.path().join("state.json")).unwrap(),
         poll.state
     );
+}
+
+fn peer(name: &str, at: Timestamp) -> (String, Timestamp) {
+    (name.into(), at)
+}
+
+fn secs(s: i64) -> SignedDuration {
+    SignedDuration::from_secs(s)
+}
+
+#[test]
+fn a_lone_host_keeps_its_interval() {
+    assert_eq!(stagger(INTERVAL, t0(), "b", &[], INTERVAL), INTERVAL);
+}
+
+#[test]
+fn the_first_host_by_name_never_moves() {
+    let peers = [peer("b", t0() - secs(10))];
+    assert_eq!(stagger(INTERVAL, t0(), "a", &peers, INTERVAL), INTERVAL);
+}
+
+#[test]
+fn the_later_host_waits_until_half_an_interval_after_the_first() {
+    // a's reading is 10 s old; b aims for 150 s after it, so waits 140 s more.
+    let peers = [peer("a", t0() - secs(10))];
+    assert_eq!(
+        stagger(INTERVAL, t0(), "b", &peers, INTERVAL),
+        INTERVAL + Duration::from_secs(140)
+    );
+    let peers = [peer("a", t0() - secs(150))];
+    assert_eq!(stagger(INTERVAL, t0(), "b", &peers, INTERVAL), INTERVAL);
+    let peers = [peer("a", t0() - secs(290))];
+    assert_eq!(stagger(INTERVAL, t0(), "b", &peers, INTERVAL), INTERVAL);
+    // The phase is taken modulo the interval: 310 s is 10 s after a reading.
+    let peers = [peer("a", t0() - secs(310))];
+    assert_eq!(
+        stagger(INTERVAL, t0(), "b", &peers, INTERVAL),
+        INTERVAL + Duration::from_secs(140)
+    );
+}
+
+#[test]
+fn a_host_that_stopped_or_is_ahead_is_ignored() {
+    let old = [peer("a", t0() - secs(600))];
+    assert_eq!(stagger(INTERVAL, t0(), "b", &old, INTERVAL), INTERVAL);
+    let ahead = [peer("a", t0() + secs(5))];
+    assert_eq!(stagger(INTERVAL, t0(), "b", &ahead, INTERVAL), INTERVAL);
+}
+
+#[test]
+fn ranks_split_the_interval_among_the_live_hosts() {
+    let peers = [peer("a", t0() - secs(10)), peer("c", t0() - secs(100))];
+    // b is rank 1 of 3: aims for 100 s after a's reading.
+    assert_eq!(
+        stagger(INTERVAL, t0(), "b", &peers, INTERVAL),
+        INTERVAL + Duration::from_secs(90)
+    );
+    // d is rank 2 of 3 (a, c, d): aims for 200 s after a's reading.
+    assert_eq!(
+        stagger(INTERVAL, t0(), "d", &peers, INTERVAL),
+        INTERVAL + Duration::from_secs(190)
+    );
+    // With c's reading stale, b is rank 1 of 2 again.
+    let peers = [peer("a", t0() - secs(10)), peer("c", t0() - secs(700))];
+    assert_eq!(
+        stagger(INTERVAL, t0(), "b", &peers, INTERVAL),
+        INTERVAL + Duration::from_secs(140)
+    );
+}
+
+/// Hosts polling on their own clocks, each seeing another host's readings only `latency` seconds
+/// after they were taken, with the poller's skip rule (any visible reading under 80% of the
+/// interval old) and the daemon's 0 to 5% jitter. Returns every API call as (seconds, host index).
+fn simulate(
+    names: &[&str],
+    starts: &[i64],
+    latency: i64,
+    seed: u64,
+    until: i64,
+) -> Vec<(i64, usize)> {
+    const LCG: (u64, u64) = (6364136223846793005, 1442695040888963407);
+    let interval = INTERVAL.as_millis() as i64;
+    let latency = latency * 1000;
+    let at = |ms: i64| t0() + SignedDuration::from_millis(ms);
+    let mut rng = seed.wrapping_mul(LCG.0).wrapping_add(LCG.1);
+    let mut next: Vec<i64> = starts.iter().map(|s| s * 1000).collect();
+    let mut reads: Vec<Vec<i64>> = vec![Vec::new(); names.len()];
+    let mut calls = Vec::new();
+    loop {
+        let (h, &t) = next.iter().enumerate().min_by_key(|(_, t)| **t).unwrap();
+        if t > until * 1000 {
+            return calls;
+        }
+        let visible = |o: usize| -> Vec<i64> {
+            reads[o]
+                .iter()
+                .copied()
+                .filter(|r| o == h || *r <= t - latency)
+                .collect()
+        };
+        let fresh = (0..names.len())
+            .flat_map(visible)
+            .any(|r| t - r >= 0 && (t - r) * 10 < interval * 8);
+        let peers: Vec<(String, Timestamp)> = (0..names.len())
+            .filter(|o| *o != h)
+            .filter_map(|o| {
+                let newest = visible(o).into_iter().max()?;
+                Some((names[o].to_string(), at(newest)))
+            })
+            .collect();
+        if !fresh {
+            reads[h].push(t);
+            calls.push((t / 1000, h));
+        }
+        rng = rng.wrapping_mul(LCG.0).wrapping_add(LCG.1);
+        let jitter = (rng >> 33) as i64 % (interval / 20);
+        let delay = stagger(INTERVAL, at(t), names[h], &peers, INTERVAL);
+        next[h] = t + delay.as_millis() as i64 + jitter;
+    }
+}
+
+/// From `settle` seconds on, every gap between API calls is at least `min_gap` seconds, and there
+/// is one call per interval up to a call either way at the ends.
+fn assert_settled(calls: &[(i64, usize)], settle: i64, until: i64, min_gap: i64, context: &str) {
+    let late: Vec<i64> = calls
+        .iter()
+        .map(|(t, _)| *t)
+        .filter(|t| *t >= settle)
+        .collect();
+    for pair in late.windows(2) {
+        assert!(pair[1] - pair[0] >= min_gap, "{context}: {late:?}");
+    }
+    let intervals = (until - settle) / INTERVAL.as_secs() as i64;
+    assert!(
+        (intervals - 1..=intervals + 1).contains(&(late.len() as i64)),
+        "{context}: {} calls in {intervals} intervals: {late:?}",
+        late.len()
+    );
+}
+
+#[test]
+fn two_hosts_in_lock_step_separate_and_make_one_call_per_interval() {
+    for latency in [20, 40, 60] {
+        for seed in 0..12 {
+            let calls = simulate(&["jupiter", "mars"], &[0, 2], latency, seed, 12_000);
+            let context = format!("latency {latency}, seed {seed}");
+            assert_settled(&calls, 6_000, 12_000, 120, &context);
+        }
+    }
+}
+
+#[test]
+fn three_hosts_in_lock_step_make_one_call_per_interval() {
+    for latency in [20, 40, 60] {
+        for seed in 0..12 {
+            let calls = simulate(&["a", "b", "c"], &[0, 2, 4], latency, seed, 12_000);
+            let context = format!("latency {latency}, seed {seed}");
+            assert_settled(&calls, 6_000, 12_000, 100, &context);
+        }
+    }
 }

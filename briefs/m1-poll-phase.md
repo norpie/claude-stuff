@@ -51,3 +51,22 @@ acceptable? Without it the symmetric rule can't meet "separate within a couple o
 allows, because `latest_fetch` returns the newest of all hosts, which after this host's own poll is its own.
 No code was changed; the sketch of the pure function is `stagger(delay, now, peer, interval)` returning
 `delay + (interval/2 - phase)` when `phase < interval/2`, else `delay`.
+
+## Result (approved: tie-break by host name)
+
+The lead approved the name tie-break and the generalisation to more hosts. Implemented as
+`daemon::stagger(delay, now, me, peers, interval)` (pure) and `Store::peer_fetches()` (newest reading per
+other host). `Poller::poll` applies it after an `Ok` or `Skipped` outcome only, before the jitter; backoff,
+`Retry-After` and the expired-token delay are untouched. Hosts with a reading under 2 intervals old, plus this
+host, are ranked by name; rank r of n aims for r * interval / n after the first host's latest reading and
+waits longer (never shorter) when it would come earlier in the cycle; rank 0 never moves.
+
+Tests: unit tests for `stagger` (lone host, rank 0, two hosts, stale and future readings, three and four
+hosts), a store test for `peer_fetches`, a real-`Poller` test in `tests/shared.rs`, and a simulation in
+`tests/daemon.rs` (clock in milliseconds, readings visible to other hosts after a sync latency, the 80% skip
+rule, 0-5% jitter, 12 seeds each at 20, 40 and 60 s). Two hosts started 2 s apart, and three hosts started
+2 s apart, end with one API call per interval and no two calls under 120 s (two hosts) or 100 s (three)
+apart. Convergence is slower than "a couple of polls": the worst case (latency 60 s, seed 2) still showed
+paired calls until about 4500 s (15 intervals); the tests check from 6000 s on. The cause is the blind spot
+where the later host sees the first host's previous reading at a phase near 0 or the full interval and
+doesn't move until jitter pushes it across. Left as is.

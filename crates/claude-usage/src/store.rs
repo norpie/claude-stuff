@@ -399,6 +399,17 @@ impl Store {
             .optional()?;
         row.map(|(t, host)| Ok((ts(t)?, host))).transpose()
     }
+
+    /// The fetch time of the newest snapshot from each other host, by host name.
+    pub fn peer_fetches(&self) -> anyhow::Result<Vec<(String, Timestamp)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT host, MAX(fetched_at) FROM snapshots WHERE host != '' GROUP BY host ORDER BY host",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.into_iter().map(|(h, t)| Ok((h, ts(t)?))).collect()
+    }
 }
 
 fn queue(tx: &rusqlite::Transaction, file: &str, line: &str) -> anyhow::Result<()> {

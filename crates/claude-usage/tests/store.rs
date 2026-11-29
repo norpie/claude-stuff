@@ -403,3 +403,27 @@ fn a_schema_3_database_from_the_previous_build_is_upgraded() {
     assert!(!store.exported("jupiter").unwrap());
     assert!(store.outbox().unwrap().is_empty());
 }
+
+#[test]
+fn peer_fetches_lists_each_other_hosts_newest_reading() {
+    let mut store = Store::open_in_memory().unwrap();
+    assert!(store.peer_fetches().unwrap().is_empty());
+    store.insert(&snapshot_at(t0(), 10.0)).unwrap();
+    assert!(store.peer_fetches().unwrap().is_empty());
+    let at = |s: i64| t0() + SignedDuration::from_secs(s);
+    store
+        .import_readings(
+            "b",
+            &[snapshot_at(at(10), 11.0), snapshot_at(at(400), 12.0)],
+            "b/readings.jsonl",
+            1,
+        )
+        .unwrap();
+    store
+        .import_readings("a", &[snapshot_at(at(100), 11.0)], "a/readings.jsonl", 1)
+        .unwrap();
+    assert_eq!(
+        store.peer_fetches().unwrap(),
+        [("a".to_string(), at(100)), ("b".to_string(), at(400))]
+    );
+}
