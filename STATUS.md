@@ -1,15 +1,16 @@
-# Status (2026-11-29 22:26)
+# Status (2026-11-29 22:52)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
 
 ## Now
 
-- The lead: the daemon runs as `claude-usage.service` from the nix build since 21:08. Next: check the hour
-  of readings after 22:08, then wait for a week of readings (about 2026-12-06) for stage 4's backtest.
-- Workers: none. Stage 7 next.
-- Waiting on you: push `main` so the pace work can be deployed; commit the changes in `~/repos/nix` when
-  you're happy with them. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
+- The lead: the service runs on jupiter; after the deploy, check stage 7's exit and stage 2's hour of
+  readings, then wait for a week of readings (about 2026-12-06) for stage 4's backtest.
+- Workers: none.
+- Waiting on you: push `main`; then the lead updates the `claude-stuff` lock in `~/repos/nix` and you switch
+  jupiter, venus and mars. The `~/repos/nix` changes are uncommitted. Decision 9 in `plans/MILESTONE1.md` is
+  a default you may change.
 
 ## Milestones
 
@@ -32,5 +33,7 @@ is described in `docs/code.md`.
     - [x] Package and home-manager module in this repo
     - [x] You publish the repo
     - [x] Input and service in `~/repos/nix`; you switch
-  - [ ] 7. Several machines (after the pace work merges)
+  - [ ] 7. Several machines
+    - [x] Sharing through `~/persist`, poll skipping, `sharedDir` option
+    - [ ] Deployed on jupiter, venus and mars; the exit checked with real machines
 - [ ] 2. Desktop app

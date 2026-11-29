@@ -225,3 +225,12 @@ Milestone 2 is the desktop app, planned once this one is done.
   The service gets 429s often even at 5 minutes (20:48Z, 21:03Z, 21:13Z), with nothing else of ours polling.
   Claude Code itself probably calls the same endpoint on the same token, so stage 7's poll sharing matters
   more than planned, and the interval may need to be longer.
+- 22:52 Merged stage 7 (`914d0d6`, `ce8ed70`, `974a27e`); 116 tests and the nix build pass. Two daemons on
+  scratch dirs as different hosts made one API call per interval between them and ended with identical
+  buckets and readings. Also fixed: the forecast left out the reading just fetched (the poll's time was taken
+  before the fetch). Found and stopped two daemons left running by the wiring worker's live run (interval 60 s,
+  since 20:49 and 20:51): they, not Claude Code, are the likely cause of the evening's 429s. Workers are now
+  told to stop their processes before reporting (`.claude/agents/worker.md`). In `~/repos/nix`, uncommitted:
+  `sharedDir = /home/norpie/persist/claude-usage` in `hosts/common/optional/claude-usage.nix`, now imported by
+  venus and mars too. Deploying needs the user to push, the `claude-stuff` lock updated, and a switch on each
+  machine.
