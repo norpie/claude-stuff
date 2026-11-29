@@ -108,3 +108,8 @@ Milestone 2 is the desktop app, planned once this one is done.
 - 20:17 Stage 1 merged (`e186eeb`): `claude-usage snapshot` prints the live limits; 11 tests pass. Not yet
   known: the session limit's `kind` (this plan has no five-hour window), so `session` and `five_hour` both
   map to it. Stage 2 started (`briefs/m1-s2-daemon-store.md`).
+- 20:19 Checked hamed-elfayome/Claude-Usage-Tracker (4ba1fd4, 2026-11-13) for the session limit's name. It
+  doesn't confirm one: its code reads the session from `five_hour` and treats any `limits` entry whose
+  `group` isn't `weekly` as a session window. Only its hand-written test fixtures use
+  `"kind": "session", "group": "session"`, which matches our guess. To do after stage 2 merges: also map an
+  unknown kind with a non-weekly `group` to the session limit in `src/api.rs`.
