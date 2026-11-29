@@ -178,8 +178,8 @@ fn a_schema_1_database_is_upgraded_and_keeps_its_snapshots() {
     assert!(!tables(&path).contains(&"token_buckets".to_string()));
 
     let store = Store::open(&path).unwrap();
-    assert_eq!(SCHEMA_VERSION, 3);
-    assert_eq!(store.schema_version().unwrap(), 3);
+    assert_eq!(SCHEMA_VERSION, 4);
+    assert_eq!(store.schema_version().unwrap(), 4);
     assert_eq!(store.latest().unwrap(), Some(s));
     assert!(store.buckets(Timestamp::MIN).unwrap().is_empty());
     assert!(store.bucket_span().unwrap().is_none());
@@ -205,7 +205,7 @@ fn a_schema_2_database_is_upgraded_and_keeps_its_snapshots() {
     assert!(!tables(&path).contains(&"scoped_shares".to_string()));
 
     let mut store = Store::open(&path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 3);
+    assert_eq!(store.schema_version().unwrap(), 4);
     assert_eq!(store.latest().unwrap(), Some(s));
 
     let next = Snapshot {
@@ -358,4 +358,48 @@ fn snapshots_in_a_range_come_back_whole_and_in_order() {
     assert_eq!(got, want[1..].to_vec());
     let before = t0() - SignedDuration::from_hours(1);
     assert!(store.snapshots(Timestamp::MIN, before).unwrap().is_empty());
+}
+
+/// `fixtures/schema-3.db` was written by the build before migration 4 (`f4b2837`): the fixture
+/// snapshot fetched at 19:13:45Z and an ingest of `fixtures/jsonl`.
+#[test]
+fn a_schema_3_database_from_the_previous_build_is_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.db");
+    fs::copy("tests/fixtures/schema-3.db", &path).unwrap();
+    let jsonl = Path::new("tests/fixtures/jsonl");
+    let direct = Ingester::new().ingest(jsonl).unwrap().buckets;
+    assert!(!direct.is_empty());
+
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 4);
+    let s = parse_snapshot(FIXTURE, "2026-11-29T19:13:45Z".parse().unwrap()).unwrap();
+    assert_eq!(store.latest().unwrap(), Some(s.clone()));
+    assert_eq!(store.local_snapshots().unwrap(), std::slice::from_ref(&s));
+    assert_eq!(
+        store.latest_fetch().unwrap(),
+        Some((s.fetched_at, String::new()))
+    );
+    assert_eq!(store.buckets(Timestamp::MIN).unwrap(), direct);
+    assert_eq!(store.local_buckets().unwrap(), direct);
+
+    let mut ingester = store.load_ingester().unwrap();
+    let batch = store.ingest(&mut ingester, jsonl).unwrap();
+    assert!(batch.buckets.is_empty());
+    assert_eq!(store.buckets(Timestamp::MIN).unwrap(), direct);
+
+    // New local tokens still add up now that the key includes the host.
+    let more = dir.path().join("more");
+    fs::create_dir_all(&more).unwrap();
+    let first = &direct[0];
+    append(
+        &more.join("x.jsonl"),
+        &response(&first.minute.to_string(), "new", &first.model, 3),
+    );
+    store.ingest(&mut Ingester::new(), &more).unwrap();
+    let after = store.buckets(Timestamp::MIN).unwrap();
+    assert_eq!(after[0].counts.output, first.counts.output + 3);
+    assert_eq!(after.len(), direct.len());
+    assert!(!store.exported("jupiter").unwrap());
+    assert!(store.outbox().unwrap().is_empty());
 }

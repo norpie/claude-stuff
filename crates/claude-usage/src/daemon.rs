@@ -2,7 +2,9 @@
 //! `state.json` current for readers.
 
 use std::collections::BTreeMap;
+use std::collections::hash_map::RandomState;
 use std::fs;
+use std::hash::{BuildHasher, Hasher};
 use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -21,6 +23,7 @@ use crate::jsonl::{Bucket, Ingester};
 use crate::predict::{
     self, Forecast, LimitForecast as PredictedLimit, Method, Params, Scope, Weights,
 };
+use crate::shared::{Import, Shared};
 use crate::store::{DB_FILE, Store};
 
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -49,6 +52,8 @@ pub enum Outcome {
     },
     /// Transport, status, parse and credentials-file errors.
     Failed,
+    /// The endpoint wasn't called: a host stored a reading recently enough.
+    Skipped,
 }
 
 impl Outcome {
@@ -80,7 +85,7 @@ pub fn next_delay(
     max_backoff: Duration,
 ) -> Duration {
     match outcome {
-        Outcome::Ok | Outcome::TokenExpired => {
+        Outcome::Ok | Outcome::TokenExpired | Outcome::Skipped => {
             backoff.failures = 0;
             interval
         }
@@ -94,6 +99,16 @@ pub fn next_delay(
             retry_after.map_or(delay, |r| r.max(delay))
         }
     }
+}
+
+/// A random wait below `max`, so hosts started together drift apart.
+fn jitter(max: Duration) -> Duration {
+    let nanos = max.as_nanos() as u64;
+    if nanos == 0 {
+        return Duration::ZERO;
+    }
+    let random = RandomState::new().build_hasher().finish();
+    Duration::from_nanos(random % nanos)
 }
 
 fn backoff_delay(failures: u32, interval: Duration, max_backoff: Duration) -> Duration {
@@ -139,6 +154,24 @@ pub struct State {
     pub factors: BTreeMap<String, f64>,
     /// The JSONL ingest of this poll; null when the daemon doesn't read the logs.
     pub ingest: Option<IngestState>,
+    /// The exchange with other hosts; null when the daemon runs without a shared dir.
+    #[serde(default)]
+    pub shared: Option<SharedState>,
+}
+
+/// What a poll exchanged through the shared dir.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SharedState {
+    pub host: String,
+    /// The host `snapshot` was fetched by.
+    pub snapshot_from: Option<String>,
+    /// Why this poll didn't call the endpoint; null when it did.
+    pub skipped: Option<String>,
+    /// Lines this poll wrote to this host's folder.
+    pub exported_lines: usize,
+    /// Null while the shared dir doesn't exist or when the exchange failed.
+    pub import: Option<Import>,
+    pub error: Option<String>,
 }
 
 /// `kind`, or `kind:model` for a limit scoped to a model, e.g. `weekly_scoped:Fable`.
@@ -367,6 +400,7 @@ pub struct Poller {
     backoff: Backoff,
     last: Option<Snapshot>,
     projects: Option<(PathBuf, Ingester)>,
+    shared: Option<Shared>,
 }
 
 impl Poller {
@@ -386,7 +420,16 @@ impl Poller {
             backoff: Backoff::default(),
             last,
             projects: None,
+            shared: None,
         })
+    }
+
+    /// Exchanges buckets and readings with the other hosts through `shared` on every poll, and
+    /// skips the endpoint when any host's reading is fresh.
+    pub fn with_shared(mut self, shared: Shared) -> Self {
+        self.store.set_outbox(true);
+        self.shared = Some(shared);
+        self
     }
 
     /// Ingests the JSONL logs under `dir` on every poll, carrying on from the state saved in the
@@ -414,37 +457,73 @@ impl Poller {
         credentials: Result<Credentials, ApiError>,
         fetch: impl FnOnce(&Credentials) -> Result<Snapshot, ApiError>,
     ) -> anyhow::Result<Poll> {
-        let result = credentials.and_then(|c| {
-            if c.is_expired(now) {
-                Err(ApiError::TokenExpired {
-                    expires_at: Some(c.expires_at),
-                })
-            } else {
-                fetch(&c)
+        let mut warnings = Vec::new();
+        let started = Instant::now();
+        let mut shared = self.sync_shared(&mut warnings);
+        self.refresh_last()?;
+        let skipped = match &mut shared {
+            Some(sh) => {
+                sh.skipped = self.fresh_reading(now)?;
+                sh.skipped.clone()
             }
-        });
+            None => None,
+        };
 
-        let outcome = Outcome::of(&result);
-        let delay = next_delay(&outcome, &mut self.backoff, self.interval, self.max_backoff);
+        let (outcome, status, message) = if skipped.is_some() {
+            (Outcome::Skipped, Status::Ok, None)
+        } else {
+            let result = credentials.and_then(|c| {
+                if c.is_expired(now) {
+                    Err(ApiError::TokenExpired {
+                        expires_at: Some(c.expires_at),
+                    })
+                } else {
+                    fetch(&c)
+                }
+            });
+            let outcome = Outcome::of(&result);
+            let (status, message) = match result {
+                Ok(snapshot) => {
+                    self.store.insert(&snapshot)?;
+                    self.last = Some(snapshot);
+                    (Status::Ok, None)
+                }
+                Err(e @ (ApiError::TokenExpired { .. } | ApiError::RateLimited { .. })) => {
+                    (Status::Stale, Some(e.to_string()))
+                }
+                Err(e) => (Status::Error, Some(e.to_string())),
+            };
+            (outcome, status, message)
+        };
+
+        let mut delay = next_delay(&outcome, &mut self.backoff, self.interval, self.max_backoff);
+        if self.shared.is_some() {
+            delay += jitter(self.interval / 20);
+        }
         let next_poll_at = now
             .checked_add(delay)
             .context("next poll time out of range")?;
 
-        let (status, message) = match result {
-            Ok(snapshot) => {
-                self.store.insert(&snapshot)?;
-                self.last = Some(snapshot);
-                (Status::Ok, None)
-            }
-            Err(e @ (ApiError::TokenExpired { .. } | ApiError::RateLimited { .. })) => {
-                (Status::Stale, Some(e.to_string()))
-            }
-            Err(e) => (Status::Error, Some(e.to_string())),
-        };
-
-        let mut warnings = Vec::new();
-        let started = Instant::now();
         let ingest = self.ingest(&mut warnings);
+        if let (Some(sh), Some(state)) = (&self.shared, &mut shared) {
+            if state.error.is_none() && state.import.is_some() {
+                match sh.flush(&mut self.store) {
+                    Ok(n) => state.exported_lines += n,
+                    Err(e) => {
+                        let msg = format!("{e:#}");
+                        warnings.push(format!("shared: {msg}"));
+                        state.error = Some(msg);
+                    }
+                }
+            }
+            state.snapshot_from = self.store.latest_fetch()?.map(|(_, host)| {
+                if host.is_empty() {
+                    sh.host().to_string()
+                } else {
+                    host
+                }
+            });
+        }
         let ingest_time = started.elapsed();
         let started = Instant::now();
         let (forecasts, factors) = self.forecast(now, &mut warnings);
@@ -461,12 +540,13 @@ impl Poller {
             forecasts,
             factors,
             ingest,
+            shared,
         };
         write_state(&self.state_path, &state)?;
 
         let mut log = log_line(&state, delay, self.backoff);
         log.push_str(&format!(
-            "; ingest {}ms, forecast {}ms",
+            "; sync and ingest {}ms, forecast {}ms",
             ingest_time.as_millis(),
             forecast_time.as_millis()
         ));
@@ -477,6 +557,68 @@ impl Poller {
             log,
             warnings,
         })
+    }
+
+    fn sync_shared(&mut self, warnings: &mut Vec<String>) -> Option<SharedState> {
+        let sh = self.shared.as_ref()?;
+        let mut state = SharedState {
+            host: sh.host().to_string(),
+            snapshot_from: None,
+            skipped: None,
+            exported_lines: 0,
+            import: None,
+            error: None,
+        };
+        match sh.sync(&mut self.store) {
+            Ok(Some((written, import))) => {
+                state.exported_lines = written;
+                state.import = Some(import);
+            }
+            Ok(None) => {
+                warnings.push(format!("shared: {} doesn't exist yet", sh.dir().display()));
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                warnings.push(format!("shared: {msg}"));
+                state.error = Some(msg);
+            }
+        }
+        Some(state)
+    }
+
+    /// Takes the store's latest snapshot when an import brought a newer one.
+    fn refresh_last(&mut self) -> anyhow::Result<()> {
+        if self.shared.is_none() {
+            return Ok(());
+        }
+        let newest = self.store.latest_fetch()?.map(|(t, _)| t);
+        if newest > self.last.as_ref().map(|s| s.fetched_at) {
+            self.last = self.store.latest()?;
+        }
+        Ok(())
+    }
+
+    /// Why to skip the endpoint at `now`: some host's reading is less than 80% of the interval
+    /// old. A reading more than an interval in the future (a host's clock far ahead) doesn't count.
+    fn fresh_reading(&self, now: Timestamp) -> anyhow::Result<Option<String>> {
+        let Some((at, host)) = self.store.latest_fetch()? else {
+            return Ok(None);
+        };
+        let age = now.duration_since(at);
+        let fresh = SignedDuration::try_from(self.interval.mul_f64(0.8))?;
+        let ahead = SignedDuration::try_from(self.interval)?;
+        if age >= fresh || age < -ahead {
+            return Ok(None);
+        }
+        let who = if host.is_empty() {
+            "this host".to_string()
+        } else {
+            host
+        };
+        Ok(Some(format!(
+            "{who} read the usage {}s ago",
+            age.as_secs().max(0)
+        )))
     }
 
     fn ingest(&mut self, warnings: &mut Vec<String>) -> Option<IngestState> {
@@ -563,6 +705,20 @@ fn log_line(state: &State, delay: Duration, backoff: Backoff) -> String {
         (_, _, Some(msg)) => line.push_str(&format!(": {msg}")),
         _ => {}
     }
+    if let Some(sh) = &state.shared {
+        if let Some(why) = &sh.skipped {
+            line.push_str(&format!("; skipped the poll: {why}"));
+        }
+        if let Some(from) = sh.snapshot_from.as_ref().filter(|h| **h != sh.host) {
+            line.push_str(&format!("; reading from {from}"));
+        }
+        if let Some(i) = &sh.import {
+            line.push_str(&format!(
+                "; shared: {} hosts, {} files read, {} bucket lines, {} readings, {} malformed, {} lines out",
+                i.hosts, i.files_read, i.bucket_lines, i.readings, i.malformed_lines, sh.exported_lines
+            ));
+        }
+    }
     if !state.forecasts.is_empty() {
         let parts: Vec<String> = state
             .forecasts
@@ -590,6 +746,8 @@ pub struct Config {
     pub base_url: String,
     pub interval: Duration,
     pub projects_dir: PathBuf,
+    /// The synced dir shared with other hosts, and this host's name in it.
+    pub shared: Option<(PathBuf, String)>,
 }
 
 /// Polls until SIGTERM or SIGINT. Logs one line per poll to stderr.
@@ -617,9 +775,14 @@ pub fn run(config: Config) -> anyhow::Result<()> {
         MAX_BACKOFF.max(config.interval),
     )?
     .with_projects(config.projects_dir.clone())?;
+    let mut shared_note = String::new();
+    if let Some((dir, host)) = &config.shared {
+        shared_note = format!(", sharing through {} as {host}", dir.display());
+        poller = poller.with_shared(Shared::new(dir.clone(), host.clone())?);
+    }
 
     eprintln!(
-        "claude-usage daemon: state in {}, logs from {}, polling every {}s",
+        "claude-usage daemon: state in {}, logs from {}, polling every {}s{shared_note}",
         config.state_dir.display(),
         config.projects_dir.display(),
         config.interval.as_secs()

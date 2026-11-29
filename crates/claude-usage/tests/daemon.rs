@@ -162,6 +162,7 @@ fn a_successful_poll_is_recorded_and_written_out() {
         forecasts: poll.state.forecasts.clone(),
         factors: poll.state.factors.clone(),
         ingest: None,
+        shared: None,
     };
     let keys: Vec<_> = want.forecasts.keys().collect();
     assert_eq!(keys, ["weekly_all", "weekly_scoped:Fable"]);
@@ -315,6 +316,7 @@ fn the_state_file_is_replaced_whole() {
         forecasts: BTreeMap::new(),
         factors: BTreeMap::new(),
         ingest: None,
+        shared: None,
     };
     write_state(&path, &state).unwrap();
     state.status = Status::Ok;

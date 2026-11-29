@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 use std::time::Duration;
 
 use claude_usage::api::{self, Credentials, Snapshot};
-use claude_usage::{daemon, store, waybar};
+use claude_usage::{daemon, shared, store, waybar};
 use jiff::tz::TimeZone;
 
 #[derive(Parser)]
@@ -46,6 +46,14 @@ enum Command {
         /// or ~/.claude/projects].
         #[arg(long)]
         projects_dir: Option<PathBuf>,
+        /// A directory synced between machines: this host's buckets and readings are written to
+        /// <dir>/<host>/ and the other hosts' are read from their folders. Without it the daemon
+        /// works from this machine alone.
+        #[arg(long)]
+        shared_dir: Option<PathBuf>,
+        /// This machine's folder name in the shared dir [default: the hostname].
+        #[arg(long)]
+        host: Option<String>,
     },
     /// Print one line of waybar custom-module JSON from the daemon's state.json.
     Waybar {
@@ -68,8 +76,21 @@ fn main() -> anyhow::Result<()> {
             credentials,
             base_url,
             projects_dir,
+            shared_dir,
+            host,
         } => {
             anyhow::ensure!(interval > 0, "--interval must be at least 1 second");
+            let shared = match shared_dir.filter(|d| !d.as_os_str().is_empty()) {
+                Some(dir) => {
+                    let host = match host {
+                        Some(h) => h,
+                        None => shared::hostname()?,
+                    };
+                    shared::check_host(&host)?;
+                    Some((dir, host))
+                }
+                None => None,
+            };
             daemon::run(daemon::Config {
                 state_dir: state_dir
                     .or_else(store::default_state_dir)
@@ -80,6 +101,7 @@ fn main() -> anyhow::Result<()> {
                 projects_dir: projects_dir
                     .or_else(daemon::default_projects_dir)
                     .context("no projects dir: neither CLAUDE_CONFIG_DIR nor HOME is set")?,
+                shared,
             })
         }
         Command::Waybar { state_dir } => {

@@ -4,6 +4,10 @@
 //!
 //! Timestamps are integer microseconds UTC, the precision the API sends. The schema version is
 //! SQLite's `user_version`; each entry of [`MIGRATIONS`] moves it up by one.
+//!
+//! Snapshots and buckets carry the host they came from: `''` for this machine, the host's name for
+//! rows imported from the shared dir (see [`crate::shared`]). Readers get every host's rows, with
+//! buckets summed over hosts.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
@@ -17,6 +21,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::api::{Breakdown, BreakdownRow, Limit, LimitKind, ScopedShare, Severity, Snapshot};
 use crate::jsonl::{Batch, Bucket, Counts, FileState, Ingester, Seen};
+use crate::shared;
 
 const MIGRATIONS: &[&str] = &[
     r#"
@@ -94,6 +99,42 @@ CREATE TABLE scoped_shares (
     PRIMARY KEY (snapshot_id, position)
 );
 "#,
+    r#"
+ALTER TABLE snapshots ADD COLUMN host TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE token_buckets_by_host (
+    host TEXT NOT NULL,
+    minute INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    input INTEGER NOT NULL,
+    output INTEGER NOT NULL,
+    cache_write_5m INTEGER NOT NULL,
+    cache_write_1h INTEGER NOT NULL,
+    cache_read INTEGER NOT NULL,
+    PRIMARY KEY (host, minute, model)
+) WITHOUT ROWID;
+INSERT INTO token_buckets_by_host
+    SELECT '', minute, model, input, output, cache_write_5m, cache_write_1h, cache_read
+    FROM token_buckets;
+DROP TABLE token_buckets;
+ALTER TABLE token_buckets_by_host RENAME TO token_buckets;
+CREATE INDEX token_buckets_minute ON token_buckets (minute);
+
+CREATE TABLE shared_files (
+    path TEXT PRIMARY KEY,
+    read_offset INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE shared_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file TEXT NOT NULL,
+    line TEXT NOT NULL
+);
+
+CREATE TABLE shared_exported (
+    host TEXT PRIMARY KEY
+) WITHOUT ROWID;
+"#,
 ];
 
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
@@ -119,6 +160,18 @@ pub struct Reading {
 
 pub struct Store {
     conn: Connection,
+    /// Whether new local buckets and snapshots are queued in `shared_outbox` for export.
+    outbox: bool,
+}
+
+/// A line queued for this host's folder in the shared dir.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboxLine {
+    pub id: i64,
+    /// The file name within the host's folder.
+    pub file: String,
+    /// The line, without its newline.
+    pub line: String,
 }
 
 impl Store {
@@ -142,7 +195,10 @@ impl Store {
     fn init(conn: Connection, version: u32) -> anyhow::Result<Self> {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "foreign_keys", true)?;
-        let mut store = Self { conn };
+        let mut store = Self {
+            conn,
+            outbox: false,
+        };
         store.migrate(version)?;
         Ok(store)
     }
@@ -173,73 +229,313 @@ impl Store {
         Ok(())
     }
 
-    /// Records a snapshot and returns its row id.
+    /// Records a snapshot from this machine and returns its row id; queues it for export when the
+    /// outbox is on.
     pub fn insert(&mut self, s: &Snapshot) -> anyhow::Result<i64> {
         let tx = self.conn.transaction()?;
-        let b = s.breakdown.as_ref();
-        tx.execute(
-            "INSERT INTO snapshots (fetched_at, has_breakdown, breakdown_as_of,
-                 breakdown_window_started_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![
-                us(s.fetched_at),
-                b.is_some(),
-                b.and_then(|b| b.as_of).map(us),
-                b.and_then(|b| b.window_started_at).map(us),
-            ],
-        )?;
-        let id = tx.last_insert_rowid();
-        for (i, l) in s.limits.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO limit_readings (snapshot_id, position, kind, grp, label, model,
-                     percent, resets_at, severity, active)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![
-                    id,
-                    i,
-                    String::from(l.kind.clone()),
-                    l.group,
-                    l.label,
-                    l.model,
-                    l.percent,
-                    l.resets_at.map(us),
-                    l.severity.clone().map(String::from),
-                    l.active,
-                ],
-            )?;
-        }
-        for (i, r) in b
-            .map(|b| b.rows.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-        {
-            tx.execute(
-                "INSERT INTO breakdown_rows (snapshot_id, position, key, display_name, percent,
-                     percent_of_limit)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![id, i, r.key, r.display_name, r.percent, r.percent_of_limit],
-            )?;
-        }
-        for (i, sh) in s.scoped_shares.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO scoped_shares (snapshot_id, position, kind, model, used_percent,
-                     allowance_percent)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    id,
-                    i,
-                    String::from(sh.kind.clone()),
-                    sh.model,
-                    sh.used_percent_of_weekly,
-                    sh.allowance_percent_of_weekly,
-                ],
+        let id = insert_snapshot(&tx, s, None)?;
+        if self.outbox {
+            queue(
+                &tx,
+                &shared::readings_file(s.fetched_at),
+                &shared::reading_line(s)?,
             )?;
         }
         tx.commit()?;
         Ok(id)
     }
 
+    /// Queues new local buckets and snapshots for export from now on.
+    pub fn set_outbox(&mut self, on: bool) {
+        self.outbox = on;
+    }
+
+    /// Whether this host's local history was written to the shared dir; see
+    /// [`Store::mark_exported`].
+    pub fn exported(&self, host: &str) -> anyhow::Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM shared_exported WHERE host = ?1",
+                [host],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Records that `host`'s whole local history is in the shared dir, so the queued lines (which
+    /// it includes) are dropped.
+    pub fn mark_exported(&mut self, host: &str) -> anyhow::Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT OR IGNORE INTO shared_exported (host) VALUES (?1)",
+            [host],
+        )?;
+        tx.execute("DELETE FROM shared_outbox", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The queued export lines, oldest first.
+    pub fn outbox(&self) -> anyhow::Result<Vec<OutboxLine>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, file, line FROM shared_outbox ORDER BY id")?;
+        stmt.query_map([], |r| {
+            Ok(OutboxLine {
+                id: r.get(0)?,
+                file: r.get(1)?,
+                line: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(Into::into)
+    }
+
+    pub fn remove_outbox(&mut self, ids: &[i64]) -> anyhow::Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare("DELETE FROM shared_outbox WHERE id = ?1")?;
+            for id in ids {
+                stmt.execute([id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// This machine's buckets, sorted by minute and model.
+    pub fn local_buckets(&self) -> anyhow::Result<Vec<Bucket>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT minute, model, input, output, cache_write_5m, cache_write_1h, cache_read
+             FROM token_buckets WHERE host = '' ORDER BY minute, model",
+        )?;
+        let rows = stmt.query_map([], bucket_from_row)?;
+        rows.map(|row| row?).collect()
+    }
+
+    /// This machine's snapshots, oldest first.
+    pub fn local_snapshots(&self) -> anyhow::Result<Vec<Snapshot>> {
+        self.snapshots_of(Timestamp::MIN, Timestamp::MAX, true)
+    }
+
+    /// How far the shared file at `path` (relative to the shared dir) has been imported.
+    pub fn shared_offset(&self, path: &str) -> anyhow::Result<Option<u64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT read_offset FROM shared_files WHERE path = ?1",
+                [path],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .map(|o| o as u64))
+    }
+
+    /// Adds `buckets` (deltas) to `host`'s, and records `path` as read up to `offset`, in one
+    /// transaction. With `replace`, `host`'s buckets in that range of minutes are dropped first:
+    /// the file is being read again from its start.
+    pub fn import_buckets(
+        &mut self,
+        host: &str,
+        replace: Option<(Timestamp, Timestamp)>,
+        buckets: &[Bucket],
+        path: &str,
+        offset: u64,
+    ) -> anyhow::Result<()> {
+        let tx = self.conn.transaction()?;
+        if let Some((from, to)) = replace {
+            tx.execute(
+                "DELETE FROM token_buckets WHERE host = ?1 AND minute >= ?2 AND minute < ?3",
+                params![host, us(from), us(to)],
+            )?;
+        }
+        add_buckets(&tx, host, buckets)?;
+        set_offset(&tx, path, offset)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Stores `host`'s snapshots that no stored snapshot (from any host) was fetched within a
+    /// second of, and records `path` as read up to `offset`. Returns how many were stored.
+    pub fn import_readings(
+        &mut self,
+        host: &str,
+        snapshots: &[Snapshot],
+        path: &str,
+        offset: u64,
+    ) -> anyhow::Result<usize> {
+        let tx = self.conn.transaction()?;
+        let mut stored = 0;
+        for s in snapshots {
+            let t = us(s.fetched_at);
+            let near: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM snapshots WHERE fetched_at > ?1 AND fetched_at < ?2 LIMIT 1",
+                    params![t - 1_000_000, t + 1_000_000],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if near.is_none() {
+                insert_snapshot(&tx, s, Some(host))?;
+                stored += 1;
+            }
+        }
+        set_offset(&tx, path, offset)?;
+        tx.commit()?;
+        Ok(stored)
+    }
+
+    /// The fetch time and host (`''` for this machine) of the newest snapshot.
+    pub fn latest_fetch(&self) -> anyhow::Result<Option<(Timestamp, String)>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT fetched_at, host FROM snapshots ORDER BY fetched_at DESC, id DESC LIMIT 1",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        row.map(|(t, host)| Ok((ts(t)?, host))).transpose()
+    }
+}
+
+fn queue(tx: &rusqlite::Transaction, file: &str, line: &str) -> anyhow::Result<()> {
+    tx.execute(
+        "INSERT INTO shared_outbox (file, line) VALUES (?1, ?2)",
+        [file, line],
+    )?;
+    Ok(())
+}
+
+fn set_offset(tx: &rusqlite::Transaction, path: &str, offset: u64) -> anyhow::Result<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO shared_files (path, read_offset) VALUES (?1, ?2)",
+        params![path, offset as i64],
+    )?;
+    Ok(())
+}
+
+fn add_buckets(tx: &rusqlite::Transaction, host: &str, buckets: &[Bucket]) -> anyhow::Result<()> {
+    let mut stmt = tx.prepare(
+        "INSERT INTO token_buckets (host, minute, model, input, output, cache_write_5m,
+             cache_write_1h, cache_read)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT (host, minute, model) DO UPDATE SET
+             input = input + excluded.input,
+             output = output + excluded.output,
+             cache_write_5m = cache_write_5m + excluded.cache_write_5m,
+             cache_write_1h = cache_write_1h + excluded.cache_write_1h,
+             cache_read = cache_read + excluded.cache_read",
+    )?;
+    for b in buckets {
+        let c = &b.counts;
+        stmt.execute(params![
+            host,
+            us(b.minute),
+            b.model,
+            c.input,
+            c.output,
+            c.cache_write_5m,
+            c.cache_write_1h,
+            c.cache_read,
+        ])?;
+    }
+    Ok(())
+}
+
+fn bucket_from_row(r: &Row) -> rusqlite::Result<anyhow::Result<Bucket>> {
+    let minute: i64 = r.get(0)?;
+    let model: String = r.get(1)?;
+    let counts = counts_from_row(r, 2)?;
+    Ok(ts(minute).map(|minute| Bucket {
+        minute,
+        model,
+        counts,
+    }))
+}
+
+/// Inserts `s` with its limits, breakdown and shares; `host` is `None` for this machine.
+fn insert_snapshot(
+    tx: &rusqlite::Transaction,
+    s: &Snapshot,
+    host: Option<&str>,
+) -> anyhow::Result<i64> {
+    let b = s.breakdown.as_ref();
+    let (fetched_at, as_of, started) = (
+        us(s.fetched_at),
+        b.and_then(|b| b.as_of).map(us),
+        b.and_then(|b| b.window_started_at).map(us),
+    );
+    // A local row leaves `host` to its default, so this also runs on the part-way migrated
+    // databases the upgrade tests make.
+    match host {
+        None => tx.execute(
+            "INSERT INTO snapshots (fetched_at, has_breakdown, breakdown_as_of,
+                     breakdown_window_started_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+            params![fetched_at, b.is_some(), as_of, started],
+        )?,
+        Some(h) => tx.execute(
+            "INSERT INTO snapshots (fetched_at, has_breakdown, breakdown_as_of,
+                     breakdown_window_started_at, host)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![fetched_at, b.is_some(), as_of, started, h],
+        )?,
+    };
+    let id = tx.last_insert_rowid();
+    for (i, l) in s.limits.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO limit_readings (snapshot_id, position, kind, grp, label, model,
+                     percent, resets_at, severity, active)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                id,
+                i,
+                String::from(l.kind.clone()),
+                l.group,
+                l.label,
+                l.model,
+                l.percent,
+                l.resets_at.map(us),
+                l.severity.clone().map(String::from),
+                l.active,
+            ],
+        )?;
+    }
+    for (i, r) in b
+        .map(|b| b.rows.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+    {
+        tx.execute(
+            "INSERT INTO breakdown_rows (snapshot_id, position, key, display_name, percent,
+                     percent_of_limit)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, i, r.key, r.display_name, r.percent, r.percent_of_limit],
+        )?;
+    }
+    for (i, sh) in s.scoped_shares.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO scoped_shares (snapshot_id, position, kind, model, used_percent,
+                     allowance_percent)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                id,
+                i,
+                String::from(sh.kind.clone()),
+                sh.model,
+                sh.used_percent_of_weekly,
+                sh.allowance_percent_of_weekly,
+            ],
+        )?;
+    }
+    Ok(id)
+}
+
+impl Store {
     /// The most recently fetched snapshot, with its limits and breakdown.
     pub fn latest(&self) -> anyhow::Result<Option<Snapshot>> {
         let head = self
@@ -344,11 +640,24 @@ impl Store {
     /// The snapshots fetched between `from` and `to`, both inclusive, oldest first, with their
     /// limits and breakdowns.
     pub fn snapshots(&self, from: Timestamp, to: Timestamp) -> anyhow::Result<Vec<Snapshot>> {
+        self.snapshots_of(from, to, false)
+    }
+
+    fn snapshots_of(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+        local_only: bool,
+    ) -> anyhow::Result<Vec<Snapshot>> {
         let range = params![us(from), us(to)];
-        let mut stmt = self.conn.prepare(
+        // The heads pick the snapshots; the queries below may also read other hosts' rows in the
+        // range, which go unused.
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT id, fetched_at, has_breakdown, breakdown_as_of, breakdown_window_started_at
-             FROM snapshots WHERE fetched_at BETWEEN ?1 AND ?2 ORDER BY fetched_at, id",
-        )?;
+             FROM snapshots WHERE fetched_at BETWEEN ?1 AND ?2 {}
+             ORDER BY fetched_at, id",
+            if local_only { "AND host = ''" } else { "" }
+        ))?;
         let heads = stmt
             .query_map(range, |r| {
                 Ok((
@@ -489,28 +798,15 @@ impl Store {
     fn save_ingest(&mut self, ingester: &Ingester, batch: &Batch) -> anyhow::Result<()> {
         let tx = self.conn.transaction()?;
         {
-            let mut stmt = tx.prepare(
-                "INSERT INTO token_buckets (minute, model, input, output, cache_write_5m,
-                     cache_write_1h, cache_read)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT (minute, model) DO UPDATE SET
-                     input = input + excluded.input,
-                     output = output + excluded.output,
-                     cache_write_5m = cache_write_5m + excluded.cache_write_5m,
-                     cache_write_1h = cache_write_1h + excluded.cache_write_1h,
-                     cache_read = cache_read + excluded.cache_read",
-            )?;
-            for b in &batch.buckets {
-                let c = &b.counts;
-                stmt.execute(params![
-                    us(b.minute),
-                    b.model,
-                    c.input,
-                    c.output,
-                    c.cache_write_5m,
-                    c.cache_write_1h,
-                    c.cache_read,
-                ])?;
+            add_buckets(&tx, "", &batch.buckets)?;
+            if self.outbox {
+                for b in &batch.buckets {
+                    queue(
+                        &tx,
+                        &shared::buckets_file(b.minute),
+                        &shared::bucket_line(b)?,
+                    )?;
+                }
             }
 
             // A response whose counts grew added to the bucket of its minute, so only responses
@@ -550,28 +846,15 @@ impl Store {
         Ok(())
     }
 
-    /// The stored token buckets from `from` on, sorted by minute and model.
+    /// The stored token buckets from `from` on, summed over hosts, sorted by minute and model.
     pub fn buckets(&self, from: Timestamp) -> anyhow::Result<Vec<Bucket>> {
         let mut stmt = self.conn.prepare(
-            "SELECT minute, model, input, output, cache_write_5m, cache_write_1h, cache_read
-             FROM token_buckets WHERE minute >= ?1 ORDER BY minute, model",
+            "SELECT minute, model, SUM(input), SUM(output), SUM(cache_write_5m),
+                    SUM(cache_write_1h), SUM(cache_read)
+             FROM token_buckets WHERE minute >= ?1 GROUP BY minute, model ORDER BY minute, model",
         )?;
-        let rows = stmt.query_map([us(from)], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                counts_from_row(r, 2)?,
-            ))
-        })?;
-        rows.map(|row| {
-            let (minute, model, counts) = row?;
-            Ok(Bucket {
-                minute: ts(minute)?,
-                model,
-                counts,
-            })
-        })
-        .collect()
+        let rows = stmt.query_map([us(from)], bucket_from_row)?;
+        rows.map(|row| row?).collect()
     }
 
     /// The first and last minute with stored tokens.
