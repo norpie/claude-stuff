@@ -321,10 +321,17 @@ pub struct Params {
     /// into a large intensity.
     pub shape_weekly: f64,
     pub shape_daily: f64,
-    /// Half-life of hours' weight in the intensity.
+    /// Half-life of hours' weight in the intensity. A day: the JSONL replay scores 12 to 48 hours
+    /// about the same and 6 hours worse.
     pub intensity_half_life: SignedDuration,
     /// Prior pulling the intensity toward 1, as this many hours of average profile usage.
     pub intensity_prior_hours: f64,
+    /// While a scoped model is blocked, the other models' intensity is measured from the block's
+    /// start, with a prior of this many hours of average profile usage at the intensity the
+    /// moved demand gives (see [`Exclusion::demand`]).
+    pub block_prior_hours: f64,
+    /// The span the current pace is measured over.
+    pub pace_window: SignedDuration,
 }
 
 impl Default for Params {
@@ -334,8 +341,10 @@ impl Default for Params {
             smoothing_hours: 3,
             shape_weekly: 0.2,
             shape_daily: 0.4,
-            intensity_half_life: SignedDuration::from_hours(48),
+            intensity_half_life: SignedDuration::from_hours(24),
             intensity_prior_hours: 24.0,
+            block_prior_hours: 1.0,
+            pace_window: SignedDuration::from_hours(2),
         }
     }
 }
@@ -534,6 +543,7 @@ fn smooth(values: &[f64], radius: usize) -> Vec<f64> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum Forecast {
     /// The last reading is at 100%: blocked until the reset.
     Blocked {
@@ -562,6 +572,8 @@ pub struct Projection {
     /// Residuals the spread comes from; with none it is half the expected remainder.
     pub residuals: usize,
     pub crosses_at: Option<Timestamp>,
+    /// When the projection plus its spread reaches 100%, if it does before the reset.
+    pub upper_crosses_at: Option<Timestamp>,
     /// Percent per remaining day that lands exactly at 100% at the reset.
     pub daily_budget: f64,
     pub method: Method,
@@ -571,6 +583,11 @@ pub struct Projection {
     pub unattributed: f64,
     /// Until when the projection leaves out a blocked model's usage (decision 9).
     pub excluded_until: Option<Timestamp>,
+    /// Percent an hour over the last [`Params::pace_window`], from the usage of the models that
+    /// can still be used at the calibrated scale, or from the readings without a calibration.
+    pub pace_per_hour: Option<f64>,
+    /// When 100% is reached at `pace_per_hour`, if it is before the reset.
+    pub pace_crosses_at: Option<Timestamp>,
 }
 
 /// Models that can't be used until `until` (a scoped limit at 100%), given as the usage of the
@@ -579,6 +596,13 @@ pub struct Projection {
 pub struct Exclusion<'a> {
     pub rest: &'a Usage,
     pub until: Timestamp,
+    /// When the block began. With it, the rest's intensity is measured from then, since its use
+    /// changes once it takes over the blocked model's work; without it, over the whole window.
+    pub since: Option<Timestamp>,
+    /// The rest's usage plus the blocked model's tokens weighed as the rest's: the demand if the
+    /// blocked model's work moves to the rest. Its intensity is the prior for the one measured
+    /// since the block, so it is what the projection uses right after the block begins.
+    pub demand: Option<&'a Usage>,
 }
 
 /// The forecast for one limit at `now` from its readings (any order) and the usage of its scope.
@@ -637,9 +661,21 @@ pub fn forecast_excluding(
 
     let exclusion = exclusion
         .filter(|e| e.until.as_second() > now_s && scale.is_some())
-        .map(|e| (e.rest, e.until.as_second().min(end)));
+        .map(|e| Exclusion {
+            until: ts(e.until.as_second().min(end)),
+            ..e
+        });
     let core = match scale {
-        Some(s) => project(usage, s, end, now_s, current, spec, params, exclusion),
+        Some(s) => project(
+            usage,
+            s,
+            end,
+            now_s,
+            current,
+            spec,
+            params,
+            exclusion.as_ref(),
+        ),
         None => linear(current, start, end, now_s),
     };
 
@@ -647,17 +683,38 @@ pub fn forecast_excluding(
         (Some(s), Method::Profile { .. }) => residual_spread(usage, s, end, now_s, spec, params),
         _ => (None, 0),
     };
+    let relative = relative.unwrap_or(DEFAULT_RELATIVE_SPREAD);
     let remaining = (core.expected - current).max(0.0);
-    let spread = relative.unwrap_or(DEFAULT_RELATIVE_SPREAD) * remaining;
     let days_left = (end - now_s) as f64 / DAY as f64;
+
+    let window = params.pace_window.as_secs();
+    let pace_per_hour = match scale {
+        Some(s) => {
+            let usable = exclusion.as_ref().map_or(usage, |e| e.rest);
+            let from = (now_s - window).max(start);
+            Some(s * usable.between_s(from, now_s) * HOUR as f64 / window as f64)
+        }
+        None => reading_pace(&known, end, now_s, window),
+    };
+    let pace_crosses_at = pace_per_hour.and_then(|rate| {
+        let at = if current >= 100.0 {
+            now_s
+        } else if rate > 0.0 {
+            now_s + ((100.0 - current) / rate * HOUR as f64) as i64
+        } else {
+            return None;
+        };
+        (at < end).then(|| ts(at))
+    });
 
     Some(Forecast::Projected(Projection {
         resets_at: ts(end),
         current,
         expected_at_reset: core.expected,
-        spread,
+        spread: relative * remaining,
         residuals,
-        crosses_at: core.crosses_at.map(ts),
+        crosses_at: core.crossing(current, 1.0).map(ts),
+        upper_crosses_at: core.crossing(current, 1.0 + relative).map(ts),
         daily_budget: if days_left > 0.0 {
             (100.0 - current).max(0.0) / days_left
         } else {
@@ -666,14 +723,50 @@ pub fn forecast_excluding(
         method: core.method,
         calibration,
         unattributed,
-        excluded_until: exclusion.map(|(_, until)| ts(until)),
+        excluded_until: exclusion.map(|e| e.until),
+        pace_per_hour,
+        pace_crosses_at,
     }))
+}
+
+/// Percent an hour between the last reading and the latest one at least `window` before it, both
+/// in the window ending at `end`; `None` without two such readings.
+fn reading_pace(known: &[Reading], end: i64, now: i64, window: i64) -> Option<f64> {
+    let in_window: Vec<&Reading> = known
+        .iter()
+        .filter(|r| r.resets_at.as_second() == end)
+        .collect();
+    let last = in_window.last()?;
+    let first = in_window
+        .iter()
+        .rev()
+        .find(|r| r.at.as_second() <= now - window)
+        .or(in_window.first())?;
+    let hours = (last.at.as_second() - first.at.as_second()) as f64 / HOUR as f64;
+    (hours > 0.0).then(|| (last.percent - first.percent).max(0.0) / hours)
 }
 
 struct Core {
     expected: f64,
-    crosses_at: Option<i64>,
+    /// `(time, level)` from `now` to the window's end, at each step of the projection.
+    path: Vec<(i64, f64)>,
     method: Method,
+}
+
+impl Core {
+    /// When `current` plus `factor` times the projected increase reaches 100%.
+    fn crossing(&self, current: f64, factor: f64) -> Option<i64> {
+        let level = |l: f64| current + factor * (l - current);
+        let (first_t, first_l) = *self.path.first()?;
+        if level(first_l) >= 100.0 {
+            return Some(first_t);
+        }
+        self.path.windows(2).find_map(|w| {
+            let ((t0, l0), (t1, l1)) = (w[0], w[1]);
+            let (a, b) = (level(l0), level(l1));
+            (b >= 100.0 && b > a).then(|| t0 + ((100.0 - a) / (b - a) * (t1 - t0) as f64) as i64)
+        })
+    }
 }
 
 /// How usage goes on from `now`: the profile times the intensity, or a flat rate without history.
@@ -686,11 +779,50 @@ enum Pace {
     Linear(f64),
 }
 
+/// The intensity's sums over offsets `[from, to)` of the window: the actual and the expected
+/// usage, each hour weighted by its age at `to` with `half_life` in seconds.
+fn weighted_sums(
+    usage: &Usage,
+    profile: &Profile,
+    scale: f64,
+    start: i64,
+    (from, to): (i64, i64),
+    half_life: f64,
+) -> (f64, f64) {
+    let (mut actual, mut expected) = (0.0, 0.0);
+    let mut t = from;
+    while t < to {
+        let next = ((t / HOUR + 1) * HOUR).min(to);
+        let age = (to - (t + next) / 2) as f64;
+        let weight = 0.5f64.powf(age / half_life);
+        actual += weight * scale * usage.between_s(start + t, start + next);
+        expected += weight * profile.between(t, next);
+        t = next;
+    }
+    (actual, expected)
+}
+
 impl Pace {
     /// From the usage of the current window so far against the profile of past windows. `current`
     /// is the percent this usage stands for, used for the flat rate.
     fn of(
         usage: &Usage,
+        scale: f64,
+        end: i64,
+        now: i64,
+        current: f64,
+        spec: &LimitSpec,
+        params: &Params,
+    ) -> Self {
+        Self::measured(usage, None, scale, end, now, current, spec, params)
+    }
+
+    /// [`Pace::of`], with the intensity measured from `block = (since, demand)` on when given:
+    /// the usage since `since`, with a prior at the intensity of `demand` over the window.
+    #[allow(clippy::too_many_arguments)]
+    fn measured(
+        usage: &Usage,
+        block: Option<(i64, &Usage)>,
         scale: f64,
         end: i64,
         now: i64,
@@ -707,22 +839,33 @@ impl Pace {
         }
 
         let elapsed = now - start;
+        let hourly = total / (w as f64 / HOUR as f64);
+        let prior = params.intensity_prior_hours * hourly;
         let half_life = params.intensity_half_life.as_secs() as f64;
-        let (mut actual, mut expected) = (0.0, 0.0);
-        let mut from = 0;
-        while from < elapsed {
-            let to = (from + HOUR).min(elapsed);
-            let age = (elapsed - (from + to) / 2) as f64;
-            let weight = 0.5f64.powf(age / half_life);
-            actual += weight * scale * usage.between_s(start + from, start + to);
-            expected += weight * profile.between(from, to);
-            from = to;
-        }
-        let prior = params.intensity_prior_hours * total / (w as f64 / HOUR as f64);
-        Self::Profile {
-            intensity: (actual + prior) / (expected + prior),
-            profile,
-        }
+        let over_window = |u: &Usage| {
+            let (actual, expected) =
+                weighted_sums(u, &profile, scale, start, (0, elapsed), half_life);
+            (actual + prior) / (expected + prior)
+        };
+        let intensity = match block {
+            None => over_window(usage),
+            Some((since, demand)) => {
+                let moved = over_window(demand);
+                let from = (since - start).clamp(0, elapsed);
+                // Unweighted: the span is short, and the prior is in unweighted hours.
+                let (actual, expected) = weighted_sums(
+                    usage,
+                    &profile,
+                    scale,
+                    start,
+                    (from, elapsed),
+                    f64::INFINITY,
+                );
+                let prior = params.block_prior_hours * hourly;
+                (actual + prior * moved) / (expected + prior)
+            }
+        };
+        Self::Profile { intensity, profile }
     }
 
     /// Expected usage between offsets `from` and `to` (seconds into the window).
@@ -745,7 +888,7 @@ impl Pace {
 }
 
 /// The profile projection from `current` at `now` to `end`, or the linear pace without history.
-/// With an exclusion `(rest, until)`, the span up to `until` goes on at the pace of `rest`.
+/// With an exclusion, the span up to its `until` goes on at the pace of its `rest`.
 #[allow(clippy::too_many_arguments)]
 fn project(
     usage: &Usage,
@@ -755,7 +898,7 @@ fn project(
     current: f64,
     spec: &LimitSpec,
     params: &Params,
-    exclusion: Option<(&Usage, i64)>,
+    exclusion: Option<&Exclusion<'_>>,
 ) -> Core {
     let w = spec.window_s();
     let start = end - w;
@@ -763,14 +906,26 @@ fn project(
     if exclusion.is_none() && matches!(full, Pace::Linear(_)) {
         return linear(current, start, end, now);
     }
-    let rest = exclusion.map(|(rest, until)| {
-        let blocked = scale * (usage.between_s(start, now) - rest.between_s(start, now));
-        let pace = Pace::of(rest, scale, end, now, current - blocked, spec, params);
-        (pace, until - start)
+    let rest = exclusion.map(|e| {
+        let blocked = scale * (usage.between_s(start, now) - e.rest.between_s(start, now));
+        let block = e
+            .since
+            .map(|since| (since.as_second(), e.demand.unwrap_or(e.rest)));
+        let pace = Pace::measured(
+            e.rest,
+            block,
+            scale,
+            end,
+            now,
+            current - blocked,
+            spec,
+            params,
+        );
+        (pace, e.until.as_second() - start)
     });
 
     let mut level = current;
-    let mut crosses_at = (current >= 100.0).then_some(now);
+    let mut path = vec![(now, current)];
     let mut t = now - start;
     while t < w {
         let mut next = ((t / HOUR + 1) * HOUR).min(w);
@@ -781,17 +936,13 @@ fn project(
             }
             _ => &full,
         };
-        let step = pace.between(t, next);
-        if crosses_at.is_none() && step > 0.0 && level + step >= 100.0 {
-            let frac = (100.0 - level) / step;
-            crosses_at = Some(start + t + (frac * (next - t) as f64) as i64);
-        }
-        level += step;
+        level += pace.between(t, next);
+        path.push((start + next, level));
         t = next;
     }
     Core {
         expected: level,
-        crosses_at,
+        path,
         method: rest.as_ref().map_or(&full, |(pace, _)| pace).method(),
     }
 }
@@ -800,16 +951,9 @@ fn linear(current: f64, start: i64, end: i64, now: i64) -> Core {
     let elapsed = (now - start).max(1) as f64;
     let rate = current / elapsed;
     let expected = rate * (end - start) as f64;
-    let crosses_at = if current >= 100.0 {
-        Some(now)
-    } else if expected >= 100.0 && rate > 0.0 {
-        Some(now + ((100.0 - current) / rate) as i64)
-    } else {
-        None
-    };
     Core {
         expected,
-        crosses_at,
+        path: vec![(now, current), (end, current + rate * (end - now) as f64)],
         method: Method::Linear,
     }
 }

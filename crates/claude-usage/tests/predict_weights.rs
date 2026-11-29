@@ -218,6 +218,8 @@ fn a_blocked_model_is_left_out_of_the_projection_until_its_reset() {
         Some(Exclusion {
             rest: &rest,
             until: reset(),
+            since: None,
+            demand: None,
         }),
         &params,
     ));
@@ -250,6 +252,8 @@ fn a_block_that_ends_before_the_reset_resumes_the_full_pace() {
             Some(Exclusion {
                 rest: &rest,
                 until: at(until),
+                since: None,
+                demand: None,
             }),
             &params,
         ))
