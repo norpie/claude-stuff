@@ -51,3 +51,78 @@ Nothing yet.
   (v1 now) and for the v2 example in Findings.
 
 ## Findings
+
+20:45–20:59, worker. Commits `8b57afe` (module, subcommand, tests, fixtures) and `82f25df` (contrib). Lint
+clean; `nix develop -c cargo nextest run --workspace`: 78 passed, 0 skipped (15 new in `tests/waybar.rs`).
+Only the files this brief lists were touched.
+
+### What exists
+
+- `src/waybar.rs`: `read(path) -> Result<State, String>` and `render(Result<&State, &str>, now, &TimeZone)
+  -> Output {text, tooltip, class: [..], percentage}`, pure. `read` inserts an empty `forecasts` when the key
+  is absent, because `daemon::State` has no serde default for it and a v1 file wouldn't parse otherwise.
+- `claude-usage waybar [--state-dir DIR]` (default as for `daemon`) prints one line and always exits 0.
+- Text: glyph `󰧑` (U+F09D1, Nerd Fonts' brain), then `79% → 133%` for the open limit with the highest
+  projection, ` · Fable blocked` per blocked limit (model name, or a short kind name), and a trailing ``
+  (U+F071) when stale. With no forecast (v1, or `null`) the limit shows its API percent only (`79%`), and
+  its "projection" for picking the top limit is that percent. A limit at 100% with no forecast counts as
+  blocked until its `resets_at`. All blocked: `blocked until Wed 23:59`, which is the latest end among
+  unscoped blocked limits (they block every model), else the earliest scoped one.
+- A limit whose reset (or block end) has passed shows as `reset`, with "reset …, no reading since" in the
+  tooltip. With an expired token a stale file can outlive the window, and it would otherwise show Fable
+  blocked forever.
+- Classes: one of `ok` (<90), `warning` (90–100), `critical` (>100 or `crosses_at` set, and all-blocked);
+  `blocked` when every limit is blocked, `partly-blocked` when some are; `stale` when `status` isn't `ok`
+  or `fetched_at` is null or over 15 min old; `missing` alone when the file can't be read or parsed (text
+  `claude ?`, the reason in the tooltip). `percentage` is the shown projection rounded and clamped to 0–100.
+- Tooltip (Pango, `& < > " '` escaped): per limit `<b>label</b>: 79% now, 133% ± 25 at reset`, then when it
+  reaches 100%, the daily budget (while under 100%), and the reset in local time; blocked limits as
+  "blocked until"; the breakdown rows as percent of the weekly limit; "Reading from … (n min ago)"; the
+  status message in italics when stale; and "The daemon hasn't polled since …" once `next_poll_at` is more
+  than 15 min past.
+- `contrib/waybar/claude.jsonc` (`custom/claude`, `exec: claude-usage waybar`, `return-type: json`,
+  `interval: 30`) and `contrib/waybar/claude.css`: the shared module rule, then green/yellow/red for
+  ok/warning/critical, red background with dark text for `blocked`, `opacity: 0.6` for `stale` (keeps the
+  risk color), overlay gray for `missing`. Not tried in a running waybar (the brief keeps that to the lead).
+  `custom/claude` also has to go into `modules-right`; the snippet's comment says so.
+
+### Tests (`tests/waybar.rs`, fixtures in `tests/fixtures/waybar/`)
+
+normal (top limit picked, full tooltip compared exactly, including escaping of a breakdown name), times in a
+fixed +01:00 zone, warning, critical (with both crossing times), one blocked (`one-blocked.json` is the v2
+example with status set to `ok`), all blocked (weekly_all's later end wins over Fable's earlier one), stale
+status with an escaped message, ok but 15 min 1 s old, daemon not polling, v1 (`v1.json` is a copy of the
+real v1 file taken at 20:56), past the reset, missing file, malformed file, one-line JSON with the four
+keys.
+
+### Output on the real files
+
+Real `~/.local/state/claude-usage/state.json` at 20:56, still v1 (status stale from a 429):
+
+```
+{"text":"󰧑 79% · Fable blocked ","tooltip":"<b>Weekly, all models</b>: 79% now, no forecast\n  resets Wed 2 Dec 23:59\n<b>Weekly, Fable</b>: blocked until Wed 2 Dec 23:59\n\nBy surface:\n  Claude Code: 79% of the weekly limit\n  Chats: 0% of the weekly limit\n  Cowork: 0% of the weekly limit\n  Other: 0% of the weekly limit\n\nReading from Sun 29 Nov 20:51 (5 min ago)\n<i>Stale: rate limited, retry after 0s</i>","class":["ok","blocked","stale"],"percentage":79}
+```
+
+(That run was before the class split; it now gives `["ok","partly-blocked","stale"]`, as the v1 test
+checks.) By 20:58 the real daemon had been restarted and writes v2:
+
+```
+{"text":"󰧑 80% → 109% · Fable blocked ","tooltip":"<b>Weekly, all models</b>: 80% now, 109% ± 13 at reset\n  reaches 100% Wed 2 Dec 03:43\n  budget 6.5% a day to stay under 100%\n  resets Thu 3 Dec 00:00\n<b>Weekly, Fable</b>: blocked until Thu 3 Dec 00:00\n\nBy surface:\n  Claude Code: 79% of the weekly limit\n  Chats: 0% of the weekly limit\n  Cowork: 0% of the weekly limit\n  Other: 0% of the weekly limit\n\nReading from Sun 29 Nov 20:51 (7 min ago)\n<i>Stale: rate limited, retry after 0s</i>","class":["critical","partly-blocked","stale"],"percentage":100}
+```
+
+The v2 example in the scratchpad (`…/scratchpad/live/state/state.json`), at 20:58:
+
+```
+{"text":"󰧑 80% → 133% · Fable blocked ","tooltip":"<b>Weekly, all models</b>: 80% now, 133% ± 25 at reset\n  reaches 100% Tue 1 Dec 02:10\n  budget 6.5% a day to stay under 100%\n  resets Wed 2 Dec 23:59\n<b>Weekly, Fable</b>: blocked until Wed 2 Dec 23:59\n\nBy surface:\n  Claude Code: 79% of the weekly limit\n  Chats: 0% of the weekly limit\n  Cowork: 0% of the weekly limit\n  Other: 0% of the weekly limit\n\nReading from Sun 29 Nov 20:51 (6 min ago)\n<i>Stale: rate limited, retry after 0s</i>","class":["critical","partly-blocked","stale"],"percentage":100}
+```
+
+### Open
+
+- The real file's forecast now has `resets_at` `23:00:00Z` where the snapshot has `22:59:59.75Z`, so the
+  tooltip says "Thu 3 Dec 00:00" local. That is the predictor's rounding, harmless, but the day name flips
+  at midnight local. The bar could round reset times down to the minute if that reads oddly.
+- The bar's current percent comes from the forecast's `current` (API reading plus calibrated usage since),
+  so it can show 80% while the API says 79%. Using the snapshot's percent instead is a one-line change if
+  the user prefers the API number there.
+- If `LimitForecast` gains a required field, older state files would fail to parse and show `claude ?`;
+  new fields should be `Option` or `#[serde(default)]` in `daemon.rs`.
