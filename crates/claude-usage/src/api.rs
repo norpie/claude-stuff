@@ -168,7 +168,7 @@ impl From<String> for LimitKind {
     fn from(s: String) -> Self {
         match s.as_str() {
             // The session kind hasn't been seen live yet (the Max plan here has no five-hour window);
-            // both names are guesses.
+            // both names are guesses, backed by the group fallback in `limit_kind`.
             "session" | "five_hour" => Self::Session,
             "weekly_all" => Self::WeeklyAll,
             "weekly_scoped" => Self::WeeklyScoped,
@@ -243,12 +243,40 @@ impl Breakdown {
     }
 }
 
+/// One entry of `weekly_scoped_shares`: a scoped limit's usage as a percent of the weekly limit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScopedShare {
+    pub kind: LimitKind,
+    /// The scoped limit's model, by display name.
+    pub model: Option<String>,
+    /// The scoped model's usage this week, as a percent of the weekly limit.
+    pub used_percent_of_weekly: Option<f64>,
+    /// The scoped limit's size, as a percent of the weekly limit.
+    pub allowance_percent_of_weekly: Option<f64>,
+}
+
+/// A parsed response: the snapshot and the scoped shares, which the store doesn't keep yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Response {
+    pub snapshot: Snapshot,
+    pub scoped_shares: Vec<ScopedShare>,
+}
+
 #[derive(Deserialize)]
 struct RawResponse {
     five_hour: Option<RawWindow>,
     seven_day: Option<RawWindow>,
     limits: Option<Vec<RawLimit>>,
     seven_day_breakdown: Option<Breakdown>,
+    weekly_scoped_shares: Option<Vec<RawShare>>,
+}
+
+#[derive(Deserialize)]
+struct RawShare {
+    /// Index into the response's `limits`.
+    limit_index: Option<usize>,
+    used_percent_of_weekly: Option<f64>,
+    allowance_percent_of_weekly: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -293,18 +321,49 @@ fn label(kind: &LimitKind, model: Option<&str>) -> String {
 /// Parses a usage response body. Uses `limits` when it has entries, and `five_hour`/`seven_day`
 /// otherwise.
 pub fn parse_snapshot(body: &str, fetched_at: Timestamp) -> Result<Snapshot, ApiError> {
+    parse_response(body, fetched_at).map(|r| r.snapshot)
+}
+
+/// [`parse_snapshot`] with the `weekly_scoped_shares`.
+pub fn parse_response(body: &str, fetched_at: Timestamp) -> Result<Response, ApiError> {
     let raw: RawResponse =
         serde_json::from_str(body).map_err(|e| ApiError::Parse(e.to_string()))?;
 
-    let mut limits: Vec<Limit> = raw
+    let raw_limits: Vec<(LimitKind, Option<String>, RawLimit)> = raw
         .limits
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|l| {
-            let model = l.scope.and_then(|s| s.model).and_then(|m| m.display_name);
+        .map(|mut l| {
+            let model = l
+                .scope
+                .take()
+                .and_then(|s| s.model)
+                .and_then(|m| m.display_name);
+            (limit_kind(l.kind.clone(), l.group.as_deref()), model, l)
+        })
+        .collect();
+
+    let scoped_shares = raw
+        .weekly_scoped_shares
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|s| {
+            let (kind, model, _) = raw_limits.get(s.limit_index?)?;
+            Some(ScopedShare {
+                kind: kind.clone(),
+                model: model.clone(),
+                used_percent_of_weekly: s.used_percent_of_weekly,
+                allowance_percent_of_weekly: s.allowance_percent_of_weekly,
+            })
+        })
+        .collect();
+
+    let mut limits: Vec<Limit> = raw_limits
+        .into_iter()
+        .filter_map(|(kind, model, l)| {
             Some(Limit {
-                label: label(&l.kind, model.as_deref()),
-                kind: l.kind,
+                label: label(&kind, model.as_deref()),
+                kind,
                 group: l.group,
                 model,
                 percent: l.percent?,
@@ -341,16 +400,33 @@ pub fn parse_snapshot(body: &str, fetched_at: Timestamp) -> Result<Snapshot, Api
         }
     }
 
-    Ok(Snapshot {
-        fetched_at,
-        limits,
-        breakdown: raw.seven_day_breakdown,
+    Ok(Response {
+        snapshot: Snapshot {
+            fetched_at,
+            limits,
+            breakdown: raw.seven_day_breakdown,
+        },
+        scoped_shares,
     })
+}
+
+/// The session limit's kind hasn't been seen live, so, as hamed-elfayome/Claude-Usage-Tracker does,
+/// an unknown kind in a group other than `weekly` is taken as the session limit.
+fn limit_kind(kind: LimitKind, group: Option<&str>) -> LimitKind {
+    match (kind, group) {
+        (LimitKind::Other(_), Some(g)) if g != "weekly" => LimitKind::Session,
+        (kind, _) => kind,
+    }
 }
 
 /// Fetches the usage from `base_url` (normally [`DEFAULT_BASE_URL`]). An expired token is reported
 /// without a request.
 pub fn fetch(base_url: &str, credentials: &Credentials) -> Result<Snapshot, ApiError> {
+    fetch_response(base_url, credentials).map(|r| r.snapshot)
+}
+
+/// [`fetch`] with the `weekly_scoped_shares`.
+pub fn fetch_response(base_url: &str, credentials: &Credentials) -> Result<Response, ApiError> {
     if credentials.is_expired(Timestamp::now()) {
         return Err(ApiError::TokenExpired {
             expires_at: Some(credentials.expires_at),
@@ -388,7 +464,7 @@ pub fn fetch(base_url: &str, credentials: &Credentials) -> Result<Snapshot, ApiE
         .map_err(|e| ApiError::Transport(e.to_string()))?;
 
     match status {
-        200..=299 => parse_snapshot(&body, fetched_at),
+        200..=299 => parse_response(&body, fetched_at),
         401 => Err(ApiError::TokenExpired { expires_at: None }),
         429 => Err(ApiError::RateLimited { retry_after }),
         _ => Err(ApiError::Status {

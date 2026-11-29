@@ -368,7 +368,8 @@ fn a_poll_ingests_the_logs_and_writes_a_forecast_per_limit() {
         Some("2026-11-29T18:00:00Z".parse().unwrap())
     );
 
-    let resets: Timestamp = "2026-12-02T22:59:59Z".parse().unwrap();
+    // The predictor rounds reset times to the minute; the API jitters them between polls.
+    let resets: Timestamp = "2026-12-02T23:00:00Z".parse().unwrap();
     assert_eq!(
         poll.state.forecasts["weekly_scoped:Fable"],
         Some(LimitForecast::Blocked { until: resets })

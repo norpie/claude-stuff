@@ -3,14 +3,18 @@
 //! Everything here is pure: the current time is passed in, and inputs are plain slices. The steps
 //! follow `plans/MILESTONE1.md` ("Prediction design"):
 //!
-//! 1. [`Usage`] weighs tokens per model and kind with fixed [`Weights`], and [`calibrate`] fits one
-//!    scale (percent per weighted unit) per limit against the readings.
+//! 1. [`Usage`] weighs tokens per model and kind with fixed [`Weights`], times a per-model factor
+//!    that [`fit_factors`] fits from the scoped shares, and [`calibrate`] fits one scale (percent
+//!    per weighted unit) per limit against the readings.
 //! 2. [`Profile`] is the expected usage per hour of the window from past windows, recent ones
 //!    weighted more.
 //! 3. The intensity compares the current window with the profile so far, recent hours weighted
 //!    more.
 //! 4. [`forecast`] projects to the reset, with a spread from past windows' residuals, the 100%
-//!    crossing and a daily budget.
+//!    crossing and a daily budget. While a scoped model is blocked, [`forecast_excluding`] projects
+//!    the limits containing it from the other models' usage (decision 9).
+//!
+//! [`forecast_limits`] does all of it for every limit of the latest snapshot.
 //!
 //! Times are handled internally as Unix seconds.
 
@@ -20,6 +24,11 @@ use crate::api::{Limit, LimitKind, Snapshot};
 use crate::jsonl::{Bucket, Counts};
 
 pub mod backtest;
+mod factors;
+mod limits;
+
+pub use factors::{ModelFactor, ShareReading, fit_factors, share_reading};
+pub use limits::{Forecasts, LimitForecast, forecast_limits};
 
 pub const WEEK: SignedDuration = SignedDuration::from_hours(7 * 24);
 
@@ -53,6 +62,9 @@ pub struct Weights {
     pub models: Vec<(String, f64)>,
     /// For a model no entry matches.
     pub default_price: f64,
+    /// Multipliers on top of the price for the models a [`Scope`] matches, fitted from the scoped
+    /// shares by [`fit_factors`]. The first matching scope wins.
+    pub factors: Vec<(Scope, f64)>,
 }
 
 impl Default for Weights {
@@ -80,6 +92,7 @@ impl Default for Weights {
             },
             models: models.iter().map(|(m, p)| (m.to_string(), *p)).collect(),
             default_price: 5.0,
+            factors: Vec::new(),
         }
     }
 }
@@ -92,6 +105,13 @@ impl Weights {
             .map_or(self.default_price, |(_, p)| *p)
     }
 
+    pub fn factor(&self, model: &str) -> f64 {
+        self.factors
+            .iter()
+            .find(|(s, _)| s.matches(model))
+            .map_or(1.0, |(_, f)| *f)
+    }
+
     pub fn weigh(&self, model: &str, c: &Counts) -> f64 {
         let k = &self.kinds;
         let tokens = c.input as f64 * k.input
@@ -99,7 +119,18 @@ impl Weights {
             + c.cache_write_5m as f64 * k.cache_write_5m
             + c.cache_write_1h as f64 * k.cache_write_1h
             + c.cache_read as f64 * k.cache_read;
-        tokens * self.price(model) / 1e6
+        tokens * self.price(model) * self.factor(model) / 1e6
+    }
+
+    /// These weights with `factors` in place of any they had.
+    pub fn with_factors(&self, factors: &[ModelFactor]) -> Self {
+        Self {
+            factors: factors
+                .iter()
+                .map(|f| (f.scope.clone(), f.factor))
+                .collect(),
+            ..self.clone()
+        }
     }
 }
 
@@ -109,6 +140,8 @@ pub enum Scope {
     All,
     /// Lowercase substring of the model id, e.g. `fable` for the limit scoped to "Fable".
     Model(String),
+    /// Every model that none of these lowercase substrings matches.
+    Except(Vec<String>),
 }
 
 impl Scope {
@@ -123,6 +156,10 @@ impl Scope {
         match self {
             Self::All => true,
             Self::Model(m) => model.to_lowercase().contains(m.as_str()),
+            Self::Except(ms) => {
+                let model = model.to_lowercase();
+                !ms.iter().any(|m| model.contains(m.as_str()))
+            }
         }
     }
 }
@@ -213,7 +250,8 @@ pub struct Reading {
 }
 
 /// The readings of the limit `kind` (and `model`, for a scoped one) from snapshots, oldest first.
-/// Readings without a reset time are left out.
+/// Readings without a reset time are left out. Reset times are rounded to the minute, since the API
+/// gives them with a jitter of about a second between polls.
 pub fn readings(snapshots: &[Snapshot], kind: &LimitKind, model: Option<&str>) -> Vec<Reading> {
     let mut out: Vec<Reading> = snapshots
         .iter()
@@ -235,7 +273,7 @@ pub fn readings(snapshots: &[Snapshot], kind: &LimitKind, model: Option<&str>) -
             Some(Reading {
                 at: s.fetched_at,
                 percent: limit.percent,
-                resets_at: limit.resets_at?,
+                resets_at: to_minute(limit.resets_at?),
                 unattributed,
             })
         })
@@ -531,6 +569,16 @@ pub struct Projection {
     pub calibration: Option<Calibration>,
     /// Percent of the current window that came from outside the JSONL.
     pub unattributed: f64,
+    /// Until when the projection leaves out a blocked model's usage (decision 9).
+    pub excluded_until: Option<Timestamp>,
+}
+
+/// Models that can't be used until `until` (a scoped limit at 100%), given as the usage of the
+/// models that still can, weighed like the limit's own usage.
+#[derive(Clone, Copy, Debug)]
+pub struct Exclusion<'a> {
+    pub rest: &'a Usage,
+    pub until: Timestamp,
 }
 
 /// The forecast for one limit at `now` from its readings (any order) and the usage of its scope.
@@ -540,6 +588,19 @@ pub fn forecast(
     spec: &LimitSpec,
     readings: &[Reading],
     usage: &Usage,
+    params: &Params,
+) -> Option<Forecast> {
+    forecast_excluding(now, spec, readings, usage, None, params)
+}
+
+/// [`forecast`], with the rest of the window up to `exclusion.until` projected from the usage of
+/// the models still usable only. The usage so far and the calibration still use all of `usage`.
+pub fn forecast_excluding(
+    now: Timestamp,
+    spec: &LimitSpec,
+    readings: &[Reading],
+    usage: &Usage,
+    exclusion: Option<Exclusion<'_>>,
     params: &Params,
 ) -> Option<Forecast> {
     let mut known: Vec<Reading> = readings.iter().filter(|r| r.at <= now).cloned().collect();
@@ -574,8 +635,11 @@ pub fn forecast(
         (false, None) => (0.0, 0.0),
     };
 
+    let exclusion = exclusion
+        .filter(|e| e.until.as_second() > now_s && scale.is_some())
+        .map(|e| (e.rest, e.until.as_second().min(end)));
     let core = match scale {
-        Some(s) => project(usage, s, end, now_s, current, spec, params),
+        Some(s) => project(usage, s, end, now_s, current, spec, params, exclusion),
         None => linear(current, start, end, now_s),
     };
 
@@ -602,6 +666,7 @@ pub fn forecast(
         method: core.method,
         calibration,
         unattributed,
+        excluded_until: exclusion.map(|(_, until)| ts(until)),
     }))
 }
 
@@ -611,7 +676,77 @@ struct Core {
     method: Method,
 }
 
+/// How usage goes on from `now`: the profile times the intensity, or a flat rate without history.
+enum Pace {
+    Profile {
+        profile: Profile,
+        intensity: f64,
+    },
+    /// Percent per second.
+    Linear(f64),
+}
+
+impl Pace {
+    /// From the usage of the current window so far against the profile of past windows. `current`
+    /// is the percent this usage stands for, used for the flat rate.
+    fn of(
+        usage: &Usage,
+        scale: f64,
+        end: i64,
+        now: i64,
+        current: f64,
+        spec: &LimitSpec,
+        params: &Params,
+    ) -> Self {
+        let w = spec.window_s();
+        let start = end - w;
+        let profile = Profile::build(usage, scale, end, spec, params);
+        let total = profile.total();
+        if profile.windows == 0 || total <= 0.0 {
+            return Self::Linear(current.max(0.0) / (now - start).max(1) as f64);
+        }
+
+        let elapsed = now - start;
+        let half_life = params.intensity_half_life.as_secs() as f64;
+        let (mut actual, mut expected) = (0.0, 0.0);
+        let mut from = 0;
+        while from < elapsed {
+            let to = (from + HOUR).min(elapsed);
+            let age = (elapsed - (from + to) / 2) as f64;
+            let weight = 0.5f64.powf(age / half_life);
+            actual += weight * scale * usage.between_s(start + from, start + to);
+            expected += weight * profile.between(from, to);
+            from = to;
+        }
+        let prior = params.intensity_prior_hours * total / (w as f64 / HOUR as f64);
+        Self::Profile {
+            intensity: (actual + prior) / (expected + prior),
+            profile,
+        }
+    }
+
+    /// Expected usage between offsets `from` and `to` (seconds into the window).
+    fn between(&self, from: i64, to: i64) -> f64 {
+        match self {
+            Self::Profile { profile, intensity } => intensity * profile.between(from, to),
+            Self::Linear(rate) => rate * (to - from) as f64,
+        }
+    }
+
+    fn method(&self) -> Method {
+        match self {
+            Self::Profile { profile, intensity } => Method::Profile {
+                windows: profile.windows,
+                intensity: *intensity,
+            },
+            Self::Linear(_) => Method::Linear,
+        }
+    }
+}
+
 /// The profile projection from `current` at `now` to `end`, or the linear pace without history.
+/// With an exclusion `(rest, until)`, the span up to `until` goes on at the pace of `rest`.
+#[allow(clippy::too_many_arguments)]
 fn project(
     usage: &Usage,
     scale: f64,
@@ -620,36 +755,33 @@ fn project(
     current: f64,
     spec: &LimitSpec,
     params: &Params,
+    exclusion: Option<(&Usage, i64)>,
 ) -> Core {
     let w = spec.window_s();
     let start = end - w;
-    let profile = Profile::build(usage, scale, end, spec, params);
-    let total = profile.total();
-    if profile.windows == 0 || total <= 0.0 {
+    let full = Pace::of(usage, scale, end, now, current, spec, params);
+    if exclusion.is_none() && matches!(full, Pace::Linear(_)) {
         return linear(current, start, end, now);
     }
-
-    let elapsed = now - start;
-    let half_life = params.intensity_half_life.as_secs() as f64;
-    let (mut actual, mut expected) = (0.0, 0.0);
-    let mut from = 0;
-    while from < elapsed {
-        let to = (from + HOUR).min(elapsed);
-        let age = (elapsed - (from + to) / 2) as f64;
-        let weight = 0.5f64.powf(age / half_life);
-        actual += weight * scale * usage.between_s(start + from, start + to);
-        expected += weight * profile.between(from, to);
-        from = to;
-    }
-    let prior = params.intensity_prior_hours * total / (w as f64 / HOUR as f64);
-    let intensity = (actual + prior) / (expected + prior);
+    let rest = exclusion.map(|(rest, until)| {
+        let blocked = scale * (usage.between_s(start, now) - rest.between_s(start, now));
+        let pace = Pace::of(rest, scale, end, now, current - blocked, spec, params);
+        (pace, until - start)
+    });
 
     let mut level = current;
     let mut crosses_at = (current >= 100.0).then_some(now);
-    let mut t = elapsed;
+    let mut t = now - start;
     while t < w {
-        let next = ((t / HOUR + 1) * HOUR).min(w);
-        let step = intensity * profile.between(t, next);
+        let mut next = ((t / HOUR + 1) * HOUR).min(w);
+        let pace = match &rest {
+            Some((pace, until)) if t < *until => {
+                next = next.min(*until);
+                pace
+            }
+            _ => &full,
+        };
+        let step = pace.between(t, next);
         if crosses_at.is_none() && step > 0.0 && level + step >= 100.0 {
             let frac = (100.0 - level) / step;
             crosses_at = Some(start + t + (frac * (next - t) as f64) as i64);
@@ -660,10 +792,7 @@ fn project(
     Core {
         expected: level,
         crosses_at,
-        method: Method::Profile {
-            windows: profile.windows,
-            intensity,
-        },
+        method: rest.as_ref().map_or(&full, |(pace, _)| pace).method(),
     }
 }
 
@@ -711,7 +840,7 @@ fn residual_spread(
         }
         let at = past_start + offset;
         let current = scale * usage.between_s(past_start, at);
-        let core = project(usage, scale, past_end, at, current, spec, params);
+        let core = project(usage, scale, past_end, at, current, spec, params, None);
         if !matches!(core.method, Method::Profile { .. }) {
             continue;
         }
@@ -724,6 +853,10 @@ fn residual_spread(
     }
     let mean = squares.iter().sum::<f64>() / squares.len() as f64;
     (Some(mean.sqrt()), squares.len())
+}
+
+fn to_minute(t: Timestamp) -> Timestamp {
+    ts((t.as_millisecond() + 30_000).div_euclid(60_000) * 60)
 }
 
 fn ts(s: i64) -> Timestamp {
