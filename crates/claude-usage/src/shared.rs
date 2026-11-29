@@ -3,7 +3,8 @@
 //! Each host appends its own new buckets and readings to `<dir>/<host>/buckets-<YYYY-MM>.jsonl`
 //! and `readings-<YYYY-MM>.jsonl`, one JSON object per line, and reads the other hosts' folders
 //! into its store. A bucket line is the increase in one model's tokens in one minute, filed by
-//! the month of that minute; a reading line is a [`Snapshot`], filed by the month it was fetched.
+//! the month of that minute, with the project when it is known; a reading line is a [`Snapshot`],
+//! filed by the month it was fetched.
 //! Only a file's own host writes it, so the sync never sees two writers on one file.
 //!
 //! A synced file arrives whole (syncthing renames it into place) but may end in a partial line,
@@ -23,7 +24,7 @@ use jiff::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 
 use crate::api::Snapshot;
-use crate::jsonl::{Bucket, Counts};
+use crate::jsonl::{Bucket, Counts, ProjectBucket};
 use crate::store::Store;
 
 const BUCKETS: &str = "buckets";
@@ -93,6 +94,9 @@ fn parse_file_name(name: &str) -> Option<(Kind, Timestamp, Timestamp)> {
 struct BucketLine {
     minute: Timestamp,
     model: String,
+    /// Left out when not known; lines from before projects were recorded have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
     input: u64,
     output: u64,
     cache_write_5m: u64,
@@ -100,11 +104,22 @@ struct BucketLine {
     cache_read: u64,
 }
 
+/// A bucket line without a project.
 pub fn bucket_line(b: &Bucket) -> anyhow::Result<String> {
+    project_bucket_line(&ProjectBucket {
+        minute: b.minute,
+        model: b.model.clone(),
+        project: None,
+        counts: b.counts,
+    })
+}
+
+pub fn project_bucket_line(b: &ProjectBucket) -> anyhow::Result<String> {
     let c = &b.counts;
     Ok(serde_json::to_string(&BucketLine {
         minute: b.minute,
         model: b.model.clone(),
+        project: b.project.clone(),
         input: c.input,
         output: c.output,
         cache_write_5m: c.cache_write_5m,
@@ -113,11 +128,12 @@ pub fn bucket_line(b: &Bucket) -> anyhow::Result<String> {
     })?)
 }
 
-fn parse_bucket(line: &str) -> Option<Bucket> {
+fn parse_bucket(line: &str) -> Option<ProjectBucket> {
     let l: BucketLine = serde_json::from_str(line).ok()?;
-    Some(Bucket {
+    Some(ProjectBucket {
         minute: l.minute,
         model: l.model,
+        project: l.project.filter(|p| !p.is_empty()),
         counts: Counts {
             input: l.input,
             output: l.output,
@@ -191,10 +207,10 @@ impl Shared {
         }
         let mut files: BTreeMap<String, String> = BTreeMap::new();
         let mut lines = 0;
-        for b in store.local_buckets()? {
+        for b in store.local_project_buckets()? {
             push_line(
                 files.entry(buckets_file(b.minute)).or_default(),
-                &bucket_line(&b)?,
+                &project_bucket_line(&b)?,
             );
             lines += 1;
         }

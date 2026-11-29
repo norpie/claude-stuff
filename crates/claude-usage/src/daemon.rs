@@ -25,7 +25,7 @@ use crate::predict::{
     Weights,
 };
 use crate::shared::{Import, Shared};
-use crate::store::{DB_FILE, Store};
+use crate::store::{DB_FILE, Recount, Store};
 
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(5 * 60);
 pub const MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
@@ -516,6 +516,7 @@ pub struct Poller {
     last: Option<Snapshot>,
     projects: Option<(PathBuf, Ingester)>,
     shared: Option<Shared>,
+    recount: Option<Recount>,
 }
 
 impl Poller {
@@ -536,6 +537,7 @@ impl Poller {
             last,
             projects: None,
             shared: None,
+            recount: None,
         })
     }
 
@@ -548,11 +550,18 @@ impl Poller {
     }
 
     /// Ingests the JSONL logs under `dir` on every poll, carrying on from the state saved in the
-    /// store.
+    /// store. Buckets stored before projects were recorded get theirs first, once
+    /// ([`Store::recount_projects`]).
     pub fn with_projects(mut self, dir: PathBuf) -> anyhow::Result<Self> {
         let ingester = self.store.load_ingester()?;
+        self.recount = self.store.recount_projects(&ingester)?;
         self.projects = Some((dir, ingester));
         Ok(self)
+    }
+
+    /// What [`Poller::with_projects`] recounted; `None` when there was nothing to do.
+    pub fn recount(&self) -> Option<&Recount> {
+        self.recount.as_ref()
     }
 
     pub fn store(&self) -> &Store {
@@ -917,6 +926,14 @@ pub fn run(config: Config) -> anyhow::Result<()> {
         poller = poller.with_shared(Shared::new(dir.clone(), host.clone())?);
     }
 
+    if let Some(r) = poller.recount() {
+        eprintln!(
+            "gave the stored buckets their projects: {} rows became {}, {} tokens with a project, \
+             {} unknown (no cwd, or from logs that are gone); {} minute and model rows left \
+             unknown because the logs held more than was stored",
+            r.rows_before, r.rows_after, r.tokens_with_project, r.tokens_unknown, r.over
+        );
+    }
     eprintln!(
         "claude-usage daemon: state in {}, logs from {}, polling every {}s{shared_note}",
         config.state_dir.display(),

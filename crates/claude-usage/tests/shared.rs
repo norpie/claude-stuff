@@ -441,3 +441,70 @@ fn a_missing_shared_dir_means_working_alone_until_it_appears() {
     let readings = fs::read_to_string(root.join("shared/a/readings-2026-11.jsonl")).unwrap();
     assert_eq!(readings.lines().count(), 2);
 }
+
+fn response_in(ts: &str, id: &str, output: u64, cwd: &str) -> String {
+    response(ts, id, "claude-opus-5-5", output).replacen(
+        r#","message""#,
+        &format!(r#","cwd":"{cwd}","message""#),
+        1,
+    )
+}
+
+fn by_project(store: &Store) -> Vec<(Option<String>, u64)> {
+    let mut sums: BTreeMap<Option<String>, u64> = BTreeMap::new();
+    for b in store
+        .project_buckets(Timestamp::MIN, Timestamp::MAX)
+        .unwrap()
+    {
+        *sums.entry(b.project).or_default() += b.counts.output;
+    }
+    sums.into_iter().collect()
+}
+
+#[test]
+fn projects_go_through_the_export_and_old_lines_import_as_unknown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (alpha, beta) = (
+        "/nonexistent-claude-usage/alpha",
+        "/nonexistent-claude-usage/beta",
+    );
+    let mut a = Host::new(root, "a");
+    append(
+        &a.log(),
+        &(response_in("2026-11-29T10:00:10Z", "A1", 100, alpha)
+            + &response_in("2026-11-29T10:00:20Z", "A2", 20, beta)
+            + &response("2026-11-29T10:00:30Z", "A3", "claude-opus-5-5", 3)),
+    );
+    // Before the shared dir exists: the history export writes these.
+    a.poller
+        .poll(t0(), credentials(), fixture_at(t0()))
+        .unwrap();
+    fs::create_dir(root.join("shared")).unwrap();
+    a.poll(after(700));
+    // After it: the outbox writes these.
+    append(
+        &a.log(),
+        &response_in("2026-11-29T10:01:00Z", "A4", 4000, beta),
+    );
+    a.poll(after(1400));
+
+    let lines = fs::read_to_string(root.join("shared/a/buckets-2026-11.jsonl")).unwrap();
+    let with_project = lines.lines().filter(|l| l.contains(r#""project""#)).count();
+    assert_eq!((lines.lines().count(), with_project), (4, 3));
+
+    // A peer from before projects writes lines without them.
+    append(
+        &root.join("shared/old/buckets-2026-11.jsonl"),
+        &(r#"{"minute":"2026-11-29T10:00:00Z","model":"claude-opus-5-5","input":1,"output":50000,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0}"#.to_string() + "\n"),
+    );
+    let mut b = Host::new(root, "b");
+    b.poller.poll(after(1500), credentials(), no_fetch).unwrap();
+    let want = vec![
+        (None, 50003),
+        (Some(alpha.to_string()), 100),
+        (Some(beta.to_string()), 4020),
+    ];
+    assert_eq!(by_project(b.poller.store()), want);
+    assert_eq!(b.buckets().len(), 2);
+}

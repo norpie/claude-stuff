@@ -2,7 +2,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use claude_usage::jsonl::{Bucket, Counts, Ingester, totals_by_model};
+use claude_usage::jsonl::{Bucket, Counts, Ingester, project_of, totals_by_model};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/jsonl")
@@ -181,4 +181,144 @@ fn deleted_file_drops_its_offset_but_keeps_its_responses() {
 
     fs::copy(fixtures().join("proj-b/s2.jsonl"), root.join("b.jsonl")).unwrap();
     assert!(ingester.ingest(&root).unwrap().buckets.is_empty());
+}
+
+fn line(ts: &str, id: &str, model: &str, output: u64, cwd: Option<&Path>) -> String {
+    let cwd = cwd.map_or(String::new(), |c| format!(r#","cwd":"{}""#, c.display()));
+    format!(
+        r#"{{"type":"assistant","timestamp":"{ts}","requestId":"req_{id}"{cwd},"message":{{"id":"msg_{id}","model":"{model}","usage":{{"input_tokens":1,"output_tokens":{output}}}}}}}"#
+    ) + "\n"
+}
+
+fn project(p: &Path) -> Option<String> {
+    Some(p.to_str().unwrap().to_string())
+}
+
+#[test]
+fn the_project_is_the_git_root_with_worktrees_mapped_to_their_repo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::create_dir_all(repo.join("src/deep")).unwrap();
+    let worktree = repo.join(".claude/worktrees/w1");
+    fs::create_dir_all(worktree.join("src")).unwrap();
+    fs::write(
+        worktree.join(".git"),
+        "gitdir: ../../../.git/worktrees/w1\n",
+    )
+    .unwrap();
+    let linked = tmp.path().join("linked");
+    fs::create_dir_all(&linked).unwrap();
+    fs::write(linked.join(".git"), "gitdir: elsewhere\n").unwrap();
+    let plain = tmp.path().join("plain/sub");
+    fs::create_dir_all(&plain).unwrap();
+    let of = |p: &Path| project_of(p.to_str().unwrap());
+
+    assert_eq!(of(&repo), project(&repo));
+    assert_eq!(of(&repo.join("src/deep")), project(&repo));
+    // The worktree has a `.git` file of its own but maps to its repo, as do paths below it.
+    assert_eq!(of(&worktree), project(&repo));
+    assert_eq!(of(&worktree.join("src")), project(&repo));
+    assert_eq!(of(&repo.join(".claude/worktrees/gone/x")), project(&repo));
+    // Any other dir with a `.git` file is a repo of its own.
+    assert_eq!(of(&linked.join("")), project(&linked));
+    // Without a repo above it, the path as is.
+    assert_eq!(of(&plain), project(&plain));
+    assert_eq!(
+        project_of("/nonexistent-claude-usage/x/.claude/worktrees/w/src"),
+        Some("/nonexistent-claude-usage/x".into())
+    );
+    assert_eq!(project_of("relative/dir"), None);
+    assert_eq!(project_of(""), None);
+}
+
+#[test]
+fn tokens_are_filed_under_the_project_of_their_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::create_dir_all(repo.join("sub")).unwrap();
+    let other = tmp.path().join("other");
+    let logs = tmp.path().join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    let opus = "claude-opus-5-5";
+    fs::write(
+        logs.join("s.jsonl"),
+        [
+            line(
+                "2026-11-20T10:00:01Z",
+                "a",
+                opus,
+                10,
+                Some(&repo.join("sub")),
+            ),
+            line("2026-11-20T10:00:02Z", "b", opus, 20, Some(&repo)),
+            line("2026-11-20T10:00:03Z", "c", opus, 40, Some(&other)),
+            line("2026-11-20T10:00:04Z", "d", opus, 80, None),
+        ]
+        .concat(),
+    )
+    .unwrap();
+
+    let batch = Ingester::new().ingest(&logs).unwrap();
+    assert_eq!(batch.buckets.len(), 1);
+    assert_eq!(batch.buckets[0].counts.output, 150);
+    let by_project: Vec<(Option<String>, u64)> = batch
+        .project_buckets
+        .iter()
+        .map(|b| (b.project.clone(), b.counts.output))
+        .collect();
+    assert_eq!(
+        by_project,
+        [(None, 80), (project(&other), 40), (project(&repo), 30)]
+    );
+}
+
+#[test]
+fn a_recount_finds_projects_again_and_leaves_out_files_that_are_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    let logs = tmp.path().join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    let opus = "claude-opus-5-5";
+    // `a.jsonl` is read first, and its copy of `x` is in a later minute than the one in `b.jsonl`.
+    fs::write(
+        logs.join("a.jsonl"),
+        [
+            line("2026-11-20T10:05:00Z", "x", opus, 5, Some(&repo)),
+            line("2026-11-20T10:06:00Z", "y", opus, 7, Some(&repo)),
+        ]
+        .concat(),
+    )
+    .unwrap();
+    fs::write(
+        logs.join("b.jsonl"),
+        line("2026-11-20T10:00:00Z", "x", opus, 5, Some(&repo)),
+    )
+    .unwrap();
+    let mut ingester = Ingester::new();
+    let first = ingester.ingest(&logs).unwrap();
+    assert_eq!(first.project_buckets.len(), 2);
+
+    // Appended after the ingest, so past the saved offset the recount stops at.
+    let mut b = fs::OpenOptions::new()
+        .append(true)
+        .open(logs.join("b.jsonl"))
+        .unwrap();
+    b.write_all(line("2026-11-20T10:07:00Z", "z", opus, 9, Some(&repo)).as_bytes())
+        .unwrap();
+    drop(b);
+    fs::remove_file(logs.join("a.jsonl")).unwrap();
+
+    let files = ingester.files.clone();
+    let recount = ingester.recount().unwrap();
+    assert_eq!(ingester.files, files);
+    // `x` keeps the minute it was first counted in; `y` was only in the file that is gone.
+    let got: Vec<(String, Option<String>, u64)> = recount
+        .project_buckets
+        .iter()
+        .map(|b| (b.minute.to_string(), b.project.clone(), b.counts.output))
+        .collect();
+    assert_eq!(got, [("2026-11-20T10:05:00Z".into(), project(&repo), 5)]);
 }

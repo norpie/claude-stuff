@@ -8,6 +8,10 @@
 //! Snapshots and buckets carry the host they came from: `''` for this machine, the host's name for
 //! rows imported from the shared dir (see [`crate::shared`]). Readers get every host's rows, with
 //! buckets summed over hosts.
+//!
+//! Buckets also carry their project (`''` when it isn't known). Migration 5 added it; this host's
+//! older buckets get theirs from [`Store::recount_projects`], which counts the logs still on disk
+//! again and keeps what came from logs that are gone as project unknown.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
@@ -17,10 +21,11 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use jiff::Timestamp;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
+use serde::Serialize;
 
 use crate::api::{Breakdown, BreakdownRow, Limit, LimitKind, ScopedShare, Severity, Snapshot};
-use crate::jsonl::{Batch, Bucket, Counts, FileState, Ingester, Seen};
+use crate::jsonl::{Batch, Bucket, Counts, FileState, Ingester, ProjectBucket, Seen};
 use crate::shared;
 
 const MIGRATIONS: &[&str] = &[
@@ -135,7 +140,36 @@ CREATE TABLE shared_exported (
     host TEXT PRIMARY KEY
 ) WITHOUT ROWID;
 "#,
+    r#"
+CREATE TABLE token_buckets_by_project (
+    host TEXT NOT NULL,
+    minute INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    project TEXT NOT NULL,
+    input INTEGER NOT NULL,
+    output INTEGER NOT NULL,
+    cache_write_5m INTEGER NOT NULL,
+    cache_write_1h INTEGER NOT NULL,
+    cache_read INTEGER NOT NULL,
+    PRIMARY KEY (host, minute, model, project)
+) WITHOUT ROWID;
+INSERT INTO token_buckets_by_project
+    SELECT host, minute, model, '', input, output, cache_write_5m, cache_write_1h, cache_read
+    FROM token_buckets;
+DROP TABLE token_buckets;
+ALTER TABLE token_buckets_by_project RENAME TO token_buckets;
+CREATE INDEX token_buckets_minute ON token_buckets (minute);
+
+CREATE TABLE pending_tasks (
+    name TEXT PRIMARY KEY
+) WITHOUT ROWID;
+INSERT INTO pending_tasks
+    SELECT 'recount_projects' WHERE EXISTS (SELECT 1 FROM token_buckets WHERE host = '');
+"#,
 ];
+
+/// The project column's value for tokens whose project isn't known.
+const NO_PROJECT: &str = "";
 
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
 
@@ -162,6 +196,24 @@ pub struct Store {
     conn: Connection,
     /// Whether new local buckets and snapshots are queued in `shared_outbox` for export.
     outbox: bool,
+    /// Whether `token_buckets` has the project column: false only for a schema-4 database opened
+    /// read-only.
+    projects: bool,
+}
+
+/// What [`Store::recount_projects`] did to this host's buckets.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Recount {
+    /// This host's bucket rows before (one per minute and model) and after (per project too).
+    pub rows_before: usize,
+    pub rows_after: usize,
+    /// Tokens that got a project, and those kept as project unknown: from lines without `cwd`, or
+    /// from logs that are gone.
+    pub tokens_with_project: u64,
+    pub tokens_unknown: u64,
+    /// Minutes and models where the recount found more of some kind than was stored; expected to
+    /// be none. Their stored totals are kept, so the totals never change.
+    pub over: usize,
 }
 
 /// A line queued for this host's folder in the shared dir.
@@ -192,12 +244,38 @@ impl Store {
         Self::init(Connection::open_in_memory()?, SCHEMA_VERSION)
     }
 
+    /// Opens the database at `path` for reading only, as the daemon left it: nothing is migrated
+    /// or written. Schema 4 (before projects) is read with every bucket's project unknown.
+    pub fn open_read_only(path: &Path) -> anyhow::Result<Self> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .with_context(|| format!("opening {} read-only", path.display()))?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        let mut store = Self {
+            conn,
+            outbox: false,
+            projects: true,
+        };
+        let version = store.schema_version()?;
+        if !(4..=SCHEMA_VERSION).contains(&version) {
+            bail!(
+                "{} has schema version {version}; this build reads 4 to {SCHEMA_VERSION}",
+                path.display()
+            );
+        }
+        store.projects = version >= 5;
+        Ok(store)
+    }
+
     fn init(conn: Connection, version: u32) -> anyhow::Result<Self> {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "foreign_keys", true)?;
         let mut store = Self {
             conn,
             outbox: false,
+            projects: version >= 5,
         };
         store.migrate(version)?;
         Ok(store)
@@ -305,14 +383,135 @@ impl Store {
         Ok(())
     }
 
-    /// This machine's buckets, sorted by minute and model.
+    /// This machine's buckets summed over projects, sorted by minute and model.
     pub fn local_buckets(&self) -> anyhow::Result<Vec<Bucket>> {
         let mut stmt = self.conn.prepare(
-            "SELECT minute, model, input, output, cache_write_5m, cache_write_1h, cache_read
-             FROM token_buckets WHERE host = '' ORDER BY minute, model",
+            "SELECT minute, model, SUM(input), SUM(output), SUM(cache_write_5m),
+                    SUM(cache_write_1h), SUM(cache_read)
+             FROM token_buckets WHERE host = '' GROUP BY minute, model ORDER BY minute, model",
         )?;
         let rows = stmt.query_map([], bucket_from_row)?;
         rows.map(|row| row?).collect()
+    }
+
+    /// This machine's buckets, sorted by minute, model and project.
+    pub fn local_project_buckets(&self) -> anyhow::Result<Vec<ProjectBucket>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT minute, model, project, input, output, cache_write_5m, cache_write_1h,
+                    cache_read
+             FROM token_buckets WHERE host = '' ORDER BY minute, model, project",
+        )?;
+        let rows = stmt.query_map([], project_bucket_from_row)?;
+        rows.map(|row| row?).collect()
+    }
+
+    /// Every host's buckets with minutes in `[from, to)`, summed over hosts, sorted by minute,
+    /// model and project.
+    pub fn project_buckets(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> anyhow::Result<Vec<ProjectBucket>> {
+        let project = if self.projects { "project" } else { "''" };
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT minute, model, {project} AS p, SUM(input), SUM(output), SUM(cache_write_5m),
+                    SUM(cache_write_1h), SUM(cache_read)
+             FROM token_buckets WHERE minute >= ?1 AND minute < ?2
+             GROUP BY minute, model, p ORDER BY minute, model, p"
+        ))?;
+        let rows = stmt.query_map([us(from), us(to)], project_bucket_from_row)?;
+        rows.map(|row| row?).collect()
+    }
+
+    /// Gives this host's buckets from before migration 5 their projects, once: the logs `ingester`
+    /// (the saved state) read are counted again per project ([`Ingester::recount`]), and per
+    /// minute and model whatever the recount doesn't find, from lines without `cwd` or from logs
+    /// that are gone, stays as project unknown. Totals per minute and model don't change, the
+    /// ingest state is kept, and nothing is queued for export: the other hosts have these tokens
+    /// already. Returns `None` when there was nothing to do.
+    pub fn recount_projects(&mut self, ingester: &Ingester) -> anyhow::Result<Option<Recount>> {
+        let pending: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT name FROM pending_tasks WHERE name = 'recount_projects'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if pending.is_none() {
+            return Ok(None);
+        }
+        let batch = ingester.recount()?;
+        let before = self.local_project_buckets()?;
+        let mut stored: BTreeMap<(Timestamp, String), Counts> = BTreeMap::new();
+        for b in &before {
+            stored
+                .entry((b.minute, b.model.clone()))
+                .or_default()
+                .add(&b.counts);
+        }
+        let mut found: BTreeMap<(Timestamp, String), Vec<&ProjectBucket>> = BTreeMap::new();
+        for b in &batch.project_buckets {
+            found
+                .entry((b.minute, b.model.clone()))
+                .or_default()
+                .push(b);
+        }
+
+        let mut report = Recount {
+            rows_before: before.len(),
+            ..Recount::default()
+        };
+        let mut after: Vec<ProjectBucket> = Vec::new();
+        for ((minute, model), total) in &stored {
+            let parts = found.remove(&(*minute, model.clone())).unwrap_or_default();
+            let mut sum = Counts::default();
+            for p in &parts {
+                sum.add(&p.counts);
+            }
+            if !sum.fits_in(total) {
+                report.over += 1;
+                after.push(ProjectBucket {
+                    minute: *minute,
+                    model: model.clone(),
+                    project: None,
+                    counts: *total,
+                });
+                report.tokens_unknown += total.total();
+                continue;
+            }
+            let mut unknown = total.minus(&sum);
+            for p in parts {
+                if p.project.is_none() {
+                    unknown.add(&p.counts);
+                } else {
+                    report.tokens_with_project += p.counts.total();
+                    after.push(p.clone());
+                }
+            }
+            if !unknown.is_zero() {
+                report.tokens_unknown += unknown.total();
+                after.push(ProjectBucket {
+                    minute: *minute,
+                    model: model.clone(),
+                    project: None,
+                    counts: unknown,
+                });
+            }
+        }
+        // Tokens the recount found in minutes with nothing stored.
+        report.over += found.len();
+        report.rows_after = after.len();
+
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM token_buckets WHERE host = ''", [])?;
+        add_buckets(&tx, "", &after)?;
+        tx.execute(
+            "DELETE FROM pending_tasks WHERE name = 'recount_projects'",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(Some(report))
     }
 
     /// This machine's snapshots, oldest first.
@@ -340,7 +539,7 @@ impl Store {
         &mut self,
         host: &str,
         replace: Option<(Timestamp, Timestamp)>,
-        buckets: &[Bucket],
+        buckets: &[ProjectBucket],
         path: &str,
         offset: u64,
     ) -> anyhow::Result<()> {
@@ -428,12 +627,16 @@ fn set_offset(tx: &rusqlite::Transaction, path: &str, offset: u64) -> anyhow::Re
     Ok(())
 }
 
-fn add_buckets(tx: &rusqlite::Transaction, host: &str, buckets: &[Bucket]) -> anyhow::Result<()> {
+fn add_buckets(
+    tx: &rusqlite::Transaction,
+    host: &str,
+    buckets: &[ProjectBucket],
+) -> anyhow::Result<()> {
     let mut stmt = tx.prepare(
-        "INSERT INTO token_buckets (host, minute, model, input, output, cache_write_5m,
+        "INSERT INTO token_buckets (host, minute, model, project, input, output, cache_write_5m,
              cache_write_1h, cache_read)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         ON CONFLICT (host, minute, model) DO UPDATE SET
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT (host, minute, model, project) DO UPDATE SET
              input = input + excluded.input,
              output = output + excluded.output,
              cache_write_5m = cache_write_5m + excluded.cache_write_5m,
@@ -446,6 +649,7 @@ fn add_buckets(tx: &rusqlite::Transaction, host: &str, buckets: &[Bucket]) -> an
             host,
             us(b.minute),
             b.model,
+            b.project.as_deref().unwrap_or(NO_PROJECT),
             c.input,
             c.output,
             c.cache_write_5m,
@@ -454,6 +658,19 @@ fn add_buckets(tx: &rusqlite::Transaction, host: &str, buckets: &[Bucket]) -> an
         ])?;
     }
     Ok(())
+}
+
+fn project_bucket_from_row(r: &Row) -> rusqlite::Result<anyhow::Result<ProjectBucket>> {
+    let minute: i64 = r.get(0)?;
+    let model: String = r.get(1)?;
+    let project: String = r.get(2)?;
+    let counts = counts_from_row(r, 3)?;
+    Ok(ts(minute).map(|minute| ProjectBucket {
+        minute,
+        model,
+        project: (project != NO_PROJECT).then_some(project),
+        counts,
+    }))
 }
 
 fn bucket_from_row(r: &Row) -> rusqlite::Result<anyhow::Result<Bucket>> {
@@ -809,13 +1026,13 @@ impl Store {
     fn save_ingest(&mut self, ingester: &Ingester, batch: &Batch) -> anyhow::Result<()> {
         let tx = self.conn.transaction()?;
         {
-            add_buckets(&tx, "", &batch.buckets)?;
+            add_buckets(&tx, "", &batch.project_buckets)?;
             if self.outbox {
-                for b in &batch.buckets {
+                for b in &batch.project_buckets {
                     queue(
                         &tx,
                         &shared::buckets_file(b.minute),
-                        &shared::bucket_line(b)?,
+                        &shared::project_bucket_line(b)?,
                     )?;
                 }
             }

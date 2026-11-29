@@ -4,10 +4,12 @@
 //! already counted. Each [`Ingester::ingest`] reads only what was appended since the last call and
 //! returns the increase in tokens, so the state has to be kept (it serializes with serde) for the
 //! counts to stay deduplicated across calls.
+//!
+//! Each line's tokens are also filed under its project, from the line's `cwd` (see [`project_of`]).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -51,8 +53,13 @@ impl Counts {
         }
     }
 
+    /// Whether every field is at most `other`'s.
+    pub fn fits_in(&self, other: &Counts) -> bool {
+        self.max(other) == *other
+    }
+
     /// `self - other` per field; callers pass `other <= self` field by field.
-    fn minus(&self, other: &Counts) -> Counts {
+    pub fn minus(&self, other: &Counts) -> Counts {
         Counts {
             input: self.input - other.input,
             output: self.output - other.output,
@@ -72,17 +79,30 @@ pub struct Bucket {
     pub counts: Counts,
 }
 
+/// Tokens used by one model in one UTC minute for one project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectBucket {
+    /// Start of the minute.
+    pub minute: Timestamp,
+    pub model: String,
+    /// `None` when the lines had no `cwd`, or for history from before projects were recorded.
+    pub project: Option<String>,
+    pub counts: Counts,
+}
+
 /// What one [`Ingester::ingest`] call found.
 #[derive(Debug, Default)]
 pub struct Batch {
     /// New tokens since the previous call, one bucket per minute and model, sorted.
     pub buckets: Vec<Bucket>,
+    /// The same tokens per project: one bucket per minute, model and project, sorted.
+    pub project_buckets: Vec<ProjectBucket>,
     /// Complete lines that weren't valid JSON. They are passed over for good.
     pub malformed_lines: usize,
     pub files_read: usize,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileState {
     /// Bytes consumed so far; always just after a newline.
     pub offset: u64,
@@ -101,7 +121,11 @@ pub struct Ingester {
     pub files: BTreeMap<PathBuf, FileState>,
     /// Keyed by `"<message.id> <requestId>"`.
     pub seen: HashMap<String, Seen>,
+    #[serde(skip)]
+    projects: Projects,
 }
+
+type Pending = BTreeMap<(Timestamp, String, Option<String>), Counts>;
 
 impl Ingester {
     pub fn new() -> Self {
@@ -123,9 +147,9 @@ impl Ingester {
         self.files.retain(|p, _| paths.binary_search(p).is_ok());
 
         let mut batch = Batch::default();
-        let mut buckets: BTreeMap<(Timestamp, String), Counts> = BTreeMap::new();
+        let mut pending = Pending::new();
         for path in paths {
-            match self.read_file(&path, &mut buckets, &mut batch) {
+            match self.read_file(&path, None, &mut pending, &mut batch) {
                 Ok(()) => {}
                 // Deleted between the walk and the open.
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -134,25 +158,55 @@ impl Ingester {
                 Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
             }
         }
-        batch.buckets = buckets
-            .into_iter()
-            .map(|((minute, model), counts)| Bucket {
-                minute,
-                model,
-                counts,
-            })
-            .collect();
+        batch.fill(pending);
         Ok(batch)
     }
 
+    /// Counts again, per project, what this ingester has counted from the files it still knows:
+    /// each file up to its offset, each response in the minute it was first counted in. Leaves
+    /// `self` as it is. Per minute and model the result is at most what was counted; the rest came
+    /// from files that are gone.
+    pub fn recount(&self) -> anyhow::Result<Batch> {
+        let seen = self
+            .seen
+            .iter()
+            .map(|(key, s)| {
+                let seen = Seen {
+                    minute: s.minute,
+                    counts: BTreeMap::new(),
+                };
+                (key.clone(), seen)
+            })
+            .collect();
+        let mut fresh = Ingester {
+            files: BTreeMap::new(),
+            seen,
+            projects: self.projects.clone(),
+        };
+        let mut batch = Batch::default();
+        let mut pending = Pending::new();
+        for (path, state) in &self.files {
+            match fresh.read_file(path, Some(state.offset), &mut pending, &mut batch) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+            }
+        }
+        batch.fill(pending);
+        Ok(batch)
+    }
+
+    /// Reads `path` from its offset to its end, or to no further than `limit`.
     fn read_file(
         &mut self,
         path: &Path,
-        buckets: &mut BTreeMap<(Timestamp, String), Counts>,
+        limit: Option<u64>,
+        pending: &mut Pending,
         batch: &mut Batch,
     ) -> io::Result<()> {
         let mut file = File::open(path)?;
         let len = file.metadata()?.len();
+        let len = limit.map_or(len, |l| l.min(len));
         let state = self.files.entry(path.to_path_buf()).or_default();
         if len < state.offset {
             // Truncated or replaced: read it again; dedup keeps the counts right.
@@ -165,7 +219,7 @@ impl Ingester {
         file.seek(SeekFrom::Start(offset))?;
         batch.files_read += 1;
 
-        let mut reader = BufReader::with_capacity(1 << 16, file);
+        let mut reader = BufReader::with_capacity(1 << 16, file.take(len - offset));
         let mut line = Vec::new();
         loop {
             line.clear();
@@ -175,7 +229,7 @@ impl Ingester {
             }
             offset += n as u64;
             match serde_json::from_slice::<Line>(&line) {
-                Ok(parsed) => self.count(parsed, buckets),
+                Ok(parsed) => self.count(parsed, pending),
                 Err(_) => batch.malformed_lines += 1,
             }
         }
@@ -183,7 +237,7 @@ impl Ingester {
         Ok(())
     }
 
-    fn count(&mut self, line: Line, buckets: &mut BTreeMap<(Timestamp, String), Counts>) {
+    fn count(&mut self, line: Line, pending: &mut Pending) {
         if line.kind.as_deref() != Some("assistant") {
             return;
         }
@@ -211,6 +265,7 @@ impl Ingester {
             }
         }
 
+        let project = line.cwd.as_deref().and_then(|cwd| self.projects.get(cwd));
         let key = format!("{id} {}", line.request_id.unwrap_or_default());
         let seen = self.seen.entry(key).or_insert_with(|| Seen {
             minute: floor_minute(timestamp),
@@ -223,12 +278,80 @@ impl Ingester {
             if delta.is_zero() {
                 continue;
             }
-            buckets
-                .entry((seen.minute, model.clone()))
+            pending
+                .entry((seen.minute, model.clone(), project.clone()))
                 .or_default()
                 .add(&delta);
             seen.counts.insert(model, after);
         }
+    }
+}
+
+impl Batch {
+    fn fill(&mut self, pending: Pending) {
+        let mut buckets: BTreeMap<(Timestamp, String), Counts> = BTreeMap::new();
+        for ((minute, model, _), counts) in &pending {
+            buckets
+                .entry((*minute, model.clone()))
+                .or_default()
+                .add(counts);
+        }
+        self.buckets = buckets
+            .into_iter()
+            .map(|((minute, model), counts)| Bucket {
+                minute,
+                model,
+                counts,
+            })
+            .collect();
+        self.project_buckets = pending
+            .into_iter()
+            .map(|((minute, model, project), counts)| ProjectBucket {
+                minute,
+                model,
+                project,
+                counts,
+            })
+            .collect();
+    }
+}
+
+/// The project of a request made in `cwd`: the path with any `/.claude/worktrees/<name>` and what
+/// is below it taken off, then its nearest ancestor (itself included) that holds a `.git` dir or
+/// file, or that path itself when no ancestor does on this machine. `None` for a relative `cwd`.
+pub fn project_of(cwd: &str) -> Option<String> {
+    const WORKTREES: &str = "/.claude/worktrees/";
+    if !cwd.starts_with('/') {
+        return None;
+    }
+    let base = match cwd.find(WORKTREES) {
+        Some(i) if cwd.len() > i + WORKTREES.len() => &cwd[..i],
+        _ => cwd,
+    };
+    let base = match base.trim_end_matches('/') {
+        "" => "/",
+        b => b,
+    };
+    let repo = Path::new(base)
+        .ancestors()
+        .find(|dir| dir.join(".git").symlink_metadata().is_ok());
+    Some(repo.map_or_else(|| base.to_string(), |d| d.to_string_lossy().into_owned()))
+}
+
+/// [`project_of`], cached per `cwd`.
+#[derive(Clone, Debug, Default)]
+struct Projects {
+    cache: HashMap<String, Option<String>>,
+}
+
+impl Projects {
+    fn get(&mut self, cwd: &str) -> Option<String> {
+        if let Some(p) = self.cache.get(cwd) {
+            return p.clone();
+        }
+        let p = project_of(cwd);
+        self.cache.insert(cwd.to_string(), p.clone());
+        p
     }
 }
 
@@ -255,6 +378,7 @@ struct Line {
     timestamp: Option<Timestamp>,
     #[serde(rename = "requestId")]
     request_id: Option<String>,
+    cwd: Option<String>,
     message: Option<Message>,
 }
 

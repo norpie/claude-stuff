@@ -178,8 +178,8 @@ fn a_schema_1_database_is_upgraded_and_keeps_its_snapshots() {
     assert!(!tables(&path).contains(&"token_buckets".to_string()));
 
     let store = Store::open(&path).unwrap();
-    assert_eq!(SCHEMA_VERSION, 4);
-    assert_eq!(store.schema_version().unwrap(), 4);
+    assert_eq!(SCHEMA_VERSION, 5);
+    assert_eq!(store.schema_version().unwrap(), 5);
     assert_eq!(store.latest().unwrap(), Some(s));
     assert!(store.buckets(Timestamp::MIN).unwrap().is_empty());
     assert!(store.bucket_span().unwrap().is_none());
@@ -205,7 +205,7 @@ fn a_schema_2_database_is_upgraded_and_keeps_its_snapshots() {
     assert!(!tables(&path).contains(&"scoped_shares".to_string()));
 
     let mut store = Store::open(&path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 4);
+    assert_eq!(store.schema_version().unwrap(), 5);
     assert_eq!(store.latest().unwrap(), Some(s));
 
     let next = Snapshot {
@@ -372,7 +372,7 @@ fn a_schema_3_database_from_the_previous_build_is_upgraded() {
     assert!(!direct.is_empty());
 
     let mut store = Store::open(&path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 4);
+    assert_eq!(store.schema_version().unwrap(), 5);
     let s = parse_snapshot(FIXTURE, "2026-11-29T19:13:45Z".parse().unwrap()).unwrap();
     assert_eq!(store.latest().unwrap(), Some(s.clone()));
     assert_eq!(store.local_snapshots().unwrap(), std::slice::from_ref(&s));
@@ -426,4 +426,133 @@ fn peer_fetches_lists_each_other_hosts_newest_reading() {
         store.peer_fetches().unwrap(),
         [("a".to_string(), at(100)), ("b".to_string(), at(400))]
     );
+}
+
+type Row = (String, String, Option<String>, u64, u64);
+
+fn project_rows(store: &Store) -> Vec<Row> {
+    store
+        .local_project_buckets()
+        .unwrap()
+        .into_iter()
+        .map(|b| {
+            let minute = b.minute.strftime("%H:%M").to_string();
+            (minute, b.model, b.project, b.counts.input, b.counts.output)
+        })
+        .collect()
+}
+
+fn row(minute: &str, model: &str, project: Option<&str>, input: u64, output: u64) -> Row {
+    let project = project.map(|p| format!("/nonexistent-claude-usage/{p}"));
+    (minute.into(), model.into(), project, input, output)
+}
+
+/// `fixtures/schema-4.db` was written by the build before migration 5 (`aeb1149`): the fixture
+/// snapshot and an ingest of `fixtures/projects` while it also held `gone/s2.jsonl`, since
+/// deleted. That file was read first and held a copy of `kept/s1.jsonl`'s response `d1` in a
+/// later minute (10:03), and a response `g1` of its own.
+#[test]
+fn migration_5_gives_the_stored_buckets_their_projects_without_changing_totals() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.db");
+    fs::copy("tests/fixtures/schema-4.db", &path).unwrap();
+    let (opus, fable, sonnet) = ("claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5");
+
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 5);
+    let totals = store.local_buckets().unwrap();
+    assert_eq!(
+        project_rows(&store),
+        [
+            row("10:00", opus, None, 20, 300),
+            row("10:01", fable, None, 10, 30),
+            row("10:03", opus, None, 10, 7),
+            row("10:04", sonnet, None, 10, 50),
+        ]
+    );
+
+    let ingester = store.load_ingester().unwrap();
+    let recount = store.recount_projects(&ingester).unwrap().unwrap();
+    assert_eq!(
+        project_rows(&store),
+        [
+            row("10:00", opus, Some("alpha"), 10, 200),
+            row("10:00", opus, Some("alpha/src"), 10, 100),
+            // No `cwd` on its line.
+            row("10:01", fable, None, 10, 30),
+            // Counted in the minute of the copy that is gone, under the project of the one left.
+            row("10:03", opus, Some("beta"), 10, 7),
+            // Only in the file that is gone.
+            row("10:04", sonnet, None, 10, 50),
+        ]
+    );
+    assert_eq!(
+        (recount.rows_before, recount.rows_after, recount.over),
+        (4, 5, 0)
+    );
+    assert_eq!(
+        (recount.tokens_with_project, recount.tokens_unknown),
+        (337, 100)
+    );
+    assert_eq!(store.local_buckets().unwrap(), totals);
+    assert_eq!(store.buckets(Timestamp::MIN).unwrap(), totals);
+    assert!(store.outbox().unwrap().is_empty());
+
+    // Once only, and the ingest state is kept, so the next ingest adds nothing.
+    assert_eq!(store.load_ingester().unwrap().files, ingester.files);
+    assert!(store.recount_projects(&ingester).unwrap().is_none());
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    let mut ingester = store.load_ingester().unwrap();
+    assert!(store.recount_projects(&ingester).unwrap().is_none());
+    let batch = store
+        .ingest(&mut ingester, Path::new("tests/fixtures/projects"))
+        .unwrap();
+    assert!(batch.buckets.is_empty());
+    assert_eq!(store.local_buckets().unwrap(), totals);
+}
+
+#[test]
+fn a_new_database_has_nothing_to_recount() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    append(
+        &logs.join("s.jsonl"),
+        &response("2026-11-20T10:00:00Z", "a", "claude-opus-5-5", 5),
+    );
+    let mut store = Store::open(&dir.path().join("usage.db")).unwrap();
+    let mut ingester = Ingester::new();
+    store.ingest(&mut ingester, &logs).unwrap();
+    assert!(store.recount_projects(&ingester).unwrap().is_none());
+}
+
+#[test]
+fn a_read_only_store_reads_schema_4_and_5_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.db");
+    fs::copy("tests/fixtures/schema-4.db", &path).unwrap();
+    let all = Timestamp::MIN;
+    let end: Timestamp = "2027-01-01T00:00:00Z".parse().unwrap();
+
+    let old = Store::open_read_only(&path).unwrap();
+    assert_eq!(old.schema_version().unwrap(), 4);
+    let buckets = old.project_buckets(all, end).unwrap();
+    assert_eq!(buckets.len(), 4);
+    assert!(buckets.iter().all(|b| b.project.is_none()));
+    assert!(old.latest().unwrap().is_some());
+    drop(old);
+
+    let mut store = Store::open(&path).unwrap();
+    let ingester = store.load_ingester().unwrap();
+    store.recount_projects(&ingester).unwrap();
+    drop(store);
+    let new = Store::open_read_only(&path).unwrap();
+    let buckets = new.project_buckets(all, end).unwrap();
+    assert_eq!(buckets.len(), 5);
+    let from: Timestamp = "2026-11-20T10:01:00Z".parse().unwrap();
+    assert_eq!(new.project_buckets(from, end).unwrap().len(), 3);
+
+    assert!(Store::open_read_only(&dir.path().join("missing.db")).is_err());
+    assert!(!dir.path().join("missing.db").exists());
 }
