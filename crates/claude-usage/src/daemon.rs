@@ -280,16 +280,8 @@ pub struct Config {
 
 /// Polls until SIGTERM or SIGINT. Logs one line per poll to stderr.
 pub fn run(config: Config) -> anyhow::Result<()> {
-    fs::create_dir_all(&config.state_dir)
-        .with_context(|| format!("creating {}", config.state_dir.display()))?;
-    let store = Store::open(&config.state_dir.join(DB_FILE))?;
-    let mut poller = Poller::new(
-        store,
-        config.state_dir.join(STATE_FILE),
-        config.interval,
-        MAX_BACKOFF.max(config.interval),
-    )?;
-
+    // Registered first: a background job started by a non-interactive shell inherits SIGINT as
+    // ignored, so one sent before this point is lost.
     let mut signals = Signals::new([SIGTERM, SIGINT])?;
     let signal_handle = signals.handle();
     let (tx, rx) = mpsc::channel();
@@ -300,6 +292,16 @@ pub fn run(config: Config) -> anyhow::Result<()> {
             }
         }
     });
+
+    fs::create_dir_all(&config.state_dir)
+        .with_context(|| format!("creating {}", config.state_dir.display()))?;
+    let store = Store::open(&config.state_dir.join(DB_FILE))?;
+    let mut poller = Poller::new(
+        store,
+        config.state_dir.join(STATE_FILE),
+        config.interval,
+        MAX_BACKOFF.max(config.interval),
+    )?;
 
     eprintln!(
         "claude-usage daemon: state in {}, polling every {}s",
