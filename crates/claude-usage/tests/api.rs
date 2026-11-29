@@ -3,7 +3,10 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::Duration;
 
-use claude_usage::api::{ApiError, Credentials, LimitKind, Severity, fetch, parse_snapshot};
+use claude_usage::api::{
+    ApiError, Credentials, LimitKind, ScopedShare, Severity, fetch, fetch_response, parse_response,
+    parse_snapshot,
+};
 use jiff::{SignedDuration, Timestamp};
 
 const FIXTURE: &str = include_str!("fixtures/usage-2026-11-29.json");
@@ -74,7 +77,7 @@ fn falls_back_when_limits_is_empty_and_skips_null_windows() {
 
 #[test]
 fn unknown_kind_and_severity_parse() {
-    let body = r#"{"limits":[{"kind":"monthly_thing","group":"monthly","percent":5,
+    let body = r#"{"limits":[{"kind":"monthly_thing","group":"weekly","percent":5,
         "severity":"apocalyptic","resets_at":null,"scope":null,"is_active":true}]}"#;
     let s = parse_snapshot(body, now()).unwrap();
     let l = &s.limits[0];
@@ -83,6 +86,73 @@ fn unknown_kind_and_severity_parse() {
     assert_eq!(l.label, "monthly_thing");
     assert_eq!(l.resets_at, None);
     assert!(s.breakdown.is_none());
+}
+
+#[test]
+fn scoped_shares_point_at_their_limit() {
+    let r = parse_response(FIXTURE, now()).unwrap();
+    assert_eq!(r.snapshot, parse_snapshot(FIXTURE, now()).unwrap());
+    assert_eq!(
+        r.scoped_shares,
+        [ScopedShare {
+            kind: LimitKind::WeeklyScoped,
+            model: Some("Fable".into()),
+            used_percent_of_weekly: Some(50.0),
+            allowance_percent_of_weekly: Some(50.0),
+        }]
+    );
+}
+
+#[test]
+fn a_share_counts_limits_skipped_for_having_no_percent() {
+    let body = r#"{"limits":[
+        {"kind":"weekly_all","group":"weekly","percent":null},
+        {"kind":"weekly_scoped","group":"weekly","percent":40,"scope":{"model":{"display_name":"Opus"}}}
+    ],"weekly_scoped_shares":[
+        {"limit_index":1,"used_percent_of_weekly":12,"allowance_percent_of_weekly":30},
+        {"limit_index":7,"used_percent_of_weekly":1,"allowance_percent_of_weekly":1}
+    ]}"#;
+    let r = parse_response(body, now()).unwrap();
+    assert_eq!(r.snapshot.limits.len(), 1);
+    assert_eq!(r.scoped_shares.len(), 1);
+    assert_eq!(r.scoped_shares[0].model.as_deref(), Some("Opus"));
+    assert_eq!(r.scoped_shares[0].used_percent_of_weekly, Some(12.0));
+}
+
+#[test]
+fn no_shares_is_an_empty_list() {
+    let body = r#"{"limits":[{"kind":"weekly_all","group":"weekly","percent":3}]}"#;
+    assert!(
+        parse_response(body, now())
+            .unwrap()
+            .scoped_shares
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_unknown_kind_outside_the_weekly_group_is_the_session() {
+    let body = r#"{"limits":[
+        {"kind":"session","group":"session","percent":20,"resets_at":"2026-11-29T23:00:00Z"},
+        {"kind":"five_hour_window","group":"rolling","percent":21},
+        {"kind":"weekly_all","group":"weekly","percent":30},
+        {"kind":"weekly_thing","group":"weekly","percent":31},
+        {"kind":"mystery","group":null,"percent":32}
+    ]}"#;
+    let s = parse_snapshot(body, now()).unwrap();
+    let kinds: Vec<&LimitKind> = s.limits.iter().map(|l| &l.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            &LimitKind::Session,
+            &LimitKind::Session,
+            &LimitKind::WeeklyAll,
+            &LimitKind::Other("weekly_thing".into()),
+            &LimitKind::Other("mystery".into()),
+        ]
+    );
+    assert_eq!(s.limits[1].label, "Session (5h)");
+    assert_eq!(s.limits[1].group.as_deref(), Some("rolling"));
 }
 
 #[test]
@@ -181,6 +251,15 @@ fn fetch_sends_headers_and_parses() {
     assert!(head.starts_with("get /api/oauth/usage "));
     assert!(head.contains("authorization: bearer test-token\r\n"));
     assert!(head.contains("anthropic-beta: oauth-2025-04-20\r\n"));
+}
+
+#[test]
+fn fetch_response_carries_the_shares() {
+    let (base, server) = serve_once(http("200 OK", "", FIXTURE));
+    let r = fetch_response(&base, &fresh()).unwrap();
+    assert_eq!(r.scoped_shares.len(), 1);
+    assert_eq!(r.snapshot.limits.len(), 2);
+    server.join().unwrap();
 }
 
 #[test]
