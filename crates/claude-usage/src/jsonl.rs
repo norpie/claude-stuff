@@ -1,1 +1,335 @@
+//! Reads Claude Code's JSONL logs under `~/.claude/projects/` into per-minute token buckets.
+//!
+//! [`Ingester`] holds the incremental state: a read offset per file and, per response, the counts
+//! already counted. Each [`Ingester::ingest`] reads only what was appended since the last call and
+//! returns the increase in tokens, so the state has to be kept (it serializes with serde) for the
+//! counts to stay deduplicated across calls.
 
+use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+/// Token counts for one model, by kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counts {
+    pub input: u64,
+    pub output: u64,
+    pub cache_write_5m: u64,
+    pub cache_write_1h: u64,
+    pub cache_read: u64,
+}
+
+impl Counts {
+    pub fn is_zero(&self) -> bool {
+        *self == Counts::default()
+    }
+
+    pub fn total(&self) -> u64 {
+        self.input + self.output + self.cache_write_5m + self.cache_write_1h + self.cache_read
+    }
+
+    pub fn add(&mut self, other: &Counts) {
+        self.input += other.input;
+        self.output += other.output;
+        self.cache_write_5m += other.cache_write_5m;
+        self.cache_write_1h += other.cache_write_1h;
+        self.cache_read += other.cache_read;
+    }
+
+    fn max(&self, other: &Counts) -> Counts {
+        Counts {
+            input: self.input.max(other.input),
+            output: self.output.max(other.output),
+            cache_write_5m: self.cache_write_5m.max(other.cache_write_5m),
+            cache_write_1h: self.cache_write_1h.max(other.cache_write_1h),
+            cache_read: self.cache_read.max(other.cache_read),
+        }
+    }
+
+    /// `self - other` per field; callers pass `other <= self` field by field.
+    fn minus(&self, other: &Counts) -> Counts {
+        Counts {
+            input: self.input - other.input,
+            output: self.output - other.output,
+            cache_write_5m: self.cache_write_5m - other.cache_write_5m,
+            cache_write_1h: self.cache_write_1h - other.cache_write_1h,
+            cache_read: self.cache_read - other.cache_read,
+        }
+    }
+}
+
+/// Tokens used by one model in one UTC minute.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bucket {
+    /// Start of the minute.
+    pub minute: Timestamp,
+    pub model: String,
+    pub counts: Counts,
+}
+
+/// What one [`Ingester::ingest`] call found.
+#[derive(Debug, Default)]
+pub struct Batch {
+    /// New tokens since the previous call, one bucket per minute and model, sorted.
+    pub buckets: Vec<Bucket>,
+    /// Complete lines that weren't valid JSON. They are passed over for good.
+    pub malformed_lines: usize,
+    pub files_read: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct FileState {
+    /// Bytes consumed so far; always just after a newline.
+    pub offset: u64,
+}
+
+/// What has been counted for one response (one `message.id` and `requestId` pair).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Seen {
+    pub minute: Timestamp,
+    pub counts: BTreeMap<String, Counts>,
+}
+
+/// Incremental reader of a projects tree. Serialize it to keep the dedup state between runs.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Ingester {
+    pub files: BTreeMap<PathBuf, FileState>,
+    /// Keyed by `"<message.id> <requestId>"`.
+    pub seen: HashMap<String, Seen>,
+}
+
+impl Ingester {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Reads every `*.jsonl` under `root` (recursively, so subagent transcripts are included) from
+    /// where the last call stopped. A last line without its newline is left for the next call.
+    pub fn ingest(&mut self, root: &Path) -> anyhow::Result<Batch> {
+        let mut paths = Vec::new();
+        for entry in walkdir::WalkDir::new(root).sort_by_file_name() {
+            let entry = entry.with_context(|| format!("walking {}", root.display()))?;
+            let path = entry.path();
+            if entry.file_type().is_file() && path.extension().is_some_and(|e| e == "jsonl") {
+                paths.push(path.to_path_buf());
+            }
+        }
+        // Files Claude Code has cleaned up; their responses stay in `seen`.
+        self.files.retain(|p, _| paths.binary_search(p).is_ok());
+
+        let mut batch = Batch::default();
+        let mut buckets: BTreeMap<(Timestamp, String), Counts> = BTreeMap::new();
+        for path in paths {
+            match self.read_file(&path, &mut buckets, &mut batch) {
+                Ok(()) => {}
+                // Deleted between the walk and the open.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    self.files.remove(&path);
+                }
+                Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+            }
+        }
+        batch.buckets = buckets
+            .into_iter()
+            .map(|((minute, model), counts)| Bucket {
+                minute,
+                model,
+                counts,
+            })
+            .collect();
+        Ok(batch)
+    }
+
+    fn read_file(
+        &mut self,
+        path: &Path,
+        buckets: &mut BTreeMap<(Timestamp, String), Counts>,
+        batch: &mut Batch,
+    ) -> io::Result<()> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
+        let state = self.files.entry(path.to_path_buf()).or_default();
+        if len < state.offset {
+            // Truncated or replaced: read it again; dedup keeps the counts right.
+            state.offset = 0;
+        }
+        if len == state.offset {
+            return Ok(());
+        }
+        let mut offset = state.offset;
+        file.seek(SeekFrom::Start(offset))?;
+        batch.files_read += 1;
+
+        let mut reader = BufReader::with_capacity(1 << 16, file);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let n = reader.read_until(b'\n', &mut line)?;
+            if n == 0 || line.last() != Some(&b'\n') {
+                break;
+            }
+            offset += n as u64;
+            match serde_json::from_slice::<Line>(&line) {
+                Ok(parsed) => self.count(parsed, buckets),
+                Err(_) => batch.malformed_lines += 1,
+            }
+        }
+        self.files.insert(path.to_path_buf(), FileState { offset });
+        Ok(())
+    }
+
+    fn count(&mut self, line: Line, buckets: &mut BTreeMap<(Timestamp, String), Counts>) {
+        if line.kind.as_deref() != Some("assistant") {
+            return;
+        }
+        let (Some(timestamp), Some(message)) = (line.timestamp, line.message) else {
+            return;
+        };
+        let (Some(id), Some(model), Some(usage)) = (message.id, message.model, message.usage)
+        else {
+            return;
+        };
+        if model == "<synthetic>" {
+            return;
+        }
+
+        let mut by_model: BTreeMap<String, Counts> = BTreeMap::new();
+        match usage.iterations.as_deref() {
+            Some(iterations) if !iterations.is_empty() => {
+                for it in iterations {
+                    let m = it.model.clone().unwrap_or_else(|| model.clone());
+                    by_model.entry(m).or_default().add(&it.counts());
+                }
+            }
+            _ => {
+                by_model.insert(model, usage.top.counts());
+            }
+        }
+
+        let key = format!("{id} {}", line.request_id.unwrap_or_default());
+        let seen = self.seen.entry(key).or_insert_with(|| Seen {
+            minute: floor_minute(timestamp),
+            counts: BTreeMap::new(),
+        });
+        for (model, counts) in by_model {
+            let before = seen.counts.get(&model).copied().unwrap_or_default();
+            let after = before.max(&counts);
+            let delta = after.minus(&before);
+            if delta.is_zero() {
+                continue;
+            }
+            buckets
+                .entry((seen.minute, model.clone()))
+                .or_default()
+                .add(&delta);
+            seen.counts.insert(model, after);
+        }
+    }
+}
+
+/// Sums buckets per model.
+pub fn totals_by_model<'a>(
+    buckets: impl IntoIterator<Item = &'a Bucket>,
+) -> BTreeMap<String, Counts> {
+    let mut totals: BTreeMap<String, Counts> = BTreeMap::new();
+    for b in buckets {
+        totals.entry(b.model.clone()).or_default().add(&b.counts);
+    }
+    totals
+}
+
+fn floor_minute(t: Timestamp) -> Timestamp {
+    let s = t.as_second();
+    Timestamp::from_second(s - s.rem_euclid(60)).expect("a minute start is in range")
+}
+
+#[derive(Deserialize)]
+struct Line {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    timestamp: Option<Timestamp>,
+    #[serde(rename = "requestId")]
+    request_id: Option<String>,
+    message: Option<Message>,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    id: Option<String>,
+    model: Option<String>,
+    usage: Option<Usage>,
+}
+
+#[derive(Deserialize)]
+struct Usage {
+    #[serde(flatten)]
+    top: RawCounts,
+    iterations: Option<Vec<Iteration>>,
+}
+
+#[derive(Deserialize)]
+struct Iteration {
+    model: Option<String>,
+    #[serde(flatten)]
+    raw: RawCounts,
+}
+
+impl Iteration {
+    fn counts(&self) -> Counts {
+        self.raw.counts()
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct RawCounts {
+    #[serde(default)]
+    input_tokens: u64,
+    #[serde(default)]
+    output_tokens: u64,
+    #[serde(default)]
+    cache_read_input_tokens: u64,
+    #[serde(default)]
+    cache_creation_input_tokens: u64,
+    cache_creation: Option<CacheCreation>,
+}
+
+#[derive(Deserialize)]
+struct CacheCreation {
+    #[serde(default)]
+    ephemeral_5m_input_tokens: u64,
+    #[serde(default)]
+    ephemeral_1h_input_tokens: u64,
+}
+
+impl RawCounts {
+    fn counts(&self) -> Counts {
+        let (cache_write_5m, cache_write_1h) = match &self.cache_creation {
+            Some(c) => (c.ephemeral_5m_input_tokens, c.ephemeral_1h_input_tokens),
+            // Without the split, the API's default cache lifetime is 5 minutes.
+            None => (self.cache_creation_input_tokens, 0),
+        };
+        Counts {
+            input: self.input_tokens,
+            output: self.output_tokens,
+            cache_write_5m,
+            cache_write_1h,
+            cache_read: self.cache_read_input_tokens,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floors_to_the_minute() {
+        let t: Timestamp = "2026-11-10T19:18:59.999Z".parse().unwrap();
+        assert_eq!(floor_minute(t).to_string(), "2026-11-10T19:18:00Z");
+    }
+}
