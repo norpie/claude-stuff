@@ -104,7 +104,7 @@ impl Usage {
         let path = self.state_dir.join(STATE_FILE);
         if !path.exists() {
             return Err(format!(
-                "no {} : the claude-usage daemon hasn't written its state there yet (is it \
+                "no {}: the claude-usage daemon hasn't written its state there yet (is it \
                  running with this state dir?)",
                 path.display()
             ));
