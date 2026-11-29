@@ -1,0 +1,219 @@
+use std::path::PathBuf;
+
+use claude_usage::waybar::{GLYPH, Output, STALE_MARK, read, render};
+use jiff::Timestamp;
+use jiff::tz::{self, TimeZone};
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/waybar")
+        .join(name)
+}
+
+fn now() -> Timestamp {
+    "2026-11-29T20:00:00Z".parse().unwrap()
+}
+
+fn render_at(name: &str, now: Timestamp, tz: &TimeZone) -> Output {
+    let state = read(&fixture(name));
+    render(state.as_ref().map_err(String::as_str), now, tz)
+}
+
+fn utc(name: &str) -> Output {
+    render_at(name, now(), &TimeZone::UTC)
+}
+
+fn classes(o: &Output) -> Vec<&str> {
+    o.class.iter().map(String::as_str).collect()
+}
+
+#[test]
+fn normal_shows_the_limit_with_the_highest_projection() {
+    let o = utc("normal.json");
+    assert_eq!(o.text, format!("{GLYPH} 55% → 82%"));
+    assert_eq!(classes(&o), ["ok"]);
+    assert_eq!(o.percentage, 82);
+}
+
+#[test]
+fn the_tooltip_has_every_limit_the_breakdown_and_the_reading_time() {
+    let o = utc("normal.json");
+    let expected = "\
+<b>Weekly, all models</b>: 41% now, 62% ± 8 at reset
+  budget 19.1% a day to stay under 100%
+  resets Wed 2 Dec 22:59
+<b>Weekly, Fable</b>: 55% now, 82% ± 10 at reset
+  budget 14.6% a day to stay under 100%
+  resets Wed 2 Dec 22:59
+
+By surface:
+  Claude Code: 37% of the weekly limit
+  Chats &amp; &lt;other&gt;: 4% of the weekly limit
+
+Reading from Sun 29 Nov 19:55 (5 min ago)";
+    assert_eq!(o.tooltip, expected);
+}
+
+#[test]
+fn times_are_shown_in_the_given_time_zone() {
+    let o = render_at("all-blocked.json", now(), &TimeZone::fixed(tz::offset(1)));
+    assert_eq!(o.text, format!("{GLYPH} blocked until Wed 23:59"));
+    assert!(
+        o.tooltip.contains("Reading from Sun 29 Nov 20:55"),
+        "{}",
+        o.tooltip
+    );
+}
+
+#[test]
+fn a_projection_from_90_to_100_is_a_warning() {
+    let o = utc("warning.json");
+    assert_eq!(o.text, format!("{GLYPH} 80% → 95%"));
+    assert_eq!(classes(&o), ["warning"]);
+}
+
+#[test]
+fn a_projection_over_100_is_critical_and_says_when_it_crosses() {
+    let o = utc("critical.json");
+    assert_eq!(o.text, format!("{GLYPH} 85% → 132%"));
+    assert_eq!(classes(&o), ["critical"]);
+    assert_eq!(o.percentage, 100);
+    assert!(
+        o.tooltip.contains("reaches 100% Tue 1 Dec 02:54"),
+        "{}",
+        o.tooltip
+    );
+    assert!(
+        o.tooltip.contains("reaches 100% Wed 2 Dec 20:10"),
+        "{}",
+        o.tooltip
+    );
+}
+
+#[test]
+fn a_blocked_limit_is_a_marker_beside_the_one_most_at_risk() {
+    let o = utc("one-blocked.json");
+    assert_eq!(o.text, format!("{GLYPH} 79% → 133% · Fable blocked"));
+    assert_eq!(classes(&o), ["critical", "partly-blocked"]);
+    assert!(
+        o.tooltip
+            .contains("<b>Weekly, Fable</b>: blocked until Wed 2 Dec 22:59"),
+        "{}",
+        o.tooltip
+    );
+}
+
+#[test]
+fn with_every_limit_blocked_the_text_is_when_the_block_ends() {
+    // weekly_all covers every model, so Fable's earlier reset frees nothing.
+    let o = utc("all-blocked.json");
+    assert_eq!(o.text, format!("{GLYPH} blocked until Wed 22:59"));
+    assert_eq!(classes(&o), ["critical", "blocked"]);
+    assert_eq!(o.percentage, 100);
+}
+
+#[test]
+fn a_stale_status_is_marked_in_the_bar_and_explained_escaped() {
+    let o = utc("stale.json");
+    assert_eq!(o.text, format!("{GLYPH} 43% → 70% {STALE_MARK}"));
+    assert_eq!(classes(&o), ["ok", "stale"]);
+    assert!(
+        o.tooltip
+            .contains("Reading from Sun 29 Nov 16:58 (3 h 2 min ago)")
+    );
+    assert!(o.tooltip.ends_with(
+        "<i>Stale: OAuth token expired at 2026-11-29T17:00:00Z &lt;refresh it in Claude Code&gt;</i>"
+    ));
+}
+
+#[test]
+fn an_ok_reading_older_than_15_minutes_is_stale() {
+    let fresh = render_at(
+        "normal.json",
+        "2026-11-29T20:10:00Z".parse().unwrap(),
+        &TimeZone::UTC,
+    );
+    assert!(!fresh.class.contains(&"stale".into()));
+    let o = render_at(
+        "normal.json",
+        "2026-11-29T20:10:01Z".parse().unwrap(),
+        &TimeZone::UTC,
+    );
+    assert!(o.class.contains(&"stale".into()));
+    assert!(o.text.ends_with(STALE_MARK));
+    assert!(
+        o.tooltip.ends_with("<i>Stale: no new reading</i>"),
+        "{}",
+        o.tooltip
+    );
+}
+
+#[test]
+fn a_daemon_that_stopped_polling_is_named_in_the_tooltip() {
+    let o = render_at(
+        "normal.json",
+        "2026-11-29T21:00:00Z".parse().unwrap(),
+        &TimeZone::UTC,
+    );
+    assert!(
+        o.tooltip
+            .ends_with("<i>The daemon hasn't polled since Sun 29 Nov 19:55</i>")
+    );
+}
+
+#[test]
+fn a_v1_state_shows_the_current_percent_only() {
+    let o = render_at(
+        "v1.json",
+        "2026-11-29T19:58:00Z".parse().unwrap(),
+        &TimeZone::UTC,
+    );
+    assert_eq!(o.text, format!("{GLYPH} 79% · Fable blocked {STALE_MARK}"));
+    assert_eq!(classes(&o), ["ok", "partly-blocked", "stale"]);
+    assert_eq!(o.percentage, 79);
+    assert!(o.tooltip.starts_with(
+        "<b>Weekly, all models</b>: 79% now, no forecast\n  resets Wed 2 Dec 22:59\n\
+         <b>Weekly, Fable</b>: blocked until Wed 2 Dec 22:59\n"
+    ));
+}
+
+#[test]
+fn limits_past_their_reset_are_not_shown_as_blocked() {
+    let o = render_at(
+        "one-blocked.json",
+        "2026-12-03T08:00:00Z".parse().unwrap(),
+        &TimeZone::UTC,
+    );
+    assert_eq!(o.text, format!("{GLYPH} reset {STALE_MARK}"));
+    assert_eq!(classes(&o), ["ok", "stale"]);
+    assert!(
+        o.tooltip
+            .contains("<b>Weekly, Fable</b>: reset Wed 2 Dec 22:59, no reading since")
+    );
+}
+
+#[test]
+fn a_missing_file_is_claude_question_mark() {
+    let o = utc("does-not-exist.json");
+    assert_eq!(o.text, "claude ?");
+    assert_eq!(classes(&o), ["missing"]);
+    assert!(o.tooltip.starts_with("No usage state: can&#39;t read "));
+}
+
+#[test]
+fn a_file_that_does_not_parse_is_missing() {
+    let o = utc("malformed.json");
+    assert_eq!(o.text, "claude ?");
+    assert_eq!(classes(&o), ["missing"]);
+    assert!(o.tooltip.contains("can&#39;t parse"));
+}
+
+#[test]
+fn the_output_is_one_line_of_waybar_json() {
+    let line = serde_json::to_string(&utc("one-blocked.json")).unwrap();
+    assert!(!line.contains('\n'));
+    let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+    for key in ["text", "tooltip", "class", "percentage"] {
+        assert!(v.get(key).is_some(), "{key} missing from {line}");
+    }
+}

@@ -1,0 +1,92 @@
+{
+  "version": 2,
+  "status": "ok",
+  "message": null,
+  "fetched_at": "2026-11-29T19:51:48.076193398Z",
+  "last_attempt_at": "2026-11-29T19:54:48.191303597Z",
+  "next_poll_at": "2026-11-29T19:58:48.191303597Z",
+  "snapshot": {
+    "fetched_at": "2026-11-29T19:51:48.076193398Z",
+    "limits": [
+      {
+        "kind": "weekly_all",
+        "group": "weekly",
+        "label": "Weekly, all models",
+        "model": null,
+        "percent": 79.0,
+        "resets_at": "2026-12-02T22:59:59.988501Z",
+        "severity": "warning",
+        "active": false
+      },
+      {
+        "kind": "weekly_scoped",
+        "group": "weekly",
+        "label": "Weekly, Fable",
+        "model": "Fable",
+        "percent": 100.0,
+        "resets_at": "2026-12-02T22:59:59.988648Z",
+        "severity": "critical",
+        "active": true
+      }
+    ],
+    "breakdown": {
+      "as_of": "2026-11-29T19:51:48.017052Z",
+      "window_started_at": "2026-11-25T22:59:59.988501Z",
+      "rows": [
+        {
+          "key": "claude_code",
+          "display_name": "Claude Code",
+          "percent": 100.0,
+          "percent_of_limit": 79.0
+        },
+        {
+          "key": "chat",
+          "display_name": "Chats",
+          "percent": 0.0,
+          "percent_of_limit": 0.0
+        },
+        {
+          "key": "cowork",
+          "display_name": "Cowork",
+          "percent": 0.0,
+          "percent_of_limit": 0.0
+        },
+        {
+          "key": "other",
+          "display_name": "Other",
+          "percent": 0.0,
+          "percent_of_limit": 0.0
+        }
+      ]
+    }
+  },
+  "forecasts": {
+    "weekly_all": {
+      "state": "projected",
+      "resets_at": "2026-12-02T22:59:59Z",
+      "current": 79.48660779703391,
+      "expected_at_reset": 132.84429057626446,
+      "spread": 24.6887431676352,
+      "residuals": 2,
+      "crosses_at": "2026-12-01T01:45:02Z",
+      "daily_budget": 6.5567331197630505,
+      "method": "profile",
+      "profile_windows": 3,
+      "intensity": 17.699722195929525,
+      "scale": 0.0330662294162048,
+      "scale_lower_bound": false,
+      "unattributed": 0.0
+    },
+    "weekly_scoped:Fable": {
+      "state": "blocked",
+      "until": "2026-12-02T22:59:59Z"
+    }
+  },
+  "ingest": {
+    "files_read": 7,
+    "new_buckets": 3,
+    "malformed_lines": 0,
+    "usage_through": "2026-11-29T19:54:00Z",
+    "error": null
+  }
+}

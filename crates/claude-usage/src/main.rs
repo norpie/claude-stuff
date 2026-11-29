@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 use std::time::Duration;
 
 use claude_usage::api::{self, Credentials, Snapshot};
-use claude_usage::{daemon, store};
+use claude_usage::{daemon, store, waybar};
 use jiff::tz::TimeZone;
 
 #[derive(Parser)]
@@ -47,6 +47,12 @@ enum Command {
         #[arg(long)]
         projects_dir: Option<PathBuf>,
     },
+    /// Print one line of waybar custom-module JSON from the daemon's state.json.
+    Waybar {
+        /// Directory with state.json [default: as for `daemon`].
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -75,6 +81,19 @@ fn main() -> anyhow::Result<()> {
                     .or_else(daemon::default_projects_dir)
                     .context("no projects dir: neither CLAUDE_CONFIG_DIR nor HOME is set")?,
             })
+        }
+        Command::Waybar { state_dir } => {
+            let state = state_dir
+                .or_else(store::default_state_dir)
+                .ok_or_else(|| "no state dir: neither XDG_STATE_HOME nor HOME is set".to_string())
+                .and_then(|dir| waybar::read(&dir.join("state.json")));
+            let output = waybar::render(
+                state.as_ref().map_err(String::as_str),
+                jiff::Timestamp::now(),
+                &TimeZone::system(),
+            );
+            println!("{}", serde_json::to_string(&output)?);
+            Ok(())
         }
     }
 }

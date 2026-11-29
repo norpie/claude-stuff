@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "status": "ok",
+  "message": null,
+  "fetched_at": "2026-11-29T19:55:00Z",
+  "last_attempt_at": "2026-11-29T19:55:00Z",
+  "next_poll_at": "2026-11-29T20:00:00Z",
+  "snapshot": {
+    "fetched_at": "2026-11-29T19:55:00Z",
+    "limits": [
+      { "kind": "weekly_all", "group": "weekly", "label": "Weekly, all models", "model": null,
+        "percent": 79.0, "resets_at": "2026-12-02T22:59:59.9Z", "severity": "warning", "active": false },
+      { "kind": "weekly_scoped", "group": "weekly", "label": "Weekly, Fable", "model": "Fable",
+        "percent": 85.0, "resets_at": "2026-12-02T22:59:59.9Z", "severity": "warning", "active": true }
+    ],
+    "breakdown": null
+  },
+  "forecasts": {
+    "weekly_all": {
+      "state": "projected", "resets_at": "2026-12-02T22:59:59Z", "current": 79.3,
+      "expected_at_reset": 98.2, "spread": 12.0, "residuals": 3, "crosses_at": "2026-12-02T20:10:00Z",
+      "daily_budget": 6.7, "method": "profile", "profile_windows": 3, "intensity": 1.4,
+      "scale": 0.03, "scale_lower_bound": false, "unattributed": 0.0
+    },
+    "weekly_scoped:Fable": {
+      "state": "projected", "resets_at": "2026-12-02T22:59:59Z", "current": 85.0,
+      "expected_at_reset": 131.7, "spread": 24.5, "residuals": 2, "crosses_at": "2026-12-01T02:54:36Z",
+      "daily_budget": 4.8, "method": "profile", "profile_windows": 3, "intensity": 17.6,
+      "scale": 0.05, "scale_lower_bound": false, "unattributed": 0.0
+    }
+  },
+  "ingest": null
+}

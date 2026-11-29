@@ -1,0 +1,39 @@
+/* For ~/.config/waybar/style.css: the shared module rule, then the colors per class from
+   `claude-usage waybar` (Catppuccin Mocha). */
+
+#custom-claude {
+    background-color: #1e1e2e;
+    color: #cdd6f4;
+    border: none;
+    border-radius: 8px;
+    padding: 4px 8px;
+    margin-left: 8px;
+    font-size: 13px;
+}
+
+#custom-claude.ok {
+    color: #a6e3a1;
+}
+
+#custom-claude.warning {
+    color: #f9e2af;
+}
+
+#custom-claude.critical {
+    color: #f38ba8;
+}
+
+/* Every limit blocked; `partly-blocked` (a marker in the text) keeps the risk color. */
+#custom-claude.blocked {
+    background-color: #f38ba8;
+    color: #1e1e2e;
+}
+
+/* Keeps the risk color but dims it; the text also ends in a warning glyph. */
+#custom-claude.stale {
+    opacity: 0.6;
+}
+
+#custom-claude.missing {
+    color: #6c7086;
+}
