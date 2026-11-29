@@ -100,7 +100,7 @@ Milestone 2 is the desktop app, planned once this one is done.
   aside unattributed usage; the backtest is scored on API samples (decision 6); the bar picks the limit most
   at risk and shows blocked and stale states (decision 7). User agreed.
 - 20:12 User: no `git+file` input; they publish the repo at stage 6, and the lead asks them to then.
-- 20:20 The live response also has `seven_day_breakdown` (window start, percent per surface: Claude Code,
+- 20:14 The live response also has `seven_day_breakdown` (window start, percent per surface: Claude Code,
   chat, cowork, other) and `weekly_scoped_shares`. The breakdown separates Claude Code usage from the rest,
   which the calibration's unattributed term needs. Crate skeleton on `main`; stages 1 and 3 started in
   parallel (`briefs/m1-s1-api-client.md`, `briefs/m1-s3-jsonl.md`), stage 3 without SQLite until stage 2
