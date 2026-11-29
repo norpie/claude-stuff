@@ -138,3 +138,8 @@ Milestone 2 is the desktop app, planned once this one is done.
   before `expiresAt` is retried every interval. Started two workers: the daemon ingests the JSONL and
   writes forecasts into `state.json` (`briefs/m1-wire-forecast.md`), and per-model weights, decision 9 and
   the session fallback (`briefs/m1-weights-session.md`).
+- 20:53 Merged the wiring (`76f65e6`): the daemon ingests the JSONL into SQLite on every poll and writes
+  forecasts into `state.json` v2; 63 tests pass. First ingest 533 ms, later polls 4–11 ms. The current
+  forecast has intensity 17.6 against the three light past weeks, giving 132% at reset. Started stage 5
+  (`briefs/m1-s5-waybar.md`); the lead applies the waybar config after the merge. Decision 7's "most at
+  risk" read as: the non-blocked limit with the highest projection, blocked limits as a marker beside it.
