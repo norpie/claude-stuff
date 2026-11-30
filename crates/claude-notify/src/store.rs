@@ -209,6 +209,22 @@ impl Store {
         )
     }
 
+    /// The open questions of a hook's session or process, oldest first.
+    pub fn open_for(
+        &self,
+        session: &str,
+        processes: &[String],
+        now: Timestamp,
+    ) -> anyhow::Result<Vec<Question>> {
+        self.select(
+            &format!(
+                "{THIS_SESSION} AND answer IS NULL AND asked_at + timeout_secs > ?3 \
+                 ORDER BY asked_at"
+            ),
+            params![session, serde_json::to_string(processes)?, now.as_second()],
+        )
+    }
+
     /// Records `answer` when the question is still open and `answer` is one of its options.
     /// Returns whether it was recorded.
     pub fn record_answer(&self, id: &str, answer: &str, now: Timestamp) -> anyhow::Result<bool> {

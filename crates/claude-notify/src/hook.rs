@@ -9,6 +9,8 @@
 //!   open; otherwise it sends "turn finished" when the turn ran at least `long_turn_secs`, and
 //!   removes the start record.
 //!
+//! `claude-notify hook --wait` is a second Stop hook, run in the background: see [`crate::wait`].
+//!
 //! Anything else is ignored. Stdout carries only the JSON of [`Outcome::output`], since Claude
 //! Code adds a `UserPromptSubmit` hook's plain stdout to the model's context. Reading the
 //! questions needs no network, and a missing or locked store only skips them.
@@ -242,13 +244,13 @@ fn stop_continue(ctx: &Env, input: &Input) -> Option<Outcome> {
         text: format!(
             "Questions you asked on the user's phone have no answer yet:\n{list}\n\
          You can wait for an answer with the `answer` tool (wait_secs up to 300), or end the turn \
-         now: an answer that comes later is passed to you after your next tool call or with the \
-         user's next message. This reminder comes once per question."
+         now: an answer that comes later is passed to you when it arrives, after your next tool \
+         call or, once the turn has ended, as a new message. This reminder comes once per question."
         ),
     })
 }
 
-fn settled_texts(questions: &[Question], now: Timestamp) -> String {
+pub(crate) fn settled_texts(questions: &[Question], now: Timestamp) -> String {
     questions
         .iter()
         .filter_map(|q| q.settled_text(now))
@@ -295,10 +297,14 @@ fn origin_of(ctx: &Env, input: &Input) -> Origin {
 }
 
 fn turn_path(ctx: &Env, input: &Input) -> anyhow::Result<PathBuf> {
+    Ok(ctx.state_dir.join(TURNS_DIR).join(session_id(input)?))
+}
+
+/// The input's session id, checked to be usable as a file name.
+pub(crate) fn session_id(input: &Input) -> anyhow::Result<&str> {
     let Some(id) = input.session_id.as_deref() else {
         bail!("hook input has no session_id");
     };
-    // The id becomes a file name.
     if id.is_empty()
         || !id
             .chars()
@@ -306,7 +312,7 @@ fn turn_path(ctx: &Env, input: &Input) -> anyhow::Result<PathBuf> {
     {
         bail!("session_id {id:?} is not a plain id");
     }
-    Ok(ctx.state_dir.join(TURNS_DIR).join(id))
+    Ok(id)
 }
 
 fn write_start(path: &Path, now: Timestamp) -> anyhow::Result<()> {

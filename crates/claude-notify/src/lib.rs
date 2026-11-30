@@ -10,3 +10,4 @@ pub mod origin;
 pub mod process;
 pub mod reachability;
 pub mod store;
+pub mod wait;

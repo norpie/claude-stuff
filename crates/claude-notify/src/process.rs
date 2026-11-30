@@ -10,6 +10,13 @@ pub fn key(pid: u32) -> Option<String> {
     Some(format!("{pid}:{start}"))
 }
 
+/// Whether the process `key` names still runs: the same pid, started at the same time.
+pub fn alive(key: &str) -> bool {
+    key.split_once(':')
+        .and_then(|(pid, _)| pid.parse().ok())
+        .is_some_and(|pid| self::key(pid).as_deref() == Some(key))
+}
+
 /// The keys of this process's ancestors, nearest first.
 pub fn ancestors() -> Vec<String> {
     let mut keys = Vec::new();
