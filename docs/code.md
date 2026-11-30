@@ -25,7 +25,7 @@
 - `.claude/agents/`, `.claude/skills/reflect/`: the agent roles and `/reflect`.
 - `workflow/`: the template these notes came from, kept as the reusable copy.
 - `crates/claude-notify/`: notifications to the phone (milestone 3), one binary with `send`, `reachable`,
-  `hook` and `mcp`.
+  `hook`, `mcp`, `install` and `uninstall`.
   - `src/config.rs`: `$XDG_CONFIG_HOME/claude-notify/config.toml` (`server`, `topic`, `token_file`, `phone`).
   - `src/ntfy.rs`: publishing in ntfy's JSON form, with action buttons; the token is redacted in `Debug`.
   - `src/reachability.rs`: the phone's state from `tailscale status --json`.
@@ -35,3 +35,7 @@
   - `src/store.rs`: questions and answers in SQLite, shared by the server and the hooks.
   - `src/process.rs`: the Claude Code process a question belongs to (survives `/clear`).
   - `src/origin.rs`: host and project names for message titles.
+  - `src/install.rs`: merging the hooks into Claude Code's `settings.json` and registering the MCP server.
+- `nix/`: `claude-usage.nix` and `claude-notify.nix` (packages), `home-manager.nix` and
+  `home-manager-notify.nix` (the modules `homeManagerModules.default` imports), `module-checks.nix` (flake
+  checks evaluating the modules against stand-in options).

@@ -128,3 +128,15 @@ there and get the answer back without stopping work.
   worker (`briefs/m3-s4-packaging.md`; pruning old questions goes with it); the lead writes the ntfy service
   in `~/repos/nix`, behind nginx on `:2587` with the Tailscale cert as `qbittorrent.nix` does. Claude Code's
   `settings.json` is a plain file, so hooks are registered by `claude-notify install`, not home-manager.
+- 16:03 Stage 4, this repo's part merged (`briefs/done/m3-s4-packaging.md`): `packages.claude-notify`,
+  `services.claude-notify` in `homeManagerModules.default`, `claude-notify install`/`uninstall`, pruning;
+  267 tests on `main`. In `~/repos/nix`, uncommitted: `hosts/common/optional/services/ntfy.nix` (jupiter;
+  ntfy on `[::1]:2586`, nginx on `:2587` with the Tailscale cert, tailnet only; users, access and tokens from
+  `/ntfy-sh.env`, checked on a throwaway server: the reply token can't read or publish elsewhere, anonymous
+  gets 403; systemd keeps the `$` of the bcrypt hashes) and `hosts/common/optional/claude-notify.nix`
+  (jupiter and mars). Both hosts evaluate with `--override-input claude-stuff path:.`. Secrets generated:
+  the env file and phone password in the session scratchpad, the tokens in `~/.config/claude-notify/` on
+  jupiter. Deploy, by the user: push this repo; `nix flake update claude-stuff` and commit in `~/repos/nix`;
+  install the env file as `/ntfy-sh.env` (root, 600); switch jupiter; copy the two token files to mars and
+  switch it; `claude-notify install` on both; resubscribe the phone at `https://jupiter.tail9cc75d.ts.net:2587`.
+  Then the lead stops the temporary server and runs the exit check from mars.
