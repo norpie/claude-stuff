@@ -102,7 +102,8 @@ impl fmt::Display for NtfyError {
             Self::Unauthorized { status } => {
                 write!(
                     f,
-                    "ntfy refused the token or its access to the topic (HTTP {status})"
+                    "ntfy refused access to the topic (HTTP {status}); check `token_file` and \
+                     the token's permissions"
                 )
             }
             Self::Status { status, body } => write!(f, "ntfy answered HTTP {status}: {body}"),
