@@ -18,8 +18,10 @@
     `usage_by_project`, from `state.json` and the database opened read-only.
   - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals, the backtest, and `scoped_replay` (hourly forecasts replayed from a database copy).
 - `contrib/waybar/`: the waybar module entry and its CSS.
-- `nix/`: the package (`claude-usage.nix`) and the home-manager module (`home-manager.nix`,
-  `services.claude-usage`), exported by `flake.nix`.
+- `nix/`: the packages (`claude-usage.nix`, `claude-notify.nix`), the home-manager modules
+  (`home-manager.nix` for `services.claude-usage`, `home-manager-notify.nix` for `services.claude-notify`,
+  both imported by `homeManagerModules.default`) and `module-checks.nix` (flake checks evaluating the modules
+  against stand-in options), exported by `flake.nix`.
 - `flake.nix`, `rust-toolchain.toml`, `.envrc`: the dev shell and its toolchain.
 - `AGENTS.md` (linked as `CLAUDE.md`), `STATUS.md`, `plans/`, `briefs/`: the working notes.
 - `.claude/agents/`, `.claude/skills/reflect/`: the agent roles and `/reflect`.
@@ -36,6 +38,3 @@
   - `src/process.rs`: the Claude Code process a question belongs to (survives `/clear`).
   - `src/origin.rs`: host and project names for message titles.
   - `src/install.rs`: merging the hooks into Claude Code's `settings.json` and registering the MCP server.
-- `nix/`: `claude-usage.nix` and `claude-notify.nix` (packages), `home-manager.nix` and
-  `home-manager-notify.nix` (the modules `homeManagerModules.default` imports), `module-checks.nix` (flake
-  checks evaluating the modules against stand-in options).
