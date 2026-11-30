@@ -140,3 +140,8 @@ there and get the answer back without stopping work.
   install the env file as `/ntfy-sh.env` (root, 600); switch jupiter; copy the two token files to mars and
   switch it; `claude-notify install` on both; resubscribe the phone at `https://jupiter.tail9cc75d.ts.net:2587`.
   Then the lead stops the temporary server and runs the exit check from mars.
+- 16:21 Jupiter deployed: `ntfy-sh` and nginx up, `:2587` checked with the token, the reply token (403 on
+  `claude`), anonymous (403) and the phone's login (auth, poll, WebSocket over HTTP/1.1: 101). The app's
+  "unexpected server response 400" was `http://` in its user entry: nginx answers plain HTTP on the TLS port
+  with 400. `claude-notify install` run by the user (four hooks, MCP connected). Temporary server stopped; a
+  test through `:2587` sent with the phone online. `flake.lock` in `~/repos/nix` still uncommitted.
