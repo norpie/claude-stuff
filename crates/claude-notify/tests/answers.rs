@@ -205,25 +205,20 @@ fn user_prompt_submit_records_the_start_and_passes_answers_on() {
 }
 
 #[test]
-fn stop_blocks_with_undelivered_answers_even_when_already_continuing() {
+fn stop_goes_on_with_undelivered_answers_even_when_already_continuing() {
+    const ANSWER: &str =
+        r#"The user answered your question q1 ("Question q1?") on the phone: "yes"."#;
     for active in [false, true] {
         let w = World::new();
         w.run(&prompt(), t0());
         w.ask("q1");
         w.reply("q1", "yes", after(20));
         let out = w.run(&stop(active), after(300));
-        assert_eq!(
-            out,
-            Outcome::Block(
-                r#"The user answered your question q1 ("Question q1?") on the phone: "yes"."#
-                    .into()
-            )
-        );
+        assert_eq!(out, context("Stop", ANSWER));
         assert_eq!(
             out.output().unwrap(),
             json!({
-                "decision": "block",
-                "reason": r#"The user answered your question q1 ("Question q1?") on the phone: "yes"."#,
+                "hookSpecificOutput": { "hookEventName": "Stop", "additionalContext": ANSWER }
             })
             .to_string()
         );
@@ -242,7 +237,7 @@ fn stop_holds_the_turn_once_for_open_questions() {
     let w = World::new();
     w.run(&prompt(), t0());
     w.ask("q1");
-    let Outcome::Block(reason) = w.run(&stop(false), after(185)) else {
+    let Outcome::Context { text: reason, .. } = w.run(&stop(false), after(185)) else {
         panic!()
     };
     assert!(

@@ -57,7 +57,7 @@ enum Cmd {
         json: bool,
     },
     /// Run as a Claude Code hook: reads the hook's JSON on stdin, prints only JSON for Claude
-    /// Code (answers from the phone, or a blocked turn end), always exits 0.
+    /// Code (answers from the phone, or a reason to keep the turn going), always exits 0.
     Hook {
         /// Where turn starts and questions are kept [default: $XDG_STATE_HOME/claude-notify].
         #[arg(long)]

@@ -5,7 +5,7 @@
 //!   passes on the session's answers from the phone, as `PostToolUse` does.
 //! - `PostToolUse` adds the answers (and timeouts) not yet passed on to Claude's context.
 //! - `Notification` sends "waiting for you" with Claude Code's message.
-//! - `Stop` blocks the end of the turn with answers not yet passed on, or once for questions still
+//! - `Stop` keeps the turn going with answers not yet passed on, or once for questions still
 //!   open; otherwise it sends "turn finished" when the turn ran at least `long_turn_secs`, and
 //!   removes the start record.
 //!
@@ -56,26 +56,25 @@ pub enum Outcome {
     Ignored(String),
     Recorded,
     Sent(Published),
-    /// Text for Claude's context, on the event named.
+    /// Text for Claude's context, on the event named. On Stop it also keeps the turn going.
     Context {
         event: String,
         text: String,
     },
-    /// The end of the turn is blocked, with this reason for Claude.
-    Block(String),
 }
 
 impl Outcome {
     /// What the hook prints on stdout for Claude Code, if anything.
     pub fn output(&self) -> Option<String> {
-        let v = match self {
-            Self::Context { event, text } => serde_json::json!({
-                "hookSpecificOutput": { "hookEventName": event, "additionalContext": text }
-            }),
-            Self::Block(reason) => serde_json::json!({ "decision": "block", "reason": reason }),
-            _ => return None,
-        };
-        Some(v.to_string())
+        match self {
+            Self::Context { event, text } => Some(
+                serde_json::json!({
+                    "hookSpecificOutput": { "hookEventName": event, "additionalContext": text }
+                })
+                .to_string(),
+            ),
+            _ => None,
+        }
     }
 }
 
@@ -154,8 +153,8 @@ pub fn run(
         }
         "Stop" => {
             let path = turn_path(ctx, &input)?;
-            if let Some(block) = stop_block(ctx, &input) {
-                return Ok(block);
+            if let Some(go_on) = stop_continue(ctx, &input) {
+                return Ok(go_on);
             }
             let started = read_start(&path);
             if let Err(e) = std::fs::remove_file(&path)
@@ -213,13 +212,11 @@ fn answers_context(ctx: &Env, input: &Input) -> Option<Outcome> {
 }
 
 /// Why the turn shouldn't end yet: answers not passed on, or (once, and not while a Stop hook
-/// already keeps the turn going) questions still open.
-fn stop_block(ctx: &Env, input: &Input) -> Option<Outcome> {
-    let settled = with_store(ctx, input, |store, session| {
-        store.take_undelivered(session, ctx.now)
-    })?;
-    if !settled.is_empty() {
-        return Some(Outcome::Block(settled_texts(&settled, ctx.now)));
+/// already keeps the turn going) questions still open. Context on Stop continues the turn like
+/// `decision: "block"`, with the same loop limits, but isn't shown to the user as a hook error.
+fn stop_continue(ctx: &Env, input: &Input) -> Option<Outcome> {
+    if let Some(answers) = answers_context(ctx, input) {
+        return Some(answers);
     }
     if input.stop_hook_active {
         return None;
@@ -235,12 +232,15 @@ fn stop_block(ctx: &Env, input: &Input) -> Option<Outcome> {
         .map(|q| format!("- {}", q.open_text(ctx.now)))
         .collect::<Vec<_>>()
         .join("\n");
-    Some(Outcome::Block(format!(
-        "Questions you asked on the user's phone have no answer yet:\n{list}\n\
+    Some(Outcome::Context {
+        event: input.hook_event_name.clone(),
+        text: format!(
+            "Questions you asked on the user's phone have no answer yet:\n{list}\n\
          You can wait for an answer with the `answer` tool (wait_secs up to 300), or end the turn \
          now: an answer that comes later is passed to you after your next tool call or with the \
          user's next message. This reminder comes once per question."
-    )))
+        ),
+    })
 }
 
 fn settled_texts(questions: &[Question], now: Timestamp) -> String {
