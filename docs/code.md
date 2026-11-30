@@ -16,7 +16,7 @@
   - `src/waybar.rs`: the module JSON from `state.json`.
   - `src/mcp.rs`: the MCP server over stdio (`rmcp`): `usage_now`, `usage_history`, `usage_by_model`,
     `usage_by_project`, from `state.json` and the database opened read-only.
-  - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals and the backtest.
+  - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals, the backtest, and `scoped_replay` (hourly forecasts replayed from a database copy).
 - `contrib/waybar/`: the waybar module entry and its CSS.
 - `nix/`: the package (`claude-usage.nix`) and the home-manager module (`home-manager.nix`,
   `services.claude-usage`), exported by `flake.nix`.
