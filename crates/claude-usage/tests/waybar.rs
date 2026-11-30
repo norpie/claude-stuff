@@ -31,7 +31,7 @@ fn classes(o: &Output) -> Vec<&str> {
 #[test]
 fn normal_shows_the_limit_with_the_highest_projection() {
     let o = utc("normal.json");
-    assert_eq!(o.text, format!("{GLYPH} 55% → 82%"));
+    assert_eq!(o.text, format!("{GLYPH} Fable 55% → 82%"));
     assert_eq!(classes(&o), ["ok"]);
     assert_eq!(o.percentage, 82);
 }
@@ -71,14 +71,14 @@ fn times_are_shown_in_the_given_time_zone() {
 #[test]
 fn a_projection_from_90_to_100_is_a_warning() {
     let o = utc("warning.json");
-    assert_eq!(o.text, format!("{GLYPH} 80% → 95%"));
+    assert_eq!(o.text, format!("{GLYPH} Fable 80% → 95%"));
     assert_eq!(classes(&o), ["warning"]);
 }
 
 #[test]
 fn a_projection_over_100_is_critical_and_says_when_it_crosses() {
     let o = utc("critical.json");
-    assert_eq!(o.text, format!("{GLYPH} 85% → 132%"));
+    assert_eq!(o.text, format!("{GLYPH} Fable 85% → 132%"));
     assert_eq!(classes(&o), ["critical"]);
     assert_eq!(o.percentage, 100);
     assert!(

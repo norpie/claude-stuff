@@ -300,6 +300,10 @@ fn bar_text(views: &[View], tz: &TimeZone, class: &mut Vec<&'static str>) -> (St
         };
         return (text, 100);
     };
+    let name = match top.limit.kind {
+        LimitKind::WeeklyAll => String::new(),
+        _ => format!("{} ", top.short_name()),
+    };
     let (mut text, shown) = match &top.reading {
         Reading::Projected {
             current,
@@ -309,13 +313,13 @@ fn bar_text(views: &[View], tz: &TimeZone, class: &mut Vec<&'static str>) -> (St
         } => {
             class.push(class_for(*expected, crosses_at.is_some()));
             (
-                format!("{GLYPH} {} → {}", pct(*current), pct(*expected)),
+                format!("{GLYPH} {name}{} → {}", pct(*current), pct(*expected)),
                 *expected,
             )
         }
         Reading::Current { percent, .. } => {
             class.push(class_for(*percent, false));
-            (format!("{GLYPH} {}", pct(*percent)), *percent)
+            (format!("{GLYPH} {name}{}", pct(*percent)), *percent)
         }
         Reading::Reset { .. } => {
             class.push("ok");
