@@ -151,3 +151,6 @@ there and get the answer back without stopping work.
   keep-working path is the same code, checked on jupiter in stage 3. The lead couldn't ssh to mars (host key
   not known), so mars rests on the user's transcript. `flake.lock` committed by the user (`cbc889b`).
   Stage 5 is left.
+- 16:29 Stage 5 started. A throwaway Stop hook with `asyncRewake: true` (sleep 30 s, then exit 2) woke this
+  idle session at 16:28 with its stderr as a system reminder, so channels aren't needed. The real waiter to a
+  worker (`briefs/m3-s5-rewake.md`).
