@@ -108,3 +108,10 @@ there and get the answer back without stopping work.
   publishing. The phone is `cepheus`. The worker's local ntfy was still running after it reported stopping it,
   and its cache (in the shared session scratchpad) was what the phone first received; stopped by PID. User
   chose to go on to stage 2.
+- 15:21 Stage 2 merged (`briefs/done/m3-s2-hooks-notify.md`): `claude-notify hook` (UserPromptSubmit,
+  Notification, Stop) and `claude-notify mcp` (`notify`, `reachable`); 222 tests on `main`. Checked by the
+  lead with `claude -p --settings/--mcp-config` on the `claude` topic: `notify` arrived, and a 10 s turn with
+  `long_turn_secs = 5` sent `turn finished`. One run before that sent nothing and logged nothing; its settings
+  had been edited with sed, likely broken, not confirmed. A skipped event (under the threshold, no start
+  record) logs nothing, which made that slow to tell apart. For stage 3: Stop has to decide whether it
+  blocks before sending `turn finished`.

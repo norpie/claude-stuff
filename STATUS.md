@@ -1,4 +1,4 @@
-# Status (2026-11-30 15:07)
+# Status (2026-11-30 15:21)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -6,7 +6,7 @@ is described in `docs/code.md`.
 ## Now
 
 - The lead: waits for a week of readings (about 2026-12-06) for stage 4's backtest.
-- Workers: one on milestone 3 stage 2 (`briefs/m3-s2-hooks-notify.md`).
+- Workers: none.
 - A temporary ntfy runs on jupiter's tailnet address (port 2586, data in the session's scratchpad) until
   stage 4 deploys the real one.
 - Waiting on you: commit the lock in `~/repos/nix` (it also carries other inputs' updates). Switch mars and run `claude mcp add -s user claude-usage -- claude-usage mcp` there if not
@@ -49,7 +49,7 @@ is described in `docs/code.md`.
 - [ ] 2. Desktop app
 - [ ] 3. Notifications to the phone (`claude-notify`, `plans/MILESTONE3.md`; started before the desktop app)
   - [x] 1. Crate, ntfy client and reachability (checked on the phone at home and away, and a button answer)
-  - [ ] 2. Hook mode and `notify`
+  - [x] 2. Hook mode and `notify` (checked from real sessions on the phone's topic)
   - [ ] 3. `ask` and answers
   - [ ] 4. Nix packaging and deploy
   - [ ] 5. Waking an idle session
