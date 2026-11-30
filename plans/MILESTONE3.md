@@ -124,3 +124,7 @@ there and get the answer back without stopping work.
   after its first `sleep 20` without calling `answer`. Open: old questions are never pruned; ntfy has no
   free-text answers (its actions are `view`, `broadcast`, `http`, `copy`). Stage 4 registers PostToolUse (all
   tools), UserPromptSubmit, Notification and Stop on `claude-notify hook`.
+- 15:51 User: secrets in `~/repos/nix` are plain files outside the store. Stage 4 split: this repo's part to a
+  worker (`briefs/m3-s4-packaging.md`; pruning old questions goes with it); the lead writes the ntfy service
+  in `~/repos/nix`, behind nginx on `:2587` with the Tailscale cert as `qbittorrent.nix` does. Claude Code's
+  `settings.json` is a plain file, so hooks are registered by `claude-notify install`, not home-manager.
