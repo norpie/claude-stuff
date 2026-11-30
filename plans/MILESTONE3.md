@@ -115,3 +115,4 @@ there and get the answer back without stopping work.
   had been edited with sed, likely broken, not confirmed. A skipped event (under the threshold, no start
   record) logs nothing, which made that slow to tell apart. For stage 3: Stop has to decide whether it
   blocks before sending `turn finished`.
+- 15:21 Stage 3 to a worker (`briefs/m3-s3-ask-answer.md`).

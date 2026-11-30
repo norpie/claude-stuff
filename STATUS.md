@@ -6,7 +6,7 @@ is described in `docs/code.md`.
 ## Now
 
 - The lead: waits for a week of readings (about 2026-12-06) for stage 4's backtest.
-- Workers: none.
+- Workers: one on milestone 3 stage 3 (`briefs/m3-s3-ask-answer.md`).
 - A temporary ntfy runs on jupiter's tailnet address (port 2586, data in the session's scratchpad) until
   stage 4 deploys the real one.
 - Waiting on you: commit the lock in `~/repos/nix` (it also carries other inputs' updates). Switch mars and run `claude mcp add -s user claude-usage -- claude-usage mcp` there if not
