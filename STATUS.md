@@ -1,16 +1,15 @@
-# Status (2026-11-30 00:12)
+# Status (2026-11-30 11:31)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
 
 ## Now
 
-- The lead: the service runs on jupiter; after the deploy, check stage 7's exit and stage 2's hour of
-  readings, then wait for a week of readings (about 2026-12-06) for stage 4's backtest.
-- Workers: none.
-- Waiting on you: push `main` for stage 8; then the lead updates the lock, you switch jupiter and mars and
-  run `claude mcp add -s user claude-usage -- claude-usage mcp` on each. The weekly reset test whenever you're
-  ready. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
+- The lead: reviews the scoped-profile worker's branch, then waits for a week of readings (about
+  2026-12-06) for stage 4's backtest.
+- Workers: one, on `briefs/m1-scoped-profile.md` (Fable forecasts linearly after the reset).
+- Waiting on you: switch mars and run `claude mcp add -s user claude-usage -- claude-usage mcp` there if not
+  done. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
 
 ## Milestones
 
@@ -30,7 +29,8 @@ is described in `docs/code.md`.
     - [x] Deployed
     - [x] Limit resets used mid-window (weekly and Fable) handled
     - [x] Deployed
-    - [ ] Checked on a real reset
+    - [x] Checked on a real reset (weekly, 2026-11-29 23:52Z: detected, both limits zeroed)
+    - [ ] A scoped limit without past windows forecasts from the weekly profile
   - [x] 5. Waybar module (in the bar; the tooltip is for you to check)
   - [x] 6. Nix packaging
     - [x] Package and home-manager module in this repo
