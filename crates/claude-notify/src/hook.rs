@@ -1,13 +1,17 @@
 //! `claude-notify hook`: what Claude Code's hooks run, one entry for every event, chosen by
 //! `hook_event_name` in the JSON on stdin.
 //!
-//! - `UserPromptSubmit` records when the turn started, per session, under the state dir.
+//! - `UserPromptSubmit` records when the turn started, per session, under the state dir, and
+//!   passes on the session's answers from the phone, as `PostToolUse` does.
+//! - `PostToolUse` adds the answers (and timeouts) not yet passed on to Claude's context.
 //! - `Notification` sends "waiting for you" with Claude Code's message.
-//! - `Stop` sends "turn finished" when the turn ran at least `long_turn_secs`, and removes the
-//!   start record.
+//! - `Stop` keeps the turn going with answers not yet passed on, or once for questions still
+//!   open; otherwise it sends "turn finished" when the turn ran at least `long_turn_secs`, and
+//!   removes the start record.
 //!
-//! Anything else is ignored. The binary never prints to stdout here, since Claude Code adds a
-//! `UserPromptSubmit` hook's stdout to the model's context.
+//! Anything else is ignored. Stdout carries only the JSON of [`Outcome::output`], since Claude
+//! Code adds a `UserPromptSubmit` hook's plain stdout to the model's context. Reading the
+//! questions needs no network, and a missing or locked store only skips them.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,6 +23,8 @@ use serde::Deserialize;
 use crate::config::Config;
 use crate::ntfy::{self, Message, Published};
 use crate::origin::{self, Origin};
+use crate::process;
+use crate::store::{Question, Store};
 
 /// How long a hook waits on ntfy; a hook holds up the session while it runs.
 pub const PUBLISH_TIMEOUT: Duration = Duration::from_secs(4);
@@ -40,6 +46,9 @@ pub struct Input {
     pub notification_type: Option<String>,
     /// Stop.
     pub last_assistant_message: Option<String>,
+    /// Stop: the turn already goes on because a Stop hook blocked its end.
+    #[serde(default)]
+    pub stop_hook_active: bool,
 }
 
 /// What a hook run did.
@@ -48,6 +57,26 @@ pub enum Outcome {
     Ignored(String),
     Recorded,
     Sent(Published),
+    /// Text for Claude's context, on the event named. On Stop it also keeps the turn going.
+    Context {
+        event: String,
+        text: String,
+    },
+}
+
+impl Outcome {
+    /// What the hook prints on stdout for Claude Code, if anything.
+    pub fn output(&self) -> Option<String> {
+        match self {
+            Self::Context { event, text } => Some(
+                serde_json::json!({
+                    "hookSpecificOutput": { "hookEventName": event, "additionalContext": text }
+                })
+                .to_string(),
+            ),
+            _ => None,
+        }
+    }
 }
 
 /// What a run depends on besides its input.
@@ -56,6 +85,9 @@ pub struct Env {
     pub host: String,
     pub now: Timestamp,
     pub timeout: Duration,
+    /// This process's ancestors as [`process::key`]s: one is the Claude Code process, whose
+    /// questions are this session's even when asked under an earlier session id.
+    pub processes: Vec<String>,
 }
 
 impl Env {
@@ -65,6 +97,7 @@ impl Env {
             host: origin::host_name(),
             now: Timestamp::now(),
             timeout: PUBLISH_TIMEOUT,
+            processes: process::ancestors(),
         }
     }
 }
@@ -92,8 +125,13 @@ pub fn run(
             let path = turn_path(ctx, &input)?;
             write_start(&path, ctx.now)?;
             prune_turns(&ctx.state_dir.join(TURNS_DIR), ctx.now);
-            Ok(Outcome::Recorded)
+            Ok(match answers_context(ctx, &input) {
+                Some(outcome) => outcome,
+                None => Outcome::Recorded,
+            })
         }
+        "PostToolUse" => Ok(answers_context(ctx, &input)
+            .unwrap_or_else(|| Outcome::Ignored("no answers to pass on".into()))),
         "Notification" => {
             if let Some(kind) = input.notification_type.as_deref()
                 && !WAITING.contains(&kind)
@@ -120,6 +158,9 @@ pub fn run(
         }
         "Stop" => {
             let path = turn_path(ctx, &input)?;
+            if let Some(go_on) = stop_continue(ctx, &input) {
+                return Ok(go_on);
+            }
             let started = read_start(&path);
             if let Err(e) = std::fs::remove_file(&path)
                 && e.kind() != std::io::ErrorKind::NotFound
@@ -158,6 +199,79 @@ pub fn run(
             send(&config, ctx, &message)
         }
         other => Ok(Outcome::Ignored(format!("event {other}"))),
+    }
+}
+
+/// The session's answers and timeouts not yet passed on, as context for `input`'s event.
+fn answers_context(ctx: &Env, input: &Input) -> Option<Outcome> {
+    let settled = with_store(ctx, input, |store, session| {
+        store.take_undelivered(session, &ctx.processes, ctx.now)
+    })?;
+    if settled.is_empty() {
+        return None;
+    }
+    Some(Outcome::Context {
+        event: input.hook_event_name.clone(),
+        text: settled_texts(&settled, ctx.now),
+    })
+}
+
+/// Why the turn shouldn't end yet: answers not passed on, or (once, and not while a Stop hook
+/// already keeps the turn going) questions still open. Context on Stop continues the turn like
+/// `decision: "block"`, with the same loop limits, but isn't shown to the user as a hook error.
+fn stop_continue(ctx: &Env, input: &Input) -> Option<Outcome> {
+    if let Some(answers) = answers_context(ctx, input) {
+        return Some(answers);
+    }
+    if input.stop_hook_active {
+        return None;
+    }
+    let open = with_store(ctx, input, |store, session| {
+        store.take_unheld(session, &ctx.processes, ctx.now)
+    })?;
+    if open.is_empty() {
+        return None;
+    }
+    let list = open
+        .iter()
+        .map(|q| format!("- {}", q.open_text(ctx.now)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(Outcome::Context {
+        event: input.hook_event_name.clone(),
+        text: format!(
+            "Questions you asked on the user's phone have no answer yet:\n{list}\n\
+         You can wait for an answer with the `answer` tool (wait_secs up to 300), or end the turn \
+         now: an answer that comes later is passed to you after your next tool call or with the \
+         user's next message. This reminder comes once per question."
+        ),
+    })
+}
+
+fn settled_texts(questions: &[Question], now: Timestamp) -> String {
+    questions
+        .iter()
+        .filter_map(|q| q.settled_text(now))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Runs `f` on the store for `input`'s session. A missing store means no questions; a failure is
+/// logged and treated the same, so the session goes on.
+fn with_store<T>(
+    ctx: &Env,
+    input: &Input,
+    f: impl FnOnce(&mut Store, &str) -> anyhow::Result<Vec<T>>,
+) -> Option<Vec<T>> {
+    let session = input.session_id.as_deref()?;
+    let result = Store::open_existing(&ctx.state_dir)
+        .and_then(|store| store.map_or(Ok(Vec::new()), |mut s| f(&mut s, session)));
+    match result {
+        Ok(v) => Some(v),
+        Err(e) => {
+            eprintln!("claude-notify hook: questions skipped: {e:#}");
+            None
+        }
     }
 }
 

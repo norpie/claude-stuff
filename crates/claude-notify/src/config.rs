@@ -9,12 +9,18 @@ use crate::ntfy::Token;
 
 pub const DEFAULT_TOPIC: &str = "claude";
 pub const DEFAULT_LONG_TURN_SECS: u64 = 120;
+pub const DEFAULT_REPLY_TOPIC_PREFIX: &str = "claude-reply-";
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub server: String,
     pub topic: String,
+    /// Reads the reply topics as well as publishing.
     pub token: Option<Token>,
+    /// What a question's buttons carry: it only needs to publish to the reply topics.
+    pub reply_token: Option<Token>,
+    /// A question's answer comes back on this prefix followed by the question's id.
+    pub reply_topic_prefix: String,
     /// The phone's Tailscale host name, matched against a peer's `HostName` or the first label of its
     /// `DNSName`, ignoring case.
     pub phone: Option<String>,
@@ -46,6 +52,8 @@ struct File {
     server: Option<String>,
     topic: Option<String>,
     token_file: Option<PathBuf>,
+    reply_token_file: Option<PathBuf>,
+    reply_topic_prefix: Option<String>,
     phone: Option<String>,
     long_turn_secs: Option<u64>,
     #[serde(default)]
@@ -76,18 +84,14 @@ impl Config {
             Some(t) => t.trim().to_owned(),
             None => DEFAULT_TOPIC.to_owned(),
         };
-        let token = match file.token_file {
-            Some(token_file) => {
-                let token_file = match path.parent() {
-                    Some(dir) if token_file.is_relative() => dir.join(token_file),
-                    _ => token_file,
-                };
-                Some(
-                    read_token(&token_file)
-                        .with_context(|| format!("config {}: `token_file`", path.display()))?,
-                )
+        let token = load_token(file.token_file, path, "token_file")?;
+        let reply_token = load_token(file.reply_token_file, path, "reply_token_file")?;
+        let reply_topic_prefix = match file.reply_topic_prefix {
+            Some(p) if p.trim().is_empty() => {
+                bail!("config {}: `reply_topic_prefix` is empty", path.display())
             }
-            None => None,
+            Some(p) => p.trim().to_owned(),
+            None => DEFAULT_REPLY_TOPIC_PREFIX.to_owned(),
         };
         let phone = file
             .phone
@@ -98,6 +102,8 @@ impl Config {
             server,
             topic,
             token,
+            reply_token,
+            reply_topic_prefix,
             phone,
             long_turn_secs: file.long_turn_secs.unwrap_or(DEFAULT_LONG_TURN_SECS),
             hooks: file.hooks,
@@ -113,6 +119,20 @@ impl Config {
         })?;
         Self::parse(&text, path)
     }
+}
+
+/// Reads the token `key` names; a relative path is resolved against the config's directory.
+fn load_token(file: Option<PathBuf>, config: &Path, key: &str) -> anyhow::Result<Option<Token>> {
+    let Some(file) = file else {
+        return Ok(None);
+    };
+    let file = match config.parent() {
+        Some(dir) if file.is_relative() => dir.join(file),
+        _ => file,
+    };
+    read_token(&file)
+        .map(Some)
+        .with_context(|| format!("config {}: `{key}`", config.display()))
 }
 
 fn read_token(path: &Path) -> anyhow::Result<Token> {
