@@ -370,3 +370,24 @@ fn sync_without_a_store_does_nothing() {
     assert!(!Path::new(&w.state_dir()).exists());
     assert!(w.stub.gets().is_empty());
 }
+
+#[tokio::test]
+async fn ask_prunes_questions_settled_over_a_week_ago() {
+    let w = World::new();
+    let server = w.server();
+    let answered = ask(&server, "Deploy now?", &["yes", "no"]).await;
+    let timed_out = ask(&server, "Merge now?", &["yes", "no"]).await;
+    assert!(w.store().record_answer(&answered, "yes", t0()).unwrap());
+    // Answered at t0, timed out at t0 + 30m: only the first is over a week old after this.
+    w.advance(7 * 86400 + 1);
+
+    let new = ask(&server, "Ship it?", &["yes", "no"]).await;
+    let store = w.store();
+    assert_eq!(store.get(&answered).unwrap(), None);
+    assert!(store.get(&timed_out).unwrap().is_some());
+    assert!(store.get(&new).unwrap().is_some());
+
+    w.advance(1800);
+    ask(&server, "Again?", &["yes", "no"]).await;
+    assert_eq!(w.store().get(&timed_out).unwrap(), None);
+}

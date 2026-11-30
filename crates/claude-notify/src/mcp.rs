@@ -184,6 +184,9 @@ impl Notifier {
             ));
         }
         let store = self.store()?;
+        if let Err(e) = store.prune((self.clock)() - ask::KEEP_SETTLED) {
+            eprintln!("claude-notify mcp: pruning old questions: {e:#}");
+        }
         let reach = (self.check)(config.phone.as_deref());
         if reach != Reachability::Online {
             return Ok(format!(

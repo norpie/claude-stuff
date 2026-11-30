@@ -270,6 +270,15 @@ impl Store {
         )
     }
 
+    /// Deletes the questions answered, or timed out, before `before`. Returns how many.
+    pub fn prune(&self, before: Timestamp) -> anyhow::Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM questions WHERE answered_at < ?1 \
+             OR (answer IS NULL AND asked_at + timeout_secs < ?1)",
+            params![before.as_second()],
+        )?)
+    }
+
     fn take(
         &mut self,
         filter: &str,
