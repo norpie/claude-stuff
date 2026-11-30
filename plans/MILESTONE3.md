@@ -157,3 +157,7 @@ there and get the answer back without stopping work.
 - 16:39 Stage 5's waiter merged (`briefs/done/m3-s5-rewake.md`): `claude-notify hook --wait`, a fifth hook
   entry (Stop, `asyncRewake`, timeout 12 h 10 min), the newest waiter per Claude Code process taking over.
   279 tests on main. Left: the live check in a real idle session, and `install` again on each machine.
+- 16:40 Stage 5 done. Live check on jupiter with the waiter from `target/debug` as a temporary fifth Stop hook:
+  `ask`, turn ended, the user tapped "Woke it 🔔", and the idle session woke with the answer under the
+  `rewakeMessage` prefix ("answer from the phone" in the terminal). Temporary hook removed. Left for the
+  user: the new build through `~/repos/nix`, then `claude-notify install` on each machine.
