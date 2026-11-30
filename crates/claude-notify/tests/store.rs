@@ -170,3 +170,40 @@ fn texts_name_the_question_and_its_id() {
     );
     assert_eq!(fmt_secs(3900), "1h 05m");
 }
+
+#[test]
+fn prune_deletes_only_what_settled_before_the_cutoff() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let expired_early = Question {
+        timeout_secs: 60,
+        ..question("t1", "s1")
+    };
+    let open = Question {
+        asked_at: T0 + 900,
+        ..question("o1", "s1")
+    };
+    for q in [
+        &question("a1", "s1"),
+        &question("a2", "s1"),
+        &expired_early,
+        &open,
+    ] {
+        store.insert(q).unwrap();
+    }
+    assert!(store.record_answer("a1", "yes", at(10)).unwrap());
+    assert!(store.record_answer("a2", "no", at(500)).unwrap());
+
+    assert_eq!(store.prune(at(10)).unwrap(), 0);
+    assert_eq!(store.prune(at(100)).unwrap(), 2);
+    assert_eq!(store.get("a1").unwrap(), None);
+    assert_eq!(store.get("t1").unwrap(), None);
+    assert!(store.get("a2").unwrap().is_some());
+    assert!(store.get("o1").unwrap().is_some());
+    assert_eq!(
+        store.prune(at(1400)).unwrap(),
+        1,
+        "a2; o1 is open until 1500"
+    );
+    assert!(store.get("o1").unwrap().is_some());
+}

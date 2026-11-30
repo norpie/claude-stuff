@@ -6,7 +6,7 @@ use std::io::Read;
 use std::time::Duration;
 
 use anyhow::Context;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::Config;
 use crate::ntfy::{self, Action, Message};
@@ -20,6 +20,8 @@ pub const MAX_WAIT_SECS: u64 = 300;
 /// ntfy shows at most 3 action buttons.
 pub const MAX_OPTIONS: usize = 3;
 pub const POLL_TIMEOUT: Duration = Duration::from_secs(10);
+/// `ask` deletes questions settled longer ago than this.
+pub const KEEP_SETTLED: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// A question checked and trimmed, ready to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
