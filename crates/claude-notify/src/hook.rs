@@ -23,6 +23,7 @@ use serde::Deserialize;
 use crate::config::Config;
 use crate::ntfy::{self, Message, Published};
 use crate::origin::{self, Origin};
+use crate::process;
 use crate::store::{Question, Store};
 
 /// How long a hook waits on ntfy; a hook holds up the session while it runs.
@@ -84,6 +85,9 @@ pub struct Env {
     pub host: String,
     pub now: Timestamp,
     pub timeout: Duration,
+    /// This process's ancestors as [`process::key`]s: one is the Claude Code process, whose
+    /// questions are this session's even when asked under an earlier session id.
+    pub processes: Vec<String>,
 }
 
 impl Env {
@@ -93,6 +97,7 @@ impl Env {
             host: origin::host_name(),
             now: Timestamp::now(),
             timeout: PUBLISH_TIMEOUT,
+            processes: process::ancestors(),
         }
     }
 }
@@ -200,7 +205,7 @@ pub fn run(
 /// The session's answers and timeouts not yet passed on, as context for `input`'s event.
 fn answers_context(ctx: &Env, input: &Input) -> Option<Outcome> {
     let settled = with_store(ctx, input, |store, session| {
-        store.take_undelivered(session, ctx.now)
+        store.take_undelivered(session, &ctx.processes, ctx.now)
     })?;
     if settled.is_empty() {
         return None;
@@ -222,7 +227,7 @@ fn stop_continue(ctx: &Env, input: &Input) -> Option<Outcome> {
         return None;
     }
     let open = with_store(ctx, input, |store, session| {
-        store.take_unheld(session, ctx.now)
+        store.take_unheld(session, &ctx.processes, ctx.now)
     })?;
     if open.is_empty() {
         return None;

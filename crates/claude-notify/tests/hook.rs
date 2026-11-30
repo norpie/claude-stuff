@@ -45,6 +45,7 @@ impl World {
             host: "jupiter".into(),
             now,
             timeout: Duration::from_secs(2),
+            processes: Vec::new(),
         }
     }
 

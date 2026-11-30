@@ -16,6 +16,7 @@ const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS questions (
     id TEXT PRIMARY KEY,
     session TEXT,
+    process TEXT,
     project TEXT NOT NULL,
     question TEXT NOT NULL,
     options TEXT NOT NULL,
@@ -27,11 +28,14 @@ CREATE TABLE IF NOT EXISTS questions (
     delivered_at INTEGER,
     held_at INTEGER
 );
-CREATE INDEX IF NOT EXISTS questions_session ON questions (session, delivered_at);
+CREATE INDEX IF NOT EXISTS questions_undelivered ON questions (delivered_at);
 ";
 
-const COLUMNS: &str = "id, session, project, question, options, reply_topic, asked_at, timeout_secs, \
-                       answer, answered_at, delivered_at, held_at";
+const COLUMNS: &str = "id, session, process, project, question, options, reply_topic, asked_at, \
+                       timeout_secs, answer, answered_at, delivered_at, held_at";
+
+/// A question for this hook: its session, or its server under the same Claude Code process.
+const THIS_SESSION: &str = "(session = ?1 OR process IN (SELECT value FROM json_each(?2)))";
 
 /// A question and what has happened to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +44,8 @@ pub struct Question {
     /// The Claude Code session that asked; `None` when the MCP server wasn't told, in which case
     /// only `answer` returns it.
     pub session: Option<String>,
+    /// The Claude Code process the MCP server ran under, as [`crate::process::key`].
+    pub process: Option<String>,
     pub project: String,
     pub question: String,
     pub options: Vec<String>,
@@ -164,10 +170,11 @@ impl Store {
 
     pub fn insert(&self, q: &Question) -> anyhow::Result<()> {
         self.conn.execute(
-            &format!("INSERT INTO questions ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"),
+            &format!("INSERT INTO questions ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"),
             params![
                 q.id,
                 q.session,
+                q.process,
                 q.project,
                 q.question,
                 serde_json::to_string(&q.options)?,
@@ -202,14 +209,6 @@ impl Store {
         )
     }
 
-    /// A session's open questions, oldest first.
-    pub fn open_for_session(&self, session: &str, now: Timestamp) -> anyhow::Result<Vec<Question>> {
-        self.select(
-            "session = ?1 AND answer IS NULL AND asked_at + timeout_secs > ?2 ORDER BY asked_at",
-            params![session, now.as_second()],
-        )
-    }
-
     /// Records `answer` when the question is still open and `answer` is one of its options.
     /// Returns whether it was recorded.
     pub fn record_answer(&self, id: &str, answer: &str, now: Timestamp) -> anyhow::Result<bool> {
@@ -236,29 +235,37 @@ impl Store {
         Ok(n == 1)
     }
 
-    /// The session's answered or timed-out questions not yet passed to Claude, marked delivered
-    /// in the same transaction, so two hooks never pass on the same one.
+    /// The answered or timed-out questions of a hook's session (or of its Claude Code process,
+    /// one of `processes`) not yet passed to Claude, marked delivered in the same transaction, so
+    /// two hooks never pass on the same one.
     pub fn take_undelivered(
         &mut self,
         session: &str,
+        processes: &[String],
         now: Timestamp,
     ) -> anyhow::Result<Vec<Question>> {
         self.take(
-            "session = ?1 AND delivered_at IS NULL \
-             AND (answer IS NOT NULL OR asked_at + timeout_secs <= ?2) ORDER BY asked_at",
+            "delivered_at IS NULL AND (answer IS NOT NULL OR asked_at + timeout_secs <= ?3)",
             "delivered_at",
             session,
+            processes,
             now,
         )
     }
 
-    /// The session's open questions no Stop hook has held a turn for yet, marked held.
-    pub fn take_unheld(&mut self, session: &str, now: Timestamp) -> anyhow::Result<Vec<Question>> {
+    /// The open questions of a hook's session or process that no Stop hook has held a turn for
+    /// yet, marked held.
+    pub fn take_unheld(
+        &mut self,
+        session: &str,
+        processes: &[String],
+        now: Timestamp,
+    ) -> anyhow::Result<Vec<Question>> {
         self.take(
-            "session = ?1 AND held_at IS NULL AND answer IS NULL \
-             AND asked_at + timeout_secs > ?2 ORDER BY asked_at",
+            "held_at IS NULL AND answer IS NULL AND asked_at + timeout_secs > ?3",
             "held_at",
             session,
+            processes,
             now,
         )
     }
@@ -268,15 +275,18 @@ impl Store {
         filter: &str,
         mark: &str,
         session: &str,
+        processes: &[String],
         now: Timestamp,
     ) -> anyhow::Result<Vec<Question>> {
+        let processes = serde_json::to_string(processes)?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let found = {
-            let mut stmt =
-                tx.prepare(&format!("SELECT {COLUMNS} FROM questions WHERE {filter}"))?;
-            stmt.query_map(params![session, now.as_second()], row)?
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {COLUMNS} FROM questions WHERE {THIS_SESSION} AND {filter} ORDER BY asked_at"
+            ))?;
+            stmt.query_map(params![session, processes, now.as_second()], row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         for q in &found {
@@ -300,21 +310,22 @@ impl Store {
 }
 
 fn row(r: &Row) -> rusqlite::Result<Question> {
-    let options: String = r.get(4)?;
+    let options: String = r.get(5)?;
     Ok(Question {
         id: r.get(0)?,
         session: r.get(1)?,
-        project: r.get(2)?,
-        question: r.get(3)?,
+        process: r.get(2)?,
+        project: r.get(3)?,
+        question: r.get(4)?,
         options: serde_json::from_str(&options).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
+            rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
         })?,
-        reply_topic: r.get(5)?,
-        asked_at: r.get(6)?,
-        timeout_secs: r.get(7)?,
-        answer: r.get(8)?,
-        answered_at: r.get(9)?,
-        delivered_at: r.get(10)?,
-        held_at: r.get(11)?,
+        reply_topic: r.get(6)?,
+        asked_at: r.get(7)?,
+        timeout_secs: r.get(8)?,
+        answer: r.get(9)?,
+        answered_at: r.get(10)?,
+        delivered_at: r.get(11)?,
+        held_at: r.get(12)?,
     })
 }

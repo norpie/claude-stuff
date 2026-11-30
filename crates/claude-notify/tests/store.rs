@@ -11,6 +11,7 @@ fn question(id: &str, session: &str) -> Question {
     Question {
         id: id.into(),
         session: Some(session.into()),
+        process: None,
         project: "claude".into(),
         question: "Deploy now?".into(),
         options: vec!["yes".into(), "no".into()],
@@ -77,10 +78,15 @@ fn undelivered_answers_and_timeouts_are_taken_once_per_session() {
     store.record_answer("answered", "no", at(30)).unwrap();
     store.record_answer("other", "yes", at(30)).unwrap();
 
-    let taken = store.take_undelivered("s1", at(100)).unwrap();
+    let taken = store.take_undelivered("s1", &[], at(100)).unwrap();
     let ids: Vec<&str> = taken.iter().map(|q| q.id.as_str()).collect();
     assert_eq!(ids, ["timed", "answered"]);
-    assert!(store.take_undelivered("s1", at(101)).unwrap().is_empty());
+    assert!(
+        store
+            .take_undelivered("s1", &[], at(101))
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         store.get("timed").unwrap().unwrap().delivered_at,
         Some(T0 + 100)
@@ -95,13 +101,40 @@ fn open_questions_are_held_once() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(dir.path()).unwrap();
     store.insert(&question("q1", "s1")).unwrap();
-    assert_eq!(store.take_unheld("s1", at(10)).unwrap().len(), 1);
-    assert!(store.take_unheld("s1", at(11)).unwrap().is_empty());
+    assert_eq!(store.take_unheld("s1", &[], at(10)).unwrap().len(), 1);
+    assert!(store.take_unheld("s1", &[], at(11)).unwrap().is_empty());
     store.insert(&question("q2", "s1")).unwrap();
-    let again = store.take_unheld("s1", at(12)).unwrap();
+    let again = store.take_unheld("s1", &[], at(12)).unwrap();
     assert_eq!(again.len(), 1);
     assert_eq!(again[0].id, "q2");
-    assert_eq!(store.open_for_session("s1", at(12)).unwrap().len(), 2);
+}
+
+#[test]
+fn a_question_follows_its_claude_process_to_a_new_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    // Asked before `/clear`, by a server under process 100.
+    let mut q = question("q1", "old");
+    q.process = Some("100:5".into());
+    store.insert(&q).unwrap();
+    let mut other = question("q2", "elsewhere");
+    other.process = Some("200:5".into());
+    store.insert(&other).unwrap();
+    store.record_answer("q1", "yes", at(5)).unwrap();
+    store.record_answer("q2", "yes", at(5)).unwrap();
+
+    let ancestors = ["300:9".to_owned(), "100:5".to_owned()];
+    // A reused pid has another start time.
+    let reused = ["100:6".to_owned()];
+    assert!(
+        store
+            .take_undelivered("new", &reused, at(10))
+            .unwrap()
+            .is_empty()
+    );
+    let taken = store.take_undelivered("new", &ancestors, at(10)).unwrap();
+    let ids: Vec<&str> = taken.iter().map(|q| q.id.as_str()).collect();
+    assert_eq!(ids, ["q1"]);
 }
 
 #[test]

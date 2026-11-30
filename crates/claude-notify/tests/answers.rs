@@ -82,6 +82,7 @@ impl World {
             host: "jupiter".into(),
             now,
             timeout: Duration::from_secs(2),
+            processes: Vec::new(),
         }
     }
 
@@ -96,6 +97,7 @@ impl World {
             .insert(&Question {
                 id: id.into(),
                 session: Some(session_of(POST_TOOL_USE)),
+                process: None,
                 project: "claude".into(),
                 question: format!("Question {id}?"),
                 options: vec!["yes".into(), "no".into()],
@@ -286,6 +288,7 @@ fn without_a_store_the_hooks_behave_as_before() {
 
 // The binary, as Claude Code runs it.
 
+#[derive(Debug)]
 struct Run {
     code: Option<i32>,
     stdout: String,
@@ -329,6 +332,7 @@ fn answered_now(w: &World) {
         .insert(&Question {
             id: "q1".into(),
             session: Some(session_of(POST_TOOL_USE)),
+            process: None,
             project: "claude".into(),
             question: "Deploy?".into(),
             options: vec!["yes".into()],
@@ -364,6 +368,37 @@ fn the_binary_prints_the_context_json_and_logs_skips() {
         out["hookSpecificOutput"]["additionalContext"],
         r#"The user answered your question q1 ("Deploy?") on the phone: "yes"."#
     );
+}
+
+#[test]
+fn the_binary_finds_a_question_by_its_claude_process_after_clear() {
+    let w = World::new();
+    let config = write_config(w.dir.path(), &w.stub.base, "");
+    let now = Timestamp::now();
+    let store = w.store();
+    // Asked under the session id from before `/clear`, by a server whose parent is this test
+    // process, which is also the hook's parent here.
+    store
+        .insert(&Question {
+            id: "q1".into(),
+            session: Some("before-clear".into()),
+            process: claude_notify::process::key(std::process::id()),
+            project: "claude".into(),
+            question: "Deploy?".into(),
+            options: vec!["yes".into()],
+            reply_topic: "claude-reply-q1".into(),
+            asked_at: now.as_second() - 1,
+            timeout_secs: 600,
+            answer: None,
+            answered_at: None,
+            delivered_at: None,
+            held_at: None,
+        })
+        .unwrap();
+    assert!(store.record_answer("q1", "yes", now).unwrap());
+
+    let run = run_binary(&config, &w.state_dir(), POST_TOOL_USE);
+    assert!(run.stdout.contains(r#"on the phone: \"yes\""#), "{run:?}");
 }
 
 #[test]

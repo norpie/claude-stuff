@@ -6,5 +6,6 @@ pub mod hook;
 pub mod mcp;
 pub mod ntfy;
 pub mod origin;
+pub mod process;
 pub mod reachability;
 pub mod store;

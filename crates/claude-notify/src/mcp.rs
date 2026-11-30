@@ -65,6 +65,7 @@ pub struct Notifier {
     tz: TimeZone,
     state_dir: Option<PathBuf>,
     session: Option<String>,
+    process: Option<String>,
     clock: Arc<Clock>,
     poll_every: Duration,
 }
@@ -78,6 +79,7 @@ impl Notifier {
             tz: TimeZone::system(),
             state_dir: None,
             session: None,
+            process: None,
             clock: Arc::new(Timestamp::now),
             poll_every: Duration::from_secs(1),
         }
@@ -92,6 +94,13 @@ impl Notifier {
     /// The Claude Code session whose hooks are given the answers.
     pub fn with_session(mut self, session: Option<String>) -> Self {
         self.session = session;
+        self
+    }
+
+    /// The Claude Code process this server runs under, as [`crate::process::key`]; its hooks
+    /// are given the answers after `/clear` changes the session id.
+    pub fn with_process(mut self, process: Option<String>) -> Self {
+        self.process = process;
         self
     }
 
@@ -197,6 +206,7 @@ impl Notifier {
             .insert(&Question {
                 id: id.clone(),
                 session: self.session.clone(),
+                process: self.process.clone(),
                 project: self.origin.project.clone(),
                 question: checked.question,
                 options: checked.options,
@@ -209,7 +219,7 @@ impl Notifier {
                 held_at: None,
             })
             .map_err(|e| format!("sent, but not stored: {e:#}"))?;
-        let delivery = if self.session.is_some() {
+        let delivery = if self.session.is_some() || self.process.is_some() {
             "Keep working: the answer is added to your context after a tool call once the user \
              taps an option, or as timed out"
         } else {

@@ -10,6 +10,7 @@ use claude_notify::hook::{self, Outcome};
 use claude_notify::mcp::{self, Notifier};
 use claude_notify::ntfy::{self, Message, Published};
 use claude_notify::origin::Origin;
+use claude_notify::process;
 use claude_notify::reachability::{self, Reachability};
 
 #[derive(Parser)]
@@ -71,7 +72,8 @@ enum Cmd {
     },
 }
 
-/// Claude Code sets this for the MCP servers it starts; hooks get the same id in their input.
+/// Claude Code sets this for the MCP servers it starts; hooks get the same id in their input
+/// until `/clear` gives the session a new one, which the server never sees.
 const SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
 
 #[derive(Serialize)]
@@ -136,7 +138,8 @@ fn main() -> anyhow::Result<()> {
                     std::env::var(SESSION_ENV)
                         .ok()
                         .filter(|s| !s.trim().is_empty()),
-                );
+                )
+                .with_process(process::key(std::os::unix::process::parent_id()));
             if let Some(dir) = state_dir.or_else(hook::default_state_dir) {
                 notifier = notifier.with_state_dir(dir);
             }
