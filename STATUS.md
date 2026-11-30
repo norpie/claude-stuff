@@ -1,4 +1,4 @@
-# Status (2026-11-30 16:21)
+# Status (2026-11-30 16:23)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -7,7 +7,7 @@ is described in `docs/code.md`.
 
 - The lead: waits for a week of readings (about 2026-12-06) for stage 4's backtest.
 - Workers: none.
-- Waiting on you: milestone 3's deploy on mars, and committing `flake.lock` in `~/repos/nix` (jupiter is done). Commit the lock in `~/repos/nix` (it also carries other inputs' updates). Switch mars and run `claude mcp add -s user claude-usage -- claude-usage mcp` there if not
+- Waiting on you: Commit the lock in `~/repos/nix` (it also carries other inputs' updates). Switch mars and run `claude mcp add -s user claude-usage -- claude-usage mcp` there if not
   done. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
 
 ## Milestones
@@ -49,10 +49,10 @@ is described in `docs/code.md`.
   - [x] 1. Crate, ntfy client and reachability (checked on the phone at home and away, and a button answer)
   - [x] 2. Hook mode and `notify` (checked from real sessions on the phone's topic)
   - [x] 3. `ask` and answers (checked with a tap on the phone)
-  - [ ] 4. Nix packaging and deploy
+  - [x] 4. Nix packaging and deploy
     - [x] Package, home-manager options, `claude-notify install`, question pruning
     - [x] ntfy behind nginx on jupiter (`:2587`, Tailscale cert) and the client options, in `~/repos/nix`
       uncommitted for you to review; secrets generated
     - [x] Deployed on jupiter, the phone subscribed to the new server
-    - [ ] Mars: tokens copied, switched, `claude-notify install`; then the exit check from there
+    - [x] Deployed on mars; a session there asked and got the tapped answer
   - [ ] 5. Waking an idle session

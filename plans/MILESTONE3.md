@@ -145,4 +145,8 @@ there and get the answer back without stopping work.
   "unexpected server response 400" was `http://` in its user entry: nginx answers plain HTTP on the TLS port
   with 400. `claude-notify install` run by the user (four hooks, MCP connected). Temporary server stopped; a
   test through `:2587` sent with the phone online. `flake.lock` in `~/repos/nix` still uncommitted.
-- 16:22 User ran a normal jupiter session with the installed setup: `reachable` online, `ask` with three options, `answer` with a wait returned the tapped "Yes 👍". Mars still to deploy.
+- 16:22 User ran a normal mars session (first noted as jupiter by mistake) with the installed setup: `reachable` online, `ask` with three options, `answer` with a wait returned the tapped "Yes 👍". - 16:23 Stage 4 done: that session was on mars, so the exit's path (a question from mars, answered on the
+  phone, everything from nix) works. The session waited with `answer` rather than working on; the
+  keep-working path is the same code, checked on jupiter in stage 3. The lead couldn't ssh to mars (host key
+  not known), so mars rests on the user's transcript. `flake.lock` committed by the user (`cbc889b`).
+  Stage 5 is left.
