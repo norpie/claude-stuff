@@ -48,13 +48,28 @@
 
       packages = forAllSystems (pkgs: rec {
         claude-usage = pkgs.callPackage ./nix/claude-usage.nix { };
+        claude-notify = pkgs.callPackage ./nix/claude-notify.nix { };
         default = claude-usage;
       });
 
       homeManagerModules = rec {
         claude-usage = import ./nix/home-manager.nix self;
-        default = claude-usage;
+        claude-notify = import ./nix/home-manager-notify.nix self;
+        default = {
+          imports = [
+            claude-usage
+            claude-notify
+          ];
+        };
       };
+
+      checks = forAllSystems (
+        pkgs:
+        {
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) claude-usage claude-notify;
+        }
+        // import ./nix/module-checks.nix { inherit pkgs self; }
+      );
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt-rfc-style);
     };
