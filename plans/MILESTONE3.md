@@ -89,8 +89,7 @@ there and get the answer back without stopping work.
 
 ## Questions for the user
 
-- Order: this is milestone 3 after the desktop app in `PLAN.md`. Start it now, while milestone 1 waits on a
-  week of readings? The default is to start now, since nothing in it touches `claude-usage`.
+- Is the phone the Tailscale peer `cepheus`? (Default: yes, as a config value.)
 - Channels, if stage 5 needs them: is a launch flag on every session acceptable (an alias would hide it)?
 
 ## Log
@@ -98,3 +97,4 @@ there and get the answer back without stopping work.
 - 14:35 Discussed with the user: ntfy on jupiter over Tailscale, an Android phone, reachability from
   Tailscale, asking without blocking. Checked Claude Code's docs for hooks, channels and MCP tasks (above);
   chose hooks for delivery (decision 6). Plan written.
+- 14:42 User: start now, before the desktop app. Stage 1 to a worker (`briefs/m3-s1-ntfy-client.md`).
