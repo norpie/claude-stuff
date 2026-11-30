@@ -1,4 +1,4 @@
-# Status (2026-11-30 12:38)
+# Status (2026-11-30 14:35)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -8,7 +8,8 @@ is described in `docs/code.md`.
 - The lead: waits for a week of readings (about 2026-12-06) for stage 4's backtest.
 - Workers: none.
 - Waiting on you: commit the lock in `~/repos/nix` (it also carries other inputs' updates). Switch mars and run `claude mcp add -s user claude-usage -- claude-usage mcp` there if not
-  done. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
+  done. Decision 9 in `plans/MILESTONE1.md` is a default you may change. Milestone 3: start it
+  before the desktop app (default: yes)?
 
 ## Milestones
 
@@ -45,3 +46,9 @@ is described in `docs/code.md`.
     - [x] Projects in the token data; `claude-usage mcp` with four tools
     - [ ] Deployed and registered on jupiter and mars; a session answers from the tools
 - [ ] 2. Desktop app
+- [ ] 3. Notifications to the phone (`claude-notify`, planned in `plans/MILESTONE3.md`)
+  - [ ] 1. Crate, ntfy client and reachability
+  - [ ] 2. Hook mode and `notify`
+  - [ ] 3. `ask` and answers
+  - [ ] 4. Nix packaging and deploy
+  - [ ] 5. Waking an idle session

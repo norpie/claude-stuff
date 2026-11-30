@@ -14,3 +14,8 @@ there, and `../STATUS.md` shows where every stage stands.
    - Exit: the module shows live numbers from the nix-installed daemon, and the predictor's backtest, scored on
      recorded API samples, beats the linear pace.
 2. **Desktop app.** A small app showing the same information persistently. Planned after milestone 1.
+3. **Notifications to the phone.** `claude-notify`: Claude Code sessions notify the user's Android phone
+   through a self-hosted ntfy on jupiter, and ask questions there whose answers come back into the session
+   without blocking it. Stages in `MILESTONE3.md`.
+   - Exit: from mars, a session asks a question, keeps working, and acts on the answer tapped on the phone,
+     with everything installed through nix.
