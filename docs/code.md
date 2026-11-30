@@ -18,6 +18,8 @@
     `usage_by_project`, from `state.json` and the database opened read-only.
   - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals, the backtest, and `scoped_replay` (hourly forecasts replayed from a database copy).
 - `contrib/waybar/`: the waybar module entry and its CSS.
+- `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
+  as marketplace `claude-stuff`.
 - `nix/`: the packages (`claude-usage.nix`, `claude-notify.nix`), the home-manager modules
   (`home-manager.nix` for `services.claude-usage`, `home-manager-notify.nix` for `services.claude-notify`,
   both imported by `homeManagerModules.default`) and `module-checks.nix` (flake checks evaluating the modules

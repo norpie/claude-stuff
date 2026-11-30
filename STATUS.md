@@ -1,4 +1,4 @@
-# Status (2026-11-30 16:40)
+# Status (2026-11-30 16:51)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -7,7 +7,7 @@ is described in `docs/code.md`.
 
 - The lead: waits for a week of readings (about 2026-12-06) for stage 4's backtest.
 - Workers: none.
-- Waiting on you: update the claude-stuff input in `~/repos/nix` and switch jupiter and mars, then run `claude-notify install` on each (it adds only the new waiting Stop hook). Also run `claude mcp add -s user claude-usage -- claude-usage mcp` on mars if not done. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
+- Waiting on you: update the claude-stuff input in `~/repos/nix` and switch jupiter and mars, then run `claude-notify install` on each (it adds only the new waiting Stop hook). Also run `claude mcp add -s user claude-usage -- claude-usage mcp` on mars if not done. Decision 9 in `plans/MILESTONE1.md` is a default you may change. For the self-compact mod on mars: push, then `claude plugin marketplace add` (a clone, or `norpie/claude-stuff`) and `claude plugin install self-compact@claude-stuff`.
 
 ## Milestones
 
@@ -58,3 +58,8 @@ is described in `docs/code.md`.
     - [x] An `asyncRewake` hook wakes an idle session (checked by hand)
     - [x] The waiter, installed by `claude-notify install` (merged; needs the new build and `install` again on each machine)
     - [x] Checked live: an answer wakes an idle session
+
+## Other
+
+- [x] self-compact mod in `plugins/` replaces the old `claude-compact` scripts, MCP server and hooks (idle timer dropped); installed on jupiter
+- [ ] Installed on mars

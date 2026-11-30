@@ -2,3 +2,5 @@
 /result
 /.direnv
 /.claude/worktrees/
+/plugins/*/.claude-plugin/types/
+/plugins/*/tsconfig.json

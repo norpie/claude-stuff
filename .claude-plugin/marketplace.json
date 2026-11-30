@@ -1,0 +1,11 @@
+{
+  "name": "claude-stuff",
+  "owner": { "name": "norpie" },
+  "plugins": [
+    {
+      "name": "self-compact",
+      "source": "./plugins/self-compact",
+      "description": "Lets the model compact its own session once its turn ends, then continue."
+    }
+  ]
+}

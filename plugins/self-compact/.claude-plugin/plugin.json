@@ -1,0 +1,1 @@
+{ "name": "self-compact", "version": "0.1.0", "description": "Lets the model compact its own session once its turn ends, then continue." }
