@@ -3,6 +3,7 @@
 pub mod ask;
 pub mod config;
 pub mod hook;
+pub mod install;
 pub mod mcp;
 pub mod ntfy;
 pub mod origin;

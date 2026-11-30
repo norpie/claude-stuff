@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use claude_notify::config::{self, Config};
 use claude_notify::hook::{self, Outcome};
+use claude_notify::install;
 use claude_notify::mcp::{self, Notifier};
 use claude_notify::ntfy::{self, Message, Published};
 use claude_notify::origin::Origin;
@@ -70,6 +71,25 @@ enum Cmd {
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
+    /// Add the hooks (PostToolUse, UserPromptSubmit, Notification, Stop) to Claude Code's
+    /// settings, keeping everything else there, and register the MCP server for the user.
+    Install(InstallArgs),
+    /// Remove what `install` added.
+    Uninstall(InstallArgs),
+}
+
+#[derive(clap::Args)]
+struct InstallArgs {
+    /// Claude Code's settings file [default: $CLAUDE_CONFIG_DIR/settings.json, or
+    /// ~/.claude/settings.json].
+    #[arg(long)]
+    settings: Option<PathBuf>,
+    /// Print the `claude mcp` command instead of running it.
+    #[arg(long)]
+    no_mcp: bool,
+    /// Print what would change and write nothing.
+    #[arg(long)]
+    dry_run: bool,
 }
 
 /// Claude Code sets this for the MCP servers it starts; hooks get the same id in their input
@@ -145,6 +165,8 @@ fn main() -> anyhow::Result<()> {
             }
             return mcp::serve(notifier);
         }
+        Cmd::Install(args) => return install(&args, cli.config),
+        Cmd::Uninstall(args) => return uninstall(&args),
         _ => {}
     }
     let config = Config::load(&config_path(cli.config)?)?;
@@ -198,7 +220,9 @@ fn main() -> anyhow::Result<()> {
                 print_reachability(phone, &reachability);
             }
         }
-        Cmd::Hook { .. } | Cmd::Mcp { .. } => unreachable!("handled above"),
+        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Install(_) | Cmd::Uninstall(_) => {
+            unreachable!("handled above")
+        }
     }
     Ok(())
 }
@@ -208,4 +232,96 @@ fn print_reachability(phone: Option<&str>, reachability: &Reachability) {
         Some(name) => println!("phone {name}: {reachability}"),
         None => println!("phone: {reachability}"),
     }
+}
+
+fn settings_path(args: &InstallArgs) -> anyhow::Result<PathBuf> {
+    match &args.settings {
+        Some(p) => Ok(p.clone()),
+        None => install::default_settings_path()
+            .context("neither CLAUDE_CONFIG_DIR nor HOME is set; pass --settings"),
+    }
+}
+
+fn print_edit<E: std::fmt::Display>(
+    edited: &install::Edited<E>,
+    dry_run: bool,
+    verb: (&str, &str),
+    none: &str,
+) {
+    let path = edited.path.display();
+    if edited.events.is_empty() {
+        println!("{path}: {none}");
+        return;
+    }
+    let verb = if dry_run { verb.0 } else { verb.1 };
+    for event in &edited.events {
+        println!("{path}: {verb} {event} hook `{}`", install::HOOK_COMMAND);
+    }
+    if let Some(backup) = &edited.backup {
+        println!("{path}: backup at {}", backup.display());
+    } else if edited.created && !dry_run {
+        println!("{path}: created");
+    }
+}
+
+fn install(args: &InstallArgs, config: Option<PathBuf>) -> anyhow::Result<()> {
+    let edited = install::edit_settings(&settings_path(args)?, args.dry_run, install::add_hooks)?;
+    print_edit(
+        &edited,
+        args.dry_run,
+        ("would add", "added"),
+        "the hooks are already there",
+    );
+
+    let add = install::shown(&install::MCP_ADD);
+    if args.dry_run {
+        println!(
+            "would run, unless `claude mcp get {}` finds it: {add}",
+            install::MCP_NAME
+        );
+    } else if args.no_mcp {
+        println!("to register the MCP server, run: {add}");
+    } else if install::mcp_registered()? {
+        println!("MCP server {} is already registered", install::MCP_NAME);
+    } else {
+        install::run_claude(&install::MCP_ADD)?;
+        println!("ran: {add}");
+    }
+
+    if let Ok(path) = config_path(config)
+        && !path.exists()
+    {
+        println!(
+            "note: no config at {}; see `claude-notify --help`",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+fn uninstall(args: &InstallArgs) -> anyhow::Result<()> {
+    let edited =
+        install::edit_settings(&settings_path(args)?, args.dry_run, install::remove_hooks)?;
+    print_edit(
+        &edited,
+        args.dry_run,
+        ("would remove", "removed"),
+        "no claude-notify hooks there",
+    );
+
+    let remove = install::shown(&install::MCP_REMOVE);
+    if args.dry_run {
+        println!(
+            "would run, if `claude mcp get {}` finds it: {remove}",
+            install::MCP_NAME
+        );
+    } else if args.no_mcp {
+        println!("to unregister the MCP server, run: {remove}");
+    } else if install::mcp_registered()? {
+        install::run_claude(&install::MCP_REMOVE)?;
+        println!("ran: {remove}");
+    } else {
+        println!("MCP server {} is not registered", install::MCP_NAME);
+    }
+    Ok(())
 }
