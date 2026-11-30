@@ -51,7 +51,9 @@ there and get the answer back without stopping work.
 
 - **ntfy messages.** Title, body, priority, tags and a click URL. The body names the host and project. One
   topic for notifications (`claude`); each question carries action buttons (`http` actions) that publish the
-  chosen option to a per-question reply topic (`claude-reply-<id>`). Options only to start; whether free text
+  chosen option to a per-question reply topic (`claude-reply-<id>`). The buttons carry a token whose user has
+  write-only access to `claude-reply-*` (checked by hand at 15:07), so the token in the notification can't
+  read anything or publish elsewhere. Options only to start; whether free text
   is possible from the ntfy app is checked in stage 3.
 - **State.** Questions and answers live in SQLite under `$XDG_STATE_HOME/claude-notify/`: id, session, host,
   question, options, asked at, timeout, answer, answered at, injected at. The MCP server and the hooks are
@@ -89,7 +91,6 @@ there and get the answer back without stopping work.
 
 ## Questions for the user
 
-- Is the phone the Tailscale peer `cepheus`? (Default: yes, as a config value.)
 - Channels, if stage 5 needs them: is a launch flag on every session acceptable (an alias would hide it)?
 
 ## Log
@@ -101,3 +102,9 @@ there and get the answer back without stopping work.
 - 14:44 Stage 1 merged (`briefs/done/m3-s1-ntfy-client.md`): `claude-notify send` and `reachable`, 29 tests,
   a live run against a local ntfy 2.38.1 including action buttons. The phone's Tailscale host name is
   `Cepheus`, offline since 2026-11-20. The phone check waits on the phone's setup.
+- 15:07 Stage 1's exit met with a temporary ntfy on `jupiter.tail9cc75d.ts.net:2586` (auth deny-all, a
+  `phone` user): a test arrived on the phone on Wi-Fi and over mobile data (Tailscale direct from a public
+  address), and a question with three `http` buttons came back as `stage 2` on its reply topic about 6 s after
+  publishing. The phone is `cepheus`. The worker's local ntfy was still running after it reported stopping it,
+  and its cache (in the shared session scratchpad) was what the phone first received; stopped by PID. User
+  chose to go on to stage 2.
