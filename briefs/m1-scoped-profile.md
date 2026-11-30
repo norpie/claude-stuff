@@ -51,3 +51,78 @@ same span `weekly_all` used the profile (3 windows) and moved from 55% to 78% to
 - Stop any process you start before reporting.
 
 ## Findings
+
+Written 2026-11-30, from a copy of `usage.db` taken at 10:22Z (live files untouched).
+
+### Why Fable went linear
+
+Coverage was not the cause: the bucket history starts 2026-10-29T20:15Z for every scope, so the Fable
+profile also had three past windows to look at. Fable simply has no tokens in them. The first Fable bucket
+is 2026-11-26T21:43Z (`claude-fable-5-1`, then `claude-fable-5-2` from 11-28), inside the current window
+(11-25T23:00Z to 12-02T23:00Z; the 23:52Z reset was inside it). Weighted usage per window, default weights:
+
+| window ending | all models | Fable |
+|---|---|---|
+| 12-02 (current) | 3316 | 1189 |
+| 11-25 | 65 | 0 |
+| 11-18 | 379 | 0 |
+| 11-11 | 250 | 0 |
+
+`Profile::build` therefore returned `windows: 3` with a total of 0, and `Pace::measured` fell back to linear
+on `total <= 0`. (`state.json` shows `profile_windows: 0` because the daemon writes 0 for linear.)
+
+### What changed (commit ab07614)
+
+- `forecast_with_resets` takes `all: Option<&Usage>`; `forecast_limits` passes all models' usage for
+  `weekly_scoped` limits only. When the scoped usage's own profile is empty, `Pace::measured` builds all
+  models' profile at `scale * share` instead. The intensity is measured on the scoped usage against it, as
+  for any profile, so idle scoped hours pull it down. The spread uses all models' residuals (relative
+  errors, so the scale doesn't matter). Linear stays when neither profile exists or the share is 0.
+- The share is the scoped models' part of all models' weighted usage (with the fitted factors, local
+  tokens only) from the window start to now. Measured over tonight (table below, last four columns), the
+  window share stayed at 0.56–0.57 at every hour, while since-reset ran 0.48–0.60, the last 24 h
+  0.50–0.66 and the last 6 h 0.05–0.58. The window span is also the one that doesn't count idle hours
+  twice: the intensity already weighs recent hours more.
+- `Method::Borrowed { windows, intensity, share }`. In `state.json`, `method` stays `"profile"` so the
+  waybar and MCP readers are unchanged, and a new `borrowed_share` (null otherwise) shows the borrowing;
+  `version` stays 2, and old files read with it null.
+- `src/daemon.rs` is outside this brief's file list: its match on `Method` must cover the new variant, and
+  the state field lives there. The edit is the field and that match arm only.
+- Tests in `tests/predict_scoped.rs`: borrowed with no own history (method, share, residuals); a burst then
+  five idle hours gives a lower intensity and projection than at the burst's end and stays under linear
+  (47.3% vs 57.6%); own history keeps `Method::Profile`; no history at all stays linear.
+
+### Replay, old against new (commit c992a4a, `examples/scoped_replay.rs`)
+
+`weekly_all` is identical in both runs at every hour (same current, expected, spread, intensity).
+Fable, expected at reset ± spread, crossing:
+
+| at (UTC) | Fable now | old (linear) | new (borrowed) | intensity | share | all models at reset |
+|---|---|---|---|---|---|---|
+| 00:00 | 0.3 | 194.1 ± 96.9, Tue 12:30 | 63.9 ± 29.2, never | 30.2 | 0.57 | 53.8 |
+| 01:00 | 4.0 | 257.5 ± 126.7, Tue 03:29 | 73.1 ± 31.8, never | 31.5 | 0.57 | 59.8 |
+| 02:00 | 7.0 | 235.1 ± 114.0, Tue 06:08 | 75.5 ± 31.2, never | 32.5 | 0.57 | 64.7 |
+| 03:00 | 7.0 | 159.7 ± 76.3, Tue 20:25 | 74.6 ± 30.6, never | 31.9 | 0.57 | 65.0 |
+| 04:00 | 10.0 | 173.4 ± 81.7, Tue 16:53 | 78.9 ± 31.0, never | 32.4 | 0.56 | 69.7 |
+| 05:00 | 15.1 | 210.0 ± 97.5, Tue 09:44 | 87.1 ± 32.0, never | 34.6 | 0.57 | 74.9 |
+| 06:00 | 17.0 | 197.6 ± 90.3, Tue 11:52 | 88.3 ± 31.2, never | 35.0 | 0.57 | 77.5 |
+| 07:00 | 17.0 | 169.9 ± 76.4, Tue 17:45 | 86.4 ± 30.0, never | 34.6 | 0.57 | 78.3 |
+| 08:00 | 17.0 | 148.9 ± 66.0, Tue 23:38 | 84.4 ± 28.8, never | 34.1 | 0.56 | 78.6 |
+| 09:00 | 17.0 | 132.6 ± 57.8, Wed 05:30 | 82.1 ± 27.4, never | 33.5 | 0.56 | 78.7 |
+| 10:00 | 17.0 | 119.5 ± 51.2, Wed 11:23 | 79.4 ± 25.9, never | 32.8 | 0.56 | 76.4 |
+| 10:19 | 17.0 | 115.9 ± 49.4, Wed 13:15 | 78.3 ± 26.2, never | 32.4 | 0.56 | 75.5 |
+
+The new Fable forecast moves between 64% and 88% instead of 116–258%, and falls from 88% to 78% over the
+idle hours since 06:00. Reproduce with
+`cargo run --release --example scoped_replay -- <copy of usage.db> 2026-11-30T00:00:00Z 2026-11-30T10:19:00Z`.
+
+### Still open
+
+- Both limits run at an intensity of about 30–35: this window's all-model usage (3316) is 9–50 times any
+  past window's (65–379), so the past profile's level says little and the intensity carries the forecast.
+  That is the weekly forecast's behaviour, unchanged here, but the borrowed profile inherits it.
+- The borrowed profile is built from local all-model tokens without `weekly_all`'s elsewhere series,
+  which `forecast_with_resets` for the scoped limit doesn't have. Tonight `weekly_all`'s elsewhere was
+  2.3%, so the effect is small.
+- The MCP `usage_now` doesn't show `borrowed_share` (`src/mcp.rs` is outside the file list); it reports
+  `method: "profile"` for a borrowed forecast.

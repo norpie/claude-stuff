@@ -299,6 +299,10 @@ pub enum LimitForecast {
         method: String,
         /// Past windows in the profile; 0 for `linear`.
         profile_windows: usize,
+        /// Set when the profile is all models', borrowed by a scoped limit whose models have no
+        /// past windows: their share of all models' weighted usage this window.
+        #[serde(default)]
+        borrowed_share: Option<f64>,
         /// The current window's usage against the profile so far; 1 for `linear`.
         intensity: f64,
         /// Percent per dollar of usage at list price; null when no reading could be matched to
@@ -333,9 +337,14 @@ impl LimitForecast {
         match f {
             Forecast::Blocked { until } => Self::Blocked { until },
             Forecast::Projected(p) => {
-                let (method, profile_windows, intensity) = match p.method {
-                    Method::Profile { windows, intensity } => ("profile", windows, intensity),
-                    Method::Linear => ("linear", 0, 1.0),
+                let (method, profile_windows, intensity, borrowed_share) = match p.method {
+                    Method::Profile { windows, intensity } => ("profile", windows, intensity, None),
+                    Method::Borrowed {
+                        windows,
+                        intensity,
+                        share,
+                    } => ("profile", windows, intensity, Some(share)),
+                    Method::Linear => ("linear", 0, 1.0, None),
                 };
                 Self::Projected {
                     resets_at: p.resets_at,
@@ -348,6 +357,7 @@ impl LimitForecast {
                     daily_budget: p.daily_budget,
                     method: method.into(),
                     profile_windows,
+                    borrowed_share,
                     intensity,
                     scale: p.calibration.as_ref().map(|c| c.scale),
                     scale_lower_bound: p.calibration.is_some_and(|c| c.lower_bound_only),
