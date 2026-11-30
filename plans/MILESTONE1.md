@@ -274,3 +274,9 @@ Milestone 2 is the desktop app, planned once this one is done.
   `claude mcp add -s user claude-usage -- claude-usage mcp`.
   Stage 7 on the real machines, after the user switched to `a4f9a59`: since 22:40Z only jupiter stores
   readings (every 5 min) and mars none, so mars skips; mars's journal not checked from here.
+- 2026-11-30 11:31: the user's weekly reset, checked live. Detected at 23:52:56Z between the 23:50 and 23:55
+  readings; the API zeroed both `weekly_all` (87 to 0) and Fable (100 to 0), reset time unchanged
+  (2026-12-02T23:00Z). `weekly_all` forecast after it: 55% at +13 min, up to 78% with the overnight run, 75% ±
+  23 at 10:19Z with usage 19%: plausible. Fable: linear (no past Fable windows), 329% at +13 min, 116% at
+  10:19Z though flat at 17% for five hours. Worker on `briefs/m1-scoped-profile.md` to borrow the weekly
+  profile for a scoped limit without its own.
