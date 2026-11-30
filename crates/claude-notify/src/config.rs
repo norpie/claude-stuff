@@ -8,6 +8,7 @@ use serde::Deserialize;
 use crate::ntfy::Token;
 
 pub const DEFAULT_TOPIC: &str = "claude";
+pub const DEFAULT_LONG_TURN_SECS: u64 = 120;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -17,6 +18,26 @@ pub struct Config {
     /// The phone's Tailscale host name, matched against a peer's `HostName` or the first label of its
     /// `DNSName`, ignoring case.
     pub phone: Option<String>,
+    /// A turn that ran at least this long sends "turn finished" when it ends.
+    pub long_turn_secs: u64,
+    pub hooks: Hooks,
+}
+
+/// Which hook events send anything (`[hooks]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Hooks {
+    pub notification: bool,
+    pub stop: bool,
+}
+
+impl Default for Hooks {
+    fn default() -> Self {
+        Self {
+            notification: true,
+            stop: true,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -26,6 +47,9 @@ struct File {
     topic: Option<String>,
     token_file: Option<PathBuf>,
     phone: Option<String>,
+    long_turn_secs: Option<u64>,
+    #[serde(default)]
+    hooks: Hooks,
 }
 
 impl Config {
@@ -75,6 +99,8 @@ impl Config {
             topic,
             token,
             phone,
+            long_turn_secs: file.long_turn_secs.unwrap_or(DEFAULT_LONG_TURN_SECS),
+            hooks: file.hooks,
         })
     }
 

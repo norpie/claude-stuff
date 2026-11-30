@@ -67,3 +67,85 @@ Nothing yet.
   you start, by PID, and check they are gone.
 
 ## Findings
+
+15:18, worker, branch `worktree-m3-hooks` (from `main` at 48241ba).
+
+**What exists.** In `crates/claude-notify`:
+
+- `src/hook.rs`: `run(input, &Env, config)` dispatches on `hook_event_name`. `UserPromptSubmit` writes the
+  turn's start (RFC 3339) to `<state>/turns/<session_id>` and prunes records older than 48 h; it never loads
+  the config. `Notification` sends title `<host> · <project>: waiting for you` with Claude Code's `message`,
+  priority 4 (3 for `idle_prompt`), tag `hourglass`; only for `permission_prompt`, `idle_prompt`,
+  `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input` (or no type); `auth_success` and the
+  rest send nothing. `Stop` reads and removes the start record, and sends `... turn finished` with
+  `after 5m 07s` and the first 300 characters of `last_assistant_message` when the turn ran at least
+  `long_turn_secs`. No record (a session started before the hook existed) sends nothing. Other events are
+  ignored. A `session_id` that isn't `[A-Za-z0-9_-]+` is refused, since it becomes a file name.
+- `claude-notify hook [--state-dir D]` (default `$XDG_STATE_HOME/claude-notify`): reads stdin, always exits
+  0, prints nothing on stdout, logs any failure as one `claude-notify hook: ...` line on stderr. The publish
+  times out after 4 s (`ntfy::publish_with_timeout`; `publish` keeps 15 s).
+- `src/origin.rs`: `project_name(cwd)` is the git root's directory name, with `/.claude/worktrees/<name>`
+  stripped first (as `claude-usage`'s `project_of`), else `cwd`'s own name; `host_name()` is the short name
+  from `/proc/sys/kernel/hostname`.
+- `src/mcp.rs`: `Notifier` (logic, reachability check injectable) behind `NotifyServer` (rmcp, as in
+  `claude-usage`). `notify(title, body, priority?, tags?)` returns `sent (id X); phone online`,
+  `sent (id X); phone offline since 14:02; it arrives when the phone reconnects, if within ntfy's cache time
+  (12h by default)` (a date as well when not today), or `... phone reachability unknown (<reason>)`.
+  `reachable()` returns the second half alone. The config is loaded on each call, so a missing or broken
+  config is a tool error naming the file, not a failed server start; a publish failure is a tool error
+  `not sent: <reason>`. Publishing runs on `spawn_blocking`. The project is the server's working directory.
+  `ServerHandler` is one type, so stage 3 adds `ask` and `answer` to the same `#[tool_router]` impl.
+- Config: `long_turn_secs` (top level, default 120) and `[hooks]` with `notification` and `stop` (default
+  true); unknown keys in `[hooks]` are errors too. `--help` lists them.
+- `Cargo.lock` changed (rmcp, schemars, tokio for this crate); no new workspace dependencies.
+
+**From the docs (hooks reference, 2026-11-30) and the real inputs.**
+- Plain stdout from a `UserPromptSubmit` hook that exits 0 is added to Claude's context, so the hook must stay
+  silent on stdout (it does; a test checks it). Exit codes other than 0 and 2 show a "hook error" notice;
+  exit 2 on Stop would keep Claude going. Default command timeout is 600 s (30 s on UserPromptSubmit).
+- Notification input: `message`, optional `title`, `notification_type`. `permission_prompt` fires only after
+  the prompt has waited about 6 s, and in a terminal only when you seem to be away. The message for a
+  permission prompt is just `Claude needs your permission`, without the tool.
+- Stop input has `stop_hook_active`, `last_assistant_message`, `background_tasks`, `session_crons`. An
+  interrupted turn (Esc) gets no Stop, which is why stale start records are pruned.
+- Fixtures in `tests/fixtures/hooks/` are the real inputs from the runs below with `/home/norpie` replaced by
+  `/home/user`.
+
+**Tests.** 40 new (69 in the crate): `tests/hook.rs` (each event on the fixtures against a stub ntfy in
+`tests/common/mod.rs`: what is sent, the threshold at 119 s / 120 s / `long_turn_secs = 20`, no record,
+each event turned off, non-waiting notification types, unknown events, excerpt cut, the id check, pruning;
+the binary's exit 0 with empty stdout for ntfy down (under 6 s), ntfy 403, missing config, bad input,
+unwritable state dir), `tests/origin.rs` (repo, worktree with its own `.git` file, `.git` file, no repo),
+`tests/mcp.rs` (tools through `NotifyServer` against the stub: text, request JSON, offline wording, failed
+publish and 403 as tool errors, bad priority, missing config; the binary over stdio: initialize,
+tools/list, tools/call `notify` with the project from its working dir), and config keys. Lint clean;
+`cargo nextest run --workspace`: 222 passed.
+
+**Live runs, 15:12-15:18**, the debug binary with a copy of the temporary server's config set to
+`topic = "claude-test"` and `long_turn_secs = 20`, hooks from `--settings` (scratchpad
+`m3s2/settings.json`, through a wrapper that saved each input), no Claude Code config touched:
+
+- `claude -p --settings ...` with a turn that ran a 30 s Python sleep (`sleep 25` itself was refused by
+  Claude Code's own foreground-sleep block): UserPromptSubmit recorded, Stop sent
+  `jupiter · claude: turn finished` / `after 32s\n\nThe wait finished.` (id `lgkVAif64Ugt`). An earlier
+  short turn sent nothing and cleared its record.
+- Interactive `claude --settings ...` in a detached tmux (own socket), a Bash command needing permission:
+  Notification `permission_prompt` sent `jupiter · claude: waiting for you` / `Claude needs your permission`,
+  priority 4 (id `HztyeCVuVFzA`). Notification does fire for a detached terminal session.
+- `claude -p --mcp-config m3s2/mcp.json --strict-mcp-config`: the session called `notify` and `reachable`
+  and got back `sent (id KYkHKbuBasam); phone online` and `phone online`; the message arrived on
+  `claude-test` titled `jupiter · claude: stage 2 MCP test`.
+- All hook runs exited 0 with nothing on stderr. The tmux server (PID 2010685) and Claude in it (2010706)
+  were ended with `/exit` and checked gone; no `claude-notify` process is left (`ps`). The ntfy server on
+  2586 wasn't touched.
+
+**Open.**
+- On the phone itself: these went to `claude-test`; a message on `claude` arriving on the phone is for the
+  lead with the user (the phone showed online at 15:18).
+- The permission message doesn't name the tool. The transcript's last `tool_use` would, but the docs say the
+  transcript can lag; left for later if wanted.
+- For stage 3: Stop now removes the start record whatever happens; when stage 3's Stop blocks the end of a
+  turn, it should decide before this sends "turn finished" (same binary, so it can order them), or the
+  phone gets "turn finished" for a turn that goes on. `stop_hook_active` is in the input for that.
+- Registering the hooks (`UserPromptSubmit`, `Notification`, `Stop` all on `claude-notify hook`) and the
+  server is stage 4's. A hook `timeout` of 10 s is plenty.

@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::path::PathBuf;
 
 use anyhow::Context;
@@ -5,7 +6,10 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 
 use claude_notify::config::{self, Config};
+use claude_notify::hook;
+use claude_notify::mcp::{self, Notifier};
 use claude_notify::ntfy::{self, Message, Published};
+use claude_notify::origin::Origin;
 use claude_notify::reachability::{self, Reachability};
 
 #[derive(Parser)]
@@ -13,7 +17,9 @@ use claude_notify::reachability::{self, Reachability};
     about = "Sends notifications to the phone through ntfy",
     after_help = "Config: $XDG_CONFIG_HOME/claude-notify/config.toml, with `server` (the ntfy base \
                   URL), `topic` (default \"claude\"), `token_file` (optional, a file holding the \
-                  access token) and `phone` (optional, the phone's Tailscale host name)."
+                  access token), `phone` (optional, the phone's Tailscale host name), \
+                  `long_turn_secs` (default 120: shorter turns don't send \"turn finished\") and \
+                  `[hooks]` with `notification` and `stop` (both default true)."
 )]
 struct Cli {
     /// Config file [default: $XDG_CONFIG_HOME/claude-notify/config.toml].
@@ -47,6 +53,14 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Run as a Claude Code hook: reads the hook's JSON on stdin, prints nothing, always exits 0.
+    Hook {
+        /// Where turn start times are kept [default: $XDG_STATE_HOME/claude-notify].
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
+    /// Serve the `notify` and `reachable` tools over MCP on stdio.
+    Mcp,
 }
 
 #[derive(Serialize)]
@@ -62,14 +76,50 @@ struct SendOutput<'a> {
     reachability: &'a Reachability,
 }
 
+fn config_path(given: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    match given {
+        Some(p) => Ok(p),
+        None => {
+            config::default_path().context("neither XDG_CONFIG_HOME nor HOME is set; pass --config")
+        }
+    }
+}
+
+/// A hook must never break the session, so every failure ends here as a line on stderr.
+fn hook(config: Option<PathBuf>, state_dir: Option<PathBuf>) {
+    let result = (|| {
+        let mut input = String::new();
+        std::io::stdin()
+            .read_to_string(&mut input)
+            .context("reading stdin")?;
+        let state_dir = match state_dir {
+            Some(d) => d,
+            None => hook::default_state_dir()
+                .context("neither XDG_STATE_HOME nor HOME is set; pass --state-dir")?,
+        };
+        let ctx = hook::Env::new(state_dir);
+        hook::run(&input, &ctx, || Config::load(&config_path(config)?))
+    })();
+    if let Err(e) = result {
+        eprintln!("claude-notify hook: {e:#}");
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let path = match cli.config {
-        Some(p) => p,
-        None => config::default_path()
-            .context("neither XDG_CONFIG_HOME nor HOME is set; pass --config")?,
-    };
-    let config = Config::load(&path)?;
+    match cli.command {
+        Cmd::Hook { state_dir } => {
+            hook(cli.config, state_dir);
+            return Ok(());
+        }
+        Cmd::Mcp => {
+            let cwd = std::env::current_dir().context("reading the working directory")?;
+            let notifier = Notifier::new(config_path(cli.config)?, Origin::here(&cwd));
+            return mcp::serve(notifier);
+        }
+        _ => {}
+    }
+    let config = Config::load(&config_path(cli.config)?)?;
     let phone = config.phone.as_deref();
 
     match cli.command {
@@ -120,6 +170,7 @@ fn main() -> anyhow::Result<()> {
                 print_reachability(phone, &reachability);
             }
         }
+        Cmd::Hook { .. } | Cmd::Mcp => unreachable!("handled above"),
     }
     Ok(())
 }

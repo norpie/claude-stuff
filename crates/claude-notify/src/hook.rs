@@ -1,0 +1,250 @@
+//! `claude-notify hook`: what Claude Code's hooks run, one entry for every event, chosen by
+//! `hook_event_name` in the JSON on stdin.
+//!
+//! - `UserPromptSubmit` records when the turn started, per session, under the state dir.
+//! - `Notification` sends "waiting for you" with Claude Code's message.
+//! - `Stop` sends "turn finished" when the turn ran at least `long_turn_secs`, and removes the
+//!   start record.
+//!
+//! Anything else is ignored. The binary never prints to stdout here, since Claude Code adds a
+//! `UserPromptSubmit` hook's stdout to the model's context.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use jiff::{SignedDuration, Timestamp};
+use serde::Deserialize;
+
+use crate::config::Config;
+use crate::ntfy::{self, Message, Published};
+use crate::origin::{self, Origin};
+
+/// How long a hook waits on ntfy; a hook holds up the session while it runs.
+pub const PUBLISH_TIMEOUT: Duration = Duration::from_secs(4);
+/// The start of the last assistant message that goes into "turn finished", in characters.
+pub const EXCERPT_CHARS: usize = 300;
+
+const TURNS_DIR: &str = "turns";
+const STALE_TURN: SignedDuration = SignedDuration::from_hours(48);
+
+/// The fields of a hook's input this uses; Claude Code sends more.
+#[derive(Debug, Deserialize)]
+pub struct Input {
+    pub hook_event_name: String,
+    pub session_id: Option<String>,
+    pub cwd: Option<PathBuf>,
+    /// Notification.
+    pub message: Option<String>,
+    /// Notification: `permission_prompt`, `idle_prompt`, ...
+    pub notification_type: Option<String>,
+    /// Stop.
+    pub last_assistant_message: Option<String>,
+}
+
+/// What a hook run did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Ignored(String),
+    Recorded,
+    Sent(Published),
+}
+
+/// What a run depends on besides its input.
+pub struct Env {
+    pub state_dir: PathBuf,
+    pub host: String,
+    pub now: Timestamp,
+    pub timeout: Duration,
+}
+
+impl Env {
+    pub fn new(state_dir: PathBuf) -> Self {
+        Self {
+            state_dir,
+            host: origin::host_name(),
+            now: Timestamp::now(),
+            timeout: PUBLISH_TIMEOUT,
+        }
+    }
+}
+
+/// Notification types that mean the session is waiting on the user. Others (`auth_success`,
+/// `elicitation_complete`, ...) send nothing.
+const WAITING: &[&str] = &[
+    "permission_prompt",
+    "idle_prompt",
+    "elicitation_dialog",
+    "elicitation_url_dialog",
+    "agent_needs_input",
+];
+
+/// Handles one hook input. `config` is only loaded for events that send.
+pub fn run(
+    input: &str,
+    ctx: &Env,
+    config: impl FnOnce() -> anyhow::Result<Config>,
+) -> anyhow::Result<Outcome> {
+    let input: Input =
+        serde_json::from_str(input).context("hook input is not the JSON expected")?;
+    match input.hook_event_name.as_str() {
+        "UserPromptSubmit" => {
+            let path = turn_path(ctx, &input)?;
+            write_start(&path, ctx.now)?;
+            prune_turns(&ctx.state_dir.join(TURNS_DIR), ctx.now);
+            Ok(Outcome::Recorded)
+        }
+        "Notification" => {
+            if let Some(kind) = input.notification_type.as_deref()
+                && !WAITING.contains(&kind)
+            {
+                return Ok(Outcome::Ignored(format!("notification type {kind}")));
+            }
+            let config = config()?;
+            if !config.hooks.notification {
+                return Ok(Outcome::Ignored("notification hook turned off".into()));
+            }
+            let urgent = input.notification_type.as_deref() != Some("idle_prompt");
+            let message = Message {
+                title: Some(origin_of(ctx, &input).title("waiting for you")),
+                body: input
+                    .message
+                    .clone()
+                    .filter(|m| !m.trim().is_empty())
+                    .unwrap_or_else(|| "Claude Code is waiting for you".into()),
+                priority: Some(if urgent { 4 } else { 3 }),
+                tags: vec!["hourglass".into()],
+                ..Message::default()
+            };
+            send(&config, ctx, &message)
+        }
+        "Stop" => {
+            let path = turn_path(ctx, &input)?;
+            let started = read_start(&path);
+            if let Err(e) = std::fs::remove_file(&path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                bail!("removing {}: {e}", path.display());
+            }
+            let Some(started) = started else {
+                return Ok(Outcome::Ignored("no start recorded for this turn".into()));
+            };
+            let config = config()?;
+            if !config.hooks.stop {
+                return Ok(Outcome::Ignored("stop hook turned off".into()));
+            }
+            let took = ctx.now.duration_since(started);
+            let threshold = SignedDuration::from_secs(config.long_turn_secs as i64);
+            if took < threshold {
+                return Ok(Outcome::Ignored(format!(
+                    "turn took {}, under {}",
+                    fmt_duration(took),
+                    fmt_duration(threshold)
+                )));
+            }
+            let mut body = format!("after {}", fmt_duration(took));
+            if let Some(text) = input.last_assistant_message.as_deref()
+                && !text.trim().is_empty()
+            {
+                body.push_str("\n\n");
+                body.push_str(&excerpt(text.trim(), EXCERPT_CHARS));
+            }
+            let message = Message {
+                title: Some(origin_of(ctx, &input).title("turn finished")),
+                body,
+                tags: vec!["white_check_mark".into()],
+                ..Message::default()
+            };
+            send(&config, ctx, &message)
+        }
+        other => Ok(Outcome::Ignored(format!("event {other}"))),
+    }
+}
+
+fn send(config: &Config, ctx: &Env, message: &Message) -> anyhow::Result<Outcome> {
+    let published = ntfy::publish_with_timeout(
+        &config.server,
+        &config.topic,
+        config.token.as_ref(),
+        message,
+        ctx.timeout,
+    )?;
+    Ok(Outcome::Sent(published))
+}
+
+fn origin_of(ctx: &Env, input: &Input) -> Origin {
+    let project = match &input.cwd {
+        Some(cwd) => origin::project_name(cwd),
+        None => "?".to_owned(),
+    };
+    Origin::new(ctx.host.clone(), project)
+}
+
+fn turn_path(ctx: &Env, input: &Input) -> anyhow::Result<PathBuf> {
+    let Some(id) = input.session_id.as_deref() else {
+        bail!("hook input has no session_id");
+    };
+    // The id becomes a file name.
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        bail!("session_id {id:?} is not a plain id");
+    }
+    Ok(ctx.state_dir.join(TURNS_DIR).join(id))
+}
+
+fn write_start(path: &Path, now: Timestamp) -> anyhow::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    std::fs::write(path, now.to_string()).with_context(|| format!("writing {}", path.display()))
+}
+
+fn read_start(path: &Path) -> Option<Timestamp> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// Removes start records older than [`STALE_TURN`]: an interrupted turn or a killed session gets
+/// no Stop, so its record would stay.
+fn prune_turns(dir: &Path, now: Timestamp) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if read_start(&path).is_none_or(|t| now.duration_since(t) > STALE_TURN) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// `45s`, `4m 10s`, `1h 05m`.
+pub fn fmt_duration(d: SignedDuration) -> String {
+    let s = d.as_secs().max(0);
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m {:02}s", s / 60, s % 60),
+        _ => format!("{}h {:02}m", s / 3600, s % 3600 / 60),
+    }
+}
+
+/// The first `max` characters of `text`, with `…` when cut.
+pub fn excerpt(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", text[..i].trim_end()),
+        None => text.to_owned(),
+    }
+}
+
+/// `$XDG_STATE_HOME/claude-notify`, or `~/.local/state/claude-notify`.
+pub fn default_state_dir() -> Option<PathBuf> {
+    let dir = match std::env::var_os("XDG_STATE_HOME") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => PathBuf::from(std::env::var_os("HOME")?)
+            .join(".local")
+            .join("state"),
+    };
+    Some(dir.join("claude-notify"))
+}

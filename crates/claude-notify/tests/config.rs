@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use claude_notify::config::{Config, DEFAULT_TOPIC};
+use claude_notify::config::{Config, DEFAULT_LONG_TURN_SECS, DEFAULT_TOPIC, Hooks};
 
 #[test]
 fn all_fields() {
@@ -77,6 +77,41 @@ fn server_needs_a_scheme() {
 fn unknown_field_is_an_error() {
     let e = parse_err("server = \"http://localhost\"\ntopc = \"claude\"");
     assert!(e.contains("topc"), "{e}");
+}
+
+#[test]
+fn hook_settings_default_on_with_a_two_minute_threshold() {
+    let c = Config::parse(
+        r#"server = "http://localhost""#,
+        Path::new("/x/config.toml"),
+    )
+    .unwrap();
+    assert_eq!(c.long_turn_secs, DEFAULT_LONG_TURN_SECS);
+    assert_eq!(DEFAULT_LONG_TURN_SECS, 120);
+    assert_eq!(
+        c.hooks,
+        Hooks {
+            notification: true,
+            stop: true
+        }
+    );
+}
+
+#[test]
+fn hook_settings_can_be_set() {
+    let c = Config::parse(
+        "server = \"http://localhost\"\nlong_turn_secs = 300\n[hooks]\nstop = false",
+        Path::new("/x/config.toml"),
+    )
+    .unwrap();
+    assert_eq!(c.long_turn_secs, 300);
+    assert!(c.hooks.notification && !c.hooks.stop);
+}
+
+#[test]
+fn unknown_hook_key_is_an_error() {
+    let e = parse_err("server = \"http://localhost\"\n[hooks]\nnotifications = false");
+    assert!(e.contains("notifications"), "{e}");
 }
 
 #[test]

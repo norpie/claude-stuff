@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-const TIMEOUT: Duration = Duration::from_secs(15);
+pub const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// An ntfy access token. Its `Debug` output is redacted so it can't reach a log by accident.
 #[derive(Clone)]
@@ -122,6 +122,17 @@ pub fn publish(
     token: Option<&Token>,
     message: &Message,
 ) -> Result<Published, NtfyError> {
+    publish_with_timeout(server, topic, token, message, TIMEOUT)
+}
+
+/// [`publish`], giving up after `timeout`.
+pub fn publish_with_timeout(
+    server: &str,
+    topic: &str,
+    token: Option<&Token>,
+    message: &Message,
+    timeout: Duration,
+) -> Result<Published, NtfyError> {
     if let Some(p) = message.priority
         && !(1..=5).contains(&p)
     {
@@ -139,7 +150,7 @@ pub fn publish(
 
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .timeout_global(Some(TIMEOUT))
+        .timeout_global(Some(timeout))
         .build()
         .into();
     let url = format!("{}/", server.trim_end_matches('/'));
