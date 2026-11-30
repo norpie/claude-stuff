@@ -19,3 +19,5 @@ there, and `../STATUS.md` shows where every stage stands.
    without blocking it. Stages in `MILESTONE3.md`.
    - Exit: from mars, a session asks a question, keeps working, and acts on the answer tapped on the phone,
      with everything installed through nix.
+   - Done (2026-11-30): ntfy on jupiter over the tailnet, the hooks and the MCP tools, deployed on jupiter
+     and mars; a tapped answer reaches a working session after its next tool call and wakes an idle one.

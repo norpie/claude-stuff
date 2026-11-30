@@ -44,7 +44,7 @@ is described in `docs/code.md`.
     - [x] Projects in the token data; `claude-usage mcp` with four tools
     - [ ] Deployed and registered on jupiter and mars; a session answers from the tools
 - [ ] 2. Desktop app
-- [ ] 3. Notifications to the phone (`claude-notify`, `plans/MILESTONE3.md`; started before the desktop app)
+- [x] 3. Notifications to the phone (`claude-notify`, `plans/MILESTONE3.md`; started before the desktop app)
   - [x] 1. Crate, ntfy client and reachability (checked on the phone at home and away, and a button answer)
   - [x] 2. Hook mode and `notify` (checked from real sessions on the phone's topic)
   - [x] 3. `ask` and answers (checked with a tap on the phone)
