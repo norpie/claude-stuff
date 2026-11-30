@@ -7,7 +7,8 @@
 //!    that [`fit_factors`] fits from the scoped shares, and [`calibrate`] fits one scale (percent
 //!    per weighted unit) per limit against the readings.
 //! 2. [`Profile`] is the expected usage per hour of the window from past windows, recent ones
-//!    weighted more.
+//!    weighted more. A scoped limit whose models have no past windows borrows all models' profile
+//!    at their share of the current window.
 //! 3. The intensity compares the current window with the profile so far, recent hours weighted
 //!    more.
 //! 4. [`forecast`] projects to the reset, with a spread from past windows' residuals, the 100%
@@ -866,6 +867,13 @@ pub enum Forecast {
 pub enum Method {
     /// From the usage profile of past windows.
     Profile { windows: usize, intensity: f64 },
+    /// A scoped limit whose models have no past windows: from the profile of all models' usage,
+    /// at `share`, the scoped models' part of all models' weighted usage this window.
+    Borrowed {
+        windows: usize,
+        intensity: f64,
+        share: f64,
+    },
     /// No usable history: the linear pace, `percent * window / elapsed`.
     Linear,
 }
@@ -940,7 +948,7 @@ pub fn forecast_excluding(
     exclusion: Option<Exclusion<'_>>,
     params: &Params,
 ) -> Option<Forecast> {
-    forecast_with_resets(now, spec, readings, usage, exclusion, &[], params)
+    forecast_with_resets(now, spec, readings, usage, exclusion, &[], None, params)
 }
 
 /// [`forecast_excluding`] for a limit with `resets` used in its windows.
@@ -950,6 +958,11 @@ pub fn forecast_excluding(
 /// token, since a reset changes the percent and not the use: the profile, the spread, the intensity
 /// and the pace of the last [`Params::pace_window`] of tokens. Without a profile, the linear rate
 /// is the percent since the latest reset that gave back everything.
+///
+/// `all` is every model's usage, for a scoped limit: when `usage` has no past windows to build a
+/// profile from, the profile is all models' at `usage`'s share of them in the current window
+/// ([`Method::Borrowed`]).
+#[allow(clippy::too_many_arguments)]
 pub fn forecast_with_resets(
     now: Timestamp,
     spec: &LimitSpec,
@@ -957,6 +970,7 @@ pub fn forecast_with_resets(
     usage: &Usage,
     exclusion: Option<Exclusion<'_>>,
     resets: &[Reset],
+    all: Option<&Usage>,
     params: &Params,
 ) -> Option<Forecast> {
     let mut known: Vec<Reading> = readings.iter().filter(|r| r.at <= now).cloned().collect();
@@ -1001,6 +1015,11 @@ pub fn forecast_with_resets(
         None => u.clone(),
     };
     let local = usage;
+    let borrow = all.and_then(|all| {
+        let total = all.between_s(start, now_s);
+        let share = local.between_s(start, now_s) / total;
+        (total > 0.0 && share > 0.0).then_some((all, share.min(1.0)))
+    });
     let usage = &with_elsewhere(local);
     let rest = exclusion.map(|e| with_elsewhere(e.rest));
     let demand = exclusion.and_then(|e| e.demand).map(with_elsewhere);
@@ -1024,12 +1043,16 @@ pub fn forecast_with_resets(
             params,
             exclusion.as_ref(),
             window_resets,
+            borrow,
         ),
         None => linear(current, fresh_start, end, now_s),
     };
 
-    let (relative, residuals) = match (scale, &core.method) {
-        (Some(s), Method::Profile { .. }) => residual_spread(usage, s, end, now_s, spec, params),
+    let (relative, residuals) = match (scale, &core.method, borrow) {
+        (Some(s), Method::Profile { .. }, _) => residual_spread(usage, s, end, now_s, spec, params),
+        (Some(s), Method::Borrowed { .. }, Some((all, share))) => {
+            residual_spread(all, s * share, end, now_s, spec, params)
+        }
         _ => (None, 0),
     };
     let relative = relative.unwrap_or(DEFAULT_RELATIVE_SPREAD);
@@ -1138,6 +1161,8 @@ enum Pace {
     Profile {
         profile: Profile,
         intensity: f64,
+        /// The share of all models' profile it is, when borrowed.
+        borrowed: Option<f64>,
     },
     /// Percent per second.
     Linear(f64),
@@ -1171,34 +1196,15 @@ impl Pace {
     /// is the percent this usage stands for, used for the flat rate.
     /// `current` is the usage since `level_from`, the window start or the latest reset that gave
     /// back everything.
-    #[allow(clippy::too_many_arguments)]
-    fn of(
-        usage: &Usage,
-        scale: f64,
-        end: i64,
-        now: i64,
-        (current, level_from): (f64, i64),
-        spec: &LimitSpec,
-        params: &Params,
-    ) -> Self {
-        Self::measured(
-            usage,
-            None,
-            scale,
-            end,
-            now,
-            (current, level_from),
-            spec,
-            params,
-        )
-    }
-
-    /// [`Pace::of`], with the intensity measured from `block = (since, demand)` on when given:
-    /// the usage since `since`, with a prior at the intensity of `demand` over the window.
+    ///
+    /// Without a profile of its own, the profile is `borrow = (all, share)`'s at `share` when
+    /// given. With `block = (since, demand)`, the intensity is measured from `since` on, with a
+    /// prior at the intensity of `demand` over the window.
     #[allow(clippy::too_many_arguments)]
     fn measured(
         usage: &Usage,
         block: Option<(i64, &Usage)>,
+        borrow: Option<(&Usage, f64)>,
         scale: f64,
         end: i64,
         now: i64,
@@ -1208,11 +1214,20 @@ impl Pace {
     ) -> Self {
         let w = spec.window_s();
         let start = end - w;
-        let profile = Profile::build(usage, scale, end, spec, params);
+        let usable = |p: &Profile| p.windows > 0 && p.total() > 0.0;
+        let own = Profile::build(usage, scale, end, spec, params);
+        let (profile, borrowed) = if usable(&own) {
+            (own, None)
+        } else {
+            match borrow
+                .map(|(all, share)| (Profile::build(all, scale * share, end, spec, params), share))
+                .filter(|(p, _)| usable(p))
+            {
+                Some((p, share)) => (p, Some(share)),
+                None => return Self::Linear(current.max(0.0) / (now - level_from).max(1) as f64),
+            }
+        };
         let total = profile.total();
-        if profile.windows == 0 || total <= 0.0 {
-            return Self::Linear(current.max(0.0) / (now - level_from).max(1) as f64);
-        }
 
         let elapsed = now - start;
         let hourly = total / (w as f64 / HOUR as f64);
@@ -1241,22 +1256,41 @@ impl Pace {
                 (actual + prior * moved) / (expected + prior)
             }
         };
-        Self::Profile { intensity, profile }
+        Self::Profile {
+            intensity,
+            profile,
+            borrowed,
+        }
     }
 
     /// Expected usage between offsets `from` and `to` (seconds into the window).
     fn between(&self, from: i64, to: i64) -> f64 {
         match self {
-            Self::Profile { profile, intensity } => intensity * profile.between(from, to),
+            Self::Profile {
+                profile, intensity, ..
+            } => intensity * profile.between(from, to),
             Self::Linear(rate) => rate * (to - from) as f64,
         }
     }
 
     fn method(&self) -> Method {
         match self {
-            Self::Profile { profile, intensity } => Method::Profile {
+            Self::Profile {
+                profile,
+                intensity,
+                borrowed: None,
+            } => Method::Profile {
                 windows: profile.windows,
                 intensity: *intensity,
+            },
+            Self::Profile {
+                profile,
+                intensity,
+                borrowed: Some(share),
+            } => Method::Borrowed {
+                windows: profile.windows,
+                intensity: *intensity,
+                share: *share,
             },
             Self::Linear(_) => Method::Linear,
         }
@@ -1276,11 +1310,22 @@ fn project(
     params: &Params,
     exclusion: Option<&Exclusion<'_>>,
     resets: WindowResets,
+    borrow: Option<(&Usage, f64)>,
 ) -> Core {
     let w = spec.window_s();
     let start = end - w;
     let level_from = resets.latest_all.unwrap_or(start);
-    let full = Pace::of(usage, scale, end, now, (current, level_from), spec, params);
+    let full = Pace::measured(
+        usage,
+        None,
+        borrow,
+        scale,
+        end,
+        now,
+        (current, level_from),
+        spec,
+        params,
+    );
     if exclusion.is_none() && matches!(full, Pace::Linear(_)) {
         return linear(current, level_from, end, now);
     }
@@ -1293,6 +1338,7 @@ fn project(
         let pace = Pace::measured(
             e.rest,
             block,
+            None,
             scale,
             end,
             now,
@@ -1341,7 +1387,8 @@ fn linear(current: f64, from: i64, end: i64, now: i64) -> Core {
 /// The spread as a share of the expected remainder: the RMS of past windows' relative errors in
 /// the remainder, each projected at the same point into it with only what was known then.
 /// Relative, so light past weeks don't give a narrow spread to a heavy one. Windows without
-/// history of their own give no residual.
+/// history of their own give no residual. A borrowed profile takes all models' residuals, since
+/// their profile is what it projects.
 fn residual_spread(
     usage: &Usage,
     scale: f64,
@@ -1374,6 +1421,7 @@ fn residual_spread(
             params,
             None,
             WindowResets::default(),
+            None,
         );
         if !matches!(core.method, Method::Profile { .. }) {
             continue;

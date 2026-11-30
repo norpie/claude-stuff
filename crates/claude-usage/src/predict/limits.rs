@@ -108,7 +108,17 @@ pub fn forecast_limits(
             let scope = Scope::for_limit(l);
             let found = resets_of(&l.kind, l.model.as_deref());
             let given = given_back(&found, buckets, &weights, &scope, &spec);
-            let f = forecast_with_resets(now, &spec, &rs, &usage(&scope), None, &given, params);
+            let all = (l.kind == LimitKind::WeeklyScoped).then(|| usage(&Scope::All));
+            let f = forecast_with_resets(
+                now,
+                &spec,
+                &rs,
+                &usage(&scope),
+                None,
+                &given,
+                all.as_ref(),
+                params,
+            );
             LimitForecast {
                 kind: l.kind.clone(),
                 model: l.model.clone(),
@@ -158,6 +168,7 @@ pub fn forecast_limits(
                 demand: Some(&demand),
             }),
             &given,
+            None,
             params,
         );
         l.resets = in_window(found, l.forecast.as_ref());
