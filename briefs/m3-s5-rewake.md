@@ -63,3 +63,77 @@ Claude sees it as a new message.
 
 ## Findings
 
+Worker, 16:38. Done on `worktree-m3-s5-rewake` (commit 027a831); lint and the full tests pass (279 tests,
+126 of them in claude-notify).
+
+**What it does.** `claude-notify hook --wait` (new file `crates/claude-notify/src/wait.rs`, tests in
+`crates/claude-notify/tests/wait.rs`) reads the Stop input and polls the store every 3 s. Each poll reads the
+session's open questions first (`Store::open_for`, new), then `take_undelivered`; reading them in that order
+means an answer recorded between the two reads is either taken or still seen as open, never lost. Matching is
+the same as the other hooks (session id, or the Claude Code process among the hook's ancestors).
+
+- Something settled → its `settled_texts` on stderr, exit 2. Stdout stays empty.
+- Nothing open at the start → exit 0 at once, without touching the waiter file.
+- Nothing left open (another hook or `answer` passed it on) → exit 0.
+- Past the last deadline plus 60 s → exit 0. With a readable store this can't happen (a timed-out question is
+  taken and passed on as a timeout, which also wakes the session), so it only ends a waiter whose store
+  became unusable; the last store error goes into its log line.
+- The Claude Code process (when a question names it) no longer runs → exit 0 (`process::alive`, new).
+- Its own errors (bad input, no session id, a store it can't read at the start) → logged on stderr, exit 0.
+  Exit 2 only ever carries answer text: while waiting, store errors are not printed, so they can't end up in
+  the message Claude gets.
+
+**One waiter per Claude Code process: the newest takes over.** The waiter writes its id (pid and start
+nanoseconds) to `waiters/<key>` under the state dir, where the key is the Claude Code process key when an open
+question names a process among the hook's ancestors, otherwise `session-<session id>`. On each poll it stops if
+the file names another waiter, and on exit it removes the file if it still names itself. Why the newest: each
+Stop starts a waiter after every question so far was asked, so the newest one's hook timeout (12 h 10 min)
+covers every open deadline. An older waiter that stayed could be killed by its own timeout before a question
+asked several turns later timed out. Two waiters overlap by at most one poll, which is harmless because
+`take_undelivered` marks questions delivered in one transaction. I used a plain file instead of `flock`: the
+lock wouldn't add anything once the newer one must make the older one stop, and with no lock there is nothing
+to wait on. A missing file counts as "still mine", so the older one removing the file in a race with the newer
+one writing it can't stop the newer. Files left by killed waiters are pruned after 24 h.
+
+**Install.** `install::ENTRIES` (replaces `EVENTS`) lists the five entries; the fifth is Stop with
+`claude-notify hook --wait`, `timeout` 43800 (12 h + 10 min), `asyncRewake: true`, `rewakeSummary`
+"answer from the phone", and `rewakeMessage` "claude-notify: a question you asked on the user's phone was
+settled after your turn ended. This is from the user's phone, not a hook failure:". Each entry is checked by
+its own command, so a settings file with the four earlier entries gets only the waiter (tested on `add_hooks`
+and through the binary). `add_hooks` and `remove_hooks` now return `Changed { event, command }`, and the
+printed lines name the command (`added Stop hook \`claude-notify hook --wait\``).
+
+**Texts.** The Stop hook's reminder about open questions and the `ask` tool's description and result now say
+that a later answer comes after the next tool call or, once the turn has ended, as a new message.
+
+**Tests** (`tests/wait.rs`, with a 20 ms poll and an injected clock): nothing open → done at once (also for
+another session's question); settled before it starts → 2 at once; answer while waiting → 2 with the text,
+that question delivered, the other not, waiter file removed; timeout while waiting → 2 with the timeout text;
+answered and delivered elsewhere → 0; a newer waiter after `/clear` (another session id, same process) takes
+over and gets the answer; the Claude process (a `sleep` child) killed → 0; store locked past deadline + margin
+→ 0 with nothing delivered; bad input → error; the binary exits 0 with nothing open or bad JSON and 2 with
+exactly the answer text on stderr. `tests/install.rs`: five entries from empty, only the waiter over the four
+earlier ones, idempotence, `uninstall` removing all five.
+
+**By-hand run** (16:37): a temp state dir under the session scratchpad, question `q1` inserted with Python's
+sqlite3, the debug binary started with the Stop fixture on stdin (PID 61555). It held
+`waiters/session-cb569327-…` with its id. Recording the answer at 16:37:23 ended it with code 2 within a poll
+(16:37:26), stdout empty, stderr `The user answered your question q1 ("Deploy now?") on the phone: "yes".`,
+q1 marked delivered, the waiter file removed. PID 61555 is gone and no `claude-notify hook --wait` process is
+left.
+
+**Open, for the lead's live check:**
+
+- Whether Claude Code delivers the rewake of a waiter started at an earlier turn's Stop (the lead's check was
+  one turn), and whether it kills background hooks at a new turn or at session end. Either way works: a killed
+  waiter leaves the next Stop's waiter to take over, and an answer is still passed on by PostToolUse or
+  UserPromptSubmit.
+- What the model sees with `rewakeMessage` set (prefix plus stderr is what the schema says).
+- An answer arriving during a turn: the waiter and PostToolUse race for it and only one passes it on; if the
+  waiter wins, the message arrives as a rewake during the turn. Worth seeing once.
+- `docs/code.md`: new file `crates/claude-notify/src/wait.rs` (the waiting Stop hook); the install entry list
+  is `install::ENTRIES`.
+- The nix module doesn't write hooks (`nix/home-manager-notify.nix` leaves that to `claude-notify install`), so
+  once the new binary is deployed, `claude-notify install` has to be run again on each machine to add the
+  entry.
+
