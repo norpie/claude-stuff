@@ -1,4 +1,4 @@
-# Status (2026-11-30 11:31)
+# Status (2026-11-30 12:38)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -7,8 +7,7 @@ is described in `docs/code.md`.
 
 - The lead: waits for a week of readings (about 2026-12-06) for stage 4's backtest.
 - Workers: none.
-- Waiting on you: push `main` for the borrowed Fable profile; then the lead updates the lock and you switch.
-  Switch mars and run `claude mcp add -s user claude-usage -- claude-usage mcp` there if not
+- Waiting on you: commit the lock in `~/repos/nix` (it also carries other inputs' updates). Switch mars and run `claude mcp add -s user claude-usage -- claude-usage mcp` there if not
   done. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
 
 ## Milestones
@@ -30,7 +29,7 @@ is described in `docs/code.md`.
     - [x] Limit resets used mid-window (weekly and Fable) handled
     - [x] Deployed
     - [x] Checked on a real reset (weekly, 2026-11-29 23:52Z: detected, both limits zeroed)
-    - [x] A scoped limit without past windows forecasts from the weekly profile (merged, not deployed)
+    - [x] A scoped limit without past windows forecasts from the weekly profile (deployed on jupiter)
   - [x] 5. Waybar module (in the bar; the tooltip is for you to check)
   - [x] 6. Nix packaging
     - [x] Package and home-manager module in this repo

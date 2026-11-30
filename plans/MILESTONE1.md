@@ -285,3 +285,5 @@ Milestone 2 is the desktop app, planned once this one is done.
   this window's weighted usage (0.56–0.57 tonight); `state.json` adds `borrowed_share`. Replay of tonight:
   Fable at reset 64–88% instead of 116–258%, weekly unchanged. Open: intensity ~30–35 as this week's usage
   is 9–50× past weeks'; the borrowed profile lacks the elsewhere series; MCP doesn't show `borrowed_share`.
+- 2026-11-30 12:37: scoped-profile deployed on jupiter (lock `cf6ff99`). First state: Fable 18% now,
+  76% ± 26 at reset, borrowed share 0.55, upper bound crossing Wed 22:40 local; weekly 20%, 74% ± 23.
