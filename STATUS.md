@@ -7,8 +7,7 @@ is described in `docs/code.md`.
 
 - The lead: waits for a week of readings (about 2026-12-06) for stage 4's backtest.
 - Workers: none.
-- Waiting on you: Commit the lock in `~/repos/nix` (it also carries other inputs' updates). Switch mars and run `claude mcp add -s user claude-usage -- claude-usage mcp` there if not
-  done. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
+- Waiting on you: run `claude mcp add -s user claude-usage -- claude-usage mcp` on mars if not done. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
 
 ## Milestones
 
