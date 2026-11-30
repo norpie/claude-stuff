@@ -5,10 +5,10 @@ is described in `docs/code.md`.
 
 ## Now
 
-- The lead: reviews the scoped-profile worker's branch, then waits for a week of readings (about
-  2026-12-06) for stage 4's backtest.
-- Workers: one, on `briefs/m1-scoped-profile.md` (Fable forecasts linearly after the reset).
-- Waiting on you: switch mars and run `claude mcp add -s user claude-usage -- claude-usage mcp` there if not
+- The lead: waits for a week of readings (about 2026-12-06) for stage 4's backtest.
+- Workers: none.
+- Waiting on you: push `main` for the borrowed Fable profile; then the lead updates the lock and you switch.
+  Switch mars and run `claude mcp add -s user claude-usage -- claude-usage mcp` there if not
   done. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
 
 ## Milestones
@@ -30,7 +30,7 @@ is described in `docs/code.md`.
     - [x] Limit resets used mid-window (weekly and Fable) handled
     - [x] Deployed
     - [x] Checked on a real reset (weekly, 2026-11-29 23:52Z: detected, both limits zeroed)
-    - [ ] A scoped limit without past windows forecasts from the weekly profile
+    - [x] A scoped limit without past windows forecasts from the weekly profile (merged, not deployed)
   - [x] 5. Waybar module (in the bar; the tooltip is for you to check)
   - [x] 6. Nix packaging
     - [x] Package and home-manager module in this repo

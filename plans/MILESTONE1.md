@@ -278,5 +278,10 @@ Milestone 2 is the desktop app, planned once this one is done.
   readings; the API zeroed both `weekly_all` (87 to 0) and Fable (100 to 0), reset time unchanged
   (2026-12-02T23:00Z). `weekly_all` forecast after it: 55% at +13 min, up to 78% with the overnight run, 75% ±
   23 at 10:19Z with usage 19%: plausible. Fable: linear (no past Fable windows), 329% at +13 min, 116% at
-  10:19Z though flat at 17% for five hours. Worker on `briefs/m1-scoped-profile.md` to borrow the weekly
+  10:19Z though flat at 17% for five hours. Worker on `briefs/done/m1-scoped-profile.md` to borrow the weekly
   profile for a scoped limit without its own.
+- 2026-11-30: scoped-profile merged. Fable had no tokens in past windows (first used 11-26), so its own
+  profile was empty. A scoped limit with an empty profile now borrows all models' profile at its share of
+  this window's weighted usage (0.56–0.57 tonight); `state.json` adds `borrowed_share`. Replay of tonight:
+  Fable at reset 64–88% instead of 116–258%, weekly unchanged. Open: intensity ~30–35 as this week's usage
+  is 9–50× past weeks'; the borrowed profile lacks the elsewhere series; MCP doesn't show `borrowed_share`.
