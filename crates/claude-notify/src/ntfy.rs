@@ -16,6 +16,11 @@ impl Token {
     pub fn new(token: String) -> Self {
         Self(token)
     }
+
+    /// The `Authorization` header's value, for a request someone else sends (a button).
+    pub fn bearer(&self) -> String {
+        format!("Bearer {}", self.0)
+    }
 }
 
 impl fmt::Debug for Token {
@@ -175,4 +180,69 @@ pub fn publish_with_timeout(
             body: body.trim().chars().take(500).collect(),
         }),
     }
+}
+
+/// A message read back from a topic.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Received {
+    pub id: String,
+    /// Unix seconds.
+    pub time: i64,
+    pub topic: String,
+    #[serde(default)]
+    pub message: String,
+}
+
+/// The messages cached on `topics` since `since` (Unix seconds), without waiting for new ones.
+pub fn poll(
+    server: &str,
+    topics: &[&str],
+    token: Option<&Token>,
+    since: i64,
+    timeout: Duration,
+) -> Result<Vec<Received>, NtfyError> {
+    if topics.is_empty() {
+        return Ok(Vec::new());
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        .build()
+        .into();
+    let url = format!(
+        "{}/{}/json?poll=1&since={since}",
+        server.trim_end_matches('/'),
+        topics.join(",")
+    );
+    let mut builder = agent.get(&url);
+    if let Some(Token(token)) = token {
+        builder = builder.header("Authorization", &format!("Bearer {token}"));
+    }
+    let mut response = builder
+        .call()
+        .map_err(|e| NtfyError::Transport(e.to_string()))?;
+    let status = response.status().as_u16();
+    let body = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| NtfyError::Transport(e.to_string()))?;
+    match status {
+        200..=299 => {}
+        401 | 403 => return Err(NtfyError::Unauthorized { status }),
+        _ => {
+            return Err(NtfyError::Status {
+                status,
+                body: body.trim().chars().take(500).collect(),
+            });
+        }
+    }
+    let mut out = Vec::new();
+    for line in body.lines().filter(|l| !l.trim().is_empty()) {
+        let event: serde_json::Value =
+            serde_json::from_str(line).map_err(|e| NtfyError::Parse(e.to_string()))?;
+        if event["event"] == "message" {
+            out.push(serde_json::from_value(event).map_err(|e| NtfyError::Parse(e.to_string()))?);
+        }
+    }
+    Ok(out)
 }

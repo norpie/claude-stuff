@@ -173,6 +173,8 @@ fn the_binary_serves_notify_and_reachable_over_stdio() {
         .arg("--config")
         .arg(&config)
         .arg("mcp")
+        .arg("--state-dir")
+        .arg(dir.path().join("state"))
         .current_dir(&repo)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -206,7 +208,7 @@ fn the_binary_serves_notify_and_reachable_over_stdio() {
     let tools = list["result"]["tools"].as_array().unwrap();
     let mut names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
-    assert_eq!(names, ["notify", "reachable"]);
+    assert_eq!(names, ["answer", "ask", "notify", "reachable"]);
     let notify = tools.iter().find(|t| t["name"] == "notify").unwrap();
     let required = notify["inputSchema"]["required"].as_array().unwrap();
     assert!(required.contains(&json!("title")) && required.contains(&json!("body")));

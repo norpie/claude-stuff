@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 
 use claude_notify::config::{self, Config};
-use claude_notify::hook;
+use claude_notify::hook::{self, Outcome};
 use claude_notify::mcp::{self, Notifier};
 use claude_notify::ntfy::{self, Message, Published};
 use claude_notify::origin::Origin;
@@ -18,8 +18,11 @@ use claude_notify::reachability::{self, Reachability};
     after_help = "Config: $XDG_CONFIG_HOME/claude-notify/config.toml, with `server` (the ntfy base \
                   URL), `topic` (default \"claude\"), `token_file` (optional, a file holding the \
                   access token), `phone` (optional, the phone's Tailscale host name), \
-                  `long_turn_secs` (default 120: shorter turns don't send \"turn finished\") and \
-                  `[hooks]` with `notification` and `stop` (both default true)."
+                  `reply_token_file` (needed by `ask`: a token that can only publish to the reply \
+                  topics, carried by the question's buttons), `reply_topic_prefix` (default \
+                  \"claude-reply-\"), `long_turn_secs` (default 120: shorter turns don't send \
+                  \"turn finished\") and `[hooks]` with `notification` and `stop` (both default \
+                  true).\n\nState (questions, turn starts): $XDG_STATE_HOME/claude-notify."
 )]
 struct Cli {
     /// Config file [default: $XDG_CONFIG_HOME/claude-notify/config.toml].
@@ -53,15 +56,23 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Run as a Claude Code hook: reads the hook's JSON on stdin, prints nothing, always exits 0.
+    /// Run as a Claude Code hook: reads the hook's JSON on stdin, prints only JSON for Claude
+    /// Code (answers from the phone, or a blocked turn end), always exits 0.
     Hook {
-        /// Where turn start times are kept [default: $XDG_STATE_HOME/claude-notify].
+        /// Where turn starts and questions are kept [default: $XDG_STATE_HOME/claude-notify].
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
-    /// Serve the `notify` and `reachable` tools over MCP on stdio.
-    Mcp,
+    /// Serve `notify`, `reachable`, `ask` and `answer` over MCP on stdio.
+    Mcp {
+        /// Where questions are kept [default: $XDG_STATE_HOME/claude-notify].
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
 }
+
+/// Claude Code sets this for the MCP servers it starts; hooks get the same id in their input.
+const SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
 
 #[derive(Serialize)]
 struct ReachableOutput<'a> {
@@ -100,8 +111,14 @@ fn hook(config: Option<PathBuf>, state_dir: Option<PathBuf>) {
         let ctx = hook::Env::new(state_dir);
         hook::run(&input, &ctx, || Config::load(&config_path(config)?))
     })();
-    if let Err(e) = result {
-        eprintln!("claude-notify hook: {e:#}");
+    match result {
+        Ok(Outcome::Ignored(why)) => eprintln!("claude-notify hook: skipped: {why}"),
+        Ok(outcome) => {
+            if let Some(out) = outcome.output() {
+                println!("{out}");
+            }
+        }
+        Err(e) => eprintln!("claude-notify hook: {e:#}"),
     }
 }
 
@@ -112,9 +129,17 @@ fn main() -> anyhow::Result<()> {
             hook(cli.config, state_dir);
             return Ok(());
         }
-        Cmd::Mcp => {
+        Cmd::Mcp { state_dir } => {
             let cwd = std::env::current_dir().context("reading the working directory")?;
-            let notifier = Notifier::new(config_path(cli.config)?, Origin::here(&cwd));
+            let mut notifier = Notifier::new(config_path(cli.config)?, Origin::here(&cwd))
+                .with_session(
+                    std::env::var(SESSION_ENV)
+                        .ok()
+                        .filter(|s| !s.trim().is_empty()),
+                );
+            if let Some(dir) = state_dir.or_else(hook::default_state_dir) {
+                notifier = notifier.with_state_dir(dir);
+            }
             return mcp::serve(notifier);
         }
         _ => {}
@@ -170,7 +195,7 @@ fn main() -> anyhow::Result<()> {
                 print_reachability(phone, &reachability);
             }
         }
-        Cmd::Hook { .. } | Cmd::Mcp => unreachable!("handled above"),
+        Cmd::Hook { .. } | Cmd::Mcp { .. } => unreachable!("handled above"),
     }
     Ok(())
 }
