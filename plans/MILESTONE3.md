@@ -98,3 +98,6 @@ there and get the answer back without stopping work.
   Tailscale, asking without blocking. Checked Claude Code's docs for hooks, channels and MCP tasks (above);
   chose hooks for delivery (decision 6). Plan written.
 - 14:42 User: start now, before the desktop app. Stage 1 to a worker (`briefs/m3-s1-ntfy-client.md`).
+- 14:44 Stage 1 merged (`briefs/done/m3-s1-ntfy-client.md`): `claude-notify send` and `reachable`, 29 tests,
+  a live run against a local ntfy 2.38.1 including action buttons. The phone's Tailscale host name is
+  `Cepheus`, offline since 2026-11-20. The phone check waits on the phone's setup.
