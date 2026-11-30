@@ -40,7 +40,14 @@ fn with(input: &str, fields: Value) -> String {
     v.to_string()
 }
 
-/// The Stop fixture in the session of the other fixtures.
+/// The fixtures come from different sessions; these put them in the PostToolUse one's.
+fn prompt() -> String {
+    with(
+        USER_PROMPT_SUBMIT,
+        json!({ "session_id": session_of(POST_TOOL_USE) }),
+    )
+}
+
 fn stop(active: bool) -> String {
     with(
         STOP,
@@ -110,7 +117,7 @@ impl World {
     fn turn_file(&self) -> PathBuf {
         self.state_dir()
             .join("turns")
-            .join(session_of(USER_PROMPT_SUBMIT))
+            .join(session_of(POST_TOOL_USE))
     }
 }
 
@@ -185,7 +192,7 @@ fn user_prompt_submit_records_the_start_and_passes_answers_on() {
     let w = World::new();
     w.ask("q1");
     w.reply("q1", "no", after(20));
-    let out = w.run(USER_PROMPT_SUBMIT, after(30));
+    let out = w.run(&prompt(), after(30));
     assert_eq!(
         out,
         context(
@@ -194,14 +201,14 @@ fn user_prompt_submit_records_the_start_and_passes_answers_on() {
         )
     );
     assert!(w.turn_file().exists());
-    assert_eq!(w.run(USER_PROMPT_SUBMIT, after(40)), Outcome::Recorded);
+    assert_eq!(w.run(&prompt(), after(40)), Outcome::Recorded);
 }
 
 #[test]
 fn stop_blocks_with_undelivered_answers_even_when_already_continuing() {
     for active in [false, true] {
         let w = World::new();
-        w.run(USER_PROMPT_SUBMIT, t0());
+        w.run(&prompt(), t0());
         w.ask("q1");
         w.reply("q1", "yes", after(20));
         let out = w.run(&stop(active), after(300));
@@ -233,7 +240,7 @@ fn stop_blocks_with_undelivered_answers_even_when_already_continuing() {
 #[test]
 fn stop_holds_the_turn_once_for_open_questions() {
     let w = World::new();
-    w.run(USER_PROMPT_SUBMIT, t0());
+    w.run(&prompt(), t0());
     w.ask("q1");
     let Outcome::Block(reason) = w.run(&stop(false), after(185)) else {
         panic!()
@@ -263,7 +270,7 @@ fn stop_holds_the_turn_once_for_open_questions() {
 #[test]
 fn stop_doesnt_hold_for_open_questions_while_already_continuing() {
     let w = World::new();
-    w.run(USER_PROMPT_SUBMIT, t0());
+    w.run(&prompt(), t0());
     w.ask("q1");
     let out = w.run(&stop(true), after(30));
     assert!(matches!(out, Outcome::Ignored(_)), "{out:?}");
@@ -277,7 +284,7 @@ fn without_a_store_the_hooks_behave_as_before() {
         w.run(POST_TOOL_USE, after(10)),
         Outcome::Ignored(_)
     ));
-    w.run(USER_PROMPT_SUBMIT, t0());
+    w.run(&prompt(), t0());
     assert!(matches!(w.run(&stop(false), after(90)), Outcome::Sent(_)));
     assert!(!w.state_dir().join("questions.db").exists());
 }

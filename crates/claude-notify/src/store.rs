@@ -152,7 +152,14 @@ impl Store {
         )
         .with_context(|| format!("opening {}", path.display()))?;
         conn.busy_timeout(Duration::from_secs(1))?;
-        Ok(Some(Self { conn }))
+        // Also `None` for a file without the table: one created, but not yet set up, by
+        // another process.
+        let has_table: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'questions')",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(has_table.then_some(Self { conn }))
     }
 
     pub fn insert(&self, q: &Question) -> anyhow::Result<()> {

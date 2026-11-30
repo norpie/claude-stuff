@@ -108,6 +108,11 @@ fn open_questions_are_held_once() {
 fn a_hook_finds_no_store_where_none_was_made() {
     let dir = tempfile::tempdir().unwrap();
     assert!(Store::open_existing(dir.path()).unwrap().is_none());
+    rusqlite::Connection::open(dir.path().join("questions.db"))
+        .unwrap()
+        .execute_batch("CREATE TABLE other (x)")
+        .unwrap();
+    assert!(Store::open_existing(dir.path()).unwrap().is_none());
     Store::open(dir.path()).unwrap();
     assert!(Store::open_existing(dir.path()).unwrap().is_some());
 }
