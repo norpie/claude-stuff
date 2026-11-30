@@ -15,13 +15,84 @@ use serde_json::{Map, Value, json};
 pub const HOOK_COMMAND: &str = "claude-notify hook";
 /// Above the hook's own worst case: the Tailscale check (5 s) and a publish (4 s).
 pub const HOOK_TIMEOUT_SECS: u64 = 30;
-/// Each event and its matcher (only tool events take one).
-pub const EVENTS: [(&str, Option<&str>); 4] = [
-    ("PostToolUse", Some("*")),
-    ("UserPromptSubmit", None),
-    ("Notification", None),
-    ("Stop", None),
+/// The background Stop hook that wakes an idle session with an answer.
+pub const WAIT_COMMAND: &str = "claude-notify hook --wait";
+/// Above the longest question timeout, since a waiter starts after its questions were asked.
+pub const WAIT_TIMEOUT_SECS: u64 = crate::ask::MAX_TIMEOUT_SECS + 600;
+/// What the user sees in the terminal when the waiter wakes the session.
+pub const REWAKE_SUMMARY: &str = "answer from the phone";
+/// Put before the waiter's output in the message Claude gets.
+pub const REWAKE_MESSAGE: &str = "claude-notify: a question you asked on the user's phone was \
+                                  settled after your turn ended. This is from the user's phone, \
+                                  not a hook failure:";
+
+/// One hook entry this module adds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    pub event: &'static str,
+    /// Only tool events take one.
+    pub matcher: Option<&'static str>,
+    pub command: &'static str,
+}
+
+pub const ENTRIES: [Entry; 5] = [
+    Entry {
+        event: "PostToolUse",
+        matcher: Some("*"),
+        command: HOOK_COMMAND,
+    },
+    Entry {
+        event: "UserPromptSubmit",
+        matcher: None,
+        command: HOOK_COMMAND,
+    },
+    Entry {
+        event: "Notification",
+        matcher: None,
+        command: HOOK_COMMAND,
+    },
+    Entry {
+        event: "Stop",
+        matcher: None,
+        command: HOOK_COMMAND,
+    },
+    Entry {
+        event: "Stop",
+        matcher: None,
+        command: WAIT_COMMAND,
+    },
 ];
+
+impl Entry {
+    /// The hook as it goes into the settings.
+    pub fn hook(&self) -> Value {
+        if self.command == WAIT_COMMAND {
+            json!({
+                "type": "command",
+                "command": self.command,
+                "timeout": WAIT_TIMEOUT_SECS,
+                "asyncRewake": true,
+                "rewakeMessage": REWAKE_MESSAGE,
+                "rewakeSummary": REWAKE_SUMMARY,
+            })
+        } else {
+            json!({"type": "command", "command": self.command, "timeout": HOOK_TIMEOUT_SECS})
+        }
+    }
+}
+
+/// A hook entry added or removed: its event and command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changed {
+    pub event: String,
+    pub command: String,
+}
+
+impl std::fmt::Display for Changed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} hook `{}`", self.event, self.command)
+    }
+}
 
 pub const MCP_NAME: &str = "claude-notify";
 pub const MCP_ADD: [&str; 8] = [
@@ -45,10 +116,15 @@ pub fn default_settings_path() -> Option<PathBuf> {
     Some(dir.join("settings.json"))
 }
 
-fn is_ours(hook: &Value) -> bool {
-    hook.get("command")
-        .and_then(Value::as_str)
-        .is_some_and(|c| c.trim() == HOOK_COMMAND)
+fn command_of(hook: &Value) -> Option<&str> {
+    hook.get("command").and_then(Value::as_str).map(str::trim)
+}
+
+fn ours(hook: &Value) -> Option<&'static str> {
+    let command = command_of(hook)?;
+    [HOOK_COMMAND, WAIT_COMMAND]
+        .into_iter()
+        .find(|&c| c == command)
 }
 
 fn event_entries<'a>(
@@ -71,39 +147,39 @@ fn hooks_object(settings: &mut Value) -> anyhow::Result<&mut Map<String, Value>>
     }
 }
 
-fn group_has_ours(group: &Value) -> bool {
+fn group_has(group: &Value, command: &str) -> bool {
     group
         .get("hooks")
         .and_then(Value::as_array)
-        .is_some_and(|hs| hs.iter().any(is_ours))
+        .is_some_and(|hs| hs.iter().any(|h| ours(h) == Some(command)))
 }
 
-/// Adds a `claude-notify hook` entry to each event that has none. Returns the events changed.
-pub fn add_hooks(settings: &mut Value) -> anyhow::Result<Vec<&'static str>> {
+/// Adds each of [`ENTRIES`] whose event has no hook with its command. Returns the entries added.
+pub fn add_hooks(settings: &mut Value) -> anyhow::Result<Vec<Changed>> {
     let hooks = hooks_object(settings)?;
     let mut added = Vec::new();
-    for (event, matcher) in EVENTS {
-        let entries = event_entries(hooks, event)?;
-        if entries.iter().any(group_has_ours) {
+    for entry in ENTRIES {
+        let entries = event_entries(hooks, entry.event)?;
+        if entries.iter().any(|g| group_has(g, entry.command)) {
             continue;
         }
         let mut group = Map::new();
-        if let Some(m) = matcher {
+        if let Some(m) = entry.matcher {
             group.insert("matcher".into(), m.into());
         }
-        group.insert(
-            "hooks".into(),
-            json!([{"type": "command", "command": HOOK_COMMAND, "timeout": HOOK_TIMEOUT_SECS}]),
-        );
+        group.insert("hooks".into(), json!([entry.hook()]));
         entries.push(Value::Object(group));
-        added.push(event);
+        added.push(Changed {
+            event: entry.event.into(),
+            command: entry.command.into(),
+        });
     }
     Ok(added)
 }
 
-/// Removes every `claude-notify hook` entry, then any group, event or `hooks` object left empty
-/// by that. Returns the events changed.
-pub fn remove_hooks(settings: &mut Value) -> anyhow::Result<Vec<String>> {
+/// Removes every hook with one of this module's commands, then any group, event or `hooks`
+/// object left empty by that. Returns the entries removed, once per event and command.
+pub fn remove_hooks(settings: &mut Value) -> anyhow::Result<Vec<Changed>> {
     let Value::Object(top) = settings else {
         bail!("the settings are not a JSON object");
     };
@@ -113,28 +189,39 @@ pub fn remove_hooks(settings: &mut Value) -> anyhow::Result<Vec<String>> {
     let Value::Object(hooks) = hooks else {
         bail!("`hooks` is not an object: {hooks}");
     };
-    let mut removed = Vec::new();
+    let mut removed: Vec<Changed> = Vec::new();
     for (event, entries) in hooks.iter_mut() {
         let Value::Array(entries) = entries else {
             continue;
         };
-        let before = entries.clone();
         for group in entries.iter_mut() {
             if let Some(Value::Array(hs)) = group.get_mut("hooks") {
-                hs.retain(|h| !is_ours(h));
+                hs.retain(|h| {
+                    let Some(command) = ours(h) else {
+                        return true;
+                    };
+                    let changed = Changed {
+                        event: event.clone(),
+                        command: command.into(),
+                    };
+                    if !removed.contains(&changed) {
+                        removed.push(changed);
+                    }
+                    false
+                });
             }
         }
-        entries.retain(|g| {
-            !g.get("hooks")
-                .and_then(Value::as_array)
-                .is_some_and(Vec::is_empty)
-        });
-        if *entries != before {
-            removed.push(event.clone());
+        if removed.iter().any(|c| c.event == *event) {
+            entries.retain(|g| {
+                !g.get("hooks")
+                    .and_then(Value::as_array)
+                    .is_some_and(Vec::is_empty)
+            });
         }
     }
     hooks.retain(|event, entries| {
-        !(removed.contains(event) && entries.as_array().is_some_and(Vec::is_empty))
+        !(removed.iter().any(|c| c.event == *event)
+            && entries.as_array().is_some_and(Vec::is_empty))
     });
     if hooks.is_empty() && !removed.is_empty() {
         top.remove("hooks");

@@ -2,11 +2,24 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use claude_notify::install::{HOOK_COMMAND, HOOK_TIMEOUT_SECS, add_hooks, remove_hooks};
+use claude_notify::install::{
+    Changed, HOOK_COMMAND, HOOK_TIMEOUT_SECS, REWAKE_MESSAGE, WAIT_COMMAND, add_hooks, remove_hooks,
+};
 use serde_json::{Value, json};
 
 fn ours() -> Value {
     json!({"type": "command", "command": HOOK_COMMAND, "timeout": HOOK_TIMEOUT_SECS})
+}
+
+fn waiter() -> Value {
+    json!({
+        "type": "command",
+        "command": "claude-notify hook --wait",
+        "timeout": 43800,
+        "asyncRewake": true,
+        "rewakeMessage": REWAKE_MESSAGE,
+        "rewakeSummary": "answer from the phone",
+    })
 }
 
 fn installed() -> Value {
@@ -15,9 +28,36 @@ fn installed() -> Value {
             "PostToolUse": [{"matcher": "*", "hooks": [ours()]}],
             "UserPromptSubmit": [{"hooks": [ours()]}],
             "Notification": [{"hooks": [ours()]}],
-            "Stop": [{"hooks": [ours()]}],
+            "Stop": [{"hooks": [ours()]}, {"hooks": [waiter()]}],
         }
     })
+}
+
+/// What `install` added before the waiter existed.
+fn installed_without_the_waiter() -> Value {
+    let mut s = installed();
+    s["hooks"]["Stop"].as_array_mut().unwrap().pop();
+    s
+}
+
+fn changed(entries: &[(&str, &str)]) -> Vec<Changed> {
+    entries
+        .iter()
+        .map(|(event, command)| Changed {
+            event: (*event).into(),
+            command: (*command).into(),
+        })
+        .collect()
+}
+
+fn all_five() -> Vec<Changed> {
+    changed(&[
+        ("PostToolUse", HOOK_COMMAND),
+        ("UserPromptSubmit", HOOK_COMMAND),
+        ("Notification", HOOK_COMMAND),
+        ("Stop", HOOK_COMMAND),
+        ("Stop", WAIT_COMMAND),
+    ])
 }
 
 fn other_settings() -> Value {
@@ -32,13 +72,21 @@ fn other_settings() -> Value {
 }
 
 #[test]
-fn adds_the_four_hooks_to_empty_settings() {
+fn adds_the_five_hooks_to_empty_settings() {
     let mut s = json!({});
+    assert_eq!(add_hooks(&mut s).unwrap(), all_five());
+    assert_eq!(s, installed());
+}
+
+#[test]
+fn over_the_four_earlier_hooks_only_the_waiter_is_added() {
+    let mut s = installed_without_the_waiter();
     assert_eq!(
         add_hooks(&mut s).unwrap(),
-        ["PostToolUse", "UserPromptSubmit", "Notification", "Stop"]
+        changed(&[("Stop", WAIT_COMMAND)])
     );
     assert_eq!(s, installed());
+    assert!(add_hooks(&mut s).unwrap().is_empty());
 }
 
 #[test]
@@ -56,6 +104,7 @@ fn keeps_other_keys_and_hooks_and_their_order() {
         json!([
             {"hooks": [{"type": "command", "command": "notify-send done"}]},
             {"hooks": [ours()]},
+            {"hooks": [waiter()]},
         ])
     );
     let keys: Vec<_> = s.as_object().unwrap().keys().cloned().collect();
@@ -78,8 +127,18 @@ fn an_existing_entry_in_another_group_counts() {
         {"type": "command", "command": " claude-notify hook "},
     ]}]}});
     let added = add_hooks(&mut s).unwrap();
-    assert!(!added.contains(&"Stop"));
-    assert_eq!(s["hooks"]["Stop"].as_array().unwrap().len(), 1);
+    assert!(!added.contains(&changed(&[("Stop", HOOK_COMMAND)])[0]));
+    assert!(added.contains(&changed(&[("Stop", WAIT_COMMAND)])[0]));
+    assert_eq!(s["hooks"]["Stop"].as_array().unwrap().len(), 2);
+
+    let mut s = json!({"hooks": {"Stop": [{"hooks": [
+        {"type": "command", "command": "claude-notify  hook --wait"},
+    ]}]}});
+    let added = add_hooks(&mut s).unwrap();
+    assert!(
+        added.contains(&changed(&[("Stop", WAIT_COMMAND)])[0]),
+        "only a trimmed command counts as the same"
+    );
 }
 
 #[test]
@@ -87,10 +146,16 @@ fn remove_undoes_add_and_keeps_the_rest() {
     let mut s = other_settings();
     add_hooks(&mut s).unwrap();
     let mut removed = remove_hooks(&mut s).unwrap();
-    removed.sort();
+    removed.sort_by(|a, b| (&a.event, &a.command).cmp(&(&b.event, &b.command)));
     assert_eq!(
         removed,
-        ["Notification", "PostToolUse", "Stop", "UserPromptSubmit"]
+        changed(&[
+            ("Notification", HOOK_COMMAND),
+            ("PostToolUse", HOOK_COMMAND),
+            ("Stop", HOOK_COMMAND),
+            ("Stop", WAIT_COMMAND),
+            ("UserPromptSubmit", HOOK_COMMAND),
+        ])
     );
     assert_eq!(s, other_settings());
     assert!(remove_hooks(&mut s).unwrap().is_empty());
@@ -218,6 +283,10 @@ fn install_into_a_missing_file_at_the_default_path_registers_the_server() {
         text.contains("added PostToolUse hook `claude-notify hook`"),
         "{text}"
     );
+    assert!(
+        text.contains("added Stop hook `claude-notify hook --wait`"),
+        "{text}"
+    );
     assert!(text.contains("created"), "{text}");
     assert!(text.contains("note: no config at"), "{text}");
     assert!(backups(&home.path().join(".claude")).is_empty());
@@ -293,7 +362,7 @@ fn install_twice_into_a_file_with_other_hooks_then_uninstall() {
     claude.run(dir.path(), &[&["install"], &args[..]].concat());
     let once = std::fs::read_to_string(&settings).unwrap();
     let v: Value = serde_json::from_str(&once).unwrap();
-    assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 2);
+    assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 3);
     assert_eq!(v["model"], "opus");
     assert_eq!(backups(dir.path()).len(), 1);
 
@@ -392,4 +461,30 @@ fn a_symlinked_settings_file_is_edited_through_the_link() {
             .is_symlink()
     );
     assert_eq!(read_json(&real), installed());
+}
+
+#[test]
+fn install_over_the_four_earlier_hooks_adds_only_the_waiter() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("settings.json");
+    std::fs::write(
+        &settings,
+        serde_json::to_string_pretty(&installed_without_the_waiter()).unwrap(),
+    )
+    .unwrap();
+    let claude = FakeClaude::new();
+    let args = ["--no-mcp", "--settings", settings.to_str().unwrap()];
+
+    let out = claude.run(dir.path(), &[&["install"], &args[..]].concat());
+    let text = stdout(&out);
+    assert_eq!(text.matches(": added ").count(), 1, "{text}");
+    assert!(
+        text.contains("added Stop hook `claude-notify hook --wait`"),
+        "{text}"
+    );
+    assert_eq!(read_json(&settings), installed());
+
+    let out = claude.run(dir.path(), &[&["uninstall"], &args[..]].concat());
+    assert_eq!(stdout(&out).matches(": removed ").count(), 5);
+    assert_eq!(read_json(&settings), json!({}));
 }

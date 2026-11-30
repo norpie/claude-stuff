@@ -13,6 +13,8 @@ use claude_notify::ntfy::{self, Message, Published};
 use claude_notify::origin::Origin;
 use claude_notify::process;
 use claude_notify::reachability::{self, Reachability};
+use claude_notify::wait::{self, Waited};
+use jiff::Timestamp;
 
 #[derive(Parser)]
 #[command(
@@ -59,11 +61,17 @@ enum Cmd {
         json: bool,
     },
     /// Run as a Claude Code hook: reads the hook's JSON on stdin, prints only JSON for Claude
-    /// Code (answers from the phone, or a reason to keep the turn going), always exits 0.
+    /// Code (answers from the phone, or a reason to keep the turn going), exits 0 except with
+    /// `--wait`.
     Hook {
         /// Where turn starts and questions are kept [default: $XDG_STATE_HOME/claude-notify].
         #[arg(long)]
         state_dir: Option<PathBuf>,
+        /// As a Stop hook with `asyncRewake`: wait for the session's open questions, and exit 2
+        /// with the first answers or timeouts on stderr, which wakes the session. Exits 0 when
+        /// there is nothing to pass on.
+        #[arg(long)]
+        wait: bool,
     },
     /// Serve `notify`, `reachable`, `ask` and `answer` over MCP on stdio.
     Mcp {
@@ -71,8 +79,9 @@ enum Cmd {
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
-    /// Add the hooks (PostToolUse, UserPromptSubmit, Notification, Stop) to Claude Code's
-    /// settings, keeping everything else there, and register the MCP server for the user.
+    /// Add the hooks (PostToolUse, UserPromptSubmit, Notification, Stop, and the waiting Stop
+    /// hook) to Claude Code's settings, keeping everything else there, and register the MCP
+    /// server for the user.
     Install(InstallArgs),
     /// Remove what `install` added.
     Uninstall(InstallArgs),
@@ -118,21 +127,44 @@ fn config_path(given: Option<PathBuf>) -> anyhow::Result<PathBuf> {
     }
 }
 
+fn hook_env(state_dir: Option<PathBuf>) -> anyhow::Result<(String, hook::Env)> {
+    let mut input = String::new();
+    std::io::stdin()
+        .read_to_string(&mut input)
+        .context("reading stdin")?;
+    let state_dir = match state_dir {
+        Some(d) => d,
+        None => hook::default_state_dir()
+            .context("neither XDG_STATE_HOME nor HOME is set; pass --state-dir")?,
+    };
+    Ok((input, hook::Env::new(state_dir)))
+}
+
+/// Exit code 2 is only for answers: Claude Code shows the stderr of an `asyncRewake` hook that
+/// exits 2 to Claude as a message, so errors and skips go out with 0.
+fn hook_wait(state_dir: Option<PathBuf>) -> i32 {
+    let result = hook_env(state_dir)
+        .and_then(|(input, ctx)| wait::wait(&input, &ctx, Timestamp::now, &wait::Options::new()));
+    match result {
+        Ok(Waited::Settled(text)) => {
+            eprintln!("{text}");
+            2
+        }
+        Ok(Waited::Done(why)) => {
+            eprintln!("claude-notify hook --wait: {why}");
+            0
+        }
+        Err(e) => {
+            eprintln!("claude-notify hook --wait: {e:#}");
+            0
+        }
+    }
+}
+
 /// A hook must never break the session, so every failure ends here as a line on stderr.
 fn hook(config: Option<PathBuf>, state_dir: Option<PathBuf>) {
-    let result = (|| {
-        let mut input = String::new();
-        std::io::stdin()
-            .read_to_string(&mut input)
-            .context("reading stdin")?;
-        let state_dir = match state_dir {
-            Some(d) => d,
-            None => hook::default_state_dir()
-                .context("neither XDG_STATE_HOME nor HOME is set; pass --state-dir")?,
-        };
-        let ctx = hook::Env::new(state_dir);
-        hook::run(&input, &ctx, || Config::load(&config_path(config)?))
-    })();
+    let result = hook_env(state_dir)
+        .and_then(|(input, ctx)| hook::run(&input, &ctx, || Config::load(&config_path(config)?)));
     match result {
         Ok(Outcome::Ignored(why)) => eprintln!("claude-notify hook: skipped: {why}"),
         Ok(outcome) => {
@@ -147,7 +179,14 @@ fn hook(config: Option<PathBuf>, state_dir: Option<PathBuf>) {
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Cmd::Hook { state_dir } => {
+        Cmd::Hook {
+            state_dir,
+            wait: true,
+        } => std::process::exit(hook_wait(state_dir)),
+        Cmd::Hook {
+            state_dir,
+            wait: false,
+        } => {
             hook(cli.config, state_dir);
             return Ok(());
         }
@@ -254,8 +293,8 @@ fn print_edit<E: std::fmt::Display>(
         return;
     }
     let verb = if dry_run { verb.0 } else { verb.1 };
-    for event in &edited.events {
-        println!("{path}: {verb} {event} hook `{}`", install::HOOK_COMMAND);
+    for entry in &edited.events {
+        println!("{path}: {verb} {entry}");
     }
     if let Some(backup) = &edited.backup {
         println!("{path}: backup at {}", backup.display());

@@ -223,8 +223,9 @@ impl Notifier {
             })
             .map_err(|e| format!("sent, but not stored: {e:#}"))?;
         let delivery = if self.session.is_some() || self.process.is_some() {
-            "Keep working: the answer is added to your context after a tool call once the user \
-             taps an option, or as timed out"
+            "Keep working, or end your turn: once the user taps an option, or the question times \
+             out, it is added to your context after your next tool call, or comes as a new \
+             message if your turn has ended"
         } else {
             "This server doesn't know its Claude Code session, so the answer isn't passed on by \
              itself: call `answer` for it"
@@ -379,7 +380,8 @@ impl NotifyServer {
                        without stopping work. Returns an id at once; keep working on what \
                        doesn't depend on the answer. The answer is added to your context after \
                        a later tool call once the user taps a button (or as timed out after \
-                       timeout_secs), and you can wait for it with `answer`. When the phone \
+                       timeout_secs), or comes as a new message if your turn has ended by \
+                       then; you can also wait for it with `answer`. When the phone \
                        isn't reachable nothing is sent and it returns `unreachable`: go on with \
                        your default."
     )]
