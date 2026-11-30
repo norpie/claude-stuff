@@ -153,4 +153,7 @@ there and get the answer back without stopping work.
   Stage 5 is left.
 - 16:29 Stage 5 started. A throwaway Stop hook with `asyncRewake: true` (sleep 30 s, then exit 2) woke this
   idle session at 16:28 with its stderr as a system reminder, so channels aren't needed. The real waiter to a
-  worker (`briefs/m3-s5-rewake.md`).
+  worker (`briefs/done/m3-s5-rewake.md`).
+- 16:39 Stage 5's waiter merged (`briefs/done/m3-s5-rewake.md`): `claude-notify hook --wait`, a fifth hook
+  entry (Stop, `asyncRewake`, timeout 12 h 10 min), the newest waiter per Claude Code process taking over.
+  279 tests on main. Left: the live check in a real idle session, and `install` again on each machine.

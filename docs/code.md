@@ -37,4 +37,7 @@
   - `src/store.rs`: questions and answers in SQLite, shared by the server and the hooks.
   - `src/process.rs`: the Claude Code process a question belongs to (survives `/clear`).
   - `src/origin.rs`: host and project names for message titles.
-  - `src/install.rs`: merging the hooks into Claude Code's `settings.json` and registering the MCP server.
+  - `src/wait.rs`: `claude-notify hook --wait`, the background Stop hook that wakes an idle session with an
+    answer.
+  - `src/install.rs`: merging the hooks (`ENTRIES`) into Claude Code's `settings.json` and registering the MCP
+    server.

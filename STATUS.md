@@ -1,4 +1,4 @@
-# Status (2026-11-30 16:29)
+# Status (2026-11-30 16:39)
 
 Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
 is described in `docs/code.md`.
@@ -6,7 +6,7 @@ is described in `docs/code.md`.
 ## Now
 
 - The lead: waits for a week of readings (about 2026-12-06) for stage 4's backtest.
-- Workers: one, on milestone 3 stage 5 (`briefs/m3-s5-rewake.md`): the waiter that wakes an idle session.
+- Workers: none.
 - Waiting on you: run `claude mcp add -s user claude-usage -- claude-usage mcp` on mars if not done. Decision 9 in `plans/MILESTONE1.md` is a default you may change.
 
 ## Milestones
@@ -56,5 +56,5 @@ is described in `docs/code.md`.
     - [x] Deployed on mars; a session there asked and got the tapped answer
   - [ ] 5. Waking an idle session
     - [x] An `asyncRewake` hook wakes an idle session (checked by hand)
-    - [ ] The waiter, installed by `claude-notify install`
+    - [x] The waiter, installed by `claude-notify install` (merged; needs the new build and `install` again on each machine)
     - [ ] Checked live: an answer wakes an idle session
