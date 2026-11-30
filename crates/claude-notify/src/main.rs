@@ -26,7 +26,7 @@ use jiff::Timestamp;
                   topics, carried by the question's buttons), `reply_topic_prefix` (default \
                   \"claude-reply-\"), `long_turn_secs` (default 120: shorter turns don't send \
                   \"turn finished\") and `[hooks]` with `notification` and `stop` (both default \
-                  true).\n\nState (questions, turn starts): $XDG_STATE_HOME/claude-notify."
+                  false; `notification` also needs a Notification hook added by hand).\n\nState (questions, turn starts): $XDG_STATE_HOME/claude-notify."
 )]
 struct Cli {
     /// Config file [default: $XDG_CONFIG_HOME/claude-notify/config.toml].
@@ -79,7 +79,7 @@ enum Cmd {
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
-    /// Add the hooks (PostToolUse, UserPromptSubmit, Notification, Stop, and the waiting Stop
+    /// Add the hooks (PostToolUse, UserPromptSubmit, Stop, and the waiting Stop
     /// hook) to Claude Code's settings, keeping everything else there, and register the MCP
     /// server for the user.
     Install(InstallArgs),

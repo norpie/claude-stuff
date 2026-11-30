@@ -29,21 +29,14 @@ pub struct Config {
     pub hooks: Hooks,
 }
 
-/// Which hook events send anything (`[hooks]`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+/// Which hook events send anything (`[hooks]`). Both are off unless set: the phone only gets what
+/// Claude chooses to send through the MCP tools.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Hooks {
+    /// Needs a `Notification` hook running `claude-notify hook`, which `install` doesn't add.
     pub notification: bool,
     pub stop: bool,
-}
-
-impl Default for Hooks {
-    fn default() -> Self {
-        Self {
-            notification: true,
-            stop: true,
-        }
-    }
 }
 
 #[derive(Deserialize)]

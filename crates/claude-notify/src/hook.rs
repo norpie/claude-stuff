@@ -4,10 +4,11 @@
 //! - `UserPromptSubmit` records when the turn started, per session, under the state dir, and
 //!   passes on the session's answers from the phone, as `PostToolUse` does.
 //! - `PostToolUse` adds the answers (and timeouts) not yet passed on to Claude's context.
-//! - `Notification` sends "waiting for you" with Claude Code's message.
+//! - `Notification` sends "waiting for you" with Claude Code's message, when `[hooks]
+//!   notification` is on.
 //! - `Stop` keeps the turn going with answers not yet passed on, or once for questions still
-//!   open; otherwise it sends "turn finished" when the turn ran at least `long_turn_secs`, and
-//!   removes the start record.
+//!   open; otherwise, when `[hooks] stop` is on, it sends "turn finished" when the turn ran at
+//!   least `long_turn_secs`. Either way it removes the start record.
 //!
 //! `claude-notify hook --wait` is a second Stop hook, run in the background: see [`crate::wait`].
 //!

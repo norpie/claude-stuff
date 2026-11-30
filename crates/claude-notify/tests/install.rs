@@ -27,7 +27,6 @@ fn installed() -> Value {
         "hooks": {
             "PostToolUse": [{"matcher": "*", "hooks": [ours()]}],
             "UserPromptSubmit": [{"hooks": [ours()]}],
-            "Notification": [{"hooks": [ours()]}],
             "Stop": [{"hooks": [ours()]}, {"hooks": [waiter()]}],
         }
     })
@@ -50,11 +49,10 @@ fn changed(entries: &[(&str, &str)]) -> Vec<Changed> {
         .collect()
 }
 
-fn all_five() -> Vec<Changed> {
+fn all_four() -> Vec<Changed> {
     changed(&[
         ("PostToolUse", HOOK_COMMAND),
         ("UserPromptSubmit", HOOK_COMMAND),
-        ("Notification", HOOK_COMMAND),
         ("Stop", HOOK_COMMAND),
         ("Stop", WAIT_COMMAND),
     ])
@@ -72,14 +70,14 @@ fn other_settings() -> Value {
 }
 
 #[test]
-fn adds_the_five_hooks_to_empty_settings() {
+fn adds_the_four_hooks_to_empty_settings() {
     let mut s = json!({});
-    assert_eq!(add_hooks(&mut s).unwrap(), all_five());
+    assert_eq!(add_hooks(&mut s).unwrap(), all_four());
     assert_eq!(s, installed());
 }
 
 #[test]
-fn over_the_four_earlier_hooks_only_the_waiter_is_added() {
+fn over_the_earlier_hooks_only_the_waiter_is_added() {
     let mut s = installed_without_the_waiter();
     assert_eq!(
         add_hooks(&mut s).unwrap(),
@@ -150,7 +148,6 @@ fn remove_undoes_add_and_keeps_the_rest() {
     assert_eq!(
         removed,
         changed(&[
-            ("Notification", HOOK_COMMAND),
             ("PostToolUse", HOOK_COMMAND),
             ("Stop", HOOK_COMMAND),
             ("Stop", WAIT_COMMAND),
@@ -163,6 +160,15 @@ fn remove_undoes_add_and_keeps_the_rest() {
     let mut s = json!({});
     add_hooks(&mut s).unwrap();
     remove_hooks(&mut s).unwrap();
+    assert_eq!(s, json!({}));
+}
+
+#[test]
+fn remove_takes_the_notification_hook_an_older_install_added() {
+    let mut s = installed();
+    s["hooks"]["Notification"] = json!([{"hooks": [ours()]}]);
+    let removed = remove_hooks(&mut s).unwrap();
+    assert!(removed.contains(&changed(&[("Notification", HOOK_COMMAND)])[0]));
     assert_eq!(s, json!({}));
 }
 
@@ -399,9 +405,10 @@ fn dry_run_writes_nothing_and_runs_nothing() {
         ],
     );
     let text = stdout(&out);
-    for event in ["PostToolUse", "UserPromptSubmit", "Notification", "Stop"] {
+    for event in ["PostToolUse", "UserPromptSubmit", "Stop"] {
         assert!(text.contains(&format!("would add {event} hook")), "{text}");
     }
+    assert!(!text.contains("Notification"), "{text}");
     assert!(text.contains("would run"), "{text}");
     assert_eq!(
         std::fs::read_to_string(&settings).unwrap(),
@@ -464,7 +471,7 @@ fn a_symlinked_settings_file_is_edited_through_the_link() {
 }
 
 #[test]
-fn install_over_the_four_earlier_hooks_adds_only_the_waiter() {
+fn install_over_the_earlier_hooks_adds_only_the_waiter() {
     let dir = tempfile::tempdir().unwrap();
     let settings = dir.path().join("settings.json");
     std::fs::write(
@@ -485,6 +492,6 @@ fn install_over_the_four_earlier_hooks_adds_only_the_waiter() {
     assert_eq!(read_json(&settings), installed());
 
     let out = claude.run(dir.path(), &[&["uninstall"], &args[..]].concat());
-    assert_eq!(stdout(&out).matches(": removed ").count(), 5);
+    assert_eq!(stdout(&out).matches(": removed ").count(), 4);
     assert_eq!(read_json(&settings), json!({}));
 }

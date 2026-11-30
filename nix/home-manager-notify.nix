@@ -74,7 +74,8 @@ in
       type = lib.types.nullOr lib.types.ints.positive;
       default = null;
       description = ''
-        A turn that ran at least this long sends "turn finished" when it ends. Null: the binary's
+        With `[hooks] stop` on (off by default), a turn that ran at least this long sends "turn
+        finished" when it ends. Null: the binary's
         default (120).
       '';
     };

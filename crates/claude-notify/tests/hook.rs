@@ -27,6 +27,8 @@ struct World {
     stub: Stub,
 }
 
+const HOOKS_ON: &str = "[hooks]\nnotification = true\nstop = true";
+
 impl World {
     fn new() -> Self {
         Self {
@@ -49,8 +51,14 @@ impl World {
         }
     }
 
+    /// `extra` without a `[hooks]` table gets [`HOOKS_ON`].
     fn config(&self, extra: &str) -> Config {
-        Config::load(&write_config(self.dir.path(), &self.stub.base, extra)).unwrap()
+        let extra = if extra.contains("[hooks]") {
+            extra.to_owned()
+        } else {
+            format!("{extra}\n{HOOKS_ON}")
+        };
+        Config::load(&write_config(self.dir.path(), &self.stub.base, &extra)).unwrap()
     }
 
     fn run(&self, input: &str, now: Timestamp, extra: &str) -> Outcome {
@@ -336,7 +344,7 @@ fn run_binary(args: &[&str], config: &Path, state_dir: &Path, input: &str) -> Ru
 #[test]
 fn the_binary_sends_and_prints_nothing() {
     let w = World::new();
-    let config = write_config(w.dir.path(), &w.stub.base, "");
+    let config = write_config(w.dir.path(), &w.stub.base, HOOKS_ON);
     let run = run_binary(&[], &config, &w.state_dir(), NOTIFICATION);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert_eq!(run.stdout, "");
@@ -351,7 +359,7 @@ fn the_binary_sends_and_prints_nothing() {
 #[test]
 fn the_binary_exits_0_silently_when_ntfy_is_down() {
     let w = World::new();
-    let config = write_config(w.dir.path(), DOWN, "");
+    let config = write_config(w.dir.path(), DOWN, HOOKS_ON);
     let run = run_binary(&[], &config, &w.state_dir(), NOTIFICATION);
     assert_eq!(run.code, Some(0));
     assert_eq!(run.stdout, "");
@@ -363,7 +371,7 @@ fn the_binary_exits_0_silently_when_ntfy_is_down() {
 fn the_binary_exits_0_silently_when_ntfy_refuses() {
     let w = World::new();
     let stub = Stub::answering("403 Forbidden");
-    let config = write_config(w.dir.path(), &stub.base, "");
+    let config = write_config(w.dir.path(), &stub.base, HOOKS_ON);
     let run = run_binary(&[], &config, &w.state_dir(), NOTIFICATION);
     assert_eq!((run.code, run.stdout.as_str()), (Some(0), ""));
     assert!(run.stderr.contains("HTTP 403"), "{}", run.stderr);

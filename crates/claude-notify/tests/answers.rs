@@ -87,7 +87,11 @@ impl World {
     }
 
     fn run(&self, input: &str, now: Timestamp) -> Outcome {
-        let config = write_config(self.dir.path(), &self.stub.base, "long_turn_secs = 60");
+        let config = write_config(
+            self.dir.path(),
+            &self.stub.base,
+            "long_turn_secs = 60\n[hooks]\nstop = true",
+        );
         hook::run(input, &self.env(now), || Config::load(&config)).unwrap()
     }
 

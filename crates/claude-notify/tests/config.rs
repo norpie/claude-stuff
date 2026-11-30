@@ -80,7 +80,7 @@ fn unknown_field_is_an_error() {
 }
 
 #[test]
-fn hook_settings_default_on_with_a_two_minute_threshold() {
+fn hook_settings_default_off_with_a_two_minute_threshold() {
     let c = Config::parse(
         r#"server = "http://localhost""#,
         Path::new("/x/config.toml"),
@@ -91,8 +91,8 @@ fn hook_settings_default_on_with_a_two_minute_threshold() {
     assert_eq!(
         c.hooks,
         Hooks {
-            notification: true,
-            stop: true
+            notification: false,
+            stop: false
         }
     );
 }
@@ -100,12 +100,12 @@ fn hook_settings_default_on_with_a_two_minute_threshold() {
 #[test]
 fn hook_settings_can_be_set() {
     let c = Config::parse(
-        "server = \"http://localhost\"\nlong_turn_secs = 300\n[hooks]\nstop = false",
+        "server = \"http://localhost\"\nlong_turn_secs = 300\n[hooks]\nstop = true",
         Path::new("/x/config.toml"),
     )
     .unwrap();
     assert_eq!(c.long_turn_secs, 300);
-    assert!(c.hooks.notification && !c.hooks.stop);
+    assert!(!c.hooks.notification && c.hooks.stop);
 }
 
 #[test]

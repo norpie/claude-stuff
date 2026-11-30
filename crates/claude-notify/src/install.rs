@@ -35,7 +35,7 @@ pub struct Entry {
     pub command: &'static str,
 }
 
-pub const ENTRIES: [Entry; 5] = [
+pub const ENTRIES: [Entry; 4] = [
     Entry {
         event: "PostToolUse",
         matcher: Some("*"),
@@ -43,11 +43,6 @@ pub const ENTRIES: [Entry; 5] = [
     },
     Entry {
         event: "UserPromptSubmit",
-        matcher: None,
-        command: HOOK_COMMAND,
-    },
-    Entry {
-        event: "Notification",
         matcher: None,
         command: HOOK_COMMAND,
     },
