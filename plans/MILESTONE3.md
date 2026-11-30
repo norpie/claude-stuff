@@ -116,3 +116,11 @@ there and get the answer back without stopping work.
   record) logs nothing, which made that slow to tell apart. For stage 3: Stop has to decide whether it
   blocks before sending `turn finished`.
 - 15:21 Stage 3 to a worker (`briefs/m3-s3-ask-answer.md`).
+- 15:47 Stage 3 merged (`briefs/done/m3-s3-ask-answer.md`), 252 tests on `main`. Changes from the plan: Stop
+  continues the turn with `additionalContext` rather than `decision: "block"` (which shows the user a hook
+  error); questions link to the session by `CLAUDE_CODE_SESSION_ID` and by the Claude Code process, since
+  `/clear` gives the hooks a new session id while the MCP server keeps the old one. Checked by the lead on the
+  phone: a `claude -p` session asked on topic `claude`, the user tapped `green`, and the session reported it
+  after its first `sleep 20` without calling `answer`. Open: old questions are never pruned; ntfy has no
+  free-text answers (its actions are `view`, `broadcast`, `http`, `copy`). Stage 4 registers PostToolUse (all
+  tools), UserPromptSubmit, Notification and Stop on `claude-notify hook`.

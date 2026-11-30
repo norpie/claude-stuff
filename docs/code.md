@@ -30,5 +30,8 @@
   - `src/ntfy.rs`: publishing in ntfy's JSON form, with action buttons; the token is redacted in `Debug`.
   - `src/reachability.rs`: the phone's state from `tailscale status --json`.
   - `src/hook.rs`: `claude-notify hook`, dispatching on `hook_event_name`; turn starts under the state dir.
-  - `src/mcp.rs`: the `notify` and `reachable` tools.
+  - `src/mcp.rs`: the `notify`, `reachable`, `ask` and `answer` tools, and the reply-topic polling.
+  - `src/ask.rs`: publishing a question with its buttons.
+  - `src/store.rs`: questions and answers in SQLite, shared by the server and the hooks.
+  - `src/process.rs`: the Claude Code process a question belongs to (survives `/clear`).
   - `src/origin.rs`: host and project names for message titles.
