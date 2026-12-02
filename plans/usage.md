@@ -111,7 +111,7 @@ Per limit, from the samples and the token history:
    `custom/claude` to `~/.config/waybar/config.jsonc` and its styles. Exit: the module shows in the bar
    with the tooltip, including the blocked and stale cases.
    - [x] In the bar
-   - [ ] The tooltip, for the user to check
+   - [x] The tooltip, checked by the user (2026-12-02)
 6. **Nix packaging** (done). Flake package and home-manager module here. Then the lead asks the user to publish
    the repo and waits; with the remote in place, the input and module are enabled in `~/repos/nix`. The user switches. Exit: the service runs from the nix build.
    - [x] Package and home-manager module in this repo
@@ -137,14 +137,14 @@ Per limit, from the samples and the token history:
    - [x] Deployed on jupiter and mars
    - [x] Hosts poll staggered, so only one calls the API; deployed
    - [x] The exit checked with real machines (one host polls, the other skips)
-8. **Usage per project and an MCP server** (in progress). Token buckets carry the project (the git root of the request's
+8. **Usage per project and an MCP server** (done). Token buckets carry the project (the git root of the request's
    `cwd`, worktrees mapped to their repo) through ingest, store and the shared files, and `claude-usage mcp`
    serves `usage_now`, `usage_history`, `usage_by_model` and `usage_by_project` over stdio to Claude Code
    sessions, reading only `state.json` and the database. Registered per machine with
    `claude mcp add -s user`. Exit: a Claude Code session answers "how much of my week did this repo use"
    and "when do I run out" from the tools on jupiter.
    - [x] Projects in the token data; `claude-usage mcp` with four tools
-   - [ ] Deployed and registered on jupiter and mars; a session answers from the tools
+   - [x] Deployed and in use (user, 2026-12-02)
 
 `desktop` (the desktop app) needs this one closed.
 
@@ -311,3 +311,5 @@ Per limit, from the samples and the token history:
   is 9–50× past weeks'; the borrowed profile lacks the elsewhere series; MCP doesn't show `borrowed_share`.
 - 2026-11-30 12:37: scoped-profile deployed on jupiter (lock `cf6ff99`). First state: Fable 18% now,
   76% ± 26 at reset, borrowed share 0.55, upper bound crossing Wed 22:40 local; weekly 20%, 74% ± 23.
+- 2026-12-02 21:31 User: deployed and in use for a couple of days; the tooltip is fine. Stage 5 and 8 closed.
+  Only stage 4's backtest is left (about 12-06). `desktop` starts now, on stage 3.

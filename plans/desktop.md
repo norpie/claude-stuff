@@ -1,0 +1,86 @@
+# Plan: `desktop`, usage window (2026-12-02)
+
+PLAN.md's `desktop`: a small floating window with the usage figures and their history, opened from the waybar
+module. An expanded view of `claude-usage`, nothing else.
+
+## Where it starts
+
+- `claude-usage` is deployed and in daily use. The daemon writes `state.json` (limits, forecasts, factors,
+  resets, ingest and sharing state; `version` 2) and `usage.db` under `~/.local/state/claude-usage/`. The MCP
+  server reads only these two, with `Store::open_read_only`; the app does the same.
+- The history the charts need is in the store: API readings per limit over time, token buckets per minute by
+  model, kind, host and project, and the "elsewhere" stream.
+- The crate is a library plus one binary (`src/lib.rs`, `src/main.rs`), so a second crate can use its store and
+  state types.
+- The desktop is Hyprland on Wayland. The waybar entry is `custom/claude` (`exec: claude-usage waybar`) in
+  `~/.config/waybar/config.jsonc`, with no `on-click` yet; its CSS is Catppuccin Mocha
+  (`contrib/waybar/`).
+
+## Decisions
+
+1. **Scope (user, 2026-12-02).** Usage only: an expanded monitor. Nothing from `claude-notify` or the session hub
+   (`investigations/APP_HUB.md`).
+2. **Content (user, 2026-12-02).** Mostly graphs. The main one is a stacked line chart of usage per model over
+   time. Also the current limits and the forecast, as in the tooltip, but given more room.
+3. **Form (user, 2026-12-02).** A small floating window opened by clicking the waybar module, bigger than the
+   tooltip and far from full screen. It can stay floating beside the work. Clicking the module again closes it
+   (default).
+4. **Look (user, 2026-12-02).** It must look really good and feel like a Claude/Anthropic thing. The user leaves
+   the toolkit to the lead and judges by eye.
+5. **Read-only, live (user, 2026-12-02).** No actions. It updates as the daemon writes, without being reopened.
+6. **Packaging (user, 2026-12-02).** It comes as part of `claude-usage`: the same nix package and home-manager
+   module, a new feature rather than a separate tool.
+7. **Needs (user, 2026-12-02).** `usage` stage 3 (the data exists); stage 4's backtest is not waited on.
+8. **The exit (user, 2026-12-02).** The window shows the history and the rest of decision 2 with live figures,
+   runs from the nix build, and the user likes how it looks and feels.
+9. **Toolkit (lead, default).** Tauri 2: a Rust shell around a webview, with the UI in HTML, CSS and SVG.
+   Decision 4 put the look first, and a web UI gives the most control over it: type, spacing, soft shadows,
+   animated transitions, and charts with hover readouts. It also lets the design be tried in a plain browser
+   before any packaging. Against: webkitgtk is a heavy dependency, and Tauri has to be packaged with nix. To
+   keep the build plain `cargo`, the frontend is static files with no npm or bundler, embedded in the binary, and
+   the charts are hand-drawn SVG or a vendored small library (uPlot) rather than a node toolchain. The other
+   toolkits considered (egui, iced, gtk4/relm4, slint) need far more work for the same polish, and gtk4 looks
+   GNOME, not Claude.
+10. **Shape in the code (lead, default).** A new crate `crates/claude-usage-app` with its own binary
+    `claude-usage-app`, using `claude-usage` as a library. The daemon's binary stays free of webkitgtk. The nix
+    package builds both binaries into one output, and the waybar entry gets
+    `on-click: claude-usage-app --toggle`.
+11. **Visual language (lead, default, for the user to judge at stage 1).** Claude's palette: warm ivory
+    background and slate text in light mode, warm near-black (claude.ai's dark) in dark mode, the clay orange
+    as the one accent. Per-model colors come from the same warm family (clay, sand, olive, slate blue) rather
+    than a rainbow. Serif headings and a clean sans for figures, from free fonts close to Anthropic's (their own
+    are proprietary), bundled with the app. No Anthropic logo or wordmark; a small generic mark if any. It
+    follows the system's light or dark setting.
+
+## Stages
+
+1. **Design study** (next). The window's HTML, CSS and charts alone, opened in a browser on a JSON export of
+   real data (current `state.json` plus a history query from a copy of `usage.db`), at the intended window size.
+   Two or three variants of layout and palette if the first doesn't land. The look is settled here, before
+   anything is wired, since decision 8 is judged by eye. Exit: the user picks a variant and says what to change.
+   - [ ] The data the views need, written down as one JSON shape (history per model, readings per limit,
+     forecasts, resets)
+   - [ ] An export of that shape from real data
+   - [ ] The page, light and dark, at window size
+   - [ ] The user's verdict
+2. **The app.** `crates/claude-usage-app`: the Tauri shell with the stage 1 frontend embedded, reading
+   `state.json` and the store read-only into the stage 1 shape, pushing updates when `state.json` changes (file
+   watch). Single instance: `--toggle` opens the window, or closes it if open. The dev shell gets webkitgtk and
+   the other libraries. Tests on the data queries. Exit: `cargo run -p claude-usage-app` shows the window with
+   live data, updating when the daemon polls.
+   - [ ] Crate, window, embedded frontend
+   - [ ] Data from `state.json` and the store, in the stage 1 shape
+   - [ ] Live updates on file change
+   - [ ] `--toggle`, single instance
+3. **Packaging and the bar.** Both binaries in the `claude-usage` nix package (webkitgtk, GTK wrapping), the
+   module unchanged or with an option if one is needed, the waybar `on-click` in `contrib/waybar/` and in the
+   user's config, a Hyprland window rule (float, size, position near the bar) documented and applied. The user
+   updates the input and switches. Exit: a click on the module opens the window from the nix build.
+4. **Polish.** What the user wants changed after using it for a while. Exit: decision 8.
+
+## Left open
+
+## Log
+
+- 21:31 Brainstorm with the user: decisions 1–8. The lead chose Tauri with a static web frontend (decision 9)
+  and set the crate shape and visual language as defaults (10, 11).

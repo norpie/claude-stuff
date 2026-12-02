@@ -15,14 +15,16 @@ installed through nix. Stages in `usage.md`.
 - Exit: the module shows live numbers from the nix-installed daemon, and the predictor's backtest, scored on
   recorded API samples, beats the linear pace.
 
-## `desktop`: desktop app (was 2)
+## `desktop`: usage window (was 2)
 
-A small app showing the same information persistently.
+A small floating window with the usage figures and their history (a stacked chart per model), opened from the
+waybar module, shipped in the `claude-usage` package. Stages in `desktop.md`.
 
-- State: draft
-- Needs: `usage`
+- State: active
+- Needs: `usage` (stage 3: the data exists)
 - Optional: none
-- Exit: to be planned.
+- Exit: the window shows the history and live figures from the nix build, and the user likes its look and
+  feel.
 
 ## `notify`: notifications to the phone (was 3)
 
