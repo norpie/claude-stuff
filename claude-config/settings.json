@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "syncClaudeAiSkills": false,
+  "env": {
+    "BASH_DEFAULT_TIMEOUT_MS": "120000",
+    "BASH_MAX_TIMEOUT_MS": "2700000"
+  },
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "permissions": {
+    "allow": [],
+    "deny": [
+      "Artifact",
+      "Workflow",
+      "ScheduleWakeup",
+      "SendFeedback"
+    ],
+    "ask": [],
+    "defaultMode": "default"
+  },
+  "model": "opus",
+  "disableClaudeAiConnectors": true,
+  "skillOverrides": {
+    "ship": "off",
+    "steward": "off",
+    "claude-approvals": "off",
+    "security-review": "off",
+    "init": "off",
+    "schedule": "off",
+    "loop": "off",
+    "keybindings-help": "off",
+    "plugin-authoring": "off",
+    "artifact-design": "off",
+    "artifact-diagramming": "off",
+    "artifact-capabilities": "off",
+    "workflow-authoring": "off",
+    "run": "off",
+    "code-review": "user-invocable-only",
+    "simplify": "user-invocable-only",
+    "fewer-permission-prompts": "user-invocable-only",
+    "update-config": "user-invocable-only",
+    "dataviz": "name-only",
+    "claude-api": "name-only"
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "claude-notify hook",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "claude-notify hook --wait",
+            "timeout": 43800,
+            "asyncRewake": true,
+            "rewakeMessage": "claude-notify: a question you asked on the user's phone was settled after your turn ended. This is from the user's phone, not a hook failure:",
+            "rewakeSummary": "answer from the phone"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "claude-notify hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "claude-notify hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  },
+  "worktree": {
+    "baseRef": "fresh"
+  },
+  "enableArtifact": false,
+  "enableWorkflows": false,
+  "statusLine": {
+    "type": "command",
+    "command": "input=$(cat); username=$(whoami); hostname=$(hostname -s); directory=$(echo \"$input\" | jq -r '.workspace.current_dir'); time=$(date +%H:%M); git_branch=\"\"; if git -C \"$directory\" rev-parse --git-dir >/dev/null 2>&1; then branch=$(git -C \"$directory\" -c gc.autodetach=false branch --show-current 2>/dev/null); if [ -n \"$branch\" ]; then git_branch=\" on $(printf '\\033[1;38;5;219m%s\\033[0m' \"$branch\")\"; fi; fi; case \"$directory\" in \"$HOME\") directory=\"~\";; \"$HOME\"/*) directory=\"~${directory#$HOME}\";; esac; printf '\\033[1;38;5;219m%s\\033[0m at \\033[1;38;5;219m%s\\033[0m in \\033[1;38;5;219m%s\\033[0m%s at \\033[1;38;5;219m%s\\033[0m' \"$username\" \"$hostname\" \"$directory\" \"$git_branch\" \"$time\""
+  },
+  "enabledPlugins": {
+    "pyright-lsp@claude-plugins-official": true,
+    "rust-analyzer-lsp@claude-plugins-official": true,
+    "self-compact@claude-stuff": true
+  },
+  "extraKnownMarketplaces": {
+    "claude-stuff": {
+      "source": {
+        "source": "directory",
+        "path": "/home/norpie/repos/claude"
+      }
+    }
+  },
+  "outputStyle": "Plain engineering",
+  "effortLevel": "high",
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "effortLevel": "medium",
+      "autoCompactWindow": 500000
+    }
+  },
+  "autoCompactWindow": 350000,
+  "tui": "fullscreen",
+  "autoMemoryEnabled": false,
+  "skipDangerousModePermissionPrompt": true,
+  "editorMode": "vim",
+  "preferredNotifChannel": "notifications_disabled",
+  "autoCompactEnabled": true,
+  "remoteControlAtStartup": true,
+  "inputNeededNotifEnabled": true,
+  "agentPushNotifEnabled": true,
+  "feedbackSurveyState": {
+    "lastShownTime": 1754326914232
+  }
+}
