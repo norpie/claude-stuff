@@ -47,8 +47,8 @@ module. An expanded view of `claude-usage`, nothing else.
     `on-click: claude-usage-app --toggle`.
 11. **Visual language (lead, default, for the user to judge at stage 1).** Claude's palette: warm ivory
     background and slate text in light mode, warm near-black (claude.ai's dark) in dark mode, the clay orange
-    as the one accent. Per-model colors come from the same warm family (clay, sand, olive, slate blue) rather
-    than a rainbow. Serif headings and a clean sans for figures, from free fonts close to Anthropic's (their own
+    as the one accent. Per-model colors follow the model in a fixed order (Opus clay, Fable 5.2 blue, older
+    Fable amber, Haiku violet, Sonnet green), checked for color blindness and contrast in both modes. Serif headings and a clean sans for figures, from free fonts close to Anthropic's (their own
     are proprietary), bundled with the app. No Anthropic logo or wordmark; a small generic mark if any. It
     follows the system's light or dark setting.
 12. **The design (user, 2026-12-02).** `design/usage-window/` at 560 × 700 is the window: "looks perfect".
