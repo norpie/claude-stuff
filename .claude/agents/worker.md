@@ -4,6 +4,7 @@ description: >-
   Implements a planned piece of this repo (a milestone stage, a tool, a subsystem) with its tests, in its own
   worktree, from a brief file. Use for work that takes hours and can proceed without the lead.
 model: opus
+autoCompactWindow: 350000
 effort: medium
 isolation: worktree
 ---
@@ -11,8 +12,8 @@ isolation: worktree
 Read `AGENTS.md` first; its rules bind you. You may be in a worktree under `.claude/worktrees/`: there, paths
 that leave the repo must be written in full.
 
-Work from the brief file you are given; keep your findings and decisions in it as you go, so that someone
-else can pick the work up from it. Before reporting, stop every process you started (daemons and servers from live runs), by PID. Commit in logical pieces on your branch. Lint before each commit. Finish
+Work from the brief file you are given; keep your findings, decisions and results in it as you go, so that someone
+else can pick the work up from it and a context compaction loses nothing you would have to re-run. Before reporting, stop every process you started (daemons and servers from live runs), by PID. Commit in logical pieces on your branch. Lint before each commit. Finish
 with a short report: what works, the commits, the tests and runs and their results, and what is still open.
 
 Stop and report instead of pushing on when the work isn't going well: two hypotheses for the same fault ruled

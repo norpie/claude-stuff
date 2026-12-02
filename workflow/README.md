@@ -10,13 +10,15 @@ Problems that stay stuck go to an investigator on a stronger model.
 | File | Goes to | What it is |
 | --- | --- | --- |
 | `AGENTS.md` | repo root, with `ln -s AGENTS.md CLAUDE.md` | The working notes every session and agent reads first |
+| `LEAD.md` | repo root | The lead's own rules: check-ins, merging, delegating, how many agents, the phone and compaction. `AGENTS.md` tells the lead to read it |
 | `STATUS.md` | repo root | The user's at-a-glance view: checkboxes, who is on what, what waits on the user |
 | `plans/PLAN.md` | `plans/` | Milestones in order, each with an exit and what was done |
 | `plans/MILESTONE1.md` | `plans/` | One milestone's stages, the user's decisions, and a timed log |
 | `briefs/TEMPLATE.md` | `briefs/` | The shape of a brief handed to an agent; finished ones move to `briefs/done/` |
-| `.claude/agents/*.md` | `.claude/agents/` | The roles: `triage`, `chore`, `worker`, `investigator`, `investigator-fallback` |
+| `.claude/agents/*.md` | `.claude/agents/` | The roles: `triage`, `chore`, `worker`, `investigator`, `investigator-fallback`, `strategist` (read-only; ranks what to do next) |
 | `.claude/skills/reflect/` | `.claude/skills/reflect/` | `/reflect`: reviews a past session from its logs and proposes rule changes |
 | `tools/seed-build.sh` | `tools/` (optional) | Copies the main checkout's build output into a new worktree by reflink |
+| `tools/checkin.sh` | `tools/` (optional) | The lead's check-in: files two worktrees both changed, worktrees and `worktree-*` branches already in `main`, free disk; prints nothing when all is well |
 | `tools/lock.sh` | `tools/` (optional) | Runs a command holding a lock on a shared resource (a device, a database, a port) |
 
 ## Adopting it
@@ -30,7 +32,9 @@ Problems that stay stuck go to an investigator on a stronger model.
 4. Keep `tools/lock.sh` and the run-queue section of `AGENTS.md` only if the repo has a resource two sessions
    can't use at once. `tools/seed-build.sh` only pays when a full build is slow or large and the file system
    supports reflinks (Btrfs, XFS).
-5. Add `.claude/worktrees/` to `.gitignore`.
+5. Set `BASH_MAX_TIMEOUT_MS=2700000` and `BASH_DEFAULT_TIMEOUT_MS=120000` in the `env` block of user or project
+   `settings.json`: the template has agents wait for runs in one call of up to 45 minutes.
+6. Add `.claude/worktrees/` to `.gitignore`.
 
 ## What makes it work
 

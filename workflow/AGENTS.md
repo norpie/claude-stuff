@@ -4,7 +4,8 @@
 
 Read first, in this order: `STATUS.md` (where things stand), the current milestone's file in `plans/` (its
 stages and log), and `<docs/code.md>` (where things are in the code). `README.md` is the design. Briefs and the
-findings written into them are in `briefs/`: open ones there, finished ones in `briefs/done/`.
+findings written into them are in `briefs/`: open ones there, finished ones in `briefs/done/`. **The lead** (the
+session that talks to the user) also reads `LEAD.md`.
 
 ## Plans and status
 
@@ -18,6 +19,8 @@ findings written into them are in `briefs/`: open ones there, finished ones in `
 - Each stage starts from what the code and its tests do now, not from the notes alone: notes drift.
 - **When the user is away**, the lead doesn't wait on a decision only they can make: it notes the question in
   `STATUS.md`, keeps the default the plan names, and goes on with work that doesn't depend on it.
+- **Before asking the user to look at or try something**, build it in the main checkout and check the build's
+  time against the merge. <Incident: a user checked a fix on a build older than the fix and saw the bug still there.>
 - **Estimates**: none beyond "the next few hours", and only for work in the current session, backed by how it
   has gone so far. Asked for more, say what is left and what it depends on.
 
@@ -55,58 +58,50 @@ an integration environment. Delete it otherwise.>
   worktrees queue instead of colliding. The user's own use doesn't take the lock, so check
   `<pgrep pattern or status command>` first too.
 - Runs are sized to what they have to show and ended once the answer is in.
-- A session follows only its own runs' results.
+- A session follows only its own runs' results. A lead that watches the whole results file is woken by other
+  sessions' runs for nothing.
+- **Waiting on your own pending run**: block on it in one call with the Bash tool's timeout set up to 45
+  minutes, instead of ending your turn: an ended turn reaches the lead as a false finish and an extra message.
+  A wait that would go past 45 minutes is itself a sign the run is too big; only then stop with a message
+  starting `Waiting:`. The prompt cache lapses after about 54 minutes.
+- A tool that acts on the shared resource itself (a profiler, a dump, a probe) gets an A/B check, a few runs
+  with it and without, before the queue or the lock wrapper uses it by default. <Incident: a default-on probe
+  caused hours of hangs that were taken for the code's.>
 
 ## Working in parallel
 
 One session is the lead: it talks to the user, owns `main` and the shared notes (`STATUS.md`, `plans/`,
-`<docs/code.md>`), and merges. Other sessions and subagents are workers.
+`<docs/code.md>`), and merges. Other sessions and subagents are workers. **The lead reads `LEAD.md`** before
+starting work: check-ins, merging, delegating, how many agents, the user. Workers don't need it.
 
 - **Workers and chores work in worktrees** under `.claude/worktrees/<name>`, on branch `worktree-<name>` from
   `main`. <If builds are large: their first step is `tools/seed-build.sh`. Don't share one build directory
   between checkouts.>
 - **A task is one deliverable** with the files it may touch named. Two workers never edit the same file; when
-  they must, the lead sequences them. While agents run, the lead looks every 20 minutes or so, without
-  interrupting them, at the files each worktree has changed (`git -C <worktree> diff --name-only main...HEAD`,
-  plus `diff --name-only HEAD` for uncommitted work), so two never drift onto the same file.
-- **Workers write findings into their brief file** or the commit messages, and report back briefly: what
-  changed, the commits, the tests run and their results, and what is still open. The lead updates the shared
-  notes.
+  they must, the lead sequences them.
+- **Findings go into the worker's own brief file** (or the commit messages) as it works, so that someone else
+  can pick the work up and a context compaction loses nothing you would have to re-run.
+- **The final report is the message to the lead**, and is brief: what changed, the commits, the tests run and
+  their results, and what is still open. Mid-run, message the lead (`SendMessage`) only for something it must
+  act on: a blocker, a shared-file conflict, a finding that affects another agent.
 - **Read-only analysis** (logs, large files, dependency source) goes to `triage` with exact questions, so the
   lead's context keeps room for the work in hand.
-- **Merging**: workers commit on their branch, and the lead reviews, merges into `main` and runs the tests there.
-- **Nothing reaches `main` without the lint and the full tests**, the lead's own commits included: nobody
-  reviews those.
-- Once a branch is merged and the tests pass on `main`, the lead removes its worktree and branch
-  (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`, which refuses a branch
-  not in `main`). A worktree still locked by a running agent is left until that agent ends.
 
-## Delegating, and to which model
+## When work is stuck
 
-The lead delegates without being asked each time; this section is the standing permission. The roles are
-defined in `.claude/agents/` with their model, effort and isolation, so spawning one by name gets them right.
-
-| Work | Role |
-| --- | --- |
-| Reading and counting: log triage against exact questions, searching large files, looking things up in dependency source | `triage` (read-only, cheap model) |
-| Well-specified changes: a test to a written spec, a mechanical change across files, notes from a finished investigation, a diff review against a checklist | `chore` |
-| A planned stage: implementation with its tests in a worktree | `worker` |
-| Something that isn't going well (below), or a design question with no clear answer | `investigator`; `investigator-fallback` once the investigator's model has run out of usage |
-
-Hand a problem to the `investigator` when it is stuck. The signs:
+The signs, for the lead's own work as much as a worker's:
 - two hypotheses for the same fault have been ruled out;
 - a fix didn't hold in the next run;
 - three runs in a row brought no new information;
-- the lead has had to take back a claim.
+- a claim has had to be taken back;
+- the same fault (a hang, a crash) has come back three times in a day with no brief for it.
 
-These apply to the lead's own work as much as to a worker's. When the lead sees one in its own work, it writes
-the brief then instead of trying one more run or fix. A worker that sees them stops, writes the investigator's
-brief into its brief file and reports; it doesn't start agents itself.
+A worker that sees one stops, writes an investigator's brief into its own brief file (`briefs/TEMPLATE.md`: the
+symptom, the evidence with paths, what was ruled out and how, what a good answer looks like), commits it and
+reports. It doesn't start agents; the lead decides who takes the problem on.
 
-A brief is a file in `briefs/` (`briefs/TEMPLATE.md`): the symptom, the evidence with paths, what was ruled out
-and how, and what a good answer looks like. Its result comes back as a write-up in the same file and commits
-on its branch, which the lead checks before acting on. Once the work is finished and merged, the lead moves it
-to `briefs/done/` with `git mv` and fixes the paths that point to it. A parked brief stays in `briefs/`.
+## Settings the template assumes
 
-Keep it small: one or two workers beside the lead. Work that needs frequent back-and-forth with the user, or
-that the lead already has in context, stays with the lead.
+The Bash tool's limits are raised: `BASH_MAX_TIMEOUT_MS=2700000` (45 minutes) and
+`BASH_DEFAULT_TIMEOUT_MS=120000`, in the `env` block of the user's `~/.claude/settings.json` or the project's
+`.claude/settings.json`. The waiting rule above depends on them.
