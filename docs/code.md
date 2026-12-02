@@ -30,13 +30,15 @@
   - `src/instance.rs`: one instance, through a socket in `$XDG_RUNTIME_DIR`; `--toggle` closes a running one.
 - `design/usage-window/`: the design study: `study.css` and `study.js` around the app's `ui/` files, on data
   from `export.sh`.
-- `contrib/waybar/`: the waybar module entry and its CSS.
+- `contrib/waybar/`: the waybar module entry (a click toggles the window) and its CSS.
+- `contrib/hyprland/`: the window rule for the usage window (float, size, bottom-right above the bar).
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
-- `nix/`: the packages (`claude-usage.nix`, `claude-notify.nix`), the home-manager modules
+- `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by
+  `wrapGAppsHook3`; `claude-notify.nix`), the home-manager modules
   (`home-manager.nix` for `services.claude-usage`, `home-manager-notify.nix` for `services.claude-notify`,
   both imported by `homeManagerModules.default`) and `module-checks.nix` (flake checks evaluating the modules
-  against stand-in options), exported by `flake.nix`.
+  against stand-in options, and that the app lands on PATH), exported by `flake.nix`.
 - `flake.nix`, `rust-toolchain.toml`, `.envrc`: the dev shell and its toolchain.
 - `AGENTS.md` (linked as `CLAUDE.md`), `LEAD.md` (the lead's rules), `STATUS.md`, `plans/`, `briefs/`: the working notes.
 - `.claude/agents/`, `.claude/skills/reflect/`: the agent roles and `/reflect`.

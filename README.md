@@ -7,7 +7,8 @@
 `crates/` is a Rust workspace, packaged with nix (`nix/`, home-manager modules for both):
 
 - `claude-usage`: a daemon that records Claude plan usage and predicts when each limit runs out, with a waybar
-  module and an MCP server (`usage_now`, `usage_history`, `usage_by_model`, `usage_by_project`).
+  module, an MCP server (`usage_now`, `usage_history`, `usage_by_model`, `usage_by_project`), and a window with
+  the usage history (`claude-usage-app`, opened by a click on the module; Linux only).
 - `claude-notify`: notifications and questions from Claude Code sessions to the phone through a self-hosted
   ntfy, with hooks and an MCP server (`notify`, `reachable`, `ask`, `answer`).
 
