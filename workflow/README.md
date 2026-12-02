@@ -17,6 +17,7 @@ Problems that stay stuck go to an investigator on a stronger model.
 | `.claude/agents/*.md` | `.claude/agents/` | The roles: `triage`, `chore`, `worker`, `investigator`, `investigator-fallback` |
 | `.claude/skills/reflect/` | `.claude/skills/reflect/` | `/reflect`: reviews a past session from its logs and proposes rule changes |
 | `tools/seed-build.sh` | `tools/` (optional) | Copies the main checkout's build output into a new worktree by reflink |
+| `tools/checkin.sh` | `tools/` (optional) | The lead's check-in: files two worktrees both changed, worktrees and `worktree-*` branches already in `main`, free disk; prints nothing when all is well |
 | `tools/lock.sh` | `tools/` (optional) | Runs a command holding a lock on a shared resource (a device, a database, a port) |
 
 ## Adopting it
