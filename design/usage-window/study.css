@@ -1,6 +1,8 @@
 /* Only the design study: its controls, the desk, and the mock frame of a floating window around
    the app's page (crates/claude-usage-app/ui/style.css). */
-body { background: var(--desk); }
+body { background: var(--desk); height: auto; overflow: visible; }
+/* The app's window fills its viewport; the mock keeps the chart at its designed height. */
+#chart { flex: none; height: 210px; }
 
 /* Study controls */
 .study {
@@ -17,7 +19,7 @@ body { background: var(--desk); }
 .desk { display: grid; place-items: start center; padding: 40px 16px 64px; }
 
 .window {
-  width: var(--w, 560px); min-height: var(--h, 700px); max-width: 100%;
+  width: var(--w, 560px); height: auto; min-height: var(--h, 700px); max-width: 100%;
   border-radius: 14px;
   box-shadow: var(--shadow);
   transition: width .25s ease;

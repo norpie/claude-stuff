@@ -110,3 +110,6 @@ module. An expanded view of `claude-usage`, nothing else.
   output (decision 6). Applied: the window rule in `~/repos/nix` (`1006a0a`,
   `hosts/common/home/norpie/wm/hyprland/window-rules.nix`) and the waybar `on-click` on mars. Waits on the
   user: push this repo, update the input, switch.
+- 22:36 User saw a scrollbar in the app (WebKit's wider text made the page a few px taller than 750). The page
+  now is exactly the viewport and never scrolls; the chart takes the height left over (at least 120 px), redrawn
+  on resize. Checked in the real window on mars at 560 × 750: no scrollbar; the study page unchanged.

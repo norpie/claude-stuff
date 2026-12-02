@@ -520,6 +520,13 @@ document.getElementById("next").onclick = () => {
   const cur = win ?? n - 1;
   if (cur < n - 1) { win = cur + 1 === n - 1 ? null : cur + 1; renderChart(); }
 };
+// The chart's height follows the window (it fills what the rest leaves), so redraw on its size.
+let drawnSize = "";
+new ResizeObserver(() => {
+  const c = document.getElementById("chart");
+  const size = c ? `${c.clientWidth}x${c.clientHeight}` : "";
+  if (size !== drawnSize && V && !error) { drawnSize = size; renderChart(); }
+}).observe(document.body);
 window.addEventListener("resize", () => { if (V && !error) renderChart(); });
 window.usageWindow = { render };
 
