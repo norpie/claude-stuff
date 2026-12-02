@@ -5,6 +5,7 @@ description: >-
   because its model's usage has run out: the user said so, or an investigator failed to start or stopped on a
   usage limit. Give it the same brief file, and the stopped investigator's branch if it left commits.
 model: opus
+autoCompactWindow: 350000
 effort: xhigh
 isolation: worktree
 ---
@@ -17,3 +18,6 @@ If a stopped investigator left commits, start from its branch and the brief file
 build on. Say which hypotheses you tested and how, and keep that in the brief file. You may change code on
 your branch to test an idea (probes, extra logging, switches), lint it, and run it. Finish with what you found,
 how sure you are and why, and what you would do next.
+
+Write results into the brief file as you get them, so a context compaction loses nothing you would have to
+re-run; after one, don't repeat runs whose results are in the brief.

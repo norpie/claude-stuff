@@ -5,6 +5,7 @@ description: >-
   answer with paths and line numbers. Use proactively whenever a question needs a large file read or searched
   and only its conclusion matters to the lead.
 model: haiku
+autoCompactWindow: 350000
 tools: Read, Grep, Glob, Bash
 ---
 

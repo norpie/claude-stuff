@@ -6,6 +6,7 @@ description: >-
   had to be taken back. Give it a brief file with the symptom, the evidence, what was ruled out and how, and
   what a good answer looks like.
 model: fable
+autoCompactWindow: 350000
 effort: high
 isolation: worktree
 ---
@@ -17,3 +18,6 @@ Start from the evidence in the brief and its paths, not from its conclusions: ch
 on. Say which hypotheses you tested and how, and keep that in the brief file. You may change code on your
 branch to test an idea (probes, extra logging, switches), lint it, and run it. Finish with what you found, how
 sure you are and why, and what you would do next.
+
+Write results into the brief file as you get them, so a context compaction loses nothing you would have to
+re-run; after one, don't repeat runs whose results are in the brief.
