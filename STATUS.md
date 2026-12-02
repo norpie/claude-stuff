@@ -31,7 +31,7 @@
 ## Waiting on you
 
 - Push this repo; in `~/repos/nix` update the `claude-stuff` input and switch mars and jupiter (the window
-  rule is committed there, `1006a0a`). Then reload waybar; on jupiter add `"on-click": "claude-usage-app --toggle"`
+  rule, `1006a0a`, and dark GTK for every host, `09c4ce5`, are committed there). Then reload waybar; on jupiter add `"on-click": "claude-usage-app --toggle"`
   to `custom/claude` in `~/.config/waybar/config.jsonc` (done on mars).
 - Decision 9 in `plans/usage.md` is a default you may change.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
