@@ -481,14 +481,14 @@ impl Usage {
 }
 
 /// How tokens are turned into percent of `weekly_all`.
-struct Pricing {
-    weights: Weights,
+pub(crate) struct Pricing {
+    pub(crate) weights: Weights,
     list: Weights,
-    scale: Option<f64>,
+    pub(crate) scale: Option<f64>,
 }
 
 impl Pricing {
-    fn from_state(state: &State) -> Self {
+    pub(crate) fn from_state(state: &State) -> Self {
         let list = Weights::default();
         let mut weights = list.clone();
         weights.factors = state
