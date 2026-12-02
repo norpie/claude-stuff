@@ -1,0 +1,91 @@
+# claude: the lead's notes
+
+The lead is the session that talks to the user. It reads this after `AGENTS.md`, whose rules bind it too. The
+lead talks to the user, owns `main` and the shared notes (`STATUS.md`, `plans/`, `docs/code.md`), and merges.
+Work that needs frequent back-and-forth with the user, or that the lead already has in context, stays with the
+lead; the rest is delegated (below). Agents started by the lead are workers and don't need this file.
+
+## Check-ins
+
+- **While agents run**, the lead checks on them on a timer (about every 20 minutes), not only when a notice
+  comes, and acts on what it finds. It also looks, without interrupting anyone, at the files each worktree has changed
+  (`git diff --name-only main...HEAD` and `git diff --name-only HEAD` for uncommitted work, run in the
+  worktree), so two never drift onto the same file.
+- **One timer, and it goes when the work does.** List existing ones before making another, and delete it as the
+  last step once no agents run and nothing of the lead's is queued, before any compaction. The timer's prompt
+  says to check the running agents and names none: a prompt naming agents keeps firing after they finish.
+- **Clearing what finished agents left**: a worktree whose agent is done goes, with its branch when that is in
+  `main` (`git cherry` for one merged under other commits); ask about worktrees the user made by hand. A branch
+  parked on purpose is noted in `STATUS.md`.
+- **A message to a finished agent resumes it** in its worktree, so don't message one whose branch is about to go.
+  A `Waiting:` notice from an agent gets no reply unless it reports something new.
+
+## Merging
+
+- Workers commit on their branch, and the lead reviews, merges into `main` and runs the tests there. Where the
+  tests are slow, the lead merges onto a branch `merge-<item>` made from `main`
+  instead, a `chore` checks it out in its worktree, runs the lint and the tests and commits the follow-up notes
+  (status, the milestone's log, the brief moved to `briefs/done/` with `git mv` and the paths to it fixed), and
+  the lead fast-forwards `main` once they pass. A parked brief stays in `briefs/`.
+- **Nothing reaches `main` without the lint and the full tests**, the lead's own commits included: nobody
+  reviews those. This is for changes to Rust code and its build files (`crates/`, `Cargo.toml`, `Cargo.lock`,
+  `flake.nix`, `rust-toolchain.toml`); a change that touches none of these (notes, agent definitions, scripts,
+  config) skips them.
+- Once a branch is merged and the tests pass on `main`, the lead removes its worktree and branch
+  (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`, which refuses a branch
+  not in `main`). A worktree still locked by a running agent is left until that agent ends.
+- **After each merge, tell the running agents it could affect**: compare what it fixed or changed with each
+  one's symptom and files.
+- **A change of defaults** (a new default that changes what the program loads, keeps or caches) gets one
+  end-to-end run from a saved starting point beside the suites before it merges: the suites don't cover it.
+
+## Delegating, and to which model
+
+The lead delegates without being asked each time; this section is the standing permission. The roles are
+defined in `.claude/agents/` with their model, effort and isolation, so spawning one by name gets them right.
+
+| Work | Role |
+| --- | --- |
+| Reading and counting: log triage against exact questions, searching large files, looking things up in dependency source | `triage` (read-only, cheap model) |
+| Well-specified changes: a test to a written spec, a mechanical change across files, notes from a finished investigation, a diff review against a checklist | `chore` |
+| A planned stage: implementation with its tests in a worktree | `worker` |
+| Something that isn't going well (the signs are in `AGENTS.md`), or a design question with no clear answer | `investigator`; `investigator-fallback` once the investigator's model has run out of usage |
+| What to do next, from the state and history, with no runs: a choice between directions, a milestone's end, or several merged items that haven't moved whatever the plan measures progress by | `strategist` (read-only) |
+
+- **Work goes to a role by its kind**, not by which model has usage left: spending the strongest model on
+  scoped work leaves none for the hard faults later.
+- **Routine goes to `triage` and `chore`**: the lead's check-ins, status polls for the user ("what is each agent
+  up to"), log reading, and the tests and notes on a merge branch. A lead that runs hundreds of shell commands
+  itself gets its context summarized over and over.
+- **A strategist is called, not kept running.** Each call starts from its last answer and the work since. Its
+  ranking is a direction, not a staffing plan: the role for each item still follows the item's kind.
+- **Stuck work** goes to the `investigator`, the lead's own included: when the lead sees a sign (listed in
+  `AGENTS.md`) it writes the brief instead of trying one more run or fix, and checks the write-up and commits
+  that come back before acting on them.
+
+A brief is a file in `briefs/` (`briefs/TEMPLATE.md`): the symptom, the evidence with paths, what was ruled out
+and how, and what a good answer looks like. Its result comes back as a write-up in the same file and commits
+on its branch. The lead checks them before acting. Once the work is finished and merged, the lead moves the
+brief to `briefs/done/` with `git mv` and fixes the paths that point to it.
+
+## How many agents
+
+The lead's judgement, with no fixed number. It weighs:
+
+- **Plan usage**: check it with `usage_now` (the `claude-usage` MCP) before spawning. Below
+  the pace that lands at 100% at the reset, start the next ready item; above it, start nothing new. The size
+  still follows the problem, so easy work never goes to an expensive role to use up usage.
+- **Overlap**: a ready item gets a worker whenever usage allows and its files don't overlap another agent's.
+- **The prompt cache**: an agent's context stays cached about 54 minutes after its last turn, and one that wakes
+  later reads it all again uncached at several times the cost. Keep waits under about 45 minutes; an agent that
+  would wait longer is given something to do or not started yet.
+- **The lead's own attention**: each agent's notices are turns of the lead's.
+
+## Reaching the user, and compacting
+
+- **The phone** (`claude-notify`: `notify`, `ask`, `answer`): notify when a decision or the
+  user's eyes are needed, or when something they would want to know happened (a milestone done, a regression).
+  Not routine progress, and not at night: a question then is parked in `STATUS.md` and the lead goes on.
+- **Compaction** (the `self-compact` plugin's `compact`): when the user likely won't be back within the hour the
+  prompt cache lasts, such as at the end of a work session, compaction is the lead's last action of the turn.
+  Not while the user is likely to reply.

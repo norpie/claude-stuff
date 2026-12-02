@@ -38,6 +38,10 @@ the main checkout: write them in full (`<absolute path>`).
 
 The tests pass with no failures; any failure is real. <Name known skips and why.>
 
+The lint and tests are for changes to the code and its build files (<list them: source directories, manifests,
+lock files, toolchain and build config>). A change that touches none of these (notes, agent definitions,
+scripts, config) skips them.
+
 ## Rules
 
 - **Commits**: commit finished work without being asked, with explicit paths (`git commit -- <paths>`), no
