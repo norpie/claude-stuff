@@ -64,7 +64,7 @@ module. An expanded view of `claude-usage`, nothing else.
    - [x] An export of that shape from real data (`design/usage-window/export.sh`)
    - [x] The page, light and dark, at window size (`design/usage-window/index.html`)
    - [x] The user's verdict: the page as it is at 560 × 700, with the measured line smoothed
-2. **The app.** `crates/claude-usage-app`: the Tauri shell with the stage 1 frontend embedded, reading
+2. **The app** (in progress, `briefs/desktop-s2-app.md`). `crates/claude-usage-app`: the Tauri shell with the stage 1 frontend embedded, reading
    `state.json` and the store read-only into the stage 1 shape, pushing updates when `state.json` changes (file
    watch). Single instance: `--toggle` opens the window, or closes it if open. The dev shell gets webkitgtk and
    the other libraries. Tests on the data queries. Exit: `cargo run -p claude-usage-app` shows the window with
@@ -95,3 +95,4 @@ module. An expanded view of `claude-usage`, nothing else.
   the app will bundle them. Waiting on the user's verdict.
 - 21:51 User: the design at the default size is right; only the measured line's steps were off, now a monotone
   curve through each step's first reading. Stage 1 done.
+- 21:51 Stage 2 to a worker (`briefs/desktop-s2-app.md`).

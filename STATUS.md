@@ -15,7 +15,7 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 1 done, design approved.
-- Workers: none.
+- Worker `desktop-s2-app`: the Tauri app, since 21:51 (`briefs/desktop-s2-app.md`).
 
 ## Problems
 
@@ -24,7 +24,7 @@
 ## Next
 
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
-- `desktop` stage 2: the Tauri app around the approved design.
+- `desktop` stage 3: packaging, the waybar click and the Hyprland rule.
 
 ## Waiting on you
 
@@ -34,6 +34,6 @@
 ## Milestones
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
-- `desktop` usage window: active; stage 2, the app, next (`plans/desktop.md`)
+- `desktop` usage window: active; stage 2, the app, with a worker (`plans/desktop.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
