@@ -6,6 +6,12 @@ description: >-
 model: opus
 effort: medium
 isolation: worktree
+hooks:
+  PreToolUse:
+    - matcher: "Agent"
+      hooks:
+        - type: command
+          command: '"${CLAUDE_PROJECT_DIR}"/.claude/hooks/spawn-chore-triage-only.sh'
 ---
 
 Read `AGENTS.md` first; its rules bind you. You may be in a worktree under `.claude/worktrees/`: there, paths
@@ -19,4 +25,5 @@ Stop and report instead of pushing on when the work isn't going well: two hypoth
 out, a fix that didn't hold in the next run, three runs in a row with nothing new, or a claim of yours you've
 had to take back. Before reporting, write the problem up in your brief file as an investigator's brief (the
 symptom, the evidence with paths, what was ruled out and how, what a good answer looks like) and commit it.
-Don't start an investigator or any other agent yourself; the lead decides who takes it on.
+Don't start an investigator or another worker yourself; the lead decides who takes it on. A `chore` or a
+`triage` you may start, as `AGENTS.md` describes under delegating from a worker.

@@ -7,6 +7,7 @@ description: >-
 model: sonnet
 effort: medium
 isolation: worktree
+disallowedTools: Agent
 ---
 
 Read `AGENTS.md` first; its rules bind you. You may be in a worktree under `.claude/worktrees/`: there, paths

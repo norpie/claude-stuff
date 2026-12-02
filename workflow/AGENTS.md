@@ -111,6 +111,12 @@ starting work: check-ins, merging, delegating, how many agents, the user. Worker
 - **The final report is the message to the lead**, and is brief: what changed, the commits, the tests run and
   their results, and what is still open. Mid-run, message the lead (`SendMessage`) only for something it must
   act on: a blocker, a shared-file conflict, a finding that affects another agent.
+- **Delegating from a worker**: a worker, investigator or strategist may start a `chore` or a `triage` for
+  work that fits them: reading and counting over logs or data, a mechanical change, a test to a written spec. No
+  other agent: a hook in their definitions refuses the rest, and with `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` a
+  chore or triage they start can't start another. A chore's worktree branches from `main`, so one that needs your
+  unmerged commits is told to merge your branch first; merge its branch back into yours when it's done, then
+  remove its worktree and branch. Its results come back to you, not to the lead.
 - **Read-only analysis** (logs, large files, dependency source) goes to `triage` with exact questions, so the
   lead's context keeps room for the work in hand.
 
@@ -125,10 +131,11 @@ The signs, for the lead's own work as much as a worker's:
 
 A worker that sees one stops, writes an investigator's brief into its own brief file (`briefs/TEMPLATE.md`: the
 symptom, the evidence with paths, what was ruled out and how, what a good answer looks like), commits it and
-reports. It doesn't start agents; the lead decides who takes the problem on.
+reports. It doesn't start an investigator or another worker; the lead decides who takes the problem on.
 
 ## Settings the template assumes
 
 The Bash tool's limits are raised: `BASH_MAX_TIMEOUT_MS=2700000` (45 minutes) and
 `BASH_DEFAULT_TIMEOUT_MS=120000`, in the `env` block of the user's `~/.claude/settings.json` or the project's
-`.claude/settings.json`. The waiting rule above depends on them.
+`.claude/settings.json`. The waiting rule above depends on them. `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2`
+(same block) keeps agents that workers start from starting more.

@@ -9,6 +9,12 @@ model: fable
 autoCompactWindow: 350000
 effort: high
 isolation: worktree
+hooks:
+  PreToolUse:
+    - matcher: "Agent"
+      hooks:
+        - type: command
+          command: '"${CLAUDE_PROJECT_DIR}"/.claude/hooks/spawn-chore-triage-only.sh'
 ---
 
 Read `AGENTS.md` first; its rules bind you. You may be in a worktree under `.claude/worktrees/`: there, paths

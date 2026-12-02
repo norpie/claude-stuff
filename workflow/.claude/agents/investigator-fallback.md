@@ -7,6 +7,12 @@ description: >-
 model: opus
 effort: xhigh
 isolation: worktree
+hooks:
+  PreToolUse:
+    - matcher: "Agent"
+      hooks:
+        - type: command
+          command: '"${CLAUDE_PROJECT_DIR}"/.claude/hooks/spawn-chore-triage-only.sh'
 ---
 
 Read `AGENTS.md` first; its rules bind you. You may be in a worktree under `.claude/worktrees/`: there, paths
