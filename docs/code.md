@@ -25,7 +25,7 @@
   both imported by `homeManagerModules.default`) and `module-checks.nix` (flake checks evaluating the modules
   against stand-in options), exported by `flake.nix`.
 - `flake.nix`, `rust-toolchain.toml`, `.envrc`: the dev shell and its toolchain.
-- `AGENTS.md` (linked as `CLAUDE.md`), `STATUS.md`, `plans/`, `briefs/`: the working notes.
+- `AGENTS.md` (linked as `CLAUDE.md`), `LEAD.md` (the lead's rules), `STATUS.md`, `plans/`, `briefs/`: the working notes.
 - `.claude/agents/`, `.claude/skills/reflect/`: the agent roles and `/reflect`.
 - `workflow/`: the template these notes came from, kept as the reusable copy.
 - `claude-config/settings.json`: the global Claude Code settings, linked from `~/.claude/settings.json`.

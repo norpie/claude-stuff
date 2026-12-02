@@ -29,9 +29,10 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   instead, a `chore` checks it out in its worktree, runs the lint and the tests and commits the follow-up notes
   (status, the milestone's log, the brief moved to `briefs/done/` with `git mv` and the paths to it fixed), and
   the lead fast-forwards `main` once they pass. A parked brief stays in `briefs/`.
-- **Nothing reaches `main` without the lint and the full tests**, the lead's own commits included (scripts and
-  notes too: bundle them into the next merge branch): nobody reviews those. <Incident: script commits made
-  straight to `main`, two of them fixing the first.>
+- **Nothing reaches `main` without the lint and the full tests**, the lead's own commits included: nobody
+  reviews those. This is for changes to the code and its build files (the list is in `AGENTS.md`); a change
+  that touches none of these (notes, agent definitions, scripts, config) skips them. <Incident: code commits
+  made straight to `main`, two of them fixing the first.>
 - Once a branch is merged and the tests pass on `main`, the lead removes its worktree and branch
   (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`, which refuses a branch
   not in `main`). A worktree still locked by a running agent is left until that agent ends.
