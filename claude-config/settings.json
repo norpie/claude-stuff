@@ -95,7 +95,7 @@
     ]
   },
   "worktree": {
-    "baseRef": "fresh"
+    "baseRef": "head"
   },
   "enableArtifact": false,
   "enableWorkflows": false,
