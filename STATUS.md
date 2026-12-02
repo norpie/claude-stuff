@@ -4,7 +4,7 @@
 
 - 12-02 13:35 Milestones by id, with needs and optional needs instead of an order; this file reshaped.
 - 12-02 12:57 Workflow notes synced from tandem: `LEAD.md` split, strategist role, 45-minute waits.
-- 12-02 13:42 Global `settings.json`, `CLAUDE.md` and output styles kept in `claude-config/`, linked from `~/.claude`.
+- 12-02 13:42 Global `settings.json`, `CLAUDE.md` (now with commit rules) and output styles kept in `claude-config/`.
 - 12-01 15:28 Investigation written up: a phone app hub over the mod API (`investigations/`).
 - 11-30 17:02 `claude-notify` sends no automatic notifications by default.
 - 11-30 16:51 The self-compact plugin replaces the old `claude-compact` scripts; installed on jupiter.
