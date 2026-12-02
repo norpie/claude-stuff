@@ -29,6 +29,9 @@
 - `.claude/agents/`, `.claude/skills/reflect/`: the agent roles and `/reflect`.
 - `workflow/`: the template these notes came from, kept as the reusable copy.
 - `claude-config/settings.json`: the global Claude Code settings, linked from `~/.claude/settings.json`.
+- `claude-config/CLAUDE.md`: the global instructions for every project, linked from `~/.claude/CLAUDE.md`.
+- `claude-config/output-styles/`: the output styles (`plain-engineering.md` is the one `settings.json` selects),
+  linked from `~/.claude/output-styles`.
 - `crates/claude-notify/`: notifications to the phone (milestone `notify`), one binary with `send`, `reachable`,
   `hook`, `mcp`, `install` and `uninstall`.
   - `src/config.rs`: `$XDG_CONFIG_HOME/claude-notify/config.toml` (`server`, `topic`, `token_file`, `phone`).
