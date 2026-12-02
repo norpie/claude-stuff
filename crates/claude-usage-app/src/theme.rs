@@ -4,8 +4,8 @@
 //! scheme itself and sets the page's `data-theme`.
 
 use gtk::gio;
-use gtk::glib::Variant;
 use gtk::glib::variant::ToVariant;
+use gtk::glib::{Variant, VariantTy};
 
 const DEST: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -30,6 +30,14 @@ impl Scheme {
         }
     }
 
+    /// The page's `--surface` for this scheme, for the window behind it before the page draws.
+    pub fn surface(self) -> (u8, u8, u8) {
+        match self {
+            Scheme::Dark => (0x26, 0x26, 0x24),
+            Scheme::Light | Scheme::Default => (0xFA, 0xF9, 0xF5),
+        }
+    }
+
     /// The script that puts the scheme on the page.
     pub fn script(self) -> &'static str {
         match self {
@@ -45,7 +53,9 @@ fn uint(v: &Variant) -> Option<u32> {
     if let Some(n) = v.get::<u32>() {
         return Some(n);
     }
-    if let Some(inner) = v.as_variant() {
+    if v.type_() == VariantTy::VARIANT
+        && let Some(inner) = v.as_variant()
+    {
         return uint(&inner);
     }
     if v.is_container() && v.n_children() == 1 {

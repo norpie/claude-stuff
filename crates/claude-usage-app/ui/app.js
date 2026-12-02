@@ -535,6 +535,10 @@ window.usageWindow = { render };
   if (T) {
     await T.event.listen("view", (e) => receive(e.payload));
     receive(await T.core.invoke("view"));
+    // The window is hidden until now; animation frames don't run while it is, so wait only for
+    // the fonts (or a moment), and let the window's background colour cover the first paint.
+    await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 300))]);
+    T.core.invoke("ready");
   } else if (window.VIEW) {
     receive({ view: window.VIEW });
   } else {

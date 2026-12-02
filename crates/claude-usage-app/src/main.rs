@@ -25,10 +25,25 @@ const USAGE: &str = "usage: claude-usage-app [--toggle]
 
 Opens the usage window. With --toggle, closes it instead when it is already open.";
 
+const SHOW_ANYWAY: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[cfg(target_os = "linux")]
+fn surface(scheme: theme::Scheme) -> tauri::window::Color {
+    let (r, g, b) = scheme.surface();
+    tauri::window::Color(r, g, b, 255)
+}
+
 #[derive(Default)]
 struct Latest(Mutex<Option<Payload>>);
 
 struct StateDir(Option<PathBuf>);
+
+/// The page calls this once it has drawn; the window stays hidden until then, so it never shows
+/// a blank webview.
+#[tauri::command]
+fn ready(window: tauri::WebviewWindow) {
+    let _ = window.show();
+}
 
 /// The page calls this once on load; later updates come as `view` events.
 #[tauri::command]
@@ -82,7 +97,7 @@ fn main() {
     let app = tauri::Builder::default()
         .manage(Latest::default())
         .manage(StateDir(dir.clone()))
-        .invoke_handler(tauri::generate_handler![view])
+        .invoke_handler(tauri::generate_handler![view, ready])
         .setup(move |app| {
             #[cfg(target_os = "linux")]
             fix_dpi();
@@ -93,11 +108,14 @@ fn main() {
                     .title("Claude usage")
                     .inner_size(560.0, 750.0)
                     .min_inner_size(400.0, 480.0)
-                    .decorations(false);
+                    .decorations(false)
+                    .visible(false);
             #[cfg(target_os = "linux")]
-            let builder = match &bus {
-                Some(bus) => builder.initialization_script(theme::read(bus).script()),
-                None => builder,
+            let builder = {
+                let scheme = bus.as_ref().map_or(theme::Scheme::Default, theme::read);
+                builder
+                    .initialization_script(scheme.script())
+                    .background_color(surface(scheme))
             };
             builder.build()?;
             #[cfg(target_os = "linux")]
@@ -105,10 +123,19 @@ fn main() {
                 let handle = app.handle().clone();
                 theme::watch(bus, move |scheme| {
                     if let Some(w) = handle.get_webview_window(LABEL) {
+                        let _ = w.set_background_color(Some(surface(scheme)));
                         let _ = w.eval(scheme.script());
                     }
                 });
             }
+            // Shown by `ready` once the page has drawn; this is for a page that never says so.
+            let handle = app.handle().clone();
+            thread::spawn(move || {
+                thread::sleep(SHOW_ANYWAY);
+                if let Some(w) = handle.get_webview_window(LABEL) {
+                    let _ = w.show();
+                }
+            });
 
             let handle = app.handle().clone();
             thread::spawn(move || {

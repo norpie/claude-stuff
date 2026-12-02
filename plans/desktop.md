@@ -120,3 +120,8 @@ module. An expanded view of `claude-usage`, nothing else.
   `prefer-dark`, follows a switch to light and back within 2 s. `~/repos/nix` `09c4ce5` sets the dark
   preference for every host (shared home config: dconf colour scheme and GTK 3's preference). The lead set
   the dconf key on mars ahead of the switch, without asking first.
+- 22:55 User: a white webview showed at startup. The window now starts hidden with the theme's surface as its
+  background, and the page calls `ready` once its content and fonts are in (animation frames don't run in a
+  hidden window, so it can't wait for one); a 2 s fallback shows it anyway. Checked on mars: mapped after
+  about 0.5 s, already drawn, nothing white. Also fixed a GLib-CRITICAL from unwrapping a non-variant in
+  `theme::uint`.
