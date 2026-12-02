@@ -84,6 +84,19 @@ assert lib.assertMsg (
   disabled.home.packages == [ ] && disabled.xdg.configFile == { }
 ) "nothing when disabled";
 {
+  # The window app comes in the same package, so the module puts it on PATH beside the daemon.
+  claude-usage-app-on-path =
+    pkgs.runCommand "claude-usage-app-on-path"
+      {
+        usage = lib.findFirst (p: lib.getName p == "claude-usage") null full.home.packages;
+        withApp = lib.boolToString pkgs.stdenv.hostPlatform.isLinux;
+      }
+      ''
+        test -x "$usage/bin/claude-usage"
+        if [ "$withApp" = true ]; then test -x "$usage/bin/claude-usage-app"; fi
+        touch $out
+      '';
+
   claude-notify-module =
     pkgs.runCommand "claude-notify-module-check"
       {
