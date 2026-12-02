@@ -113,3 +113,10 @@ module. An expanded view of `claude-usage`, nothing else.
 - 22:36 User saw a scrollbar in the app (WebKit's wider text made the page a few px taller than 750). The page
   now is exactly the viewport and never scrolls; the chart takes the height left over (at least 120 px), redrawn
   on resize. Checked in the real window on mars at 560 × 750: no scrollbar; the study page unchanged.
+- 22:49 Dark mode. WebKitGTK ignores GTK's `gtk-application-prefer-dark-theme` for `prefers-color-scheme` (checked: the
+  app with only that `settings.ini` stayed light). The app now reads the settings portal's
+  `org.freedesktop.appearance color-scheme` (xdg-desktop-portal-gtk, from dconf) at start and on
+  `SettingChanged`, and sets the page's `data-theme` (`src/theme.rs`). Checked on mars: opens dark with
+  `prefer-dark`, follows a switch to light and back within 2 s. `~/repos/nix` `09c4ce5` sets the dark
+  preference for every host (shared home config: dconf colour scheme and GTK 3's preference). The lead set
+  the dconf key on mars ahead of the switch, without asking first.

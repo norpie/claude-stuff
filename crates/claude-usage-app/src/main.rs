@@ -3,6 +3,8 @@
 
 mod data;
 mod instance;
+#[cfg(target_os = "linux")]
+mod theme;
 mod watch;
 
 use std::path::PathBuf;
@@ -84,12 +86,29 @@ fn main() {
         .setup(move |app| {
             #[cfg(target_os = "linux")]
             fix_dpi();
-            WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
-                .title("Claude usage")
-                .inner_size(560.0, 750.0)
-                .min_inner_size(400.0, 480.0)
-                .decorations(false)
-                .build()?;
+            #[cfg(target_os = "linux")]
+            let bus = theme::session();
+            let builder =
+                WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
+                    .title("Claude usage")
+                    .inner_size(560.0, 750.0)
+                    .min_inner_size(400.0, 480.0)
+                    .decorations(false);
+            #[cfg(target_os = "linux")]
+            let builder = match &bus {
+                Some(bus) => builder.initialization_script(theme::read(bus).script()),
+                None => builder,
+            };
+            builder.build()?;
+            #[cfg(target_os = "linux")]
+            if let Some(bus) = &bus {
+                let handle = app.handle().clone();
+                theme::watch(bus, move |scheme| {
+                    if let Some(w) = handle.get_webview_window(LABEL) {
+                        let _ = w.eval(scheme.script());
+                    }
+                });
+            }
 
             let handle = app.handle().clone();
             thread::spawn(move || {
