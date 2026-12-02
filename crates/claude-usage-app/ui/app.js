@@ -126,7 +126,7 @@ function renderHero() {
   const num = el("div", { class: "hero-num" });
   num.append(document.createTextNode(Math.round(current)), el("span", { class: "pct" }, "%"));
   if (f?.state === "projected") {
-    num.append(el("span", { class: "arrow" }, "→"), el("span", { class: "proj" }, fmtPct(f.expected_at_reset)));
+    num.append(el("span", { class: "arrow" }, "→"), el("span", { class: "proj" }, fmtPct(Math.min(100, f.expected_at_reset))));
   } else if (f?.state === "blocked") {
     num.append(el("span", { class: "proj" }, "blocked"));
   }
@@ -293,7 +293,7 @@ function renderChart() {
   const showForecast = isCurrent && f?.state === "projected";
   const top = d.rows.reduce((a, r) => a + r.cum[r.cum.length - 1], 0);
   const maxRead = d.readings.reduce((a, [, p]) => Math.max(a, p), 0);
-  const ymax = niceMax(Math.max(top, maxRead, showForecast ? f.expected_at_reset + f.spread : 0));
+  const ymax = niceMax(Math.max(top, maxRead));
   const y = (v) => pad.t + (1 - v / ymax) * (Hc - pad.t - pad.b);
 
   // grid and y axis
@@ -356,14 +356,20 @@ function renderChart() {
   }
 
   // forecast from now to the reset, with the spread
+  // the limit blocks use at 100%, so both stop there, at the forecast's own crossing times
   if (showForecast) {
     const x0 = x(NOW), x1 = x(new Date(f.resets_at));
     const y0 = y(f.current);
-    const band = svg("path", {
-      class: "forecast-band",
-      d: `M${x0},${y0}L${x1},${y(f.expected_at_reset + f.spread)}L${x1},${y(Math.max(f.current, f.expected_at_reset - f.spread))}Z`,
-    });
-    chart.append(band, svg("path", { class: "forecast", d: `M${x0},${y0}L${x1},${y(f.expected_at_reset)}` }));
+    const y100 = y(100);
+    const upper = f.upper_crosses_at
+      ? `L${x(new Date(f.upper_crosses_at))},${y100}L${x1},${y100}`
+      : `L${x1},${y(Math.min(100, f.expected_at_reset + f.spread))}`;
+    const lower = Math.min(100, Math.max(f.current, f.expected_at_reset - f.spread));
+    const band = svg("path", { class: "forecast-band", d: `M${x0},${y0}${upper}L${x1},${y(lower)}Z` });
+    const end = f.crosses_at
+      ? `${x(new Date(f.crosses_at))},${y100}`
+      : `${x1},${y(Math.min(100, f.expected_at_reset))}`;
+    chart.append(band, svg("path", { class: "forecast", d: `M${x0},${y0}L${end}` }));
     chart.append(svg("circle", { class: "now-dot", cx: x0, cy: y0, r: 4 }));
   }
 
@@ -467,6 +473,7 @@ function renderFacts() {
   if (f?.state === "projected") {
     add("Now", `${(f.pace_per_hour ?? 0).toFixed(1)}%/h`);
     add("At this pace", f.pace_crosses_at ? `100% ${whenFmt.format(new Date(f.pace_crosses_at))}` : "stays under");
+    add("Expected", f.crosses_at ? `100% ${whenFmt.format(new Date(f.crosses_at))}` : "stays under");
     add("Headroom", fmtPct(Math.max(0, 100 - f.expected_at_reset), 1));
     add("Elsewhere", fmtPct(f.elsewhere, 1));
     add("Method", `${f.method}, ${f.profile_windows} wk`);
