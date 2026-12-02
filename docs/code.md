@@ -17,6 +17,19 @@
   - `src/mcp.rs`: the MCP server over stdio (`rmcp`): `usage_now`, `usage_history`, `usage_by_model`,
     `usage_by_project`, from `state.json` and the database opened read-only.
   - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals, the backtest, and `scoped_replay` (hourly forecasts replayed from a database copy).
+- `crates/claude-usage-app/`: the usage window (milestone `desktop`), a Tauri 2 app, binary
+  `claude-usage-app [--toggle]`, built with plain cargo (`build.rs` runs `tauri-build`; `tauri.conf.json`,
+  `capabilities/`, `icons/`).
+  - `ui/`: the page, embedded in the binary: `index.html`, `style.css`, `app.js` (draws from `receive()`,
+    fed by the `view` command and `view` events), `fonts.css` and `fonts/` (Inter and Source Serif 4, OFL).
+    The design study in `design/usage-window/` loads these same files.
+  - `src/main.rs`: the window (560 × 750, no decorations, app id `claude-usage`), the `view` command, the
+    GTK DPI fallback WebKit needs on Hyprland.
+  - `src/data.rs`: `claude_usage::view::load` into the page's payload, or an error the window shows.
+  - `src/watch.rs`: reload on a `state.json` rewrite (inotify on the dir, debounced) and every minute.
+  - `src/instance.rs`: one instance, through a socket in `$XDG_RUNTIME_DIR`; `--toggle` closes a running one.
+- `design/usage-window/`: the design study: `study.css` and `study.js` around the app's `ui/` files, on data
+  from `export.sh`.
 - `contrib/waybar/`: the waybar module entry and its CSS.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
