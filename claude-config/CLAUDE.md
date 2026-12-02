@@ -18,4 +18,5 @@
 - Use Conventional Commits: `type(scope): summary`, for example `feat(daemon): poll every host's readings` or `fix(waybar): show stale readings`. The type is one of `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci` or `chore`; the scope is the component touched (a crate, module or directory) and may be left out when no single one fits.
 - Write the summary as a short imperative phrase in lowercase, with no trailing period. Leave out the body: the subject line is the whole message.
 - Keep commits atomic: one logical change each, which builds and passes its tests on its own. Split unrelated changes into separate commits.
-- If a repository's instructions or contributing guide set a different commit convention, follow that instead. Past commits that drifted from these rules don't count as one.
+- Use a rebase flow for branches: rebase a branch onto its target and fast-forward it in, so history stays linear and has no merge commits.
+- If a repository's instructions or contributing guide set a different commit or branching convention, follow that instead. Past commits that drifted from these rules don't count as one.
