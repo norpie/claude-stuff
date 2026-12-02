@@ -1,0 +1,424 @@
+"use strict";
+
+const V = window.VIEW;
+const H = V.history;
+const S = V.state;
+const NOW = new Date(V.generated_at);
+const STEP = H.step_seconds * 1000;
+const FROM = new Date(H.from);
+const NS = "http://www.w3.org/2000/svg";
+
+// Color follows the model, in the order the palette was validated for adjacency.
+const SLOTS = [
+  { test: (id) => id.includes("opus"), v: "--m-opus" },
+  { test: (id) => id === "claude-fable-5-2", v: "--m-fable" },
+  { test: (id) => id.includes("fable"), v: "--m-fable-old" },
+  { test: (id) => id.includes("haiku"), v: "--m-haiku" },
+  { test: (id) => id.includes("sonnet"), v: "--m-sonnet" },
+];
+const slotOf = (id) => {
+  const i = SLOTS.findIndex((s) => s.test(id));
+  return i < 0 ? SLOTS.length : i;
+};
+const colorOf = (id) => `var(${SLOTS[slotOf(id)]?.v ?? "--m-other"})`;
+const MODELS = [...H.models].sort((a, b) => slotOf(a.id) - slotOf(b.id));
+
+// ---- formatting
+const fmtPct = (v, d = 0) => (v == null ? "–" : `${v.toFixed(d)}%`);
+const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+const dateFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const whenFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+function ago(t) {
+  const m = Math.round((NOW - new Date(t)) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  return `${Math.floor(m / 60)} h ${m % 60} min ago`;
+}
+function until(t) {
+  const m = Math.max(0, Math.round((new Date(t) - NOW) / 60000));
+  const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+  if (d) return `${d} d ${h} h`;
+  if (h) return `${h} h ${mm} min`;
+  return `${mm} min`;
+}
+function el(tag, attrs = {}, text) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+}
+function svg(tag, attrs = {}) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  return e;
+}
+
+// ---- header and hero
+function renderHeader() {
+  const live = document.getElementById("live");
+  live.className = `live ${S.status}`;
+  const by = S.shared?.snapshot_from ? ` by ${S.shared.snapshot_from}` : "";
+  document.getElementById("live-text").textContent =
+    S.status === "ok" ? `Read ${ago(S.fetched_at)}${by}` : `${S.status === "stale" ? "Stale" : "Error"} · ${ago(S.fetched_at)}`;
+}
+
+function renderHero() {
+  const hero = document.getElementById("hero");
+  hero.replaceChildren();
+  const limits = S.snapshot?.limits ?? [];
+  const all = limits.find((l) => l.kind === "weekly_all");
+  const f = S.forecasts?.weekly_all;
+  if (!all) {
+    hero.append(el("div", { class: "empty" }, "No reading yet."));
+    return;
+  }
+  const current = f?.state === "projected" ? f.current : all.percent;
+  hero.append(el("div", { class: "hero-label" }, "Weekly · all models"));
+
+  const num = el("div", { class: "hero-num" });
+  num.append(document.createTextNode(Math.round(current)), el("span", { class: "pct" }, "%"));
+  if (f?.state === "projected") {
+    num.append(el("span", { class: "arrow" }, "→"), el("span", { class: "proj" }, fmtPct(f.expected_at_reset)));
+  } else if (f?.state === "blocked") {
+    num.append(el("span", { class: "proj" }, "blocked"));
+  }
+  hero.append(num);
+
+  const side = el("div", { class: "hero-side" });
+  const resets = f?.resets_at ?? f?.until ?? all.resets_at;
+  const l1 = el("div");
+  l1.append("Resets in ", el("strong", {}, until(resets)));
+  const l2 = el("div", {}, whenFmt.format(new Date(resets)));
+  side.append(l1, l2);
+  hero.append(side);
+
+  const meter = el("div", { class: "meter", role: "img",
+    "aria-label": `${Math.round(current)}% used, ${f?.expected_at_reset ? Math.round(f.expected_at_reset) + "% expected at reset" : ""}` });
+  const clamp = (v) => Math.max(0, Math.min(100, v));
+  const fill = el("div", { class: "meter-fill" });
+  fill.style.width = `${clamp(current)}%`;
+  meter.append(fill);
+  if (f?.state === "projected") {
+    const p = el("div", { class: "meter-proj" });
+    p.style.left = `${clamp(current)}%`;
+    p.style.width = `${clamp(f.expected_at_reset) - clamp(current)}%`;
+    const tick = el("div", { class: "meter-tick" });
+    tick.style.left = `calc(${clamp(f.expected_at_reset)}% - 1px)`;
+    meter.append(p, tick);
+  }
+  hero.append(meter);
+
+  const chips = el("div", { class: "chips" });
+  for (const l of limits) {
+    if (l.kind === "weekly_all") continue;
+    const key = l.model ? `${l.kind}:${l.model}` : l.kind;
+    const lf = S.forecasts?.[key];
+    const name = l.model ?? l.label;
+    if (lf?.state === "blocked") {
+      const left = f?.excluded?.includes(name.toLowerCase()) ? " · left out of the forecast" : "";
+      chips.append(el("span", { class: "chip blocked" }, `${name} · blocked until ${timeFmt.format(new Date(lf.until))}${left}`));
+    } else {
+      const c = el("span", { class: "chip" });
+      c.append(`${name} · ${fmtPct(l.percent)}`);
+      if (lf?.state === "projected") c.append(` → ${fmtPct(lf.expected_at_reset)}`);
+      chips.append(c);
+    }
+  }
+  if (chips.childElementCount) hero.append(chips);
+}
+
+// ---- the window chart
+let win = H.windows.length - 1;
+
+function windowData(w) {
+  const start = new Date(w.start), end = new Date(w.end);
+  const stop = new Date(Math.min(end, NOW));
+  const i0 = Math.max(0, Math.floor((start - FROM) / STEP));
+  const i1 = Math.ceil((stop - FROM) / STEP);
+  const times = [];
+  for (let i = i0; i <= i1; i++) times.push(new Date(Math.max(+start, Math.min(+stop, +FROM + i * STEP))));
+  const rows = MODELS.map((m) => {
+    const hourly = [], cum = [];
+    let acc = 0;
+    cum.push(0);
+    for (let i = i0; i < i1; i++) {
+      const v = m.values[i] ?? 0;
+      hourly.push(v);
+      acc += v;
+      cum.push(acc);
+    }
+    return { m, hourly, cum };
+  }).filter((r) => r.cum[r.cum.length - 1] >= 0.05);
+  const readings = (H.readings.weekly_all ?? [])
+    .map(([t, p]) => [new Date(t), p])
+    .filter(([t]) => t >= start && t <= end);
+  return { start, end, stop, times, rows, readings };
+}
+
+function renderLegend(d) {
+  const lg = document.getElementById("legend");
+  lg.replaceChildren();
+  for (const r of d.rows) {
+    const s = el("span");
+    const i = el("i");
+    i.style.background = colorOf(r.m.id);
+    s.append(i, r.m.name, " ", el("b", {}, fmtPct(r.cum[r.cum.length - 1], 1)));
+    lg.append(s);
+  }
+  if (d.readings.length) {
+    const s = el("span", { class: "ref" });
+    s.append(el("i"), "Measured");
+    lg.append(s);
+  }
+  if (win === H.windows.length - 1 && S.forecasts?.weekly_all?.state === "projected") {
+    const s = el("span", { class: "fc" });
+    s.append(el("i"), "Forecast");
+    lg.append(s);
+  }
+}
+
+function renderNav() {
+  const w = H.windows[win];
+  const s = new Date(w.start), e = new Date(+new Date(w.end) - 60000);
+  const label = `${dateFmt.format(s)} – ${dateFmt.format(e)}`;
+  document.getElementById("window-label").textContent = label;
+  document.getElementById("chart-title").textContent =
+    win === H.windows.length - 1 ? "This window, by model" : "Earlier window, by model";
+  document.getElementById("prev").disabled = win === 0;
+  document.getElementById("next").disabled = win === H.windows.length - 1;
+}
+
+function niceMax(v) {
+  if (v <= 100) return 100;
+  return Math.ceil(v / 25) * 25;
+}
+
+function renderChart() {
+  const w = H.windows[win];
+  const d = windowData(w);
+  renderLegend(d);
+  renderNav();
+
+  const chart = document.getElementById("chart");
+  const strip = document.getElementById("strip");
+  chart.replaceChildren();
+  strip.replaceChildren();
+  const W = chart.clientWidth, Hc = chart.clientHeight, Hs = strip.clientHeight;
+  const pad = { l: 30, r: 8, t: 8, b: 20 };
+  const x = (t) => pad.l + ((+t - +d.start) / (+d.end - +d.start)) * (W - pad.l - pad.r);
+
+  const isCurrent = win === H.windows.length - 1;
+  const f = S.forecasts?.weekly_all;
+  const showForecast = isCurrent && f?.state === "projected";
+  const top = d.rows.reduce((a, r) => a + r.cum[r.cum.length - 1], 0);
+  const maxRead = d.readings.reduce((a, [, p]) => Math.max(a, p), 0);
+  const ymax = niceMax(Math.max(top, maxRead, showForecast ? f.expected_at_reset + f.spread : 0));
+  const y = (v) => pad.t + (1 - v / ymax) * (Hc - pad.t - pad.b);
+
+  // grid and y axis
+  const grid = svg("g", { class: "grid" }), axis = svg("g", { class: "axis" });
+  for (let v = 0; v <= ymax; v += 25) {
+    grid.append(svg("line", { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v) }));
+    const t = svg("text", { x: pad.l - 6, y: y(v) + 3.5, "text-anchor": "end" });
+    t.textContent = v === 0 ? "0" : `${v}%`;
+    axis.append(t);
+  }
+  // day ticks at local midnight
+  const day = new Date(d.start);
+  day.setHours(24, 0, 0, 0);
+  for (; day < d.end; day.setDate(day.getDate() + 1)) {
+    const xx = x(day);
+    if (xx - pad.l < 14) continue;
+    const t = svg("text", { x: xx, y: Hc - 5, "text-anchor": "middle" });
+    t.textContent = dayFmt.format(day);
+    axis.append(t);
+    grid.append(svg("line", { x1: xx, x2: xx, y1: Hc - pad.b, y2: Hc - pad.b + 3 }));
+  }
+  chart.append(grid, axis);
+  chart.append(svg("line", { class: "limit-line", x1: pad.l, x2: W - pad.r, y1: y(100), y2: y(100) }));
+
+  // stacked areas, bottom first
+  const base = d.times.map(() => 0);
+  const layers = [];
+  for (const r of d.rows) {
+    const lo = [...base];
+    r.cum.forEach((v, i) => (base[i] += v));
+    layers.push({ r, lo, hi: [...base] });
+  }
+  const pts = (arr) => arr.map((v, i) => `${x(d.times[i]).toFixed(1)},${y(v).toFixed(1)}`);
+  for (const { r, lo, hi } of layers) {
+    const c = colorOf(r.m.id);
+    const area = svg("path", {
+      d: `M${pts(hi).join("L")}L${pts(lo).reverse().join("L")}Z`,
+      fill: c, "fill-opacity": "var(--fill-alpha)",
+    });
+    area.style.fillOpacity = "var(--fill-alpha)";
+    chart.append(area);
+  }
+  // edges drawn after the fills, each with a surface-colored underlay for the gap between layers
+  for (const { r, hi } of layers) {
+    const dpath = `M${pts(hi).join("L")}`;
+    chart.append(svg("path", { d: dpath, fill: "none", stroke: "var(--card)", "stroke-width": 3.5, "stroke-linejoin": "round" }));
+    chart.append(svg("path", { d: dpath, fill: "none", stroke: colorOf(r.m.id), "stroke-width": 1.75, "stroke-linejoin": "round" }));
+  }
+
+  // readings as a step line
+  if (d.readings.length) {
+    let p = `M${x(d.readings[0][0]).toFixed(1)},${y(d.readings[0][1]).toFixed(1)}`;
+    for (let i = 1; i < d.readings.length; i++) {
+      const [t, v] = d.readings[i];
+      p += `H${x(t).toFixed(1)}V${y(v).toFixed(1)}`;
+    }
+    chart.append(svg("path", { class: "reading", d: p }));
+  }
+
+  // forecast from now to the reset, with the spread
+  if (showForecast) {
+    const x0 = x(NOW), x1 = x(new Date(f.resets_at));
+    const y0 = y(f.current);
+    const band = svg("path", {
+      class: "forecast-band",
+      d: `M${x0},${y0}L${x1},${y(f.expected_at_reset + f.spread)}L${x1},${y(Math.max(f.current, f.expected_at_reset - f.spread))}Z`,
+    });
+    chart.append(band, svg("path", { class: "forecast", d: `M${x0},${y0}L${x1},${y(f.expected_at_reset)}` }));
+    chart.append(svg("circle", { class: "now-dot", cx: x0, cy: y0, r: 4 }));
+  }
+
+  // the hourly strip
+  const sy = (v, m) => Hs - (v / m) * (Hs - 2);
+  const totals = d.rows[0]?.hourly.map((_, i) => d.rows.reduce((a, r) => a + r.hourly[i], 0)) ?? [];
+  const smax = Math.max(0.5, ...totals);
+  for (let i = 0; i < totals.length; i++) {
+    let acc = 0;
+    const x0 = x(d.times[i]), x1 = x(d.times[i + 1]);
+    const bw = Math.max(1, x1 - x0 - 1);
+    for (const r of d.rows) {
+      const v = r.hourly[i];
+      if (v <= 0) continue;
+      const yTop = sy(acc + v, smax), yBot = sy(acc, smax);
+      strip.append(svg("rect", { x: x0, y: yTop, width: bw, height: Math.max(0.5, yBot - yTop), fill: colorOf(r.m.id), rx: 0.5 }));
+      acc += v;
+    }
+  }
+  strip.append(svg("line", { x1: pad.l, x2: W - pad.r, y1: Hs - 0.5, y2: Hs - 0.5, stroke: "var(--grid)" }));
+  const sl = svg("text", { x: pad.l - 6, y: 10, "text-anchor": "end", class: "axis" });
+  sl.textContent = "/h";
+  sl.style.fill = "var(--ink-3)";
+  sl.style.font = "10.5px var(--sans)";
+  strip.append(sl);
+
+  // hover
+  const cross = svg("line", { class: "cross", y1: pad.t, y2: Hc - pad.b, visibility: "hidden" });
+  chart.append(cross);
+  const tip = document.getElementById("tip");
+  const plot = document.getElementById("plot");
+  plot.onpointerleave = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); };
+  plot.onpointermove = (ev) => {
+    const rect = chart.getBoundingClientRect();
+    const px = ev.clientX - rect.left;
+    if (px < pad.l || px > W - pad.r || d.times.length < 2) return plot.onpointerleave();
+    let i = 0, best = Infinity;
+    d.times.forEach((t, k) => { const dd = Math.abs(x(t) - px); if (dd < best) { best = dd; i = k; } });
+    const t = d.times[i];
+    cross.setAttribute("x1", x(t)); cross.setAttribute("x2", x(t));
+    cross.setAttribute("visibility", "visible");
+    tip.replaceChildren(el("div", { class: "tip-time" }, whenFmt.format(t)));
+    let total = 0;
+    for (const r of [...d.rows].reverse()) {
+      const row = el("div", { class: "tip-row" });
+      const sw = el("i"); sw.style.background = colorOf(r.m.id);
+      const hour = i > 0 ? r.hourly[i - 1] : 0;
+      row.append(sw, el("span", {}, r.m.name), el("span", {}, fmtPct(r.cum[i], 1)));
+      if (hour > 0.05) row.append(el("small", {}, ` +${hour.toFixed(1)}`));
+      tip.append(row);
+      total += r.cum[i];
+    }
+    const tr = el("div", { class: "tip-row total" });
+    tr.append(el("i"), el("span", {}, "Claude Code here"), el("span", {}, fmtPct(total, 1)));
+    tip.append(tr);
+    const rd = [...d.readings].reverse().find(([rt]) => rt <= t);
+    if (rd) {
+      const rr = el("div", { class: "tip-row" });
+      rr.append(el("i"), el("span", {}, "Measured"), el("span", {}, fmtPct(rd[1])));
+      tip.append(rr);
+    }
+    tip.hidden = false;
+    const tw = tip.offsetWidth;
+    const left = x(t) + 12 + tw > W ? x(t) - tw - 12 : x(t) + 12;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${pad.t + 4}px`;
+  };
+
+  renderProjects();
+}
+
+function renderProjects() {
+  const ol = document.getElementById("projects");
+  ol.replaceChildren();
+  const list = H.windows[win].projects.filter((p) => p.value >= 0.05).slice(0, 5);
+  if (!list.length) {
+    ol.append(el("li", { class: "empty" }, "No usage in this window."));
+    return;
+  }
+  const max = list[0].value;
+  for (const p of list) {
+    const li = el("li");
+    const track = el("div", { class: "track" });
+    const bar = el("span");
+    bar.style.width = `${(p.value / max) * 100}%`;
+    track.append(bar);
+    li.append(el("span", { class: "name" }, p.name === "(unknown)" ? "Before projects were recorded" : p.name),
+      el("span", { class: "val" }, fmtPct(p.value, 1)), track);
+    ol.append(li);
+  }
+}
+
+function renderFacts() {
+  const dl = document.getElementById("facts");
+  dl.replaceChildren();
+  const f = S.forecasts?.weekly_all;
+  const add = (k, v) => dl.append(el("dt", {}, k), el("dd", {}, v));
+  if (f?.state === "projected") {
+    add("Now", `${(f.pace_per_hour ?? 0).toFixed(1)}%/h`);
+    add("At this pace", f.pace_crosses_at ? `100% ${whenFmt.format(new Date(f.pace_crosses_at))}` : "stays under");
+    add("Headroom", fmtPct(Math.max(0, 100 - f.expected_at_reset), 1));
+    add("Elsewhere", fmtPct(f.elsewhere, 1));
+    add("Method", `${f.method}, ${f.profile_windows} wk`);
+  } else {
+    dl.append(el("dd", { class: "empty" }, "No forecast."));
+  }
+}
+
+// ---- study controls
+function setTheme(t) {
+  if (t === "system") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", t);
+  document.querySelectorAll("[data-theme-set]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.themeSet === t));
+  try { localStorage.setItem("theme", t); } catch {}
+  requestAnimationFrame(renderChart);
+}
+function setSize(s) {
+  const [w, h] = s.split("x");
+  const win_ = document.getElementById("win");
+  win_.style.setProperty("--w", `${w}px`);
+  win_.style.setProperty("--h", `${h}px`);
+  win_.classList.toggle("narrow", +w < 520);
+  document.querySelectorAll("[data-size]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.size === s));
+  try { localStorage.setItem("size", s); } catch {}
+  setTimeout(renderChart, 280);
+}
+document.querySelectorAll("[data-theme-set]").forEach((b) => (b.onclick = () => setTheme(b.dataset.themeSet)));
+document.querySelectorAll("[data-size]").forEach((b) => (b.onclick = () => setSize(b.dataset.size)));
+document.getElementById("prev").onclick = () => { if (win > 0) { win--; renderChart(); } };
+document.getElementById("next").onclick = () => { if (win < H.windows.length - 1) { win++; renderChart(); } };
+document.getElementById("study-note").textContent = `Data from ${S.shared?.host ?? "this machine"}, ${whenFmt.format(NOW)}`;
+
+let stored = {};
+try { stored = { theme: localStorage.getItem("theme"), size: localStorage.getItem("size") }; } catch {}
+renderHeader();
+renderHero();
+renderFacts();
+setTheme(stored.theme ?? "system");
+setSize(stored.size ?? "560x700");
+window.addEventListener("resize", () => renderChart());

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude usage</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,500;8..60,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- Study controls: not part of the window. -->
+<div class="study">
+  <span class="study-title">Design study · usage window</span>
+  <div class="study-group" role="group" aria-label="Theme">
+    <button data-theme-set="light">Light</button>
+    <button data-theme-set="dark">Dark</button>
+    <button data-theme-set="system">System</button>
+  </div>
+  <div class="study-group" role="group" aria-label="Window size">
+    <button data-size="480x640">480</button>
+    <button data-size="560x700">560</button>
+    <button data-size="680x760">680</button>
+  </div>
+  <span class="study-note" id="study-note"></span>
+</div>
+
+<main class="desk">
+  <div class="window" id="win">
+    <header class="titlebar">
+      <span class="mark" aria-hidden="true"></span>
+      <h1>Usage</h1>
+      <span class="live" id="live"><span class="live-dot"></span><span id="live-text"></span></span>
+    </header>
+
+    <section class="hero" id="hero"></section>
+
+    <section class="card chart-card">
+      <div class="card-head">
+        <h2 id="chart-title">This window, by model</h2>
+        <div class="nav">
+          <button class="nav-btn" id="prev" aria-label="Previous window">‹</button>
+          <span class="nav-label" id="window-label"></span>
+          <button class="nav-btn" id="next" aria-label="Next window">›</button>
+        </div>
+      </div>
+      <div class="legend" id="legend"></div>
+      <div class="plot" id="plot">
+        <svg id="chart" role="img" aria-label="Cumulative usage per model"></svg>
+        <svg id="strip" role="img" aria-label="Usage per hour"></svg>
+        <div class="tip" id="tip" hidden></div>
+      </div>
+    </section>
+
+    <section class="split">
+      <div class="card">
+        <h2>Projects</h2>
+        <ol class="bars" id="projects"></ol>
+      </div>
+      <div class="card">
+        <h2>Pace</h2>
+        <dl class="facts" id="facts"></dl>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

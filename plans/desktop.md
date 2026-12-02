@@ -54,14 +54,13 @@ module. An expanded view of `claude-usage`, nothing else.
 
 ## Stages
 
-1. **Design study** (next). The window's HTML, CSS and charts alone, opened in a browser on a JSON export of
+1. **Design study** (in progress). The window's HTML, CSS and charts alone, opened in a browser on a JSON export of
    real data (current `state.json` plus a history query from a copy of `usage.db`), at the intended window size.
    Two or three variants of layout and palette if the first doesn't land. The look is settled here, before
    anything is wired, since decision 8 is judged by eye. Exit: the user picks a variant and says what to change.
-   - [ ] The data the views need, written down as one JSON shape (history per model, readings per limit,
-     forecasts, resets)
-   - [ ] An export of that shape from real data
-   - [ ] The page, light and dark, at window size
+   - [x] The data the views need, as one JSON shape: `claude_usage::view` (`src/view.rs`)
+   - [x] An export of that shape from real data (`design/usage-window/export.sh`)
+   - [x] The page, light and dark, at window size (`design/usage-window/index.html`)
    - [ ] The user's verdict
 2. **The app.** `crates/claude-usage-app`: the Tauri shell with the stage 1 frontend embedded, reading
    `state.json` and the store read-only into the stage 1 shape, pushing updates when `state.json` changes (file
@@ -84,3 +83,11 @@ module. An expanded view of `claude-usage`, nothing else.
 
 - 21:31 Brainstorm with the user: decisions 1–8. The lead chose Tauri with a static web frontend (decision 9)
   and set the crate shape and visual language as defaults (10, 11).
+- 21:42 Stage 1 built. `claude_usage::view` gives the window's data: hourly usage per model as percent of
+  `weekly_all` through the fitted scale, weekly windows (split at an early reset, so the window that reset on
+  11-29 23:52Z is its own), shares per project and model per window, each limit's readings. On mars's data the
+  logs give 84.8% for the current window against 91% read, with 7.8% "elsewhere"; the window before the early
+  reset sums to 86.6% against its last reading of 87%. Model colors were checked with the dataviz skill's
+  validator (CVD and contrast) in both modes; color follows the model in a fixed order (Opus clay, Fable 5.2
+  blue, older Fable amber, Haiku violet, Sonnet green). The page uses Google Fonts (Source Serif 4, Inter);
+  the app will bundle them. Waiting on the user's verdict.

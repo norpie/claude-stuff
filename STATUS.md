@@ -2,6 +2,7 @@
 
 ## Finished
 
+- 12-02 21:42 `desktop` stage 1: the window's data (`claude_usage::view`) and the design page (`design/usage-window/`).
 - 12-02 21:31 `desktop` planned with the user (`plans/desktop.md`); `usage` stages 5 and 8 closed.
 - 12-02 Workflow: notes synced from tandem; milestones by id with needs instead of an order; this file reshaped.
 - 12-02 13:54 Workers, investigators and strategists may start only `chore` and `triage` (checked live); worktrees from local HEAD.
@@ -13,7 +14,7 @@
 
 ## In progress
 
-- Lead: `desktop` stage 1, the design study (`plans/desktop.md`).
+- Lead: nothing running; `desktop` stage 1 waits on your look at the design.
 - Workers: none.
 
 ## Problems
@@ -27,12 +28,13 @@
 
 ## Waiting on you
 
+- `desktop` design: open `design/usage-window/index.html` (`export.sh` refreshes the data) and say what to change.
 - Decision 9 in `plans/usage.md` is a default you may change.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
 
 ## Milestones
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
-- `desktop` usage window: active; stage 1, design study (`plans/desktop.md`)
+- `desktop` usage window: active; stage 1, waits on your verdict on the design (`plans/desktop.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
