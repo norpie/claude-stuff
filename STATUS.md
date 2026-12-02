@@ -14,7 +14,7 @@
 
 ## In progress
 
-- Lead: nothing running; `desktop` stage 1 waits on your look at the design.
+- Lead: nothing running; `desktop` stage 1 done, design approved.
 - Workers: none.
 
 ## Problems
@@ -24,17 +24,16 @@
 ## Next
 
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
-- `desktop` stage 2, the app, once you pick a design.
+- `desktop` stage 2: the Tauri app around the approved design.
 
 ## Waiting on you
 
-- `desktop` design: open `design/usage-window/index.html` (`export.sh` refreshes the data) and say what to change.
 - Decision 9 in `plans/usage.md` is a default you may change.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
 
 ## Milestones
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
-- `desktop` usage window: active; stage 1, waits on your verdict on the design (`plans/desktop.md`)
+- `desktop` usage window: active; stage 2, the app, next (`plans/desktop.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29

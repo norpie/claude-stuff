@@ -189,6 +189,35 @@ function renderNav() {
   document.getElementById("next").disabled = win === H.windows.length - 1;
 }
 
+// Fritsch–Carlson monotone cubic through the points (x increasing), as an SVG path.
+function monotonePath(p) {
+  const n = p.length;
+  if (n === 0) return "";
+  if (n < 3) return `M${p.map((q) => q.map((v) => v.toFixed(1)).join(",")).join("L")}`;
+  const dx = [], m = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx.push(p[i + 1][0] - p[i][0]);
+    m.push(dx[i] > 0 ? (p[i + 1][1] - p[i][1]) / dx[i] : 0);
+  }
+  const t = [m[0]];
+  for (let i = 1; i < n - 1; i++) {
+    if (m[i - 1] * m[i] <= 0) t.push(0);
+    else {
+      const w1 = 2 * dx[i] + dx[i - 1], w2 = dx[i] + 2 * dx[i - 1];
+      t.push((w1 + w2) / (w1 / m[i - 1] + w2 / m[i]));
+    }
+  }
+  t.push(m[n - 2]);
+  let d = `M${p[0][0].toFixed(1)},${p[0][1].toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i] / 3;
+    d += `C${(p[i][0] + h).toFixed(1)},${(p[i][1] + t[i] * h).toFixed(1)} ` +
+      `${(p[i + 1][0] - h).toFixed(1)},${(p[i + 1][1] - t[i + 1] * h).toFixed(1)} ` +
+      `${p[i + 1][0].toFixed(1)},${p[i + 1][1].toFixed(1)}`;
+  }
+  return d;
+}
+
 function niceMax(v) {
   if (v <= 100) return 100;
   return Math.ceil(v / 25) * 25;
@@ -263,14 +292,16 @@ function renderChart() {
     chart.append(svg("path", { d: dpath, fill: "none", stroke: colorOf(r.m.id), "stroke-width": 1.75, "stroke-linejoin": "round" }));
   }
 
-  // readings as a step line
+  // readings: the API gives whole percents, so the line runs through the point where each step
+  // happens, on a monotone curve that never dips or overshoots between them
   if (d.readings.length) {
-    let p = `M${x(d.readings[0][0]).toFixed(1)},${y(d.readings[0][1]).toFixed(1)}`;
+    const knots = [d.readings[0]];
     for (let i = 1; i < d.readings.length; i++) {
-      const [t, v] = d.readings[i];
-      p += `H${x(t).toFixed(1)}V${y(v).toFixed(1)}`;
+      if (d.readings[i][1] !== d.readings[i - 1][1]) knots.push(d.readings[i]);
     }
-    chart.append(svg("path", { class: "reading", d: p }));
+    const last = d.readings[d.readings.length - 1];
+    if (knots[knots.length - 1] !== last) knots.push(last);
+    chart.append(svg("path", { class: "reading", d: monotonePath(knots.map(([t, v]) => [x(t), y(v)])) }));
   }
 
   // forecast from now to the reset, with the spread

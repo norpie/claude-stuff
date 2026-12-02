@@ -45,6 +45,8 @@ module. An expanded view of `claude-usage`, nothing else.
     `claude-usage-app`, using `claude-usage` as a library. The daemon's binary stays free of webkitgtk. The nix
     package builds both binaries into one output, and the waybar entry gets
     `on-click: claude-usage-app --toggle`.
+12. **The design (user, 2026-12-02).** `design/usage-window/` at 560 × 700 is the window: "looks perfect".
+    The measured line is a smooth monotone curve through the points where the readings step, not a step line.
 11. **Visual language (lead, default, for the user to judge at stage 1).** Claude's palette: warm ivory
     background and slate text in light mode, warm near-black (claude.ai's dark) in dark mode, the clay orange
     as the one accent. Per-model colors come from the same warm family (clay, sand, olive, slate blue) rather
@@ -54,14 +56,14 @@ module. An expanded view of `claude-usage`, nothing else.
 
 ## Stages
 
-1. **Design study** (in progress). The window's HTML, CSS and charts alone, opened in a browser on a JSON export of
+1. **Design study** (done). The window's HTML, CSS and charts alone, opened in a browser on a JSON export of
    real data (current `state.json` plus a history query from a copy of `usage.db`), at the intended window size.
    Two or three variants of layout and palette if the first doesn't land. The look is settled here, before
    anything is wired, since decision 8 is judged by eye. Exit: the user picks a variant and says what to change.
    - [x] The data the views need, as one JSON shape: `claude_usage::view` (`src/view.rs`)
    - [x] An export of that shape from real data (`design/usage-window/export.sh`)
    - [x] The page, light and dark, at window size (`design/usage-window/index.html`)
-   - [ ] The user's verdict
+   - [x] The user's verdict: the page as it is at 560 × 700, with the measured line smoothed
 2. **The app.** `crates/claude-usage-app`: the Tauri shell with the stage 1 frontend embedded, reading
    `state.json` and the store read-only into the stage 1 shape, pushing updates when `state.json` changes (file
    watch). Single instance: `--toggle` opens the window, or closes it if open. The dev shell gets webkitgtk and
@@ -91,3 +93,5 @@ module. An expanded view of `claude-usage`, nothing else.
   validator (CVD and contrast) in both modes; color follows the model in a fixed order (Opus clay, Fable 5.2
   blue, older Fable amber, Haiku violet, Sonnet green). The page uses Google Fonts (Source Serif 4, Inter);
   the app will bundle them. Waiting on the user's verdict.
+- 21:51 User: the design at the default size is right; only the measured line's steps were off, now a monotone
+  curve through each step's first reading. Stage 1 done.
