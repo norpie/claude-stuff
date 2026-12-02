@@ -73,7 +73,7 @@ module. An expanded view of `claude-usage`, nothing else.
    - [x] Data from `state.json` and the store, in the stage 1 shape
    - [x] Live updates on file change
    - [x] `--toggle`, single instance
-3. **Packaging and the bar** (in progress, `briefs/desktop-s3-packaging.md`). Both binaries in the `claude-usage` nix package (webkitgtk, GTK wrapping), the
+3. **Packaging and the bar** (in progress: landed, waits on the user's switch; `briefs/done/desktop-s3-packaging.md`). Both binaries in the `claude-usage` nix package (webkitgtk, GTK wrapping), the
    module unchanged or with an option if one is needed, the waybar `on-click` in `contrib/waybar/` and in the
    user's config, a Hyprland window rule (float, size, position near the bar) documented and applied. The user
    updates the input and switches. Exit: a click on the module opens the window from the nix build.
@@ -104,3 +104,9 @@ module. An expanded view of `claude-usage`, nothing else.
   preference here). Details in `briefs/done/desktop-s2-app.md`.
 - 22:20 Stage 3's repo part to a worker (`briefs/desktop-s3-packaging.md`); the lead applies the waybar and
   `~/repos/nix` changes after it lands.
+- 22:32 Stage 3's repo part landed (`3b42082`..`a865d5c`): both binaries in the `claude-usage` package, only the
+  app GTK-wrapped; `nix flake check` passes; the built app opened floating bottom right on mars and toggled.
+  The closure grows from 62.5 to 871 MiB (webkitgtk, GTK), the daemon's service included, since it is one
+  output (decision 6). Applied: the window rule in `~/repos/nix` (`1006a0a`,
+  `hosts/common/home/norpie/wm/hyprland/window-rules.nix`) and the waybar `on-click` on mars. Waits on the
+  user: push this repo, update the input, switch.

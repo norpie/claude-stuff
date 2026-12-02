@@ -1,7 +1,8 @@
-# Status (2026-12-02 22:20)
+# Status (2026-12-02 22:32)
 
 ## Finished
 
+- 12-02 22:32 `desktop` stage 3 in the repo: the app in the `claude-usage` package, the waybar click, the Hyprland rule (`briefs/done/desktop-s3-packaging.md`).
 - 12-02 22:20 `desktop` stage 2: `claude-usage-app`, the window as a Tauri app, live updates, `--toggle` (`briefs/done/desktop-s2-app.md`).
 - 12-02 21:42 `desktop` stage 1: the window's data (`claude_usage::view`) and the design page (`design/usage-window/`).
 - 12-02 21:31 `desktop` planned with the user (`plans/desktop.md`); `usage` stages 5 and 8 closed.
@@ -15,8 +16,8 @@
 
 ## In progress
 
-- Lead: waiting on stage 3's worker.
-- Worker `desktop-s3-packaging`: the app in the nix package, the bar's click, the Hyprland rule, since 22:20.
+- Lead: nothing running; `desktop` stage 3 waits on your switch.
+- Workers: none.
 
 ## Problems
 
@@ -25,16 +26,19 @@
 ## Next
 
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
-- `desktop` stage 3: packaging, the waybar click and the Hyprland rule.
+- `desktop` stage 4: whatever you want changed once you've used the window.
 
 ## Waiting on you
 
+- Push this repo; in `~/repos/nix` update the `claude-stuff` input and switch mars and jupiter (the window
+  rule is committed there, `1006a0a`). Then reload waybar; on jupiter add `"on-click": "claude-usage-app --toggle"`
+  to `custom/claude` in `~/.config/waybar/config.jsonc` (done on mars).
 - Decision 9 in `plans/usage.md` is a default you may change.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
 
 ## Milestones
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
-- `desktop` usage window: active; stage 3, packaging and the bar (`plans/desktop.md`)
+- `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
