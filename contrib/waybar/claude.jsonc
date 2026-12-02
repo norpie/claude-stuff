@@ -1,8 +1,10 @@
 // Add "custom/claude" to "modules-right" in ~/.config/waybar/config.jsonc, and this entry beside the
 // other modules. `claude-usage waybar` only reads the daemon's state.json, so a short interval is cheap.
+// A click opens the usage window, or closes it when it is open.
 "custom/claude": {
     "exec": "claude-usage waybar",
     "return-type": "json",
     "interval": 30,
-    "tooltip": true
+    "tooltip": true,
+    "on-click": "claude-usage-app --toggle"
 }
