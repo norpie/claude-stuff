@@ -1,7 +1,7 @@
 # <project>: the lead's notes
 
 The lead is the session that talks to the user. It reads this after `AGENTS.md`, whose rules bind it too. The
-lead talks to the user, owns `main` and the shared notes (`STATUS.md`, `plans/`, `<docs/code.md>`), and merges.
+lead talks to the user, owns `main` and the shared notes (`STATUS.md`, `plans/`, `<docs/code.md>`), and lands branches.
 Work that needs frequent back-and-forth with the user, or that the lead already has in context, stays with the
 lead; the rest is delegated (below). Agents started by the lead are workers and don't need this file.
 
@@ -22,27 +22,28 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   A `Waiting:` notice from an agent gets no reply unless it reports something new.
 - **Follow only your own runs** in a shared resource's results; agents' runs come back in their reports.
 
-## Merging
+## Landing branches
 
-- Workers commit on their branch, and the lead reviews, merges into `main` and runs the tests there. Where the
-  tests are slow or use a shared resource, the lead merges onto a branch `merge-<item>` made from `main`
-  instead, a `chore` checks it out in its worktree, runs the lint and the tests and commits the follow-up notes
+- Workers commit on their branch, and the lead reviews it, rebases it onto `main` (in the worker's worktree, once
+  the worker is done), fast-forwards `main` to it with `git merge --ff-only` and runs the tests there. History
+  stays linear: no merge commits. Where the tests are slow or use a shared resource, the lead rebases onto a branch
+  `land-<item>` made from `main` instead, a `chore` checks it out in its worktree, runs the lint and the tests and commits the follow-up notes
   (status, the milestone's log, the brief moved to `briefs/done/` with `git mv` and the paths to it fixed), and
   the lead fast-forwards `main` once they pass. A parked brief stays in `briefs/`.
 - **Nothing reaches `main` without the lint and the full tests**, the lead's own commits included: nobody
   reviews those. This is for changes to the code and its build files (the list is in `AGENTS.md`); a change
   that touches none of these (notes, agent definitions, scripts, config) skips them. <Incident: code commits
   made straight to `main`, two of them fixing the first.>
-- Once a branch is merged and the tests pass on `main`, the lead removes its worktree and branch
+- Once a branch is landed and the tests pass on `main`, the lead removes its worktree and branch
   (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`, which refuses a branch
   not in `main`). A worktree still locked by a running agent is left until that agent ends.
-- **After each merge, tell the running agents it could affect**: compare what it fixed or changed with each
+- **After each landing, tell the running agents it could affect**: compare what it fixed or changed with each
   one's symptom and files. <Incident: an agent wasn't told that a merge held its fix and found the same bug
   half an hour later.>
 - **A change of defaults** (a new default that changes what the program loads, keeps or caches) gets one
-  end-to-end run from a saved starting point beside the suites before it merges: the suites don't cover it.
+  end-to-end run from a saved starting point beside the suites before it lands: the suites don't cover it.
 - **Before asking the user to look at or try something**, build it in the main checkout and check the build's
-  time against the merge. <Incident: a user checked a fix on a build older than the fix and saw the bug still
+  time against the landing. <Incident: a user checked a fix on a build older than the fix and saw the bug still
   there.>
 
 ## Delegating, and to which model
@@ -61,7 +62,7 @@ defined in `.claude/agents/` with their model, effort and isolation, so spawning
 - **Work goes to a role by its kind**, not by which model has usage left: spending the strongest model on
   scoped work leaves none for the hard faults later.
 - **Routine goes to `triage` and `chore`**: the lead's check-ins, status polls for the user ("what is each agent
-  up to"), log reading, and the tests and notes on a merge branch. A lead that runs hundreds of shell commands
+  up to"), log reading, and the tests and notes on a landing branch. A lead that runs hundreds of shell commands
   itself gets its context summarized over and over.
 - **Measurement series go to a `chore`** in its own worktree, so the lead's own runs stay few.
 - **Small items get two measurement series.** An item worth under a threshold the plan names, with two
@@ -75,7 +76,7 @@ defined in `.claude/agents/` with their model, effort and isolation, so spawning
 
 A brief is a file in `briefs/` (`briefs/TEMPLATE.md`): the symptom, the evidence with paths, what was ruled out
 and how, and what a good answer looks like. Its result comes back as a write-up in the same file and commits
-on its branch. The lead checks them before acting. Once the work is finished and merged, the lead moves the
+on its branch. The lead checks them before acting. Once the work is finished and landed, the lead moves the
 brief to `briefs/done/` with `git mv` and fixes the paths that point to it.
 
 ## How many agents

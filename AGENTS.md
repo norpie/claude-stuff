@@ -46,7 +46,7 @@ session that talks to the user) also reads `LEAD.md`.
   `STATUS.md`'s Waiting on you, keeps the default the plan names, and goes on with work that doesn't depend on
   it.
 - **Before asking the user to look at or try something**, build it in the main checkout and check the build's
-  time against the merge, so they don't try a build older than the fix.
+  time against the landing, so they don't try a build older than the fix.
 - **Estimates**: none beyond "the next few hours", and only for work in the current session, backed by how it
   has gone so far. Asked for more, say what is left and what it depends on.
 
@@ -88,7 +88,7 @@ The tests pass with no failures; any failure is real. There are no known skips.
 ## Working in parallel
 
 One session is the lead: it talks to the user, owns `main` and the shared notes (`STATUS.md`, `plans/`,
-`docs/code.md`), and merges. Other sessions and subagents are workers. **The lead reads `LEAD.md`** before
+`docs/code.md`), and lands branches. Other sessions and subagents are workers. **The lead reads `LEAD.md`** before
 starting work: check-ins, merging, delegating, how many agents, the user. Workers don't need it.
 
 - **Workers and chores work in worktrees** under `.claude/worktrees/<name>`, on branch `worktree-<name>` from
@@ -108,8 +108,8 @@ starting work: check-ins, merging, delegating, how many agents, the user. Worker
   work that fits them: reading and counting over logs or data, a mechanical change, a test to a written spec. No
   other agent: a hook in their definitions refuses the rest, and with `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` a
   chore or triage they start can't start another. A chore's worktree branches from `main`, so one that needs your
-  unmerged commits is told to merge your branch first; merge its branch back into yours when it's done, then
-  remove its worktree and branch. Its results come back to you, not to the lead.
+  unlanded commits is told to rebase onto your branch first; when it's done, rebase your branch onto
+  its branch and fast-forward, then remove its worktree and branch. Its results come back to you, not to the lead.
 - **Read-only analysis** (logs, large files, dependency source) goes to `triage` with exact questions, so the
   lead's context keeps room for the work in hand.
 
