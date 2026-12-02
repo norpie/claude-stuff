@@ -1,6 +1,6 @@
-# Plan: milestone 1, usage monitor and waybar module (2026-11-29)
+# Plan: `usage`, usage monitor and waybar module (2026-11-29)
 
-PLAN.md's milestone 1: a daemon that records Claude plan usage over time and predicts when each limit runs
+PLAN.md's `usage`: a daemon that records Claude plan usage over time and predicts when each limit runs
 out, shown in waybar.
 
 ## Where it starts
@@ -81,25 +81,43 @@ Per limit, from the samples and the token history:
 
 ## Stages
 
-1. **Crate and API client.** `crates/claude-usage`: read the token, call the endpoint, parse `limits` (and
+1. **Crate and API client** (done). `crates/claude-usage`: read the token, call the endpoint, parse `limits` (and
    `five_hour`/`seven_day` as fallback) into typed limits; `claude-usage snapshot` prints them. Tests on a
    saved fixture. Exit: snapshot prints the live limits; tests pass.
-2. **Daemon and store.** SQLite under `$XDG_STATE_HOME/claude-usage/`; poll every 5 minutes with backoff on
+2. **Daemon and store** (done). SQLite under `$XDG_STATE_HOME/claude-usage/`; poll every 5 minutes with backoff on
    errors and 429; stale state on an expired token; write a current-state JSON for readers. Exit: the daemon
    runs for an hour and records samples; tests on the store and poll logic.
-3. **JSONL ingestion.** Incremental reads of the project logs, walking the tree recursively so subagent
+   - [x] The service has recorded every 5 minutes since 2026-11-29 21:08
+3. **JSONL ingestion** (done). Incremental reads of the project logs, walking the tree recursively so subagent
    transcripts are included, into per-minute token buckets by model and kind in SQLite, deduplicated by
    message and request id. Buckets are kept after the files are cleaned up. Exit: totals match a direct
    count over all the files, subagents included.
-4. **Predictor.** The design above, plus a backtest against the linear pace: scored on recorded API samples
+   - [x] Ingester state and buckets in SQLite, ingested by the daemon, forecasts in `state.json`
+4. **Predictor** (in progress). The design above, plus a backtest against the linear pace: scored on recorded API samples
    once a week of them exists, with a JSONL replay of older windows as a sanity check. Exit: backtest
    numbers in the log, better than linear on the API samples.
-5. **Waybar module.** `claude-usage waybar` prints the module JSON from the state file, per decision 7; add
+   - [x] Fit a Fable weight from `weekly_scoped_shares`
+   - [x] Leave a blocked model out of `weekly_all`'s forecast (decision 9)
+   - [x] Session limit fallback by `group`
+   - [x] Shares stored, and the daemon forecasting through `forecast_limits`
+   - [x] Forecast after a block follows the switch to other models; current-pace run-out in the tooltip
+   - [x] Usage the local logs can't explain as an "elsewhere" stream
+   - [x] Limit resets used mid-window (weekly and Fable) handled, and deployed
+   - [x] Checked on a real reset (weekly, 2026-11-29 23:52Z: detected, both limits zeroed)
+   - [x] A scoped limit without past windows forecasts from the weekly profile (deployed on jupiter)
+   - [ ] The backtest beats the linear pace on the recorded API samples (waits on a week of readings, about
+     2026-12-06)
+5. **Waybar module** (done). `claude-usage waybar` prints the module JSON from the state file, per decision 7; add
    `custom/claude` to `~/.config/waybar/config.jsonc` and its styles. Exit: the module shows in the bar
    with the tooltip, including the blocked and stale cases.
-6. **Nix packaging.** Flake package and home-manager module here. Then the lead asks the user to publish
+   - [x] In the bar
+   - [ ] The tooltip, for the user to check
+6. **Nix packaging** (done). Flake package and home-manager module here. Then the lead asks the user to publish
    the repo and waits; with the remote in place, the input and module are enabled in `~/repos/nix`. The user switches. Exit: the service runs from the nix build.
-7. **Several machines (decision 10).** After the pace work merges, since it touches the same files.
+   - [x] Package and home-manager module in this repo
+   - [x] The user publishes the repo
+   - [x] Input and service in `~/repos/nix`; the user switches
+7. **Several machines (decision 10)** (done). After the pace work merges, since it touches the same files.
    - Export: after each ingest, the new buckets are appended to
      `<shared>/<host>/buckets-<YYYY-MM>.jsonl` (minute, model, five counts; deltas, added on import) and each
      stored reading to `readings-<YYYY-MM>.jsonl` (the snapshot JSON). Append-only, monthly files, written only
@@ -115,14 +133,20 @@ Per limit, from the samples and the token history:
      jupiter, venus and mars; the user switches each.
    - Exit: with two machines running, both bars show the same forecast within one poll, the merged buckets
      equal the sum of each host's own, and the account is polled about once per interval in total.
-8. **Usage per project and an MCP server.** Token buckets carry the project (the git root of the request's
+   - [x] Sharing through `~/persist`, poll skipping, `sharedDir` option
+   - [x] Deployed on jupiter and mars
+   - [x] Hosts poll staggered, so only one calls the API; deployed
+   - [x] The exit checked with real machines (one host polls, the other skips)
+8. **Usage per project and an MCP server** (in progress). Token buckets carry the project (the git root of the request's
    `cwd`, worktrees mapped to their repo) through ingest, store and the shared files, and `claude-usage mcp`
    serves `usage_now`, `usage_history`, `usage_by_model` and `usage_by_project` over stdio to Claude Code
    sessions, reading only `state.json` and the database. Registered per machine with
    `claude mcp add -s user`. Exit: a Claude Code session answers "how much of my week did this repo use"
    and "when do I run out" from the tools on jupiter.
+   - [x] Projects in the token data; `claude-usage mcp` with four tools
+   - [ ] Deployed and registered on jupiter and mars; a session answers from the tools
 
-Milestone 2 is the desktop app, planned once this one is done.
+`desktop` (the desktop app) needs this one closed.
 
 ## Log
 

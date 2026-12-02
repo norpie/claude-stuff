@@ -31,7 +31,7 @@ Claude sees it as a new message.
 
 ## What was ruled out, and how
 
-- Channels: research preview, need a launch flag on every session (`plans/MILESTONE3.md`, research notes).
+- Channels: research preview, need a launch flag on every session (`plans/notify.md`, research notes).
   Not needed now that `asyncRewake` works.
 
 ## What a good answer looks like

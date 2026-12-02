@@ -10,7 +10,7 @@ it or `src/lib.rs`.
 
 What has to exist at the end: `crates/claude-usage/src/api.rs` reads the OAuth token, calls the usage
 endpoint and parses the response into typed limits; `claude-usage snapshot` prints them. Context is in
-`plans/MILESTONE1.md` (decisions 1 and 7, stage 1).
+`plans/usage.md` (decisions 1 and 7, stage 1).
 
 ## The evidence
 

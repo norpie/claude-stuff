@@ -1,21 +1,28 @@
 # Status (<YYYY-MM-DD HH:MM>)
 
-Updated after each stage, and whenever an item below changes. Plans and logs are in `plans/`, and the code
-is described in `<docs/code.md>`.
+## Finished
 
-## Now
+- <MM-DD HH:MM> <what landed, in a line> (`briefs/done/<NAME>.md`)
 
-- The lead is on <milestone n stage m: what, in a line>.
-- Workers: <name> on <deliverable> (`briefs/<NAME>.md`), <started HH:MM>.
-- Waiting on you: <decisions only the user can make, with the default that holds meanwhile>.
+## In progress
+
+- Lead: <what, in a line>.
+- <worker>: <deliverable> (`briefs/<NAME>.md`), since <HH:MM>.
+
+## Problems
+
+- <what went wrong, what it affects> (`<brief or plans/<id>.md>`)
+
+## Next
+
+- <what starts after the work in progress>
+
+## Waiting on you
+
+- <decision>; meanwhile <the default that holds>.
 
 ## Milestones
 
-- [x] 0. <name>
-- [ ] 1. <name>
-  - [x] Stage 1: <name>
-  - [ ] Stage 2: <name>
-    - [ ] <item>
-    - [ ] <item>
-  - [ ] Stage 3: <name>
-- [ ] 2. <name>
+- `<id>` <name>: active, stage <n> of <m> (<stage name>)
+- `<id>` <name>: waits on `<id>` (<the point it must reach>)
+- `<id>` <name>: closed <MM-DD>

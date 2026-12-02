@@ -1,7 +1,7 @@
 //! Per-limit forecasts from API readings and JSONL token buckets.
 //!
 //! Everything here is pure: the current time is passed in, and inputs are plain slices. The steps
-//! follow `plans/MILESTONE1.md` ("Prediction design"):
+//! follow `plans/usage.md` ("Prediction design"):
 //!
 //! 1. [`Usage`] weighs tokens per model and kind with fixed [`Weights`], times a per-model factor
 //!    that [`fit_factors`] fits from the scoped shares, and [`calibrate`] fits one scale (percent

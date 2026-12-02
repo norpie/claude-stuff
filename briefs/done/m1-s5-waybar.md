@@ -10,7 +10,7 @@ the real waybar config after merging.
 ## The symptom
 
 What has to exist at the end: `claude-usage waybar` reads `state.json` (written by the daemon) and prints one
-line of waybar custom-module JSON. Context: `plans/MILESTONE1.md` decisions 2 and 7, and the `state.json` v2
+line of waybar custom-module JSON. Context: `plans/usage.md` decisions 2 and 7, and the `state.json` v2
 schema in `briefs/done/m1-wire-forecast.md` (Findings) and `briefs/done/m1-s2-daemon-store.md`.
 
 ## The evidence

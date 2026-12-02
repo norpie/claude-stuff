@@ -8,7 +8,7 @@ brief. Not any Claude Code config outside temporary files passed with `--setting
 
 What has to exist at the end: a session asks the user a question on the phone and keeps working; the answer
 reaches the session without Claude having to poll for it, by its next tool call, or at the end of the turn;
-Claude can also choose to wait for it. Context is in `plans/MILESTONE3.md`: decisions 5–7, the Design section
+Claude can also choose to wait for it. Context is in `plans/notify.md`: decisions 5–7, the Design section
 (ntfy messages, state, session link, MCP tools), stage 3, and the log entries for stages 1 and 2.
 
 ## The evidence

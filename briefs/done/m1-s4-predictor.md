@@ -11,7 +11,7 @@ Findings and work without it, or stop and report.
 
 What has to exist at the end: a predictor that, per limit, gives the expected percent at the reset, when it
 crosses 100% if it does, a spread, and a daily budget; and a backtest comparing it with the linear pace. The
-design is in `plans/MILESTONE1.md` ("Prediction design", decisions 4, 6 and 7). Read it first.
+design is in `plans/usage.md` ("Prediction design", decisions 4, 6 and 7). Read it first.
 
 ## The evidence
 

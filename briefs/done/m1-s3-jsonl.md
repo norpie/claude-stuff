@@ -9,7 +9,7 @@ Findings and work without it, or stop and report.
 ## The symptom
 
 What has to exist at the end: `crates/claude-usage/src/jsonl.rs` reads `~/.claude/projects/` into per-minute
-token buckets by model and token kind, incrementally, deduplicated. Context is in `plans/MILESTONE1.md`
+token buckets by model and token kind, incrementally, deduplicated. Context is in `plans/usage.md`
 (stage 3, decision 8). The SQLite store comes in stage 2, after this; keep the in-memory types and the
 incremental state (per-file offsets, seen ids) easy to persist, but don't add SQLite.
 

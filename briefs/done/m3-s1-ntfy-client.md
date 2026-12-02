@@ -8,7 +8,7 @@ Nothing in `crates/claude-usage/`.
 
 What has to exist at the end: a new crate `crates/claude-notify` (one binary, `claude-notify`) that publishes
 to an ntfy server and reports whether the phone is reachable over Tailscale, with `send` and `reachable`
-subcommands for trying it by hand. Context is in `plans/MILESTONE3.md` (decisions 1–4, the Design section,
+subcommands for trying it by hand. Context is in `plans/notify.md` (decisions 1–4, the Design section,
 stage 1). Later stages add `hook` and `mcp` subcommands and a SQLite store to the same crate, so keep the
 ntfy client and the reachability check as library modules the binary calls, not code inside `main`.
 

@@ -10,7 +10,7 @@ and `tests/daemon*.rs`, and the crate and root `Cargo.toml` for dependencies. An
 
 What has to exist at the end: `claude-usage daemon` polls the usage endpoint, records every reading in SQLite
 and keeps a current-state JSON file up to date for readers (the waybar module in stage 5). Context is in
-`plans/MILESTONE1.md` (decisions 1, 7 and 8, stage 2). Stage 1's client is in `src/api.rs`:
+`plans/usage.md` (decisions 1, 7 and 8, stage 2). Stage 1's client is in `src/api.rs`:
 `Credentials::read`, `api::fetch`, and `ApiError` with `TokenExpired`, `RateLimited { retry_after }` and the
 rest.
 

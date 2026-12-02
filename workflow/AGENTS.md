@@ -2,23 +2,46 @@
 
 <One paragraph: what the project is and does.>
 
-Read first, in this order: `STATUS.md` (where things stand), the current milestone's file in `plans/` (its
+Read first, in this order: `STATUS.md` (where things stand), the active milestones' files in `plans/` (their
 stages and log), and `<docs/code.md>` (where things are in the code). `README.md` is the design. Briefs and the
 findings written into them are in `briefs/`: open ones there, finished ones in `briefs/done/`. **The lead** (the
 session that talks to the user) also reads `LEAD.md`.
 
 ## Plans and status
 
-- `plans/PLAN.md` is the overall plan: the milestones in order, each with its exit and what was done. Each
-  milestone with stages has `plans/MILESTONE<n>.md`: its stages, the user's decisions, and a log with times.
-  A new milestone gets its file there.
-- `STATUS.md` is for the user to see at a glance: every milestone and stage as a checkbox, the current stage's
-  items as checkboxes under it, what the lead and the workers are on, and what waits on the user. Update it
-  after each stage and whenever an item is finished, added or parked, in the same commit as the work when
-  there is one. Keep it to state, not findings: those go in the milestone's log.
+- `plans/PLAN.md` lists the milestones. Each has a short id (one lowercase word, used in its file name, brief
+  names and commit messages), a name, what it is for, its exit, its state (draft, active, closed or parked),
+  and two lists of other milestones' ids:
+  - **Needs**: these must reach a point before this one starts. The point is their exit unless the entry names
+    another, as in `world (exit met but for the user's look by eye)`.
+  - **Optional**: better done before this one, but they don't hold it back. Start it anyway when agents are
+    free and nothing else is ready, or when it helps an active milestone, as speed work does when the world is
+    too slow to test.
+
+  Several milestones can be active at once. The file lists them in no particular order.
+- A milestone with stages has `plans/<id>.md` (from `plans/TEMPLATE.md`): where it starts, the user's
+  decisions, its stages with their items as checkboxes, what it left open, and a log with times. Findings and
+  figures go in the log.
+- **Closing a milestone**: its exit is met, or the user calls it done. It needn't wait for every item: each
+  one still open is listed under "Left open" with the milestone or brief it moved to, or marked parked.
+  PLAN.md's entry gets a Done line saying what was built and what it showed.
 - Each stage starts from what the code and its tests do now, not from the notes alone: notes drift.
-- **When the user is away**, the lead doesn't wait on a decision only they can make: it notes the question in
-  `STATUS.md`, keeps the default the plan names, and goes on with work that doesn't depend on it.
+- `STATUS.md` is what the user reads on coming back, after a night's work for instance, and fits on one screen
+  (about 40 lines). It has six sections, one line per entry, each pointing to the brief or log for detail:
+  - **Finished**: what landed recently.
+  - **In progress**: what the lead and each worker are on, with the brief and the start time.
+  - **Problems**: what went wrong recently: failures, regressions, hangs, work reverted or parked.
+  - **Next**: what starts after the work in progress.
+  - **Waiting on you**: decisions only the user can make, each with the default that holds meanwhile.
+  - **Milestones**: one line each: its state, its current stage or what it waits on.
+
+  The lead updates it whenever one of these changes, in the same commit as the work when there is one.
+  Figures, findings and stage items stay in the milestone's file and the briefs. Entries under Finished and
+  Problems stay until the user has gone over them with the lead, usually when setting the next goals; then the
+  lead removes them. If it grows past a screen before that, merge entries rather than add lines.
+- **When the user is away**, the lead doesn't wait on a decision only they can make: it adds the question to
+  `STATUS.md`'s Waiting on you, keeps the default the plan names, and goes on with work that doesn't depend on
+  it.
 - **Before asking the user to look at or try something**, build it in the main checkout and check the build's
   time against the merge. <Incident: a user checked a fix on a build older than the fix and saw the bug still there.>
 - **Estimates**: none beyond "the next few hours", and only for work in the current session, backed by how it

@@ -7,7 +7,7 @@ No other worker is running.
 
 ## The symptom
 
-What has to exist at the end: stage 7 in `plans/MILESTONE1.md` and decision 10. Read both, and the log's last
+What has to exist at the end: stage 7 in `plans/usage.md` and decision 10. Read both, and the log's last
 three entries. In short: each daemon appends its own new buckets and readings to
 `<shared>/<host>/buckets-<YYYY-MM>.jsonl` and `readings-<YYYY-MM>.jsonl`, imports the other hosts' files into
 the store with a `host` column, skips its API poll when any host stored a reading within 80% of the interval,

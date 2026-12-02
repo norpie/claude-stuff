@@ -9,7 +9,7 @@ Another worker is on `src/api.rs`, `src/predict.rs` (and `src/predict/`), `tests
 
 What has to exist at the end: each poll of `claude-usage daemon` also ingests new JSONL lines into SQLite
 and writes a forecast per limit into `state.json`, so the waybar module (stage 5) only reads that file.
-Context: `plans/MILESTONE1.md` (decisions 7–9, stages 2–5, the log), and the finished briefs in
+Context: `plans/usage.md` (decisions 7–9, stages 2–5, the log), and the finished briefs in
 `briefs/done/` for stages 2, 3 and 4.
 
 ## The evidence

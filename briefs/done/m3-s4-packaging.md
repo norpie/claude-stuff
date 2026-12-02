@@ -9,7 +9,7 @@ Role: worker. Branch: `worktree-m3-nix` from `main`. Files it may touch: everyth
 
 What has to exist at the end: the flake builds `claude-notify`; a home-manager option set writes its config
 and puts it on `PATH`; `claude-notify install` registers the hooks and the MCP server for the user on a
-machine, idempotently. Context: `plans/MILESTONE3.md`, stage 4 and the log for stages 1–3 (which hooks are
+machine, idempotently. Context: `plans/notify.md`, stage 4 and the log for stages 1–3 (which hooks are
 needed: PostToolUse on every tool, UserPromptSubmit, Notification, Stop).
 
 ## The evidence

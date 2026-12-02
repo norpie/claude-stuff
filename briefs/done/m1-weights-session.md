@@ -7,7 +7,7 @@ Cargo files at the same time; don't touch those, nor `src/jsonl.rs`.
 
 ## The symptom
 
-Three changes, from the log in `plans/MILESTONE1.md` (20:19 and 20:33 entries) and the findings in
+Three changes, from the log in `plans/usage.md` (20:19 and 20:33 entries) and the findings in
 `briefs/done/m1-s4-predictor.md`:
 
 1. Fable is under-weighted: at list-price ratios Fable is 34% of `weekly_all`, but `weekly_scoped_shares`

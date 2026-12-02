@@ -11,9 +11,9 @@ Problems that stay stuck go to an investigator on a stronger model.
 | --- | --- | --- |
 | `AGENTS.md` | repo root, with `ln -s AGENTS.md CLAUDE.md` | The working notes every session and agent reads first |
 | `LEAD.md` | repo root | The lead's own rules: check-ins, merging, delegating, how many agents, the phone and compaction. `AGENTS.md` tells the lead to read it |
-| `STATUS.md` | repo root | The user's at-a-glance view: checkboxes, who is on what, what waits on the user |
-| `plans/PLAN.md` | `plans/` | Milestones in order, each with an exit and what was done |
-| `plans/MILESTONE1.md` | `plans/` | One milestone's stages, the user's decisions, and a timed log |
+| `STATUS.md` | repo root | What the user reads on coming back, one screen at most: finished, in progress, problems, next, waiting on them, milestones |
+| `plans/PLAN.md` | `plans/` | The milestones by id, each with its needs, optional needs, exit, state and what was done |
+| `plans/TEMPLATE.md` | `plans/` | The shape of a milestone's file, `plans/<id>.md`: its stages, the user's decisions, what it left open, and a timed log |
 | `briefs/TEMPLATE.md` | `briefs/` | The shape of a brief handed to an agent; finished ones move to `briefs/done/` |
 | `.claude/agents/*.md` | `.claude/agents/` | The roles: `triage`, `chore`, `worker`, `investigator`, `investigator-fallback`, `strategist` (read-only; ranks what to do next) |
 | `.claude/skills/reflect/` | `.claude/skills/reflect/` | `/reflect`: reviews a past session from its logs and proposes rule changes |

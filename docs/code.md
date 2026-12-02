@@ -2,7 +2,7 @@
 
 - `Cargo.toml`: the workspace. Members are every directory under `crates/`; shared dependency versions,
   edition and lints are set here.
-- `crates/claude-usage/`: the usage monitor (milestone 1), one binary with `snapshot`, `daemon`, `waybar`
+- `crates/claude-usage/`: the usage monitor (milestone `usage`), one binary with `snapshot`, `daemon`, `waybar`
   and `mcp`.
   - `src/api.rs`: the usage endpoint client and the token (read-only).
   - `src/jsonl.rs`: incremental, deduplicated reading of Claude Code's JSONL logs into per-minute buckets,
@@ -29,7 +29,7 @@
 - `.claude/agents/`, `.claude/skills/reflect/`: the agent roles and `/reflect`.
 - `workflow/`: the template these notes came from, kept as the reusable copy.
 - `claude-config/settings.json`: the global Claude Code settings, linked from `~/.claude/settings.json`.
-- `crates/claude-notify/`: notifications to the phone (milestone 3), one binary with `send`, `reachable`,
+- `crates/claude-notify/`: notifications to the phone (milestone `notify`), one binary with `send`, `reachable`,
   `hook`, `mcp`, `install` and `uninstall`.
   - `src/config.rs`: `$XDG_CONFIG_HOME/claude-notify/config.toml` (`server`, `topic`, `token_file`, `phone`).
   - `src/ntfy.rs`: publishing in ntfy's JSON form, with action buttons; the token is redacted in `Debug`.

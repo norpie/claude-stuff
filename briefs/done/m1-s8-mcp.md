@@ -7,7 +7,7 @@ Role: worker. Branch: `worktree-m1-mcp` from `main`. Files it may touch: `crates
 
 ## The symptom
 
-What has to exist at the end, in two parts. Read `plans/MILESTONE1.md` (stage 8 and decisions 8 and 10) first.
+What has to exist at the end, in two parts. Read `plans/usage.md` (stage 8 and decisions 8 and 10) first.
 
 1. **Usage per project.** Token buckets carry the project each request came from, through ingest, the
    store, the shared export and import, so usage can be summed per project.

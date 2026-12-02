@@ -9,7 +9,7 @@ server is stage 4's, through nix.
 
 What has to exist at the end: `claude-notify hook`, run by Claude Code's hooks, pings the phone when a session
 waits on the user and when a long turn finishes; `claude-notify mcp` serves `notify` and `reachable` over
-stdio. Context is in `plans/MILESTONE3.md` (decisions 4 and 6, the Design section, stage 2). Stage 3 adds
+stdio. Context is in `plans/notify.md` (decisions 4 and 6, the Design section, stage 2). Stage 3 adds
 `ask`, `answer` and the answer injection to the same hook and server code, so leave room for them: one
 `hook` entry that dispatches on `hook_event_name`, and one MCP server type.
 

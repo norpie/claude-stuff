@@ -1,6 +1,6 @@
-# Plan: milestone 3, notifications to the phone (2026-11-30)
+# Plan: `notify`, notifications to the phone (2026-11-30)
 
-PLAN.md's milestone 3: Claude Code sessions notify the user's phone and other devices, and can ask a question
+PLAN.md's `notify`: Claude Code sessions notify the user's phone and other devices, and can ask a question
 there and get the answer back without stopping work.
 
 ## Where it starts
@@ -70,24 +70,34 @@ there and get the answer back without stopping work.
 
 ## Stages
 
-1. **Crate, ntfy client and reachability.** `crates/claude-notify`: config (server URL, topic, token, the
+1. **Crate, ntfy client and reachability** (done). `crates/claude-notify`: config (server URL, topic, token, the
    phone's tailnet name) from a TOML file; publish with the fields above; the Tailscale check;
    `claude-notify send` and `claude-notify reachable` for trying it by hand. Tests against a stub HTTP server
    and saved `tailscale status` JSON. Exit: a message from jupiter arrives on the phone, at home and away.
-2. **Hook mode and `notify`.** The Notification and Stop hooks, and the MCP server with `notify` and
+   - [x] Checked on the phone at home and away, and a button answer
+2. **Hook mode and `notify`** (done). The Notification and Stop hooks, and the MCP server with `notify` and
    `reachable`. Exit: a permission prompt and a long turn each ping the phone; a session calls `notify` and
    gets the reachability back.
-3. **`ask` and answers.** Questions in SQLite, reply topics, `ask` and `answer`, the session link, and the
+   - [x] Checked from real sessions on the phone's topic
+3. **`ask` and answers** (done). Questions in SQLite, reply topics, `ask` and `answer`, the session link, and the
    PostToolUse, UserPromptSubmit and Stop injection of decision 6. Exit: in a real session, Claude asks,
    keeps working, and acts on an answer tapped on the phone at its next tool call; a timed-out and an
    unreachable question each come back as such.
-4. **Nix packaging and deploy.** Package and home-manager options here (hooks and MCP registration in the
+   - [x] Checked with a tap on the phone
+4. **Nix packaging and deploy** (done). Package and home-manager options here (hooks and MCP registration in the
    Claude Code settings, the config file); `services.ntfy-sh` on jupiter, listening only on the tailnet, with
    auth and the cache duration, in `~/repos/nix`. The user switches jupiter and mars and sets up the phone.
    Exit: the stage 3 check passes from mars against jupiter's server, using the nix build.
-5. **Waking an idle session.** Try an `asyncRewake` hook that waits for answers; if no event takes it, write
+   - [x] Package, home-manager options, `claude-notify install`, question pruning
+   - [x] ntfy behind nginx on jupiter (`:2587`, Tailscale cert) and the client options in `~/repos/nix`; secrets generated
+   - [x] Deployed on jupiter, the phone subscribed to the new server
+   - [x] Deployed on mars; a session there asked and got the tapped answer
+5. **Waking an idle session** (done). Try an `asyncRewake` hook that waits for answers; if no event takes it, write
    up channels (launch flag, preview status) for the user to decide on. Exit: either an answer wakes an idle
    session, or the decision is with the user.
+   - [x] An `asyncRewake` hook wakes an idle session (checked by hand)
+   - [x] The waiter, installed by `claude-notify install`
+   - [x] Checked live: an answer wakes an idle session
 
 ## Questions for the user
 
