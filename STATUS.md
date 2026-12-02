@@ -3,7 +3,7 @@
 ## Finished
 
 - 12-02 Workflow: notes synced from tandem; milestones by id with needs instead of an order; this file reshaped.
-- 12-02 13:54 Workers, investigators and strategists may start `chore` and `triage`, nothing else; depth 2.
+- 12-02 13:54 Workers, investigators and strategists may start only `chore` and `triage` (checked live); worktrees from local HEAD.
 - 12-02 13:42 Global `settings.json`, `CLAUDE.md` (now with commit rules) and output styles kept in `claude-config/`.
 - 12-01 15:28 Investigation written up: a phone app hub over the mod API (`investigations/`).
 - 11-30 17:02 `claude-notify` sends no automatic notifications by default.
