@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The usage window: listen for the view event and call the app's own commands.",
+  "windows": ["main"],
+  "permissions": ["core:event:default"]
+}

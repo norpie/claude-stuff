@@ -1,3 +1,5 @@
+/* The usage window. The design study (design/usage-window/) loads this file too, with its own
+   study.css on top for the controls and the mock window frame. */
 :root {
   --desk: #E9E6DC;
   --surface: #FAF9F5;
@@ -55,39 +57,24 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 body {
-  background: var(--desk);
+  background: var(--surface);
   color: var(--ink);
   font: 13px/1.45 var(--sans);
   font-feature-settings: "tnum" 1, "cv11" 1;
+  font-kerning: normal;
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
 }
 button { font: inherit; color: inherit; }
 
-/* Study controls */
-.study {
-  display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
-  padding: 10px 16px; font-size: 12px; color: var(--ink-2);
-  border-bottom: 1px solid var(--rule);
-}
-.study-title { font-weight: 600; color: var(--ink); }
-.study-group { display: inline-flex; border: 1px solid var(--rule); border-radius: 7px; overflow: hidden; }
-.study-group button { border: 0; background: transparent; padding: 3px 10px; cursor: pointer; }
-.study-group button[aria-pressed="true"] { background: var(--surface); color: var(--ink); }
-.study-note { margin-left: auto; color: var(--ink-3); }
-
-.desk { display: grid; place-items: start center; padding: 40px 16px 64px; }
-
 /* The window */
 .window {
-  width: var(--w, 560px); min-height: var(--h, 700px); max-width: 100%;
+  min-height: 100vh;
   background: var(--surface);
-  border-radius: 14px;
-  box-shadow: var(--shadow);
   padding: 14px 18px 18px;
   display: flex; flex-direction: column; gap: 14px;
-  transition: width .25s ease;
 }
+.window.failed .chart-card, .window.failed .split { display: none; }
 
 .titlebar { display: flex; align-items: center; gap: 8px; height: 22px; }
 .mark { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -170,7 +157,6 @@ button { font: inherit; color: inherit; }
 /* Bottom */
 .split { display: grid; grid-template-columns: 1.25fr 1fr; gap: 12px; }
 @media (max-width: 520px) { .split { grid-template-columns: 1fr; } }
-.window.narrow .split { grid-template-columns: 1fr; }
 .bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
 .bars li { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; font-size: 12px; }
 .bars .name { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

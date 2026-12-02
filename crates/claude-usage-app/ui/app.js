@@ -1,12 +1,53 @@
 "use strict";
 
-const V = window.VIEW;
-const H = V.history;
-const S = V.state;
-const NOW = new Date(V.generated_at);
-const STEP = H.step_seconds * 1000;
-const FROM = new Date(H.from);
+// The usage window. In the app the data comes from Rust (the `view` command, then `view` events);
+// in the design study (design/usage-window/) from window.VIEW in data.js.
+
 const NS = "http://www.w3.org/2000/svg";
+// After this long without a reading the dot turns amber: the daemon polls every 5 minutes.
+const STALE_MS = 15 * 60000;
+
+const SKELETON = `
+  <header class="titlebar">
+    <span class="mark" aria-hidden="true"></span>
+    <h1>Usage</h1>
+    <span class="live" id="live"><span class="live-dot"></span><span id="live-text"></span></span>
+  </header>
+
+  <section class="hero" id="hero"></section>
+
+  <section class="card chart-card">
+    <div class="card-head">
+      <h2 id="chart-title">This window, by model</h2>
+      <div class="nav">
+        <button class="nav-btn" id="prev" aria-label="Previous window">‹</button>
+        <span class="nav-label" id="window-label"></span>
+        <button class="nav-btn" id="next" aria-label="Next window">›</button>
+      </div>
+    </div>
+    <div class="legend" id="legend"></div>
+    <div class="plot" id="plot">
+      <svg id="chart" role="img" aria-label="Cumulative usage per model"></svg>
+      <svg id="strip" role="img" aria-label="Usage per hour"></svg>
+      <div class="tip" id="tip" hidden></div>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="card">
+      <h2>Projects</h2>
+      <ol class="bars" id="projects"></ol>
+    </div>
+    <div class="card">
+      <h2>Pace</h2>
+      <dl class="facts" id="facts"></dl>
+    </div>
+  </section>`;
+document.getElementById("win").innerHTML = SKELETON;
+
+// The data drawn now; set by receive().
+let V, H, S, NOW, STEP, FROM, MODELS = [];
+let error = null;
 
 // Color follows the model, in the order the palette was validated for adjacency.
 const SLOTS = [
@@ -21,7 +62,6 @@ const slotOf = (id) => {
   return i < 0 ? SLOTS.length : i;
 };
 const colorOf = (id) => `var(${SLOTS[slotOf(id)]?.v ?? "--m-other"})`;
-const MODELS = [...H.models].sort((a, b) => slotOf(a.id) - slotOf(b.id));
 
 // ---- formatting
 const fmtPct = (v, d = 0) => (v == null ? "–" : `${v.toFixed(d)}%`);
@@ -57,9 +97,16 @@ function svg(tag, attrs = {}) {
 // ---- header and hero
 function renderHeader() {
   const live = document.getElementById("live");
-  live.className = `live ${S.status}`;
+  const text = document.getElementById("live-text");
+  if (error) {
+    live.className = "live error";
+    text.textContent = "No data";
+    return;
+  }
+  const old = NOW - new Date(S.fetched_at) > STALE_MS;
+  live.className = `live ${S.status === "ok" && old ? "stale" : S.status}`;
   const by = S.shared?.snapshot_from ? ` by ${S.shared.snapshot_from}` : "";
-  document.getElementById("live-text").textContent =
+  text.textContent =
     S.status === "ok" ? `Read ${ago(S.fetched_at)}${by}` : `${S.status === "stale" ? "Stale" : "Error"} · ${ago(S.fetched_at)}`;
 }
 
@@ -129,7 +176,11 @@ function renderHero() {
 }
 
 // ---- the window chart
-let win = H.windows.length - 1;
+// The window shown; null follows the current one.
+let win = null;
+const shown = () => win ?? H.windows.length - 1;
+// The last pointer position over the plot, while the pointer is there.
+let hover = null;
 
 function windowData(w) {
   const start = new Date(w.start), end = new Date(w.end);
@@ -171,7 +222,7 @@ function renderLegend(d) {
     s.append(el("i"), "Measured");
     lg.append(s);
   }
-  if (win === H.windows.length - 1 && S.forecasts?.weekly_all?.state === "projected") {
+  if (shown() === H.windows.length - 1 && S.forecasts?.weekly_all?.state === "projected") {
     const s = el("span", { class: "fc" });
     s.append(el("i"), "Forecast");
     lg.append(s);
@@ -179,14 +230,14 @@ function renderLegend(d) {
 }
 
 function renderNav() {
-  const w = H.windows[win];
+  const w = H.windows[shown()];
   const s = new Date(w.start), e = new Date(+new Date(w.end) - 60000);
   const label = `${dateFmt.format(s)} – ${dateFmt.format(e)}`;
   document.getElementById("window-label").textContent = label;
   document.getElementById("chart-title").textContent =
-    win === H.windows.length - 1 ? "This window, by model" : "Earlier window, by model";
-  document.getElementById("prev").disabled = win === 0;
-  document.getElementById("next").disabled = win === H.windows.length - 1;
+    shown() === H.windows.length - 1 ? "This window, by model" : "Earlier window, by model";
+  document.getElementById("prev").disabled = shown() === 0;
+  document.getElementById("next").disabled = shown() === H.windows.length - 1;
 }
 
 // Fritsch–Carlson monotone cubic through the points (x increasing), as an SVG path.
@@ -224,7 +275,7 @@ function niceMax(v) {
 }
 
 function renderChart() {
-  const w = H.windows[win];
+  const w = H.windows[shown()];
   const d = windowData(w);
   renderLegend(d);
   renderNav();
@@ -237,7 +288,7 @@ function renderChart() {
   const pad = { l: 30, r: 8, t: 8, b: 20 };
   const x = (t) => pad.l + ((+t - +d.start) / (+d.end - +d.start)) * (W - pad.l - pad.r);
 
-  const isCurrent = win === H.windows.length - 1;
+  const isCurrent = shown() === H.windows.length - 1;
   const f = S.forecasts?.weekly_all;
   const showForecast = isCurrent && f?.state === "projected";
   const top = d.rows.reduce((a, r) => a + r.cum[r.cum.length - 1], 0);
@@ -344,8 +395,9 @@ function renderChart() {
   chart.append(cross);
   const tip = document.getElementById("tip");
   const plot = document.getElementById("plot");
-  plot.onpointerleave = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); };
+  plot.onpointerleave = () => { hover = null; tip.hidden = true; cross.setAttribute("visibility", "hidden"); };
   plot.onpointermove = (ev) => {
+    hover = ev;
     const rect = chart.getBoundingClientRect();
     const px = ev.clientX - rect.left;
     if (px < pad.l || px > W - pad.r || d.times.length < 2) return plot.onpointerleave();
@@ -380,6 +432,8 @@ function renderChart() {
     tip.style.left = `${left}px`;
     tip.style.top = `${pad.t + 4}px`;
   };
+  // Keep the readout up across the updates that redraw the chart.
+  if (hover) plot.onpointermove(hover);
 
   renderProjects();
 }
@@ -387,7 +441,7 @@ function renderChart() {
 function renderProjects() {
   const ol = document.getElementById("projects");
   ol.replaceChildren();
-  const list = H.windows[win].projects.filter((p) => p.value >= 0.05).slice(0, 5);
+  const list = H.windows[shown()].projects.filter((p) => p.value >= 0.05).slice(0, 5);
   if (!list.length) {
     ol.append(el("li", { class: "empty" }, "No usage in this window."));
     return;
@@ -421,35 +475,63 @@ function renderFacts() {
   }
 }
 
-// ---- study controls
-function setTheme(t) {
-  if (t === "system") document.documentElement.removeAttribute("data-theme");
-  else document.documentElement.setAttribute("data-theme", t);
-  document.querySelectorAll("[data-theme-set]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.themeSet === t));
-  try { localStorage.setItem("theme", t); } catch {}
-  requestAnimationFrame(renderChart);
-}
-function setSize(s) {
-  const [w, h] = s.split("x");
-  const win_ = document.getElementById("win");
-  win_.style.setProperty("--w", `${w}px`);
-  win_.style.setProperty("--h", `${h}px`);
-  win_.classList.toggle("narrow", +w < 520);
-  document.querySelectorAll("[data-size]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.size === s));
-  try { localStorage.setItem("size", s); } catch {}
-  setTimeout(renderChart, 280);
-}
-document.querySelectorAll("[data-theme-set]").forEach((b) => (b.onclick = () => setTheme(b.dataset.themeSet)));
-document.querySelectorAll("[data-size]").forEach((b) => (b.onclick = () => setSize(b.dataset.size)));
-document.getElementById("prev").onclick = () => { if (win > 0) { win--; renderChart(); } };
-document.getElementById("next").onclick = () => { if (win < H.windows.length - 1) { win++; renderChart(); } };
-document.getElementById("study-note").textContent = `Data from ${S.shared?.host ?? "this machine"}, ${whenFmt.format(NOW)}`;
+// ---- data in
 
-let stored = {};
-try { stored = { theme: localStorage.getItem("theme"), size: localStorage.getItem("size") }; } catch {}
-renderHeader();
-renderHero();
-renderFacts();
-setTheme(stored.theme ?? "system");
-setSize(stored.size ?? "560x700");
-window.addEventListener("resize", () => renderChart());
+function render() {
+  const w = document.getElementById("win");
+  w.classList.toggle("failed", !!error);
+  renderHeader();
+  if (error) {
+    const hero = document.getElementById("hero");
+    hero.replaceChildren(el("div", { class: "empty" }, error));
+    return;
+  }
+  renderHero();
+  renderFacts();
+  renderChart();
+}
+
+function receive(p) {
+  if (p.error) {
+    error = p.error;
+  } else {
+    // A reply to the first call can come after a newer event.
+    if (V && new Date(p.view.generated_at) < new Date(V.generated_at)) return;
+    error = null;
+    V = p.view;
+    H = V.history;
+    S = V.state;
+    NOW = new Date(V.generated_at);
+    STEP = H.step_seconds * 1000;
+    FROM = new Date(H.from);
+    MODELS = [...H.models].sort((a, b) => slotOf(a.id) - slotOf(b.id));
+    if (win != null && win >= H.windows.length - 1) win = null;
+  }
+  render();
+}
+
+document.getElementById("prev").onclick = () => {
+  const n = H.windows.length;
+  const cur = win ?? n - 1;
+  if (cur > 0) { win = cur - 1; renderChart(); }
+};
+document.getElementById("next").onclick = () => {
+  const n = H.windows.length;
+  const cur = win ?? n - 1;
+  if (cur < n - 1) { win = cur + 1 === n - 1 ? null : cur + 1; renderChart(); }
+};
+window.addEventListener("resize", () => { if (V && !error) renderChart(); });
+window.usageWindow = { render };
+
+(async () => {
+  const T = window.__TAURI__;
+  if (T) {
+    await T.event.listen("view", (e) => receive(e.payload));
+    receive(await T.core.invoke("view"));
+  } else if (window.VIEW) {
+    receive({ view: window.VIEW });
+  } else {
+    receive({ error: "No data: run design/usage-window/export.sh." });
+  }
+})();
+
