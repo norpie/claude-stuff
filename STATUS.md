@@ -27,10 +27,6 @@
 
 ## Waiting on you
 
-- Update the claude-stuff input in `~/repos/nix`, switch jupiter and mars, then run `claude-notify install` on
-  each (it adds only the new waiting Stop hook).
-- On mars: `claude mcp add -s user claude-usage -- claude-usage mcp` if not done, and the self-compact plugin
-  (push, `claude plugin marketplace add`, `claude plugin install self-compact@claude-stuff`).
 - Decision 9 in `plans/usage.md` is a default you may change.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
 
