@@ -18,7 +18,8 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   `main` (`git cherry` for one merged under other commits); ask about worktrees the user made by hand. A branch
   parked on purpose is noted in `STATUS.md`.
 - **A message to a finished agent resumes it** in its worktree, so don't message one whose branch is about to go.
-  A `Waiting:` notice from an agent gets no reply unless it reports something new.
+  A `Waiting:` notice from an agent gets no reply unless it reports something new, and neither does a notice
+  that an agent stopped while waiting on its own background work: it wakes when that work ends.
 
 ## Landing branches
 
@@ -34,7 +35,9 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   config) skips them.
 - Once a branch is landed and the tests pass on `main`, the lead removes its worktree and branch
   (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`, which refuses a branch
-  not in `main`). A worktree still locked by a running agent is left until that agent ends.
+  not in `main`). A worktree still locked by a running agent is left until that agent ends. Before removing
+  it, check that the agent left nothing running: its last notice says whether it stopped with background work,
+  and `ps -eo pid,etime,cmd` shows what it started by hand; stop leftovers by PID.
 - **After each landing, tell the running agents it could affect**: compare what it fixed or changed with each
   one's symptom and files.
 - **A change of defaults** (a new default that changes what the program loads, keeps or caches) gets one

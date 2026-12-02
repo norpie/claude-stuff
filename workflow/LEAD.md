@@ -19,7 +19,8 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   parked on purpose is listed in `.claude/parked-branches.txt` (one per line, `#` comments), which `checkin.sh`
   skips; add it when parking, remove it when it is taken up or deleted.
 - **A message to a finished agent resumes it** in its worktree, so don't message one whose branch is about to go.
-  A `Waiting:` notice from an agent gets no reply unless it reports something new.
+  A `Waiting:` notice from an agent gets no reply unless it reports something new, and neither does a notice
+  that an agent stopped while waiting on its own background work: it wakes when that work ends.
 - **Follow only your own runs** in a shared resource's results; agents' runs come back in their reports.
 
 ## Landing branches
@@ -36,7 +37,9 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   made straight to `main`, two of them fixing the first.>
 - Once a branch is landed and the tests pass on `main`, the lead removes its worktree and branch
   (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`, which refuses a branch
-  not in `main`). A worktree still locked by a running agent is left until that agent ends.
+  not in `main`). A worktree still locked by a running agent is left until that agent ends. Before removing
+  it, check that the agent left nothing running: its last notice says whether it stopped with background work,
+  and `ps -eo pid,etime,cmd` shows what it started by hand; stop leftovers by PID.
 - **After each landing, tell the running agents it could affect**: compare what it fixed or changed with each
   one's symptom and files. <Incident: an agent wasn't told that a merge held its fix and found the same bug
   half an hour later.>

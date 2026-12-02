@@ -71,7 +71,12 @@ scripts, config) skips them.
   attribution lines, never pushed. Never a bare `git stash`.
 - **Never let a deletion depend on a possibly empty variable**: delete literal paths, or write `"${DIR:?}"`.
 - **Matching processes**: `pgrep -f` and `pkill -f` match their own shell's command line when the pattern is in
-  it, and `pkill -f` can kill the agent's own shell that way. Stop a process by its PID.
+  it, and `pkill -f` can kill the agent's own shell that way. Stop a process by its PID, and never wait on one
+  with `pgrep -f`: the loop finds itself and never ends.
+- **Leave nothing running**: before the final report, stop every background task you started (TaskStop) and
+  every process you started with `&` (by the PID you saved when starting it). Name in the report anything left
+  running on purpose. <Incident: a worker waited on a build with `pgrep -f` and the
+  loop, matching itself, ran on for hours after the worker had finished.>
 - **Writing**: plain language, sparse comments (only constraints and reasons the code can't show), times from
   `date +%H:%M`.
 - <Project rules. Write each with the incident behind it: "On <date>, <what happened>, <what it cost>.">
@@ -87,10 +92,13 @@ an integration environment. Delete it otherwise.>
 - Runs are sized to what they have to show and ended once the answer is in.
 - A session follows only its own runs' results. A lead that watches the whole results file is woken by other
   sessions' runs for nothing.
-- **Waiting on your own pending run**: block on it in one call with the Bash tool's timeout set up to 45
-  minutes, instead of ending your turn: an ended turn reaches the lead as a false finish and an extra message.
-  A wait that would go past 45 minutes is itself a sign the run is too big; only then stop with a message
-  starting `Waiting:`. The prompt cache lapses after about 54 minutes.
+- **Waiting on your own long run**: a Bash command that runs past 3 minutes is moved to
+  the background whatever its timeout, and its end wakes you with a notice. End your turn and wait for that
+  notice: the lead sees an agent waiting on its own background work, not a finish. Don't poll the run, don't
+  write a loop to wait for it, and don't start a second copy. To wait for something other than a task's end (a
+  line in a log, a file), run an `until` loop on that file, or on a PID you saved, with `run_in_background`. A
+  run that would take past 45 minutes is itself a sign it is too big; say so to the lead in a message starting
+  `Waiting:`. The prompt cache lapses after about 54 minutes.
 - A tool that acts on the shared resource itself (a profiler, a dump, a probe) gets an A/B check, a few runs
   with it and without, before the queue or the lock wrapper uses it by default. <Incident: a default-on probe
   caused hours of hangs that were taken for the code's.>
@@ -137,5 +145,6 @@ reports. It doesn't start an investigator or another worker; the lead decides wh
 
 The Bash tool's limits are raised: `BASH_MAX_TIMEOUT_MS=2700000` (45 minutes) and
 `BASH_DEFAULT_TIMEOUT_MS=120000`, in the `env` block of the user's `~/.claude/settings.json` or the project's
-`.claude/settings.json`. The waiting rule above depends on them. `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2`
+`.claude/settings.json`. A command still goes to the background after 3 minutes, whatever its timeout; the
+waiting rule above is written for that. `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2`
 (same block) keeps agents that workers start from starting more.
