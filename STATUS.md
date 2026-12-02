@@ -2,6 +2,7 @@
 
 ## Finished
 
+- 12-02 22:20 `desktop` stage 2: `claude-usage-app`, the window as a Tauri app, live updates, `--toggle` (`briefs/done/desktop-s2-app.md`).
 - 12-02 21:42 `desktop` stage 1: the window's data (`claude_usage::view`) and the design page (`design/usage-window/`).
 - 12-02 21:31 `desktop` planned with the user (`plans/desktop.md`); `usage` stages 5 and 8 closed.
 - 12-02 Workflow: notes synced from tandem; milestones by id with needs instead of an order; this file reshaped.
@@ -15,11 +16,11 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 1 done, design approved.
-- Worker `desktop-s2-app`: the Tauri app, since 21:51 (`briefs/desktop-s2-app.md`).
+- Workers: none.
 
 ## Problems
 
-- None since 11-30.
+- 12-02 22:3x The disk filled during the stage 2 landing; you cleared space, and the tests then passed on `main`.
 
 ## Next
 
@@ -34,6 +35,6 @@
 ## Milestones
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
-- `desktop` usage window: active; stage 2, the app, with a worker (`plans/desktop.md`)
+- `desktop` usage window: active; stage 3, packaging and the bar (`plans/desktop.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29

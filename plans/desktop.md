@@ -51,7 +51,7 @@ module. An expanded view of `claude-usage`, nothing else.
     Fable amber, Haiku violet, Sonnet green), checked for color blindness and contrast in both modes. Serif headings and a clean sans for figures, from free fonts close to Anthropic's (their own
     are proprietary), bundled with the app. No Anthropic logo or wordmark; a small generic mark if any. It
     follows the system's light or dark setting.
-12. **The design (user, 2026-12-02).** `design/usage-window/` at 560 × 700 is the window: "looks perfect".
+12. **The design (user, 2026-12-02).** `design/usage-window/` at 560 × 700 is the window (750 tall in practice: 700 was its minimum height): "looks perfect".
     The measured line is a smooth monotone curve through the points where the readings step, not a step line.
 
 ## Stages
@@ -64,15 +64,15 @@ module. An expanded view of `claude-usage`, nothing else.
    - [x] An export of that shape from real data (`design/usage-window/export.sh`)
    - [x] The page, light and dark, at window size (`design/usage-window/index.html`)
    - [x] The user's verdict: the page as it is at 560 × 700, with the measured line smoothed
-2. **The app** (in progress, `briefs/desktop-s2-app.md`). `crates/claude-usage-app`: the Tauri shell with the stage 1 frontend embedded, reading
+2. **The app** (done, `briefs/done/desktop-s2-app.md`). `crates/claude-usage-app`: the Tauri shell with the stage 1 frontend embedded, reading
    `state.json` and the store read-only into the stage 1 shape, pushing updates when `state.json` changes (file
    watch). Single instance: `--toggle` opens the window, or closes it if open. The dev shell gets webkitgtk and
    the other libraries. Tests on the data queries. Exit: `cargo run -p claude-usage-app` shows the window with
    live data, updating when the daemon polls.
-   - [ ] Crate, window, embedded frontend
-   - [ ] Data from `state.json` and the store, in the stage 1 shape
-   - [ ] Live updates on file change
-   - [ ] `--toggle`, single instance
+   - [x] Crate, window, embedded frontend
+   - [x] Data from `state.json` and the store, in the stage 1 shape
+   - [x] Live updates on file change
+   - [x] `--toggle`, single instance
 3. **Packaging and the bar.** Both binaries in the `claude-usage` nix package (webkitgtk, GTK wrapping), the
    module unchanged or with an option if one is needed, the waybar `on-click` in `contrib/waybar/` and in the
    user's config, a Hyprland window rule (float, size, position near the bar) documented and applied. The user
@@ -96,3 +96,9 @@ module. An expanded view of `claude-usage`, nothing else.
 - 21:51 User: the design at the default size is right; only the measured line's steps were off, now a monotone
   curve through each step's first reading. Stage 1 done.
 - 21:51 Stage 2 to a worker (`briefs/desktop-s2-app.md`).
+- 22:20 Stage 2 landed (`b0c8f1f`, `0c85f15`); 292 tests pass on `main`. `crates/claude-usage-app` (Tauri 2.13, plain
+  `cargo`), the page shared with the design study from `crates/claude-usage-app/ui/`, fonts bundled. Opens at
+  560 × 750. Found: WebKitGTK on Hyprland collapsed the page because GTK reports a font DPI of -1 there
+  (`fix_dpi` sets 96); the Wayland app id needs `set_prgname` to be `claude-usage`; Hyprland 0.57 takes a Lua
+  config (`hl.window_rule`). Open: dark from the system setting alone is untested (the portal says no
+  preference here). Details in `briefs/done/desktop-s2-app.md`.
