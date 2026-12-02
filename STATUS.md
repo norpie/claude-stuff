@@ -1,4 +1,4 @@
-# Status (2026-12-02 21:31)
+# Status (2026-12-02 22:20)
 
 ## Finished
 
@@ -15,12 +15,12 @@
 
 ## In progress
 
-- Lead: nothing running; `desktop` stage 1 done, design approved.
-- Workers: none.
+- Lead: waiting on stage 3's worker.
+- Worker `desktop-s3-packaging`: the app in the nix package, the bar's click, the Hyprland rule, since 22:20.
 
 ## Problems
 
-- 12-02 22:3x The disk filled during the stage 2 landing; you cleared space, and the tests then passed on `main`.
+- 12-02 The disk filled during the stage 2 landing; you cleared space, and the tests then passed on `main`.
 
 ## Next
 

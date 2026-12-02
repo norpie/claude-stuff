@@ -73,7 +73,7 @@ module. An expanded view of `claude-usage`, nothing else.
    - [x] Data from `state.json` and the store, in the stage 1 shape
    - [x] Live updates on file change
    - [x] `--toggle`, single instance
-3. **Packaging and the bar.** Both binaries in the `claude-usage` nix package (webkitgtk, GTK wrapping), the
+3. **Packaging and the bar** (in progress, `briefs/desktop-s3-packaging.md`). Both binaries in the `claude-usage` nix package (webkitgtk, GTK wrapping), the
    module unchanged or with an option if one is needed, the waybar `on-click` in `contrib/waybar/` and in the
    user's config, a Hyprland window rule (float, size, position near the bar) documented and applied. The user
    updates the input and switches. Exit: a click on the module opens the window from the nix build.
@@ -102,3 +102,5 @@ module. An expanded view of `claude-usage`, nothing else.
   (`fix_dpi` sets 96); the Wayland app id needs `set_prgname` to be `claude-usage`; Hyprland 0.57 takes a Lua
   config (`hl.window_rule`). Open: dark from the system setting alone is untested (the portal says no
   preference here). Details in `briefs/done/desktop-s2-app.md`.
+- 22:20 Stage 3's repo part to a worker (`briefs/desktop-s3-packaging.md`); the lead applies the waybar and
+  `~/repos/nix` changes after it lands.
