@@ -16,8 +16,12 @@ use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
-use crate::board::{self, HubBoard, HubKey, InboxItem, SessionView, TranscriptHead};
+use crate::board::{self, HubBoard, HubKey, InboxItem, OlderAsk, SessionView, TranscriptHead};
 use crate::transcript::{Item, markdown_html};
+
+/// How long a request for older rows waits for its page. A hub from before history pages
+/// ignores the request.
+const OLDER_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -92,15 +96,16 @@ impl From<&Item> for ItemOut {
     }
 }
 
-/// A change to the open transcript: its items from `from` on are replaced by `items`, and it
-/// has `len` items after. `base` is the `rev` it applies to (0: none, it is the whole transcript);
-/// a page that has another `rev` asks for the whole transcript again.
+/// A change to the open transcript: its items from `from` up to the last `tail` are replaced by
+/// `items`, and it has `len` items after. `base` is the `rev` it applies to (0: none, it is the
+/// whole transcript); a page that has another `rev` asks for the whole transcript again.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TranscriptDelta {
     pub key: TranscriptKey,
     pub rev: u64,
     pub base: u64,
     pub from: usize,
+    pub tail: usize,
     pub len: usize,
     pub items: Vec<ItemOut>,
     /// None when the hub no longer has the session.
@@ -172,6 +177,9 @@ impl Hubs {
     pub fn open_transcript(&self, key: TranscriptKey) {
         let mut watched = self.watched();
         let rev = watched.as_ref().map_or(0, |w| w.rev);
+        if let Some(old) = watched.as_ref().filter(|w| w.key != key) {
+            self.trim(&old.key);
+        }
         *watched = Some(Watched {
             key,
             rev,
@@ -184,7 +192,58 @@ impl Hubs {
     }
 
     pub fn close_transcript(&self) {
-        *self.watched() = None;
+        if let Some(old) = self.watched().take() {
+            self.trim(&old.key);
+        }
+    }
+
+    fn trim(&self, key: &TranscriptKey) {
+        if let Some(hub) = self.lock().get_mut(&key.hub_id) {
+            hub.board.trim(&key.session_id, key.agent_id.as_deref());
+        }
+    }
+
+    /// Asks the hub for the conversation's next older page, unless one is out or its start is
+    /// here. Must run inside a tokio runtime.
+    pub fn load_older(self: &Arc<Self>, key: &TranscriptKey) -> anyhow::Result<()> {
+        let mut hubs = self.lock();
+        let hub = hubs
+            .get_mut(&key.hub_id)
+            .context("that machine isn't paired")?;
+        if !matches!(hub.status, Status::Connected { .. }) {
+            bail!("{} is offline", hub.machine);
+        }
+        let Some(ask) = hub
+            .board
+            .ask_older(&key.session_id, key.agent_id.as_deref())
+        else {
+            return Ok(());
+        };
+        self.send_ask(&key.hub_id, hub, ask);
+        drop(hubs);
+        self.touch(board::Changed::TRANSCRIPT);
+        Ok(())
+    }
+
+    fn send_ask(self: &Arc<Self>, hub_id: &str, hub: &mut Hub, ask: OlderAsk) {
+        if hub.outbox.send(ask.msg()).is_err() {
+            hub.board.no_answer(&ask, None);
+            return;
+        }
+        let hubs = Arc::clone(self);
+        let hub_id = hub_id.to_string();
+        let generation = hub.generation;
+        tokio::spawn(async move {
+            tokio::time::sleep(OLDER_WAIT).await;
+            let mut all = hubs.lock();
+            let Some(hub) = all.get_mut(&hub_id).filter(|h| h.generation == generation) else {
+                return;
+            };
+            if hub.board.no_answer(&ask, Some("no_answer")) {
+                drop(all);
+                hubs.touch(board::Changed::TRANSCRIPT);
+            }
+        });
     }
 
     /// What changed in the open transcript since the last call, if anything.
@@ -213,14 +272,23 @@ impl Hubs {
         // The page may have opened another transcript meanwhile; that one gets its own delta.
         let w = watched.as_mut().filter(|w| w.key == key)?;
         let base = if w.fresh { 0 } else { w.rev };
-        let from = if w.fresh {
-            0
+        let (from, tail) = if w.fresh {
+            (0, 0)
         } else {
-            w.items
+            let from = w
+                .items
                 .iter()
                 .zip(&items)
                 .position(|(a, b)| a != b)
-                .unwrap_or(w.items.len().min(items.len()))
+                .unwrap_or(w.items.len().min(items.len()));
+            // Rows added above (older pages) leave the items below as they were.
+            let tail = w.items[from..]
+                .iter()
+                .rev()
+                .zip(items[from..].iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            (from, tail)
         };
         if !w.fresh && from == items.len() && items.len() == w.items.len() && head == w.head {
             return None;
@@ -232,8 +300,12 @@ impl Hubs {
             rev: w.rev,
             base,
             from,
+            tail,
             len: items.len(),
-            items: items[from..].iter().map(ItemOut::from).collect(),
+            items: items[from..items.len() - tail]
+                .iter()
+                .map(ItemOut::from)
+                .collect(),
             head: head.clone(),
         };
         w.items = items;
@@ -491,7 +563,7 @@ impl Hubs {
         }
     }
 
-    fn on_update(&self, hub_id: &str, generation: u64, update: Update) {
+    fn on_update(self: &Arc<Self>, hub_id: &str, generation: u64, update: Update) {
         let mut hubs = self.lock();
         let Some(hub) = hubs.get_mut(hub_id).filter(|h| h.generation == generation) else {
             return;
@@ -510,17 +582,23 @@ impl Hubs {
                 {
                     hub.machine.clone_from(&info.machine);
                 }
-                hub.board.apply(&msg)
+                let changed = hub.board.apply(&msg);
+                for ask in hub.board.take_asks() {
+                    self.send_ask(hub_id, hub, ask);
+                }
+                changed
             }
             Update::Disconnected { error, retry_in } => {
                 hub.status = Status::Disconnected {
                     error,
                     retry_in_s: retry_in.as_secs(),
                 };
+                hub.board.connection_lost();
                 board::Changed::BOTH
             }
             Update::Refused { reason } => {
                 hub.status = Status::Refused { reason };
+                hub.board.connection_lost();
                 board::Changed::BOTH
             }
         };

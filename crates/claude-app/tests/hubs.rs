@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use claude_app_lib::hubs::{BoardView, Hubs, ItemOut, Status, TranscriptDelta, TranscriptKey};
-use claude_hub::server::{Config, Handle, serve};
+use claude_hub::server::{Config, Handle, serve_with_projects};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -16,9 +16,10 @@ struct Hub {
     socket: PathBuf,
 }
 
+/// A hub whose transcripts are under `dir/projects`, so nothing of the machine's own is read.
 async fn start_hub(dir: &Path, listen: SocketAddr) -> Hub {
     let socket = dir.join("mod.sock");
-    let handle = serve(Config {
+    let config = Config {
         socket: socket.clone(),
         listen,
         machine: "testbox".into(),
@@ -28,9 +29,10 @@ async fn start_hub(dir: &Path, listen: SocketAddr) -> Hub {
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
         first_message_timeout: Duration::from_millis(500),
-    })
-    .await
-    .unwrap();
+    };
+    let handle = serve_with_projects(config, Some(dir.join("projects")))
+        .await
+        .unwrap();
     Hub { handle, socket }
 }
 
@@ -450,5 +452,122 @@ async fn commands_through_the_hub_and_after_a_reconnect() {
         commands_of(d) == [("abort".into(), "refused".into(), Some("unsupported".into()))]
     })
     .await;
+    hub.handle.stop().await;
+}
+
+/// A transcript file of `n` rows, a prompt and a reply by turns, `u000` first.
+fn write_transcript(dir: &Path, session_id: &str, n: usize) {
+    let folder = dir.join("projects").join("-work-project");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut out = String::new();
+    for i in 0..n {
+        let role = if i % 2 == 0 { "user" } else { "assistant" };
+        let content = if role == "user" {
+            json!(format!("line {i}"))
+        } else {
+            json!([{"type": "text", "text": format!("line {i}")}])
+        };
+        let line = json!({"type": role, "uuid": format!("u{i:03}"), "sessionId": session_id,
+                          "timestamp": "2026-12-03T10:00:00.000Z",
+                          "message": {"role": role, "content": content}});
+        out.push_str(&format!("{line}\n"));
+    }
+    std::fs::write(folder.join(format!("{session_id}.jsonl")), out).unwrap();
+}
+
+fn texts(items: &[ItemOut]) -> Vec<String> {
+    items
+        .iter()
+        .map(|i| {
+            serde_json::to_value(i).unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn older_pages_through_the_hub() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
+    write_transcript(dir.path(), "s1", 250);
+    let hubs: Arc<Hubs> = Hubs::new(dir.path().join("app"), "test".into());
+    hubs.pair(&payload(&hub).await).await.unwrap();
+    wait_for(&hubs, "connected", connected).await;
+
+    // Live: a queued message (in no transcript file) and the last two rows of the file.
+    post(&hub.socket, "/mod/hello", hello("s1")).await;
+    post(
+        &hub.socket,
+        "/mod/events",
+        json!({"session_id": "s1", "events": [
+            {"type": "row", "uuid": "q1", "role": "user", "door": "queue",
+             "blocks": [{"type": "text", "text": "queued"}]},
+            {"type": "row", "uuid": "u248", "role": "user", "door": "prompt",
+             "blocks": [{"type": "text", "text": "line 248"}]},
+            {"type": "row", "uuid": "u249", "role": "assistant", "door": "response",
+             "blocks": [{"type": "text", "text": "line 249"}]},
+        ]}),
+    )
+    .await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+    let key = TranscriptKey {
+        hub_id: hub.handle.hub_id.clone(),
+        session_id: "s1".into(),
+        agent_id: None,
+    };
+    let whole = loop {
+        hubs.open_transcript(key.clone());
+        let delta = wait_delta(&hubs, "the whole transcript", |_| true).await;
+        if delta.len == 3 {
+            break delta;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(whole.head.unwrap().older.state, "more");
+
+    // Page back to the start: each page adds rows above and leaves the items below alone.
+    let mut pages = 0;
+    loop {
+        hubs.load_older(&key).unwrap();
+        let delta = wait_delta(&hubs, "a page", |d| {
+            d.head.as_ref().is_some_and(|h| h.older.state != "loading")
+        })
+        .await;
+        pages += 1;
+        assert_eq!(delta.from, 0);
+        assert!(delta.tail >= 3, "{}", delta.tail);
+        assert_eq!(delta.items.len(), delta.len - delta.tail);
+        if delta.head.unwrap().older.state == "start" {
+            break;
+        }
+        assert!(pages < 10);
+    }
+    assert_eq!(pages, 3);
+    hubs.open_transcript(key.clone());
+    let all = wait_delta(&hubs, "the whole transcript", |d| d.base == 0).await;
+    let mut want: Vec<String> = (0..248).map(|i| format!("line {i}")).collect();
+    want.extend(["queued", "line 248", "line 249"].map(String::from));
+    assert_eq!(texts(&all.items), want);
+    // Nothing more to ask for.
+    hubs.load_older(&key).unwrap();
+    assert!(hubs.transcript_delta().is_none());
+
+    // A conversation the hub has no file for says so.
+    let agent = TranscriptKey {
+        agent_id: Some("nobody".into()),
+        ..key.clone()
+    };
+    hubs.open_transcript(agent.clone());
+    hubs.load_older(&agent).unwrap();
+    let refused = wait_delta(&hubs, "the refusal", |d| {
+        d.head.as_ref().is_some_and(|h| h.older.state == "refused")
+    })
+    .await;
+    assert_eq!(
+        refused.head.unwrap().older.reason.as_deref(),
+        Some("unknown_agent")
+    );
     hub.handle.stop().await;
 }

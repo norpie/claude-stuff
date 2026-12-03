@@ -4,12 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::protocol::{
-    Action, Agent, Answers, ClientMsg, Event, OpenQuestion, Row, ServerMsg, SessionInfo,
+    Action, Agent, Answers, ClientMsg, Event, HistoryPage, OpenQuestion, Row, ServerMsg,
+    SessionInfo,
 };
 use serde::Serialize;
 
 use crate::commands::Commands;
-use crate::transcript::{self, Conversation, Item, Sent, Settled};
+use crate::transcript::{self, Conversation, Item, Older, PageOutcome, Sent, Settled};
 
 /// How many finished agents a session keeps on show, besides the running ones.
 const FINISHED_SHOWN: usize = 3;
@@ -79,6 +80,29 @@ pub struct HubBoard {
     sessions: BTreeMap<String, Session>,
     /// The hub run the sessions came from: a new one means the hub restarted.
     run_id: Option<String>,
+    /// Requests for older rows to send, made while applying the hub's messages.
+    asks: Vec<OlderAsk>,
+}
+
+/// A request for a conversation's older rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OlderAsk {
+    pub session_id: String,
+    pub agent_id: Option<String>,
+    pub before: Option<String>,
+    /// The conversation's number for it.
+    pub ask: u64,
+}
+
+impl OlderAsk {
+    pub fn msg(&self) -> ClientMsg {
+        ClientMsg::History {
+            session_id: self.session_id.clone(),
+            agent_id: self.agent_id.clone(),
+            before: self.before.clone(),
+            limit: Some(transcript::PAGE_ROWS),
+        }
+    }
 }
 
 impl HubBoard {
@@ -129,6 +153,7 @@ impl HubBoard {
                 Changed::BOTH
             }
             ServerMsg::Event { event, .. } => self.apply_event(event),
+            ServerMsg::History(page) => self.apply_page(page),
             ServerMsg::AnswerResult {
                 session_id,
                 question_id,
@@ -253,6 +278,80 @@ impl HubBoard {
         }
     }
 
+    fn apply_page(&mut self, page: &HistoryPage) -> Changed {
+        let Some(conversation) = self
+            .sessions
+            .get_mut(&page.session_id)
+            .and_then(|s| s.conversations.get_mut(&page.agent_id))
+        else {
+            return Changed::NONE;
+        };
+        match conversation.apply_page(page) {
+            PageOutcome::Ignored => Changed::NONE,
+            PageOutcome::Applied => Changed::TRANSCRIPT,
+            PageOutcome::Retry { before, ask } => {
+                self.asks.push(OlderAsk {
+                    session_id: page.session_id.clone(),
+                    agent_id: page.agent_id.clone(),
+                    before,
+                    ask,
+                });
+                Changed::TRANSCRIPT
+            }
+        }
+    }
+
+    /// Starts a request for the conversation's next older page, unless one is out or its start
+    /// is here.
+    pub fn ask_older(&mut self, session_id: &str, agent_id: Option<&str>) -> Option<OlderAsk> {
+        let s = self.sessions.get_mut(session_id)?;
+        let key = agent_id.map(str::to_string);
+        let (before, ask) = s.conversations.entry(key).or_default().ask_older()?;
+        Some(OlderAsk {
+            session_id: session_id.to_string(),
+            agent_id: agent_id.map(str::to_string),
+            before,
+            ask,
+        })
+    }
+
+    /// Requests made while applying messages (a retry before another row), to send.
+    pub fn take_asks(&mut self) -> Vec<OlderAsk> {
+        std::mem::take(&mut self.asks)
+    }
+
+    /// A request that will get no answer: `reason` None when it can be asked again (it was lost
+    /// with the connection), else why the hub can't page. Returns whether it was still out.
+    pub fn no_answer(&mut self, ask: &OlderAsk, reason: Option<&str>) -> bool {
+        self.sessions
+            .get_mut(&ask.session_id)
+            .and_then(|s| s.conversations.get_mut(&ask.agent_id))
+            .is_some_and(|c| c.no_answer(ask.ask, reason))
+    }
+
+    /// The connection dropped: requests out will get no answer.
+    pub fn connection_lost(&mut self) {
+        self.asks.clear();
+        for s in self.sessions.values_mut() {
+            for c in s.conversations.values_mut() {
+                if let Some(ask) = c.asking() {
+                    c.no_answer(ask, None);
+                }
+            }
+        }
+    }
+
+    /// Lets go of the older pages loaded for a conversation no longer shown.
+    pub fn trim(&mut self, session_id: &str, agent_id: Option<&str>) {
+        if let Some(c) = self
+            .sessions
+            .get_mut(session_id)
+            .and_then(|s| s.conversations.get_mut(&agent_id.map(str::to_string)))
+        {
+            c.trim();
+        }
+    }
+
     pub fn views(&self, hub: &HubKey<'_>) -> Vec<SessionView> {
         self.sessions.values().map(|s| s.view(hub)).collect()
     }
@@ -326,7 +425,7 @@ impl HubBoard {
                         .clone()
                         .unwrap_or_else(|| a.info.status.clone()),
                 }),
-                cut: conversation.cut(),
+                older: OlderView::of(conversation.older()),
                 first_ms: conversation.first_ms(),
                 waiting_prompts: s.commands.waiting_prompts(),
             },
@@ -451,11 +550,32 @@ pub struct TranscriptHead {
     pub session: SessionView,
     /// The agent whose conversation it is, when the hub lists it.
     pub agent: Option<AgentHead>,
-    /// The kept rows start after the conversation did.
-    pub cut: bool,
+    /// What is known of the conversation before its first kept row.
+    pub older: OlderView,
     pub first_ms: Option<u64>,
     /// The session's prompts not yet started.
     pub waiting_prompts: usize,
+}
+
+/// Whether older rows can be loaded: `more`, `loading`, `start` (the first row is here) or
+/// `refused`, with the hub's reason.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OlderView {
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl OlderView {
+    fn of(older: &Older) -> OlderView {
+        let (state, reason) = match older {
+            Older::More => ("more", None),
+            Older::Loading { .. } => ("loading", None),
+            Older::Start => ("start", None),
+            Older::Refused { reason } => ("refused", Some(reason.clone())),
+        };
+        OlderView { state, reason }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -889,7 +1009,7 @@ mod tests {
         );
         let main = board.transcript(&HUB, "s1", None).unwrap();
         assert_eq!(main.items.len(), 1);
-        assert!(!main.head.cut);
+        assert_eq!(main.head.older.state, "more");
         let sub = board.transcript(&HUB, "s1", Some("a1")).unwrap();
         assert_eq!(sub.items.len(), 1);
         assert_eq!(sub.head.agent.unwrap().id, "a1");

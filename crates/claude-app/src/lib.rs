@@ -60,6 +60,12 @@ fn close_transcript(hubs: State<'_, Arc<Hubs>>) {
     hubs.close_transcript();
 }
 
+/// Asks the hub for the open transcript's next older page; it arrives as a `transcript` event.
+#[tauri::command]
+async fn load_older(hubs: State<'_, Arc<Hubs>>, key: TranscriptKey) -> Result<(), String> {
+    hubs.load_older(&key).map_err(|e| format!("{e:#}"))
+}
+
 #[tauri::command]
 fn answer(
     hubs: State<'_, Arc<Hubs>>,
@@ -146,6 +152,7 @@ pub fn run() {
             reconnect,
             open_transcript,
             close_transcript,
+            load_older,
             answer,
             command,
             hub_of_session,

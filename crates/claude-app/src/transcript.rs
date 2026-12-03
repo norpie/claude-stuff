@@ -6,18 +6,19 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use claude_hub::protocol::{
-    Agent, Answers, Block, OpenQuestion, Question, QuestionOption, QuestionOutcome, Role, Row,
+    Agent, Answers, Block, HistoryPage, OpenQuestion, Question, QuestionOption, QuestionOutcome,
+    Role, Row,
 };
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::commands::CommandState;
 
-/// The rows the hub keeps per conversation (`claude_hub::state::ROWS_PER_CONVERSATION`, which is
-/// behind the library's `server` feature). A snapshot with this many has likely lost older ones.
-const HUB_ROWS: usize = 200;
-/// The rows the app keeps per conversation: live rows go on past the hub's cap.
+/// The rows the app keeps per conversation, besides older pages loaded for the open transcript:
+/// live rows go on past the hub's cap.
 pub const APP_ROWS: usize = 1000;
+/// Rows asked for per page of older history.
+pub const PAGE_ROWS: u32 = 100;
 /// Where a tool's one-line summary is cut, in characters.
 const TARGET_CHARS: usize = 120;
 
@@ -28,12 +29,45 @@ enum Entry {
     Gap(u64),
 }
 
+/// What is known of the conversation before its first kept row.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Older {
+    /// There may be older rows: ask the hub.
+    #[default]
+    More,
+    /// A page was asked for, before this row (the newest page when None).
+    Loading { before: Option<String>, ask: u64 },
+    /// The first kept row is the conversation's first.
+    Start,
+    /// The hub can't give older rows.
+    Refused { reason: String },
+}
+
+/// What came of a page of older rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageOutcome {
+    /// Not the page this conversation waits for.
+    Ignored,
+    Applied,
+    /// `before` isn't a row of the transcript: ask again before this one.
+    Retry {
+        before: Option<String>,
+        ask: u64,
+    },
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Conversation {
     entries: VecDeque<Entry>,
     uuids: HashSet<String>,
-    /// Older rows are missing: dropped by the hub or here.
-    dropped: bool,
+    older: Older,
+    /// Rows the hub said aren't in the transcript (`unknown_row`), so not to page before.
+    unfiled: HashSet<String>,
+    /// Older pages were loaded for the open transcript: nothing is dropped until
+    /// [`Conversation::trim`].
+    paged: bool,
+    /// Numbers the requests, so a late reply to an abandoned one is told apart.
+    asks: u64,
 }
 
 impl Conversation {
@@ -43,13 +77,27 @@ impl Conversation {
             return false;
         }
         self.entries.push_back(Entry::Row(row));
-        while self.entries.len() > APP_ROWS {
+        if !self.paged {
+            self.trim_to(APP_ROWS);
+        }
+        true
+    }
+
+    fn trim_to(&mut self, keep: usize) {
+        while self.entries.len() > keep {
             if let Some(Entry::Row(old)) = self.entries.pop_front() {
                 self.uuids.remove(&old.uuid);
             }
-            self.dropped = true;
+            if !matches!(self.older, Older::Loading { .. }) {
+                self.older = Older::More;
+            }
         }
-        true
+    }
+
+    /// Lets go of the older pages loaded for a transcript no longer shown.
+    pub fn trim(&mut self) {
+        self.paged = false;
+        self.trim_to(APP_ROWS);
     }
 
     pub fn gap(&mut self, dropped: u64) {
@@ -68,20 +116,140 @@ impl Conversation {
             }
             return old;
         }
-        let mut conversation = Conversation {
-            dropped: rows.len() >= HUB_ROWS,
-            ..Conversation::default()
-        };
+        let mut conversation = Conversation::default();
         for row in rows {
             conversation.push(row);
         }
         conversation
     }
 
-    /// Whether the kept rows start after the conversation did: older ones were dropped, or the
-    /// first are the mod's backfill (the mod was loaded into a running session).
-    pub fn cut(&self) -> bool {
-        self.dropped || matches!(self.entries.front(), Some(Entry::Row(r)) if r.door == "backfill")
+    pub fn older(&self) -> &Older {
+        &self.older
+    }
+
+    /// Starts a request for the page before the oldest row that can be asked about, unless one
+    /// is out or the start is here. Returns its `before` and number.
+    pub fn ask_older(&mut self) -> Option<(Option<String>, u64)> {
+        if matches!(self.older, Older::Loading { .. } | Older::Start) {
+            return None;
+        }
+        // A `queue` row is in no transcript file: the delivered message has another uuid.
+        let before = self.entries.iter().find_map(|e| match e {
+            Entry::Row(r) if r.door != "queue" && !self.unfiled.contains(&r.uuid) => {
+                Some(r.uuid.clone())
+            }
+            _ => None,
+        });
+        self.asks += 1;
+        self.older = Older::Loading {
+            before: before.clone(),
+            ask: self.asks,
+        };
+        Some((before, self.asks))
+    }
+
+    /// The request `ask` will get no answer: the connection dropped (no reason), or the hub took
+    /// too long. Returns whether it was the one out.
+    pub fn no_answer(&mut self, ask: u64, reason: Option<&str>) -> bool {
+        if self.asking() != Some(ask) {
+            return false;
+        }
+        self.older = match reason {
+            Some(reason) => Older::Refused {
+                reason: reason.to_string(),
+            },
+            None => Older::More,
+        };
+        true
+    }
+
+    /// The request out, if any.
+    pub fn asking(&self) -> Option<u64> {
+        match self.older {
+            Older::Loading { ask, .. } => Some(ask),
+            _ => None,
+        }
+    }
+
+    /// Merges a page of older rows by uuid. A run of new rows goes before the kept row that
+    /// follows it in the page; the run after the page's last kept row goes just after that row,
+    /// or first when the page has none (rows before `before` here are in no transcript).
+    pub fn apply_page(&mut self, page: &HistoryPage) -> PageOutcome {
+        let Older::Loading { before, .. } = &self.older else {
+            return PageOutcome::Ignored;
+        };
+        if *before != page.before {
+            return PageOutcome::Ignored;
+        }
+        match page.reason.as_deref() {
+            None => {}
+            Some("unknown_row") if page.before.is_some() => {
+                self.unfiled.extend(page.before.clone());
+                self.older = Older::More;
+                return match self.ask_older() {
+                    Some((before, ask)) => PageOutcome::Retry { before, ask },
+                    None => PageOutcome::Applied,
+                };
+            }
+            Some(reason) => {
+                self.older = Older::Refused {
+                    reason: reason.to_string(),
+                };
+                return PageOutcome::Applied;
+            }
+        }
+        let at: HashMap<&str, usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match e {
+                Entry::Row(r) => Some((r.uuid.as_str(), i)),
+                Entry::Gap(_) => None,
+            })
+            .collect();
+        // Each new row with the index of the entry it goes before.
+        let mut inserts: Vec<(usize, Row)> = Vec::new();
+        let mut run: Vec<Row> = Vec::new();
+        let mut last_kept = None;
+        for row in &page.rows {
+            match at.get(row.uuid.as_str()) {
+                Some(&i) => {
+                    inserts.extend(run.drain(..).map(|r| (i, r)));
+                    last_kept = Some(i);
+                }
+                None if run.iter().any(|r| r.uuid == row.uuid) => {}
+                None => run.push(row.clone()),
+            }
+        }
+        let tail_at = last_kept.map_or(0, |i| i + 1);
+        inserts.extend(run.into_iter().map(|r| (tail_at, r)));
+        let added = inserts.len();
+        if added > 0 {
+            // Stable, so rows bound for the same place keep the page's order.
+            inserts.sort_by_key(|(i, _)| *i);
+            let old = std::mem::take(&mut self.entries);
+            let mut new = VecDeque::with_capacity(old.len() + added);
+            let mut inserts = inserts.into_iter().peekable();
+            for (i, entry) in old.into_iter().enumerate() {
+                while let Some((_, row)) = inserts.next_if(|(at, _)| *at == i) {
+                    self.uuids.insert(row.uuid.clone());
+                    new.push_back(Entry::Row(row));
+                }
+                new.push_back(entry);
+            }
+            for (_, row) in inserts {
+                self.uuids.insert(row.uuid.clone());
+                new.push_back(Entry::Row(row));
+            }
+            self.entries = new;
+            self.paged = true;
+        }
+        self.older = if page.start {
+            Older::Start
+        } else {
+            Older::More
+        };
+        PageOutcome::Applied
     }
 
     pub fn first_ms(&self) -> Option<u64> {
@@ -503,6 +671,13 @@ fn user_items(row: &Row, out: &mut Vec<Item>, queued: &mut HashSet<String>, cx: 
     } else if trimmed.starts_with("<local-command-caveat>")
         || trimmed.starts_with("<system-reminder>")
     {
+    } else if trimmed.starts_with("This session is being continued from a previous conversation") {
+        // `/compact`'s summary: filed as a user row, but nobody typed it.
+        out.push(Item::Notice {
+            id,
+            at_ms: row.at_ms,
+            text: "Conversation compacted: it went on from a summary".into(),
+        });
     } else if trimmed.starts_with("[Request interrupted") {
         out.push(Item::Notice {
             id,
@@ -1228,26 +1403,176 @@ mod tests {
         assert!(matches!(&agent[..], [Item::Question { id, .. }] if id == "q2"));
     }
 
+    fn uuids(c: &Conversation) -> Vec<&str> {
+        c.entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Row(r) => Some(r.uuid.as_str()),
+                Entry::Gap(_) => None,
+            })
+            .collect()
+    }
+
+    fn page(before: Option<&str>, rows: &[&str], start: bool) -> HistoryPage {
+        HistoryPage {
+            session_id: "s".into(),
+            agent_id: None,
+            before: before.map(str::to_string),
+            rows: rows
+                .iter()
+                .map(|u| {
+                    let mut r = row(u, Role::User, vec![text(u)]);
+                    r.door = "history".into();
+                    r
+                })
+                .collect(),
+            start,
+            reason: None,
+        }
+    }
+
+    fn refusal(before: Option<&str>, reason: &str) -> HistoryPage {
+        HistoryPage {
+            reason: Some(reason.into()),
+            ..page(before, &[], false)
+        }
+    }
+
     #[test]
-    fn the_kept_history_says_where_it_starts() {
+    fn live_rows_are_capped_until_older_pages_are_loaded() {
         let mut c = Conversation::default();
         for i in 0..APP_ROWS + 5 {
             c.push(row(&format!("u{i}"), Role::User, vec![text("x")]));
         }
         assert_eq!(c.len(), APP_ROWS);
-        assert!(c.cut());
+        assert_eq!(*c.older(), Older::More);
         // A duplicate is not added.
         assert!(!c.push(row(&format!("u{}", APP_ROWS + 4), Role::User, vec![])));
 
-        let mut backfill = row("b", Role::User, vec![text("x")]);
-        backfill.door = "backfill".into();
-        assert!(conversation(vec![backfill]).cut());
-        assert!(!conversation(vec![row("a", Role::User, vec![])]).cut());
+        let (before, _) = c.ask_older().unwrap();
+        assert_eq!(before.as_deref(), Some("u5"));
+        // One request at a time.
+        assert_eq!(c.ask_older(), None);
+        assert_eq!(
+            c.apply_page(&page(Some("u5"), &["u3", "u4"], false)),
+            PageOutcome::Applied
+        );
+        assert_eq!(uuids(&c)[..3], ["u3", "u4", "u5"]);
+        // While older pages are loaded, live rows drop nothing.
+        c.push(row("new", Role::User, vec![]));
+        assert_eq!(c.len(), APP_ROWS + 3);
+        assert_eq!(uuids(&c)[0], "u3");
+        c.trim();
+        assert_eq!(c.len(), APP_ROWS);
+        assert_eq!(*c.older(), Older::More);
+    }
 
-        let full: Vec<Row> = (0..HUB_ROWS)
-            .map(|i| row(&format!("h{i}"), Role::User, vec![]))
-            .collect();
-        assert!(Conversation::from_snapshot(None, full).cut());
+    #[test]
+    fn pages_go_on_to_the_start() {
+        let mut c = conversation(vec![row("u9", Role::User, vec![text("x")])]);
+        let pages = [
+            (Some("u9"), vec!["u6", "u7", "u8"], false),
+            (Some("u6"), vec!["u3", "u4", "u5"], false),
+            (Some("u3"), vec!["u1", "u2"], true),
+        ];
+        for (before, rows, start) in pages {
+            let (asked, _) = c.ask_older().unwrap();
+            assert_eq!(asked.as_deref(), before);
+            assert_eq!(
+                c.apply_page(&page(before, &rows, start)),
+                PageOutcome::Applied
+            );
+        }
+        assert_eq!(
+            uuids(&c),
+            ["u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8", "u9"]
+        );
+        assert_eq!(*c.older(), Older::Start);
+        assert_eq!(c.ask_older(), None);
+    }
+
+    #[test]
+    fn rows_in_no_transcript_are_not_asked_about() {
+        let mut queued = row("q", Role::User, vec![text("later")]);
+        queued.door = "queue".into();
+        let mut c = conversation(vec![
+            queued,
+            row(
+                "note",
+                Role::User,
+                vec![text("[Request interrupted by user]")],
+            ),
+            row("r1", Role::User, vec![text("x")]),
+        ]);
+        // A queue row is skipped without asking.
+        let (before, first) = c.ask_older().unwrap();
+        assert_eq!(before.as_deref(), Some("note"));
+        // A row the engine never filed: the hub doesn't know it, so ask before the next one.
+        let retry = c.apply_page(&refusal(Some("note"), "unknown_row"));
+        let PageOutcome::Retry { before, ask } = retry else {
+            panic!("{retry:?}");
+        };
+        assert_eq!(before.as_deref(), Some("r1"));
+        assert!(ask > first);
+        // The older rows go above the rows no transcript has.
+        c.apply_page(&page(Some("r1"), &["p1", "p2"], true));
+        assert_eq!(uuids(&c), ["p1", "p2", "q", "note", "r1"]);
+        assert_eq!(*c.older(), Older::Start);
+    }
+
+    #[test]
+    fn a_page_merges_by_uuid() {
+        // Nothing kept (a hub restart): the newest page is asked for. A row that arrives live
+        // meanwhile is in it too, and stays once.
+        let mut c = Conversation::default();
+        assert_eq!(c.ask_older().unwrap().0, None);
+        c.push(row("r3", Role::User, vec![]));
+        c.apply_page(&page(None, &["r1", "r2", "r3"], false));
+        assert_eq!(uuids(&c), ["r1", "r2", "r3"]);
+        assert_eq!(*c.older(), Older::More);
+
+        // A run of new rows goes before the kept row that follows it (rows `/compact` filed
+        // between ones that came live), the last run after the last kept row.
+        let mut c = Conversation::default();
+        c.ask_older();
+        c.push(row("a", Role::User, vec![]));
+        c.push(row("d", Role::User, vec![]));
+        c.apply_page(&page(None, &["x", "a", "b", "c", "d", "e"], true));
+        assert_eq!(uuids(&c), ["x", "a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn stale_pages_refusals_and_lost_requests() {
+        let mut c = conversation(vec![row("r5", Role::User, vec![])]);
+        // A page nobody waits for.
+        assert_eq!(
+            c.apply_page(&page(Some("r5"), &["r4"], false)),
+            PageOutcome::Ignored
+        );
+        let (_, ask) = c.ask_older().unwrap();
+        assert_eq!(
+            c.apply_page(&page(Some("other"), &["r4"], false)),
+            PageOutcome::Ignored
+        );
+        // The connection dropped: asked again later, and the old request's timeout does nothing.
+        assert!(c.no_answer(ask, None));
+        assert_eq!(*c.older(), Older::More);
+        let (_, again) = c.ask_older().unwrap();
+        assert!(!c.no_answer(ask, Some("no_answer")));
+        assert_eq!(
+            c.apply_page(&refusal(Some("r5"), "read_failed")),
+            PageOutcome::Applied
+        );
+        assert_eq!(
+            *c.older(),
+            Older::Refused {
+                reason: "read_failed".into()
+            }
+        );
+        assert!(!c.no_answer(again, Some("no_answer")));
+        // A refusal can be tried again.
+        assert!(c.ask_older().is_some());
+        assert_eq!(uuids(&c), ["r5"]);
     }
 
     #[test]
