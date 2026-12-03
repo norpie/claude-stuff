@@ -1,7 +1,8 @@
-# Status (2026-12-03 20:54)
+# Status (2026-12-03 21:18)
 
 ## Finished
 
+- 12-03 21:18 `app` stage 4's history: transcripts scroll back to their first row, subagents too (`briefs/done/app-s4-history.md`).
 - 12-03 20:54 `hub` stage 6: older transcript pages read from the session files on request (`briefs/done/hub-s6-history.md`).
 - 12-03 20:32 `app` stage 4's actions: prompt, stop and notes to subagents from the phone, with each command's state (`briefs/done/app-s4-actions.md`).
 - 12-03 20:14 `hub` stage 5: prompt, abort and a note to a subagent from a client; abort leaves a running tool going in the background (`briefs/done/hub-s5-actions.md`).
@@ -23,7 +24,6 @@
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
 - 20:54 Worker: `hub` stage 7, starting sessions from a folder (`briefs/hub-s7-start.md`).
-- 20:54 Worker: `app` stage 4, scrolling back through older history (`briefs/app-s4-history.md`).
 
 ## Problems
 

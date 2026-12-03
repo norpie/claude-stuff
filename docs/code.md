@@ -86,19 +86,24 @@
   - `src/hubs.rs`: the paired hubs: credentials per hub in `<app data>/hubs/<hub id>.json`
     (`CLAUDE_APP_DATA_DIR` overrides the data dir on desktop), one `claude_hub::client::Client` task per hub,
     each hub's status, `reconnect` (on resume and `online`), the `BoardView` sent to the page, the watched
-    transcript and its deltas, `answer` and `command` (prompt, abort, note) through the client's outbox.
+    transcript and its deltas, `answer` and `command` (prompt, abort, note) through the client's outbox, `load_older`
+    (`ClientMsg::History`, refused as `no_answer` after 20 s), deltas that keep the items at the end (`tail`).
   - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
     settled questions and this app's answers; the session, agent, inbox and transcript views (project name,
-    agent tree, finished agents folded).
+    agent tree, finished agents folded); routes `ServerMsg::History` to its conversation, `unknown_row`
+    retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes.
   - `src/commands.rs`: each session's commands (this app's from sending, every client's from
     `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
     reconnect.
   - `src/transcript.rs`: rows per conversation and the page's transcript items (tool pairing, agent reports,
-    questions, markdown to HTML).
+    questions, markdown to HTML); what lies before a conversation's first kept row (`Older`), the request
+    for the next older page (`ask_older`, skipping rows no transcript has), the merge of a page by uuid
+    (`apply_page`).
   - `ui/`: the static page (the usage window's palette and fonts, copied); `app.js` home (inbox, board,
     machines), pairing (scan on Android, paste everywhere), routes and links, screens by URL hash for Android's
     back; `transcript.js` the transcript screen (virtual list, question forms, the composer for prompts
-    and notes, abort with its confirmation, command items).
+    and notes, abort with its confirmation, command items, older pages asked for near the top with the view held
+    still as they land).
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
     recorded session's events for the transcript tests.
   - `gen/android/`: Tauri's Android project, committed. Changed from the template: `MainActivity.kt` (insets,
