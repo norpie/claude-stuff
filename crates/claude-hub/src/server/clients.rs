@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 use tokio_tungstenite::WebSocketStream;
@@ -24,7 +24,14 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 type Ws = WebSocketStream<TlsStream<TcpStream>>;
 
-pub(super) async fn accept_loop(listener: TcpListener, acceptor: TlsAcceptor, sh: Arc<Shared>) {
+/// `closing` turns true when the hub stops: connections still in their handshake are dropped and
+/// logged-in ones get a close frame.
+pub(super) async fn accept_loop(
+    listener: TcpListener,
+    acceptor: TlsAcceptor,
+    sh: Arc<Shared>,
+    closing: watch::Receiver<bool>,
+) {
     loop {
         let (tcp, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -36,18 +43,33 @@ pub(super) async fn accept_loop(listener: TcpListener, acceptor: TlsAcceptor, sh
         };
         let acceptor = acceptor.clone();
         let sh = sh.clone();
+        let mut closing = closing.clone();
         tokio::spawn(async move {
-            let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(tcp)).await
-            else {
-                return;
+            let handshake = async {
+                let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(tcp))
+                    .await
+                    .ok()?
+                    .ok()?;
+                let upgrade = tokio_tungstenite::accept_hdr_async(tls, only_ws);
+                tokio::time::timeout(HANDSHAKE_TIMEOUT, upgrade)
+                    .await
+                    .ok()?
+                    .ok()
             };
-            let upgrade = tokio_tungstenite::accept_hdr_async(tls, only_ws);
-            let Ok(Ok(ws)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, upgrade).await else {
-                return;
+            let ws = tokio::select! {
+                ws = handshake => ws,
+                true = stopping(&mut closing) => None,
             };
-            session(ws, peer, sh).await;
+            if let Some(ws) = ws {
+                session(ws, peer, sh, closing).await;
+            }
         });
     }
+}
+
+/// True once the hub is stopping; false if it was dropped without `stop`.
+async fn stopping(closing: &mut watch::Receiver<bool>) -> bool {
+    closing.wait_for(|c| *c).await.is_ok()
 }
 
 // The callback signature is fixed by tungstenite.
@@ -241,9 +263,18 @@ fn snapshot_and_subscribe(sh: &Shared) -> (ServerMsg, broadcast::Receiver<Number
     (state.snapshot(), sh.tx.subscribe(), state.seq())
 }
 
-async fn session(mut ws: Ws, peer: SocketAddr, sh: Arc<Shared>) {
+async fn session(
+    mut ws: Ws,
+    peer: SocketAddr,
+    sh: Arc<Shared>,
+    mut closing: watch::Receiver<bool>,
+) {
     let addr = peer.to_string();
-    let Some(first) = first_message(&mut ws, sh.first_message_timeout).await else {
+    let first = tokio::select! {
+        first = first_message(&mut ws, sh.first_message_timeout) => first,
+        true = stopping(&mut closing) => None,
+    };
+    let Some(first) = first else {
         return;
     };
     let Ok(first) = first else {
@@ -332,6 +363,10 @@ async fn session(mut ws: Ws, peer: SocketAddr, sh: Arc<Shared>) {
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
+            true = stopping(&mut closing) => {
+                let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+                break;
+            }
             gone = revoked.recv() => {
                 let this_one = match gone {
                     Ok(id) => id == device_id,

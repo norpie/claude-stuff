@@ -17,7 +17,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::net::{TcpListener, UnixListener, UnixStream};
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, watch};
 
 use self::devices::Devices;
 use self::tls::HubKeys;
@@ -41,6 +41,8 @@ use crate::title::TitleReader;
 const BROADCAST_CAPACITY: usize = 256;
 const SWEEP_EVERY: Duration = Duration::from_secs(5);
 const TITLES_EVERY: Duration = Duration::from_secs(10);
+/// How long `Handle::stop` waits for client connections to close.
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:47810";
 pub const DEFAULT_PAIR_TTL: Duration = Duration::from_secs(300);
@@ -72,17 +74,21 @@ pub struct Handle {
     pub fingerprint: Fingerprint,
     socket: PathBuf,
     tasks: Vec<JoinHandle<()>>,
+    /// Set to true on stop; every client connection holds a receiver and closes when it changes.
+    shutdown: watch::Sender<bool>,
 }
 
 impl Handle {
-    /// Stops the servers and timers and removes the socket file.
+    /// Stops the servers and timers, closes the client connections and removes the socket file.
     pub async fn stop(self) {
+        let _ = self.shutdown.send(true);
         for task in &self.tasks {
             task.abort();
         }
         for task in self.tasks {
             let _ = task.await;
         }
+        let _ = tokio::time::timeout(CLOSE_WAIT, self.shutdown.closed()).await;
         let _ = std::fs::remove_file(&self.socket);
     }
 }
@@ -244,6 +250,7 @@ pub async fn serve(config: Config) -> anyhow::Result<Handle> {
         .route("/admin/revoke", post(admin::revoke))
         .with_state(shared.clone());
 
+    let (shutdown, closing) = watch::channel(false);
     let mut tasks = Vec::new();
     tasks.push(tokio::spawn(async move {
         if let Err(e) = axum::serve(mod_listener, mod_router).await {
@@ -254,6 +261,7 @@ pub async fn serve(config: Config) -> anyhow::Result<Handle> {
         tcp,
         tokio_rustls::TlsAcceptor::from(tls),
         shared.clone(),
+        closing,
     )));
     tasks.push(tokio::spawn(sweep_loop(shared.clone())));
     tasks.push(tokio::spawn(titles_loop(shared)));
@@ -264,6 +272,7 @@ pub async fn serve(config: Config) -> anyhow::Result<Handle> {
         fingerprint: keys.fingerprint,
         socket: config.socket,
         tasks,
+        shutdown,
     })
 }
 

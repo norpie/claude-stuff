@@ -856,3 +856,37 @@ async fn an_answer_as_the_first_message_is_refused() {
     assert_eq!(refused(&next_msg(&mut ws).await), "bad_message");
     hub.handle.stop().await;
 }
+
+#[tokio::test]
+async fn stopping_the_hub_closes_open_client_connections() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut ws = connect(&hub).await;
+    assert!(matches!(
+        next_msg(&mut ws).await,
+        ServerMsg::Snapshot { .. }
+    ));
+    // A connection that hasn't logged in yet is closed too.
+    let mut silent = client::connect_one(&hub.addr(), hub.fingerprint())
+        .await
+        .unwrap();
+
+    let start = Instant::now();
+    hub.handle.stop().await;
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        start.elapsed()
+    );
+    for ws in [&mut ws, &mut silent] {
+        let end = tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                match ws.next().await {
+                    None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
+                    Some(Ok(_)) => {}
+                }
+            }
+        })
+        .await;
+        assert!(end.is_ok(), "the connection stayed open");
+    }
+}
