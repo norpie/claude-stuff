@@ -10,11 +10,15 @@ anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 clap = { version = "4", features = ["derive"] }
 futures-util = "0.3"
+if-addrs = "0.15"
 gtk = "0.19"
 jiff = { version = "0.2", features = ["serde"] }
 notify = { version = "8", default-features = false }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+ring = "0.17"
 rmcp = { version = "3.12", default-features = false, features = ["macros", "server", "transport-io"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
