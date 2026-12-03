@@ -168,6 +168,7 @@ async fn ask_publishes_a_button_per_option_and_returns_the_id_at_once() {
             "message": "Deploy now?",
             "priority": 4,
             "tags": ["question"],
+            "click": "claude-app://session/s1",
             "actions": [button("yes"), button("no"), button("later")],
         })]
     );

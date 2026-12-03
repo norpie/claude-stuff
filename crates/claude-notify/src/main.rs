@@ -25,7 +25,8 @@ use jiff::Timestamp;
                   `reply_token_file` (needed by `ask`: a token that can only publish to the reply \
                   topics, carried by the question's buttons), `reply_topic_prefix` (default \
                   \"claude-reply-\"), `long_turn_secs` (default 120: shorter turns don't send \
-                  \"turn finished\") and `[hooks]` with `notification` and `stop` (both default \
+                  \"turn finished\"), `app_links` (default true: tapping a notification about a \
+                  session opens it in the phone app) and `[hooks]` with `notification` and `stop` (both default \
                   false; `notification` also needs a Notification hook added by hand).\n\nState (questions, turn starts): $XDG_STATE_HOME/claude-notify."
 )]
 struct Cli {

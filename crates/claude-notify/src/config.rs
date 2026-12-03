@@ -26,6 +26,8 @@ pub struct Config {
     pub phone: Option<String>,
     /// A turn that ran at least this long sends "turn finished" when it ends.
     pub long_turn_secs: u64,
+    /// Notifications about a session open it in the phone app (`claude-app://session/<id>`).
+    pub app_links: bool,
     pub hooks: Hooks,
 }
 
@@ -49,11 +51,23 @@ struct File {
     reply_topic_prefix: Option<String>,
     phone: Option<String>,
     long_turn_secs: Option<u64>,
+    app_links: Option<bool>,
     #[serde(default)]
     hooks: Hooks,
 }
 
 impl Config {
+    /// The link that opens `session` in the phone app, the notification's click. None when links
+    /// are off or the id isn't a plain one (Claude Code's are UUIDs).
+    pub fn app_link(&self, session: Option<&str>) -> Option<String> {
+        let session = session?.trim();
+        let plain = !session.is_empty()
+            && session
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        (self.app_links && plain).then(|| format!("claude-app://session/{session}"))
+    }
+
     /// Parses the file's contents. `path` names the file in errors, and a relative `token_file` is
     /// resolved against its directory.
     pub fn parse(text: &str, path: &Path) -> anyhow::Result<Self> {
@@ -99,6 +113,7 @@ impl Config {
             reply_topic_prefix,
             phone,
             long_turn_secs: file.long_turn_secs.unwrap_or(DEFAULT_LONG_TURN_SECS),
+            app_links: file.app_links.unwrap_or(true),
             hooks: file.hooks,
         })
     }

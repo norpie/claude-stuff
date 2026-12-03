@@ -141,6 +141,7 @@ impl Notifier {
             body: p.body,
             priority: p.priority,
             tags: p.tags.unwrap_or_default(),
+            click: config.app_link(self.session.as_deref()),
             ..Message::default()
         };
         let published = ntfy::publish(
@@ -196,7 +197,8 @@ impl Notifier {
         }
         let id = ask::new_id().map_err(|e| format!("{e:#}"))?;
         let reply_topic = format!("{}{id}", config.reply_topic_prefix);
-        let message = ask::message(&config, &self.origin, &checked, &reply_topic);
+        let mut message = ask::message(&config, &self.origin, &checked, &reply_topic);
+        message.click = config.app_link(self.session.as_deref());
         let asked_at = (self.clock)();
         ntfy::publish(
             &config.server,

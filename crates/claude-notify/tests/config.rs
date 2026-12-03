@@ -26,6 +26,21 @@ phone = "cepheus"
 }
 
 #[test]
+fn app_links_name_the_session() {
+    let path = Path::new("c.toml");
+    let on = Config::parse("server = \"https://n\"", path).unwrap();
+    assert_eq!(
+        on.app_link(Some("85665504-90db-478f")).as_deref(),
+        Some("claude-app://session/85665504-90db-478f")
+    );
+    assert_eq!(on.app_link(None), None);
+    assert_eq!(on.app_link(Some("../x")), None);
+    assert_eq!(on.app_link(Some(" ")), None);
+    let off = Config::parse("server = \"https://n\"\napp_links = false", path).unwrap();
+    assert_eq!(off.app_link(Some("s1")), None);
+}
+
+#[test]
 fn optional_fields_default() {
     let c = Config::parse(
         r#"server = "http://127.0.0.1:2586""#,

@@ -123,6 +123,7 @@ fn a_long_turn_sends_turn_finished_with_the_last_message() {
             "title": format!("{TITLE_PREFIX}turn finished"),
             "message": "after 5m 07s\n\nThe wait finished.",
             "tags": ["white_check_mark"],
+            "click": "claude-app://session/85665504-90db-478f-930e-a6306269c404",
         })
     );
     assert!(!w.turn_file(&stop).exists());
@@ -225,8 +226,18 @@ fn notification_sends_waiting_for_you_with_the_message() {
             "message": "Claude needs your permission",
             "priority": 4,
             "tags": ["hourglass"],
+            "click": "claude-app://session/85665504-90db-478f-930e-a6306269c404",
         })]
     );
+}
+
+#[test]
+fn app_links_can_be_turned_off() {
+    let w = World::new();
+    w.run(NOTIFICATION, t0(), "app_links = false");
+    let sent = w.stub.requests();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].get("click").is_none(), "{}", sent[0]);
 }
 
 #[test]

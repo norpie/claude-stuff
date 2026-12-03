@@ -155,6 +155,7 @@ pub fn run(
                     .unwrap_or_else(|| "Claude Code is waiting for you".into()),
                 priority: Some(if urgent { 4 } else { 3 }),
                 tags: vec!["hourglass".into()],
+                click: config.app_link(input.session_id.as_deref()),
                 ..Message::default()
             };
             send(&config, ctx, &message)
@@ -197,6 +198,7 @@ pub fn run(
                 title: Some(origin_of(ctx, &input).title("turn finished")),
                 body,
                 tags: vec!["white_check_mark".into()],
+                click: config.app_link(input.session_id.as_deref()),
                 ..Message::default()
             };
             send(&config, ctx, &message)
