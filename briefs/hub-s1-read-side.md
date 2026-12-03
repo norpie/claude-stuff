@@ -263,3 +263,46 @@ Worker log, 2026-12-03.
   tests (~1 s). Titles are read for every session with a transcript path (not only connected ones).
 - Step 4 (0f0f7dd): `watch`, 5 formatting tests; tokio-tungstenite 0.29 so the lock has one tungstenite.
   Hand check against curl-fed hub showed the board and event lines.
+- Step 5 (ec0a764): the mod. The chore found two engine rules that shaped it: a module may not store `$` in
+  a variable or pass it to a function declared inside `register` (load refused), so state is a module-level
+  object and helpers are top-level; and a held `/mod/poll` keeps a `-p` run alive until answered (25.7 s), so
+  only interactive sessions poll (`session.start`'s `isInteractive`). `-p` wall time: no mod 2.28/2.39 s, mod
+  with hub 2.29/2.26 s, mod without hub 2.25/2.30 s. A prompt arrives as two user rows (door `queue`, then
+  `prompt`, different uuids); both are sent.
+- Review fix (own commit): `post` refuses to fetch before the socket path is known (it would have gone to a
+  TCP host named `hub` and cost a backoff).
+
+### Step 6, live check, 17:53 to 17:58
+
+Hub on `/tmp/hub-s1/mod.sock` and `127.0.0.1:47898`, `claude-hub watch` to `/tmp/hub-s1/watch.log`, sessions
+in tmux session `hub-s1` (windows a, b, c), haiku, `--name sess-<x>`, `--plugin-dir` this worktree's
+`plugins/hub`, `--debug-file /tmp/hub-s1/debug-<x>.log`, the no-op `claude-notify` first on `PATH`.
+
+- **Two sessions with a subagent each, live: yes.** Both sessions' hellos at 17:54:00/01; each started a
+  background subagent; the watch shows every row as it was stored, tagged with the agent (`abf88e8b`,
+  `abafd21f`), the Bash calls and results 5 s apart, the agents' status from `running` to `completed`, the
+  main turns busy/idle, the task notifications. Names: `--name sess-a` showed as the session's name 14 s after
+  start (a `custom-title` row), and `/rename renamed-b` showed 3 s after the command.
+- **`/reload-plugins` alone does not reload an unchanged mod**: the debug log says `hooks modules kept as
+  loaded, unchanged: hub, ...` (16:54:30Z), environment 1 stays, nothing to re-announce. A changed file does
+  reload it: appending a line to `register.ts` while session a's second agent ran made both sessions (same
+  plugin dir) reload at 16:55:19Z (`hooks module hub@inline reloaded in 6.0ms`, `session.start: raised for
+  hub (loaded later)`), and the hub logged `hello 6dd6c84d (again, 2 so far)`. Session a kept its id, both
+  agents (`a6cb3122` running, `abf88e8b` finished), and `a6cb3122`'s later rows arrived (17:55:21 to 17:55:44)
+  and its completion. A fresh `watch` at 17:56 showed finished agents still listed after 60 s (the hub keeps
+  them; `$.agent.list()` had dropped them). The old environment's timer died with it (`$.clock.after (not
+  awaited): its environment was unloaded`), harmless.
+- **No hub running: no effect on the session.** Hub stopped, session c started, prompted, answered at once.
+  Hub started again at 17:56:53: a and b re-announced at 17:57:00 (poll loop's backoff), c at 17:57:07 with
+  its queued rows (prompt, answer, turns) delivered. `/exit` in each gave `end ... (prompt_input_exit)`.
+- Everything stopped after: sessions exited, tmux session killed, hub and watch by PID. A `watch` the chore
+  had left running from step 5 (pid 3980248, port 47898) was stopped too.
+
+### Open after stage 1
+
+- A hub restart loses what came before it: sessions come back on the next poll, but rows before the restart
+  and agents already dropped from `$.agent.list()` are gone (the backfill runs only at `session.start`).
+  Decision 7's history-on-demand (stage 6) covers the rows; a re-announce could also backfill.
+- An agent's first row can arrive before the 2 s agent sweep lists it, so it shows as `unknown unknown` for
+  up to 2 s. A `agent.spawn` hook would close that.
+- Catch-up on reconnect (`State::events_since`) exists but the WebSocket doesn't use it yet (stage 2).
