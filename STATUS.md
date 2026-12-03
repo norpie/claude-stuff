@@ -1,4 +1,4 @@
-# Status (2026-12-03 18:06)
+# Status (2026-12-03 18:10)
 
 ## Finished
 
@@ -21,7 +21,7 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- Workers: none.
+- 18:10 Worker: `hub` stage 2, TLS, pairing, tokens, catch-up (`briefs/hub-s2-clients.md`).
 
 ## Problems
 
@@ -29,7 +29,7 @@
 
 ## Next
 
-- `hub` stage 2: TLS, pairing with a QR code, rotating tokens, catch-up; then `app` stage 2 (pairing and the board).
+- `app` stage 2 (pairing and the board), after `hub` stage 2.
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
 
@@ -45,7 +45,7 @@
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
-- `hub` session hub: active; stage 1 done, stage 2 (TLS, pairing, tokens) next (`plans/hub.md`)
+- `hub` session hub: active; stage 2, TLS, pairing and tokens (`plans/hub.md`)
 - `app` phone app: active; stage 1 done, stage 2 waits on `hub` stage 2 (`plans/app.md`)
 - `tui` orchestrating TUI: draft, needs `hub` (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
