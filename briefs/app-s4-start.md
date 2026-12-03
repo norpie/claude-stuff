@@ -37,3 +37,33 @@ name shows the hub's reason. Tests for the new-session state in the app's model.
 Findings: what you ran and saw, what the user should try, the lines for `docs/code.md`.
 
 ## Findings
+
+Worker log, 2026-12-03, from 21:31. Branch `worktree-app-s4-start`. Not marked large: the worker writes the
+code itself.
+
+### Design (21:39)
+
+- `src/starts.rs`: `Waiting`, the requests the hub answers to this app alone and with no id (`Roots`,
+  `Folder`, `CreateFolder`), matched to their replies by what the reply echoes (root, path, name); a dropped
+  connection ends every wait. `Starts`, this app's starts on one hub (16 kept, settled ones dropped first):
+  `sending` until the hub's first word, then its `StartStatus`; an older word (`updated_ms`) is ignored.
+  Starts aren't replayed after a reconnect, so on each `Welcome` the unsettled ones are sent again with the
+  same id (the hub answers with the state and starts nothing). One sent to an earlier hub run is marked
+  `lost` instead: the new run doesn't know its id and would start a second session. Unsettled: not ready,
+  not lost, and not failed, except `untrusted` and `no_hello`, which still turn ready. A start's view has
+  `on_board` once its session id is on the board.
+- `Hubs`: `start_options`, `list_folder`, `create_folder` (async, 20 s each, then "the hub didn't answer";
+  a hub older than stage 7 ignores the messages), `start_session` (id `app-start-<ms>-<n>`); `BoardView.starts`.
+  The run id comes from each `Welcome`, and from the pairing's connection for a fresh pairing (no `Welcome`).
+- The page (`ui/start.js`): "New session" in the board card's head (and "Start a session" on an empty
+  board). `#new` the machines (skipped with one hub online), `#new/<hub>` the roots (skipped with one),
+  `#new/<hub>/<root index>/<path>` a folder: "Start in <folder>" with its branch, the model as chips (the
+  hub's default preselected and kept across folders; "Default" when the hub names none), the agent as chips
+  (None preselected, the folder's and the user's, with the description), Start; then the subfolders with
+  their branches, and "New folder" (a name field; created, it opens). Each folder is a history entry, so
+  back goes up. `#start/<hub>/<id>`: the steps (asked the hub, tmux window with its pane, waiting for
+  Claude, opening the transcript), `untrusted` as a passing step ("Claude asks whether to trust the
+  folder"), a failure's reason in words with the pane's output, `no_hello` as not yet failed. Once its
+  session is on the board (not just `ready`, which can come before the `SessionUpdated`) the app goes back
+  to where the flow began and opens the transcript, so back from it is home. Unsettled starts of the last
+  ten minutes show on the board as "starting" items that open their progress.
