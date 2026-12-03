@@ -34,12 +34,16 @@ the terminal, prompts and aborts sent in. Its protocol is the repo's own, for th
 can also start a new session in a tmux pane from a folder. Design and probe results in
 `investigations/APP_HUB.md`; decisions in `hub.md`.
 
-- State: active
+- State: closed 2026-12-03
 - Needs: none
 - Optional: none
 - Exit: on mars and jupiter, installed through nix, a client of the protocol (a test client until the app
   exists) sees every session's agents and transcripts live, answers a permission check and a question, sends a
   prompt, and starts a session from a folder.
+- Done: `claude-hub` on mars and jupiter from the nix build, with the `hub` mod in every session: sessions and
+  agent trees live, questions raced against the terminal, prompts, aborts and notes, history paging, starting
+  `claude` from a folder under the roots, usage forwarded. The user called it done on 2026-12-03 through the
+  app's use.
 
 ## `app`: multi-agent phone app
 
@@ -47,12 +51,15 @@ An Android app that connects to every machine's hub and handles multi-agent work
 the sessions and agent trees, transcripts, permissions and questions, prompts, new sessions from a folder, and
 usage figures when the `claude-usage` daemon runs on that machine. Decisions in `app.md`.
 
-- State: active
+- State: closed 2026-12-03
 - Needs: `hub` (the protocol carries sessions, transcripts, permissions and questions), from stage 2 on;
   stage 1 (the Android build) needs nothing
 - Optional: none
 - Exit: the user runs a multi-agent session on mars from the phone, start to finish, and prefers it to Remote
   Control.
+- Done: a Tauri Android app pairing by QR with every hub: the board, transcripts and the inbox, answers,
+  prompts, stop and notes, history, new sessions and usage. The user prefers it to Remote Control
+  (2026-12-03).
 
 ## `tui`: one TUI for every session
 

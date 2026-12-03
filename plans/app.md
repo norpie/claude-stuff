@@ -48,6 +48,15 @@ Proposed by the lead, 2026-12-03.
 
 ## Left open
 
+- Nothing reconnects while the app is in the background (Android drops the socket after ~25 s), so the app
+  can't notify; `claude-notify` still does. With the hub's notifications (PLAN.md).
+- Removing a hub in the app doesn't revoke the device; `claude-hub clients revoke` does. Parked.
+- `/compact`'s summary shows above its prompt; a gap mid-conversation isn't paged forward. Parked.
+- Starts live in the app's memory; a start whose claude exits early waits until the board drops it (2 min).
+  Parked.
+- Usage accounts are told apart by the weekly reset time; two resetting within 10 minutes would merge. Parked.
+- The fonts and palette are copies of `crates/claude-usage-app/ui/`. Parked.
+
 ## Log
 
 - 2026-12-03 Decisions 1–8 taken with the user.
@@ -67,3 +76,4 @@ Proposed by the lead, 2026-12-03.
 - 2026-12-03 21:55 Stage 4's new-session screen done (`briefs/done/app-s4-start.md`): New session on the board, pick a machine, browse or make a folder, pick model and agent, start, follow the steps, land in the transcript once the session is on the board. On the phone against a test hub: refusals in words, a project agent answered in character, a deleted folder refused, a hub restart mid-start shown without resending, a fresh repo auto-trusted and in the transcript in ~3 s. Open: a start whose Claude exits or never says hello waits (dropped from the board after 2 min); starts live in the app's memory only; the agent pick resets on going back.
 - 2026-12-03 21:55 Usage screen started (`briefs/done/app-s4-usage.md`).
 - 2026-12-03 22:13 Usage screen done (`briefs/done/app-s4-usage.md`), which completes stage 4: a home line (weekly percent, expected at reset, when it runs out) opening a usage screen with the desktop window's drawing (copied), one tab per account (told apart by the weekly reset time), and each machine's state. On the phone against two test hubs, dark and light: figures matched the daemon, a `state.json` change showed in ~2 s, unavailable with reasons, back on return. Open: two accounts resetting within the same 10 minutes would merge; the ~110 KB updates not measured for jank.
+- 2026-12-03 23:50 Closed: the user ran their sessions from the phone against the real hubs and prefers it to Remote Control.

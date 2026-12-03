@@ -1,7 +1,8 @@
-# Status (2026-12-03 22:13)
+# Status (2026-12-03 23:50)
 
 ## Finished
 
+- 12-03 23:50 `hub` and `app` closed: you prefer the app to Remote Control (`plans/hub.md`, `plans/app.md`).
 - 12-03 22:13 `app` stage 4 done with the usage screen: the home line and the desktop window's figures and chart on the phone (`briefs/done/app-s4-usage.md`).
 - 12-03 21:55 `app` stage 4's new-session screen: browse or make a folder, pick model and agent, start from the phone (`briefs/done/app-s4-start.md`).
 - 12-03 21:49 `hub` stage 8: usage figures to clients; the hub accepts the trust dialog for its own starts (`briefs/done/hub-s8-usage.md`).
@@ -41,7 +42,6 @@
 
 ## Waiting on you
 
-- Push this repo, then in `~/repos/nix` `nix flake update claude-stuff` and switch mars and jupiter (stop any hand-started `claude-hub` first); `git pull` this checkout on mars, since the mod is read from it. Then `systemctl --user status claude-hub` and `claude-hub pair` for the app.
 - Push this repo; in `~/repos/nix` update the `claude-stuff` input and switch mars and jupiter (the window
   rule, `1006a0a`, and dark GTK for every host, `09c4ce5`, are committed there). Then reload waybar; on jupiter add `"on-click": "claude-usage-app --toggle"`
   to `custom/claude` in `~/.config/waybar/config.jsonc` (done on mars).
@@ -52,8 +52,8 @@
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
-- `hub` session hub: active; stage 4 waits on your switch; stages 1–8 built; the exit waits on your switch and a check on mars (`plans/hub.md`)
-- `app` phone app: active; stages 1–4 built; the exit is your use of it on mars, after the switch (`plans/app.md`)
-- `tui` orchestrating TUI: draft, needs `hub` (`plans/PLAN.md`)
+- `hub` session hub: closed 12-03 (`plans/hub.md`)
+- `app` phone app: closed 12-03 (`plans/app.md`)
+- `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29

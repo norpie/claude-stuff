@@ -82,6 +82,16 @@ Proposed by the lead, 2026-12-03; each ends with the lint and tests, and the `ap
 
 ## Left open
 
+- A hub restart loses rows the mod sent live but never filed, and agents `agent.list` has dropped; pages from
+  the session file cover the rest (stage 6). Parked.
+- A new agent's first row can show as `unknown` for up to 2 s (no `agent.spawn` hook yet). Parked.
+- Abort leaves a running Bash going in the background; the mod API has no call to stop it. Parked.
+- After a mod reload mid-turn, an abort is refused `not_busy` until the next turn starts. Parked.
+- Starts live in the hub's memory (the last 64). Parked.
+- The trust check reads claude 2.1.332's wording and cursor; a new wording falls back without pressing Enter.
+  Watch on claude updates.
+- Notifications through the hub instead of `claude-notify`: a milestone of its own (PLAN.md).
+
 ## Log
 
 - 2026-12-03 Decisions 1–13 taken with the user after the probe (`briefs/done/hub-probe.md`).
@@ -101,3 +111,4 @@ Proposed by the lead, 2026-12-03; each ends with the lint and tests, and the `ap
 - 2026-12-03 21:28 Stage 7 done (`briefs/done/hub-s7-start.md`): `Roots`, `Folder`, `CreateFolder`, `Start` from clients; `StartInfo` (starting, launched, ready, failed) to every client; the hub picks the session id (`--session-id`). Live: listing with branches and agents, symlink, `..` and unconfigured roots refused, a created folder, a start with a project agent that answered in character, a prompt to the new session ran. Under systemd: `tmux` and `claude` resolve; stopping the service killed its sessions (tmux makes panes `PartOf` the server's unit), fixed by a scope for the tmux server; an empty `TERM` broke the user's tmux.conf, fixed. Open: started sessions run in the default permission mode unless `claudeArgs` says otherwise; a git repo never opened by hand shows the trust dialog (reported as `untrusted`); plugin and built-in agents not listed; starts aren't kept across a hub restart; not tried on the user's own tmux server.
 - 2026-12-03 21:30 Decision 14 (auto-trust under roots) taken with the user; stage 8 started with it (`briefs/done/hub-s8-usage.md`).
 - 2026-12-03 21:49 Stage 8 done (`briefs/done/hub-s8-usage.md`): `ServerMsg::Usage(UsageInfo)` carries `claude_usage::view::load`'s JSON (the desktop window's payload, ~110 KB with 4 weeks) after login, on each change of `state.json` (under a second) and on `ClientMsg::Usage`; `no_daemon` when it's missing. Auto-trust (decision 14) by keys in the hub's own pane: Down, look again, Enter only with the cursor on Yes (Enter alone would pick 'No, exit'); a fresh repo went launched, trusted, ready in 3 s. `StartInfo.trusted` added. Open: the trust check depends on 2.1.332's wording and `❯` cursor (a change fails safe); usage messages go to every client at most every 5 min.
+- 2026-12-03 23:50 Closed: the user uses the app against the real hubs and prefers it to Remote Control.
