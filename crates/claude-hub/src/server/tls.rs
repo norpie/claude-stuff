@@ -9,6 +9,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 use super::config::{ensure_private_dir, write_atomic};
 use super::devices::random_hex;
+use crate::client::fingerprint_of;
 use crate::pairing::Fingerprint;
 
 pub struct HubKeys {
@@ -18,13 +19,6 @@ pub struct HubKeys {
     pub key_der: Vec<u8>,
     /// SHA-256 of `cert_der`.
     pub fingerprint: Fingerprint,
-}
-
-pub fn fingerprint_of(cert_der: &[u8]) -> Fingerprint {
-    let digest = ring::digest::digest(&ring::digest::SHA256, cert_der);
-    let mut out = [0u8; 32];
-    out.copy_from_slice(digest.as_ref());
-    Fingerprint(out)
 }
 
 impl HubKeys {

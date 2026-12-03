@@ -1,51 +1,80 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use claude_hub::protocol::{Event, ServerMsg};
+use claude_hub::client::{self, Client, Credentials, Update, Ws};
+use claude_hub::pairing::{Fingerprint, Pairing};
+use claude_hub::protocol::{ClientMsg, Event, Resume, ServerMsg};
 use claude_hub::server::{Config, Handle, serve};
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::UnixStream;
+use tokio::net::{TcpStream, UnixStream};
 use tokio_tungstenite::tungstenite::Message;
-
-type Ws =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 struct Hub {
     handle: Handle,
-    socket: std::path::PathBuf,
+    socket: PathBuf,
+    state_dir: PathBuf,
     _dir: tempfile::TempDir,
+}
+
+impl Hub {
+    fn addr(&self) -> String {
+        self.handle.addr.to_string()
+    }
+
+    fn fingerprint(&self) -> Fingerprint {
+        self.handle.fingerprint
+    }
+}
+
+fn config(socket: &Path, state_dir: &Path, poll_hold: Duration) -> Config {
+    Config {
+        socket: socket.to_path_buf(),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        machine: "testbox".into(),
+        poll_hold,
+        state_dir: state_dir.to_path_buf(),
+        addresses: vec!["127.0.0.1".into()],
+        pair_ttl: Duration::from_secs(300),
+        refuse_delay: Duration::from_millis(20),
+        first_message_timeout: Duration::from_millis(300),
+    }
 }
 
 async fn start(poll_hold: Duration) -> Hub {
     let dir = tempfile::tempdir().unwrap();
+    let state_dir = dir.path().join("state");
+    start_in(dir, state_dir, poll_hold).await
+}
+
+async fn start_in(dir: tempfile::TempDir, state_dir: PathBuf, poll_hold: Duration) -> Hub {
     let socket = dir.path().join("mod.sock");
-    let handle = serve(Config {
-        socket: socket.clone(),
-        listen: "127.0.0.1:0".parse().unwrap(),
-        machine: "testbox".into(),
-        poll_hold,
-    })
-    .await
-    .unwrap();
+    let handle = serve(config(&socket, &state_dir, poll_hold)).await.unwrap();
     Hub {
         handle,
         socket,
+        state_dir,
         _dir: dir,
     }
 }
 
 /// One request with `Connection: close`; `content_type` false leaves the header out.
-async fn post(socket: &Path, path: &str, body: Value, content_type: bool) -> (u16, Value) {
-    let body = body.to_string();
+async fn request(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    content_type: bool,
+) -> (u16, Value) {
+    let body = body.map(|b| b.to_string()).unwrap_or_default();
     let ct = if content_type {
         "Content-Type: application/json\r\n"
     } else {
         ""
     };
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: hub\r\n{ct}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: hub\r\n{ct}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let mut stream = UnixStream::connect(socket).await.unwrap();
@@ -58,9 +87,75 @@ async fn post(socket: &Path, path: &str, body: Value, content_type: bool) -> (u1
     (status, serde_json::from_str(body).unwrap_or(Value::Null))
 }
 
+async fn post(socket: &Path, path: &str, body: Value, content_type: bool) -> (u16, Value) {
+    request(socket, "POST", path, Some(body), content_type).await
+}
+
+async fn pairing(hub: &Hub, ttl_s: Option<u64>) -> Pairing {
+    let body = match ttl_s {
+        Some(ttl) => json!({ "ttl_s": ttl }),
+        None => json!({}),
+    };
+    let (status, reply) = post(&hub.socket, "/admin/pair", body, true).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["code"].as_str().unwrap().len(), 16);
+    Pairing::parse(reply["payload"].as_str().unwrap()).unwrap()
+}
+
+/// Pairs a new device and returns its credentials and the open connection (Welcome already read).
+async fn pair_device(hub: &Hub, name: &str) -> (Credentials, client::Connection) {
+    client::pair(&pairing(hub, None).await, name).await.unwrap()
+}
+
+/// A device that logs in by hand, keeping the token the hub last gave it.
+struct Device {
+    id: String,
+    token: String,
+    fingerprint: Fingerprint,
+}
+
+impl Device {
+    async fn new(hub: &Hub) -> Device {
+        let (creds, _connection) = pair_device(hub, "raw").await;
+        Device {
+            id: creds.device_id,
+            token: creds.token,
+            fingerprint: hub.fingerprint(),
+        }
+    }
+
+    /// Logs in with the token held and `resume`; returns the open socket and the hub's answer.
+    async fn login(&mut self, hub: &Hub, resume: Option<Resume>) -> (Ws, ServerMsg) {
+        let token = self.token.clone();
+        self.login_with(hub, token, resume).await
+    }
+
+    async fn login_with(
+        &mut self,
+        hub: &Hub,
+        token: String,
+        resume: Option<Resume>,
+    ) -> (Ws, ServerMsg) {
+        let mut ws = client::connect_one(&hub.addr(), self.fingerprint)
+            .await
+            .unwrap();
+        send(&mut ws, &ClientMsg::Auth { token, resume }).await;
+        let answer = next_msg(&mut ws).await;
+        if let ServerMsg::Welcome { token, .. } = &answer {
+            self.token = token.clone();
+        }
+        (ws, answer)
+    }
+}
+
+async fn send(ws: &mut Ws, msg: &ClientMsg) {
+    ws.send(Message::text(serde_json::to_string(msg).unwrap()))
+        .await
+        .unwrap();
+}
+
 async fn connect(hub: &Hub) -> Ws {
-    let url = format!("ws://{}/ws", hub.handle.addr);
-    tokio_tungstenite::connect_async(url).await.unwrap().0
+    pair_device(hub, "test").await.1.ws
 }
 
 async fn next_msg(ws: &mut Ws) -> ServerMsg {
@@ -83,6 +178,13 @@ async fn next_event(ws: &mut Ws) -> (u64, Event) {
     }
 }
 
+fn refused(msg: &ServerMsg) -> &str {
+    match msg {
+        ServerMsg::Refused { reason } => reason,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
 fn hello(id: &str) -> Value {
     json!({"session_id": id, "cwd": "/work/x", "branch": "main", "mod_version": "0.1.0",
            "started_ms": 1})
@@ -100,19 +202,27 @@ fn batch(id: &str) -> Value {
 }
 
 #[tokio::test]
-async fn a_new_client_gets_a_snapshot() {
+async fn a_new_client_gets_welcome_then_a_snapshot() {
     let hub = start(Duration::from_secs(1)).await;
-    let mut ws = connect(&hub).await;
-    let ServerMsg::Snapshot {
+    let (creds, connection) = pair_device(&hub, "phone").await;
+    assert_eq!(creds.hub_id, hub.handle.hub_id);
+    assert_eq!(creds.fingerprint, hub.fingerprint());
+    assert_eq!(creds.addresses, [hub.addr()]);
+    assert_eq!(connection.hub.hub_id, hub.handle.hub_id);
+
+    let mut client = Client::with_connection(creds, connection, |_| Ok(()));
+    assert!(matches!(client.next().await, Update::Connected { .. }));
+    let Update::Message(ServerMsg::Snapshot {
         hub: info,
         seq,
         sessions,
-    } = next_msg(&mut ws).await
+    }) = client.next().await
     else {
         panic!("not a snapshot");
     };
     assert_eq!(info.machine, "testbox");
     assert_eq!(info.hub_id.len(), 16);
+    assert_ne!(info.run_id, info.hub_id);
     assert_eq!(seq, 0);
     assert!(sessions.is_empty());
     hub.handle.stop().await;
@@ -216,27 +326,342 @@ async fn a_second_hello_keeps_the_agent_and_rows() {
 #[tokio::test]
 async fn a_second_hub_on_the_same_socket_is_refused_and_a_stale_file_is_replaced() {
     let hub = start(Duration::from_secs(1)).await;
-    let second = serve(Config {
-        socket: hub.socket.clone(),
-        listen: "127.0.0.1:0".parse().unwrap(),
-        machine: "x".into(),
-        poll_hold: Duration::from_secs(1),
-    })
-    .await;
+    let other_state = hub.state_dir.with_file_name("state2");
+    let second = serve(config(&hub.socket, &other_state, Duration::from_secs(1))).await;
     let err = second.err().expect("second hub started").to_string();
     assert!(err.contains("already answers"), "{err}");
 
     // A socket file nobody listens on is stale.
     let stale = hub.socket.with_file_name("stale.sock");
     drop(std::os::unix::net::UnixListener::bind(&stale).unwrap());
-    let third = serve(Config {
-        socket: stale,
-        listen: "127.0.0.1:0".parse().unwrap(),
-        machine: "x".into(),
-        poll_hold: Duration::from_secs(1),
-    })
+    let third = serve(config(&stale, &other_state, Duration::from_secs(1)))
+        .await
+        .unwrap();
+    third.stop().await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn three_reconnects_save_three_tokens_and_the_old_one_dies() {
+    let hub = start(Duration::from_secs(1)).await;
+    let (creds, connection) = pair_device(&hub, "phone").await;
+    drop(connection);
+    let first_token = creds.token.clone();
+
+    let saved: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let log = saved.clone();
+    let mut client = Client::new(creds, move |c| {
+        log.lock().unwrap().push(c.token.clone());
+        Ok(())
+    });
+    for _ in 0..3 {
+        assert!(matches!(client.next().await, Update::Connected { .. }));
+        assert!(matches!(
+            client.next().await,
+            Update::Message(ServerMsg::Welcome { .. })
+        ));
+        // The first connect has nothing to resume from; later ones resume at seq 0.
+        assert!(matches!(
+            client.next().await,
+            Update::Message(ServerMsg::Snapshot { .. } | ServerMsg::Resumed { .. })
+        ));
+        client.disconnect();
+    }
+    let tokens = saved.lock().unwrap().clone();
+    assert_eq!(tokens.len(), 3);
+    let mut unique = tokens.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), 3);
+    assert!(!tokens.contains(&first_token));
+
+    let mut device = Device {
+        id: String::new(),
+        token: first_token.clone(),
+        fingerprint: hub.fingerprint(),
+    };
+    let (_, answer) = device.login(&hub, None).await;
+    assert_eq!(refused(&answer), "bad_token");
+
+    let mut device = Device {
+        id: String::new(),
+        token: tokens[2].clone(),
+        fingerprint: hub.fingerprint(),
+    };
+    let (_, answer) = device.login(&hub, None).await;
+    assert!(matches!(answer, ServerMsg::Welcome { .. }));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_lost_welcome_does_not_lock_the_client_out() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut device = Device::new(&hub).await;
+    let t0 = device.token.clone();
+
+    // Log in with t0 and drop the connection as if the reply was never saved.
+    let (ws, answer) = device.login_with(&hub, t0.clone(), None).await;
+    let ServerMsg::Welcome { token: lost, .. } = answer else {
+        panic!("no welcome");
+    };
+    drop(ws);
+
+    let (_, answer) = device.login_with(&hub, t0.clone(), None).await;
+    let ServerMsg::Welcome { token: kept, .. } = answer else {
+        panic!("t0 no longer works");
+    };
+    assert_ne!(lost, kept);
+
+    let (_, answer) = device.login_with(&hub, lost, None).await;
+    assert_eq!(
+        refused(&answer),
+        "bad_token",
+        "only the last pending counts"
+    );
+    let (_, answer) = device.login_with(&hub, kept, None).await;
+    assert!(matches!(answer, ServerMsg::Welcome { .. }));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_code_works_once_and_not_after_its_ttl() {
+    let hub = start(Duration::from_secs(1)).await;
+    let payload = pairing(&hub, None).await;
+    client::pair(&payload, "one").await.unwrap();
+    let error = client::pair(&payload, "two").await.err().unwrap();
+    assert!(format!("{error:#}").contains("bad_code"), "{error:#}");
+
+    let short = pairing(&hub, Some(1)).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let error = client::pair(&short, "late").await.err().unwrap();
+    assert!(format!("{error:#}").contains("bad_code"), "{error:#}");
+
+    let (_, list) = request(&hub.socket, "GET", "/admin/clients", None, false).await;
+    assert_eq!(list["clients"].as_array().unwrap().len(), 1);
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn revoking_closes_the_open_connection_and_the_next_connect_fails() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut device = Device::new(&hub).await;
+    let (mut ws, answer) = device.login(&hub, None).await;
+    assert!(matches!(answer, ServerMsg::Welcome { .. }));
+    assert!(matches!(
+        next_msg(&mut ws).await,
+        ServerMsg::Snapshot { .. }
+    ));
+
+    let (status, reply) = post(&hub.socket, "/admin/revoke", json!({"id": device.id}), true).await;
+    assert_eq!((status, &reply["revoked"]), (200, &json!(true)));
+    assert_eq!(refused(&next_msg(&mut ws).await), "revoked");
+    assert!(
+        ws.next()
+            .await
+            .is_none_or(|f| f.is_err() || matches!(f, Ok(Message::Close(_))))
+    );
+
+    let (_, answer) = device.login(&hub, None).await;
+    assert_eq!(refused(&answer), "bad_token");
+    let (_, reply) = post(&hub.socket, "/admin/revoke", json!({"id": device.id}), true).await;
+    assert_eq!(reply["revoked"], json!(false));
+    let (_, list) = request(&hub.socket, "GET", "/admin/clients", None, false).await;
+    assert!(list["clients"].as_array().unwrap().is_empty());
+
+    // The file agrees.
+    let saved = std::fs::read_to_string(hub.state_dir.join("clients.json")).unwrap();
+    assert!(!saved.contains(&device.id));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn resuming_replays_exactly_the_missed_events() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut device = Device::new(&hub).await;
+
+    let (ws, answer) = device.login(&hub, None).await;
+    let ServerMsg::Welcome { hub: info, .. } = answer else {
+        panic!("no welcome");
+    };
+    drop(ws);
+
+    post(&hub.socket, "/mod/hello", hello("sess-1"), true).await;
+    post(&hub.socket, "/mod/events", batch("sess-1"), true).await;
+
+    let resume = Resume {
+        run_id: info.run_id.clone(),
+        seq: 1,
+    };
+    let (mut ws, answer) = device.login(&hub, Some(resume)).await;
+    assert!(matches!(answer, ServerMsg::Welcome { .. }));
+    assert_eq!(
+        next_msg(&mut ws).await,
+        ServerMsg::Resumed {
+            from_seq: 1,
+            seq: 4
+        }
+    );
+    let seqs = [
+        next_event(&mut ws).await.0,
+        next_event(&mut ws).await.0,
+        next_event(&mut ws).await.0,
+    ];
+    assert_eq!(seqs, [2, 3, 4]);
+
+    // Live events follow without a repeat.
+    post(&hub.socket, "/mod/hello", hello("sess-1"), true).await;
+    assert_eq!(next_event(&mut ws).await.0, 5);
+
+    // Up to date: nothing to replay.
+    let resume = Resume {
+        run_id: info.run_id.clone(),
+        seq: 5,
+    };
+    let (mut ws, _) = device.login(&hub, Some(resume)).await;
+    assert_eq!(
+        next_msg(&mut ws).await,
+        ServerMsg::Resumed {
+            from_seq: 5,
+            seq: 5
+        }
+    );
+
+    // Another run id, or a number the hub never reached, gets a snapshot.
+    for resume in [
+        Resume {
+            run_id: "some-other-run".into(),
+            seq: 1,
+        },
+        Resume {
+            run_id: info.run_id.clone(),
+            seq: 999,
+        },
+    ] {
+        let (mut ws, answer) = device.login(&hub, Some(resume)).await;
+        assert!(matches!(answer, ServerMsg::Welcome { .. }));
+        let ServerMsg::Snapshot { seq, .. } = next_msg(&mut ws).await else {
+            panic!("expected a snapshot");
+        };
+        assert_eq!(seq, 5);
+    }
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_client_pinned_to_another_certificate_cannot_connect() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut wrong = hub.fingerprint();
+    wrong.0[0] ^= 1;
+    assert!(client::connect_one(&hub.addr(), wrong).await.is_err());
+
+    let mut payload = pairing(&hub, None).await;
+    payload.fingerprint = wrong;
+    assert!(client::pair(&payload, "x").await.is_err());
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn silence_and_garbage_get_no_data_and_a_close() {
+    let hub = start(Duration::from_secs(1)).await;
+
+    let mut ws = client::connect_one(&hub.addr(), hub.fingerprint())
+        .await
+        .unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(3), ws.next())
+        .await
+        .expect("the hub kept a silent connection open");
+    assert!(ended.is_none_or(|f| f.is_err() || matches!(f, Ok(Message::Close(_)))));
+
+    let mut ws = client::connect_one(&hub.addr(), hub.fingerprint())
+        .await
+        .unwrap();
+    ws.send(Message::text("not json")).await.unwrap();
+    assert_eq!(refused(&next_msg(&mut ws).await), "bad_message");
+
+    let mut ws = client::connect_one(&hub.addr(), hub.fingerprint())
+        .await
+        .unwrap();
+    send(
+        &mut ws,
+        &ClientMsg::Auth {
+            token: "made-up".into(),
+            resume: None,
+        },
+    )
+    .await;
+    assert_eq!(refused(&next_msg(&mut ws).await), "bad_token");
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn plain_text_connections_get_nothing() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut tcp = TcpStream::connect(hub.handle.addr).await.unwrap();
+    tcp.write_all(
+        b"GET /ws HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+    )
     .await
     .unwrap();
-    third.stop().await;
+    let mut buf = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(3), tcp.read_to_end(&mut buf)).await;
+    assert!(
+        !String::from_utf8_lossy(&buf).contains("HTTP/1.1 101"),
+        "plain text reached the hub"
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn the_admin_list_shows_the_device_and_its_last_address() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut device = Device::new(&hub).await;
+    let (ws, _) = device.login(&hub, None).await;
+
+    let (_, list) = request(&hub.socket, "GET", "/admin/clients", None, false).await;
+    let clients = list["clients"].as_array().unwrap();
+    assert_eq!(clients.len(), 1);
+    let entry = &clients[0];
+    assert_eq!(entry["id"], json!(device.id));
+    assert_eq!(entry["name"], json!("raw"));
+    assert_eq!(entry["connected"], json!(1));
+    assert!(
+        entry["last_addr"]
+            .as_str()
+            .unwrap()
+            .starts_with("127.0.0.1:")
+    );
+    assert!(entry["paired_ms"].as_u64().unwrap() > 0);
+    assert!(entry.get("current").is_none() && entry.get("token").is_none());
+
+    drop(ws);
+    for _ in 0..50 {
+        let (_, list) = request(&hub.socket, "GET", "/admin/clients", None, false).await;
+        if list["clients"][0]["connected"] == json!(0) {
+            hub.handle.stop().await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the connection was never counted as gone");
+}
+
+#[tokio::test]
+async fn the_identity_and_the_devices_survive_a_restart() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut device = Device::new(&hub).await;
+    let (hub_id, fingerprint) = (hub.handle.hub_id.clone(), hub.fingerprint());
+    let Hub {
+        handle,
+        state_dir,
+        _dir,
+        ..
+    } = hub;
+    handle.stop().await;
+
+    let hub = start_in(_dir, state_dir, Duration::from_secs(1)).await;
+    assert_eq!(hub.handle.hub_id, hub_id);
+    assert_eq!(hub.fingerprint(), fingerprint);
+    let (_, answer) = device.login(&hub, None).await;
+    assert!(matches!(answer, ServerMsg::Welcome { .. }));
     hub.handle.stop().await;
 }

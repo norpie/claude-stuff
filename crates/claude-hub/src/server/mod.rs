@@ -1,9 +1,7 @@
-//! The daemon: the mod's HTTP router on a Unix socket, the clients' WebSocket router on TCP, and the
-//! timers (sweep, titles) around the shared [`State`].
+//! The daemon: the mod's and the admin's HTTP router on a Unix socket, the clients' WebSocket
+//! protocol over TLS on TCP, and the timers (sweep, titles) around the shared [`State`].
 
 use std::collections::HashMap;
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hasher};
 use std::net::SocketAddr;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
@@ -12,24 +10,28 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
 use axum::body::Bytes;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, State as AxumState};
+use axum::extract::State as AxumState;
 use axum::http::StatusCode;
-use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::net::{TcpListener, UnixListener, UnixStream};
 use tokio::sync::broadcast;
+
+use self::devices::Devices;
+use self::tls::HubKeys;
 use tokio::task::JoinHandle;
 
 pub mod addresses;
+mod admin;
+mod clients;
 pub mod config;
 pub mod devices;
 pub mod tls;
 
-use crate::protocol::{Event, EventBatch, Hello, HubInfo, ModEvent, ModReply, ServerMsg};
+use crate::pairing::Fingerprint;
+use crate::protocol::{Event, EventBatch, Hello, HubInfo, ModEvent, ModReply};
 use crate::state::{Numbered, State};
 use crate::title::TitleReader;
 
@@ -37,7 +39,12 @@ const BROADCAST_CAPACITY: usize = 256;
 const SWEEP_EVERY: Duration = Duration::from_secs(5);
 const TITLES_EVERY: Duration = Duration::from_secs(10);
 
-pub const DEFAULT_LISTEN: &str = "127.0.0.1:47810";
+pub const DEFAULT_LISTEN: &str = "0.0.0.0:47810";
+pub const DEFAULT_PAIR_TTL: Duration = Duration::from_secs(300);
+/// How long a refused pairing or login waits before the answer, to slow guessing.
+pub const DEFAULT_REFUSE_DELAY: Duration = Duration::from_secs(1);
+/// A client connection that sends no first message in this time is closed.
+pub const DEFAULT_FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const DEFAULT_POLL_HOLD: Duration = Duration::from_secs(25);
 
 pub struct Config {
@@ -45,11 +52,21 @@ pub struct Config {
     pub listen: SocketAddr,
     pub machine: String,
     pub poll_hold: Duration,
+    /// Holds `hub-id`, the certificate and key, and `clients.json`.
+    pub state_dir: PathBuf,
+    /// Addresses for the pairing payload, in order; empty means detect them.
+    pub addresses: Vec<String>,
+    /// How long a pairing code lives unless the request names another.
+    pub pair_ttl: Duration,
+    pub refuse_delay: Duration,
+    pub first_message_timeout: Duration,
 }
 
 pub struct Handle {
     /// The bound address of the client side (useful with port 0).
     pub addr: SocketAddr,
+    pub hub_id: String,
+    pub fingerprint: Fingerprint,
     socket: PathBuf,
     tasks: Vec<JoinHandle<()>>,
 }
@@ -89,17 +106,6 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-fn new_hub_id() -> String {
-    let mut hasher = RandomState::new().build_hasher();
-    hasher.write_u32(std::process::id());
-    hasher.write_u128(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos()),
-    );
-    format!("{:016x}", hasher.finish())
-}
-
 fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
@@ -109,11 +115,34 @@ struct Shared {
     tx: broadcast::Sender<Numbered>,
     titles: Mutex<HashMap<String, TitleReader>>,
     poll_hold: Duration,
+    hub: HubInfo,
+    fingerprint: Fingerprint,
+    devices: Mutex<Devices>,
+    devices_path: PathBuf,
+    /// Device ids as they are revoked, so open connections can end.
+    revoked: broadcast::Sender<String>,
+    /// Open authenticated connections per device id.
+    connected: Mutex<HashMap<String, u32>>,
+    configured_addresses: Vec<String>,
+    listen_port: u16,
+    pair_ttl: Duration,
+    refuse_delay: Duration,
+    first_message_timeout: Duration,
 }
 
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn devices(&self) -> MutexGuard<'_, Devices> {
+        self.devices.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn connected(&self) -> MutexGuard<'_, HashMap<String, u32>> {
+        self.connected
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn titles(&self) -> MutexGuard<'_, HashMap<String, TitleReader>> {
@@ -134,6 +163,11 @@ impl Shared {
 
 /// Starts the hub: binds both sides and spawns the servers and timers.
 pub async fn serve(config: Config) -> anyhow::Result<Handle> {
+    let keys = HubKeys::load_or_create(&config.state_dir, &config.machine)?;
+    let tls = keys.server_config()?;
+    let devices_path = config.state_dir.join("clients.json");
+    let devices = Devices::load(&devices_path)?;
+
     let mod_listener = bind_socket(&config.socket).await?;
     let tcp = TcpListener::bind(config.listen)
         .await
@@ -142,27 +176,41 @@ pub async fn serve(config: Config) -> anyhow::Result<Handle> {
 
     let hub = HubInfo {
         machine: config.machine,
-        hub_id: new_hub_id(),
-        run_id: new_hub_id(),
+        hub_id: keys.hub_id.clone(),
+        run_id: devices::random_hex(8)?,
         started_ms: now_ms(),
         version: env!("CARGO_PKG_VERSION").to_string(),
     };
     let shared = Arc::new(Shared {
-        state: Mutex::new(State::new(hub)),
+        state: Mutex::new(State::new(hub.clone())),
         tx: broadcast::channel(BROADCAST_CAPACITY).0,
         titles: Mutex::new(HashMap::new()),
         poll_hold: config.poll_hold,
+        hub,
+        fingerprint: keys.fingerprint,
+        devices: Mutex::new(devices),
+        devices_path,
+        revoked: broadcast::channel(64).0,
+        connected: Mutex::new(HashMap::new()),
+        configured_addresses: config.addresses,
+        listen_port: addr.port(),
+        pair_ttl: config.pair_ttl,
+        refuse_delay: config.refuse_delay,
+        first_message_timeout: config.first_message_timeout,
     });
     eprintln!("mod socket {}", config.socket.display());
-    eprintln!("clients on ws://{addr}/ws");
+    eprintln!(
+        "clients on wss://{addr}/ws, certificate {}",
+        keys.fingerprint
+    );
 
     let mod_router = Router::new()
         .route("/mod/hello", post(mod_hello))
         .route("/mod/events", post(mod_events))
         .route("/mod/poll", post(mod_poll))
-        .with_state(shared.clone());
-    let client_router = Router::new()
-        .route("/ws", get(ws_upgrade))
+        .route("/admin/pair", post(admin::pair))
+        .route("/admin/clients", get(admin::clients))
+        .route("/admin/revoke", post(admin::revoke))
         .with_state(shared.clone());
 
     let mut tasks = Vec::new();
@@ -171,17 +219,18 @@ pub async fn serve(config: Config) -> anyhow::Result<Handle> {
             eprintln!("mod socket stopped: {e}");
         }
     }));
-    tasks.push(tokio::spawn(async move {
-        let service = client_router.into_make_service_with_connect_info::<SocketAddr>();
-        if let Err(e) = axum::serve(tcp, service).await {
-            eprintln!("client listener stopped: {e}");
-        }
-    }));
+    tasks.push(tokio::spawn(clients::accept_loop(
+        tcp,
+        tokio_rustls::TlsAcceptor::from(tls),
+        shared.clone(),
+    )));
     tasks.push(tokio::spawn(sweep_loop(shared.clone())));
     tasks.push(tokio::spawn(titles_loop(shared)));
 
     Ok(Handle {
         addr,
+        hub_id: keys.hub_id,
+        fingerprint: keys.fingerprint,
         socket: config.socket,
         tasks,
     })
@@ -312,73 +361,6 @@ async fn mod_poll(
     tokio::time::sleep(sh.poll_hold).await;
     drop(guard);
     Ok(reply(true))
-}
-
-async fn ws_upgrade(
-    AxumState(sh): AxumState<Arc<Shared>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    upgrade: WebSocketUpgrade,
-) -> Response {
-    upgrade.on_upgrade(move |socket| async move {
-        eprintln!("client connected {peer}");
-        client(socket, sh).await;
-        eprintln!("client gone {peer}");
-    })
-}
-
-fn snapshot_and_subscribe(sh: &Shared) -> (ServerMsg, broadcast::Receiver<Numbered>) {
-    let state = sh.state();
-    (state.snapshot(), sh.tx.subscribe())
-}
-
-async fn send(socket: &mut WebSocket, msg: &ServerMsg) -> bool {
-    match serde_json::to_string(msg) {
-        Ok(text) => socket.send(Message::text(text)).await.is_ok(),
-        Err(_) => false,
-    }
-}
-
-fn snapshot_seq(msg: &ServerMsg) -> u64 {
-    match msg {
-        ServerMsg::Snapshot { seq, .. } | ServerMsg::Event { seq, .. } => *seq,
-        _ => 0,
-    }
-}
-
-async fn client(mut socket: WebSocket, sh: Arc<Shared>) {
-    let (snapshot, mut rx) = snapshot_and_subscribe(&sh);
-    let mut last = snapshot_seq(&snapshot);
-    if !send(&mut socket, &snapshot).await {
-        return;
-    }
-    loop {
-        tokio::select! {
-            incoming = socket.recv() => match incoming {
-                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
-                Some(Ok(_)) => {}
-            },
-            event = rx.recv() => match event {
-                Ok((seq, event)) => {
-                    // After a lag the receiver may still hold events the new snapshot covers.
-                    if seq > last {
-                        last = seq;
-                        if !send(&mut socket, &ServerMsg::Event { seq, event }).await {
-                            return;
-                        }
-                    }
-                }
-                Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let (snapshot, fresh) = snapshot_and_subscribe(&sh);
-                    rx = fresh;
-                    last = snapshot_seq(&snapshot);
-                    if !send(&mut socket, &snapshot).await {
-                        return;
-                    }
-                }
-                Err(broadcast::error::RecvError::Closed) => return,
-            },
-        }
-    }
 }
 
 async fn sweep_loop(sh: Arc<Shared>) {

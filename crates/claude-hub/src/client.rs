@@ -151,6 +151,9 @@ where
         }
 
         let start_due = best.is_none() && started < n;
+        if start_due && running.is_empty() {
+            next_start = Instant::now();
+        }
         tokio::select! {
             () = tokio::time::sleep_until(next_start), if start_due => {
                 let index = started;
@@ -581,19 +584,40 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_success_is_taken_at_once_when_the_earlier_ones_failed() {
         let start = Instant::now();
+        // a fails at 100 and b starts then (nothing was running); c starts at 400 and answers
+        // first; b answers at 450 and, with a failed, is taken at once.
         let connect = fake(vec![("a", 100, false), ("b", 350, true), ("c", 0, true)]);
         let (address, _) = race(&addrs(&["a", "b", "c"]), STAGGER, GRACE, connect)
             .await
             .unwrap();
         assert_eq!(address, "b");
-        assert_eq!(start.elapsed(), Duration::from_millis(650));
+        assert_eq!(start.elapsed(), Duration::from_millis(450));
+    }
 
+    #[tokio::test(start_paused = true)]
+    async fn the_next_address_starts_at_once_when_every_started_one_has_failed() {
         let start = Instant::now();
-        let connect = fake(vec![("a", 10, false), ("b", 0, true)]);
-        race(&addrs(&["a", "b"]), STAGGER, GRACE, connect)
+        let connect = fake(vec![("a", 10, false), ("b", 5, true)]);
+        let (address, _) = race(&addrs(&["a", "b"]), STAGGER, GRACE, connect)
             .await
             .unwrap();
-        assert_eq!(start.elapsed(), Duration::from_millis(300));
+        assert_eq!(address, "b");
+        assert_eq!(start.elapsed(), Duration::from_millis(15));
+
+        // With one still running, the stagger applies.
+        let start = Instant::now();
+        let connect = fake(vec![
+            ("a", u64::MAX, true),
+            ("b", 10, false),
+            ("c", 0, true),
+        ]);
+        let (address, _) = race(&addrs(&["a", "b", "c"]), STAGGER, GRACE, connect)
+            .await
+            .unwrap();
+        assert_eq!(address, "c");
+        // b starts at 300 and fails at 310; a still runs, so c waits for its stagger (600),
+        // answers at once, and the grace for the hung a ends at 900.
+        assert_eq!(start.elapsed(), Duration::from_millis(900));
     }
 
     #[tokio::test(start_paused = true)]
