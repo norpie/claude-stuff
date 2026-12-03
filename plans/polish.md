@@ -42,3 +42,4 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 ## Log
 
 - 2026-12-04 The first eight items from the user.
+- 2026-12-04 00:32 Test phone: Note20 Ultra (Android 13), `adb -s R5CN807MWEY`; package lists need `--user 0` (a Secure Folder is user 150).

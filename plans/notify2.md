@@ -52,3 +52,4 @@ Claude Code.
 ## Log
 
 - 2026-12-03 Drafted with the user: the app's own foreground service, as ntfy does (decision 2).
+- 2026-12-04 00:32 Test phone for the night: Galaxy Note20 Ultra (SM-N986B, Android 13, SDK 33), adb serial `R5CN807MWEY`, authorized. Always pass `-s R5CN807MWEY`; the user's S24 is not for tests. Android 13 doesn't enforce foreground-service types (14+ does), so the S24's Android 17 still has the last word on stage 1.
