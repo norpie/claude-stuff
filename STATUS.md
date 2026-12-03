@@ -42,5 +42,6 @@
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
+- `hub`, `app`, `tui` session hub, phone app, orchestrating TUI: draft (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29

@@ -66,7 +66,7 @@ and their content comes from the mod in their own process.
 Limits:
 
 - For tools that need the person (`AskUserQuestion`, plan approval) a `tool.check` hook only tightens, but a
-  `tool.call` hook can answer `AskUserQuestion` itself (Probed). Plan approval is unchecked.
+  `tool.call` hook can answer `AskUserQuestion` itself (Probed). Plan approval isn't needed (no plan mode).
 - `$.http.fetch` gets 30 s for the whole response, whatever the options (Probed).
 - `$.ui.view`, which switches the agent shown in the terminal, works only in answer to the person's own input.
 - A mod can't listen on a port or socket. It reaches out with `$.http.fetch` (to a URL, or a Unix socket with
@@ -77,9 +77,9 @@ Limits:
 
 One service that every session's mod reports to and the app connects to.
 
-Why one hub:
+Why a hub:
 
-- The phone keeps one connection while sessions come and go.
+- The phone keeps one connection per machine while sessions come and go.
 - The hub keeps the event log while the phone is offline; the app catches up from it on reconnect.
 - Pending permission questions from all sessions and agents sit in one queue.
 - It matches what already runs here: a Rust service like `claude-usage`, SQLite, Tailscale, ntfy for pushes.
@@ -89,8 +89,9 @@ Design points:
 - **Mods connect out.** Commands reach a session either by a long-poll (the mod keeps a fetch to the hub open and
   the hub answers it with a command) or through a small helper the mod spawns, which prints commands as lines.
   Long-poll it is: no extra process, as a loop of fetches the hub answers within about 25 s (Probed).
-- **One central hub or one per machine.** One hub (on jupiter) that mods on every machine post to over the
-  tailnet keeps the app simple; sessions elsewhere then stop reporting while jupiter is down.
+- **One hub per machine** (user, 2026-12-03). Each machine that runs Claude Code (mars, jupiter) runs its own
+  hub, and its mods report to it over localhost or a Unix socket. The app connects to every hub. A machine that
+  is off takes only its own sessions with it.
 - **A permission wait blocks that agent.** The mod gives up after a timeout and answers `ask`, so the terminal
   dialog appears. A hub that can't be reached also means `ask`, never `allow`. A remote hub that has gone silent
   (rather than refusing) costs a 30 s fetch before the `ask`, so the mod remembers a recent failure.
@@ -106,7 +107,18 @@ Design points:
 - **Keep the mod thin** and the hub's protocol my own, so a Claude Code release that changes the API means
   changing the mod alone.
 
-## An alternative
+## Where it goes (user, 2026-12-03)
+
+In order: a better multi-agent experience in an Android app of my own; usage in the app when the
+`claude-usage` daemon is there; starting a new session from any folder on the machine, not only joining running
+ones; then every session in a hidden tmux pane, orchestrated from one TUI built on tuidom-ui (`~/repos/tuidom`).
+Later the hub takes over the phone notifications from `claude-notify`. Plan mode isn't used, so plan approval
+needs no support. The milestones are `hub`, `app` and `tui` in `plans/PLAN.md`.
+
+## An alternative (dropped)
+
+Dropped 2026-12-03: the user has other plans that build on the hub.
+
 
 Mod UI also draws on a `mobile` surface, which seems to be the Claude app through Remote Control. A multi-agent
 pane written as a mod might show in the official app with no Android code. How well that works on the phone is
@@ -129,5 +141,5 @@ run them: `probes/hub/README.md`). Log lines and figures: `briefs/done/hub-probe
    skips the dialog and the model reads the answer. Racing it against the dialog (`next`) works, first answer
    wins. Prefilling the input's `answers` doesn't.
 
-Still unchecked: plan approval (`ExitPlanMode`), and a hub-held question answered after more than 30 s (expected
+Still unchecked: a hub-held question answered after more than 30 s (expected
 to work with the same loop as 3).

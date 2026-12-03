@@ -26,6 +26,46 @@ waybar module, shipped in the `claude-usage` package. Stages in `desktop.md`.
 - Exit: the window shows the history and live figures from the nix build, and the user likes its look and
   feel.
 
+## `hub`: session hub on each machine
+
+A Rust service on each machine that runs Claude Code, and a thin mod in every session reporting to it: the
+sessions and their agent trees, live transcripts, held permission checks and questions answered from outside
+the terminal, prompts and aborts sent in. Its protocol is the repo's own, for the app now and the TUI later. It
+can also start a new session in a tmux pane from a folder. Design and probe results in
+`investigations/APP_HUB.md`.
+
+- State: draft
+- Needs: none
+- Optional: none
+- Exit: on mars and jupiter, installed through nix, a client of the protocol (a test client until the app
+  exists) sees every session's agents and transcripts live, answers a permission check and a question, sends a
+  prompt, and starts a session from a folder.
+
+## `app`: multi-agent phone app
+
+An Android app that connects to every machine's hub and handles multi-agent work better than Remote Control:
+the sessions and agent trees, transcripts, permissions and questions, prompts, new sessions from a folder, and
+usage figures when the `claude-usage` daemon runs on that machine.
+
+- State: draft
+- Needs: `hub` (the protocol carries sessions, transcripts, permissions and questions)
+- Optional: none
+- Exit: the user runs a multi-agent session on mars from the phone, start to finish, and prefers it to Remote
+  Control.
+
+## `tui`: one TUI for every session
+
+Every Claude Code session lives in a hidden tmux pane, and one TUI built on tuidom-ui (`~/repos/tuidom`)
+orchestrates them all through the hubs.
+
+- State: draft
+- Needs: `hub`
+- Optional: `app` (the protocol settled by a first client)
+- Exit: the user works through the TUI alone for a day, with no session attached directly.
+
+Later, the hub takes over the phone notifications from `claude-notify`; that becomes a milestone of its own when
+it comes up.
+
 ## `notify`: notifications to the phone (was 3)
 
 `claude-notify`: Claude Code sessions notify the user's Android phone through a self-hosted ntfy on jupiter,
