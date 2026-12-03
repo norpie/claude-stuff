@@ -33,7 +33,8 @@
 - `contrib/waybar/`: the waybar module entry (a click toggles the window) and its CSS.
 - `contrib/hyprland/`: the window rule for the usage window (float, size, bottom-right above the bar).
 - `plugins/hub/`: the mod that reports a session to the local hub (`hooks/register.ts`), listed in
-  `.claude-plugin/marketplace.json`; its `tool.call` races `AskUserQuestion`'s dialog against the hub.
+  `.claude-plugin/marketplace.json`; its `tool.call` races `AskUserQuestion`'s dialog against the hub. Enabled by
+  `hub@claude-stuff` in `claude-config/settings.json`, read live from the main checkout.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
@@ -47,10 +48,12 @@
     is `protocol`, `pairing` and `client`, and builds for Android.
   - `src/pairing.rs`: the pairing payload (`claude-hub://pair?...`), `Pairing::parse`/`to_uri`, `Fingerprint`.
   - `src/client.rs`: the client library: pinned-fingerprint TLS, `race` over addresses, `connect_one`, `pair`,
-    `Credentials`, and `Client` (token rotation, reconnect, resume; `outbox()` for messages to the hub).
+    `Credentials`, and `Client` (token rotation, reconnect, resume; `outbox()` for messages to the hub); `updated_addresses` (the hub's list from
+    `Welcome` replaces the saved one); keepalive in `next` (ping after 10 s of silence, dropped after 15 s more).
   - `src/server/mod.rs`: `serve(Config)`: the mod's HTTP router on a Unix socket (`/mod/hello`, `/mod/events`,
     `/mod/poll` held 25 s, `/mod/ask` held up to the same and woken by any closed question), the client
-    listener, sweep and title timers.
+    listener, sweep and title timers; the address list refreshed every 60 s and sent in `Welcome`;
+    `Handle::stop` closes client connections.
   - `src/server/clients.rs`: the TLS listener and the per-connection protocol (pair/auth, `Welcome`, resume or
     snapshot, revocation, `answer` messages after the login).
   - `src/server/admin.rs`: `/admin/pair`, `/admin/clients`, `/admin/revoke` on the local socket;
@@ -80,10 +83,11 @@
     `gradle.properties`, the manifest's permissions, ML Kit keep rules in `app/proguard-rules.pro` (R8 broke
     the scanner). `capabilities/android.json` grants the scanner on Android only.
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by
-  `wrapGAppsHook3`; `claude-notify.nix`), the home-manager modules
+  `wrapGAppsHook3`; `claude-notify.nix`; `claude-hub.nix`, the hub alone), the home-manager modules
   (`home-manager.nix` for `services.claude-usage`, `home-manager-notify.nix` for `services.claude-notify`,
-  both imported by `homeManagerModules.default`) and `module-checks.nix` (flake checks evaluating the modules
-  against stand-in options, and that the app lands on PATH), exported by `flake.nix`.
+  `home-manager-hub.nix` for `services.claude-hub`, a user service running `claude-hub serve`, all imported by
+  `homeManagerModules.default`) and `module-checks.nix` (flake checks evaluating the modules against stand-in
+  options, and that the app lands on PATH), exported by `flake.nix`.
 - `flake.nix`, `rust-toolchain.toml`, `.envrc`: the dev shell and its toolchain.
 - `AGENTS.md` (linked as `CLAUDE.md`), `LEAD.md` (the lead's rules), `STATUS.md`, `plans/`, `briefs/`: the working notes.
 - `.claude/agents/`, `.claude/skills/reflect/`: the agent roles and `/reflect`.
