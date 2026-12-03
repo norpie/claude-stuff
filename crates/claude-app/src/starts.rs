@@ -164,6 +164,8 @@ pub struct StartView {
     pub tmux_pane: Option<String>,
     pub reason: Option<String>,
     pub output: Option<String>,
+    /// The hub answered claude's trust dialog for the folder.
+    pub trusted: bool,
     /// Its session is on the board, so its transcript can open.
     pub on_board: bool,
     pub sent_ms: u64,
@@ -277,6 +279,7 @@ impl Starts {
                     tmux_pane: info.and_then(|i| i.tmux_pane.clone()),
                     reason: info.and_then(|i| i.reason.clone()),
                     output: info.and_then(|i| i.output.clone()),
+                    trusted: info.is_some_and(|i| i.trusted),
                     sent_ms: s.sent_ms,
                 }
             })
@@ -402,7 +405,10 @@ mod tests {
         assert_eq!(states(&starts), [StartState::Sending]);
 
         assert!(starts.apply(&info("s1", StartStatus::Starting, 10)));
-        assert!(starts.apply(&info("s1", StartStatus::Launched, 20)));
+        assert!(starts.apply(&StartInfo {
+            trusted: true,
+            ..info("s1", StartStatus::Launched, 20)
+        }));
         assert!(
             !starts.apply(&info("s1", StartStatus::Starting, 15)),
             "an older word is ignored"
@@ -414,6 +420,7 @@ mod tests {
         let view = &starts.views("h", |_| false)[0];
         assert_eq!(view.state, StartState::Launched);
         assert_eq!(view.tmux_pane.as_deref(), Some("%3"));
+        assert!(view.trusted);
         assert_eq!(view.session_id.as_deref(), Some("sess-s1"));
         assert!(!view.on_board);
         assert!(starts.views("h", |id| id == "sess-s1")[0].on_board);

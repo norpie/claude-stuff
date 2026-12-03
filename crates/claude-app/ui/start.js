@@ -336,7 +336,7 @@ const NewSession = (() => {
       step("Opened a tmux window", s.tmux_pane ? "done" : failed ? "todo" : after("starting"), s.tmux_pane),
       step(untrusted ? "Claude asks whether to trust the folder" : "Waiting for Claude to start",
         s.state === "ready" ? "done" : (s.state === "launched" || untrusted || waiting) ? "now" : "todo",
-        untrusted ? "waiting for it to be accepted" : null),
+        untrusted ? "answer it in the terminal" : s.trusted ? "the hub trusted the folder" : null),
       step("Opening the transcript", s.state === "ready" ? "now" : "todo"),
     ];
     if (s.state === "lost") steps.splice(1);
