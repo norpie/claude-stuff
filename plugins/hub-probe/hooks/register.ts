@@ -147,6 +147,16 @@ export const register: Register = on => {
     let out: Any
     if (hub.mode === 'result') {
       out = { result: { questions: ev.questions, answers: hub.answers } }
+    } else if (hub.mode === 'race') {
+      // The dialog runs beneath while the hub is asked; whichever answers first wins.
+      const dialog = next(e).then((r: Any) => ({ by: 'dialog', r }))
+      const remote = post($, '/ask-wait', { questions: ev.questions }).then((r: Any) => ({
+        by: 'hub',
+        r: { result: { questions: ev.questions, answers: r.answers } },
+      }))
+      const first: Any = await Promise.race([dialog, remote])
+      report($, 'ask-race', { by: first.by, ms: since(t0) })
+      out = first.r
     } else if (hub.mode === 'prefill') {
       out = await next({ ...ev, answers: hub.answers })
     } else {

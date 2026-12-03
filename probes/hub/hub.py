@@ -45,9 +45,12 @@ settings = {
     # seconds, and the mod asks again until check_hold has passed in all.
     "check_chunk": 0,
     # pass (the dialog runs), result (the hook answers in place of the tool),
-    # prefill (the hook fills the input's answers and calls next).
+    # prefill (the hook fills the input's answers and calls next), race (the
+    # dialog runs while /ask-wait is held; whichever answers first wins).
     "ask_mode": "pass",
     "ask_answer": None,
+    # In ask_mode "race", how long /ask-wait holds before the hub answers.
+    "ask_hold": 15,
     "socket": DEFAULT_SOCKET,
 }
 lock = threading.Lock()
@@ -152,6 +155,15 @@ class Handler(BaseHTTPRequestHandler):
                 if why != "answered":
                     return
             self.reply({"decision": answer if tool in tools else "pass"})
+        elif path == "/ask-wait":
+            with lock:
+                hold_s, answers = settings["ask_hold"], settings["ask_answer"]
+            if answers is None:
+                answers = {q["question"]: q["options"][-1]["label"] for q in body.get("questions") or []}
+            why, held = self.hold(hold_s)
+            log({**base, "kind": "held-end", "why": why, "held_s": round(held, 3), "req": body})
+            if why == "answered":
+                self.reply({"answers": answers})
         elif path == "/ask-question":
             with lock:
                 mode, answers = settings["ask_mode"], settings["ask_answer"]
