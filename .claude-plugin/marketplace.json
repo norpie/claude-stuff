@@ -6,6 +6,11 @@
       "name": "self-compact",
       "source": "./plugins/self-compact",
       "description": "Lets the model compact its own session once its turn ends, then continue."
+    },
+    {
+      "name": "hub",
+      "source": "./plugins/hub",
+      "description": "Reports the session's rows, agents and turns to the local claude-hub."
     }
   ]
 }
