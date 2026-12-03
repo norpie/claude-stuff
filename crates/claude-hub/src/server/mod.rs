@@ -486,7 +486,6 @@ async fn mod_hello(
     sh.publish(out);
     sh.publish_commands(&mut state);
     drop(state);
-    // After the session's own event, so a client knows the session when its start turns ready.
     let started = sh.starts().hello(&id, pane.as_deref(), now_ms());
     if let Some(start) = started {
         sh.publish_start(start);

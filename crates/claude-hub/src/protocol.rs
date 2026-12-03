@@ -447,6 +447,8 @@ pub enum ServerMsg {
     /// Answers `ClientMsg::CreateFolder`, to the sender alone.
     FolderCreated(FolderCreated),
     /// A start's state: to every client on each change; to the sender alone when it was sent again.
+    /// Not in the numbered events and not replayed after a reconnect: send the start again to learn
+    /// its state. `ready` may arrive just before the session's own `SessionUpdated`.
     Start(StartInfo),
 }
 

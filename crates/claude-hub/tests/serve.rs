@@ -1552,21 +1552,22 @@ async fn a_start_types_claude_into_a_new_pane_and_turns_ready_on_its_hello() {
     let mut said_hello = hello(&session_id);
     said_hello["tmux_pane"] = json!("%7");
     post(&hub.socket, "/mod/hello", said_hello, true).await;
-    let mut seen_session = false;
-    let ready = next_where(&mut ws, |m| match m {
-        ServerMsg::Event {
-            event: Event::SessionUpdated(info),
-            ..
-        } => {
-            assert_eq!(info.session_id, session_id);
-            seen_session = true;
-            None
+    // The session's event and the start's change travel apart, in either order.
+    let (mut seen_session, mut ready) = (false, None);
+    while !seen_session || ready.is_none() {
+        match next_msg(&mut ws).await {
+            ServerMsg::Event {
+                event: Event::SessionUpdated(info),
+                ..
+            } => {
+                assert_eq!(info.session_id, session_id);
+                seen_session = true;
+            }
+            ServerMsg::Start(s) => ready = Some(s),
+            _ => {}
         }
-        ServerMsg::Start(s) => Some(s),
-        _ => None,
-    })
-    .await;
-    assert!(seen_session, "the session shows before its start is ready");
+    }
+    let ready = ready.unwrap();
     assert_eq!(ready.status, StartStatus::Ready);
 
     // The same id again starts nothing and comes back as it stands.
