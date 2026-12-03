@@ -416,7 +416,7 @@ function promptStarted($: EngineInterface, text: string) {
 }
 
 async function runPrompt($: EngineInterface, commandId: string, text: string) {
-  const busy = S.mainTurn !== undefined
+  const turnAtCall = S.mainTurn
   const entry = { commandId, text }
   S.waiting.push(entry)
   const forget = () => {
@@ -424,6 +424,9 @@ async function runPrompt($: EngineInterface, commandId: string, text: string) {
     if (i >= 0) S.waiting.splice(i, 1)
     return i >= 0
   }
+  // In 2.1.332 the submit resolves only once its turn starts, so a prompt behind a running turn is
+  // reported queued before waiting on it.
+  if (turnAtCall !== undefined) commandResult($, commandId, 'queued')
   let result: Any
   try {
     result = await $.prompt.submit({ text, asUser: true })
@@ -435,12 +438,9 @@ async function runPrompt($: EngineInterface, commandId: string, text: string) {
     if (forget()) commandResult($, commandId, 'refused', `dropped: ${result.drop}`)
     return
   }
-  // Still waiting: either behind the running turn, or a hook changed the text so no turn.start
-  // matches; the submit resolving on an idle session means its turn started.
-  if (!S.waiting.includes(entry)) return
-  if (busy) {
-    commandResult($, commandId, 'queued')
-  } else {
+  // Still waiting once the turn it waited behind is over: a hook changed the text, so no
+  // turn.start matched, but its turn started.
+  if (S.waiting.includes(entry) && S.mainTurn !== turnAtCall) {
     forget()
     commandResult($, commandId, 'done')
   }
