@@ -89,3 +89,58 @@ Worker log, 2026-12-03, from 20:57. Not marked large: the worker writes the code
   pane's last lines). A late hello still makes it `ready`.
 - **Under systemd**: a tmux server the hub starts is in the service's cgroup, and stopping the service would
   kill it and every session in it. The module sets `KillMode=process`.
+
+### Code (21:12)
+
+- 75dfd35 `feat(hub)`: protocol additions, `src/server/folders.rs` (roots, path checks, listing, git
+  state, creation, agents), `src/server/start.rs` (the start config and options, the starts kept, the
+  tmux launch, the hello wait), the config keys, `serve_with(Config, Options)`, the client loop's new
+  arms, `watch` commands `roots`, `ls`, `mkdir`, `start`. Tests: unit tests for the path checks
+  (`..`, `.`, empty parts, absolute, symlinks out, missing, files), listing, git state (detached,
+  worktree file), creation (existing names, files, links, bad names), agents (nearest wins, folded
+  descriptions, no front matter, above the root ignored), the shell quoting, the line, the starts kept;
+  `tests/serve.rs` drives a hub with a stand-in tmux script: list and create over the WebSocket with
+  refusals; a start's tmux calls, `launched`, `ready` on the hello, a repeated id, refusals that run no
+  tmux, `no_hello` with the pane's lines, a late hello, `untrusted`; starting off with no roots.
+- ecaabb5: the trust dialog (below) is reported at once as `untrusted`.
+- 96d28a9: a start's `ready` and the session's `SessionUpdated` go out on two channels and a client can get
+  them in either order (seen live); the doc says so and the test takes either.
+
+### Live run, from 21:06
+
+Hub from this worktree's debug build: `serve --mod-socket /tmp/hub-s7/mod.sock --state-dir
+/tmp/hub-s7/state --listen 127.0.0.1:47917 --config /tmp/hub-s7/config.toml` (log `/tmp/hub-s7/hub.log`):
+root `/tmp/hub-s7/root`, models haiku and sonnet, tmux session `hub-s7` on its own server
+`/tmp/hub-s7/tmux.sock`, `claude = /tmp/hub-s7/bin/claude-s7` (a wrapper setting `CLAUDE_HUB_SOCKET` and a
+no-op `claude-notify` first on PATH), `claude_args` = `--plugin-dir` this worktree's `plugins/hub`,
+`--settings '{"enabledPlugins":{"hub@claude-stuff":false},"remoteControlAtStartup":false}'`, `--debug-file`.
+`watch` paired from `pair`'s payload, in a tmux server of its own (`/tmp/hub-s7/watch.sock`), log
+`/tmp/hub-s7/watch.log`.
+
+- **Listing and creating**: `ls` of the root showed `existing/ @feat-x` (a `.git` with only `HEAD`); of
+  `existing`, its agent `pirate (project)`. `ls 1 escape` (a link to `/tmp/hub-s7/outside`) and `ls 1 ..`:
+  `bad_path`; `/tmp/hub-s7/outside` as a root: `unknown_root`. `mkdir 1 - newproj` created it; again:
+  `exists`; `../x`: `bad_name`; under `escape`: `bad_path`. Nothing appeared in `outside`.
+- **Starting: the trust dialog.** The first start, in the new `newproj`, typed the line into pane `%0`, and
+  claude stopped at "Is this a project you created or one you trust?": no hello, so after 90 s `no_hello`
+  with the dialog in `output`. Claude asks for every folder not trusted in `~/.claude.json`. Trusting
+  `/tmp/hub-s7/root` once (a start there, answered Yes in the pane) made later starts in `newproj` come up
+  with no dialog: **a plain folder is trusted through a trusted parent; a git repo isn't** (a fresh
+  `git init` repo under the trusted root, `realrepo`, got the dialog; so did `existing`). The user's
+  `~/repos` is trusted, so a folder made by the hub there starts at once, but a repo the user has never
+  opened by hand stops at the dialog. After ecaabb5 the hub sees the dialog in the pane within 2 s and
+  says `untrusted` with it; answering Yes in the pane brought the hello and `ready` 10 s later.
+- **Starting: the rest.** At the root: `launched` in `%1`, hello and `ready` 15 s later (after the dialog),
+  on the board as `/tmp/hub-s7/root %1 connected`. A prompt sent to it (stage 5) ran: PINEAPPLE. In
+  `newproj` (trusted through the root) the hello came within a second of `launched`. With `agent pirate`
+  (from `/tmp/hub-s7/root/.claude/agents/`): ready in a second, and a prompt "Say hello in one short
+  sentence." got "Ahoy, matey, good to have ye aboard!". Refused with no tmux run: agent `nobody`
+  (`unknown_agent`), model `opus` (not in the list: `unknown_model`), `../outside` (`bad_path`), a root
+  not configured (`unknown_root`).
+- The sessions run in claude's default permission mode ("manual mode on" in the status line): bypass mode
+  isn't in the user's settings (above), so it takes `claude_args = ["--dangerously-skip-permissions"]` (or
+  `--permission-mode bypassPermissions`) to match the user's own sessions. Not set by default: the
+  user's call.
+- The shell in these panes was bash: a tmux server takes its `default-shell` from `$SHELL`, and the hub
+  here ran from the agent's bash. Under systemd `$SHELL` is fish (next run).
+- Killing the hub left the tmux server and its sessions running; they said hello to the next hub.
