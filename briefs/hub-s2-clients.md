@@ -284,3 +284,7 @@ Worker log, 2026-12-03.
   `worktree-agent-a0ab4defa81671776`), resumed for each step; each reviewed and fast-forwarded here.
 - Step 1 (184b9be): protocol types, `pairing.rs`, the `server` feature. Parser choices: `m` optional, first
   occurrence of a single-valued parameter wins, empty `a` skipped, `+` not a space, uppercase `fp` refused.
+- Step 2 (bfe40ec): `server/` with `tls.rs`, `devices.rs`, `addresses.rs`, `config.rs`; 22 tests. A revoked
+  device reconnecting gets `bad_token` (its hashes are gone); `revoked` goes only to open connections. Device
+  names trimmed, capped at 64 chars, `unnamed` when empty. A missing or empty cert or key file is remade as a
+  pair (new fingerprint: clients must re-pair).
