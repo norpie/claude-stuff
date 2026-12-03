@@ -288,3 +288,10 @@ Worker log, 2026-12-03.
   device reconnecting gets `bad_token` (its hashes are gone); `revoked` goes only to open connections. Device
   names trimmed, capped at 64 chars, `unnamed` when empty. A missing or empty cert or key file is remade as a
   pair (new fingerprint: clients must re-pair).
+- Step 3 (a0b2adb): `client.rs`, 11 tests (race under paused time, verifier on loopback TLS, credentials,
+  `Client` against a fake hub). **Android: `nix develop .#android -c cargo check -p claude-hub --lib
+  --no-default-features --target aarch64-linux-android` passes with no extra environment** (a full `cargo
+  build` for the target too, ring compiled). The client path has no axum, rcgen, qrcode, if-addrs, clap, jiff,
+  toml or aws (`cargo tree`). Resume position: set by `Snapshot`/`Event`; `Resumed` sets it to `from_seq` so a
+  drop mid-replay doesn't skip events; a `Welcome` with another `run_id` clears it. Asked in step 4: start the
+  next address at once when every started one has failed (it waited out the 300 ms).
