@@ -65,3 +65,120 @@ What a live row is, line for line in the transcript (2.1.332):
   with `agentId`; the main file had no row with `agentId`.
 - What differs by nature: `door` (not in the file) and `at_ms` (the mod's clock at the hook; the file has
   `timestamp`, a few ms earlier).
+
+### Design (20:25)
+
+- **Client → hub**: `ClientMsg::History { session_id, agent_id?, before?, limit? }` after the login (as a first
+  message: `bad_message`). No `before`: the newest rows. `limit` 100 by default, clamped to 1..500.
+- **Hub → that client**: `ServerMsg::History(HistoryPage { session_id, agent_id, before, rows, start, reason
+  })`; `rows` oldest first, `start` true when nothing is older. `reason` instead of rows: `unknown_session`,
+  `unknown_agent`, `unknown_row`, `bad_request` (an id that isn't `[A-Za-z0-9_-]`), `read_failed`.
+- **Rows**: `claude_hub::history::row_from_line` mirrors the mod's `convertAppended` (same 8000/2000 cuts in
+  UTF-16 units, same depth limit, `String()` and `!!` semantics), `door` `history`, `at_ms` from
+  `timestamp`. A surrogate pair the 8000 cut would split is left out whole where JavaScript keeps half.
+- **Files**: the main transcript from the session's hellos (`transcript_path`, kept for the hub's run even
+  after the session ends); else `<projects>/*/<session_id>.jsonl` with projects `$CLAUDE_CONFIG_DIR/projects`
+  or `~/.claude/projects` (so ended sessions and ones from before a hub restart work). A subagent's file:
+  `<stem>/subagents/agent-<agent_id>.jsonl`.
+- **Reading**: backwards from the end, or from the line of `before`, in 256 KiB chunks, until `limit` rows and
+  one more (for `start`). Each page's row offsets and `before`'s are kept (`Anchors`, per file, checked
+  against dev/inode and the line at the offset), so the next page reads only its own bytes. An uncached
+  `before` is searched for from the end. Reads run on a blocking thread, two at a time per connection; the
+  reply goes out on the connection's own channel.
+- **The mod fallback is not built** (see below).
+- Not added, on purpose: an `Event` variant or a `SessionState`/`SessionInfo` field. `ServerMsg` gets a
+  variant, which the app matches with `_`.
+
+### Code and tests (20:38)
+
+- 1567bcd: `src/history.rs` (reader, conversion, `Anchors`, `find_transcript`, `agent_path`) with 9 tests on
+  a fixture cut from the 20:17 session (`tests/fixtures/history/`: its transcript and subagent file with
+  attachments shrunk and request records dropped, and `live-rows.json`, the rows `watch --json` received
+  live): every page row equals its live row but for `door` and `at_ms` (at most 17 ms apart), paging back two
+  at a time with and without the anchor cache gives every row once, chunk boundaries with 100 KB lines, a
+  partial last line, a file that grows or is rewritten between pages, the conversion's edge cases.
+- 22c17a9: protocol, server (`serve_with_projects`; `serve` uses the default folder), watch (`history
+  <session> [<agent>|main] [<before>|-] [<limit>]` on stdin, full ids it hasn't seen accepted), 2 serve tests.
+- fcff2e0: `before`'s own offset is kept too (a second page before the same deep row went from 185 ms to 1 ms).
+- 140 hub tests, 460 in the workspace, lint clean.
+- **Flaky app test, not from this branch**: `claude-app::hubs a_transcript_and_an_answer_through_the_hub`
+  failed 4 of 5 runs here (`left: (1, 0, 3)`, `right: (0, 0, 3)` at `crates/claude-app/tests/hubs.rs:235`)
+  while the machine was busy, and 2 of 4 on a detached worktree of `main` (8844243) at the same time; both
+  passed 6 of 6 once quiet. Timing-dependent; the app's.
+
+### Live checks (from 20:20)
+
+- **Main and subagent pages equal what arrived live.** Test hub restarted on the new build (the session
+  re-announced and gave its `transcript_path`), then `history b974c87d-...` and `history b974c87d-...
+  aaa1a3a1a0bd75893` from `watch`: 19 rows and 5 rows, both `start`, 6 ms and 5 ms. Against the 25 rows
+  `watch --json` had received live: 24 identical but for `door` and `at_ms` (live 0–17 ms later), the 25th
+  the `queue` row, which is in no file.
+- **The largest transcript on the machine** (`~/.claude/projects/-home-norpie-repos-Leonida-tandem/0894d5de-...jsonl`,
+  126 MB, 10557 rows, read only), found by session id under the projects folder: release build, paged from
+  the end back to the start 100 at a time, 106 pages, median 2 ms, p90 5 ms, max 85 ms; the pages put
+  together are exactly the file's rows in order, none twice (`/tmp/hub-s6/scripts/checkpages.py`). A page
+  before a row 500 rows from the start, not cached: 185 ms (1.6 s in the debug build); the same again: 1 ms.
+- **A second session with more kinds of row** (`sess-s6b`, `0095632f-...`, bypass mode): an output-token-limit
+  note, two interrupts, a queued prompt, a background subagent with four Bash calls, a 12 KB tool result
+  (cut at 8000), `/rename` and two `/compact`s. Paged 3 at a time (main) and 2 at a time (subagent) back to
+  the start, then whole. Two findings, fixed in be054fb: a `system` `local_command` line (the `/rename`
+  record and its stdout) reaches the mod with role `user`; and a typed command the model sees (`/compact
+  keep it very short`) is filed as `<command-name>/compact</command-name> ... <command-args>keep it very
+  short</command-args>` but reaches the mod as the typed line. After the fix every live row that is in a file
+  is identical (41 of 44). The three others: two `queue` rows, and one `[Request interrupted by user]` note
+  sent live from a turn the engine never filed. The pages have 4 rows per `/compact` the mod never saw (the
+  `compact_boundary` notice, the summary as a non-meta user row, the command's caveat and stdout); kept, as
+  they are the conversation's.
+- **An ended session from before a hub restart**: `/exit` in `sess-s6b`, hub restarted, no hello for it:
+  `history 0095632f-...` and its subagent found under `~/.claude/projects` (39 and 10 rows, `start`, 1 ms and
+  0 ms), the same rows as before.
+- Stopped after: both sessions `/exit`ed, tmux session `hub-s6` (and the watch in it) killed, hub by PID.
+  The user's service (`claude-hub serve` from the nix store) left alone.
+
+### Not built: the mod's transcript read as a fallback
+
+The brief asks for it when the files can't be found. Not built, for the lead to decide:
+- `$.session.info().transcriptPath` is empty only "in a session that keeps none on this machine". In 2.1.332
+  the one way to get that is `--no-session-persistence`, which works only with `--print`, and `-p` sessions
+  don't poll the hub (stage 1), so the mod couldn't be asked. A session on this machine that polls has its
+  file, and the hub finds it by its hello or its id.
+- The mod's read (`$.session.messages`) gives `SessionMessage`s: text blocks joined, no thinking, no
+  `system` rows, at most the last 4096 rows and nothing before a given row. Its rows would differ from the
+  live ones (the `backfill` shape).
+- What it would take: `Hello.history`, a `ModReply.reads` list on the poll, `POST /mod/read` with the page,
+  the hub waiting up to ~10 s for it; rows with door `backfill`.
+
+### New protocol messages (additions only)
+
+- Client → hub after login: `ClientMsg::History { session_id, agent_id?, before?, limit? }`.
+- Hub → that client: `ServerMsg::History(HistoryPage { session_id, agent_id, before, rows, start, reason })`.
+  Rows have door `history`, `at_ms` from the transcript. Reasons: `unknown_session`, `unknown_agent`,
+  `unknown_row` (`before` not in the file: a `queue` row, or one the engine never filed; ask with an older
+  one), `bad_request`, `read_failed`.
+- Library: `claude_hub::history` (server feature), `server::serve_with_projects`, `server::default_projects_dir`.
+  `Config` unchanged (the app's tests build it).
+- No `Event` variant, no `SessionState`/`SessionInfo` field. The app needs a `ServerMsg::History` arm only
+  where it matches `ServerMsg` without `_`.
+
+### Lines for `docs/code.md`
+
+- `crates/claude-hub/src/history.rs`: older rows on demand: a transcript line as the row the mod sends
+  (`row_from_line`, the mod's `convertAppended` in Rust), pages read backwards from the end or from a row
+  (`Anchors` keeps where pages' rows are, per file), `find_transcript` under the projects folder,
+  `agent_path` for a subagent's file. `tests/fixtures/history/` a recorded session's files and its live rows.
+- `crates/claude-hub/src/server/mod.rs`: each session's transcript path from its hellos (kept after it ends),
+  `serve_with_projects` (`serve` uses `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`).
+- `crates/claude-hub/src/server/clients.rs`: `history` messages, read on a blocking thread two at a time per
+  connection, answered on the connection's own channel.
+- `crates/claude-hub/src/watch.rs`: `history <session> [<agent>|main] [<before>|-] [<limit>]` on stdin, a
+  line per page and one per row.
+
+### Open after stage 6
+
+- The mod fallback (above).
+- `before` must be a row in the file: a client whose oldest row is a `queue` row or an unfiled note gets
+  `unknown_row` and asks again with its next one.
+- Rows the mod never saw live are in pages (`/compact`'s four); live rows never filed aren't. A client merges
+  by uuid.
+- Other `system` subtypes may also reach the mod with a role; only `local_command` was seen doing so.
+- The app's flaky `a_transcript_and_an_answer_through_the_hub` (above).
