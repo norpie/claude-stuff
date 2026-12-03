@@ -131,3 +131,13 @@ Usage (`ui/usage.js`): "Usage is unavailable: no machine sent figures. Each mach
 Kept: error reasons (folder, start and older-page refusals, the `REASONS` table), step labels, empty states of
 a few words ("No open questions.", "No reading yet."), "Loading earlier messages", "No result yet."/"No
 output." on a tool.
+
+### Paused (00:43, at the user's request)
+
+All code is committed and passes lint and the workspace tests (514). The phone check hasn't been done: the
+lock never came free for me, so nothing was installed or paired. Left for the resume: the APK built at 00:41
+from the committed code (`target/claude-app.apk`); a temp hub `pq-test` (PID 2678520, `--mod-socket
+/tmp/pq/mod.sock`, state `/tmp/pq/state`, port 47971, log `/tmp/pq/hub.log`) with one idle haiku session in
+tmux session `pq` (`/tmp/pq/scratch`; `work.sh` prints 20 ticks and is allowed without a prompt). To check #8:
+send a prompt while a turn runs `work.sh` and see that it shows once, as "You · from this phone", whatever
+the hub's word is when its row comes. Then look over the prose and the scrollbars.
