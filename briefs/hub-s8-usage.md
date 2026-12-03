@@ -49,3 +49,48 @@ tests and `nix flake check` pass; the client library still checks for Android. F
 saw, the new protocol messages, the lines for `docs/code.md`.
 
 ## Findings
+
+Worker log, 2026-12-03, from 21:30. Not marked large: the worker writes the code itself.
+
+### What is there (21:40)
+
+- `claude_usage::view::View` is `Serialize` only (no `Deserialize`), and its `state` is the whole
+  `daemon::State` (snapshot, forecasts, resets, factors, ingest, shared). A typed copy in the protocol
+  would be a second copy of that shape and drift; the app is Tauri with a JS UI, as is the desktop
+  window, so the JSON is what both draw from.
+- The desktop window (`claude-usage-app/src/data.rs`) loads `view::load(dir, 4, now)` and says
+  "unavailable" in words when `state.json` or `usage.db` is missing; `watch.rs` watches the directory
+  (the daemon replaces `state.json` by a rename), debounces (300 ms quiet, 3 s at most), and reloads
+  every 60 s anyway.
+- The trust dialog (claude 2.1.332, from `/tmp/hub-s7/watch.log`): "Quick safety check: Is this a
+  project you created or one you trust?", then `❯ No, exit` / `  Yes, I trust this folder`, "Enter to
+  confirm · Esc to cancel". **The cursor starts on "No, exit"**: a bare Enter would end claude.
+- `claude-app` calls `serve_with_projects(config, ..)` in its tests and builds no `Options` or
+  `StartInfo` literal; the other worker's tree (`worktree-app-s4-start`) has no `StartInfo` use yet.
+
+### Design (21:40)
+
+- **Usage in the protocol**: `ServerMsg::Usage(UsageInfo { available, view, reason, updated_ms })`,
+  `view` a `serde_json::Value` holding exactly the JSON `claude_usage::view::View` serializes to (what
+  the desktop window draws). The client library gets no new dependency. `reason` when unavailable:
+  `off` (the hub reads no usage dir), `no_daemon` (no `state.json` or `usage.db` there), `read_failed`.
+  Sent after the login's catch-up, and to every client when it changes; `ClientMsg::Usage` asks for it
+  again. `updated_ms` is when the hub read it.
+- **In the hub**: `src/server/usage.rs` (server feature, which now takes `claude-usage` as a
+  dependency): a task watching the usage dir with `notify` (the directory, for the rename), debounced
+  like the desktop's, plus a 60 s tick that also retries the watch for a directory made later; each
+  reload runs `view::load` on a blocking thread and is sent only when it differs from the last
+  (`generated_at` left out of the comparison). The latest is in a `tokio::sync::watch`, so a client
+  always gets the newest and a slow one skips stale ones.
+- **Config**: `usage_dir` (default `claude_usage::store::default_state_dir()`, the daemon's own
+  default), `usage_windows` (weekly windows of history, default 4 like the desktop). `serve` and
+  `serve_with_projects` read none (`off`), so tests never read the user's data. Module: `usageDir`.
+- **Auto-trust**: in the start's watch loop, on the dialog: if the line with `❯` is "Yes, I trust this
+  folder", send Enter; if it is "No, exit", send Down, look again, and send Enter only once the cursor
+  is on Yes. Never Enter with the cursor anywhere else. Up to 3 tries, then `untrusted` as before.
+  On success the start is published with `trusted: true` (a new `#[serde(default)]` field on
+  `StartInfo`, an addition; still `launched`) and then turns `ready` on the hello. Chosen over writing
+  `~/.claude.json` because every running claude rewrites that file (a lost update would be silent),
+  its format is claude's own, and the keys act only on the pane the hub made for this start. Config
+  `auto_trust` (default true, decision 14) to turn it off. Only starts the hub made reach this code,
+  and `check` already confines them to a folder under a root (canonical, symlinks out refused).
