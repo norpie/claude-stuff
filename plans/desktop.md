@@ -73,7 +73,7 @@ module. An expanded view of `claude-usage`, nothing else.
    - [x] Data from `state.json` and the store, in the stage 1 shape
    - [x] Live updates on file change
    - [x] `--toggle`, single instance
-3. **Packaging and the bar** (in progress: landed, waits on the user's switch; `briefs/done/desktop-s3-packaging.md`). Both binaries in the `claude-usage` nix package (webkitgtk, GTK wrapping), the
+3. **Packaging and the bar** (done: deployed on both machines, the click set on both; `briefs/done/desktop-s3-packaging.md`). Both binaries in the `claude-usage` nix package (webkitgtk, GTK wrapping), the
    module unchanged or with an option if one is needed, the waybar `on-click` in `contrib/waybar/` and in the
    user's config, a Hyprland window rule (float, size, position near the bar) documented and applied. The user
    updates the input and switches. Exit: a click on the module opens the window from the nix build.

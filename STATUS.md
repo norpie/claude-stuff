@@ -27,7 +27,7 @@
 
 ## In progress
 
-- Lead: nothing running; `desktop` stage 3 waits on your switch.
+- Lead: nothing running.
 - Workers: none.
 
 ## Problems
@@ -42,16 +42,13 @@
 
 ## Waiting on you
 
-- Push this repo; in `~/repos/nix` update the `claude-stuff` input and switch mars and jupiter (the window
-  rule, `1006a0a`, and dark GTK for every host, `09c4ce5`, are committed there). Then reload waybar; on jupiter add `"on-click": "claude-usage-app --toggle"`
-  to `custom/claude` in `~/.config/waybar/config.jsonc` (done on mars).
 - Decision 9 in `plans/usage.md` is a default you may change.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
 
 ## Milestones
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
-- `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
+- `desktop` usage window: active; stages 1–3 done, stage 4 (polish from use) next (`plans/desktop.md`)
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
