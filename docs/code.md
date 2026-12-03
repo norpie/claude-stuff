@@ -33,7 +33,8 @@
 - `contrib/waybar/`: the waybar module entry (a click toggles the window) and its CSS.
 - `contrib/hyprland/`: the window rule for the usage window (float, size, bottom-right above the bar).
 - `plugins/hub/`: the mod that reports a session to the local hub (`hooks/register.ts`), listed in
-  `.claude-plugin/marketplace.json`; its `tool.call` races `AskUserQuestion`'s dialog against the hub. Enabled by
+  `.claude-plugin/marketplace.json`; its `tool.call` races `AskUserQuestion`'s dialog against the hub; it runs the poll's commands
+  (`$.prompt.submit`, `$.turn.abort`, `$.session.append` to a subagent) and reports `command_result`. Enabled by
   `hub@claude-stuff` in `claude-config/settings.json`, read live from the main checkout.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
@@ -43,7 +44,9 @@
   - `src/state.rs`: sessions, agents, rows (200 per conversation, deduplicated by uuid), the numbered event
     buffer (2000), liveness sweep; no I/O, every call takes `now_ms`. Also each session's open questions and
     the last settled ones (`ask`, `ask_status`, `ask_ended`, `answer`, `AnswerError`); a question is abandoned
-    on a dropped ask, a new mod copy's hello, the session's end, or 10 s with no ask.
+    on a dropped ask, a new mod copy's hello, the session's end, or 10 s with no ask. Also each session's
+    last 64 commands (`command`, `take_commands`, `take_command_changes`, `recent_commands`); `sweep` refuses
+    ones not taken in 30 s and loses ones taken with no word in 60 s.
   - The library's `server` feature (default) gates the daemon, `watch` and the binary; without it the library
     is `protocol`, `pairing` and `client`, and builds for Android.
   - `src/pairing.rs`: the pairing payload (`claude-hub://pair?...`), `Pairing::parse`/`to_uri`, `Fingerprint`.
@@ -53,9 +56,11 @@
   - `src/server/mod.rs`: `serve(Config)`: the mod's HTTP router on a Unix socket (`/mod/hello`, `/mod/events`,
     `/mod/poll` held 25 s, `/mod/ask` held up to the same and woken by any closed question), the client
     listener, sweep and title timers; the address list refreshed every 60 s and sent in `Welcome`;
-    `Handle::stop` closes client connections.
+    `Handle::stop` closes client connections. `/mod/poll` answers at once with pending commands
+    (woken by `commands_ready`); command changes go out on their own broadcast (`publish_commands`).
   - `src/server/clients.rs`: the TLS listener and the per-connection protocol (pair/auth, `Welcome`, resume or
-    snapshot, revocation, `answer` messages after the login).
+    snapshot, revocation, `answer` and `command` messages after the login, recent commands after the
+    catch-up).
   - `src/server/admin.rs`: `/admin/pair`, `/admin/clients`, `/admin/revoke` on the local socket;
     `src/server/ctl.rs` the CLI side of `pair` and `clients` (requests, table, QR text).
   - `src/server/devices.rs`: devices, pairing codes and token rotation; `clients.json`.
@@ -64,7 +69,8 @@
   - `src/server/config.rs`: `config.toml`, state dir defaults, atomic writes.
   - `src/title.rs`: the session's name from its transcript's `custom-title`/`ai-title` rows, read incrementally.
   - `src/watch.rs`: the test client: pairs from the payload, keeps its token in a file, resumes on reconnect (SIGUSR1 drops the connection), open questions, `answer <id> <answer>[ || ...]` on stdin (option
-    numbers stand for labels); `lines()` formats messages.
+    numbers stand for labels), `prompt <session> <text>`, `abort <session>`, `note <session> <agent> <text>`;
+    `lines()` formats messages.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `icons/icon.png` the source of the icons.
