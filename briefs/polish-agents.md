@@ -111,7 +111,7 @@ says `polish-quick` has landed and the branch is rebased onto `main`.
    - Check: `node --experimental-strip-types --check plugins/hub/hooks/register.ts` passes (it parses;
      there is no typecheck). The live check is step 3.
 
-3. **Live check** (worker). A temp hub (own socket, port, state dir), `claude -p` on haiku with the
+3. **Live check** (worker, done 00:42, see Findings). A temp hub (own socket, port, state dir), `claude -p` on haiku with the
    worktree's `plugins/hub` and the installed mod off, a prompt whose agent starts an agent;
    `claude-hub watch` against the temp hub. Check: the tree shows two levels with `parent_id` right, each
    agent's context and output tokens, the session's context and autocompact point; the nested agent's final
@@ -148,3 +148,23 @@ haiku` whose general-purpose agent started an Explore agent.
   140 ms of its last `turn.complete`, so a 2 s sweep misses its final figures; hence the sweep at an agent's
   `turn.complete` (step 2).
 - `session.measure` fires after each main turn with `context` (no threshold).
+
+### Step 3: live on a temp hub (2026-12-04 00:42)
+
+A hub from this branch on `/tmp/agents-live/mod.sock` and `127.0.0.1:47891` (own state dir and empty
+config), `claude-hub watch` paired to it, and `claude -p --model haiku` in `/tmp/agents-probe/scratch` with
+`--plugin-dir` this worktree's `plugins/hub`, `hub@claude-stuff` off, `CLAUDE_HUB_SOCKET` set. The prompt had
+a general-purpose agent start an Explore agent. Both processes stopped after.
+
+- The tree on the board, two levels, `parent_id` right:
+  `a9a84404 general-purpose completed ... ctx 12.6k out 434` with `a6ba25da Explore completed ... ctx 7.9k
+  out 211` under it.
+- Snapshot JSON: session `context {tokens 14235, window 1000000, autocompact_at 317000}`; agents
+  `context {tokens 7853 / 12558, window 1000000, autocompact_at 317000 (estimate)}`, `usage {input 4,
+  output 211, cache_read 7249, cache_write 7731}` and `{4, 434, 10334, 12379}`.
+- The nested agent's final figures arrived (ctx 7.8k out 91 at its first turn's end, then 7.9k / 211 with
+  `completed`), from the sweep at its `turn.complete`.
+- An agent shows first as `unknown unknown` for up to 2 s (its `turn_start` comes before the sweep lists
+  it); that was so before this change.
+- In `-p` the session ends at once after its last turn, so the main context stayed at the first turn's
+  14.2k; in an interactive session the 2 s sweep sends the new one.
