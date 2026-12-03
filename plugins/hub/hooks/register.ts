@@ -172,6 +172,8 @@ function scheduleFlush($: EngineInterface, delayMs: number) {
 }
 
 async function post($: EngineInterface, path: string, body: unknown): Promise<Any> {
+  // Without a socket the fetch would go to a host named `hub` over TCP.
+  if (!S.socketPath) throw new Error('no hub socket yet')
   const res = await $.http.fetch(`http://hub${path}`, {
     method: 'POST',
     socketPath: S.socketPath,
