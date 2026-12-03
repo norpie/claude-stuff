@@ -547,7 +547,9 @@ pub struct StartInfo {
     pub tmux_pane: Option<String>,
     /// `off` (no roots configured), `unknown_root`, `bad_path`, `not_found`, `not_a_folder`,
     /// `unknown_model`, `unknown_agent`, `bad_start` (a malformed request), `tmux_failed` (tmux's
-    /// error in `output`) or `no_hello` (the pane's last lines in `output`).
+    /// error in `output`), `untrusted` (claude asks in its pane whether to trust the folder;
+    /// answered there, the start turns `ready`) or `no_hello` (no hello in time); for the last two
+    /// `output` has the pane's last lines.
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]

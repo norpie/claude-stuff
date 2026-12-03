@@ -1338,7 +1338,9 @@ case "$1" in
   new-session) touch "$dir/has-session"; echo '%7' ;;
   new-window) echo '%8' ;;
   send-keys) exit 0 ;;
-  capture-pane) printf 'fish: Unknown command: claude\n\n$ \n' ;;
+  capture-pane)
+    if test -e "$dir/untrusted"; then printf ' > No, exit\n   Yes, I trust this folder\n'
+    else printf 'fish: Unknown command: claude\n\n$ \n'; fi ;;
   *) echo "unknown command $1" >&2; exit 1 ;;
 esac
 "#;
@@ -1615,6 +1617,18 @@ async fn a_start_types_claude_into_a_new_pane_and_turns_ready_on_its_hello() {
     post(&hub.socket, "/mod/hello", hello(&late), true).await;
     let ready = next_start(&mut ws, "s6").await;
     assert_eq!((ready.status, ready.reason), (StartStatus::Ready, None));
+
+    // Claude asking whether to trust the folder is said at once, with the dialog.
+    std::fs::write(tools.join("untrusted"), "").unwrap();
+    send(&mut ws, &start_msg("s7", &given, "proj", None)).await;
+    let untrusted = failed_start(&mut ws, "s7").await;
+    assert_eq!(untrusted.reason.as_deref(), Some("untrusted"));
+    assert!(
+        untrusted
+            .output
+            .unwrap()
+            .contains("Yes, I trust this folder")
+    );
     hub.handle.stop().await;
 }
 

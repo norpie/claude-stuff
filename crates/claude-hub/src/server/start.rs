@@ -17,8 +17,13 @@ pub const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(90);
 /// Starts kept for answering a repeated id.
 const KEPT: usize = 64;
 const TMUX_TIMEOUT: Duration = Duration::from_secs(10);
-/// Pane lines sent with `no_hello`.
+/// Pane lines sent with `no_hello` and `untrusted`.
 const TAIL_LINES: usize = 15;
+/// How often a launched pane is looked at until its session says hello.
+const WATCH_EVERY: Duration = Duration::from_secs(2);
+/// In claude 2.1.332's dialog for a folder not yet trusted. A git repo isn't trusted through a
+/// trusted parent folder; a plain folder is.
+const TRUST_DIALOG: &str = "Yes, I trust this folder";
 
 #[derive(Debug, Clone)]
 pub struct StartConfig {
@@ -451,15 +456,26 @@ async fn run(sh: Arc<Shared>, start: StartInfo) {
     }) {
         sh.publish_start(s);
     }
-    tokio::time::sleep(cfg.hello_timeout).await;
-    let waiting = sh
-        .starts()
-        .get(&id)
-        .is_some_and(|s| s.status == StartStatus::Launched);
-    if waiting {
+    let deadline = tokio::time::Instant::now() + cfg.hello_timeout;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        tokio::time::sleep(left.min(WATCH_EVERY)).await;
+        let waiting = sh
+            .starts()
+            .get(&id)
+            .is_some_and(|s| s.status == StartStatus::Launched);
+        if !waiting {
+            return;
+        }
         let tail = tmux.tail(&pane).await;
-        eprintln!("start {id}: no hello from {}", short(&session_id));
-        fail(&sh, &id, "no_hello", tail);
+        if tail.as_deref().is_some_and(|t| t.contains(TRUST_DIALOG)) {
+            eprintln!("start {id}: the folder isn't trusted");
+            return fail(&sh, &id, "untrusted", tail);
+        }
+        if left.is_zero() {
+            eprintln!("start {id}: no hello from {}", short(&session_id));
+            return fail(&sh, &id, "no_hello", tail);
+        }
     }
 }
 
