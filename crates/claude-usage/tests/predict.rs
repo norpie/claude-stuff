@@ -237,6 +237,35 @@ fn a_steady_user_gets_about_the_linear_pace() {
 }
 
 #[test]
+fn one_week_far_above_its_forecast_keeps_the_spread_within_the_remainder() {
+    let scale = 0.4;
+    // Four light weeks, then one 50 times heavier, then an hour into the current window.
+    let u = usage(-5 * WEEK_H, 1, |h| if h < -WEEK_H { 0.02 } else { 1.0 });
+    let rs: Vec<Reading> = (-WEEK_H + 1..0)
+        .map(|h| Reading {
+            at: at(h as f64),
+            percent: (scale * u.between(at(-WEEK_H as f64), at(h as f64))).floor(),
+            resets_at: at(0.0),
+            unattributed: None,
+        })
+        .collect();
+    let p = projected(forecast(
+        at(1.0),
+        &LimitSpec::default(),
+        &rs,
+        &u,
+        &Params::default(),
+    ));
+    assert!(p.residuals >= 1);
+    let remainder = p.expected_at_reset - p.current;
+    assert!(
+        p.spread <= remainder,
+        "spread {} remainder {remainder}",
+        p.spread
+    );
+}
+
+#[test]
 fn a_quiet_start_then_heavy_use_projects_higher_than_linear() {
     let scale = 0.1;
     // Past weeks: 1 unit an hour. This week: nothing for three days, then 4 an hour.

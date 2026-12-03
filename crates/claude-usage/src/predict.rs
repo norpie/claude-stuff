@@ -39,8 +39,8 @@ const HOUR: i64 = 3600;
 const DAY: i64 = 24 * HOUR;
 /// Increments with no tokens in this span before them count as unattributed usage.
 const QUIET_BEFORE_INCREMENT: i64 = 30 * 60;
-/// Percent added to a past window's predicted remainder before dividing by it, so a nearly idle
-/// window doesn't give an unbounded relative error.
+/// Percent added to the larger of a past window's predicted and actual remainder before dividing
+/// by it, so two nearly idle windows don't give a large relative error.
 const RELATIVE_FLOOR: f64 = 1.0;
 /// The readings' pace spans at least this many percent steps when they are there...
 const PACE_MIN_STEPS: f64 = 3.0;
@@ -1386,9 +1386,11 @@ fn linear(current: f64, from: i64, end: i64, now: i64) -> Core {
 
 /// The spread as a share of the expected remainder: the RMS of past windows' relative errors in
 /// the remainder, each projected at the same point into it with only what was known then.
-/// Relative, so light past weeks don't give a narrow spread to a heavy one. Windows without
-/// history of their own give no residual. A borrowed profile takes all models' residuals, since
-/// their profile is what it projects.
+/// Relative, so light past weeks don't give a narrow spread to a heavy one. Each error is relative
+/// to the larger of the predicted and actual remainder, so it stays under 1: one week far above its
+/// forecast (a heavier week, or one with a limit reset) can't widen the spread past the remainder
+/// itself. Windows without history of their own give no residual. A borrowed profile takes all
+/// models' residuals, since their profile is what it projects.
 fn residual_spread(
     usage: &Usage,
     scale: f64,
@@ -1428,7 +1430,8 @@ fn residual_spread(
         }
         let actual = scale * usage.between_s(at, past_end);
         let predicted = core.expected - current;
-        squares.push(((actual - predicted) / (predicted + RELATIVE_FLOOR)).powi(2));
+        let error = (actual - predicted) / (predicted.max(actual) + RELATIVE_FLOOR);
+        squares.push(error.powi(2));
     }
     if squares.is_empty() {
         return (None, 0);
