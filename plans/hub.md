@@ -47,8 +47,8 @@ to it, with a protocol of the repo's own for the app now and the TUI later.
 11. **Notifications (user, 2026-12-03).** `claude-notify` stays for now; tapping its notification opens the app
     at that question. The hub takes notifications over later, as a milestone of its own.
 
-12. **Teams (user, 2026-12-03).** Teammates in their own panes are grouped under their lead: one entry per team
-    with the lead, its workers, and each one's subagents. How a teammate's mod learns its team is unchecked.
+12. **No teams (user, 2026-12-03).** Agent teams aren't used; subagents show under their session through its
+    own mod. Grouping teammates comes back if teams come into use.
 13. **Order (user, 2026-12-03).** The first version the user would use: the board, live transcripts and
     questions. Then prompts, abort and notes; then starting sessions; then usage.
 
@@ -72,8 +72,7 @@ Proposed by the lead, 2026-12-03; each ends with the lint and tests, and the `ap
    and jupiter. Exit: both machines run it from the nix build.
 5. **Actions.** Prompt, abort and a note to a subagent, sent down the mod's long-poll loop. Exit: each works
    from the test client on a live session.
-6. **Teams and history.** Teammates grouped under their lead (first find how a teammate's mod learns its team);
-   older transcript pages on demand.
+6. **History.** Older transcript pages on demand.
 7. **Starting sessions.** Roots in the config, folder browsing and creation, `claude` started in the hub's own
    tmux session with a chosen model and agent.
 8. **Usage.** The local `claude-usage` daemon's figures forwarded to clients.
