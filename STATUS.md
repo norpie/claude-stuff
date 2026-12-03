@@ -20,7 +20,8 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- Workers: none.
+- 20:14 Worker: `hub` stage 6, older transcript pages (`briefs/hub-s6-history.md`).
+- 20:14 Worker: `app` stage 4, prompt, abort and notes from the phone (`briefs/app-s4-actions.md`).
 
 ## Problems
 
