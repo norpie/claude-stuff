@@ -444,6 +444,7 @@ mod tests {
         State::new(HubInfo {
             machine: "box".into(),
             hub_id: "h1".into(),
+            run_id: "r1".into(),
             started_ms: 0,
             version: "0".into(),
         })

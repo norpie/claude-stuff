@@ -221,6 +221,9 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
     match msg {
         ServerMsg::Snapshot { hub, seq, sessions } => board(hub, *seq, sessions, tz),
         ServerMsg::Event { event, .. } => vec![event_line(event, now_ms, tz)],
+        ServerMsg::Welcome { .. } | ServerMsg::Resumed { .. } | ServerMsg::Refused { .. } => {
+            Vec::new()
+        }
     }
 }
 
@@ -331,6 +334,7 @@ mod tests {
             hub: HubInfo {
                 machine: "box".into(),
                 hub_id: "abcd".into(),
+                run_id: "wxyz".into(),
                 started_ms: T0,
                 version: "0.1.0".into(),
             },
@@ -368,6 +372,7 @@ mod tests {
         let hub = HubInfo {
             machine: "m".into(),
             hub_id: "h".into(),
+            run_id: "r".into(),
             started_ms: T0,
             version: "1".into(),
         };

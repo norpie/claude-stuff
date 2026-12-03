@@ -138,6 +138,7 @@ pub async fn serve(config: Config) -> anyhow::Result<Handle> {
     let hub = HubInfo {
         machine: config.machine,
         hub_id: new_hub_id(),
+        run_id: new_hub_id(),
         started_ms: now_ms(),
         version: env!("CARGO_PKG_VERSION").to_string(),
     };
@@ -335,6 +336,7 @@ async fn send(socket: &mut WebSocket, msg: &ServerMsg) -> bool {
 fn snapshot_seq(msg: &ServerMsg) -> u64 {
     match msg {
         ServerMsg::Snapshot { seq, .. } | ServerMsg::Event { seq, .. } => *seq,
+        _ => 0,
     }
 }
 

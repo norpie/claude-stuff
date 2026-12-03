@@ -202,8 +202,10 @@ pub struct SessionState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HubInfo {
     pub machine: String,
-    /// Random per start, so a client can tell a restarted hub.
+    /// The hub's identity, the one in the pairing payload.
     pub hub_id: String,
+    /// Random per start, so a client can tell a restarted hub.
+    pub run_id: String,
     pub started_ms: u64,
     pub version: String,
 }
@@ -221,6 +223,42 @@ pub enum ServerMsg {
         seq: u64,
         event: Event,
     },
+    /// Answers `Pair` and `Auth`. `token` is the one to present next time.
+    Welcome {
+        device_id: String,
+        token: String,
+        hub: HubInfo,
+    },
+    /// Answers an `Auth` whose `resume` could be honoured: the events after `from_seq` up to `seq`
+    /// follow as ordinary `Event` messages, then live ones.
+    Resumed {
+        from_seq: u64,
+        seq: u64,
+    },
+    /// `bad_code`, `bad_token`, `revoked` or `bad_message`; the hub closes after it.
+    Refused {
+        reason: String,
+    },
+}
+
+/// The first message a client sends; the hub says nothing before it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClientMsg {
+    /// Pairing with a one-time code. `name` is the device's, as the user sees it in `clients`.
+    Pair { code: String, name: String },
+    Auth {
+        token: String,
+        #[serde(default)]
+        resume: Option<Resume>,
+    },
+}
+
+/// The last event a client saw, and the hub run it saw it in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Resume {
+    pub run_id: String,
+    pub seq: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -405,6 +443,7 @@ mod tests {
                 hub: HubInfo {
                     machine: "m".into(),
                     hub_id: "h".into(),
+                    run_id: "r".into(),
                     started_ms: 1,
                     version: "0.1.0".into(),
                 },
@@ -455,11 +494,75 @@ mod tests {
                     dropped: 3,
                 },
             },
+            ServerMsg::Welcome {
+                device_id: "d1".into(),
+                token: "t".into(),
+                hub: HubInfo {
+                    machine: "m".into(),
+                    hub_id: "h".into(),
+                    run_id: "r".into(),
+                    started_ms: 1,
+                    version: "0.1.0".into(),
+                },
+            },
+            ServerMsg::Resumed {
+                from_seq: 3,
+                seq: 9,
+            },
+            ServerMsg::Refused {
+                reason: "bad_token".into(),
+            },
         ];
         for msg in msgs {
             let text = serde_json::to_string(&msg).unwrap();
             let back: ServerMsg = serde_json::from_str(&text).unwrap();
             assert_eq!(msg, back, "{text}");
         }
+    }
+
+    #[test]
+    fn client_msgs_round_trip() {
+        let msgs = vec![
+            ClientMsg::Pair {
+                code: "abc".into(),
+                name: "phone".into(),
+            },
+            ClientMsg::Auth {
+                token: "t".into(),
+                resume: None,
+            },
+            ClientMsg::Auth {
+                token: "t".into(),
+                resume: Some(Resume {
+                    run_id: "r".into(),
+                    seq: 12,
+                }),
+            },
+        ];
+        for msg in msgs {
+            let text = serde_json::to_string(&msg).unwrap();
+            let back: ClientMsg = serde_json::from_str(&text).unwrap();
+            assert_eq!(msg, back, "{text}");
+        }
+    }
+
+    #[test]
+    fn client_msgs_on_the_wire() {
+        let pair: ClientMsg =
+            serde_json::from_str(r#"{"type":"pair","code":"c","name":"n"}"#).unwrap();
+        assert!(matches!(pair, ClientMsg::Pair { .. }));
+        let auth: ClientMsg = serde_json::from_str(r#"{"type":"auth","token":"t"}"#).unwrap();
+        assert_eq!(
+            auth,
+            ClientMsg::Auth {
+                token: "t".into(),
+                resume: None
+            }
+        );
+        let refused = serde_json::to_value(ServerMsg::Refused {
+            reason: "revoked".into(),
+        })
+        .unwrap();
+        assert_eq!(refused, json!({"type": "refused", "reason": "revoked"}));
     }
 }
