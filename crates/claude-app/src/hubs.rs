@@ -21,6 +21,7 @@ use tokio::task::JoinHandle;
 use crate::board::{self, HubBoard, HubKey, InboxItem, OlderAsk, SessionView, TranscriptHead};
 use crate::starts::{StartView, Starts, Waiting, Want};
 use crate::transcript::{Item, markdown_html};
+use crate::usage::{self, HubUsage, Reading, UsageView};
 
 /// How long a request for older rows waits for its page. A hub from before history pages
 /// ignores the request.
@@ -53,6 +54,8 @@ struct Hub {
     board: HubBoard,
     starts: Starts,
     waiting: Waiting,
+    /// The last usage the hub sent; kept while it is offline.
+    usage: Option<Reading>,
     kick: Arc<Notify>,
     outbox: UnboundedSender<ClientMsg>,
     task: Option<JoinHandle<()>>,
@@ -140,6 +143,7 @@ pub struct Hubs {
     changed: Notify,
     board_dirty: AtomicBool,
     transcript_dirty: AtomicBool,
+    usage_dirty: AtomicBool,
     watched: Mutex<Option<Watched>>,
     /// Makes this app's command ids unique within a millisecond.
     command_counter: AtomicU64,
@@ -156,6 +160,7 @@ impl Hubs {
             changed: Notify::new(),
             board_dirty: AtomicBool::new(true),
             transcript_dirty: AtomicBool::new(false),
+            usage_dirty: AtomicBool::new(true),
             watched: Mutex::new(None),
             command_counter: AtomicU64::new(0),
         })
@@ -172,6 +177,31 @@ impl Hubs {
         if changed.board || changed.transcript {
             self.changed.notify_one();
         }
+    }
+
+    fn touch_usage(&self) {
+        self.usage_dirty.store(true, Ordering::Relaxed);
+        self.changed.notify_one();
+    }
+
+    /// Whether the usage changed since the last call.
+    pub fn take_usage_change(&self) -> bool {
+        self.usage_dirty.swap(false, Ordering::Relaxed)
+    }
+
+    /// What the page shows of the hubs' usage: the freshest reading per account.
+    pub fn usage(&self) -> UsageView {
+        let hubs = self.lock();
+        let mut list: Vec<HubUsage<'_>> = hubs
+            .iter()
+            .map(|(id, hub)| HubUsage {
+                hub_id: id,
+                machine: &hub.machine,
+                reading: hub.usage.as_ref(),
+            })
+            .collect();
+        list.sort_by(|a, b| a.machine.cmp(b.machine).then(a.hub_id.cmp(b.hub_id)));
+        usage::choose(&list, now_ms() as i64)
     }
 
     /// Whether the board changed since the last call.
@@ -600,6 +630,7 @@ impl Hubs {
                 board: HubBoard::default(),
                 starts,
                 waiting: Waiting::default(),
+                usage: None,
                 kick,
                 outbox,
                 task: Some(task),
@@ -608,6 +639,7 @@ impl Hubs {
         );
         drop(hubs);
         self.touch(board::Changed::BOTH);
+        self.touch_usage();
     }
 
     /// Forgets a hub: stops its connection and deletes its credentials. The hub still lists the
@@ -624,6 +656,7 @@ impl Hubs {
             Err(e) => return Err(e).with_context(|| format!("can't delete {}", path.display())),
         }
         self.touch(board::Changed::BOTH);
+        self.touch_usage();
         Ok(removed.is_some())
     }
 
@@ -710,6 +743,15 @@ impl Hubs {
                     }
                 }
                 if hub.waiting.answer(&msg) {
+                    return;
+                }
+                if let ServerMsg::Usage(info) = msg {
+                    let reading = Reading::new(info);
+                    if hub.usage.as_ref() != Some(&reading) {
+                        hub.usage = Some(reading);
+                        drop(hubs);
+                        self.touch_usage();
+                    }
                     return;
                 }
                 let started = match &msg {

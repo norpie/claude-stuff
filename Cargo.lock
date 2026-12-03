@@ -541,6 +541,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "claude-hub",
+ "claude-usage",
+ "jiff 0.2.46",
  "pulldown-cmark",
  "serde",
  "serde_json",

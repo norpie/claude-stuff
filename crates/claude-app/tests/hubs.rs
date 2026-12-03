@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use claude_app_lib::hubs::{BoardView, Hubs, ItemOut, Status, TranscriptDelta, TranscriptKey};
+use claude_app_lib::usage::{Role, UsageView};
 use claude_hub::server::{Config, Handle, serve_with_projects};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -18,22 +19,28 @@ struct Hub {
 
 /// A hub whose transcripts are under `dir/projects`, so nothing of the machine's own is read.
 async fn start_hub(dir: &Path, listen: SocketAddr) -> Hub {
-    let socket = dir.join("mod.sock");
-    let config = Config {
-        socket: socket.clone(),
+    let config = hub_config(dir, listen, "testbox");
+    let handle = serve_with_projects(config, Some(dir.join("projects")))
+        .await
+        .unwrap();
+    Hub {
+        handle,
+        socket: dir.join("mod.sock"),
+    }
+}
+
+fn hub_config(dir: &Path, listen: SocketAddr, machine: &str) -> Config {
+    Config {
+        socket: dir.join("mod.sock"),
         listen,
-        machine: "testbox".into(),
+        machine: machine.into(),
         poll_hold: Duration::from_secs(1),
         state_dir: dir.join("state"),
         addresses: vec!["127.0.0.1".into()],
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
         first_message_timeout: Duration::from_millis(500),
-    };
-    let handle = serve_with_projects(config, Some(dir.join("projects")))
-        .await
-        .unwrap();
-    Hub { handle, socket }
+    }
 }
 
 async fn post(socket: &Path, path: &str, body: Value) -> Value {
@@ -734,4 +741,143 @@ async fn browse_create_and_start_a_session() {
     .await;
     assert_eq!(view.starts[1].reason.as_deref(), Some("unknown_model"));
     hub.handle.stop().await;
+}
+
+/// The daemon's `state.json` as it writes it: a temp file renamed over the old one.
+fn write_usage_state(dir: &Path, percent: f64) {
+    let state = json!({
+        "version": 2, "status": "ok", "message": null,
+        "fetched_at": "2026-12-03T20:29:36Z",
+        "last_attempt_at": "2026-12-03T20:29:36Z",
+        "next_poll_at": "2026-12-03T20:34:50Z",
+        "snapshot": {
+            "fetched_at": "2026-12-03T20:29:36Z",
+            "limits": [{"kind": "weekly_all", "group": "weekly", "label": "Weekly, all models",
+                        "model": null, "percent": percent,
+                        "resets_at": "2099-12-09T23:00:00Z", "severity": "normal",
+                        "active": true}],
+            "breakdown": null
+        },
+        "forecasts": {"weekly_all": null},
+        "ingest": null
+    });
+    let tmp = dir.join("state.json.tmp");
+    std::fs::write(&tmp, state.to_string()).unwrap();
+    std::fs::rename(&tmp, dir.join("state.json")).unwrap();
+}
+
+async fn wait_usage(hubs: &Hubs, what: &str, test: impl Fn(&UsageView) -> bool) -> UsageView {
+    let start = Instant::now();
+    loop {
+        let view = hubs.usage();
+        if test(&view) {
+            return view;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "timed out waiting for {what}: {:#?}",
+            view.entries
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn shown_percent(view: &UsageView) -> Option<f64> {
+    view.shown.first()?.view["state"]["snapshot"]["limits"][0]["percent"].as_f64()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn usage_is_kept_per_hub_and_the_reading_is_shown_once() {
+    use claude_hub::server::usage::UsageConfig;
+    use claude_hub::server::{Options, serve_with};
+
+    let dir = tempfile::tempdir().unwrap();
+    let off_dir = dir.path().join("off");
+    let with_dir = dir.path().join("with");
+    let usage_dir = dir.path().join("usage");
+    std::fs::create_dir_all(&usage_dir).unwrap();
+    let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    // A hub reading no usage, and one watching a daemon's directory that is empty for now.
+    let off = serve_with_projects(hub_config(&off_dir, any, "alpha"), None)
+        .await
+        .unwrap();
+    let with = serve_with(
+        hub_config(&with_dir, any, "beta"),
+        Options {
+            projects_dir: None,
+            start: Default::default(),
+            usage: UsageConfig {
+                dir: Some(usage_dir.clone()),
+                quiet: Duration::from_millis(50),
+                max_wait: Duration::from_millis(500),
+                ..UsageConfig::default()
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let hubs = Hubs::new(dir.path().join("app"), "test".into());
+    assert!(hubs.take_usage_change());
+    for socket in [off_dir.join("mod.sock"), with_dir.join("mod.sock")] {
+        let reply = post(&socket, "/admin/pair", json!({})).await;
+        hubs.pair(reply["payload"].as_str().unwrap()).await.unwrap();
+    }
+
+    let view = wait_usage(&hubs, "both hubs unavailable", |v| {
+        v.entries.len() == 2 && v.entries.iter().all(|e| e.role == Role::Unavailable)
+    })
+    .await;
+    assert_eq!(
+        view.entries
+            .iter()
+            .map(|e| (e.machine.as_str(), e.reason.as_deref()))
+            .collect::<Vec<_>>(),
+        [("alpha", Some("off")), ("beta", Some("no_daemon"))]
+    );
+    assert!(view.shown.is_empty());
+
+    // The daemon starts: its store, then its state.
+    claude_usage::store::Store::open(&usage_dir.join("usage.db")).unwrap();
+    hubs.take_usage_change();
+    write_usage_state(&usage_dir, 19.0);
+    let view = wait_usage(&hubs, "the first reading", |v| {
+        shown_percent(v) == Some(19.0)
+    })
+    .await;
+    assert!(hubs.take_usage_change());
+    assert_eq!(
+        view.entries.iter().map(|e| e.role).collect::<Vec<_>>(),
+        [Role::Unavailable, Role::Shown]
+    );
+    assert_eq!(view.shown.len(), 1);
+    assert_eq!(view.shown[0].machine, "beta");
+    assert_eq!(
+        view.shown[0].view["history"]["windows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+
+    write_usage_state(&usage_dir, 25.0);
+    wait_usage(&hubs, "the change", |v| shown_percent(v) == Some(25.0)).await;
+    assert!(hubs.take_usage_change());
+
+    // The reading stays while its hub is away, and goes with the hub.
+    with.stop().await;
+    hubs.reconnect();
+    wait_for(&hubs, "beta offline", |v| {
+        v.hubs
+            .iter()
+            .any(|h| h.machine == "beta" && matches!(h.status, Status::Disconnected { .. }))
+    })
+    .await;
+    assert_eq!(shown_percent(&hubs.usage()), Some(25.0));
+    let beta = hubs.usage().entries[1].hub_id.clone();
+    hubs.remove(&beta).unwrap();
+    assert!(hubs.take_usage_change());
+    let view = hubs.usage();
+    assert!(view.shown.is_empty());
+    assert_eq!(view.entries.len(), 1);
+    off.stop().await;
 }

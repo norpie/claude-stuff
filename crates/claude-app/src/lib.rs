@@ -6,6 +6,7 @@ pub mod commands;
 pub mod hubs;
 pub mod starts;
 pub mod transcript;
+pub mod usage;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -144,6 +145,12 @@ fn hub_of_session(hubs: State<'_, Arc<Hubs>>, session_id: String) -> Option<Stri
     hubs.hub_of_session(&session_id)
 }
 
+/// The usage readings to show and what each hub sent; later ones come as `usage` events.
+#[tauri::command]
+fn usage(hubs: State<'_, Arc<Hubs>>) -> usage::UsageView {
+    hubs.usage()
+}
+
 #[tauri::command]
 fn take_link(link: State<'_, PendingLink>) -> Option<String> {
     link.0.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -178,6 +185,9 @@ pub fn run() {
                     if hubs.take_board_change() {
                         let _ = handle.emit("board", hubs.view());
                     }
+                    if hubs.take_usage_change() {
+                        let _ = handle.emit("usage", hubs.usage());
+                    }
                     if let Some(delta) = hubs.transcript_delta() {
                         let _ = handle.emit("transcript", delta);
                     }
@@ -208,6 +218,7 @@ pub fn run() {
             create_folder,
             start_session,
             hub_of_session,
+            usage,
             take_link,
         ])
         .run(tauri::generate_context!())
