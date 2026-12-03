@@ -1,4 +1,4 @@
-# Status (2026-12-03 19:42)
+# Status (2026-12-03 19:50)
 
 ## Finished
 
@@ -19,7 +19,7 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- Workers: none.
+- 19:50 Worker: `hub` stage 5, prompt, abort, a note to a subagent (`briefs/hub-s5-actions.md`).
 
 ## Problems
 
