@@ -33,7 +33,6 @@
 
 ## Waiting on you
 
-- Back up the app's signing key, `~/.local/share/claude-app/release.jks` and `release.pass`: updates need it.
 - Push this repo; in `~/repos/nix` update the `claude-stuff` input and switch mars and jupiter (the window
   rule, `1006a0a`, and dark GTK for every host, `09c4ce5`, are committed there). Then reload waybar; on jupiter add `"on-click": "claude-usage-app --toggle"`
   to `custom/claude` in `~/.config/waybar/config.jsonc` (done on mars).
