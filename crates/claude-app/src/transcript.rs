@@ -109,6 +109,14 @@ pub struct Settled {
     pub by: Option<String>,
 }
 
+/// Who sent a prompt that came as a command.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Via {
+    pub by: Option<String>,
+    /// This app.
+    pub mine: bool,
+}
+
 /// This app's own answer to a question, and what the hub said to it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -152,6 +160,9 @@ pub enum Item {
         id: String,
         at_ms: u64,
         text: String,
+        /// The client that sent it as a command, when it came from one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        via: Option<Via>,
     },
     Reply {
         id: String,
@@ -503,6 +514,7 @@ fn user_items(row: &Row, out: &mut Vec<Item>, queued: &mut HashSet<String>, cx: 
             id: format!("{}:0", row.uuid),
             at_ms: row.at_ms,
             text: trimmed.to_string(),
+            via: None,
         });
     }
 }

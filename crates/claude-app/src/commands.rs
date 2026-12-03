@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use claude_hub::protocol::{Action, ClientMsg, CommandInfo, CommandStatus};
 use serde::Serialize;
 
-use crate::transcript::Item;
+use crate::transcript::{Item, Via};
 
 /// The longest text the hub takes (`claude_hub::state::COMMAND_TEXT_MAX`, behind the library's
 /// `server` feature).
@@ -201,7 +201,8 @@ impl Commands {
     }
 
     /// Places the commands of one conversation among its items: each after the last item from
-    /// no later than it was sent. Those the hub hasn't heard of yet go at the end.
+    /// no later than it was sent. Those the hub hasn't heard of yet go at the end. A prompt that
+    /// started and whose row is there marks that row instead of showing twice.
     pub fn place(&self, items: &mut Vec<Item>, agent_id: Option<&str>) {
         let mut mine: Vec<&Command> = self
             .by_id
@@ -218,6 +219,19 @@ impl Commands {
             } else {
                 items.len()
             };
+            if let Action::Prompt { text } = &c.info.action
+                && c.heard
+                && c.info.status == CommandStatus::Done
+                && let Some(Item::Prompt { via, .. }) = items[at..].iter_mut().find(|i| {
+                    matches!(i, Item::Prompt { text: t, via: None, .. } if t.trim() == text.trim())
+                })
+            {
+                *via = Some(Via {
+                    by: c.info.by.clone(),
+                    mine: c.mine,
+                });
+                continue;
+            }
             items.insert(at, c.item());
         }
     }
@@ -402,6 +416,37 @@ mod tests {
             ids,
             ["cmd:c0", "n10", "cmd:c1", "cmd:c2", "n20", "n30", "cmd:c3"]
         );
+    }
+
+    #[test]
+    fn a_started_prompt_marks_its_row() {
+        let prompt_item = |id: &str, at: u64, text: &str| Item::Prompt {
+            id: id.into(),
+            at_ms: at,
+            text: text.into(),
+            via: None,
+        };
+        let mut c = Commands::default();
+        c.sending("s1", "c1", prompt(" go on\n"), 0);
+        c.apply(&info("c1", prompt(" go on\n"), CommandStatus::Done, 10, 12));
+        c.apply(&info("c2", prompt("later"), CommandStatus::Queued, 11, 11));
+        c.apply(&info("c3", prompt("gone"), CommandStatus::Done, 11, 11));
+        let mut items = vec![
+            prompt_item("p0", 5, "go on"),
+            prompt_item("p1", 12, "go on"),
+        ];
+        c.place(&mut items, None);
+        let ids: Vec<&str> = items.iter().map(Item::id).collect();
+        // c1 marks the row after it, not the earlier one with the same text; c3's row isn't kept.
+        assert_eq!(ids, ["p0", "cmd:c2", "cmd:c3", "p1"]);
+        assert!(matches!(&items[0], Item::Prompt { via: None, .. }));
+        assert!(matches!(
+            &items[3],
+            Item::Prompt {
+                via: Some(Via { mine: true, .. }),
+                ..
+            }
+        ));
     }
 
     #[test]
