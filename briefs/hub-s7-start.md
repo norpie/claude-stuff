@@ -144,3 +144,108 @@ no-op `claude-notify` first on PATH), `claude_args` = `--plugin-dir` this worktr
 - The shell in these panes was bash: a tmux server takes its `default-shell` from `$SHELL`, and the hub
   here ran from the agent's bash. Under systemd `$SHELL` is fish (next run).
 - Killing the hub left the tmux server and its sessions running; they said hello to the next hub.
+
+### Under systemd, from the nix build (21:14–21:22)
+
+`nix build .#claude-hub`, run as transient user units (`systemd-run --user --unit=claude-hub-s7-test<n>`,
+the user manager's environment, as the module's service gets) on `/tmp/hub-s7/mod-sd.sock`, port 47918,
+`/tmp/hub-s7/config-sd.toml` (tmux server `/tmp/hub-s7/tmux-sd.sock`, session `hub-s7sd`, `claude` a
+wrapper that runs `claude` from the shell's PATH and records the shell's environment in
+`/tmp/hub-s7/env-sd.txt`). A second `watch` paired with it (`/tmp/hub-s7/watch-sd.log`).
+
+- **PATH**: `tmux` (from the hub) and `claude` (in the pane's shell) both resolve: the user manager's PATH
+  has `/run/current-system/sw/bin`. The pane's shell was fish (`$SHELL` under the user manager), the typed
+  line with its single-quoted JSON ran in fish, and the session said hello a second after `launched`. No
+  `path` option needed on NixOS; a machine whose user manager lacks them has the `tmux` and `claude`
+  config keys.
+- **TERM**: the panes had an empty `TERM`: the user's `tmux.conf` sets `default-terminal "$TERM"`, and a
+  service has no `TERM`, so a server the hub starts gets an empty one. Fixed in 04817e1: when the hub has no
+  `TERM` it runs tmux with `TERM=tmux-256color`; the pane then had `TERM=tmux-256color`. A server the user
+  started from a terminal is unaffected.
+- **Stopping the hub killed every session it started, and `KillMode=process` didn't help.** With the
+  default kill mode the tmux server (in the service's cgroup) died with the hub, and its claude with it.
+  With `KillMode=process` systemd left the server running ("remains running after unit stopped" in the
+  journal), yet it was gone a moment later and the session's debug log showed its terminal closing
+  (`EIO`) at the same millisecond. Cause: tmux (3.8, built with systemd) puts each pane in a scope
+  `tmux-spawn-*.scope` with `PartOf=` the unit its server runs in (`systemctl --user show <scope> -p
+  PartOf` gave `PartOf=claude-hub-s7-test3.service`), so stopping the service stops every pane, and the
+  emptied server exits. Fixed in 05e3ba1: under systemd (`INVOCATION_ID` set) the hub runs `new-session`
+  through `systemd-run --user --scope --collect`, so a server it starts lives in a scope of its own
+  (`run-p…scope`) and the panes are `PartOf` that. Then: with the default kill mode, `systemctl --user
+  stop` left the pane running claude; the next hub got its hello and a prompt sent through it ran
+  (GUAVA); a second start went into a new window of the same tmux session. The module keeps the default
+  kill mode. When the user's default tmux server is already running, `new-session` only talks to it and
+  the scope ends at once.
+- Each tmux server started here also started the user's tmux-autoreload helper (`bash
+  tmux-autoreload.tmux -f` and an `entr`), which outlives its server; a server the hub starts on the
+  user's default socket would do the same, as one the user starts does. Mine were killed by PID.
+
+### Lint, tests, checks
+
+- Lint clean; `cargo nextest run --workspace`: 486 passed before the last two fixes, `-p claude-hub` 157
+  passed after each; `nix flake check`: all checks passed (with the module's new options in the full
+  evaluation).
+
+### New protocol messages (additions only; no new `Event` variant, no `SessionInfo`/`SessionState` field)
+
+- Client → hub after login: `ClientMsg::Roots`; `Folder { root, path }`; `CreateFolder { root, path, name
+  }`; `Start { start_id, root, path, model, agent }`. Before the login each is refused `bad_message`.
+- Hub → client: `ServerMsg::Roots(StartOptions { roots, models, default_model })`,
+  `Folder(FolderListing { root, path, folders: [FolderEntry { name, git, branch }], git, branch, agents:
+  [AgentChoice { name, description, source }], reason })` and `FolderCreated(FolderCreated { root, path,
+  name, reason })` to the sender; `Start(StartInfo { start_id, root, path, model, agent, status:
+  starting|launched|ready|failed, session_id, tmux_pane, reason, output, by, sent_ms, updated_ms })` to
+  every client on each change, to the sender alone for a repeated id or a malformed one. Starts aren't
+  replayed after a reconnect (send the same `start_id` again). Reasons: listing `unknown_root`,
+  `bad_path`, `not_found`, `not_a_folder`, `read_failed`; creating those and `bad_name`, `exists`,
+  `create_failed`; starting `off`, `unknown_root`, `bad_path`, `not_found`, `not_a_folder`,
+  `unknown_model`, `unknown_agent`, `bad_start`, `tmux_failed`, `untrusted`, `no_hello`.
+- The app matches `ServerMsg` with a `_` arm, so it builds unchanged.
+
+### Config options
+
+`config.toml`: `roots` (absolute or `~/`; none: starting is off), `models` (default `opus`, `sonnet`,
+`haiku`), `default_model` (unset: claude's own), `tmux_session` (default `claude-hub`), `tmux_socket`
+(unset: the user's default server), `tmux` and `claude` (the commands; default from PATH), `claude_args`.
+The module `services.claude-hub`: `roots`, `models`, `defaultModel`, `tmuxSession`, `claudeArgs`.
+`serve_with(Config, Options { projects_dir, start })` beside `serve` (unchanged, starting off).
+
+### Open
+
+- **Bypass mode**: sessions the hub starts run in claude's default permission mode, because bypass isn't in
+  the user's settings. `claudeArgs = [ "--dangerously-skip-permissions" ]` would match their own sessions;
+  the user's call, unset meanwhile.
+- **Trust**: a git repo the user hasn't opened by hand stops at claude's trust dialog; the hub says
+  `untrusted` with the dialog's text, and the start turns `ready` once it is answered in the pane. Whether
+  the hub should answer it (keys into the pane, or writing `~/.claude.json`, which every running claude
+  rewrites) is for the user to decide. A folder the hub creates under a trusted root (the user's `~/repos`
+  is) needs no answer.
+- The trust check reads the dialog's wording ("Yes, I trust this folder", claude 2.1.332); a new wording
+  falls back to `no_hello` after 90 s.
+- Plugin agents aren't listed (none of the user's enabled plugins has any); built-in agents aren't offered.
+- Starts live in memory (the last 64): a hub restart forgets them; the sessions themselves come back by
+  their hellos.
+- Not tried live: a start on the user's default tmux server (by design: the tests used their own servers),
+  and two hubs' worth of clients starting at once (starts are serialized in the hub).
+
+### Lines for `docs/code.md`
+
+Under `crates/claude-hub/`:
+
+- `src/server/folders.rs`: folders under the roots: `resolve` (a client's path, each step checked to stay
+  under the root), `list` (subfolders with their git state), `create` (one plain name, never over
+  anything), `git_state` (branch from `HEAD`, worktree `gitdir:` files), `agents` (`.claude/agents/*.md`
+  from the folder up to the root, then the user's).
+- `src/server/start.rs`: starting sessions: `StartConfig` (roots, models, tmux, the `claude` line), the
+  folder listing and creation answers, `request` and `run` (session id made by the hub, a window in the
+  hub's tmux session, the line typed into the user's shell, then waiting for the hello: `ready`,
+  `untrusted` from the trust dialog, or `no_hello`), `Starts` (the last 64). Under systemd the tmux
+  server is started in a scope of its own (tmux makes panes `PartOf` the server's unit).
+
+And amend: `src/protocol.rs` also has the start types (`StartOptions`, `FolderListing`, `FolderCreated`,
+`StartInfo`); `src/server/mod.rs` `serve_with(Config, Options)`; `src/server/clients.rs` answers `roots`,
+`folder`, `create_folder` (on blocking threads) and `start`, and forwards start changes;
+`src/server/config.rs` the start keys (`FileConfig::start_config`); `src/watch.rs` `roots`, `ls <root>
+[<path>]`, `mkdir <root> <path>|- <name>`, `start <root> <path>|- [<model>|-] [<agent>]` (a root by its
+number from `roots`); `tests/serve.rs` the start tests with a stand-in tmux script. `nix/home-manager-hub.nix`
+options `roots`, `models`, `defaultModel`, `tmuxSession`, `claudeArgs`.
