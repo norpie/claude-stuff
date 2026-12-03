@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 use claude_hub::client::{self, Client, Credentials, Update, Ws};
 use claude_hub::pairing::{Fingerprint, Pairing};
 use claude_hub::protocol::{
-    Action, ClientMsg, CommandInfo, CommandStatus, Event, HistoryPage, QuestionOutcome, Resume,
-    ServerMsg,
+    Action, ClientMsg, CommandInfo, CommandStatus, Event, FolderListing, HistoryPage,
+    QuestionOutcome, Resume, ServerMsg, StartInfo, StartStatus,
 };
 use claude_hub::server::{Config, Handle, serve, serve_with_projects};
 use futures_util::{SinkExt, StreamExt};
@@ -1325,5 +1325,312 @@ async fn history_before_the_login_is_refused() {
     )
     .await;
     assert_eq!(refused(&next_msg(&mut ws).await), "bad_message");
+    hub.handle.stop().await;
+}
+
+/// A stand-in for tmux: logs each call's arguments, a line each, and answers as tmux would. The
+/// session exists once `new-session` ran.
+const FAKE_TMUX: &str = r#"#!/bin/sh
+dir=$(dirname "$0")
+printf '%s\n' "$*" >> "$dir/tmux.log"
+case "$1" in
+  has-session) test -e "$dir/has-session" ;;
+  new-session) touch "$dir/has-session"; echo '%7' ;;
+  new-window) echo '%8' ;;
+  send-keys) exit 0 ;;
+  capture-pane) printf 'fish: Unknown command: claude\n\n$ \n' ;;
+  *) echo "unknown command $1" >&2; exit 1 ;;
+esac
+"#;
+
+struct StartHub {
+    hub: Hub,
+    root: PathBuf,
+    tools: PathBuf,
+}
+
+async fn start_hub() -> StartHub {
+    use claude_hub::server::start::StartConfig;
+    use claude_hub::server::{Options, serve_with};
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    std::fs::create_dir_all(root.join("proj/.git")).unwrap();
+    std::fs::write(root.join("proj/.git/HEAD"), "ref: refs/heads/dev\n").unwrap();
+    std::fs::create_dir_all(root.join("proj/.claude/agents")).unwrap();
+    std::fs::write(
+        root.join("proj/.claude/agents/helper.md"),
+        "---\nname: helper\ndescription: Helps.\n---\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("outside")).unwrap();
+    let tools = dir.path().join("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    let tmux = tools.join("tmux");
+    std::fs::write(&tmux, FAKE_TMUX).unwrap();
+    std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let socket = dir.path().join("mod.sock");
+    let state_dir = dir.path().join("state");
+    let start = StartConfig {
+        roots: vec![root.clone()],
+        models: vec!["opus".into(), "haiku".into()],
+        tmux: tmux.display().to_string(),
+        tmux_session: "hub-test".into(),
+        claude_args: vec!["--settings".into(), r#"{"x":false}"#.into()],
+        hello_timeout: Duration::from_millis(500),
+        ..StartConfig::default()
+    };
+    let handle = serve_with(
+        config(&socket, &state_dir, Duration::from_secs(1)),
+        Options {
+            projects_dir: None,
+            start,
+        },
+    )
+    .await
+    .unwrap();
+    StartHub {
+        hub: Hub {
+            handle,
+            socket,
+            state_dir,
+            _dir: dir,
+        },
+        root: root.canonicalize().unwrap(),
+        tools,
+    }
+}
+
+/// The next message that `pick` takes, skipping others.
+async fn next_where<T>(ws: &mut Ws, mut pick: impl FnMut(ServerMsg) -> Option<T>) -> T {
+    loop {
+        if let Some(found) = pick(next_msg(ws).await) {
+            return found;
+        }
+    }
+}
+
+async fn next_start(ws: &mut Ws, id: &str) -> StartInfo {
+    next_where(ws, |m| match m {
+        ServerMsg::Start(s) if s.start_id == id => Some(s),
+        _ => None,
+    })
+    .await
+}
+
+async fn failed_start(ws: &mut Ws, id: &str) -> StartInfo {
+    next_where(ws, |m| match m {
+        ServerMsg::Start(s) if s.start_id == id && s.status == StartStatus::Failed => Some(s),
+        _ => None,
+    })
+    .await
+}
+
+fn start_msg(id: &str, root: &str, path: &str, model: Option<&str>) -> ClientMsg {
+    ClientMsg::Start {
+        start_id: id.into(),
+        root: root.into(),
+        path: path.into(),
+        model: model.map(Into::into),
+        agent: None,
+    }
+}
+
+async fn list(ws: &mut Ws, root: &str, path: &str) -> FolderListing {
+    let msg = ClientMsg::Folder {
+        root: root.into(),
+        path: path.into(),
+    };
+    send(ws, &msg).await;
+    next_where(ws, |m| match m {
+        ServerMsg::Folder(f) => Some(f),
+        _ => None,
+    })
+    .await
+}
+
+async fn mkdir(ws: &mut Ws, root: &str, path: &str, name: &str) -> Option<String> {
+    let msg = ClientMsg::CreateFolder {
+        root: root.into(),
+        path: path.into(),
+        name: name.into(),
+    };
+    send(ws, &msg).await;
+    next_where(ws, |m| match m {
+        ServerMsg::FolderCreated(c) => Some(c.reason),
+        _ => None,
+    })
+    .await
+}
+
+#[tokio::test]
+async fn folders_under_a_root_are_listed_and_created_and_nothing_outside() {
+    let StartHub { hub, root, .. } = start_hub().await;
+    let mut ws = connect(&hub).await;
+    send(&mut ws, &ClientMsg::Roots).await;
+    let options = next_where(&mut ws, |m| match m {
+        ServerMsg::Roots(o) => Some(o),
+        _ => None,
+    })
+    .await;
+    assert_eq!(options.models, ["opus", "haiku"]);
+    let given = options.roots[0].clone();
+
+    let top = list(&mut ws, &given, "").await;
+    assert_eq!(top.reason, None);
+    assert_eq!(top.folders.len(), 1);
+    assert_eq!(top.folders[0].name, "proj");
+    assert_eq!(top.folders[0].branch.as_deref(), Some("dev"));
+    let proj = list(&mut ws, &given, "proj").await;
+    assert!(proj.git);
+    assert_eq!(proj.agents[0].name, "helper");
+    let reason = |l: FolderListing| l.reason.unwrap_or_default();
+    assert_eq!(
+        reason(list(&mut ws, &given, "../outside").await),
+        "bad_path"
+    );
+    assert_eq!(reason(list(&mut ws, &given, "nope").await), "not_found");
+    assert_eq!(reason(list(&mut ws, "/", "").await), "unknown_root");
+
+    assert_eq!(mkdir(&mut ws, &given, "proj", "new").await, None);
+    assert!(root.join("proj/new").is_dir());
+    assert_eq!(
+        mkdir(&mut ws, &given, "proj", "new").await.as_deref(),
+        Some("exists")
+    );
+    assert_eq!(
+        mkdir(&mut ws, &given, "", "../x").await.as_deref(),
+        Some("bad_name")
+    );
+    assert_eq!(
+        mkdir(&mut ws, &given, "..", "x").await.as_deref(),
+        Some("bad_path")
+    );
+    assert_eq!(
+        mkdir(&mut ws, "/tmp", "", "x").await.as_deref(),
+        Some("unknown_root")
+    );
+    assert!(!root.parent().unwrap().join("x").exists());
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_start_types_claude_into_a_new_pane_and_turns_ready_on_its_hello() {
+    let StartHub { hub, root, tools } = start_hub().await;
+    let mut ws = connect(&hub).await;
+    let given = root.display().to_string();
+    let tmux_log = || std::fs::read_to_string(tools.join("tmux.log")).unwrap_or_default();
+
+    send(&mut ws, &start_msg("s1", &given, "proj", Some("haiku"))).await;
+    let first = next_start(&mut ws, "s1").await;
+    assert_eq!(first.status, StartStatus::Starting);
+    assert_eq!(first.by.as_deref(), Some("test"));
+    let launched = next_where(&mut ws, |m| match m {
+        ServerMsg::Start(s) if s.status == StartStatus::Launched => Some(s),
+        _ => None,
+    })
+    .await;
+    assert_eq!(launched.tmux_pane.as_deref(), Some("%7"));
+    let session_id = launched.session_id.clone().unwrap();
+    let dir = root.join("proj").display().to_string();
+    assert_eq!(
+        tmux_log().lines().collect::<Vec<_>>(),
+        [
+            "has-session -t =hub-test".to_string(),
+            format!("new-session -d -P -F #{{pane_id}} -s hub-test -c {dir} -n proj"),
+            format!(
+                "send-keys -t %7 -l claude --session-id {session_id} --model haiku --settings '{{\"x\":false}}'"
+            ),
+            "send-keys -t %7 Enter".to_string(),
+        ]
+    );
+
+    let mut said_hello = hello(&session_id);
+    said_hello["tmux_pane"] = json!("%7");
+    post(&hub.socket, "/mod/hello", said_hello, true).await;
+    let mut seen_session = false;
+    let ready = next_where(&mut ws, |m| match m {
+        ServerMsg::Event {
+            event: Event::SessionUpdated(info),
+            ..
+        } => {
+            assert_eq!(info.session_id, session_id);
+            seen_session = true;
+            None
+        }
+        ServerMsg::Start(s) => Some(s),
+        _ => None,
+    })
+    .await;
+    assert!(seen_session, "the session shows before its start is ready");
+    assert_eq!(ready.status, StartStatus::Ready);
+
+    // The same id again starts nothing and comes back as it stands.
+    send(&mut ws, &start_msg("s1", &given, "proj", Some("haiku"))).await;
+    assert_eq!(next_start(&mut ws, "s1").await.status, StartStatus::Ready);
+
+    send(&mut ws, &start_msg("s2", &given, "proj", Some("gpt"))).await;
+    let reason = failed_start(&mut ws, "s2").await.reason;
+    assert_eq!(reason.as_deref(), Some("unknown_model"));
+    send(&mut ws, &start_msg("s3", &given, "..", None)).await;
+    let reason = failed_start(&mut ws, "s3").await.reason;
+    assert_eq!(reason.as_deref(), Some("bad_path"));
+    send(&mut ws, &start_msg("s4", "/", "", None)).await;
+    let reason = failed_start(&mut ws, "s4").await.reason;
+    assert_eq!(reason.as_deref(), Some("unknown_root"));
+    let agent = ClientMsg::Start {
+        start_id: "s5".into(),
+        root: given.clone(),
+        path: "proj".into(),
+        model: None,
+        agent: Some("nobody".into()),
+    };
+    send(&mut ws, &agent).await;
+    let reason = failed_start(&mut ws, "s5").await.reason;
+    assert_eq!(reason.as_deref(), Some("unknown_agent"));
+    assert_eq!(
+        tmux_log().lines().count(),
+        4,
+        "a refused start runs no tmux"
+    );
+
+    // The tmux session exists now, so the next start gets a window of it; with no hello it fails
+    // and says what the pane shows.
+    send(&mut ws, &start_msg("s6", &given, "", None)).await;
+    let failed = failed_start(&mut ws, "s6").await;
+    assert_eq!(failed.reason.as_deref(), Some("no_hello"));
+    assert_eq!(failed.tmux_pane.as_deref(), Some("%8"));
+    assert_eq!(
+        failed.output.as_deref(),
+        Some("fish: Unknown command: claude\n$")
+    );
+    assert!(tmux_log().contains(&format!(
+        "new-window -d -P -F #{{pane_id}} -t =hub-test: -c {} -n root",
+        root.display()
+    )));
+    // A hello after the timeout still makes it ready.
+    let late = failed.session_id.unwrap();
+    post(&hub.socket, "/mod/hello", hello(&late), true).await;
+    let ready = next_start(&mut ws, "s6").await;
+    assert_eq!((ready.status, ready.reason), (StartStatus::Ready, None));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn with_no_roots_starting_is_off() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut ws = connect(&hub).await;
+    send(&mut ws, &ClientMsg::Roots).await;
+    let options = next_where(&mut ws, |m| match m {
+        ServerMsg::Roots(o) => Some(o),
+        _ => None,
+    })
+    .await;
+    assert!(options.roots.is_empty());
+    send(&mut ws, &start_msg("s", "/tmp", "", None)).await;
+    let reason = failed_start(&mut ws, "s").await.reason;
+    assert_eq!(reason.as_deref(), Some("off"));
     hub.handle.stop().await;
 }

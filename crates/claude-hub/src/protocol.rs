@@ -440,6 +440,123 @@ pub enum ServerMsg {
     Command(CommandInfo),
     /// Answers `ClientMsg::History`, to the sender alone.
     History(HistoryPage),
+    /// Answers `ClientMsg::Roots`, to the sender alone.
+    Roots(StartOptions),
+    /// Answers `ClientMsg::Folder`, to the sender alone.
+    Folder(FolderListing),
+    /// Answers `ClientMsg::CreateFolder`, to the sender alone.
+    FolderCreated(FolderCreated),
+    /// A start's state: to every client on each change; to the sender alone when it was sent again.
+    Start(StartInfo),
+}
+
+/// Where sessions can be started and with what.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StartOptions {
+    /// The roots from the hub's config, as absolute paths; empty when starting is off.
+    pub roots: Vec<String>,
+    /// The models a start may name.
+    pub models: Vec<String>,
+    /// What a start without a model gets; absent: claude's own default.
+    #[serde(default)]
+    pub default_model: Option<String>,
+}
+
+/// A folder's subfolders, its git state and the agents a session there can run as.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderListing {
+    pub root: String,
+    /// Under the root, `/`-separated; empty for the root itself.
+    pub path: String,
+    /// Sorted by name; hidden ones left out.
+    pub folders: Vec<FolderEntry>,
+    /// This folder is a git repo's top (it has a `.git`).
+    #[serde(default)]
+    pub git: bool,
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// The folder's and its parents' (up to the root) project agents, then the user's; one per name.
+    #[serde(default)]
+    pub agents: Vec<AgentChoice>,
+    /// Set when there is no listing: `unknown_root`, `bad_path` (not a plain path under the root),
+    /// `not_found`, `not_a_folder` or `read_failed`.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderEntry {
+    pub name: String,
+    #[serde(default)]
+    pub git: bool,
+    /// The checked-out branch, or the commit's first 12 hex digits when detached.
+    #[serde(default)]
+    pub branch: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentChoice {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// `project` or `user`.
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderCreated {
+    pub root: String,
+    /// The parent, under the root.
+    pub path: String,
+    pub name: String,
+    /// Set when it wasn't created: `unknown_root`, `bad_path`, `not_found`, `not_a_folder`,
+    /// `bad_name` (not one plain name, or hidden), `exists` or `create_failed`.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartStatus {
+    /// Checked and being started.
+    Starting,
+    /// `claude` was typed into its tmux pane; waiting for the session's mod to say hello.
+    Launched,
+    /// The session's mod said hello: it is on the board.
+    Ready,
+    /// `reason` says why. A session that says hello later still turns `ready`.
+    Failed,
+}
+
+/// A session the hub was asked to start, and where that stands.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StartInfo {
+    pub start_id: String,
+    pub root: String,
+    pub path: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub agent: Option<String>,
+    pub status: StartStatus,
+    /// The id the session will have; set once the start was checked.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// The tmux pane (`%12`) the session runs in.
+    #[serde(default)]
+    pub tmux_pane: Option<String>,
+    /// `off` (no roots configured), `unknown_root`, `bad_path`, `not_found`, `not_a_folder`,
+    /// `unknown_model`, `unknown_agent`, `bad_start` (a malformed request), `tmux_failed` (tmux's
+    /// error in `output`) or `no_hello` (the pane's last lines in `output`).
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub output: Option<String>,
+    /// The name of the device that asked.
+    #[serde(default)]
+    pub by: Option<String>,
+    pub sent_ms: u64,
+    pub updated_ms: u64,
 }
 
 /// A page of a conversation's older rows, read from the session's transcript files.
@@ -502,6 +619,37 @@ pub enum ClientMsg {
         before: Option<String>,
         #[serde(default)]
         limit: Option<u32>,
+    },
+    /// After the login: asks for the roots and models. The hub answers with `ServerMsg::Roots`.
+    Roots,
+    /// After the login: lists a folder under a root (`path` empty for the root itself). The hub
+    /// answers with `ServerMsg::Folder`.
+    Folder {
+        root: String,
+        #[serde(default)]
+        path: String,
+    },
+    /// After the login: makes the folder `name` in the folder `path` under `root`. The hub answers
+    /// with `ServerMsg::FolderCreated`.
+    CreateFolder {
+        root: String,
+        #[serde(default)]
+        path: String,
+        name: String,
+    },
+    /// After the login: starts `claude` in a folder under a root, in a new window of the hub's tmux
+    /// session. `start_id` is the client's, unique per hub; the same id again is answered with that
+    /// start's state and starts nothing. `model` must be one of `StartOptions::models` and `agent`
+    /// one of the folder's `agents`. The hub answers with `ServerMsg::Start`.
+    Start {
+        start_id: String,
+        root: String,
+        #[serde(default)]
+        path: String,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        agent: Option<String>,
     },
 }
 

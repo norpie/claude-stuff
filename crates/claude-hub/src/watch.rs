@@ -13,8 +13,9 @@ use tokio::signal::unix::{SignalKind, signal};
 use crate::client::{self, Client, Credentials, Update};
 use crate::pairing::Pairing;
 use crate::protocol::{
-    Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, HistoryPage,
-    HubInfo, OpenQuestion, Question, QuestionOutcome, ServerMsg, SessionInfo, SessionState,
+    Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, FolderCreated,
+    FolderListing, HistoryPage, HubInfo, OpenQuestion, Question, QuestionOutcome, ServerMsg,
+    SessionInfo, SessionState, StartInfo, StartOptions, StartStatus,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -329,6 +330,118 @@ fn command_line(c: &CommandInfo, tz: &TimeZone) -> String {
     line
 }
 
+fn folder_name(root: &str, path: &str) -> String {
+    if path.is_empty() {
+        root.to_string()
+    } else {
+        format!("{}/{path}", root.trim_end_matches('/'))
+    }
+}
+
+fn roots_lines(options: &StartOptions) -> Vec<String> {
+    if options.roots.is_empty() {
+        return vec!["roots: none, starting is off".to_string()];
+    }
+    let mut out: Vec<String> = options
+        .roots
+        .iter()
+        .enumerate()
+        .map(|(i, r)| format!("root {} {r}", i + 1))
+        .collect();
+    out.push(format!(
+        "models: {} (default: {})",
+        options.models.join(" "),
+        options.default_model.as_deref().unwrap_or("claude's own")
+    ));
+    out
+}
+
+fn git_mark(git: bool, branch: Option<&str>) -> String {
+    match (git, branch) {
+        (true, Some(b)) => format!(" @{b}"),
+        (true, None) => " (git)".to_string(),
+        (false, _) => String::new(),
+    }
+}
+
+fn folder_lines(listing: &FolderListing) -> Vec<String> {
+    let name = folder_name(&listing.root, &listing.path);
+    if let Some(reason) = &listing.reason {
+        return vec![format!("folder {name} refused: {reason}")];
+    }
+    let mut out = vec![format!(
+        "folder {name}{}: {} folders, {} agents",
+        git_mark(listing.git, listing.branch.as_deref()),
+        listing.folders.len(),
+        listing.agents.len()
+    )];
+    out.extend(
+        listing
+            .folders
+            .iter()
+            .map(|f| format!("  {}/{}", f.name, git_mark(f.git, f.branch.as_deref()))),
+    );
+    out.extend(listing.agents.iter().map(|a| {
+        format!(
+            "  agent {} ({}) {}",
+            a.name,
+            a.source,
+            one_line(&a.description, 80)
+        )
+        .trim_end()
+        .to_string()
+    }));
+    out
+}
+
+fn created_line(created: &FolderCreated) -> String {
+    let name = folder_name(&folder_name(&created.root, &created.path), &created.name);
+    match &created.reason {
+        None => format!("created {name}"),
+        Some(reason) => format!("mkdir {name} refused: {reason}"),
+    }
+}
+
+fn start_lines(start: &StartInfo, tz: &TimeZone) -> Vec<String> {
+    let status = match start.status {
+        StartStatus::Starting => "starting",
+        StartStatus::Launched => "launched",
+        StartStatus::Ready => "ready",
+        StartStatus::Failed => "failed",
+    };
+    let mut line = format!(
+        "{} start {} {status} in {}",
+        clock(start.updated_ms, tz, "%H:%M:%S"),
+        start.start_id,
+        folder_name(&start.root, &start.path)
+    );
+    for (what, value) in [
+        ("model", &start.model),
+        ("agent", &start.agent),
+        ("session", &start.session_id),
+        ("pane", &start.tmux_pane),
+    ] {
+        if let Some(value) = value {
+            line = format!("{line} {what} {value}");
+        }
+    }
+    if let Some(reason) = &start.reason {
+        line = format!("{line}: {reason}");
+    }
+    if let Some(by) = &start.by {
+        line = format!("{line} (from {by})");
+    }
+    let mut out = vec![line];
+    out.extend(
+        start
+            .output
+            .iter()
+            .flat_map(|o| o.lines())
+            .map(|l| format!("  | {l}")),
+    );
+    out
+}
+
 fn history_lines(page: &HistoryPage, tz: &TimeZone) -> Vec<String> {
     let whose = page.agent_id.as_deref().map_or("main", short);
     let before = page.before.as_deref().map_or("the end", short);
@@ -381,6 +494,10 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
         }],
         ServerMsg::Command(c) => vec![command_line(c, tz)],
         ServerMsg::History(page) => history_lines(page, tz),
+        ServerMsg::Roots(options) => roots_lines(options),
+        ServerMsg::Folder(listing) => folder_lines(listing),
+        ServerMsg::FolderCreated(created) => vec![created_line(created)],
+        ServerMsg::Start(start) => start_lines(start, tz),
         ServerMsg::Welcome { .. } | ServerMsg::Resumed { .. } | ServerMsg::Refused { .. } => {
             Vec::new()
         }
@@ -391,6 +508,8 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
 #[derive(Debug, Default)]
 pub struct Known {
     sessions: BTreeMap<String, BTreeSet<String>>,
+    /// From the last `Roots`, for `ls`, `mkdir` and `start` to name a root by its number.
+    roots: Vec<String>,
 }
 
 /// The one id that is `id`, or starts or ends with it.
@@ -417,6 +536,7 @@ fn resolve<'a>(
 impl Known {
     pub fn note(&mut self, msg: &ServerMsg) {
         match msg {
+            ServerMsg::Roots(options) => self.roots = options.roots.clone(),
             ServerMsg::Snapshot { sessions, .. } => {
                 self.sessions = sessions
                     .iter()
@@ -447,12 +567,17 @@ impl Known {
 
     /// `prompt <session> <text>`, `abort <session>`, `note <session> <agent> <text>` or `history
     /// <session> [<agent>|main] [<before>|-] [<limit>]`, ids as a unique start or end (`history`
-    /// also takes a full id the watch hasn't seen); `None` when the line is none of these.
+    /// also takes a full id the watch hasn't seen), or one of `parse_start`'s; `None` when the line
+    /// is none of these. `command_id` is also a start's id.
     pub fn parse(&self, line: &str, command_id: &str) -> Option<Result<ClientMsg, String>> {
         let line = line.trim();
         let (verb, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-        if verb == "history" {
-            return Some(self.parse_history(rest));
+        match verb {
+            "history" => return Some(self.parse_history(rest)),
+            "roots" | "ls" | "mkdir" | "start" => {
+                return Some(self.parse_start(verb, rest, command_id));
+            }
+            _ => {}
         }
         let usage = match verb {
             "prompt" => "usage: prompt <session> <text>",
@@ -461,6 +586,52 @@ impl Known {
             _ => return None,
         };
         Some(self.parse_command(verb, rest.trim(), command_id, usage))
+    }
+
+    /// A root by its number in the last `roots` reply, or as written.
+    fn root(&self, given: &str) -> String {
+        given
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| self.roots.get(n.wrapping_sub(1)))
+            .cloned()
+            .unwrap_or_else(|| given.to_string())
+    }
+
+    /// `roots`, `ls <root> [<path>]`, `mkdir <root> <path>|- <name>` or `start <root> <path>|-
+    /// [<model>|-] [<agent>]`; a root by its number or in full.
+    fn parse_start(&self, verb: &str, rest: &str, start_id: &str) -> Result<ClientMsg, String> {
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        let path = |i: usize| {
+            words
+                .get(i)
+                .filter(|p| **p != "-")
+                .map_or_else(String::new, |p| p.to_string())
+        };
+        let given = |i: usize| words.get(i).filter(|w| **w != "-").map(|w| w.to_string());
+        match (verb, words.len()) {
+            ("roots", 0) => Ok(ClientMsg::Roots),
+            ("ls", 1..=2) => Ok(ClientMsg::Folder {
+                root: self.root(words[0]),
+                path: path(1),
+            }),
+            ("mkdir", 3) => Ok(ClientMsg::CreateFolder {
+                root: self.root(words[0]),
+                path: path(1),
+                name: words[2].to_string(),
+            }),
+            ("start", 1..=4) => Ok(ClientMsg::Start {
+                start_id: start_id.to_string(),
+                root: self.root(words[0]),
+                path: path(1),
+                model: given(2),
+                agent: given(3),
+            }),
+            ("roots", _) => Err("usage: roots".to_string()),
+            ("ls", _) => Err("usage: ls <root> [<path>]".to_string()),
+            ("mkdir", _) => Err("usage: mkdir <root> <path>|- <name>".to_string()),
+            _ => Err("usage: start <root> <path>|- [<model>|-] [<agent>]".to_string()),
+        }
     }
 
     fn parse_history(&self, rest: &str) -> Result<ClientMsg, String> {
@@ -749,7 +920,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
                         .unwrap_or_else(|| questions.parse(&line));
                     match parsed {
                         Ok(msg) => {
-                            if matches!(msg, ClientMsg::Command { .. }) {
+                            if matches!(msg, ClientMsg::Command { .. } | ClientMsg::Start { .. }) {
                                 sent += 1;
                             }
                             let _ = outbox.send(msg);

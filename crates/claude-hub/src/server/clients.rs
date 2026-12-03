@@ -16,13 +16,13 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
-use super::{Shared, now_ms, short};
+use super::{Shared, now_ms, short, start};
 use crate::history::{self, HistoryError, Page};
 use crate::protocol::{ClientMsg, CommandInfo, CommandStatus, HistoryPage, Resume, ServerMsg};
 use crate::state::Numbered;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// History pages one connection may have being read at once; more wait their turn.
+/// History pages and folder reads one connection may have running at once; more wait their turn.
 const HISTORY_READS: usize = 2;
 
 type Ws = WebSocketStream<TlsStream<TcpStream>>;
@@ -181,7 +181,13 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
     let (device_id, token) = match first {
         ClientMsg::Pair { code, name } => devices.pair(&code, &name, addr, now),
         ClientMsg::Auth { token, .. } => devices.auth(&token, addr, now),
-        ClientMsg::Answer { .. } | ClientMsg::Command { .. } | ClientMsg::History { .. } => {
+        ClientMsg::Answer { .. }
+        | ClientMsg::Command { .. }
+        | ClientMsg::History { .. }
+        | ClientMsg::Roots
+        | ClientMsg::Folder { .. }
+        | ClientMsg::CreateFolder { .. }
+        | ClientMsg::Start { .. } => {
             return Err("bad_message");
         }
     }
@@ -258,14 +264,14 @@ fn events_catch_up(
     (vec![state.snapshot()], rx, seq, "snapshot".to_string())
 }
 
-/// A message after the login; what to answer the sender alone. Anything but an answer or a command
-/// is ignored, so a newer client's messages don't end the connection.
-/// Where a connection's replies that take a while (history pages) come back to it.
+/// Where a connection's replies that take a while (history pages, folders) come back to it.
 struct Later {
     replies: mpsc::Sender<ServerMsg>,
     reads: Arc<Semaphore>,
 }
 
+/// A message after the login; what to answer the sender alone. A message it doesn't know is
+/// ignored, so a newer client's messages don't end the connection.
 fn handle(sh: &Arc<Shared>, text: &str, device_name: &str, later: &Later) -> Option<ServerMsg> {
     match serde_json::from_str(text) {
         Ok(ClientMsg::History {
@@ -296,7 +302,49 @@ fn handle(sh: &Arc<Shared>, text: &str, device_name: &str, later: &Later) -> Opt
             command_id,
             action,
         }) => command(sh, session_id, command_id, action, device_name),
+        Ok(ClientMsg::Roots) => Some(ServerMsg::Roots(sh.start.options())),
+        Ok(ClientMsg::Folder { root, path }) => {
+            later.blocking(sh, move |sh| {
+                ServerMsg::Folder(start::listing(&sh.start, root, path))
+            });
+            None
+        }
+        Ok(ClientMsg::CreateFolder { root, path, name }) => {
+            later.blocking(sh, move |sh| {
+                ServerMsg::FolderCreated(start::create_folder(&sh.start, root, path, name))
+            });
+            None
+        }
+        Ok(ClientMsg::Start {
+            start_id,
+            root,
+            path,
+            model,
+            agent,
+        }) => start::request(sh, start_id, root, path, model, agent, device_name)
+            .map(ServerMsg::Start),
         _ => None,
+    }
+}
+
+impl Later {
+    /// Runs `answer` on a blocking thread, as one of the connection's reads, and sends its result.
+    fn blocking(
+        &self,
+        sh: &Arc<Shared>,
+        answer: impl FnOnce(&Shared) -> ServerMsg + Send + 'static,
+    ) {
+        let sh = sh.clone();
+        let replies = self.replies.clone();
+        let reads = self.reads.clone();
+        tokio::spawn(async move {
+            let Ok(_permit) = reads.acquire_owned().await else {
+                return;
+            };
+            if let Ok(msg) = tokio::task::spawn_blocking(move || answer(&sh)).await {
+                let _ = replies.send(msg).await;
+            }
+        });
     }
 }
 
@@ -495,7 +543,11 @@ async fn session(
         ClientMsg::Pair { .. }
         | ClientMsg::Answer { .. }
         | ClientMsg::Command { .. }
-        | ClientMsg::History { .. } => None,
+        | ClientMsg::History { .. }
+        | ClientMsg::Roots
+        | ClientMsg::Folder { .. }
+        | ClientMsg::CreateFolder { .. }
+        | ClientMsg::Start { .. } => None,
     };
     let paired = matches!(first, ClientMsg::Pair { .. });
 
@@ -548,6 +600,7 @@ async fn session(
         }
     }
 
+    let mut starts = sh.starts_tx.subscribe();
     let (replies, mut later_replies) = mpsc::channel(16);
     let later = Later {
         replies,
@@ -605,6 +658,15 @@ async fn session(
                         }
                     }
                 }
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+            change = starts.recv() => match change {
+                Ok(s) => {
+                    if !send(&mut ws, &ServerMsg::Start(s)).await {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => break,
             },
             true = stopping(&mut closing) => {

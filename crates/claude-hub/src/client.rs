@@ -499,7 +499,11 @@ impl Client {
             | ServerMsg::Refused { .. }
             | ServerMsg::AnswerResult { .. }
             | ServerMsg::Command(_)
-            | ServerMsg::History(_) => {}
+            | ServerMsg::History(_)
+            | ServerMsg::Roots(_)
+            | ServerMsg::Folder(_)
+            | ServerMsg::FolderCreated(_)
+            | ServerMsg::Start(_) => {}
         }
     }
 

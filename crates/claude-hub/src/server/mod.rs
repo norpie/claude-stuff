@@ -29,13 +29,16 @@ mod clients;
 pub mod config;
 pub mod ctl;
 pub mod devices;
+pub mod folders;
+pub mod start;
 pub mod tls;
 
+use self::start::{StartConfig, Starts};
 use crate::history::Anchors;
 use crate::pairing::Fingerprint;
 use crate::protocol::{
     AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello, HubInfo,
-    ModEvent, ModReply,
+    ModEvent, ModReply, StartInfo,
 };
 use crate::state::{Numbered, State};
 use crate::title::TitleReader;
@@ -153,6 +156,12 @@ struct Shared {
     /// Where Claude Code keeps transcripts, one folder per project.
     projects_dir: Option<PathBuf>,
     anchors: Mutex<Anchors>,
+    start: StartConfig,
+    starts: Mutex<Starts>,
+    /// Start changes, to every client; outside the numbered events.
+    starts_tx: broadcast::Sender<StartInfo>,
+    /// Held while a start runs tmux.
+    launching: tokio::sync::Mutex<()>,
 }
 
 impl Shared {
@@ -182,6 +191,24 @@ impl Shared {
 
     fn anchors(&self) -> MutexGuard<'_, Anchors> {
         self.anchors.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn starts(&self) -> MutexGuard<'_, Starts> {
+        self.starts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn publish_start(&self, start: StartInfo) {
+        eprintln!(
+            "start {}: {:?}{}",
+            start.start_id,
+            start.status,
+            start
+                .reason
+                .as_deref()
+                .map(|r| format!(" ({r})"))
+                .unwrap_or_default()
+        );
+        let _ = self.starts_tx.send(start);
     }
 
     fn addresses(&self) -> Vec<String> {
@@ -282,6 +309,30 @@ pub async fn serve_with_projects(
     config: Config,
     projects_dir: Option<PathBuf>,
 ) -> anyhow::Result<Handle> {
+    serve_with(
+        config,
+        Options {
+            projects_dir,
+            start: StartConfig::default(),
+        },
+    )
+    .await
+}
+
+/// What [`serve_with`] takes beside the [`Config`].
+pub struct Options {
+    /// Where transcripts are looked for (see [`default_projects_dir`]).
+    pub projects_dir: Option<PathBuf>,
+    /// Roots, models and tmux for starting sessions; no roots: starting is off.
+    pub start: StartConfig,
+}
+
+/// [`serve`] with the options a plain [`Config`] doesn't carry.
+pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Handle> {
+    let Options {
+        projects_dir,
+        start,
+    } = options;
     let keys = HubKeys::load_or_create(&config.state_dir, &config.machine)?;
     let tls = keys.server_config()?;
     let devices_path = config.state_dir.join("clients.json");
@@ -324,6 +375,10 @@ pub async fn serve_with_projects(
         transcripts: Mutex::new(HashMap::new()),
         projects_dir,
         anchors: Mutex::new(Anchors::default()),
+        start,
+        starts: Mutex::new(Starts::default()),
+        starts_tx: broadcast::channel(BROADCAST_CAPACITY).0,
+        launching: tokio::sync::Mutex::new(()),
     });
     eprintln!("mod socket {}", config.socket.display());
     eprintln!(
@@ -409,6 +464,7 @@ async fn mod_hello(
 ) -> Result<Json<ModReply>, ApiError> {
     let hello: Hello = parse(&body)?;
     let id = hello.session_id.clone();
+    let pane = hello.tmux_pane.clone();
     if let Some(path) = &hello.transcript_path {
         sh.transcripts().insert(id.clone(), PathBuf::from(path));
         let mut titles = sh.titles();
@@ -429,6 +485,12 @@ async fn mod_hello(
     }
     sh.publish(out);
     sh.publish_commands(&mut state);
+    drop(state);
+    // After the session's own event, so a client knows the session when its start turns ready.
+    let started = sh.starts().hello(&id, pane.as_deref(), now_ms());
+    if let Some(start) = started {
+        sh.publish_start(start);
+    }
     Ok(reply(true))
 }
 

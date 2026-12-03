@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde::Deserialize;
 
+use super::folders::expand_home;
+use super::start::StartConfig;
+
 /// `config.toml`; every key is optional and a flag overrides it.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -18,6 +21,22 @@ pub struct FileConfig {
     /// What clients should try, in order: `host`, `host:port` or an IP address.
     pub addresses: Vec<String>,
     pub state_dir: Option<PathBuf>,
+    /// Folders sessions may be started under; `~/` is the home folder. None: starting is off.
+    pub roots: Vec<String>,
+    /// The models a client may pick; empty: `opus`, `sonnet`, `haiku`.
+    pub models: Vec<String>,
+    /// The model of a start that names none; unset: claude's own default.
+    pub default_model: Option<String>,
+    /// The tmux session started sessions go in (default `claude-hub`).
+    pub tmux_session: Option<String>,
+    /// A tmux server socket (`tmux -S`); unset: the user's default server.
+    pub tmux_socket: Option<String>,
+    /// The tmux command, run by the hub (default `tmux` from PATH).
+    pub tmux: Option<String>,
+    /// The claude command, typed into the new pane's shell (default `claude`).
+    pub claude: Option<String>,
+    /// Arguments added after the hub's own on every started `claude`.
+    pub claude_args: Vec<String>,
 }
 
 impl FileConfig {
@@ -104,6 +123,36 @@ pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> anyhow::Result<()> 
     result.with_context(|| format!("can't write {}", path.display()))
 }
 
+impl FileConfig {
+    /// The start options, `~/` expanded under `home`.
+    pub fn start_config(&self, home: Option<&Path>) -> anyhow::Result<StartConfig> {
+        let path = |p: &str| {
+            expand_home(p, home)
+                .with_context(|| format!("{p} in the config is not an absolute or `~/` path"))
+        };
+        let defaults = StartConfig::default();
+        Ok(StartConfig {
+            roots: self
+                .roots
+                .iter()
+                .map(|r| path(r))
+                .collect::<anyhow::Result<_>>()?,
+            models: if self.models.is_empty() {
+                defaults.models
+            } else {
+                self.models.clone()
+            },
+            default_model: self.default_model.clone(),
+            tmux_session: self.tmux_session.clone().unwrap_or(defaults.tmux_session),
+            tmux_socket: self.tmux_socket.as_deref().map(path).transpose()?,
+            tmux: self.tmux.clone().unwrap_or(defaults.tmux),
+            claude: self.claude.clone().unwrap_or(defaults.claude),
+            claude_args: self.claude_args.clone(),
+            ..defaults
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,11 +198,46 @@ mod tests {
         assert_eq!(cfg.state_dir, Some(PathBuf::from("/s")));
 
         assert_eq!(FileConfig::parse("").unwrap(), FileConfig::default());
+        let start = FileConfig::parse("").unwrap().start_config(None).unwrap();
+        assert!(start.roots.is_empty());
+        assert_eq!(start.models, ["opus", "sonnet", "haiku"]);
+        assert_eq!(
+            (start.tmux_session.as_str(), start.tmux.as_str()),
+            ("claude-hub", "tmux")
+        );
         assert!(FileConfig::parse("lisen = 1").is_err());
 
         let dir = tempfile::tempdir().unwrap();
         let missing = FileConfig::load(&dir.path().join("none.toml")).unwrap();
         assert_eq!(missing, FileConfig::default());
+    }
+
+    #[test]
+    fn the_start_keys_parse_and_roots_must_be_absolute() {
+        let cfg = FileConfig::parse(
+            "roots = [\"~/repos\", \"/srv/work\"]\nmodels = [\"opus\", \"haiku\"]\ndefault_model = \"opus\"\ntmux_session = \"hub\"\ntmux_socket = \"~/t.sock\"\ntmux = \"/bin/tmux\"\nclaude = \"/bin/claude\"\nclaude_args = [\"--permission-mode\", \"bypassPermissions\"]\n",
+        )
+        .unwrap();
+        let start = cfg.start_config(Some(Path::new("/home/u"))).unwrap();
+        assert_eq!(
+            start.roots,
+            [PathBuf::from("/home/u/repos"), PathBuf::from("/srv/work")]
+        );
+        assert_eq!(start.models, ["opus", "haiku"]);
+        assert_eq!(start.default_model.as_deref(), Some("opus"));
+        assert_eq!(start.tmux_session, "hub");
+        assert_eq!(start.tmux_socket, Some(PathBuf::from("/home/u/t.sock")));
+        assert_eq!(
+            (start.tmux.as_str(), start.claude.as_str()),
+            ("/bin/tmux", "/bin/claude")
+        );
+        assert_eq!(
+            start.claude_args,
+            ["--permission-mode", "bypassPermissions"]
+        );
+
+        let relative = FileConfig::parse("roots = [\"repos\"]").unwrap();
+        assert!(relative.start_config(Some(Path::new("/home/u"))).is_err());
     }
 
     #[test]

@@ -5,9 +5,11 @@ use anyhow::{Context, anyhow, bail};
 use clap::{Parser, Subcommand};
 use claude_hub::pairing::Pairing;
 use claude_hub::server::config::{FileConfig, default_config_path, default_state_dir};
+use claude_hub::server::start::default_user_agents;
 use claude_hub::server::{
     Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, DEFAULT_LISTEN, DEFAULT_PAIR_TTL, DEFAULT_POLL_HOLD,
-    DEFAULT_REFUSE_DELAY, ctl, default_machine, default_socket, now_ms, serve,
+    DEFAULT_REFUSE_DELAY, Options, ctl, default_machine, default_projects_dir, default_socket,
+    now_ms, serve_with,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -160,6 +162,9 @@ async fn main() -> anyhow::Result<()> {
                 Some(path) => FileConfig::load(&path)?,
                 None => FileConfig::default(),
             };
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let mut start = file.start_config(home.as_deref())?;
+            start.user_agents = default_user_agents();
             let state_dir = state_dir
                 .or(file.state_dir)
                 .or_else(default_state_dir)
@@ -174,17 +179,23 @@ async fn main() -> anyhow::Result<()> {
                 addresses
             };
             let socket = local_socket(mod_socket)?;
-            let handle = serve(Config {
-                socket,
-                listen,
-                machine: machine.or(file.machine).unwrap_or_else(default_machine),
-                poll_hold: DEFAULT_POLL_HOLD,
-                state_dir,
-                addresses,
-                pair_ttl: DEFAULT_PAIR_TTL,
-                refuse_delay: DEFAULT_REFUSE_DELAY,
-                first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
-            })
+            let handle = serve_with(
+                Config {
+                    socket,
+                    listen,
+                    machine: machine.or(file.machine).unwrap_or_else(default_machine),
+                    poll_hold: DEFAULT_POLL_HOLD,
+                    state_dir,
+                    addresses,
+                    pair_ttl: DEFAULT_PAIR_TTL,
+                    refuse_delay: DEFAULT_REFUSE_DELAY,
+                    first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
+                },
+                Options {
+                    projects_dir: default_projects_dir(),
+                    start,
+                },
+            )
             .await?;
             let mut term = signal(SignalKind::terminate()).context("can't watch SIGTERM")?;
             tokio::select! {
