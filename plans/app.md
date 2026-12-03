@@ -24,12 +24,29 @@ Remote Control.
    the user reads the context and answers when ready.
 5. **Actions, sessions, usage, alerts:** as in `plans/hub.md` decisions 6, 8, 9, 10 and 11.
 
+6. **Transcripts (user, 2026-12-03).** Prompts, replies and agent reports in full; each tool call one line
+   (tool, target, ok or failed) that expands to its input and output; thinking hidden.
+7. **Build (user, 2026-12-03).** The Android SDK and NDK come from the flake (nixpkgs' androidenv); the APK is
+   signed with the user's own key and installed with adb. No store.
+8. **First version (user, 2026-12-03).** The board, live transcripts and questions; then the rest in the
+   order of `plans/hub.md` decision 13.
+
 ## Stages
 
-Not planned yet.
+Proposed by the lead, 2026-12-03.
+
+1. **A Tauri Android app on the phone.** The dev shell builds an APK from the flake, signed and installed with
+   adb, showing a screen in the desktop window's style. Can start beside `hub` stage 1. Exit: it runs on the
+   phone, built from the flake.
+2. **Pairing and the board.** Scan the QR, connect to each hub by its addresses in order, the board of sessions
+   and agents live. Needs `hub` stage 2.
+3. **Transcripts and the inbox.** Virtualized transcripts with collapsed tools, the inbox, answering a question
+   inside its transcript, the deep link from `claude-notify`'s notification. Needs `hub` stage 3. This is the
+   first version the user would use.
+4. **Actions, new sessions, usage**, each after its `hub` stage.
 
 ## Left open
 
 ## Log
 
-- 2026-12-03 Decisions 1–5 taken with the user.
+- 2026-12-03 Decisions 1–8 taken with the user.

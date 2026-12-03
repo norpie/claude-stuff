@@ -47,12 +47,39 @@ to it, with a protocol of the repo's own for the app now and the TUI later.
 11. **Notifications (user, 2026-12-03).** `claude-notify` stays for now; tapping its notification opens the app
     at that question. The hub takes notifications over later, as a milestone of its own.
 
+12. **Teams (user, 2026-12-03).** Teammates in their own panes are grouped under their lead: one entry per team
+    with the lead, its workers, and each one's subagents. How a teammate's mod learns its team is unchecked.
+13. **Order (user, 2026-12-03).** The first version the user would use: the board, live transcripts and
+    questions. Then prompts, abort and notes; then starting sessions; then usage.
+
 ## Stages
 
-Not planned yet.
+Proposed by the lead, 2026-12-03; each ends with the lint and tests, and the `app` stage that uses it follows.
+
+1. **Mod and hub, read side.** A `claude-hub` crate (the daemon, and a library with the protocol types the app
+   shares) and the mod in `plugins/hub/`. The mod reports its session (machine, folder, repo, branch, name, tmux
+   pane), agents as they appear and every row, tagged; it re-announces after a reload. The hub keeps the live
+   state and a short buffer. A test client prints it. Exit: two sessions with a subagent each show live in the
+   test client, and a mod reload doesn't lose them.
+2. **Clients: TLS, pairing, tokens.** The WebSocket on TLS with the hub's own certificate, `claude-hub pair`
+   with the QR code, refresh tokens replaced on connect, `claude-hub clients` to list and revoke, catch-up from
+   the buffer on reconnect. Exit: the test client pairs from the QR's payload, reconnects with a fresh token
+   each time, and fails once revoked.
+3. **Questions.** `AskUserQuestion` raced between the terminal and the hub, with no time limit; the open
+   questions as a list any client can answer; a late answer dropped as stale. Exit: a question answered from the
+   test client reaches the model, and one answered in the terminal leaves the list.
+4. **Packaging.** The nix package and a home-manager module (a user service, the mod enabled), deployed on mars
+   and jupiter. Exit: both machines run it from the nix build.
+5. **Actions.** Prompt, abort and a note to a subagent, sent down the mod's long-poll loop. Exit: each works
+   from the test client on a live session.
+6. **Teams and history.** Teammates grouped under their lead (first find how a teammate's mod learns its team);
+   older transcript pages on demand.
+7. **Starting sessions.** Roots in the config, folder browsing and creation, `claude` started in the hub's own
+   tmux session with a chosen model and agent.
+8. **Usage.** The local `claude-usage` daemon's figures forwarded to clients.
 
 ## Left open
 
 ## Log
 
-- 2026-12-03 Decisions 1–11 taken with the user after the probe (`briefs/done/hub-probe.md`).
+- 2026-12-03 Decisions 1–13 taken with the user after the probe (`briefs/done/hub-probe.md`).
