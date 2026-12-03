@@ -104,8 +104,8 @@
     "command": "input=$(cat); username=$(whoami); hostname=$(hostname -s); directory=$(echo \"$input\" | jq -r '.workspace.current_dir'); time=$(date +%H:%M); git_branch=\"\"; if git -C \"$directory\" rev-parse --git-dir >/dev/null 2>&1; then branch=$(git -C \"$directory\" -c gc.autodetach=false branch --show-current 2>/dev/null); if [ -n \"$branch\" ]; then git_branch=\" on $(printf '\\033[1;38;5;219m%s\\033[0m' \"$branch\")\"; fi; fi; case \"$directory\" in \"$HOME\") directory=\"~\";; \"$HOME\"/*) directory=\"~${directory#$HOME}\";; esac; printf '\\033[1;38;5;219m%s\\033[0m at \\033[1;38;5;219m%s\\033[0m in \\033[1;38;5;219m%s\\033[0m%s at \\033[1;38;5;219m%s\\033[0m' \"$username\" \"$hostname\" \"$directory\" \"$git_branch\" \"$time\""
   },
   "enabledPlugins": {
-    "pyright-lsp@claude-plugins-official": true,
-    "rust-analyzer-lsp@claude-plugins-official": true,
+    "pyright-lsp@claude-plugins-official": false,
+    "rust-analyzer-lsp@claude-plugins-official": false,
     "self-compact@claude-stuff": true
   },
   "extraKnownMarketplaces": {
