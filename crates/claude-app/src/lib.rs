@@ -4,12 +4,13 @@
 pub mod board;
 pub mod commands;
 pub mod hubs;
+pub mod starts;
 pub mod transcript;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use claude_hub::protocol::{Action, Answers};
+use claude_hub::protocol::{Action, Answers, FolderCreated, FolderListing, StartOptions};
 use tauri::{Emitter, Manager, State};
 
 use crate::hubs::{BoardView, Hubs, TranscriptKey};
@@ -90,6 +91,53 @@ fn command(
         .map_err(|e| format!("{e:#}"))
 }
 
+#[tauri::command]
+async fn start_options(hubs: State<'_, Arc<Hubs>>, hub_id: String) -> Result<StartOptions, String> {
+    hubs.start_options(&hub_id)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn list_folder(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    root: String,
+    path: String,
+) -> Result<FolderListing, String> {
+    hubs.list_folder(&hub_id, &root, &path)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn create_folder(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    root: String,
+    path: String,
+    name: String,
+) -> Result<FolderCreated, String> {
+    hubs.create_folder(&hub_id, &root, &path, &name)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Asks the hub to start a session; returns the start's id. Its progress is in the board's
+/// `starts`.
+#[tauri::command]
+fn start_session(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    root: String,
+    path: String,
+    model: Option<String>,
+    agent: Option<String>,
+) -> Result<String, String> {
+    hubs.start_session(&hub_id, &root, &path, model, agent)
+        .map_err(|e| format!("{e:#}"))
+}
+
 /// The hub a session is on, for a link that names only the session.
 #[tauri::command]
 fn hub_of_session(hubs: State<'_, Arc<Hubs>>, session_id: String) -> Option<String> {
@@ -155,6 +203,10 @@ pub fn run() {
             load_older,
             answer,
             command,
+            start_options,
+            list_folder,
+            create_folder,
+            start_session,
             hub_of_session,
             take_link,
         ])

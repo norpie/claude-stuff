@@ -571,3 +571,167 @@ async fn older_pages_through_the_hub() {
     );
     hub.handle.stop().await;
 }
+
+/// A stand-in for tmux, as in the hub's own tests: logs each call and answers as tmux would.
+const FAKE_TMUX: &str = r#"#!/bin/sh
+dir=$(dirname "$0")
+printf '%s\n' "$*" >> "$dir/tmux.log"
+case "$1" in
+  has-session) test -e "$dir/has-session" ;;
+  new-session) touch "$dir/has-session"; echo '%7' ;;
+  new-window) echo '%8' ;;
+  send-keys) exit 0 ;;
+  capture-pane) printf '$ \n' ;;
+  *) echo "unknown command $1" >&2; exit 1 ;;
+esac
+"#;
+
+/// A hub with a root to start sessions under (`proj`, a git repo with an agent) and the fake tmux.
+async fn start_hub_with_root(dir: &Path) -> (Hub, PathBuf, PathBuf) {
+    use claude_hub::server::start::StartConfig;
+    use claude_hub::server::{Options, serve_with};
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = dir.join("root");
+    std::fs::create_dir_all(root.join("proj/.git")).unwrap();
+    std::fs::write(root.join("proj/.git/HEAD"), "ref: refs/heads/dev\n").unwrap();
+    std::fs::create_dir_all(root.join("proj/.claude/agents")).unwrap();
+    std::fs::write(
+        root.join("proj/.claude/agents/helper.md"),
+        "---\nname: helper\ndescription: Helps.\n---\n",
+    )
+    .unwrap();
+    let tools = dir.join("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    let tmux = tools.join("tmux");
+    std::fs::write(&tmux, FAKE_TMUX).unwrap();
+    std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let socket = dir.join("mod.sock");
+    let config = Config {
+        socket: socket.clone(),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        machine: "testbox".into(),
+        poll_hold: Duration::from_secs(1),
+        state_dir: dir.join("state"),
+        addresses: vec!["127.0.0.1".into()],
+        pair_ttl: Duration::from_secs(300),
+        refuse_delay: Duration::from_millis(20),
+        first_message_timeout: Duration::from_millis(500),
+    };
+    let start = StartConfig {
+        roots: vec![root.clone()],
+        models: vec!["opus".into(), "haiku".into()],
+        default_model: Some("haiku".into()),
+        tmux: tmux.display().to_string(),
+        tmux_session: "app-test".into(),
+        hello_timeout: Duration::from_secs(60),
+        ..StartConfig::default()
+    };
+    let handle = serve_with(
+        config,
+        Options {
+            projects_dir: Some(dir.join("projects")),
+            start,
+            usage: Default::default(),
+        },
+    )
+    .await
+    .unwrap();
+    let root = root.canonicalize().unwrap();
+    (Hub { handle, socket }, root, tools)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn browse_create_and_start_a_session() {
+    use claude_app_lib::starts::StartState;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, root, tools) = start_hub_with_root(dir.path()).await;
+    let hubs = Hubs::new(dir.path().join("app"), "test".into());
+    hubs.pair(&payload(&hub).await).await.unwrap();
+    let hub_id = hub.handle.hub_id.clone();
+
+    let options = hubs.start_options(&hub_id).await.unwrap();
+    assert_eq!(options.models, ["opus", "haiku"]);
+    assert_eq!(options.default_model.as_deref(), Some("haiku"));
+    let given = options.roots[0].clone();
+
+    // Two listings out at once each get their own answer.
+    let (top, proj) = tokio::join!(
+        hubs.list_folder(&hub_id, &given, ""),
+        hubs.list_folder(&hub_id, &given, "proj"),
+    );
+    let (top, proj) = (top.unwrap(), proj.unwrap());
+    assert_eq!(top.path, "");
+    assert_eq!(top.folders[0].name, "proj");
+    assert_eq!(top.folders[0].branch.as_deref(), Some("dev"));
+    assert_eq!(proj.path, "proj");
+    assert_eq!(proj.agents[0].name, "helper");
+    let outside = hubs.list_folder(&hub_id, &given, "../x").await.unwrap();
+    assert_eq!(outside.reason.as_deref(), Some("bad_path"));
+
+    let made = hubs
+        .create_folder(&hub_id, &given, "", "fresh")
+        .await
+        .unwrap();
+    assert_eq!(made.reason, None);
+    assert!(root.join("fresh").is_dir());
+    let again = hubs
+        .create_folder(&hub_id, &given, "", "fresh")
+        .await
+        .unwrap();
+    assert_eq!(again.reason.as_deref(), Some("exists"));
+    let bad = hubs
+        .create_folder(&hub_id, &given, "", "../x")
+        .await
+        .unwrap();
+    assert_eq!(bad.reason.as_deref(), Some("bad_name"));
+
+    // A start goes from launched to ready on the session's hello, and its session is on the board.
+    let id = hubs
+        .start_session(
+            &hub_id,
+            &given,
+            "proj",
+            Some("opus".into()),
+            Some("helper".into()),
+        )
+        .unwrap();
+    let view = wait_for(&hubs, "the start to launch", |v| {
+        v.starts.len() == 1 && v.starts[0].state == StartState::Launched
+    })
+    .await;
+    let start = &view.starts[0];
+    assert_eq!(start.start_id, id);
+    assert_eq!(start.tmux_pane.as_deref(), Some("%7"));
+    assert!(!start.on_board);
+    let session_id = start.session_id.clone().unwrap();
+
+    // A reconnect while it waits sends the start again; the hub answers and starts nothing more.
+    hubs.reconnect();
+    wait_for(&hubs, "connected again", connected).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let tmux_calls = std::fs::read_to_string(tools.join("tmux.log")).unwrap();
+    assert_eq!(tmux_calls.matches("new-session").count(), 1, "{tmux_calls}");
+    assert_eq!(tmux_calls.matches("new-window").count(), 0, "{tmux_calls}");
+
+    let mut said_hello = hello(&session_id);
+    said_hello["tmux_pane"] = json!("%7");
+    post(&hub.socket, "/mod/hello", said_hello).await;
+    let view = wait_for(&hubs, "the start to be ready", |v| {
+        v.starts[0].state == StartState::Ready && v.starts[0].on_board
+    })
+    .await;
+    assert!(view.sessions.iter().any(|s| s.session_id == session_id));
+
+    // A refused start says why and starts nothing.
+    hubs.start_session(&hub_id, &given, "proj", Some("sonnet".into()), None)
+        .unwrap();
+    let view = wait_for(&hubs, "the refusal", |v| {
+        v.starts.len() == 2 && v.starts[1].state == StartState::Failed
+    })
+    .await;
+    assert_eq!(view.starts[1].reason.as_deref(), Some("unknown_model"));
+    hub.handle.stop().await;
+}

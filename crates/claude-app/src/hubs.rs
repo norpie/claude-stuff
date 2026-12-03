@@ -10,18 +10,24 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use anyhow::{Context, bail};
 use claude_hub::client::{self, Client, Credentials, Update};
 use claude_hub::pairing::Pairing;
-use claude_hub::protocol::{Action, Answers, ClientMsg, ServerMsg};
+use claude_hub::protocol::{
+    Action, Answers, ClientMsg, FolderCreated, FolderListing, ServerMsg, StartOptions,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
 use crate::board::{self, HubBoard, HubKey, InboxItem, OlderAsk, SessionView, TranscriptHead};
+use crate::starts::{StartView, Starts, Waiting, Want};
 use crate::transcript::{Item, markdown_html};
 
 /// How long a request for older rows waits for its page. A hub from before history pages
 /// ignores the request.
 const OLDER_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// How long a request for roots, a folder or a new folder waits. A hub from before starting
+/// sessions ignores them.
+const REQUEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -45,6 +51,8 @@ struct Hub {
     addresses: Vec<String>,
     status: Status,
     board: HubBoard,
+    starts: Starts,
+    waiting: Waiting,
     kick: Arc<Notify>,
     outbox: UnboundedSender<ClientMsg>,
     task: Option<JoinHandle<()>>,
@@ -68,6 +76,8 @@ pub struct BoardView {
     pub sessions: Vec<SessionView>,
     /// Open questions across the hubs, oldest first.
     pub inbox: Vec<InboxItem>,
+    /// This app's starts on each hub, oldest first.
+    pub starts: Vec<StartView>,
 }
 
 /// A conversation: a session's own (`agent_id` None) or one of its agents'.
@@ -384,6 +394,101 @@ impl Hubs {
         Ok(command_id)
     }
 
+    /// Asks a hub for something it answers to this app alone, and waits for the answer.
+    async fn request(&self, hub_id: &str, want: Want) -> anyhow::Result<ServerMsg> {
+        let (reply, machine) = {
+            let mut hubs = self.lock();
+            let hub = hubs.get_mut(hub_id).context("that machine isn't paired")?;
+            if !matches!(hub.status, Status::Connected { .. }) {
+                bail!("{} is offline", hub.machine);
+            }
+            let reply = hub.waiting.add(want.clone());
+            if hub.outbox.send(want.msg()).is_err() {
+                bail!("the connection to {} has stopped", hub.machine);
+            }
+            (reply, hub.machine.clone())
+        };
+        match tokio::time::timeout(REQUEST_WAIT, reply).await {
+            Ok(Ok(msg)) => Ok(msg),
+            Ok(Err(_)) => bail!("the connection to {machine} dropped; try again"),
+            Err(_) => {
+                bail!("{machine}'s hub didn't answer; it may be older than starting sessions")
+            }
+        }
+    }
+
+    /// The hub's roots and models for starting sessions.
+    pub async fn start_options(&self, hub_id: &str) -> anyhow::Result<StartOptions> {
+        match self.request(hub_id, Want::Roots).await? {
+            ServerMsg::Roots(options) => Ok(options),
+            other => bail!("unexpected answer {other:?}"),
+        }
+    }
+
+    /// A folder under one of the hub's roots; a refusal is in its `reason`.
+    pub async fn list_folder(
+        &self,
+        hub_id: &str,
+        root: &str,
+        path: &str,
+    ) -> anyhow::Result<FolderListing> {
+        let want = Want::Folder {
+            root: root.to_string(),
+            path: path.to_string(),
+        };
+        match self.request(hub_id, want).await? {
+            ServerMsg::Folder(listing) => Ok(listing),
+            other => bail!("unexpected answer {other:?}"),
+        }
+    }
+
+    /// Makes a folder under one of the hub's roots; a refusal is in the answer's `reason`.
+    pub async fn create_folder(
+        &self,
+        hub_id: &str,
+        root: &str,
+        path: &str,
+        name: &str,
+    ) -> anyhow::Result<FolderCreated> {
+        let want = Want::Created {
+            root: root.to_string(),
+            path: path.to_string(),
+            name: name.to_string(),
+        };
+        match self.request(hub_id, want).await? {
+            ServerMsg::FolderCreated(created) => Ok(created),
+            other => bail!("unexpected answer {other:?}"),
+        }
+    }
+
+    /// Asks the hub to start a session in a folder. Returns the start's id; how it goes shows in
+    /// the board's `starts`.
+    pub fn start_session(
+        &self,
+        hub_id: &str,
+        root: &str,
+        path: &str,
+        model: Option<String>,
+        agent: Option<String>,
+    ) -> anyhow::Result<String> {
+        let mut hubs = self.lock();
+        let hub = hubs.get_mut(hub_id).context("that machine isn't paired")?;
+        if !matches!(hub.status, Status::Connected { .. }) {
+            bail!("{} is offline", hub.machine);
+        }
+        let now = now_ms();
+        let n = self.command_counter.fetch_add(1, Ordering::Relaxed);
+        let start_id = format!("app-start-{now}-{n}");
+        let msg = hub.starts.sending(&start_id, root, path, model, agent, now);
+        if hub.outbox.send(msg).is_err() {
+            hub.starts.not_sent(&start_id);
+            bail!("the connection to {} has stopped", hub.machine);
+        }
+        drop(hubs);
+        self.touch(board::Changed::BOTH);
+        Ok(start_id)
+    }
+
     /// The hub that has the session, for a link that names only the session.
     pub fn hub_of_session(&self, session_id: &str) -> Option<String> {
         self.lock()
@@ -426,7 +531,7 @@ impl Hubs {
                     if self.path_of(&creds.hub_id).ok().as_deref() == Some(path.as_path()) =>
                 {
                     let client = Client::new(creds.clone(), saver(path));
-                    self.start(creds, client, Status::Connecting);
+                    self.start(creds, client, Status::Connecting, None);
                 }
                 Ok(_) => errors.push(format!("{}: names another hub", path.display())),
                 Err(e) => errors.push(format!("{e:#}")),
@@ -445,12 +550,19 @@ impl Hubs {
         creds.save(&path)?;
         let machine = connection.hub.machine.clone();
         let address = connection.address.clone();
+        let run_id = connection.hub.run_id.clone();
         let client = Client::with_connection(creds.clone(), connection, saver(path));
-        self.start(creds, client, Status::Connected { address });
+        self.start(creds, client, Status::Connected { address }, Some(run_id));
         Ok(machine)
     }
 
-    fn start(self: &Arc<Self>, creds: Credentials, client: Client, status: Status) {
+    fn start(
+        self: &Arc<Self>,
+        creds: Credentials,
+        client: Client,
+        status: Status,
+        run_id: Option<String>,
+    ) {
         let generation = {
             let mut next = self
                 .next_generation
@@ -475,6 +587,10 @@ impl Hubs {
             client,
             Arc::clone(&kick),
         ));
+        let mut starts = Starts::default();
+        if let Some(run_id) = &run_id {
+            starts.set_run(run_id);
+        }
         hubs.insert(
             hub_id,
             Hub {
@@ -482,6 +598,8 @@ impl Hubs {
                 addresses: creds.addresses,
                 status,
                 board: HubBoard::default(),
+                starts,
+                waiting: Waiting::default(),
                 kick,
                 outbox,
                 task: Some(task),
@@ -528,7 +646,9 @@ impl Hubs {
         let mut sessions = Vec::new();
         let mut inbox = Vec::new();
         let mut views = Vec::new();
+        let mut starts = Vec::new();
         for (id, hub) in hubs.iter() {
+            starts.extend(hub.starts.views(id, |s| hub.board.has_session(s)));
             let key = HubKey {
                 hub_id: id,
                 connected: matches!(hub.status, Status::Connected { .. }),
@@ -556,10 +676,12 @@ impl Hubs {
             })
         });
         inbox.sort_by_key(|q| q.asked_ms);
+        starts.sort_by_key(|s| s.sent_ms);
         BoardView {
             hubs: views,
             sessions,
             inbox,
+            starts,
         }
     }
 
@@ -582,7 +704,20 @@ impl Hubs {
                 {
                     hub.machine.clone_from(&info.machine);
                 }
-                let changed = hub.board.apply(&msg);
+                if let ServerMsg::Welcome { hub: info, .. } = &msg {
+                    for again in hub.starts.logged_in(&info.run_id) {
+                        let _ = hub.outbox.send(again);
+                    }
+                }
+                if hub.waiting.answer(&msg) {
+                    return;
+                }
+                let started = match &msg {
+                    ServerMsg::Start(info) => hub.starts.apply(info),
+                    _ => false,
+                };
+                let mut changed = hub.board.apply(&msg);
+                changed.board |= started;
                 for ask in hub.board.take_asks() {
                     self.send_ask(hub_id, hub, ask);
                 }
@@ -593,11 +728,13 @@ impl Hubs {
                     error,
                     retry_in_s: retry_in.as_secs(),
                 };
+                hub.waiting.clear();
                 hub.board.connection_lost();
                 board::Changed::BOTH
             }
             Update::Refused { reason } => {
                 hub.status = Status::Refused { reason };
+                hub.waiting.clear();
                 hub.board.connection_lost();
                 board::Changed::BOTH
             }
