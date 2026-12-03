@@ -32,8 +32,20 @@
   from `export.sh`.
 - `contrib/waybar/`: the waybar module entry (a click toggles the window) and its CSS.
 - `contrib/hyprland/`: the window rule for the usage window (float, size, bottom-right above the bar).
+- `plugins/hub/`: the mod that reports a session to the local hub (`hooks/register.ts`), listed in
+  `.claude-plugin/marketplace.json`.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
+- `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve` and `watch`.
+  - `src/protocol.rs`: the wire types (mod side: `Hello`, `EventBatch`, `ModEvent`, `Row`, `AgentInfo`;
+    client side: `ServerMsg`, `Event`, `SessionState`), shared with the app.
+  - `src/state.rs`: sessions, agents, rows (200 per conversation, deduplicated by uuid), the numbered event
+    buffer (2000), liveness sweep; no I/O, every call takes `now_ms`.
+  - `src/server.rs`: `serve(Config)`: the mod's HTTP router on a Unix socket (`/mod/hello`, `/mod/events`,
+    `/mod/poll` held 25 s), the clients' WebSocket `/ws` on TCP (snapshot, then events), sweep and title timers.
+  - `src/title.rs`: the session's name from its transcript's `custom-title`/`ai-title` rows, read incrementally.
+  - `src/watch.rs`: the text test client; `lines()` formats messages.
+  - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `src/lib.rs` the entry point (`run`, also the desktop binary's), `ui/` the static
   page (the usage window's palette and fonts, copied), `gen/android/` Tauri's Android project (committed;

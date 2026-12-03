@@ -82,4 +82,5 @@ Proposed by the lead, 2026-12-03; each ends with the lint and tests, and the `ap
 ## Log
 
 - 2026-12-03 Decisions 1–13 taken with the user after the probe (`briefs/done/hub-probe.md`).
-- 2026-12-03 17:35 Stage 1 started (`briefs/hub-s1-read-side.md`), as a large stage.
+- 2026-12-03 17:35 Stage 1 started (`briefs/done/hub-s1-read-side.md`), as a large stage.
+- 2026-12-03 18:06 Stage 1 done (`briefs/done/hub-s1-read-side.md`): `claude-hub serve` (mods over HTTP on `$XDG_RUNTIME_DIR/claude-hub/mod.sock`, clients on `ws://127.0.0.1:47810/ws`) and `claude-hub watch`; the mod in `plugins/hub/` queues events and sends them from timers, backing off 2–60 s with no hub. Live: two sessions with a background subagent each showed live; a mod reload kept the session and its agents; finished agents stayed; with no hub the session ran normally and re-announced within 14 s once it started; `-p` runs took the same time with or without the mod. `/reload-plugins` doesn't reload an unchanged mod. Open: a hub restart loses earlier rows and agents `agent.list` has dropped (stage 6, or re-send on re-announce); a new agent shows as `unknown` for up to 2 s; catch-up on reconnect exists in `State` but isn't wired (stage 2).
