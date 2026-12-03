@@ -295,3 +295,11 @@ Worker log, 2026-12-03.
   toml or aws (`cargo tree`). Resume position: set by `Snapshot`/`Event`; `Resumed` sets it to `from_seq` so a
   drop mid-replay doesn't skip events; a `Welcome` with another `run_id` clears it. Asked in step 4: start the
   next address at once when every started one has failed (it waited out the 300 ms).
+- Step 4 (af3b5ba): `server/clients.rs` (TLS accept loop, tungstenite, the login protocol) and
+  `server/admin.rs`; `serve` with `--state-dir`, `--address`, `--config`, listen default `0.0.0.0:47810`; the
+  race starts the next address at once when all started ones failed. `tests/serve.rs`: 16 tests in ~1.3 s
+  (rotation over 3 reconnects, lost `Welcome`, code reuse and expiry, revoke, resume vs snapshot, wrong pin,
+  silent/garbage/plain-text connections, admin list, restart keeps identity and devices). 381 workspace tests
+  pass; Android check still passes. Additions: `Config::first_message_timeout` and `refuse_delay` (for tests);
+  `Refused { server_error }` when `clients.json` can't be saved (the login is undone). A reconnect with nothing
+  missed gets `Resumed` with no events.
