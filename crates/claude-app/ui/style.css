@@ -347,3 +347,50 @@ html.in-transcript, html.in-transcript body { overflow: hidden; }
 .c-buttons button { flex: 1; border: 0; border-radius: 10px; padding: 10px; font-weight: 500; }
 .c-cancel { background: var(--surface); }
 .c-stop-go { background: var(--crit); color: #FFF; }
+
+/* New sessions */
+.board .card-head .count { margin-left: auto; }
+.state.failed { color: var(--crit); }
+.state.failed i { background: var(--crit); }
+.session.starting .s-project { color: var(--ink-2); }
+.n-title { flex: 1; min-width: 0; }
+.n-title h1 { font: 500 22px/1.1 var(--serif); margin: 0; }
+.n-sub { color: var(--ink-3); font-size: 12.5px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n-body { display: flex; flex-direction: column; gap: 16px; }
+.n-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.n-row { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; border-top: 1px solid var(--rule);
+  background: transparent; padding: 11px 0; text-align: left; min-width: 0; }
+.n-list li:first-child .n-row { border-top: 0; padding-top: 3px; }
+.n-row:disabled { opacity: .5; }
+.n-name { font-weight: 500; flex: none; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n-note { flex: 1; min-width: 0; color: var(--ink-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n-note.mono { font: 12px/1.3 ui-monospace, monospace; }
+.n-branch { flex: 1; }
+.n-row .chev { margin-left: auto; color: var(--ink-3); flex: none; }
+.n-label { font-size: 12.5px; color: var(--ink-3); margin-bottom: -4px; }
+.n-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.n-chip { border: 1px solid var(--rule); background: var(--surface); border-radius: 999px; padding: 6px 13px;
+  font-size: 14px; display: inline-flex; align-items: baseline; gap: 6px; }
+.n-chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.n-chip-note { font-size: 11.5px; color: var(--ink-3); font-weight: 400; }
+.n-about { font-size: 13px; }
+.n-create { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.n-create-row { display: flex; gap: 8px; }
+.n-input { flex: 1; min-width: 0; font: 14px/1.3 ui-monospace, monospace; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--rule); border-radius: 10px; padding: 9px 10px; }
+.n-input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.n-create-go { width: auto; flex: none; }
+.st-steps { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.st-step { display: flex; align-items: baseline; gap: 9px; color: var(--ink-3); font-size: 14px; }
+.st-step i { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--ink-3); transform: translateY(1px); }
+.st-step.done { color: var(--ink-2); }
+.st-step.done i { background: var(--good); border-color: var(--good); }
+.st-step.now { color: var(--ink); font-weight: 500; }
+.st-step.now i { background: var(--accent); border-color: var(--accent); animation: breathe 1.6s ease-in-out infinite; }
+.st-step.failed { color: var(--crit); }
+.st-step.failed i { border-color: var(--crit); }
+.st-note { color: var(--ink-3); font-size: 12.5px; font-weight: 400; }
+.st-output { margin: 0; background: var(--surface); border-radius: 9px; padding: 9px 11px; font: 11.5px/1.4 ui-monospace, monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
+.st-more summary { color: var(--ink-2); font-size: 13px; }
+.st-more[open] summary { margin-bottom: 8px; }

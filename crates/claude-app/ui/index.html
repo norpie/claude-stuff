@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="style.css">
 <script src="transcript.js" defer></script>
+<script src="start.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -29,6 +30,7 @@
     <div class="card-head">
       <h2>Board</h2>
       <span class="count" id="board-count"></span>
+      <button class="text-btn" id="new-open" hidden>New session</button>
     </div>
     <div id="board"></div>
   </section>
@@ -56,6 +58,25 @@
     <button class="primary" id="pair-go">Pair</button>
     <p class="status" id="pair-status"></p>
   </section>
+</main>
+
+<main class="screen sheet" id="new" hidden>
+  <header class="titlebar">
+    <button class="back" data-back aria-label="Back">&#8249;</button>
+    <div class="n-title">
+      <h1>New session</h1>
+      <div class="n-sub" id="n-sub"></div>
+    </div>
+  </header>
+  <div class="n-body" id="n-body"></div>
+</main>
+
+<main class="screen sheet" id="starting" hidden>
+  <header class="titlebar">
+    <button class="back" data-back aria-label="Back">&#8249;</button>
+    <h1>Starting a session</h1>
+  </header>
+  <div class="n-body" id="st-body"></div>
 </main>
 
 <main class="transcript" id="session" hidden>

@@ -7,7 +7,7 @@
 const { listen } = window.__TAURI__.event;
 const android = /Android/.test(navigator.userAgent);
 
-let board = { hubs: [], sessions: [], inbox: [] };
+let board = { hubs: [], sessions: [], inbox: [], starts: [] };
 let earlierOpen = false;
 let scanning = false;
 // A link waiting for its session to show up on the board: { session_id, question, until }.
@@ -101,10 +101,32 @@ function renderInbox() {
   })));
 }
 
+// This app's starts still on their way: for ten minutes, or two once failed (a session that
+// stopped at the trust prompt or never said hello may have exited, which nothing reports).
+function startShown(s) {
+  if (s.on_board || s.state === "lost") return false;
+  return Date.now() - s.sent_ms < (s.state === "failed" ? 120000 : 600000);
+}
+
+function startCard(s) {
+  const hub = board.hubs.find((x) => x.hub_id === s.hub_id);
+  const label = s.state === "failed" ? (s.reason === "untrusted" ? "trust prompt" : s.reason === "no_hello" ? "no word yet" : "failed") : "starting";
+  return h("button", {
+    class: "session starting",
+    onclick: () => NewSession.push(`#start/${encodeURIComponent(s.hub_id)}/${encodeURIComponent(s.start_id)}`),
+  },
+    h("div", { class: "s-top" },
+      h("span", { class: "s-project" }, (s.path || s.root).split("/").pop()),
+      h("span", { class: `state ${s.state === "failed" ? "failed" : "busy"}` }, h("i"), label)),
+    h("div", { class: "s-meta" }, [hub ? hub.machine : "", s.model, s.agent].filter(Boolean).join(" · ")));
+}
+
 function renderBoard() {
   const root = $("board");
   const running = board.sessions.filter((s) => !gone(s));
   const earlier = board.sessions.filter(gone);
+  const starting = board.starts.filter(startShown);
+  $("new-open").hidden = !board.hubs.length;
   $("board-count").textContent = running.length === 1 ? "1 session" : `${running.length} sessions`;
   const parts = [];
   if (!board.hubs.length) {
@@ -112,11 +134,13 @@ function renderBoard() {
       h("p", { class: "lead" }, "No machine paired yet."),
       h("p", { class: "empty" }, "Pair a machine's hub to see its sessions and agents here."),
       h("button", { class: "primary", onclick: () => { location.hash = "#pair"; } }, "Pair a machine")));
-  } else if (!running.length) {
+  } else if (!running.length && !starting.length) {
     parts.push(h("div", { class: "empty-board" },
       h("p", { class: "lead" }, "Nothing running."),
-      h("p", { class: "empty" }, "Sessions started with the hub's mod show up here.")));
+      h("p", { class: "empty" }, "Sessions started with the hub's mod show up here."),
+      h("button", { class: "primary", onclick: () => NewSession.push("#new") }, "Start a session")));
   } else {
+    if (starting.length) parts.push(h("div", { class: "sessions" }, starting.map(startCard)));
     parts.push(h("div", { class: "sessions" }, running.map(sessionCard)));
   }
   if (earlier.length) {
@@ -243,6 +267,7 @@ function render() {
   renderInbox();
   renderBoard();
   renderMachines();
+  NewSession.onBoard();
   followLink();
 }
 
@@ -258,6 +283,7 @@ function route() {
     invoke("plugin:barcode-scanner|cancel").catch(() => {});
   }
   const transcript = Transcript.parse(hash);
+  NewSession.routed(hash);
   $("home").hidden = !(hash === "" || hash === "#");
   $("pair").hidden = !(hash === "#pair" || hash === "#scan");
   $("session").hidden = !transcript;
@@ -370,6 +396,7 @@ document.addEventListener("click", (e) => {
     if (history.length <= 1) location.hash = ""; else history.back();
   }
 });
+$("new-open").addEventListener("click", () => NewSession.push("#new"));
 $("pair-open").addEventListener("click", () => { location.hash = "#pair"; });
 $("pair-go").addEventListener("click", () => pair($("payload").value));
 $("scan").hidden = !android;
