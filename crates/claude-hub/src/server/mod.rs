@@ -31,6 +31,7 @@ pub mod ctl;
 pub mod devices;
 pub mod tls;
 
+use crate::history::Anchors;
 use crate::pairing::Fingerprint;
 use crate::protocol::{
     AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello, HubInfo,
@@ -147,6 +148,11 @@ struct Shared {
     commands_tx: broadcast::Sender<CommandInfo>,
     /// Woken whenever a command is waiting for a mod, so held polls look again.
     commands_ready: Notify,
+    /// Each session's transcript file, from its hellos or found under `projects_dir`.
+    transcripts: Mutex<HashMap<String, PathBuf>>,
+    /// Where Claude Code keeps transcripts, one folder per project.
+    projects_dir: Option<PathBuf>,
+    anchors: Mutex<Anchors>,
 }
 
 impl Shared {
@@ -166,6 +172,16 @@ impl Shared {
 
     fn titles(&self) -> MutexGuard<'_, HashMap<String, TitleReader>> {
         self.titles.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn transcripts(&self) -> MutexGuard<'_, HashMap<String, PathBuf>> {
+        self.transcripts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn anchors(&self) -> MutexGuard<'_, Anchors> {
+        self.anchors.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn addresses(&self) -> Vec<String> {
@@ -246,8 +262,26 @@ impl Shared {
     }
 }
 
-/// Starts the hub: binds both sides and spawns the servers and timers.
+/// `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`.
+pub fn default_projects_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir).join("projects"));
+    }
+    let home = std::env::var_os("HOME").filter(|d| !d.is_empty())?;
+    Some(PathBuf::from(home).join(".claude").join("projects"))
+}
+
+/// Starts the hub: binds both sides and spawns the servers and timers. History pages of sessions
+/// it has no transcript path for are looked for under [`default_projects_dir`].
 pub async fn serve(config: Config) -> anyhow::Result<Handle> {
+    serve_with_projects(config, default_projects_dir()).await
+}
+
+/// [`serve`], looking for transcripts under `projects_dir`.
+pub async fn serve_with_projects(
+    config: Config,
+    projects_dir: Option<PathBuf>,
+) -> anyhow::Result<Handle> {
     let keys = HubKeys::load_or_create(&config.state_dir, &config.machine)?;
     let tls = keys.server_config()?;
     let devices_path = config.state_dir.join("clients.json");
@@ -287,6 +321,9 @@ pub async fn serve(config: Config) -> anyhow::Result<Handle> {
         answered: Notify::new(),
         commands_tx: broadcast::channel(BROADCAST_CAPACITY).0,
         commands_ready: Notify::new(),
+        transcripts: Mutex::new(HashMap::new()),
+        projects_dir,
+        anchors: Mutex::new(Anchors::default()),
     });
     eprintln!("mod socket {}", config.socket.display());
     eprintln!(
@@ -373,6 +410,7 @@ async fn mod_hello(
     let hello: Hello = parse(&body)?;
     let id = hello.session_id.clone();
     if let Some(path) = &hello.transcript_path {
+        sh.transcripts().insert(id.clone(), PathBuf::from(path));
         let mut titles = sh.titles();
         if titles.get(&id).is_none_or(|r| r.path() != Path::new(path)) {
             titles.insert(id.clone(), TitleReader::new(path));

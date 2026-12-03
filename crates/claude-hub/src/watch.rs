@@ -13,8 +13,8 @@ use tokio::signal::unix::{SignalKind, signal};
 use crate::client::{self, Client, Credentials, Update};
 use crate::pairing::Pairing;
 use crate::protocol::{
-    Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, HubInfo,
-    OpenQuestion, Question, QuestionOutcome, ServerMsg, SessionInfo, SessionState,
+    Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, HistoryPage,
+    HubInfo, OpenQuestion, Question, QuestionOutcome, ServerMsg, SessionInfo, SessionState,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -329,6 +329,32 @@ fn command_line(c: &CommandInfo, tz: &TimeZone) -> String {
     line
 }
 
+fn history_lines(page: &HistoryPage, tz: &TimeZone) -> Vec<String> {
+    let whose = page.agent_id.as_deref().map_or("main", short);
+    let before = page.before.as_deref().map_or("the end", short);
+    let head = format!(
+        "history {} {whose} before {before}:",
+        short(&page.session_id)
+    );
+    if let Some(reason) = &page.reason {
+        return vec![format!("{head} refused: {reason}")];
+    }
+    let mut out = vec![format!(
+        "{head} {} rows{}",
+        page.rows.len(),
+        if page.start { ", from the start" } else { "" }
+    )];
+    out.extend(page.rows.iter().map(|row| {
+        format!(
+            "  {} {} {}",
+            clock(row.at_ms, tz, "%H:%M:%S"),
+            row.uuid,
+            row_summary(row)
+        )
+    }));
+    out
+}
+
 /// The lines to print for one message. `now_ms` stamps event lines.
 pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
     match msg {
@@ -354,6 +380,7 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
             )
         }],
         ServerMsg::Command(c) => vec![command_line(c, tz)],
+        ServerMsg::History(page) => history_lines(page, tz),
         ServerMsg::Welcome { .. } | ServerMsg::Resumed { .. } | ServerMsg::Refused { .. } => {
             Vec::new()
         }
@@ -418,11 +445,15 @@ impl Known {
         }
     }
 
-    /// `prompt <session> <text>`, `abort <session>` or `note <session> <agent> <text>`, ids as a
-    /// unique start or end; `None` when the line is none of these.
+    /// `prompt <session> <text>`, `abort <session>`, `note <session> <agent> <text>` or `history
+    /// <session> [<agent>|main] [<before>|-] [<limit>]`, ids as a unique start or end (`history`
+    /// also takes a full id the watch hasn't seen); `None` when the line is none of these.
     pub fn parse(&self, line: &str, command_id: &str) -> Option<Result<ClientMsg, String>> {
         let line = line.trim();
         let (verb, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        if verb == "history" {
+            return Some(self.parse_history(rest));
+        }
         let usage = match verb {
             "prompt" => "usage: prompt <session> <text>",
             "abort" => "usage: abort <session>",
@@ -430,6 +461,43 @@ impl Known {
             _ => return None,
         };
         Some(self.parse_command(verb, rest.trim(), command_id, usage))
+    }
+
+    fn parse_history(&self, rest: &str) -> Result<ClientMsg, String> {
+        const USAGE: &str = "usage: history <session> [<agent>|main] [<before>|-] [<limit>]";
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        if words.is_empty() || words.len() > 4 {
+            return Err(USAGE.to_string());
+        }
+        let or_full = |found: Result<String, String>, id: &str| {
+            found.or_else(|e| {
+                if id.len() >= 17 {
+                    Ok(id.to_string())
+                } else {
+                    Err(e)
+                }
+            })
+        };
+        let session_id = or_full(resolve(self.sessions.keys(), words[0], "session"), words[0])?;
+        let agent_id = match words.get(1) {
+            None | Some(&"main") | Some(&"-") => None,
+            Some(agent) => {
+                let agents = self.sessions.get(&session_id);
+                let found = resolve(agents.into_iter().flatten(), agent, "agent");
+                Some(or_full(found, agent)?)
+            }
+        };
+        let before = words.get(2).filter(|b| **b != "-").map(|b| b.to_string());
+        let limit = match words.get(3) {
+            None => None,
+            Some(n) => Some(n.parse().map_err(|_| USAGE.to_string())?),
+        };
+        Ok(ClientMsg::History {
+            session_id,
+            agent_id,
+            before,
+            limit,
+        })
     }
 
     fn parse_command(
@@ -1217,5 +1285,76 @@ mod tests {
         assert!(parse("abort cdef now").is_err());
         assert!(parse("abort").is_err());
         assert!(known.parse("answer x 1", "c1").is_none());
+
+        let history = |session: &str, agent: Option<&str>, before: Option<&str>, limit| {
+            Ok(ClientMsg::History {
+                session_id: session.into(),
+                agent_id: agent.map(String::from),
+                before: before.map(String::from),
+                limit,
+            })
+        };
+        assert_eq!(
+            parse("history cdef"),
+            history("0123456789abcdef", None, None, None)
+        );
+        assert_eq!(
+            parse("history cdef a1b2 u-9 20"),
+            history(
+                "0123456789abcdef",
+                Some("a1b2c3d4e5"),
+                Some("u-9"),
+                Some(20)
+            )
+        );
+        assert_eq!(
+            parse("history cdef main - 5"),
+            history("0123456789abcdef", None, None, Some(5))
+        );
+        let gone = "b974c87d-cfc5-4df4-988b-4dca0231eef1";
+        assert_eq!(
+            parse(&format!("history {gone} aaa1a3a1a0bd75893")),
+            history(gone, Some("aaa1a3a1a0bd75893"), None, None)
+        );
+        assert!(parse("history zz").unwrap_err().contains("no session"));
+        assert!(parse("history").is_err());
+        assert!(parse("history cdef - - many").is_err());
+    }
+
+    #[test]
+    fn history_lines() {
+        let tz = TimeZone::UTC;
+        let page = HistoryPage {
+            session_id: "0123456789abcdef".into(),
+            agent_id: None,
+            before: None,
+            rows: vec![row(
+                vec![Block::Text {
+                    text: "hi".into(),
+                    truncated: false,
+                }],
+                None,
+            )],
+            start: true,
+            reason: None,
+        };
+        let out = lines(&ServerMsg::History(page.clone()), T0, &tz);
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            out[0],
+            "history 01234567 main before the end: 1 rows, from the start"
+        );
+        assert!(out[1].ends_with(" u assistant hi"), "{}", out[1]);
+        let refused = HistoryPage {
+            rows: Vec::new(),
+            start: false,
+            reason: Some("unknown_row".into()),
+            before: Some("u-123456789".into()),
+            ..page
+        };
+        assert_eq!(
+            lines(&ServerMsg::History(refused), T0, &tz),
+            ["history 01234567 main before u-123456: refused: unknown_row"]
+        );
     }
 }

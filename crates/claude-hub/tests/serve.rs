@@ -4,9 +4,10 @@ use std::time::{Duration, Instant};
 use claude_hub::client::{self, Client, Credentials, Update, Ws};
 use claude_hub::pairing::{Fingerprint, Pairing};
 use claude_hub::protocol::{
-    Action, ClientMsg, CommandInfo, CommandStatus, Event, QuestionOutcome, Resume, ServerMsg,
+    Action, ClientMsg, CommandInfo, CommandStatus, Event, HistoryPage, QuestionOutcome, Resume,
+    ServerMsg,
 };
-use claude_hub::server::{Config, Handle, serve};
+use claude_hub::server::{Config, Handle, serve, serve_with_projects};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -52,7 +53,10 @@ async fn start(poll_hold: Duration) -> Hub {
 
 async fn start_in(dir: tempfile::TempDir, state_dir: PathBuf, poll_hold: Duration) -> Hub {
     let socket = dir.path().join("mod.sock");
-    let handle = serve(config(&socket, &state_dir, poll_hold)).await.unwrap();
+    let projects = dir.path().join("projects");
+    let handle = serve_with_projects(config(&socket, &state_dir, poll_hold), Some(projects))
+        .await
+        .unwrap();
     Hub {
         handle,
         socket,
@@ -1184,5 +1188,142 @@ async fn the_end_of_the_session_settles_its_commands() {
         status_of(&c),
         ("c1", CommandStatus::Refused, Some("session_ended"))
     );
+    hub.handle.stop().await;
+}
+
+const FIXTURE_SESSION: &str = "b974c87d-cfc5-4df4-988b-4dca0231eef1";
+const FIXTURE_AGENT: &str = "aaa1a3a1a0bd75893";
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// The recorded session's files under `<dir>/<folder>`; returns the main transcript's path.
+fn place_fixture(dir: &Path, folder: &str) -> PathBuf {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/history");
+    let to = dir.join(folder);
+    copy_dir(&fixtures, &to);
+    to.join(format!("{FIXTURE_SESSION}.jsonl"))
+}
+
+async fn history(
+    ws: &mut Ws,
+    session: &str,
+    agent: Option<&str>,
+    before: Option<&str>,
+    limit: Option<u32>,
+) -> HistoryPage {
+    let ask = ClientMsg::History {
+        session_id: session.into(),
+        agent_id: agent.map(String::from),
+        before: before.map(String::from),
+        limit,
+    };
+    send(ws, &ask).await;
+    loop {
+        if let ServerMsg::History(page) = next_msg(ws).await {
+            return page;
+        }
+    }
+}
+
+#[tokio::test]
+async fn history_pages_come_from_the_transcript_files() {
+    let hub = start(Duration::from_secs(1)).await;
+    let projects = hub.socket.parent().unwrap().join("projects");
+    place_fixture(&projects, "-tmp-hub-s6-scratch");
+    let mut ws = connect(&hub).await;
+    next_msg(&mut ws).await;
+
+    // A session the hub never saw: its file is found under the projects folder.
+    let page = history(&mut ws, FIXTURE_SESSION, None, None, None).await;
+    assert_eq!((page.rows.len(), page.start, page.reason), (19, true, None));
+    assert!(
+        page.rows
+            .iter()
+            .all(|r| r.door == "history" && r.agent_id.is_none())
+    );
+    let page = history(&mut ws, FIXTURE_SESSION, Some(FIXTURE_AGENT), None, Some(2)).await;
+    assert_eq!((page.rows.len(), page.start), (2, false));
+    assert_eq!(page.agent_id.as_deref(), Some(FIXTURE_AGENT));
+    assert!(
+        page.rows
+            .iter()
+            .all(|r| r.agent_id.as_deref() == Some(FIXTURE_AGENT))
+    );
+    let older = history(
+        &mut ws,
+        FIXTURE_SESSION,
+        Some(FIXTURE_AGENT),
+        Some(&page.rows[0].uuid),
+        Some(10),
+    )
+    .await;
+    assert_eq!((older.rows.len(), older.start), (3, true));
+
+    // A session whose hello named its transcript, outside the projects folder.
+    let elsewhere = place_fixture(&hub.socket.parent().unwrap().join("elsewhere"), "p");
+    let mut hello = hello("sess-h");
+    hello["transcript_path"] = json!(elsewhere);
+    post(&hub.socket, "/mod/hello", hello, true).await;
+    let newest = history(&mut ws, "sess-h", None, None, Some(5)).await;
+    assert_eq!((newest.rows.len(), newest.start), (5, false));
+    let next = history(
+        &mut ws,
+        "sess-h",
+        None,
+        Some(&newest.rows[0].uuid),
+        Some(500),
+    )
+    .await;
+    assert_eq!((next.rows.len(), next.start), (14, true));
+    assert_eq!(next.before.as_deref(), Some(newest.rows[0].uuid.as_str()));
+
+    let reason = |page: HistoryPage| page.reason.unwrap_or_default();
+    assert_eq!(
+        reason(history(&mut ws, "sess-none", None, None, None).await),
+        "unknown_session"
+    );
+    assert_eq!(
+        reason(history(&mut ws, "sess-h", Some("a0"), None, None).await),
+        "unknown_agent"
+    );
+    assert_eq!(
+        reason(history(&mut ws, "sess-h", None, Some("u-none"), None).await),
+        "unknown_row"
+    );
+    assert_eq!(
+        reason(history(&mut ws, "../sess-h", None, None, None).await),
+        "bad_request"
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn history_before_the_login_is_refused() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut ws = client::connect_one(&hub.addr(), hub.fingerprint())
+        .await
+        .unwrap();
+    send(
+        &mut ws,
+        &ClientMsg::History {
+            session_id: "s".into(),
+            agent_id: None,
+            before: None,
+            limit: None,
+        },
+    )
+    .await;
+    assert_eq!(refused(&next_msg(&mut ws).await), "bad_message");
     hub.handle.stop().await;
 }

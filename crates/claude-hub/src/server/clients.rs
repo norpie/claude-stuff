@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{Semaphore, broadcast, mpsc, watch};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 use tokio_tungstenite::WebSocketStream;
@@ -17,10 +17,13 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use super::{Shared, now_ms, short};
-use crate::protocol::{ClientMsg, CommandInfo, CommandStatus, Resume, ServerMsg};
+use crate::history::{self, HistoryError, Page};
+use crate::protocol::{ClientMsg, CommandInfo, CommandStatus, HistoryPage, Resume, ServerMsg};
 use crate::state::Numbered;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// History pages one connection may have being read at once; more wait their turn.
+const HISTORY_READS: usize = 2;
 
 type Ws = WebSocketStream<TlsStream<TcpStream>>;
 
@@ -178,7 +181,9 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
     let (device_id, token) = match first {
         ClientMsg::Pair { code, name } => devices.pair(&code, &name, addr, now),
         ClientMsg::Auth { token, .. } => devices.auth(&token, addr, now),
-        ClientMsg::Answer { .. } | ClientMsg::Command { .. } => return Err("bad_message"),
+        ClientMsg::Answer { .. } | ClientMsg::Command { .. } | ClientMsg::History { .. } => {
+            return Err("bad_message");
+        }
     }
     .map_err(|r| r.as_str())?;
     if let Err(e) = devices.save(&sh.devices_path) {
@@ -255,8 +260,32 @@ fn events_catch_up(
 
 /// A message after the login; what to answer the sender alone. Anything but an answer or a command
 /// is ignored, so a newer client's messages don't end the connection.
-fn handle(sh: &Shared, text: &str, device_name: &str) -> Option<ServerMsg> {
+/// Where a connection's replies that take a while (history pages) come back to it.
+struct Later {
+    replies: mpsc::Sender<ServerMsg>,
+    reads: Arc<Semaphore>,
+}
+
+fn handle(sh: &Arc<Shared>, text: &str, device_name: &str, later: &Later) -> Option<ServerMsg> {
     match serde_json::from_str(text) {
+        Ok(ClientMsg::History {
+            session_id,
+            agent_id,
+            before,
+            limit,
+        }) => {
+            let sh = sh.clone();
+            let replies = later.replies.clone();
+            let reads = later.reads.clone();
+            tokio::spawn(async move {
+                let Ok(_permit) = reads.acquire_owned().await else {
+                    return;
+                };
+                let page = history_page(sh, session_id, agent_id, before, limit).await;
+                let _ = replies.send(ServerMsg::History(page)).await;
+            });
+            None
+        }
         Ok(ClientMsg::Answer {
             session_id,
             question_id,
@@ -273,6 +302,109 @@ fn handle(sh: &Shared, text: &str, device_name: &str) -> Option<ServerMsg> {
 
 /// A new command reaches the sender with every other client; a repeated or malformed one is
 /// answered to the sender alone.
+async fn history_page(
+    sh: Arc<Shared>,
+    session_id: String,
+    agent_id: Option<String>,
+    before: Option<String>,
+    limit: Option<u32>,
+) -> HistoryPage {
+    let limit = limit.map_or(history::DEFAULT_LIMIT, |l| {
+        (l as usize).clamp(1, history::MAX_LIMIT)
+    });
+    let (sid, aid, bef) = (session_id.clone(), agent_id.clone(), before.clone());
+    let began = std::time::Instant::now();
+    let read = tokio::task::spawn_blocking(move || {
+        read_history(&sh, &sid, aid.as_deref(), bef.as_deref(), limit)
+    })
+    .await
+    .unwrap_or(Err("read_failed"));
+    let took = began.elapsed().as_millis();
+    let what = format!(
+        "history {}{} before {}",
+        short(&session_id),
+        agent_id
+            .as_deref()
+            .map(|a| format!(" agent {}", short(a)))
+            .unwrap_or_default(),
+        before.as_deref().map_or("the end", short),
+    );
+    match read {
+        Ok(Page { rows, start }) => {
+            eprintln!(
+                "{what}: {} rows{} in {took} ms",
+                rows.len(),
+                if start { ", the start" } else { "" }
+            );
+            HistoryPage {
+                session_id,
+                agent_id,
+                before,
+                rows,
+                start,
+                reason: None,
+            }
+        }
+        Err(reason) => {
+            eprintln!("{what}: {reason}");
+            HistoryPage {
+                session_id,
+                agent_id,
+                before,
+                rows: Vec::new(),
+                start: false,
+                reason: Some(reason.to_string()),
+            }
+        }
+    }
+}
+
+/// Runs on a blocking thread: finds the conversation's file and reads the page from it.
+fn read_history(
+    sh: &Shared,
+    session_id: &str,
+    agent_id: Option<&str>,
+    before: Option<&str>,
+    limit: usize,
+) -> Result<Page, &'static str> {
+    if !history::is_plain_id(session_id) || agent_id.is_some_and(|a| !history::is_plain_id(a)) {
+        return Err("bad_request");
+    }
+    let known = sh
+        .transcripts()
+        .get(session_id)
+        .cloned()
+        .filter(|p| p.is_file());
+    let main = match known {
+        Some(path) => path,
+        None => {
+            let found = sh
+                .projects_dir
+                .as_deref()
+                .and_then(|dir| history::find_transcript(dir, session_id))
+                .ok_or("unknown_session")?;
+            sh.transcripts()
+                .insert(session_id.to_string(), found.clone());
+            found
+        }
+    };
+    let path = match agent_id {
+        None => main,
+        Some(agent) => history::agent_path(&main, agent)
+            .filter(|p| p.is_file())
+            .ok_or("unknown_agent")?,
+    };
+    sh.anchors()
+        .page(&path, agent_id, before, limit)
+        .map_err(|e| match e {
+            HistoryError::UnknownRow => "unknown_row",
+            HistoryError::Io(err) => {
+                eprintln!("can't read {}: {err}", path.display());
+                "read_failed"
+            }
+        })
+}
+
 fn command(
     sh: &Shared,
     session_id: String,
@@ -360,7 +492,10 @@ async fn session(
     };
     let resume = match &first {
         ClientMsg::Auth { resume, .. } => resume.clone(),
-        ClientMsg::Pair { .. } | ClientMsg::Answer { .. } | ClientMsg::Command { .. } => None,
+        ClientMsg::Pair { .. }
+        | ClientMsg::Answer { .. }
+        | ClientMsg::Command { .. }
+        | ClientMsg::History { .. } => None,
     };
     let paired = matches!(first, ClientMsg::Pair { .. });
 
@@ -413,12 +548,17 @@ async fn session(
         }
     }
 
+    let (replies, mut later_replies) = mpsc::channel(16);
+    let later = Later {
+        replies,
+        reads: Arc::new(Semaphore::new(HISTORY_READS)),
+    };
     loop {
         tokio::select! {
             incoming = ws.next() => match incoming {
                 None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
                 Some(Ok(Message::Text(text))) => {
-                    if let Some(reply) = handle(&sh, text.as_str(), &name)
+                    if let Some(reply) = handle(&sh, text.as_str(), &name, &later)
                         && !send(&mut ws, &reply).await
                     {
                         break;
@@ -426,6 +566,11 @@ async fn session(
                 }
                 Some(Ok(_)) => {}
             },
+            Some(reply) = later_replies.recv() => {
+                if !send(&mut ws, &reply).await {
+                    break;
+                }
+            }
             event = rx.recv() => match event {
                 Ok((seq, event)) => {
                     // After a lag the receiver may still hold events the new snapshot covers.

@@ -498,7 +498,8 @@ impl Client {
             ServerMsg::Welcome { .. }
             | ServerMsg::Refused { .. }
             | ServerMsg::AnswerResult { .. }
-            | ServerMsg::Command(_) => {}
+            | ServerMsg::Command(_)
+            | ServerMsg::History(_) => {}
         }
     }
 

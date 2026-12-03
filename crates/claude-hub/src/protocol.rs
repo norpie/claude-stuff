@@ -438,6 +438,31 @@ pub enum ServerMsg {
     /// A command's state: to every client on each change and after the login's catch-up; to the
     /// sender alone when the hub refused it outright or it was sent again.
     Command(CommandInfo),
+    /// Answers `ClientMsg::History`, to the sender alone.
+    History(HistoryPage),
+}
+
+/// A page of a conversation's older rows, read from the session's transcript files.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HistoryPage {
+    pub session_id: String,
+    /// The subagent whose conversation it is; absent for the main one.
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    /// The request's `before`, echoed.
+    #[serde(default)]
+    pub before: Option<String>,
+    /// Oldest first, the rows just before `before` (the newest rows without it). Each is the row the
+    /// mod sent live, with `door` `history` and `at_ms` the transcript's timestamp. The mod's `queue`
+    /// rows are in no transcript, so never here.
+    pub rows: Vec<Row>,
+    /// No row comes before the first one: the conversation's start.
+    pub start: bool,
+    /// Set when there is no page: `unknown_session` (no transcript found for it), `unknown_agent`,
+    /// `unknown_row` (`before` isn't in the transcript, such as a `queue` row: ask with an older
+    /// one), `bad_request` or `read_failed`.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// The first message a client sends; the hub says nothing before it.
@@ -464,6 +489,19 @@ pub enum ClientMsg {
         session_id: String,
         command_id: String,
         action: Action,
+    },
+    /// After the login: asks for a page of a conversation's older rows, the main one or a
+    /// subagent's, before the row `before` names (the newest without it). `limit` defaults to 100,
+    /// at most 500. Works for sessions that ended or that the hub saw before a restart while their
+    /// files are on disk. The hub answers with `ServerMsg::History`.
+    History {
+        session_id: String,
+        #[serde(default)]
+        agent_id: Option<String>,
+        #[serde(default)]
+        before: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
     },
 }
 
@@ -958,6 +996,51 @@ mod tests {
         assert_eq!(wire["action"], json!({"type": "abort"}));
         assert_eq!(serde_json::from_value::<ServerMsg>(wire).unwrap(), msg);
         assert!(!CommandStatus::Queued.is_final() && CommandStatus::Lost.is_final());
+    }
+
+    #[test]
+    fn history_messages_on_the_wire() {
+        let ask: ClientMsg =
+            serde_json::from_value(json!({"type": "history", "session_id": "s1"})).unwrap();
+        assert_eq!(
+            ask,
+            ClientMsg::History {
+                session_id: "s1".into(),
+                agent_id: None,
+                before: None,
+                limit: None
+            }
+        );
+        let ask = ClientMsg::History {
+            session_id: "s1".into(),
+            agent_id: Some("a1".into()),
+            before: Some("u9".into()),
+            limit: Some(50),
+        };
+        let wire = serde_json::to_value(&ask).unwrap();
+        assert_eq!(wire["type"], "history");
+        assert_eq!(serde_json::from_value::<ClientMsg>(wire).unwrap(), ask);
+
+        let page = ServerMsg::History(HistoryPage {
+            session_id: "s1".into(),
+            agent_id: None,
+            before: Some("u9".into()),
+            rows: vec![row()],
+            start: true,
+            reason: None,
+        });
+        let wire = serde_json::to_value(&page).unwrap();
+        assert_eq!(wire["type"], "history");
+        assert_eq!(wire["rows"][0]["uuid"], "u");
+        assert_eq!(serde_json::from_value::<ServerMsg>(wire).unwrap(), page);
+        let refused: ServerMsg = serde_json::from_value(json!({
+            "type": "history", "session_id": "s1", "rows": [], "start": false,
+            "reason": "unknown_row"
+        }))
+        .unwrap();
+        assert!(
+            matches!(refused, ServerMsg::History(HistoryPage { reason: Some(r), .. }) if r == "unknown_row")
+        );
     }
 
     #[test]
