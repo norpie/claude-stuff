@@ -348,6 +348,7 @@ mod tests {
             info: info("s1"),
             agents: vec![agent("a1", None, 30, None)],
             rows: Vec::new(),
+            questions: Vec::new(),
         };
         assert!(board.apply(&snapshot(vec![state])));
         let v = &board.views(&HUB)[0];
@@ -430,6 +431,7 @@ mod tests {
                 agent("old3", None, 1, Some(4)),
             ],
             rows: Vec::new(),
+            questions: Vec::new(),
         };
         board.apply(&snapshot(vec![state]));
         let v = &board.views(&HUB)[0];
@@ -462,6 +464,7 @@ mod tests {
                 agent("b", Some("a"), 2, None),
             ],
             rows: Vec::new(),
+            questions: Vec::new(),
         };
         board.apply(&snapshot(vec![state]));
         // Both have a parent on show, so neither is a root; they still show, once each.
