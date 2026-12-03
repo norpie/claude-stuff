@@ -1,0 +1,7 @@
+{
+  "identifier": "android",
+  "description": "The camera, for scanning a hub's pairing code.",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": ["barcode-scanner:default"]
+}

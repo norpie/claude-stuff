@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "The app's one window. Nothing calls into Rust yet.",
+  "description": "The app's one window: the board's commands and events.",
   "windows": ["main"],
   "permissions": ["core:default"]
 }

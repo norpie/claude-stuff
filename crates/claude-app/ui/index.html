@@ -6,13 +6,14 @@
 <title>Claude</title>
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
 </head>
 <body>
-<main class="screen">
+<main class="screen" id="home">
   <header class="titlebar">
     <span class="mark"></span>
     <h1>Sessions</h1>
-    <span class="live"><span class="live-dot"></span>No hub</span>
+    <span class="live" id="live"><span class="live-dot"></span><span id="live-text">No hub</span></span>
   </header>
 
   <section class="card">
@@ -26,13 +27,51 @@
   <section class="card board">
     <div class="card-head">
       <h2>Board</h2>
-      <span class="count">0 sessions</span>
+      <span class="count" id="board-count"></span>
     </div>
-    <div class="empty-board">
-      <p class="lead">Nothing running yet.</p>
-      <p class="empty">Pair a machine's hub to see its sessions and agents here.</p>
+    <div id="board"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Machines</h2>
+      <button class="text-btn" id="pair-open">Pair</button>
     </div>
+    <div id="machines"></div>
   </section>
 </main>
+
+<main class="screen sheet" id="pair" hidden>
+  <header class="titlebar">
+    <button class="back" data-back aria-label="Back">&#8249;</button>
+    <h1>Pair a machine</h1>
+  </header>
+  <section class="card">
+    <p class="hint">On the machine, run <code>claude-hub pair</code>, then scan the code it prints.</p>
+    <button class="primary" id="scan" hidden>Scan the code</button>
+    <label class="hint" for="payload">Or paste the text printed under the code:</label>
+    <textarea id="payload" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off"
+      placeholder="claude-hub://pair?v=1&amp;..."></textarea>
+    <button class="primary" id="pair-go">Pair</button>
+    <p class="status" id="pair-status"></p>
+  </section>
+</main>
+
+<main class="screen sheet" id="session" hidden>
+  <header class="titlebar">
+    <button class="back" data-back aria-label="Back">&#8249;</button>
+    <h1 id="session-title"></h1>
+  </header>
+  <section class="card" id="session-head"></section>
+  <section class="card">
+    <p class="empty">The transcript comes in the next version of the app.</p>
+  </section>
+</main>
+
+<div class="scanner" id="scanner" hidden>
+  <div class="viewfinder"></div>
+  <p>Point the camera at the code <code>claude-hub pair</code> printed.</p>
+  <button class="primary" data-back>Cancel</button>
+</div>
 </body>
 </html>
