@@ -68,3 +68,41 @@ Worker log, 2026-12-03, from 21:55. Not marked large: the worker writes the code
   machines and what each sent. Copied from `crates/claude-usage-app/ui/app.js` with ids prefixed `u-`
   and the CSS scoped under `.usage`. Several accounts: one tab each. Home: a compact usage line under
   the title (percent, expected at reset, when it runs out or resets) that opens the screen.
+
+### Code (22:10)
+
+- 861e1ae `feat(app)`: `src/usage.rs` (`Reading`, `choose`, `UsageView`), each `Hub` keeps its last
+  `UsageInfo` (kept while offline, gone with the hub), `Hubs::usage` and `take_usage_change`, the
+  `usage` command and event in `lib.rs`; `jiff` (workspace) to read the timestamps, `claude-usage` as a
+  dev-dependency for the test's store. Unit tests in `usage.rs` (times read from the view in the
+  daemon's nanosecond format, one account shown once from the freshest, the hub's read time breaking a
+  tie, another reset time shown beside, an ended window giving way, unavailable never hiding a
+  reading, a reading without a weekly limit); `tests/hubs.rs`
+  `usage_is_kept_per_hub_and_the_reading_is_shown_once` (a hub with usage `off` and one with
+  `no_daemon`, then the store and state appear, a change, the hub stopped with the reading kept, the
+  hub removed and the reading gone).
+- b770107 `feat(app)`: `ui/usage.js` (the home line and `#usage`), the screen in `index.html`, the
+  palette's chart colours and the scoped desktop rules in `style.css`, routes and events in `app.js`.
+
+### On the phone (22:04 onward, Galaxy S24 Ultra, dark)
+
+Two temp hubs from this worktree's debug build, paired by paste beside the user's `jupiter`:
+`usage-test` (`serve --mod-socket /tmp/app-s4u/mod.sock --state-dir /tmp/app-s4u/state --listen
+0.0.0.0:47951 --config /tmp/app-s4u/config.toml --machine usage-test`, `usage_dir = /tmp/app-s4u/usage`:
+a copy of `state.json` and a backup of `usage.db` taken through Python's sqlite3 opened `mode=ro`) and
+`no-daemon` (port 47952, `usage_dir = /tmp/app-s4u/empty`). Logs `/tmp/app-s4u/hub*.log`.
+
+- The user's `jupiter` hub sends no usage (its service predates hub stage 8): with only it paired the
+  home line stays hidden.
+- After pairing `usage-test`: the home line "Weekly 20% → 100%, runs out Wed 03:56" with its meter and
+  the expected-at-reset tick. The screen: "Read 3 min ago by jupiter", the hero (all models 20% → 100%,
+  resets in 6 d 1 h, Thu 00:00; Fable 21% → 91%), the chart (Opus 7.0%, Fable 5.2 8.9%, Sonnet 0.3%,
+  the measured line, the forecast with its band to 100%), the hourly strip, Pace, Projects, and
+  Machines: jupiter "sent no usage; its hub may be older than usage", no-daemon "unavailable: no usage
+  daemon there", usage-test "shown, read 3 min ago". Same figures as the daemon's state.
+- An update: the copy's weekly percent set to 33 through a temp file and a rename at 22:06:58; the open
+  screen showed 33% with the forecast's start moved within about 2 s.
+- The readout: a tap on the chart shows the hour's figures ("Thu 09:00 … Claude Code here 12.2%,
+  Measured 15%") and stays after the finger lifts.
+- Changed after the first look: the chart title wrapped beside the window pager ("This window, by
+  model"), now "By model" / "Earlier, by model"; unavailable is amber rather than red.
