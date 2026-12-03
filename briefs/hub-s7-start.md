@@ -47,3 +47,45 @@ names) so the PATH question is settled. Tests for the root checks and the folder
 lines for `docs/code.md`.
 
 ## Findings
+
+Worker log, 2026-12-03, from 20:57. Not marked large: the worker writes the code itself.
+
+### What is there (20:57)
+
+- `claude` 2.1.332 has `--session-id <uuid>`: the hub picks the session id itself, so the client gets it at
+  once and the new session's hello is matched by id, not by tmux pane. `--agent <name>` and `--model <alias>`
+  exist.
+- The user manager's PATH (`systemctl --user show-environment`, and the running hub's `/proc/<pid>/environ`)
+  has `/run/current-system/sw/bin`, where `claude` and `tmux` 3.8 are. So on this machine both resolve under
+  systemd as things are; config keys for the commands cover a machine where they don't.
+- `~/.claude/agents/` is empty here; this repo has six in `.claude/agents/`. None of the enabled plugins
+  (self-compact, hub) has agents.
+- `~/.claude/settings.json` has `permissions.defaultMode: default` and `skipDangerousModePermissionPrompt`:
+  bypass mode isn't in the settings, so it comes from how the user starts `claude`. A config key for extra
+  arguments (`claude_args`) covers it; the default is none.
+- `serve(Config)` is called by the app's tests (`crates/claude-app/tests/hubs.rs`), so `Config` gets no new
+  field: the start options go in through a new `serve_with(config, Options)`.
+
+### Design (20:57)
+
+- **Config** (`config.toml`, all optional): `roots` (paths, `~/` expanded; none: starting is off), `models`
+  (default `opus`, `sonnet`, `haiku`), `default_model` (none: claude's own, from the settings),
+  `tmux_session` (default `claude-hub`), `tmux_socket` (a path for `tmux -S`; none: the user's default
+  server), `tmux` and `claude` (the commands, default from PATH), `claude_args` (extra arguments).
+- **Paths**: a client names a root as the hub gave it and a path under it, `/`-separated. Every component must
+  be a plain name (no empty, `.`, `..`, NUL); the result is canonicalized and must still be under the
+  canonical root (a symlink out is refused). New folder names: one plain component, no leading `.`, at most
+  255 bytes; `create_dir`, so an existing name is refused, never overwritten.
+- **Listing**: folders only, hidden ones left out, sorted; each with whether it has a `.git` and its branch
+  (read from `HEAD`, following a worktree's `gitdir:`); the folder's own git state; and the agents for it:
+  `.claude/agents/*.md` from the folder up to the root, then the user's (`$CLAUDE_CONFIG_DIR` or
+  `~/.claude/agents`), the nearer one winning a name; name and description from the front matter.
+- **Starting**: the hub makes the session id, creates the tmux session when missing (its first window is
+  used), else a new window, in the folder (`-c`), named after it; the window runs the user's login shell, and
+  the hub types the `claude` line into it (`send-keys -l`, then Enter), so the session gets the user's
+  normal environment as if started by hand and the shell stays when claude exits. Arguments are single-quoted
+  where needed; ones with `'` or `\` are refused. Status: `starting` → `launched` (pane known) → `ready`
+  (the mod's hello for that session id) or `failed` (reason; after 90 s with no hello, `no_hello` with the
+  pane's last lines). A late hello still makes it `ready`.
+- **Under systemd**: a tmux server the hub starts is in the service's cgroup, and stopping the service would
+  kill it and every session in it. The module sets `KillMode=process`.
