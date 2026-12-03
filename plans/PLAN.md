@@ -73,6 +73,15 @@ notifications itself: questions answered from the notification, turns ending in 
 - Exit: for a day the user's Claude Code notifications come only from the app, with `claude-notify` off on
   both machines, and a question is answered from a notification.
 
+## `polish`: the app from use
+
+The user's list of changes and additions after using the app, worked in batches. Stages in `polish.md`.
+
+- State: active
+- Needs: `app`
+- Optional: none
+- Exit: the list is empty or what's left is parked or moved, and the user calls it done.
+
 ## `tui`: one TUI for every session
 
 Every Claude Code session lives in a hidden tmux pane, and one TUI built on tuidom-ui (`~/repos/tuidom`)

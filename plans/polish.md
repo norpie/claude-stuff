@@ -1,0 +1,44 @@
+# Plan: `polish`, the app from use (2026-12-04)
+
+PLAN.md's `polish`: what the user wants changed or added in the app after using it, kept as a running list and
+worked in batches. Items that need the hub say so.
+
+## Where it starts
+
+`app` and `hub` closed 2026-12-03; the user uses the app on both machines. Agents carry `started_ms` and
+`ended_ms`, so run times are already in the protocol; tokens, context level and the autocompact point aren't.
+
+## Decisions
+
+1. **The exit (default, 2026-12-04).** The list is empty, or what's left is parked or moved, and the user calls
+   it done.
+2. **No hint prose (user, 2026-12-04).** States show by look (a tag, a colour, an icon), not by sentences
+   explaining them, across the app.
+
+## Stages
+
+The list, numbered as the user gave it. Batches are formed from it as work starts.
+
+- [ ] 1. **Hint prose out.** The orange "Queued: runs when the current turn ends" under the composer, and
+  sentences like it elsewhere (decision 2). App only.
+- [ ] 2. **The agent tree.** Not a collapsible strip at the top of the transcript: a view of its own that shows
+  nesting (not yet seen with more than one level), with each agent's run time, tokens used and state. Tokens
+  need the hub.
+- [ ] 3. **Resume and known projects.** Resume or continue a past session; offer projects known from earlier
+  sessions as well as starting in a folder (that stays). Hub and app.
+- [ ] 4. **No scrollbar**, anywhere, ever. App only.
+- [ ] 5. **Images in a prompt.** Attach from the phone (paste or pick); the hub stores the file (e.g. under
+  `/tmp`) and the prompt refers to it so Claude reads it. Whether a path in a submitted prompt attaches like a
+  pasted image in the terminal is to be checked. Hub and app.
+- [ ] 6. **The lead's context.** Its context level and how far it is from autocompact, as for agents (2). Hub
+  and app.
+- [ ] 7. **Slash command completion.** A menu of commands and skills while typing `/`. The hub lists them.
+- [ ] 8. **Queued prompt shown twice.** A prompt queued during a turn stays in the transcript as "queued" after
+  it has been sent, so it shows twice: User (queued) "hi", Claude's tool calls, User "hi". The queued row
+  should give way to the sent one. App, maybe the hub's command state.
+
+## Left open
+
+## Log
+
+- 2026-12-04 The first eight items from the user.
