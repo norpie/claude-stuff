@@ -6,7 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 type Any = any
 
-const MOD_VERSION = '0.3.0'
+const MOD_VERSION = '0.4.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -114,6 +114,36 @@ function convertBackfill(m: Any, agentId?: string): Any | undefined {
   }
 }
 
+function num(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+}
+
+function agentUsage(a: Any): Any {
+  if (!Array.isArray(a.usage) || a.usage.length === 0) return undefined
+  const sum = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+  for (const u of a.usage) {
+    sum.input += num(u?.input_tokens) ?? 0
+    sum.output += num(u?.output_tokens) ?? 0
+    sum.cache_read += num(u?.cache_read_input_tokens) ?? 0
+    sum.cache_write += num(u?.cache_creation_input_tokens) ?? 0
+  }
+  return sum
+}
+
+// Where an agent compacts: the main loop's threshold, moved by how far the agent's window is below the
+// raw maximum the threshold was measured against.
+function agentCompactAt(window: number | undefined): number | undefined {
+  if (!S.compact || window === undefined) return undefined
+  return Math.min(window, S.compact.rawMax) - (S.compact.rawMax - S.compact.at)
+}
+
+function agentContext(a: Any): Any {
+  const tokens = num(a.tokenCount)
+  if (!tokens) return undefined
+  const window = num(a.contextWindowSize)
+  return { tokens, window: window ?? null, autocompact_at: agentCompactAt(window) ?? null }
+}
+
 function convertAgent(a: Any): Any {
   return {
     type: 'agent',
@@ -126,6 +156,8 @@ function convertAgent(a: Any): Any {
     label: a.label ?? null,
     model: a.model ?? null,
     started_ms: typeof a.startTime === 'number' ? a.startTime : null,
+    context: agentContext(a),
+    usage: agentUsage(a),
   }
 }
 
@@ -156,6 +188,10 @@ const S = {
   backoffMs: 0,
   pollBackoffMs: 0,
   agentsSent: new Map<string, string>(),
+  compact: undefined as { at: number; rawMax: number } | undefined,
+  mainContext: undefined as Any,
+  mainContextKey: '',
+  contextOwed: false,
   // The main loop's running turn, from its turn.start to its turn.complete.
   mainTurn: undefined as string | undefined,
   // Prompts submitted for the hub whose turn hasn't started yet.
@@ -226,6 +262,7 @@ async function sendHello($: EngineInterface, id: string) {
   S.helloOwed = false
   S.lastHelloId = id
   S.agentsSent.clear()
+  S.contextOwed = S.mainContext !== undefined
   await agentSweep($)
 }
 
@@ -237,17 +274,20 @@ async function flush($: EngineInterface) {
     const id = await $.session.id()
     if (id !== S.lastHelloId) S.helloOwed = true
     if (S.helloOwed) await sendHello($, id)
-    while (S.queue.length > 0) {
+    while (S.queue.length > 0 || S.contextOwed) {
       const batch = S.queue.slice(0, BATCH_MAX)
       const lost = S.dropped
-      const reply = await post($, '/mod/events', { session_id: id, events: batch, dropped: lost })
+      let context = S.contextOwed ? S.mainContext : undefined
+      const reply = await post($, '/mod/events', { session_id: id, events: batch, dropped: lost, context })
       if (!reply.known) {
         await sendHello($, id)
-        const again = await post($, '/mod/events', { session_id: id, events: batch, dropped: lost })
+        context = S.mainContext
+        const again = await post($, '/mod/events', { session_id: id, events: batch, dropped: lost, context })
         if (!again.known) throw new Error('hub does not know the session after a hello')
       }
       S.queue = S.queue.slice(batch.length)
       S.dropped -= lost
+      if (S.mainContext === context) S.contextOwed = false
     }
     S.backoffMs = 0
   } catch {
@@ -258,7 +298,7 @@ async function flush($: EngineInterface) {
     return
   }
   S.inFlight = false
-  if (S.queue.length > 0) scheduleFlush($, 0)
+  if (S.queue.length > 0 || S.contextOwed) scheduleFlush($, 0)
 }
 
 async function pollOnce($: EngineInterface) {
@@ -285,11 +325,46 @@ async function pollOnce($: EngineInterface) {
 async function agentSweep($: EngineInterface) {
   const list = await attempt(() => $.agent.list())
   for (const a of list ?? []) {
-    const key = JSON.stringify([a.status, a.label, a.name, a.model, a.description])
+    const key = JSON.stringify([
+      a.status,
+      a.label,
+      a.name,
+      a.model,
+      a.description,
+      a.tokenCount,
+      a.contextWindowSize,
+      agentUsage(a),
+      agentCompactAt(num(a.contextWindowSize)),
+    ])
     if (S.agentsSent.get(a.id) === key) continue
     S.agentsSent.set(a.id, key)
     enqueue($, convertAgent(a))
   }
+  await mainContextSweep($)
+}
+
+// The autocompact point is a local estimate that changes with the settings and the model, so it is
+// read at the start and after each measure.
+async function readCompact($: EngineInterface) {
+  const u: Any = await attempt(() => $.session.usage({ breakdown: 'summary' } as Any) as Promise<Any>)
+  const b = u?.context?.breakdown
+  const enabled = b?.isAutoCompactEnabled ?? u?.context?.isAutoCompactEnabled
+  const at = num(b?.autoCompactThreshold)
+  const rawMax = num(b?.rawMaxTokens)
+  if (u) S.compact = enabled && at !== undefined && rawMax !== undefined ? { at, rawMax } : undefined
+}
+
+async function mainContextSweep($: EngineInterface) {
+  const u: Any = await attempt(() => $.session.usage() as Promise<Any>)
+  const tokens = num(u?.context?.tokens)
+  if (tokens === undefined) return
+  const context = { tokens, window: num(u?.context?.window) ?? null, autocompact_at: S.compact?.at ?? null }
+  const key = JSON.stringify(context)
+  if (key === S.mainContextKey) return
+  S.mainContext = context
+  S.mainContextKey = key
+  S.contextOwed = true
+  scheduleFlush($, FLUSH_DELAY_MS)
 }
 
 async function backfill($: EngineInterface) {
@@ -322,6 +397,7 @@ async function begin($: EngineInterface) {
     S.queue = []
     return
   }
+  await readCompact($)
   $.clock.every(AGENT_WATCH_MS, () => void agentSweep($))
   // After a reload no session.start comes, so a mod that has seen none polls anyway.
   $.clock.after(1000, () => {
@@ -549,6 +625,16 @@ export const register: Register = on => {
         if (S.mainTurn === ev.turnId) S.mainTurn = undefined
         $.clock.after(0, () => void checkBranch($))
       }
+    })
+    // An agent can leave `$.agent.list()` right after its last turn: send its final figures first.
+    if ((e as Any).agentId) await attempt(() => agentSweep($))
+    return next(e)
+  })
+
+  on('session.measure', async ($, e, next) => {
+    guarded(() => {
+      touch($)
+      $.clock.after(0, () => void readCompact($))
     })
     return next(e)
   })
