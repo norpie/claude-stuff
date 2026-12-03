@@ -40,3 +40,31 @@ per hub, freshest chosen, unavailable). Lint and tests pass. Findings: what you 
 should try, the lines for `docs/code.md`.
 
 ## Findings
+
+Worker log, 2026-12-03, from 21:55. Not marked large: the worker writes the code itself.
+
+### What is there (22:05)
+
+- The app matches `ServerMsg` with `_`, so `Usage` is dropped today. The hub sends it after the login's
+  catch-up and on each change only (`same` ignores `generated_at`), so a reading's `generated_at` can be
+  much older than the phone's now: the desktop window reloads every 60 s and uses `generated_at` as "now"
+  for everything. The app keeps `generated_at` as the chart's now (the series end there) and uses the
+  phone's clock for "read 3 min ago" and "resets in".
+- `state.json` has no account id. Readings of one account share the weekly reset time (to the second:
+  `2026-12-09T22:59:59.637514Z`, jitter below a second), so that is what tells accounts apart.
+
+### Design (22:05)
+
+- **Rust** (`src/usage.rs`): each hub keeps its last `UsageInfo` (parsed once: `state.fetched_at`, the
+  weekly_all reset). `choose` makes the page's `UsageView`: one entry per hub (shown, same account but
+  older, unavailable with its reason, or nothing heard) and the readings to show: available ones grouped
+  by weekly reset time (within 10 minutes), the freshest of each group (by `fetched_at`, then
+  `updated_ms`), freshest group first; a group whose window has ended is dropped when another remains.
+  A reading with no weekly limit joins the first group. Sent as its own `usage` event (and a `usage`
+  command), only when a hub's usage changes or a hub comes or goes, so the board's frequent events don't
+  carry ~110 KB.
+- **Page**: `ui/usage.js`, route `#usage`: the desktop window's hero, chart (legend, stacked areas,
+  measured line, forecast, hourly strip, window paging, readout by touch), projects and pace, then the
+  machines and what each sent. Copied from `crates/claude-usage-app/ui/app.js` with ids prefixed `u-`
+  and the CSS scoped under `.usage`. Several accounts: one tab each. Home: a compact usage line under
+  the title (percent, expected at reset, when it runs out or resets) that opens the screen.
