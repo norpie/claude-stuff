@@ -20,6 +20,9 @@ let
     default_model = cfg.defaultModel;
     tmux_session = cfg.tmuxSession;
     claude_args = cfg.claudeArgs;
+    auto_trust = cfg.autoTrust;
+    usage_dir = cfg.usageDir;
+    usage_windows = cfg.usageWindows;
   };
   configFile = toml.generate "claude-hub.toml" settings;
 in
@@ -104,6 +107,32 @@ in
         Arguments added to every `claude` the hub starts, after its own (`--session-id`,
         `--model`, `--agent`). None may hold a single quote or a backslash.
       '';
+    };
+
+    autoTrust = lib.mkOption {
+      type = lib.types.nullOr lib.types.bool;
+      default = null;
+      description = ''
+        Whether the hub answers claude's "trust this folder?" dialog in the sessions it starts (all
+        under `roots`). Null: the hub's default, true.
+      '';
+    };
+
+    usageDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "~/.local/state/claude-usage";
+      description = ''
+        The claude-usage daemon's state directory, whose figures the hub forwards to clients.
+        Null: the daemon's default, `$XDG_STATE_HOME/claude-usage` or
+        `~/.local/state/claude-usage`.
+      '';
+    };
+
+    usageWindows = lib.mkOption {
+      type = lib.types.nullOr lib.types.ints.positive;
+      default = null;
+      description = "Weekly windows of usage history sent to clients, counting the current one. Null: 4.";
     };
   };
 

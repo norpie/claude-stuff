@@ -63,6 +63,9 @@ let
       defaultModel = "opus";
       tmuxSession = "hub";
       claudeArgs = [ "--dangerously-skip-permissions" ];
+      autoTrust = false;
+      usageDir = "~/.local/state/claude-usage";
+      usageWindows = 2;
     };
   };
 
@@ -106,6 +109,9 @@ let
     default_model = "opus";
     tmux_session = "hub";
     claude_args = [ "--dangerously-skip-permissions" ];
+    auto_trust = false;
+    usage_dir = "~/.local/state/claude-usage";
+    usage_windows = 2;
   };
   hubService = c: c.systemd.user.services.claude-hub;
   hubConfig = full.xdg.configFile."claude-hub/config.toml".source;
@@ -139,7 +145,8 @@ assert lib.assertMsg (
         config = hubConfig;
         expect = builtins.toJSON expectHub;
         execStart = (hubService minimal).Service.ExecStart;
-        wantedBy = builtins.toJSON (hubService minimal).Install.WantedBy;      }
+        wantedBy = builtins.toJSON (hubService minimal).Install.WantedBy;
+      }
       ''
         python3 - <<'EOF'
         import json, os, shlex, tomllib

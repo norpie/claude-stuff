@@ -1,6 +1,7 @@
 {
   lib,
   rustPlatform,
+  sqlite,
 }:
 
 let
@@ -20,6 +21,9 @@ rustPlatform.buildRustPackage {
   };
 
   cargoLock.lockFile = ../Cargo.lock;
+  # The usage figures come through the claude-usage library; rusqlite's `bundled` feature still
+  # links -lsqlite3 under the nix build.
+  buildInputs = [ sqlite ];
   cargoBuildFlags = [
     "-p"
     "claude-hub"
