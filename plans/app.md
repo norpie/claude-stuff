@@ -42,7 +42,8 @@ Proposed by the lead, 2026-12-03.
    and agents live. Needs `hub` stage 2.
 3. **Transcripts and the inbox.** Virtualized transcripts with collapsed tools, the inbox, answering a question
    inside its transcript, the deep link from `claude-notify`'s notification. Needs `hub` stage 3. This is the
-   first version the user would use.
+   first version the user would use. Check the keyboard inset here with the first text field (an "Other"
+   answer), since stage 1 has nothing to type into.
 4. **Actions, new sessions, usage**, each after its `hub` stage.
 
 ## Left open
@@ -52,3 +53,4 @@ Proposed by the lead, 2026-12-03.
 - 2026-12-03 Decisions 1–8 taken with the user.
 - 2026-12-03 17:35 Stage 1 started (`briefs/done/app-s1-android.md`).
 - 2026-12-03 17:48 Stage 1 done: `nix develop .#android -c claude-app-apk` builds a signed arm64 APK (12.8 MB) in about a minute; installed with `claude-app-install` and running on the phone (Galaxy S24 Ultra, Android 17), the empty board in dark mode. SDK platforms 36 and 37, NDK 29, JDK 21 (17 crashed Gradle once). Not yet seen: light mode, the icon, the keyboard inset. Key in `~/.local/share/claude-app/`, a symlink to `~/persist/claude-app/` (17:55), which is backed up.
+- 2026-12-03 18:00 The user: light mode looks right on the phone. The keyboard inset can't be tried until there is a text field; checked in stage 3.
