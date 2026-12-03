@@ -143,8 +143,12 @@ const Transcript = (() => {
       scroller.scrollTop = list.offsetTop + offsets[pin.index] + pin.within;
     }
     const listTop = list.offsetTop;
-    const top = scroller.scrollTop - listTop;
     const view = scroller.clientHeight;
+    // Following the bottom: render the last items, wherever the scroll was (a page added above
+    // moves the bottom far from it).
+    const top = stick && follow && !pin
+      ? Math.max(0, offsets[items.length] - view)
+      : scroller.scrollTop - listTop;
 
     // The anchor: the first rendered node still visible at the top.
     let anchor = null, anchorTop = 0;
