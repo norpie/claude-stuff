@@ -1,4 +1,4 @@
-# Status (2026-12-03 18:44)
+# Status (2026-12-03 18:40)
 
 ## Finished
 
@@ -22,8 +22,8 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- 18:44 Worker: `app` stage 2, pairing and the board (`briefs/app-s2-board.md`).
-- 18:44 Worker: `hub` stage 3, questions answered from a client (`briefs/hub-s3-questions.md`).
+- 18:40 Worker: `app` stage 2, pairing and the board (`briefs/app-s2-board.md`).
+- 18:40 Worker: `hub` stage 3, questions answered from a client (`briefs/hub-s3-questions.md`).
 
 ## Problems
 
