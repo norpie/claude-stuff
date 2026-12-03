@@ -1,7 +1,8 @@
-# Status (2026-12-03 17:35)
+# Status (2026-12-03 17:48)
 
 ## Finished
 
+- 12-03 17:48 `app` stage 1: a signed APK from `nix develop .#android -c claude-app-apk`, running on your phone (`briefs/done/app-s1-android.md`).
 - 12-03 16:52 Hub probe: all four mod API questions answered yes, with a 30 s cap on every fetch; folded into `investigations/APP_HUB.md` (`briefs/done/hub-probe.md`).
 - 12-03 10:02 Forecast after a reset: the spread's past-week errors bounded (±1370 → ±52 on tonight's data); the app's forecast stops at 100%.
 - 12-02 22:32 `desktop` stage 3 in the repo: the app in the `claude-usage` package, the waybar click, the Hyprland rule (`briefs/done/desktop-s3-packaging.md`).
@@ -20,7 +21,6 @@
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
 - 17:35 Worker: `hub` stage 1, the mod and the hub's read side (`briefs/hub-s1-read-side.md`).
-- 17:35 Worker: `app` stage 1, a Tauri Android APK from the flake (`briefs/app-s1-android.md`).
 
 ## Problems
 
@@ -33,6 +33,7 @@
 
 ## Waiting on you
 
+- Back up the app's signing key, `~/.local/share/claude-app/release.jks` and `release.pass`: updates need it.
 - Push this repo; in `~/repos/nix` update the `claude-stuff` input and switch mars and jupiter (the window
   rule, `1006a0a`, and dark GTK for every host, `09c4ce5`, are committed there). Then reload waybar; on jupiter add `"on-click": "claude-usage-app --toggle"`
   to `custom/claude` in `~/.config/waybar/config.jsonc` (done on mars).
@@ -44,7 +45,7 @@
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
 - `hub` session hub: active; stage 1, the read side (`plans/hub.md`)
-- `app` phone app: active; stage 1, the Android build (`plans/app.md`)
+- `app` phone app: active; stage 1 done, stage 2 waits on `hub` stage 2 (`plans/app.md`)
 - `tui` orchestrating TUI: draft, needs `hub` (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29

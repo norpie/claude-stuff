@@ -34,6 +34,11 @@
 - `contrib/hyprland/`: the window rule for the usage window (float, size, bottom-right above the bar).
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
+- `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
+  window of the same page. `src/lib.rs` the entry point (`run`, also the desktop binary's), `ui/` the static
+  page (the usage window's palette and fonts, copied), `gen/android/` Tauri's Android project (committed;
+  changed from the template: `MainActivity.kt` insets, themes, icons, `gradle.properties`), `icons/icon.png`
+  the source of the icons.
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by
   `wrapGAppsHook3`; `claude-notify.nix`), the home-manager modules
   (`home-manager.nix` for `services.claude-usage`, `home-manager-notify.nix` for `services.claude-notify`,
@@ -62,3 +67,6 @@
     answer.
   - `src/install.rs`: merging the hooks (`ENTRIES`) into Claude Code's `settings.json` and registering the MCP
     server.
+- `nix/android-shell.nix`: `nix develop .#android`, the SDK, NDK, JDK and Rust Android targets; the SDK
+  versions must match what Gradle asks for. `nix/android-scripts.nix`: `claude-app-apk` (build and sign to
+  `target/claude-app.apk`, key in `~/.local/share/claude-app/`) and `claude-app-install` (adb).
