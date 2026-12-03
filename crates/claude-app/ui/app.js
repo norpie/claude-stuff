@@ -1,39 +1,17 @@
-// The board of every session across the paired hubs. The Rust side (src/hubs.rs) holds the
-// connections and sends the whole board as the `board` event whenever it changes.
+// The home screen (the inbox of open questions, the board of every session, the machines),
+// pairing, and the routes between screens. The Rust side (src/hubs.rs) holds the connections and
+// sends the whole board as the `board` event whenever it changes; transcripts are in
+// transcript.js.
 "use strict";
 
-const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const android = /Android/.test(navigator.userAgent);
 
-let board = { hubs: [], sessions: [] };
+let board = { hubs: [], sessions: [], inbox: [] };
 let earlierOpen = false;
 let scanning = false;
-const $ = (id) => document.getElementById(id);
-
-// Builds an element; strings become text nodes, so nothing from a hub is parsed as HTML.
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v === false || v == null) continue;
-    if (k === "class") el.className = v;
-    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else el.setAttribute(k, v === true ? "" : v);
-  }
-  for (const c of children.flat()) {
-    if (c == null || c === false) continue;
-    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
-  }
-  return el;
-}
-
-function ago(ms) {
-  const s = Math.max(0, (Date.now() - ms) / 1000);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} d ago`;
-}
+// A link waiting for its session to show up on the board: { session_id, question, until }.
+let pendingLink = null;
 
 const gone = (s) => s.ended || !s.connected;
 
@@ -49,19 +27,28 @@ function agentState(a) {
   return a.status === "completed" ? "done" : a.status;
 }
 
-function agentList(agents, hidden) {
+// The agent tree; with `open`, each agent is a button that opens its transcript.
+function agentList(agents, hidden, open) {
   if (!agents.length && !hidden) return null;
   return h("ul", { class: "agents" },
     agents.map((a) => {
       const failed = !a.running && a.status !== "completed";
+      const line = h(open ? "button" : "div", {
+        class: "a-line",
+        onclick: open ? (e) => { e.stopPropagation(); open(a.id); } : null,
+      },
+        h("span", { class: "a-type" }, a.agent_type),
+        h("span", { class: "a-desc" }, a.description || ""),
+        h("span", { class: "a-state" }, agentState(a)),
+        open ? h("span", { class: "chev" }, "›") : null);
       return h("li", { class: `agent ${a.running ? "running" : "done"} ${a.busy ? "busy" : ""} ${failed ? "failed" : ""}` },
-        h("div", { class: "a-line" },
-          h("span", { class: "a-type" }, a.agent_type),
-          h("span", { class: "a-desc" }, a.description || ""),
-          h("span", { class: "a-state" }, agentState(a))),
-        agentList(a.children, 0));
+        line, agentList(a.children, 0, open));
     }),
     hidden ? h("li", { class: "a-more" }, `${hidden} earlier finished`) : null);
+}
+
+function questionsOf(s) {
+  return board.inbox.filter((q) => q.hub_id === s.hub_id && q.session_id === s.session_id).length;
 }
 
 function sessionCard(s) {
@@ -69,17 +56,49 @@ function sessionCard(s) {
   const meta = [s.machine];
   if (gone(s)) meta.push(`${s.ended ? "ended" : "last heard"} ${ago(s.last_ms)}`);
   if (!s.live) meta.push("hub offline, may be out of date");
+  const asks = questionsOf(s);
   return h("button", {
     class: `session ${s.live ? "" : "stale"}`,
-    onclick: () => { location.hash = `#session/${encodeURIComponent(s.hub_id)}/${encodeURIComponent(s.session_id)}`; },
+    onclick: () => { location.hash = Transcript.route(s); },
   },
     h("div", { class: "s-top" },
       h("span", { class: "s-project" }, s.project),
       s.branch ? h("span", { class: "s-branch" }, s.branch) : null,
       h("span", { class: `state ${cls}` }, h("i"), label)),
     s.name ? h("div", { class: "s-name" }, s.name) : null,
-    h("div", { class: "s-meta" }, meta.join(" · ")),
+    h("div", { class: "s-meta" }, meta.join(" · "),
+      asks ? h("span", { class: "s-asks" }, asks === 1 ? "1 question" : `${asks} questions`) : null),
     agentList(s.agents, s.finished_hidden));
+}
+
+function renderInbox() {
+  const list = board.inbox;
+  $("inbox-count").textContent = list.length ? String(list.length) : "";
+  $("inbox-card").classList.toggle("has", list.length > 0);
+  if (!list.length) {
+    $("inbox").replaceChildren(h("p", { class: "empty" }, "No open questions."));
+    return;
+  }
+  $("inbox").replaceChildren(h("div", { class: "asks" }, list.map((q) => {
+    const where = [q.machine];
+    if (q.name) where.push(q.name);
+    return h("button", {
+      class: `ask ${q.live ? "" : "stale"}`,
+      onclick: () => {
+        location.hash = Transcript.route({ hub_id: q.hub_id, session_id: q.session_id, agent_id: q.agent_id }, q.question_id);
+      },
+    },
+      h("div", { class: "s-top" },
+        h("span", { class: "s-project" }, q.project),
+        q.branch ? h("span", { class: "s-branch" }, q.branch) : null,
+        h("span", { class: "ask-wait" }, q.sending ? "sending…" : waited(q.asked_ms))),
+      q.agent ? h("div", { class: "ask-agent" }, h("span", { class: "a-type" }, q.agent.agent_type), h("span", { class: "a-desc" }, q.agent.description)) : null,
+      h("div", { class: "ask-q" },
+        q.header ? h("span", { class: "q-header" }, q.header) : null,
+        h("span", { class: "ask-text" }, q.question),
+        q.count > 1 ? h("span", { class: "ask-more" }, ` (+${q.count - 1} more)`) : null),
+      h("div", { class: "s-meta" }, where.join(" · ")));
+  })));
 }
 
 function renderBoard() {
@@ -161,36 +180,76 @@ function renderLive() {
   $("live-text").textContent = !n ? "No hub" : up === n ? "Live" : up ? `${up} of ${n} live` : "Offline";
 }
 
-function renderSession() {
-  const m = /^#session\/([^/]+)\/(.+)$/.exec(location.hash);
-  if (!m) return;
-  const [hubId, sid] = [decodeURIComponent(m[1]), decodeURIComponent(m[2])];
-  const s = board.sessions.find((x) => x.hub_id === hubId && x.session_id === sid);
-  $("session-title").textContent = s ? s.project : "Session";
-  if (!s) {
-    $("session-head").replaceChildren(h("p", { class: "empty" }, "This session is no longer on the hub."));
+// ---- the transcript screen's header ----
+
+function renderTranscriptHead(head) {
+  const key = Transcript.current();
+  if (!key) return;
+  if (!head) {
+    $("t-title").textContent = "Session";
+    $("t-sub").textContent = "";
+    $("t-state").replaceChildren();
+    $("t-agents").replaceChildren();
     return;
   }
+  const s = head.session;
   const [cls, label] = sessionState(s);
-  $("session-head").replaceChildren(...[
-    h("div", { class: "s-top" },
-      h("span", { class: "s-branch" }, s.branch || "no branch"),
-      h("span", { class: `state ${cls}` }, h("i"), label)),
-    s.name ? h("div", { class: "s-name" }, s.name) : null,
-    h("div", { class: "s-meta" }, `${s.machine} · ${s.session_id}`),
-    agentList(s.agents, s.finished_hidden),
-  ].filter(Boolean));
+  const agent = head.agent;
+  $("t-title").textContent = s.project;
+  const sub = [s.branch || "no branch", s.machine];
+  if (s.name) sub.push(s.name);
+  if (!s.live) sub.push("hub offline");
+  $("t-sub").textContent = sub.join(" · ");
+  let state = [cls, label];
+  if (key.agent_id) {
+    if (!agent) state = ["ended", "agent"];
+    else if (agent.running) state = agent.busy ? ["busy", "working"] : ["idle", "running"];
+    else state = ["ended", agent.status === "completed" ? "done" : agent.status];
+  }
+  $("t-state").className = `state ${state[0]}`;
+  $("t-state").replaceChildren(h("i"), state[1]);
+
+  // Which conversation: the session's, or one of its agents'.
+  const openAgent = (id) => {
+    const next = Transcript.route({ hub_id: key.hub_id, session_id: key.session_id, agent_id: id });
+    if (key.agent_id) location.replace(next); else location.hash = next;
+  };
+  const parts = [];
+  if (key.agent_id) {
+    parts.push(h("div", { class: "t-agent-head" },
+      h("span", { class: "a-type" }, agent ? agent.agent_type : "agent"),
+      h("span", { class: "a-desc" }, agent ? agent.description : key.agent_id),
+      h("button", {
+        class: "text-btn",
+        onclick: () => { location.hash = Transcript.route({ hub_id: key.hub_id, session_id: key.session_id }); },
+      }, "Session ›")));
+  } else if (s.agents.length || s.finished_hidden) {
+    const details = h("details", { class: "t-tree", open: renderTranscriptHead.treeOpen },
+      h("summary", {}, `Agents (${countAgents(s.agents)})`),
+      agentList(s.agents, s.finished_hidden, openAgent));
+    details.addEventListener("toggle", () => { renderTranscriptHead.treeOpen = details.open; });
+    parts.push(details);
+  }
+  $("t-agents").replaceChildren(...parts);
+}
+renderTranscriptHead.treeOpen = false;
+
+function countAgents(list) {
+  return list.reduce((n, a) => n + 1 + countAgents(a.children), 0);
 }
 
 function render() {
   renderLive();
+  renderInbox();
   renderBoard();
   renderMachines();
-  renderSession();
+  followLink();
 }
 
+// ---- routes ----
+
 // Screens by the URL's hash, so Android's back gesture goes back a screen.
-async function route() {
+function route() {
   const hash = location.hash;
   if (scanning && hash !== "#scan") {
     scanning = false;
@@ -198,13 +257,60 @@ async function route() {
     $("scanner").hidden = true;
     invoke("plugin:barcode-scanner|cancel").catch(() => {});
   }
+  const transcript = Transcript.parse(hash);
   $("home").hidden = !(hash === "" || hash === "#");
   $("pair").hidden = !(hash === "#pair" || hash === "#scan");
-  $("session").hidden = !hash.startsWith("#session/");
+  $("session").hidden = !transcript;
+  document.documentElement.classList.toggle("in-transcript", !!transcript);
   if (hash === "#pair") $("pair-status").textContent = "";
-  if (hash.startsWith("#session/")) renderSession();
-  window.scrollTo(0, 0);
+  if (transcript) {
+    Transcript.open(transcript.key, transcript.question);
+    renderTranscriptHead(Transcript.head());
+  } else {
+    Transcript.close();
+    window.scrollTo(0, 0);
+  }
 }
+
+// ---- links: claude-app://session/<session id>[?q=<question id>] ----
+
+function takeLink(link) {
+  let url;
+  try { url = new URL(link); } catch { return; }
+  if (url.protocol !== "claude-app:" || url.hostname !== "session") return;
+  const sessionId = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
+  if (!sessionId) return;
+  pendingLink = { session_id: sessionId, question: url.searchParams.get("q"), until: Date.now() + 30000 };
+  if (!followLink()) toast("Opening the session once its machine is connected…");
+}
+
+// Opens the pending link's session once a hub has it; true when done.
+function followLink() {
+  if (!pendingLink) return false;
+  if (Date.now() > pendingLink.until) {
+    pendingLink = null;
+    toast("That session isn't on any paired machine.");
+    return false;
+  }
+  const s = board.sessions.find((x) => x.session_id === pendingLink.session_id);
+  if (!s) return false;
+  let question = pendingLink.question;
+  pendingLink = null;
+  // A notification may not know the question: open the session's oldest open one, if any.
+  const asks = board.inbox.filter((q) => q.hub_id === s.hub_id && q.session_id === s.session_id);
+  const ask = asks.find((q) => q.question_id === question) || (question ? null : asks[0]);
+  if (ask) question = ask.question_id;
+  const next = Transcript.route({ hub_id: s.hub_id, session_id: s.session_id, agent_id: ask ? ask.agent_id : null }, question);
+  if (location.hash === "" || location.hash === "#") location.hash = next; else location.replace(next);
+  return true;
+}
+
+async function checkLink() {
+  const link = await invoke("take_link").catch(() => null);
+  if (link) takeLink(link);
+}
+
+// ---- pairing ----
 
 function setStatus(text, kind) {
   const el = $("pair-status");
@@ -259,7 +365,10 @@ function endScan() {
 }
 
 document.addEventListener("click", (e) => {
-  if (e.target.closest("[data-back]")) history.back();
+  if (e.target.closest("[data-back]")) {
+    // Opened from a link with nothing to go back to: go home instead of leaving the app.
+    if (history.length <= 1) location.hash = ""; else history.back();
+  }
 });
 $("pair-open").addEventListener("click", () => { location.hash = "#pair"; });
 $("pair-go").addEventListener("click", () => pair($("payload").value));
@@ -272,10 +381,16 @@ window.addEventListener("online", () => invoke("reconnect"));
 document.addEventListener("visibilitychange", () => {
   if (!android && document.visibilityState === "visible") invoke("reconnect");
 });
-// Relative times on the board ("5 min ago") age without an update.
-setInterval(() => { if (location.hash === "" || location.hash === "#") renderBoard(); }, 30000);
+// Relative times ("5 min ago", how long a question has waited) age without an update.
+setInterval(() => {
+  if (location.hash === "" || location.hash === "#") { renderInbox(); renderBoard(); }
+}, 30000);
 
+Transcript.onHead(renderTranscriptHead);
 listen("board", (e) => { board = e.payload; render(); });
+listen("transcript", (e) => Transcript.apply(e.payload));
+listen("link", () => checkLink());
 invoke("board").then((b) => { board = b; render(); });
 if (location.hash) history.replaceState(null, "", location.pathname);
 route();
+checkLink();

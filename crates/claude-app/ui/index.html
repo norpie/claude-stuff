@@ -2,10 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>Claude</title>
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="style.css">
+<script src="transcript.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -16,12 +17,12 @@
     <span class="live" id="live"><span class="live-dot"></span><span id="live-text">No hub</span></span>
   </header>
 
-  <section class="card">
+  <section class="card inbox-card" id="inbox-card">
     <div class="card-head">
       <h2>Waiting on you</h2>
-      <span class="count">0</span>
+      <span class="count" id="inbox-count"></span>
     </div>
-    <p class="empty">No open questions.</p>
+    <div id="inbox"></div>
   </section>
 
   <section class="card board">
@@ -57,16 +58,25 @@
   </section>
 </main>
 
-<main class="screen sheet" id="session" hidden>
-  <header class="titlebar">
+<main class="transcript" id="session" hidden>
+  <header class="t-bar">
     <button class="back" data-back aria-label="Back">&#8249;</button>
-    <h1 id="session-title"></h1>
+    <div class="t-title">
+      <h1 id="t-title"></h1>
+      <div class="t-sub" id="t-sub"></div>
+    </div>
+    <span class="state" id="t-state"></span>
   </header>
-  <section class="card" id="session-head"></section>
-  <section class="card">
-    <p class="empty">The transcript comes in the next version of the app.</p>
-  </section>
+  <nav class="t-agents" id="t-agents"></nav>
+  <div class="t-scroll" id="t-scroll">
+    <div class="t-start" id="t-start"></div>
+    <div class="t-list" id="t-list"></div>
+    <div class="t-end" id="t-end"></div>
+  </div>
+  <button class="t-latest" id="t-latest" hidden>New below &#8595;</button>
 </main>
+
+<div class="toast" id="toast" hidden></div>
 
 <div class="scanner" id="scanner" hidden>
   <div class="viewfinder"></div>

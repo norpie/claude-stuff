@@ -1,0 +1,606 @@
+// Helpers the page shares, and the transcript screen: a virtualized list of the items the Rust
+// side sends (src/transcript.rs), and the question form.
+"use strict";
+
+const { invoke } = window.__TAURI__.core;
+const $ = (id) => document.getElementById(id);
+
+// Builds an element; strings become text nodes, so nothing from a hub is parsed as HTML. The one
+// exception is `html` (Markdown the Rust side rendered, with any markup in the text escaped).
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k === "class") el.className = v;
+    else if (k === "html") el.innerHTML = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+function ago(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+function waited(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return "under a minute";
+  if (s < 3600) return `${Math.round(s / 60)} min`;
+  if (s < 86400) return `${Math.round(s / 3600)} h`;
+  return `${Math.round(s / 86400)} d`;
+}
+
+function clock(ms) {
+  const d = new Date(ms);
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function toast(text, ms = 3500) {
+  const t = $("toast");
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+const Transcript = (() => {
+  const OVERSCAN = 900; // px rendered above and below the visible part
+  const scroller = $("t-scroll");
+  const list = $("t-list");
+  const topPad = h("div", { class: "t-pad" });
+  const bottomPad = h("div", { class: "t-pad" });
+
+  let key = null; // { hub_id, session_id, agent_id }
+  let rev = 0;
+  let head = null;
+  let items = [];
+  let heights = []; // measured, or estimated until rendered
+  let offsets = [0]; // offsets[i]: top of item i within the list; offsets[n]: the list's height
+  let offsetsStale = true;
+  const nodes = new Map(); // id -> { item, node }
+  const expanded = new Set(); // tool ids shown open
+  const forms = new Map(); // question id -> { pick: {question: Set(labels)}, other: {question: text}, otherOn: {question: bool} }
+  let stick = true; // follow new items at the bottom
+  let target = null; // a question id to scroll to once it is there
+  let loaded = false;
+  let unseen = 0;
+  let frame = 0;
+  let followNext = true;
+  let onHead = () => {};
+
+  function estimate(item) {
+    const lines = (text, per) => Math.ceil(((text || "").length + 1) / per);
+    switch (item.kind) {
+      case "tool": return 38;
+      case "notice": return 34;
+      case "prompt": return 56 + 21 * lines(item.text, 40);
+      case "reply": return 24 + 22 * lines(item.text, 44);
+      case "agent": return 70 + (item.report ? 22 * lines(item.report, 44) : 0);
+      case "report": return 64 + (item.text ? 22 * lines(item.text, 44) : 0);
+      case "question": return item.state === "open"
+        ? 140 + item.questions.reduce((n, q) => n + 70 + 52 * (q.options.length + 1), 0)
+        : 110 + 30 * item.questions.length;
+      default: return 40;
+    }
+  }
+
+  function computeOffsets() {
+    if (!offsetsStale) return;
+    offsets = new Array(items.length + 1);
+    offsets[0] = 0;
+    for (let i = 0; i < items.length; i++) offsets[i + 1] = offsets[i] + heights[i];
+    offsetsStale = false;
+  }
+
+  // The first item whose bottom is below `y` (list coordinates).
+  function indexAt(y) {
+    let lo = 0, hi = items.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (offsets[mid + 1] <= y) lo = mid + 1; else hi = mid;
+    }
+    return Math.max(0, lo);
+  }
+
+  function nodeFor(i) {
+    const item = items[i];
+    const cached = nodes.get(item.id);
+    if (cached && cached.item === item) return cached.node;
+    const node = build(item);
+    node.dataset.index = i;
+    nodes.set(item.id, { item, node });
+    return node;
+  }
+
+  function atBottom() {
+    return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+  }
+
+  // Renders the items on screen and near it, keeping what the user looks at in place.
+  // `follow`: keep to the bottom when the view is there. Renders caused by the user scrolling
+  // never do, or a drag that starts near the bottom would be pulled back down.
+  function render(follow = true) {
+    frame = 0;
+    if (!key) return;
+    computeOffsets();
+    const listTop = list.offsetTop;
+    const top = scroller.scrollTop - listTop;
+    const view = scroller.clientHeight;
+
+    // The anchor: the first rendered node still visible at the top.
+    let anchor = null, anchorTop = 0;
+    if (!stick) {
+      const scrollerTop = scroller.getBoundingClientRect().top;
+      for (const child of list.children) {
+        if (child === topPad || child === bottomPad) continue;
+        const r = child.getBoundingClientRect();
+        if (r.bottom > scrollerTop) { anchor = child; anchorTop = r.top; break; }
+      }
+    }
+
+    let first = 0, last = -1;
+    if (items.length) {
+      first = indexAt(Math.max(0, top - OVERSCAN));
+      last = indexAt(top + view + OVERSCAN);
+    }
+    const wanted = [];
+    for (let i = first; i <= last; i++) wanted.push(nodeFor(i));
+    // Keep nodes that stay (the focused field, the anchor) instead of re-inserting them.
+    const current = Array.from(list.children).filter((c) => c !== topPad && c !== bottomPad);
+    const same = current.length === wanted.length && current.every((c, j) => c === wanted[j]);
+    if (!same) {
+      const keep = new Set(wanted);
+      for (const c of current) if (!keep.has(c)) c.remove();
+      let prev = topPad;
+      if (topPad.parentNode !== list) list.prepend(topPad);
+      for (const n of wanted) {
+        if (prev.nextSibling !== n) prev.after(n);
+        prev = n;
+      }
+      if (bottomPad.parentNode !== list || prev.nextSibling !== bottomPad) prev.after(bottomPad);
+    }
+    topPad.style.height = `${offsets[first]}px`;
+
+    let changed = false;
+    for (let i = first; i <= last; i++) {
+      const hgt = wanted[i - first].offsetHeight;
+      if (hgt && Math.abs(hgt - heights[i]) > 0.5) { heights[i] = hgt; changed = true; }
+    }
+    if (changed) { offsetsStale = true; computeOffsets(); }
+    topPad.style.height = `${offsets[first]}px`;
+    bottomPad.style.height = `${offsets[items.length] - offsets[last + 1 > items.length ? items.length : last + 1]}px`;
+
+    if (stick && follow) {
+      scroller.scrollTop = scroller.scrollHeight;
+    } else if (anchor && anchor.isConnected) {
+      const moved = anchor.getBoundingClientRect().top - anchorTop;
+      if (Math.abs(moved) > 0.5) scroller.scrollTop += moved;
+    }
+  }
+
+  function schedule(follow = true) {
+    followNext = followNext && follow;
+    if (!frame) frame = requestAnimationFrame(() => { const f = followNext; followNext = true; render(f); });
+  }
+
+  function scrollToIndex(i) {
+    // Estimated offsets first, then again once the items around it are measured.
+    stick = false;
+    for (let pass = 0; pass < 3; pass++) {
+      computeOffsets();
+      scroller.scrollTop = list.offsetTop + offsets[i] - 72;
+      render();
+    }
+    const node = nodes.get(items[i].id);
+    if (node) {
+      node.node.classList.add("flash");
+      setTimeout(() => node.node.classList.remove("flash"), 1600);
+    }
+    stick = atBottom();
+  }
+
+  function seekTarget() {
+    if (!target) return false;
+    const i = items.findIndex((it) => it.id === target);
+    if (i < 0) return false;
+    target = null;
+    scrollToIndex(i);
+    return true;
+  }
+
+  scroller.addEventListener("scroll", () => {
+    stick = atBottom();
+    if (stick) { unseen = 0; $("t-latest").hidden = true; }
+    schedule(false);
+  }, { passive: true });
+  window.addEventListener("resize", () => {
+    schedule();
+    // The keyboard took part of the screen: keep the field being typed in visible.
+    const field = document.activeElement;
+    if (field && scroller.contains(field) && field.matches("textarea, input")) {
+      setTimeout(() => field.scrollIntoView({ block: "center" }), 60);
+    }
+  });
+  $("t-latest").addEventListener("click", () => {
+    stick = true;
+    unseen = 0;
+    $("t-latest").hidden = true;
+    render();
+  });
+
+  function apply(delta) {
+    if (!key || !sameKey(delta.key, key)) return;
+    if (delta.base !== 0 && delta.base !== rev) {
+      // Missed a change: ask for the whole transcript again.
+      invoke("open_transcript", { key });
+      return;
+    }
+    const before = items.length;
+    if (delta.base === 0) {
+      items = [];
+      heights = [];
+      nodes.clear();
+    }
+    const old = items.slice(delta.from);
+    items.splice(delta.from, items.length - delta.from, ...delta.items);
+    heights.length = delta.from;
+    delta.items.forEach((it, j) => {
+      const prev = old[j];
+      const cached = nodes.get(it.id);
+      // A changed item keeps its measured height until it is measured again.
+      heights.push(prev && prev.id === it.id && cached ? cached.node.offsetHeight || estimate(it) : estimate(it));
+    });
+    for (const it of old) if (!items.includes(it)) {
+      const c = nodes.get(it.id);
+      if (c && c.item === it) { c.node.remove(); nodes.delete(it.id); }
+    }
+    offsetsStale = true;
+    rev = delta.rev;
+    head = delta.head;
+    renderStart();
+    renderEnd();
+    onHead(head);
+    if (!loaded) {
+      loaded = true;
+      if (!seekTarget()) { stick = true; render(); }
+      return;
+    }
+    if (seekTarget()) return;
+    if (!stick && delta.base !== 0 && items.length > before) {
+      unseen += items.length - before;
+      $("t-latest").hidden = false;
+    }
+    render();
+  }
+
+  function renderStart() {
+    const el = $("t-start");
+    if (!head) {
+      el.replaceChildren(h("p", {}, "This session is no longer on the hub."));
+      return;
+    }
+    if (!items.length) {
+      el.replaceChildren(h("p", {}, head.agent || key.agent_id ? "Nothing from this agent yet." : "Nothing in this session yet."));
+      return;
+    }
+    const when = head.first_ms ? clock(head.first_ms) : "";
+    el.replaceChildren(head.cut
+      ? h("p", { class: "cut" }, `Earlier messages aren't kept on the hub. This starts at ${when}.`)
+      : h("p", {}, `Start of the ${key.agent_id ? "agent's work" : "session"} · ${when}`));
+  }
+
+  function renderEnd() {
+    const el = $("t-end");
+    const s = head && head.session;
+    let busy = false;
+    if (key && key.agent_id) busy = !!(head && head.agent && head.agent.running && (head.agent.busy || s.busy));
+    else busy = !!(s && s.busy);
+    el.replaceChildren(busy ? h("p", { class: "working" }, h("i"), "Working") : "");
+  }
+
+  function sameKey(a, b) {
+    return a.hub_id === b.hub_id && a.session_id === b.session_id && (a.agent_id || null) === (b.agent_id || null);
+  }
+
+  // ---- items ----
+
+  function build(item) {
+    const make = builders[item.kind] || builders.notice;
+    const node = make(item);
+    node.classList.add("t-item", `t-${item.kind}`);
+    return node;
+  }
+
+  function stateDot(state) {
+    return h("i", { class: `dot ${state}` });
+  }
+
+  function openAgent(agentId) {
+    if (!agentId || !key) return;
+    location.hash = route({ hub_id: key.hub_id, session_id: key.session_id, agent_id: agentId });
+  }
+
+  const builders = {
+    prompt(it) {
+      const label = key && key.agent_id ? "Task" : "You";
+      return h("div", {},
+        h("div", { class: "who" }, label, h("span", { class: "at" }, clock(it.at_ms))),
+        h("div", { class: "bubble" }, it.text));
+    },
+
+    reply(it) {
+      return h("div", {},
+        h("div", { class: "md", html: it.html || "" }),
+        it.truncated ? h("p", { class: "cutnote" }, "Cut at 8,000 characters by the hub.") : null);
+    },
+
+    tool(it) {
+      const open = expanded.has(it.id);
+      const label = { running: "running", ok: "", failed: "failed" }[it.state];
+      const node = h("div", { class: open ? "open" : "" },
+        h("button", {
+          class: "tool-line",
+          onclick: () => {
+            if (expanded.has(it.id)) expanded.delete(it.id); else expanded.add(it.id);
+            nodes.delete(it.id);
+            render();
+          },
+        },
+          stateDot(it.state),
+          h("span", { class: "tool-name" }, it.name),
+          h("span", { class: "tool-target" }, it.target),
+          label ? h("span", { class: `tool-state ${it.state}` }, label) : null,
+          h("span", { class: "chev" }, "›")));
+      if (open) {
+        if (it.input) node.append(h("div", { class: "io-label" }, "Input"), h("pre", { class: "io" }, it.input));
+        node.append(h("div", { class: "io-label" }, "Output"),
+          it.output == null
+            ? h("p", { class: "io-none" }, it.state === "running" ? "No result yet." : "No output.")
+            : h("pre", { class: `io ${it.state === "failed" ? "failed" : ""}` }, it.output || "(empty)"));
+        if (it.truncated) node.append(h("p", { class: "cutnote" }, "Cut at 8,000 characters by the hub."));
+      }
+      return node;
+    },
+
+    agent(it) {
+      const state = it.state === "running" ? (it.background ? "background" : "running")
+        : it.state === "failed" ? "failed" : it.background ? "background" : "done";
+      return h("div", {},
+        h("div", { class: "agent-line" },
+          h("span", { class: "a-type" }, it.agent_type),
+          h("span", { class: "agent-desc" }, it.description),
+          h("span", { class: `tool-state ${it.state}` }, state)),
+        it.agent_id ? h("button", { class: "text-btn open-agent", onclick: () => openAgent(it.agent_id) }, "Open its transcript ›") : null,
+        it.html ? h("div", { class: "md report", html: it.html }) : null);
+    },
+
+    report(it) {
+      return h("div", {},
+        h("div", { class: "report-line" },
+          stateDot(it.status === "completed" ? "ok" : it.status === "failed" || it.status === "killed" ? "failed" : "running"),
+          h("span", { class: "report-summary" }, it.summary)),
+        it.html ? h("div", { class: "md report", html: it.html }) : null,
+        it.agent_id ? h("button", { class: "text-btn open-agent", onclick: () => openAgent(it.agent_id) }, "Open its transcript ›") : null);
+    },
+
+    notice(it) {
+      return h("div", {}, h("p", {}, it.text || ""));
+    },
+
+    question(it) {
+      return h("div", {}, questionNode(it));
+    },
+  };
+
+  // ---- questions ----
+
+  function formOf(it) {
+    let f = forms.get(it.id);
+    if (!f) {
+      f = { pick: {}, other: {}, otherOn: {}, error: "" };
+      for (const q of it.questions) { f.pick[q.question] = new Set(); f.other[q.question] = ""; f.otherOn[q.question] = false; }
+      forms.set(it.id, f);
+    }
+    return f;
+  }
+
+  function answerOf(q, f) {
+    const picked = q.options.map((o) => o.label).filter((l) => f.pick[q.question].has(l));
+    const other = f.otherOn[q.question] ? f.other[q.question].trim() : "";
+    if (q.multi_select) return [...picked, other].filter(Boolean).join(", ");
+    return other || picked[0] || "";
+  }
+
+  const QUESTION_STATES = {
+    open: "Waiting for your answer",
+    answered: "Answered",
+    answered_in_terminal: "Answered in the terminal",
+    aborted: "Dismissed: the turn was stopped",
+    gone: "No longer asked",
+    waiting: "Asked",
+    done: "Answered",
+  };
+
+  function sentLine(sent) {
+    if (!sent) return null;
+    switch (sent.state) {
+      case "sending": return h("p", { class: "sent" }, "Sending…");
+      case "accepted": return h("p", { class: "sent ok" }, "Sent: the session has your answer.");
+      case "refused": return h("p", { class: "sent bad" }, sent.reason === "stale"
+        ? "Not sent: it was answered in the terminal first."
+        : `Not taken by the hub (${sent.reason}).`);
+      default: return null;
+    }
+  }
+
+  function questionNode(it) {
+    const open = it.state === "open";
+    const node = h("div", { class: `q ${open ? "q-open" : ""}` });
+    node.append(h("div", { class: "q-head" },
+      h("span", { class: "q-badge" }, open ? "Question" : "Asked"),
+      h("span", { class: "q-state" }, QUESTION_STATES[it.state] || it.state),
+      h("span", { class: "at" }, clock(it.at_ms))));
+
+    if (!open) {
+      for (const q of it.questions) {
+        const given = it.answers && it.answers[q.question];
+        node.append(h("div", { class: "q-done" },
+          h("p", { class: "q-text" }, q.question),
+          given ? h("p", { class: "q-answer" }, "→ ", given) : null));
+      }
+      if (it.state === "answered" && it.by) node.append(h("p", { class: "q-by" }, `from ${it.by}`));
+      if (!it.answers && it.result) node.append(h("p", { class: "q-by" }, it.result));
+      node.append(sentLine(it.sent) || "");
+      return node;
+    }
+
+    const f = formOf(it);
+    const sending = it.sent && it.sent.state === "sending";
+    const send = h("button", { class: "primary q-send" }, "Send answer");
+    const error = h("p", { class: "sent bad" }, f.error || "");
+    const refresh = () => {
+      const ready = it.questions.every((q) => answerOf(q, f));
+      send.disabled = !ready || sending || !(head && head.session.live);
+    };
+
+    for (const q of it.questions) {
+      const block = h("div", { class: "q-block" });
+      if (q.header) block.append(h("span", { class: "q-header" }, q.header));
+      block.append(h("p", { class: "q-text" }, q.question));
+      if (q.multi_select) block.append(h("p", { class: "q-hint" }, "Choose any"));
+      const optionButtons = [];
+      const otherBtn = h("button", { class: "q-opt q-other-btn" });
+      const otherField = h("textarea", {
+        class: "q-other", rows: 2, placeholder: "Your answer", spellcheck: "true",
+      });
+      otherField.value = f.other[q.question];
+      const sync = () => {
+        for (const [b, label] of optionButtons) b.classList.toggle("on", f.pick[q.question].has(label));
+        otherBtn.classList.toggle("on", f.otherOn[q.question]);
+        otherField.hidden = !f.otherOn[q.question];
+        refresh();
+      };
+      for (const o of q.options) {
+        const b = h("button", { class: `q-opt ${q.multi_select ? "multi" : "single"}` },
+          h("span", { class: "q-mark" }),
+          h("span", { class: "q-opt-text" },
+            h("span", { class: "q-label" }, o.label),
+            o.description ? h("span", { class: "q-desc" }, o.description) : null,
+            o.preview ? h("pre", { class: "q-preview" }, o.preview) : null));
+        b.addEventListener("click", () => {
+          const set = f.pick[q.question];
+          if (q.multi_select) { if (set.has(o.label)) set.delete(o.label); else set.add(o.label); }
+          else { set.clear(); set.add(o.label); f.otherOn[q.question] = false; }
+          sync();
+          remeasure();
+        });
+        optionButtons.push([b, o.label]);
+        block.append(b);
+      }
+      otherBtn.classList.add(q.multi_select ? "multi" : "single");
+      otherBtn.append(h("span", { class: "q-mark" }), h("span", { class: "q-opt-text" }, h("span", { class: "q-label" }, "Other"), h("span", { class: "q-desc" }, "Write your own answer")));
+      otherBtn.addEventListener("click", () => {
+        const on = !f.otherOn[q.question];
+        f.otherOn[q.question] = on;
+        if (on && !q.multi_select) f.pick[q.question].clear();
+        sync();
+        remeasure();
+        if (on) setTimeout(() => otherField.focus(), 30);
+      });
+      otherField.addEventListener("input", () => { f.other[q.question] = otherField.value; refresh(); });
+      otherField.addEventListener("focus", () => setTimeout(() => otherField.scrollIntoView({ block: "center" }), 350));
+      block.append(otherBtn, otherField);
+      node.append(block);
+      sync();
+    }
+
+    send.addEventListener("click", async () => {
+      const answers = {};
+      for (const q of it.questions) answers[q.question] = answerOf(q, f);
+      send.disabled = true;
+      f.error = "";
+      error.textContent = "";
+      try {
+        await invoke("answer", { hubId: key.hub_id, sessionId: key.session_id, questionId: it.id, answers });
+      } catch (e) {
+        f.error = String(e);
+        error.textContent = f.error;
+        refresh();
+        remeasure();
+      }
+    });
+    node.append(send, error);
+    if (head && !head.session.live) node.append(h("p", { class: "q-hint" }, "The machine is offline; the answer can go once it is back."));
+    node.append(sentLine(it.sent) || "");
+    refresh();
+    return node;
+  }
+
+  // A node changed height in place (an option row opened a field): measure it on the next frame.
+  function remeasure() { schedule(); }
+
+  // ---- open and close ----
+
+  function route(k, question) {
+    let r = `#s/${encodeURIComponent(k.hub_id)}/${encodeURIComponent(k.session_id)}`;
+    if (k.agent_id) r += `/a/${encodeURIComponent(k.agent_id)}`;
+    if (question) r += `/q/${encodeURIComponent(question)}`;
+    return r;
+  }
+
+  function parse(hash) {
+    const m = /^#s\/([^/]+)\/([^/]+)(?:\/a\/([^/]+))?(?:\/q\/([^/]+))?$/.exec(hash);
+    if (!m) return null;
+    const d = (x) => (x == null ? null : decodeURIComponent(x));
+    return { key: { hub_id: d(m[1]), session_id: d(m[2]), agent_id: d(m[3]) }, question: d(m[4]) };
+  }
+
+  function open(k, question) {
+    const same = key && sameKey(k, key);
+    if (same) {
+      if (question) { target = question; seekTarget(); }
+      return;
+    }
+    key = k;
+    rev = 0;
+    head = null;
+    items = [];
+    heights = [];
+    offsetsStale = true;
+    nodes.clear();
+    expanded.clear();
+    list.replaceChildren();
+    $("t-start").replaceChildren(h("p", {}, "Loading…"));
+    $("t-end").replaceChildren();
+    $("t-latest").hidden = true;
+    stick = true;
+    unseen = 0;
+    loaded = false;
+    target = question || null;
+    invoke("open_transcript", { key: k });
+  }
+
+  function close() {
+    if (!key) return;
+    key = null;
+    list.replaceChildren();
+    nodes.clear();
+    invoke("close_transcript");
+  }
+
+  return {
+    apply, open, close, route, parse,
+    onHead(f) { onHead = f; },
+    current: () => key,
+    head: () => head,
+  };
+})();

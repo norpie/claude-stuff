@@ -24,6 +24,21 @@
   "bundle": {
     "active": true,
     "targets": [],
-    "icon": ["icons/icon.png"]
+    "icon": [
+      "icons/icon.png"
+    ]
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": [
+            "claude-app"
+          ],
+          "host": "session",
+          "appLink": false
+        }
+      ]
+    }
   }
 }
