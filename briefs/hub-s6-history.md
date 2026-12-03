@@ -39,3 +39,29 @@ without reading the whole file each time if that's cheap to avoid. Tests with fi
 tests pass. Findings: what you ran and saw, the new protocol messages, the lines for `docs/code.md`.
 
 ## Findings
+
+Worker log, 2026-12-03, from 8844243. Not marked large: the worker writes the code itself.
+
+### Live rows against the transcript (20:17)
+
+Hub `serve --mod-socket /tmp/hub-s6/mod.sock --state-dir /tmp/hub-s6/state --listen 127.0.0.1:47916`
+(log `/tmp/hub-s6/hub.log`), `watch --json` to `/tmp/hub-s6/watch.jsonl`, one interactive haiku session
+`sess-s6` in tmux session `hub-s6` (`--plugin-dir` this worktree's `plugins/hub`, `--settings
+'{"enabledPlugins":{"hub@claude-stuff":false}}'`, `CLAUDE_HUB_SOCKET`). One prompt: thinking, three Reads
+(one an error), a background subagent with a Read, two turns. Transcript
+`~/.claude/projects/-tmp-hub-s6-scratch/b974c87d-cfc5-4df4-988b-4dca0231eef1.jsonl`, subagent
+`.../b974c87d-.../subagents/agent-aaa1a3a1a0bd75893.jsonl` (+ `.meta.json`).
+
+What a live row is, line for line in the transcript (2.1.332):
+- Every live row but one kind has a transcript line with the same `uuid`: lines of `type` `user`, `assistant`
+  and `system`. `attachment` lines the mod skips; `queue-operation` lines have no uuid, and the mod's `queue`
+  door rows (a queued message, sent again under another uuid when delivered) are in no file.
+- `user`/`assistant`: `message.role`, `message.content` (a string, or blocks: one block per assistant line,
+  as the mod sees it), `isMeta` at the top level. `system`: no `message`; role `system`, `name` the
+  `subtype`, blocks `[text content]` when the line has a `content` string, else `[]` (stop_hook_summary,
+  turn_duration live had `[]`; s5's `informational` "hub: reloaded" had its text). `is_meta` false on the live
+  system rows, and `turn_duration`'s line says `"isMeta":false`.
+- A subagent's rows are only in its own file `<transcript stem>/subagents/agent-<agent id>.jsonl`, every line
+  with `agentId`; the main file had no row with `agentId`.
+- What differs by nature: `door` (not in the file) and `at_ms` (the mod's clock at the hook; the file has
+  `timestamp`, a few ms earlier).
