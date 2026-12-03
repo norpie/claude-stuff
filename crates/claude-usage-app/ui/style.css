@@ -101,8 +101,11 @@ button { font: inherit; color: inherit; }
 .meter-proj { position: absolute; top: 0; bottom: 0; border-radius: 0 4px 4px 0;
   background: repeating-linear-gradient(135deg, var(--accent-soft) 0 3px, transparent 3px 6px), var(--accent-soft); }
 .meter-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--ink); }
-.hero-label.next { margin-top: 14px; }
-.hero-num.wide { grid-column: 1 / -1; }
+.hero-label.next { margin-top: 10px; }
+.hero-num.wide { grid-column: 1 / -1; font-size: 32px; letter-spacing: -.6px; gap: 7px; }
+.hero-num.wide .pct { font-size: 17px; margin-left: -4px; }
+.hero-num.wide .arrow { font-size: 15px; }
+.hero-num.wide .proj { font-size: 17px; }
 
 /* Cards */
 .card { background: var(--card); border-radius: 11px; padding: 12px 14px 12px; }
