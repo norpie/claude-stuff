@@ -47,6 +47,15 @@ let
       replyTokenFile = "/home/me/.config/claude-notify/reply-token";
       longTurnSecs = 300;
     };
+    services.claude-hub = {
+      enable = true;
+      listen = "0.0.0.0:47811";
+      machine = "box";
+      addresses = [
+        "192.168.1.20"
+        "box.example.ts.net:47811"
+      ];
+    };
   };
 
   minimal = eval {
@@ -54,6 +63,7 @@ let
       enable = true;
       server = "https://jupiter.example.ts.net:2587";
     };
+    services.claude-hub.enable = true;
   };
 
   disabled = eval { };
@@ -72,18 +82,65 @@ let
   };
 
   configFile = c: c.xdg.configFile."claude-notify/config.toml".source;
+
+  expectHub = {
+    listen = "0.0.0.0:47811";
+    machine = "box";
+    addresses = [
+      "192.168.1.20"
+      "box.example.ts.net:47811"
+    ];
+  };
+  hubService = c: c.systemd.user.services.claude-hub;
+  hubConfig = full.xdg.configFile."claude-hub/config.toml".source;
 in
 assert lib.assertMsg (
   lib.sort lib.lessThan (map lib.getName full.home.packages) == [
+    "claude-hub"
     "claude-notify"
     "claude-usage"
   ]
-) "both packages on PATH";
+) "every package on PATH";
 assert lib.assertMsg (full.systemd.user.services ? claude-usage) "claude-usage's daemon kept";
 assert lib.assertMsg (
-  disabled.home.packages == [ ] && disabled.xdg.configFile == { }
+  disabled.home.packages == [ ]
+  && disabled.xdg.configFile == { }
+  && disabled.systemd.user.services == { }
 ) "nothing when disabled";
+assert lib.assertMsg (
+  !(minimal.xdg.configFile ? "claude-hub/config.toml")
+  && (hubService minimal).Unit.X-Restart-Triggers == [ ]
+) "no hub config file when every option is the default";
+assert lib.assertMsg (
+  (hubService full).Unit.X-Restart-Triggers == [ "${hubConfig}" ]
+) "the hub restarts when its config changes";
 {
+  # The service runs `claude-hub serve` from the package, and the config file holds the options set.
+  claude-hub-module =
+    pkgs.runCommand "claude-hub-module-check"
+      {
+        nativeBuildInputs = [ pkgs.python3 ];
+        config = hubConfig;
+        expect = builtins.toJSON expectHub;
+        execStart = (hubService minimal).Service.ExecStart;
+        wantedBy = builtins.toJSON (hubService minimal).Install.WantedBy;
+      }
+      ''
+        python3 - <<'EOF'
+        import json, os, shlex, tomllib
+        with open(os.environ["config"], "rb") as f:
+            got = tomllib.load(f)
+        want = json.loads(os.environ["expect"])
+        assert got == want, f"{got} != {want}"
+        exe, *args = shlex.split(os.environ["execStart"])
+        assert os.access(exe, os.X_OK), exe
+        assert exe.endswith("/bin/claude-hub"), exe
+        assert args == ["serve"], args
+        assert json.loads(os.environ["wantedBy"]) == ["default.target"]
+        EOF
+        touch $out
+      '';
+
   # The window app comes in the same package, so the module puts it on PATH beside the daemon.
   claude-usage-app-on-path =
     pkgs.runCommand "claude-usage-app-on-path"

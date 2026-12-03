@@ -79,16 +79,19 @@
       packages = forAllSystems (pkgs: rec {
         claude-usage = pkgs.callPackage ./nix/claude-usage.nix { };
         claude-notify = pkgs.callPackage ./nix/claude-notify.nix { };
+        claude-hub = pkgs.callPackage ./nix/claude-hub.nix { };
         default = claude-usage;
       });
 
       homeManagerModules = rec {
         claude-usage = import ./nix/home-manager.nix self;
         claude-notify = import ./nix/home-manager-notify.nix self;
+        claude-hub = import ./nix/home-manager-hub.nix self;
         default = {
           imports = [
             claude-usage
             claude-notify
+            claude-hub
           ];
         };
       };
@@ -96,7 +99,11 @@
       checks = forAllSystems (
         pkgs:
         {
-          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) claude-usage claude-notify;
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system})
+            claude-usage
+            claude-notify
+            claude-hub
+            ;
         }
         // import ./nix/module-checks.nix { inherit pkgs self; }
       );
