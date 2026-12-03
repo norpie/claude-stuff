@@ -58,4 +58,93 @@ lines for `docs/code.md`.
 
 ## Steps
 
+Steps 1 and 2 go to the chore; step 3 is the worker's. Steps 4 to 6 (the app) are written out once the lead
+says `polish-quick` has landed and the branch is rebased onto `main`.
+
+1. **Protocol and state** (chore). Files: `crates/claude-hub/src/protocol.rs`, `state.rs`, `watch.rs`, and
+   only the struct literals that stop compiling elsewhere (`crates/claude-app/src/board.rs` and
+   `transcript.rs` tests: add `..` fields as `None`, nothing else in the app).
+   - `protocol.rs`: a new `ContextInfo { tokens: u64, window: Option<u64>, autocompact_at: Option<u64> }`
+     (doc: tokens the context holds as of the last response; the model's window; the token count at which it
+     compacts itself, absent when auto-compaction is off or unknown) and `TokenUsage { input: u64, output:
+     u64, cache_read: u64, cache_write: u64 }` (an agent's own requests summed; `input` is the uncached part).
+     Both `Default`, every field `#[serde(default)]`.
+   - `AgentInfo` gains `context: Option<ContextInfo>` and `usage: Option<TokenUsage>`; `SessionInfo` gains
+     `context: Option<ContextInfo>`; `EventBatch` gains `context: Option<ContextInfo>` (the main
+     conversation's, sent on a batch rather than as an event so a hub older than the mod still takes the
+     batch). All `#[serde(default, skip_serializing_if = "Option::is_none")]`.
+   - `ModEvent` gains a last variant `#[serde(other)] Unknown`, ignored by `apply_event`, so a later mod's
+     new event kind doesn't make a batch fail.
+   - `state.rs`: `merge_agent` keeps the old `context`/`usage` when the new info has none; `apply` sets
+     `info.context` from a batch's `Some(context)` and pushes `SessionUpdated` only when it changed (after
+     the events, once per batch); a re-hello keeps `context`; new sessions start with `None`.
+   - `watch.rs`: `session_summary` adds `ctx <tokens>/<autocompact_at or window>` when known;
+     `agent_summary` adds `ctx <tokens>` and `out <output>` when known, and the model when known. Tokens as
+     `12.3k`.
+   - Tests: protocol (old JSON without the fields parses to `None`; new fields round-trip; a batch with an
+     unknown event type parses and the known events beside it are kept); state (an agent update without
+     `context` keeps the old one; a batch context sets the session's and emits one `SessionUpdated`, the
+     same context again emits none, a batch without context leaves it; re-hello keeps it); watch (the
+     summaries with and without figures).
+   - Check: lint and `cargo nextest run --workspace` pass.
+
+2. **The mod** (chore). File: `plugins/hub/hooks/register.ts` only. `MOD_VERSION` to `0.4.0`.
+   - `convertAgent`: `context` from `$.agent.list()`'s `tokenCount` (absent when 0) and `contextWindowSize`,
+     `autocompact_at` estimated as below; `usage` from `usage[]` summed (`input_tokens`, `output_tokens`,
+     `cache_read_input_tokens`, `cache_creation_input_tokens`), absent when there is none.
+   - The sweep's change key adds `tokenCount`, `contextWindowSize` and the usage sums, so token changes are
+     sent (at most once per agent per 2 s sweep).
+   - The main conversation: in the 2 s sweep, `$.session.usage()` (free): `context.tokens` and
+     `context.window`. The autocompact point from `$.session.usage({ breakdown: 'summary' })` (local
+     estimate, no API request): `context.breakdown.autoCompactThreshold` when `isAutoCompactEnabled`, and
+     `rawMaxTokens`; read once at start (`begin`) and again in a new `session.measure` hook (observe: read,
+     then `return next(e)`, with the read scheduled by `$.clock.after(0, ...)` so the hook doesn't wait).
+     Keep `S.compact = { at, rawMax }` or undefined.
+   - An agent's `autocompact_at`: with `S.compact` known and the agent's window known,
+     `min(window, rawMax) - (rawMax - at)`; else absent.
+   - Keep the last sent main context (JSON) in `S`; when the sweep's differs, set `S.contextOwed` and
+     schedule a flush. `flush` sends `context` on the first batch while owed (clears it once posted; on a
+     failure it stays owed), and sends a batch with no events when only the context is owed. After a hello
+     (`sendHello`) the context is owed again.
+   - `turn.complete` for an agent (`agentId` set): `await attempt(() => agentSweep($))` before `next(e)`,
+     so an agent that leaves `$.agent.list()` right after its last turn still has its final figures sent.
+   - Check: `node --experimental-strip-types --check plugins/hub/hooks/register.ts` passes (it parses;
+     there is no typecheck). The live check is step 3.
+
+3. **Live check** (worker). A temp hub (own socket, port, state dir), `claude -p` on haiku with the
+   worktree's `plugins/hub` and the installed mod off, a prompt whose agent starts an agent;
+   `claude-hub watch` against the temp hub. Check: the tree shows two levels with `parent_id` right, each
+   agent's context and output tokens, the session's context and autocompact point; the nested agent's final
+   figures arrive.
+
+4. to 6. **The app** (to be written): the agent tree as a screen of its own reached from a session, the
+   lead at its root with its context and autocompact distance, each agent's state, run time, tokens, model
+   and type, opening its transcript; `board.rs` views and `ui/` only.
+
 ## Findings
+
+### Where the figures come from (probe, 2026-12-04 00:30, Claude Code 2.1.332)
+
+A probe mod (`/tmp/agents-probe/plugin`, not committed) logged `$.agent.list()` and `$.session.usage()` every
+2 s, `turn.complete`, `session.measure` and a `summary` breakdown after each main turn, in `claude -p --model
+haiku` whose general-purpose agent started an Explore agent.
+
+- **Nesting**: `$.agent.list()` gives the nested Explore agent `parentId` = the general-purpose agent's id.
+  The mod already passes `parentId` on as `parent_id`; the hub side is checked in step 3.
+- **An agent's context**: `tokenCount` is the last request's input (uncached + cache read + cache write)
+  plus that request's output. Checked: 8963 = 2 + 8723 + 238 after the first request; 10860 = 10745 input +
+  115 output after the second. Exact, from the API's usage. `contextWindowSize` is the model's window
+  (1,000,000 for `claude-haiku-5-5`).
+- **An agent's tokens used**: `usage[]`, one entry per model, its requests' four counts summed. Exact.
+- **The main conversation's context**: `$.session.usage().context.tokens` is the last response's input side
+  (14856 = 2 + 629 + 14225, the same as `apiUsage` in the breakdown); `window` the model's (1,000,000).
+- **The autocompact point**: `$.session.usage({ breakdown: 'summary' })` gives `autoCompactThreshold`
+  317000, `rawMaxTokens` 350000 (source `settings`: the user's compaction window), `isAutoCompactEnabled`.
+  The breakdown's `Autocompact buffer` row is 33000 = 350000 - 317000. Exact for the main conversation.
+  For an agent there is no figure: estimated as `min(agent window, rawMaxTokens) - 33000`, which is Claude
+  Code's own rule (window capped by the configured one, less 20k output reserve and 13k buffer) as far as
+  the numbers show; an agent definition's `autoCompactWindow` could lower it and isn't visible.
+- **Finished agents leave the list fast**: the nested Explore agent was gone from `$.agent.list()` within
+  140 ms of its last `turn.complete`, so a 2 s sweep misses its final figures; hence the sweep at an agent's
+  `turn.complete` (step 2).
+- `session.measure` fires after each main turn with `context` (no threshold).
