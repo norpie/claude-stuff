@@ -156,6 +156,7 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
     let (device_id, token) = match first {
         ClientMsg::Pair { code, name } => devices.pair(&code, &name, addr, now),
         ClientMsg::Auth { token, .. } => devices.auth(&token, addr, now),
+        ClientMsg::Answer { .. } => return Err("bad_message"),
     }
     .map_err(|r| r.as_str())?;
     if let Err(e) = devices.save(&sh.devices_path) {
@@ -204,6 +205,37 @@ fn catch_up(
     (vec![state.snapshot()], rx, seq, "snapshot".to_string())
 }
 
+/// A message after the login. Anything but an answer is ignored, so a newer client's messages
+/// don't end the connection.
+fn handle(sh: &Shared, text: &str, device_name: &str) -> Option<ServerMsg> {
+    let Ok(ClientMsg::Answer {
+        session_id,
+        question_id,
+        answers,
+    }) = serde_json::from_str(text)
+    else {
+        return None;
+    };
+    let result = {
+        let mut state = sh.state();
+        state
+            .answer(&session_id, &question_id, answers, device_name)
+            .map(|out| sh.publish(out))
+    };
+    if let Err(e) = result {
+        eprintln!(
+            "answer to {question_id} from {device_name} refused: {}",
+            e.as_str()
+        );
+    }
+    Some(ServerMsg::AnswerResult {
+        session_id,
+        question_id,
+        accepted: result.is_ok(),
+        reason: result.err().map(|e| e.as_str().to_string()),
+    })
+}
+
 fn snapshot_and_subscribe(sh: &Shared) -> (ServerMsg, broadcast::Receiver<Numbered>, u64) {
     let state = sh.state();
     (state.snapshot(), sh.tx.subscribe(), state.seq())
@@ -221,7 +253,7 @@ async fn session(mut ws: Ws, peer: SocketAddr, sh: Arc<Shared>) {
     };
     let resume = match &first {
         ClientMsg::Auth { resume, .. } => resume.clone(),
-        ClientMsg::Pair { .. } => None,
+        ClientMsg::Pair { .. } | ClientMsg::Answer { .. } => None,
     };
     let paired = matches!(first, ClientMsg::Pair { .. });
 
@@ -271,6 +303,13 @@ async fn session(mut ws: Ws, peer: SocketAddr, sh: Arc<Shared>) {
         tokio::select! {
             incoming = ws.next() => match incoming {
                 None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
+                Some(Ok(Message::Text(text))) => {
+                    if let Some(reply) = handle(&sh, text.as_str(), &name)
+                        && !send(&mut ws, &reply).await
+                    {
+                        break;
+                    }
+                }
                 Some(Ok(_)) => {}
             },
             event = rx.recv() => match event {

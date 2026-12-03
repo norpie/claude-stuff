@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use claude_hub::client::{self, Client, Credentials, Update, Ws};
 use claude_hub::pairing::{Fingerprint, Pairing};
-use claude_hub::protocol::{ClientMsg, Event, Resume, ServerMsg};
+use claude_hub::protocol::{ClientMsg, Event, QuestionOutcome, Resume, ServerMsg};
 use claude_hub::server::{Config, Handle, serve};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -663,5 +663,196 @@ async fn the_identity_and_the_devices_survive_a_restart() {
     assert_eq!(hub.fingerprint(), fingerprint);
     let (_, answer) = device.login(&hub, None).await;
     assert!(matches!(answer, ServerMsg::Welcome { .. }));
+    hub.handle.stop().await;
+}
+
+fn ask(session: &str, question: &str) -> Value {
+    json!({"session_id": session, "question_id": question, "agent_id": null, "questions": [
+        {"question": "Which colour?", "header": "Colour", "multi_select": false,
+         "options": [{"label": "Red", "description": "warm"}, {"label": "Blue"}]}
+    ]})
+}
+
+fn answer_msg(question: &str, answer: &str) -> ClientMsg {
+    ClientMsg::Answer {
+        session_id: "sess-1".into(),
+        question_id: question.into(),
+        answers: [("Which colour?".to_string(), answer.to_string())].into(),
+    }
+}
+
+fn is_question_msg(msg: &ServerMsg) -> bool {
+    matches!(
+        msg,
+        ServerMsg::Event {
+            event: Event::QuestionOpened(_) | Event::QuestionClosed { .. },
+            ..
+        } | ServerMsg::AnswerResult { .. }
+    )
+}
+
+/// Reads past other messages to the next one about questions or answers.
+async fn next_question_msg(ws: &mut Ws) -> ServerMsg {
+    loop {
+        let msg = next_msg(ws).await;
+        if is_question_msg(&msg) {
+            return msg;
+        }
+    }
+}
+
+async fn next_question_update(client: &mut Client) -> ServerMsg {
+    loop {
+        let update = tokio::time::timeout(Duration::from_secs(5), client.next())
+            .await
+            .expect("no update in 5 s");
+        if let Update::Message(msg) = update
+            && is_question_msg(&msg)
+        {
+            return msg;
+        }
+    }
+}
+
+fn outcome_of(msg: &ServerMsg) -> QuestionOutcome {
+    match msg {
+        ServerMsg::Event {
+            event: Event::QuestionClosed { outcome, .. },
+            ..
+        } => *outcome,
+        other => panic!("expected a closed question, got {other:?}"),
+    }
+}
+
+fn accepted(msg: &ServerMsg) -> (bool, Option<String>) {
+    match msg {
+        ServerMsg::AnswerResult {
+            accepted, reason, ..
+        } => (*accepted, reason.clone()),
+        other => panic!("expected an answer result, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_client_answer_reaches_the_held_ask_and_a_second_one_is_stale() {
+    let hub = start(Duration::from_secs(5)).await;
+    let (creds, connection) = pair_device(&hub, "phone").await;
+    let mut phone = Client::with_connection(creds, connection, |_: &Credentials| Ok(()));
+    post(&hub.socket, "/mod/hello", hello("sess-1"), true).await;
+
+    let socket = hub.socket.clone();
+    let started = Instant::now();
+    let held =
+        tokio::spawn(async move { post(&socket, "/mod/ask", ask("sess-1", "q1"), true).await });
+    let ServerMsg::Event {
+        event: Event::QuestionOpened(open),
+        ..
+    } = next_question_update(&mut phone).await
+    else {
+        panic!("expected the question to open");
+    };
+    assert_eq!(open.questions[0].options[1].label, "Blue");
+
+    // Another client sees it in its snapshot.
+    let mut tablet = connect(&hub).await;
+    let ServerMsg::Snapshot { sessions, .. } = next_msg(&mut tablet).await else {
+        panic!("expected a snapshot");
+    };
+    assert_eq!(sessions[0].questions.len(), 1);
+
+    phone.outbox().send(answer_msg("q1", "Blue")).unwrap();
+    let mut got = [
+        next_question_update(&mut phone).await,
+        next_question_update(&mut phone).await,
+    ];
+    got.sort_by_key(|m| matches!(m, ServerMsg::AnswerResult { .. }));
+    assert_eq!(outcome_of(&got[0]), QuestionOutcome::Answered);
+    assert_eq!(accepted(&got[1]), (true, None));
+
+    let (status, reply) = held.await.unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(
+        reply,
+        json!({"known": true, "status": "answered", "answers": {"Which colour?": "Blue"}})
+    );
+    assert!(started.elapsed() < Duration::from_secs(3));
+
+    send(&mut tablet, &answer_msg("q1", "Red")).await;
+    let msg = next_question_msg(&mut tablet).await;
+    assert_eq!(outcome_of(&msg), QuestionOutcome::Answered);
+    let msg = next_question_msg(&mut tablet).await;
+    assert_eq!(accepted(&msg), (false, Some("stale".into())));
+
+    // The mod's next ask, had it missed the answer, gets it at once.
+    let (_, reply) = post(&hub.socket, "/mod/ask", ask("sess-1", "q1"), true).await;
+    assert_eq!(reply["status"], "answered");
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn an_answer_in_the_terminal_ends_the_ask_and_a_late_client_is_stale() {
+    let hub = start(Duration::from_secs(5)).await;
+    let mut ws = connect(&hub).await;
+    post(&hub.socket, "/mod/hello", hello("sess-1"), true).await;
+    let socket = hub.socket.clone();
+    let started = Instant::now();
+    let held =
+        tokio::spawn(async move { post(&socket, "/mod/ask", ask("sess-1", "q1"), true).await });
+    next_question_msg(&mut ws).await;
+
+    let done = json!({"session_id": "sess-1", "events": [
+        {"type": "question_done", "question_id": "q1", "by": "terminal",
+         "answers": {"Which colour?": "Red"}}
+    ]});
+    post(&hub.socket, "/mod/events", done, true).await;
+    let msg = next_question_msg(&mut ws).await;
+    assert_eq!(outcome_of(&msg), QuestionOutcome::AnsweredInTerminal);
+    let (_, reply) = held.await.unwrap();
+    assert_eq!(reply["status"], "closed");
+    assert!(started.elapsed() < Duration::from_secs(3));
+
+    send(&mut ws, &answer_msg("q1", "Blue")).await;
+    assert_eq!(
+        accepted(&next_question_msg(&mut ws).await),
+        (false, Some("stale".into()))
+    );
+    send(&mut ws, &answer_msg("q9", "Blue")).await;
+    assert_eq!(
+        accepted(&next_question_msg(&mut ws).await),
+        (false, Some("unknown_question".into()))
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn an_ask_dropped_by_the_mod_abandons_the_question() {
+    let hub = start(Duration::from_secs(5)).await;
+    let mut ws = connect(&hub).await;
+    post(&hub.socket, "/mod/hello", hello("sess-1"), true).await;
+
+    let body = ask("sess-1", "q1").to_string();
+    let request = format!(
+        "POST /mod/ask HTTP/1.1\r\nHost: hub\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = UnixStream::connect(&hub.socket).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    next_question_msg(&mut ws).await;
+    let dropped = Instant::now();
+    drop(stream);
+    let msg = next_question_msg(&mut ws).await;
+    assert_eq!(outcome_of(&msg), QuestionOutcome::Gone);
+    assert!(dropped.elapsed() < Duration::from_secs(2));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn an_answer_as_the_first_message_is_refused() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut ws = client::connect_one(&hub.addr(), hub.fingerprint())
+        .await
+        .unwrap();
+    send(&mut ws, &answer_msg("q1", "Red")).await;
+    assert_eq!(refused(&next_msg(&mut ws).await), "bad_message");
     hub.handle.stop().await;
 }

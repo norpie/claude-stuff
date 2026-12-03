@@ -18,6 +18,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, DigitallySignedStruct, SignatureScheme};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
@@ -373,6 +374,8 @@ pub struct Client {
     wait: Option<Duration>,
     backoff: Duration,
     refused: Option<String>,
+    outbox: mpsc::UnboundedSender<ClientMsg>,
+    outgoing: mpsc::UnboundedReceiver<ClientMsg>,
 }
 
 impl Client {
@@ -380,6 +383,7 @@ impl Client {
         credentials: Credentials,
         save: impl FnMut(&Credentials) -> anyhow::Result<()> + Send + 'static,
     ) -> Client {
+        let (outbox, outgoing) = mpsc::unbounded_channel();
         Client {
             credentials,
             save: Box::new(save),
@@ -390,6 +394,8 @@ impl Client {
             wait: None,
             backoff: BACKOFF_START,
             refused: None,
+            outbox,
+            outgoing,
         }
     }
 
@@ -410,6 +416,12 @@ impl Client {
 
     pub fn credentials(&self) -> &Credentials {
         &self.credentials
+    }
+
+    /// A sender for messages to the hub, such as `ClientMsg::Answer`. They go out while `next` is
+    /// waiting on a connection; ones sent while disconnected wait for the next connection.
+    pub fn outbox(&self) -> mpsc::UnboundedSender<ClientMsg> {
+        self.outbox.clone()
     }
 
     /// Drops the connection now; the next `next` reconnects without waiting.
@@ -446,7 +458,9 @@ impl Client {
             }
             ServerMsg::Resumed { from_seq, .. } => self.seq = Some(*from_seq),
             ServerMsg::Event { seq, .. } => self.seq = Some(*seq),
-            ServerMsg::Welcome { .. } | ServerMsg::Refused { .. } => {}
+            ServerMsg::Welcome { .. }
+            | ServerMsg::Refused { .. }
+            | ServerMsg::AnswerResult { .. } => {}
         }
     }
 
@@ -514,7 +528,16 @@ impl Client {
         let Some(ws) = self.ws.as_mut() else {
             return self.connect().await;
         };
-        match receive(ws).await {
+        let received = loop {
+            let message = tokio::select! {
+                received = receive(ws) => break received,
+                Some(message) = self.outgoing.recv() => message,
+            };
+            if let Err(e) = send(ws, &message).await {
+                return self.lost(format!("{e:#}"));
+            }
+        };
+        match received {
             Ok(Some(ServerMsg::Refused { reason })) => self.refuse(reason),
             Ok(Some(msg)) => {
                 self.note(&msg);

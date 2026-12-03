@@ -7,11 +7,15 @@ use std::path::PathBuf;
 use anyhow::{Context, bail};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::client::{self, Client, Credentials, Update};
 use crate::pairing::Pairing;
-use crate::protocol::{Agent, Block, Event, HubInfo, ServerMsg, SessionInfo, SessionState};
+use crate::protocol::{
+    Agent, Answers, Block, ClientMsg, Event, HubInfo, OpenQuestion, Question, QuestionOutcome,
+    ServerMsg, SessionInfo, SessionState,
+};
 
 const ROW_TEXT_CHARS: usize = 100;
 
@@ -134,8 +138,61 @@ fn board(hub: &HubInfo, seq: u64, sessions: &[SessionState], tz: &TimeZone) -> V
         ));
         agent_tree(&s.agents, tz, &mut out);
         out.push(format!("  rows kept: {}", s.rows.len()));
+        for q in &s.questions {
+            out.push(format!(
+                "  {} {}",
+                q.agent_id.as_deref().map_or("main", short),
+                question_head(q)
+            ));
+            out.extend(question_detail(q));
+        }
     }
     out
+}
+
+fn question_head(q: &OpenQuestion) -> String {
+    format!("question {} open", q.question_id)
+}
+
+/// Each question with its options numbered, as `answer` takes them.
+fn question_detail(q: &OpenQuestion) -> Vec<String> {
+    let mut out = Vec::new();
+    for (n, item) in q.questions.iter().enumerate() {
+        let multi = if item.multi_select { " (several)" } else { "" };
+        out.push(format!(
+            "    {}. [{}] {}{multi}",
+            n + 1,
+            item.header,
+            one_line(&item.question, ROW_TEXT_CHARS)
+        ));
+        for (i, option) in item.options.iter().enumerate() {
+            let about = option
+                .description
+                .as_deref()
+                .filter(|d| !d.is_empty())
+                .map(|d| format!(": {}", one_line(d, ROW_TEXT_CHARS)))
+                .unwrap_or_default();
+            out.push(format!("       {}) {}{about}", i + 1, option.label));
+        }
+    }
+    out
+}
+
+fn outcome_text(outcome: QuestionOutcome) -> &'static str {
+    match outcome {
+        QuestionOutcome::Answered => "answered",
+        QuestionOutcome::AnsweredInTerminal => "answered in the terminal",
+        QuestionOutcome::Aborted => "aborted",
+        QuestionOutcome::Gone => "gone",
+    }
+}
+
+fn answers_text(answers: &Answers) -> String {
+    answers
+        .iter()
+        .map(|(q, a)| format!("{} -> {}", one_line(q, 40), one_line(a, 60)))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 fn row_summary(row: &crate::protocol::Row) -> String {
@@ -206,6 +263,28 @@ fn event_line(event: &Event, now_ms: u64, tz: &TimeZone) -> String {
             "gap",
             format!("{dropped} events dropped"),
         ),
+        Event::QuestionOpened(q) => (
+            q.session_id.as_str(),
+            q.agent_id.as_deref(),
+            "question",
+            format!("{} open", q.question_id),
+        ),
+        Event::QuestionClosed {
+            session_id,
+            question_id,
+            outcome,
+            answers,
+            by,
+        } => {
+            let mut text = format!("{question_id} {}", outcome_text(*outcome));
+            if let Some(by) = by {
+                text = format!("{text} by {by}");
+            }
+            if let Some(answers) = answers {
+                text = format!("{text}: {}", answers_text(answers));
+            }
+            (session_id.as_str(), None, "question", text)
+        }
     };
     format!(
         "{} {} {} {kind} {summary}",
@@ -221,10 +300,131 @@ fn event_line(event: &Event, now_ms: u64, tz: &TimeZone) -> String {
 pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
     match msg {
         ServerMsg::Snapshot { hub, seq, sessions } => board(hub, *seq, sessions, tz),
-        ServerMsg::Event { event, .. } => vec![event_line(event, now_ms, tz)],
+        ServerMsg::Event { event, .. } => {
+            let mut out = vec![event_line(event, now_ms, tz)];
+            if let Event::QuestionOpened(q) = event {
+                out.extend(question_detail(q));
+            }
+            out
+        }
+        ServerMsg::AnswerResult {
+            question_id,
+            accepted,
+            reason,
+            ..
+        } => vec![if *accepted {
+            format!("answer to {question_id} accepted")
+        } else {
+            format!(
+                "answer to {question_id} refused: {}",
+                reason.as_deref().unwrap_or("-")
+            )
+        }],
         ServerMsg::Welcome { .. } | ServerMsg::Resumed { .. } | ServerMsg::Refused { .. } => {
             Vec::new()
         }
+    }
+}
+
+/// The open questions as the watch has seen them, to resolve `answer` commands against.
+#[derive(Debug, Default)]
+pub struct OpenQuestions(Vec<OpenQuestion>);
+
+impl OpenQuestions {
+    pub fn note(&mut self, msg: &ServerMsg) {
+        match msg {
+            ServerMsg::Snapshot { sessions, .. } => {
+                self.0 = sessions
+                    .iter()
+                    .flat_map(|s| s.questions.iter().cloned())
+                    .collect();
+            }
+            ServerMsg::Event { event, .. } => match event {
+                Event::QuestionOpened(q) => {
+                    self.0.retain(|o| o.question_id != q.question_id);
+                    self.0.push(q.clone());
+                }
+                Event::QuestionClosed { question_id, .. } => {
+                    self.0.retain(|o| &o.question_id != question_id);
+                }
+                Event::SessionRemoved { session_id } => {
+                    self.0.retain(|o| &o.session_id != session_id);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// `answer <id, or a unique start or end of it> <answer>[ || <answer to the next question>]`.
+    /// An answer of option numbers (`2`, `1,3`) stands for those options' labels.
+    pub fn parse(&self, line: &str) -> Result<ClientMsg, String> {
+        let usage = "usage: answer <question id> <answer>[ || <next answer>]";
+        let rest = line
+            .trim()
+            .strip_prefix("answer")
+            .filter(|r| r.starts_with(char::is_whitespace))
+            .ok_or(usage)?
+            .trim_start();
+        let (id, text) = rest.split_once(char::is_whitespace).ok_or(usage)?;
+        let found: Vec<&OpenQuestion> = self
+            .0
+            .iter()
+            .filter(|q| {
+                q.question_id == id || q.question_id.starts_with(id) || q.question_id.ends_with(id)
+            })
+            .collect();
+        let open = match found.as_slice() {
+            [one] => *one,
+            [] => return Err(format!("no open question matches {id}")),
+            _ => return Err(format!("{id} matches several open questions")),
+        };
+        let parts: Vec<&str> = text.split("||").map(str::trim).collect();
+        if parts.len() > open.questions.len() {
+            return Err(format!(
+                "{} answers for {} questions",
+                parts.len(),
+                open.questions.len()
+            ));
+        }
+        let mut answers = Answers::new();
+        for (item, part) in open.questions.iter().zip(parts) {
+            if part.is_empty() {
+                continue;
+            }
+            answers.insert(item.question.clone(), option_labels(item, part));
+        }
+        Ok(ClientMsg::Answer {
+            session_id: open.session_id.clone(),
+            question_id: open.question_id.clone(),
+            answers,
+        })
+    }
+}
+
+/// `2` or `1, 3` as the labels of those options, when every number names one (one number only
+/// for a single choice); anything else is the answer as typed.
+fn option_labels(item: &Question, text: &str) -> String {
+    let numbers: Option<Vec<usize>> = text
+        .split(',')
+        .map(|n| n.trim().parse::<usize>().ok())
+        .collect();
+    let labels: Option<Vec<&str>> = numbers.and_then(|numbers| {
+        if numbers.len() > 1 && !item.multi_select {
+            return None;
+        }
+        numbers
+            .iter()
+            .map(|n| {
+                n.checked_sub(1)
+                    .and_then(|i| item.options.get(i))
+                    .map(|o| o.label.as_str())
+            })
+            .collect()
+    });
+    match labels {
+        Some(labels) => labels.join(", "),
+        None => text.to_string(),
     }
 }
 
@@ -295,14 +495,31 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         }
     };
     let mut usr1 = signal(SignalKind::user_defined1()).context("can't watch SIGUSR1")?;
+    let outbox = client.outbox();
+    let mut questions = OpenQuestions::default();
+    let mut stdin = BufReader::new(tokio::io::stdin()).lines();
+    let mut stdin_open = true;
     loop {
         tokio::select! {
             update = client.next() => {
                 print(&update_lines(&update, crate::server::now_ms(), &tz, options.json));
+                if let Update::Message(msg) = &update {
+                    questions.note(msg);
+                }
                 if let Update::Refused { reason } = update {
                     bail!("the hub refused this device ({reason}); pair again");
                 }
             }
+            line = stdin.next_line(), if stdin_open => match line {
+                Ok(Some(line)) if line.trim().is_empty() => {}
+                Ok(Some(line)) => match questions.parse(&line) {
+                    Ok(msg) => {
+                        let _ = outbox.send(msg);
+                    }
+                    Err(e) => print(&[e]),
+                },
+                Ok(None) | Err(_) => stdin_open = false,
+            },
             _ = usr1.recv() => client.disconnect(),
         }
     }
@@ -398,6 +615,7 @@ mod tests {
                     agent("orphan-00", Some("gone"), "running", None),
                 ],
                 rows: vec![row(vec![], None), row(vec![], None)],
+                questions: vec![],
             }],
         };
         assert_eq!(
@@ -615,5 +833,117 @@ mod tests {
         let json = lines_of(Update::Message(event.clone()), true);
         assert_eq!(serde_json::from_str::<ServerMsg>(&json[0]).unwrap(), event);
         assert_eq!(lines_of(Update::Message(event), false).len(), 1);
+    }
+
+    fn open_question(id: &str) -> OpenQuestion {
+        serde_json::from_value(serde_json::json!({
+            "session_id": "0123456789abcdef", "question_id": id, "agent_id": null,
+            "asked_ms": T0,
+            "questions": [
+                {"question": "Which colour?", "header": "Colour",
+                 "options": [{"label": "Red", "description": "warm"}, {"label": "Blue"}]},
+                {"question": "Which sizes?", "header": "Size", "multi_select": true,
+                 "options": [{"label": "S"}, {"label": "M"}, {"label": "L"}]}
+            ]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn question_events_and_answer_results() {
+        let msg = ServerMsg::Event {
+            seq: 1,
+            event: Event::QuestionOpened(open_question("toolu_01abc")),
+        };
+        assert_eq!(
+            lines(&msg, T0, &TimeZone::UTC),
+            vec![
+                "22:13:20 01234567 main question toolu_01abc open",
+                "    1. [Colour] Which colour?",
+                "       1) Red: warm",
+                "       2) Blue",
+                "    2. [Size] Which sizes? (several)",
+                "       1) S",
+                "       2) M",
+                "       3) L",
+            ]
+        );
+        assert_eq!(
+            event(Event::QuestionClosed {
+                session_id: "0123456789abcdef".into(),
+                question_id: "toolu_01abc".into(),
+                outcome: QuestionOutcome::Answered,
+                answers: Some(Answers::from([("Which colour?".into(), "Red".into())])),
+                by: Some("phone".into()),
+            }),
+            "22:13:20 01234567 main question toolu_01abc answered by phone: Which colour? -> Red"
+        );
+        let refused = ServerMsg::AnswerResult {
+            session_id: "s".into(),
+            question_id: "toolu_01abc".into(),
+            accepted: false,
+            reason: Some("stale".into()),
+        };
+        assert_eq!(
+            lines(&refused, T0, &TimeZone::UTC),
+            vec!["answer to toolu_01abc refused: stale"]
+        );
+    }
+
+    #[test]
+    fn answer_commands_resolve_ids_and_option_numbers() {
+        let mut open = OpenQuestions::default();
+        for id in ["toolu_01abc", "toolu_02xyz"] {
+            open.note(&ServerMsg::Event {
+                seq: 1,
+                event: Event::QuestionOpened(open_question(id)),
+            });
+        }
+        let answers_of = |line: &str| match open.parse(line) {
+            Ok(ClientMsg::Answer {
+                question_id,
+                answers,
+                ..
+            }) => (question_id, answers),
+            other => panic!("{other:?}"),
+        };
+        let (id, answers) = answers_of("answer xyz 2 || 1, 3");
+        assert_eq!(id, "toolu_02xyz");
+        assert_eq!(answers["Which colour?"], "Blue");
+        assert_eq!(answers["Which sizes?"], "S, L");
+        // Free text, out-of-range numbers and several numbers for one choice stay as typed.
+        let (_, answers) = answers_of("answer toolu_01 Green please || 4");
+        assert_eq!(answers["Which colour?"], "Green please");
+        assert_eq!(answers["Which sizes?"], "4");
+        let (_, answers) = answers_of("answer abc 1,2");
+        assert_eq!(answers["Which colour?"], "1,2");
+        assert!(!answers.contains_key("Which sizes?"));
+
+        assert!(
+            open.parse("answer toolu_0 Red")
+                .unwrap_err()
+                .contains("several")
+        );
+        assert!(
+            open.parse("answer nope Red")
+                .unwrap_err()
+                .contains("no open")
+        );
+        assert!(open.parse("answer abc a || b || c").is_err());
+        assert!(open.parse("answerabc Red").is_err());
+        assert!(open.parse("answer abc").is_err());
+
+        open.note(&ServerMsg::Event {
+            seq: 2,
+            event: Event::QuestionClosed {
+                session_id: "0123456789abcdef".into(),
+                question_id: "toolu_01abc".into(),
+                outcome: QuestionOutcome::Gone,
+                answers: None,
+                by: None,
+            },
+        });
+        assert!(open.parse("answer abc Red").is_err());
+        assert!(open.parse("answer toolu_0 Red").is_ok());
     }
 }

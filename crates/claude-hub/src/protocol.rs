@@ -1,7 +1,9 @@
 //! Wire types shared by the hub, the mod and clients. Times are milliseconds since the Unix epoch.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// First request of a session, and the re-announce after a reload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -70,6 +72,106 @@ pub enum ModEvent {
         #[serde(default)]
         at_ms: u64,
     },
+    /// How a question the mod raced ended on its side.
+    QuestionDone {
+        question_id: String,
+        by: QuestionSide,
+        #[serde(default)]
+        answers: Option<Answers>,
+        #[serde(default)]
+        at_ms: u64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestionSide {
+    /// The answer the hub gave reached the model.
+    Hub,
+    /// The terminal dialog was answered first.
+    Terminal,
+    /// The turn was aborted, or the dialog failed.
+    Aborted,
+}
+
+/// Answers keyed by the question's text, as `AskUserQuestion`'s result has them: an option's label,
+/// labels joined with ", " for a multi-select question, or free text (the "Other" answer).
+pub type Answers = BTreeMap<String, String>;
+
+/// One of an `AskUserQuestion` call's questions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Question {
+    pub question: String,
+    #[serde(default)]
+    pub header: String,
+    #[serde(default)]
+    pub options: Vec<QuestionOption>,
+    #[serde(default)]
+    pub multi_select: bool,
+    /// Whatever else the tool's input had for this question (`kind`, `min`, `max`, ...), as given.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuestionOption {
+    pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub preview: Option<String>,
+}
+
+/// `POST /mod/ask`: opens the question (or finds it) and waits for an answer, up to the poll hold.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskRequest {
+    pub session_id: String,
+    /// The `AskUserQuestion` call's `tool_use_id`.
+    pub question_id: String,
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    pub questions: Vec<Question>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskStatus {
+    /// No answer yet: ask again.
+    Open,
+    /// A client answered: `answers` holds it.
+    Answered,
+    /// Settled some other way: stop asking.
+    Closed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskReply {
+    pub known: bool,
+    pub status: AskStatus,
+    #[serde(default)]
+    pub answers: Option<Answers>,
+}
+
+/// A question waiting for an answer, as clients see it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpenQuestion {
+    pub session_id: String,
+    pub question_id: String,
+    pub agent_id: Option<String>,
+    pub questions: Vec<Question>,
+    pub asked_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestionOutcome {
+    /// A client's answer, sent to the session.
+    Answered,
+    AnsweredInTerminal,
+    /// The turn was aborted.
+    Aborted,
+    /// Abandoned: the session ended, the mod reloaded or stopped asking.
+    Gone,
 }
 
 /// The hub's answer to every mod request.
@@ -197,6 +299,9 @@ pub struct SessionState {
     pub info: SessionInfo,
     pub agents: Vec<Agent>,
     pub rows: Vec<Row>,
+    /// Open questions, oldest first.
+    #[serde(default)]
+    pub questions: Vec<OpenQuestion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -239,6 +344,15 @@ pub enum ServerMsg {
     Refused {
         reason: String,
     },
+    /// Answers `ClientMsg::Answer`. `reason` when refused: `stale` (settled already),
+    /// `unknown_question`, `unknown_session` or `bad_answer`.
+    AnswerResult {
+        session_id: String,
+        question_id: String,
+        accepted: bool,
+        #[serde(default)]
+        reason: Option<String>,
+    },
 }
 
 /// The first message a client sends; the hub says nothing before it.
@@ -251,6 +365,12 @@ pub enum ClientMsg {
         token: String,
         #[serde(default)]
         resume: Option<Resume>,
+    },
+    /// After the login: answers an open question. The hub replies with `AnswerResult`.
+    Answer {
+        session_id: String,
+        question_id: String,
+        answers: Answers,
     },
 }
 
@@ -285,6 +405,16 @@ pub enum Event {
     Gap {
         session_id: String,
         dropped: u64,
+    },
+    QuestionOpened(OpenQuestion),
+    QuestionClosed {
+        session_id: String,
+        question_id: String,
+        outcome: QuestionOutcome,
+        /// The answers that reached the model, when known.
+        answers: Option<Answers>,
+        /// The name of the device that answered.
+        by: Option<String>,
     },
 }
 
@@ -436,6 +566,79 @@ mod tests {
         }
     }
 
+    fn open_question() -> OpenQuestion {
+        serde_json::from_value(json!({
+            "session_id": "s1", "question_id": "toolu_1", "agent_id": null, "asked_ms": 5,
+            "questions": [{"question": "Which?", "header": "Pick", "multi_select": true,
+                           "options": [{"label": "A", "description": "first"}, {"label": "B"}],
+                           "kind": "choice"}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn question_keeps_fields_it_does_not_name() {
+        let q = open_question();
+        let first = &q.questions[0];
+        assert!(first.multi_select);
+        assert_eq!(first.options[1].description, None);
+        assert_eq!(first.extra.get("kind"), Some(&json!("choice")));
+        let back = serde_json::to_value(&q).unwrap();
+        assert_eq!(back["questions"][0]["kind"], "choice");
+    }
+
+    #[test]
+    fn question_messages_on_the_wire() {
+        let done: ModEvent = serde_json::from_value(json!({
+            "type": "question_done", "question_id": "toolu_1", "by": "terminal",
+            "answers": {"Which?": "A"}
+        }))
+        .unwrap();
+        assert!(matches!(
+            done,
+            ModEvent::QuestionDone {
+                by: QuestionSide::Terminal,
+                at_ms: 0,
+                ..
+            }
+        ));
+        let reply = serde_json::to_value(AskReply {
+            known: true,
+            status: AskStatus::Answered,
+            answers: Some(Answers::from([("Which?".into(), "B".into())])),
+        })
+        .unwrap();
+        assert_eq!(
+            reply,
+            json!({"known": true, "status": "answered", "answers": {"Which?": "B"}})
+        );
+        let answer: ClientMsg = serde_json::from_value(json!({
+            "type": "answer", "session_id": "s1", "question_id": "toolu_1",
+            "answers": {"Which?": "free text"}
+        }))
+        .unwrap();
+        assert!(matches!(answer, ClientMsg::Answer { .. }));
+        let closed = serde_json::to_value(Event::QuestionClosed {
+            session_id: "s1".into(),
+            question_id: "toolu_1".into(),
+            outcome: QuestionOutcome::AnsweredInTerminal,
+            answers: None,
+            by: None,
+        })
+        .unwrap();
+        assert_eq!(closed["type"], "question_closed");
+        assert_eq!(closed["outcome"], "answered_in_terminal");
+    }
+
+    #[test]
+    fn a_snapshot_without_questions_still_reads() {
+        let state: SessionState = serde_json::from_value(json!({
+            "info": serde_json::to_value(info()).unwrap(), "agents": [], "rows": []
+        }))
+        .unwrap();
+        assert!(state.questions.is_empty());
+    }
+
     #[test]
     fn server_msgs_round_trip() {
         let msgs = vec![
@@ -452,6 +655,7 @@ mod tests {
                     info: info(),
                     agents: vec![agent()],
                     rows: vec![row()],
+                    questions: vec![open_question()],
                 }],
             },
             ServerMsg::Event {
@@ -511,6 +715,26 @@ mod tests {
             },
             ServerMsg::Refused {
                 reason: "bad_token".into(),
+            },
+            ServerMsg::Event {
+                seq: 11,
+                event: Event::QuestionOpened(open_question()),
+            },
+            ServerMsg::Event {
+                seq: 12,
+                event: Event::QuestionClosed {
+                    session_id: "s1".into(),
+                    question_id: "toolu_1".into(),
+                    outcome: QuestionOutcome::Answered,
+                    answers: Some(Answers::from([("Which?".into(), "A, B".into())])),
+                    by: Some("phone".into()),
+                },
+            },
+            ServerMsg::AnswerResult {
+                session_id: "s1".into(),
+                question_id: "toolu_1".into(),
+                accepted: false,
+                reason: Some("stale".into()),
             },
         ];
         for msg in msgs {

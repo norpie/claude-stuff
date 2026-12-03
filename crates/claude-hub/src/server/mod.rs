@@ -17,7 +17,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::net::{TcpListener, UnixListener, UnixStream};
-use tokio::sync::broadcast;
+use tokio::sync::{Notify, broadcast};
 
 use self::devices::Devices;
 use self::tls::HubKeys;
@@ -32,7 +32,9 @@ pub mod devices;
 pub mod tls;
 
 use crate::pairing::Fingerprint;
-use crate::protocol::{Event, EventBatch, Hello, HubInfo, ModEvent, ModReply};
+use crate::protocol::{
+    AskReply, AskRequest, AskStatus, Event, EventBatch, Hello, HubInfo, ModEvent, ModReply,
+};
 use crate::state::{Numbered, State};
 use crate::title::TitleReader;
 
@@ -129,6 +131,8 @@ struct Shared {
     pair_ttl: Duration,
     refuse_delay: Duration,
     first_message_timeout: Duration,
+    /// Woken whenever a client answers a question, so held asks look again.
+    answered: Notify,
 }
 
 impl Shared {
@@ -153,9 +157,33 @@ impl Shared {
     /// Called with the state lock held, so events reach the broadcast in sequence order.
     fn publish(&self, events: Vec<Numbered>) {
         for event in events {
-            if let Event::SessionRemoved { session_id } = &event.1 {
-                eprintln!("session {} removed", short(session_id));
-                self.titles().remove(session_id);
+            match &event.1 {
+                Event::SessionRemoved { session_id } => {
+                    eprintln!("session {} removed", short(session_id));
+                    self.titles().remove(session_id);
+                }
+                Event::QuestionOpened(q) => eprintln!(
+                    "question {} opened in {}",
+                    q.question_id,
+                    short(&q.session_id)
+                ),
+                Event::QuestionClosed {
+                    session_id,
+                    question_id,
+                    outcome,
+                    by,
+                    ..
+                } => {
+                    eprintln!(
+                        "question {question_id} closed in {}: {outcome:?}{}",
+                        short(session_id),
+                        by.as_deref()
+                            .map(|b| format!(" by {b}"))
+                            .unwrap_or_default()
+                    );
+                    self.answered.notify_waiters();
+                }
+                _ => {}
             }
             let _ = self.tx.send(event);
         }
@@ -198,6 +226,7 @@ pub async fn serve(config: Config) -> anyhow::Result<Handle> {
         pair_ttl: config.pair_ttl,
         refuse_delay: config.refuse_delay,
         first_message_timeout: config.first_message_timeout,
+        answered: Notify::new(),
     });
     eprintln!("mod socket {}", config.socket.display());
     eprintln!(
@@ -209,6 +238,7 @@ pub async fn serve(config: Config) -> anyhow::Result<Handle> {
         .route("/mod/hello", post(mod_hello))
         .route("/mod/events", post(mod_events))
         .route("/mod/poll", post(mod_poll))
+        .route("/mod/ask", post(mod_ask))
         .route("/admin/pair", post(admin::pair))
         .route("/admin/clients", get(admin::clients))
         .route("/admin/revoke", post(admin::revoke))
@@ -362,6 +392,99 @@ async fn mod_poll(
     tokio::time::sleep(sh.poll_hold).await;
     drop(guard);
     Ok(reply(true))
+}
+
+/// Ends a held ask in the state. Dropped before `finish` (the mod closed the fetch), it counts as
+/// the mod having gone away from the question.
+struct AskGuard {
+    shared: Arc<Shared>,
+    session_id: String,
+    question_id: String,
+    finished: bool,
+}
+
+impl AskGuard {
+    fn finish(mut self) {
+        self.finished = true;
+    }
+}
+
+impl Drop for AskGuard {
+    fn drop(&mut self) {
+        let mut state = self.shared.state();
+        let out = state.ask_ended(
+            &self.session_id,
+            &self.question_id,
+            !self.finished,
+            now_ms(),
+        );
+        self.shared.publish(out);
+    }
+}
+
+fn ask_reply(status: AskStatus, answers: Option<crate::protocol::Answers>) -> Json<AskReply> {
+    Json(AskReply {
+        known: true,
+        status,
+        answers,
+    })
+}
+
+async fn mod_ask(
+    AxumState(sh): AxumState<Arc<Shared>>,
+    body: Bytes,
+) -> Result<Json<AskReply>, ApiError> {
+    let req: AskRequest = parse(&body)?;
+    let session_id = req.session_id.clone();
+    let question_id = req.question_id.clone();
+    let deadline = tokio::time::Instant::now() + sh.poll_hold;
+    {
+        let mut state = sh.state();
+        match state.ask(req, now_ms()) {
+            Err(_) => {
+                return Ok(Json(AskReply {
+                    known: false,
+                    status: AskStatus::Closed,
+                    answers: None,
+                }));
+            }
+            Ok((AskStatus::Open, _, out)) => sh.publish(out),
+            Ok((status, answers, out)) => {
+                sh.publish(out);
+                return Ok(ask_reply(status, answers));
+            }
+        }
+    }
+    let guard = AskGuard {
+        shared: sh.clone(),
+        session_id: session_id.clone(),
+        question_id: question_id.clone(),
+        finished: false,
+    };
+    loop {
+        let notified = sh.answered.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let status = sh.state().ask_status(&session_id, &question_id);
+        match status {
+            Some((AskStatus::Open, _)) => {}
+            Some((status, answers)) => {
+                guard.finish();
+                return Ok(ask_reply(status, answers));
+            }
+            None => {
+                guard.finish();
+                return Ok(ask_reply(AskStatus::Closed, None));
+            }
+        }
+        tokio::select! {
+            () = &mut notified => {}
+            () = tokio::time::sleep_until(deadline) => {
+                guard.finish();
+                return Ok(ask_reply(AskStatus::Open, None));
+            }
+        }
+    }
 }
 
 async fn sweep_loop(sh: Arc<Shared>) {
