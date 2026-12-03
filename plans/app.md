@@ -1,0 +1,35 @@
+# Plan: `app`, multi-agent phone app (2026-12-03)
+
+PLAN.md's `app`: an Android app that connects to every machine's hub and handles multi-agent work better than
+Remote Control.
+
+## Where it starts
+
+- Nothing built. The hub's protocol comes from `hub` (`plans/hub.md`); the look from the desktop usage window
+  (`crates/claude-usage-app/`, `design/usage-window/`), Tauri 2 with static frontend files.
+- The user has little mobile development experience; Android only, no iOS.
+
+## Decisions
+
+1. **What Remote Control gets wrong (user, 2026-12-03).** It centres on chatting, while the work is
+   orchestration with an occasional question. It shows no subagents and their transcripts, one session at a
+   time, and no single place for what waits on the user. A question locks the user into answering at once, with
+   no way to read its context first. It shows the chat's name but not the repository or project.
+2. **Stack (user, 2026-12-03).** Tauri 2 on Android: the desktop window's CSS and palette carry over, and the
+   protocol types are Rust shared with the hub. Priorities are performance and looks; long transcripts are
+   virtualized.
+3. **Look (user, 2026-12-03).** The same aesthetic as the desktop usage window: Claude/Anthropic in feel, no logos.
+4. **Home screen (user, 2026-12-03).** A board of every session across machines (project, branch, machine,
+   state, running agents) and an inbox of open questions. A question opens inside its session's transcript, so
+   the user reads the context and answers when ready.
+5. **Actions, sessions, usage, alerts:** as in `plans/hub.md` decisions 6, 8, 9, 10 and 11.
+
+## Stages
+
+Not planned yet.
+
+## Left open
+
+## Log
+
+- 2026-12-03 Decisions 1–5 taken with the user.

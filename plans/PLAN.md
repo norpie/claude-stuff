@@ -32,7 +32,7 @@ A Rust service on each machine that runs Claude Code, and a thin mod in every se
 sessions and their agent trees, live transcripts, held permission checks and questions answered from outside
 the terminal, prompts and aborts sent in. Its protocol is the repo's own, for the app now and the TUI later. It
 can also start a new session in a tmux pane from a folder. Design and probe results in
-`investigations/APP_HUB.md`.
+`investigations/APP_HUB.md`; decisions in `hub.md`.
 
 - State: draft
 - Needs: none
@@ -45,7 +45,7 @@ can also start a new session in a tmux pane from a folder. Design and probe resu
 
 An Android app that connects to every machine's hub and handles multi-agent work better than Remote Control:
 the sessions and agent trees, transcripts, permissions and questions, prompts, new sessions from a folder, and
-usage figures when the `claude-usage` daemon runs on that machine.
+usage figures when the `claude-usage` daemon runs on that machine. Decisions in `app.md`.
 
 - State: draft
 - Needs: `hub` (the protocol carries sessions, transcripts, permissions and questions)
