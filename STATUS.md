@@ -1,7 +1,8 @@
-# Status (2026-12-03 19:10)
+# Status (2026-12-03 19:30)
 
 ## Finished
 
+- 12-03 19:26 `hub` stage 4: the nix package and `services.claude-hub`; clients learn the hub's current addresses on login and notice a dead link in ~25 s (`briefs/done/hub-s4-packaging.md`). The mod is enabled in `claude-config/settings.json` (`12a5fad`); `~/repos/nix` runs the service on both machines (`63b3a66` there).
 - 12-03 19:04 `app` stage 2: pairing by QR or paste and the live board of sessions and agents, checked on your phone but for a camera scan (`briefs/done/app-s2-board.md`).
 - 12-03 19:04 `hub` stage 3: questions answered from any client, raced against the terminal, late answers refused (`briefs/done/hub-s3-questions.md`).
 - 12-03 18:39 `hub` stage 2: clients over pinned TLS, `claude-hub pair` with a QR code, rotating tokens, revoke, catch-up; the client library builds for Android (`briefs/done/hub-s2-clients.md`).
@@ -18,7 +19,6 @@
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
 - 19:10 Worker: `app` stage 3, transcripts, the inbox, answering (`briefs/app-s3-transcripts.md`).
-- 19:10 Worker: `hub` stage 4, packaging, fresh addresses on login, keepalive (`briefs/hub-s4-packaging.md`).
 
 ## Problems
 
@@ -27,12 +27,12 @@
 
 ## Next
 
-- After `hub` stage 4: the lead applies the `~/repos/nix` lines and enables the mod; you switch mars and jupiter.
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
 
 ## Waiting on you
 
+- Push this repo, then in `~/repos/nix` `nix flake update claude-stuff` and switch mars and jupiter (stop any hand-started `claude-hub` first); `git pull` this checkout on mars, since the mod is read from it. Then `systemctl --user status claude-hub` and `claude-hub pair` for the app.
 - Push this repo; in `~/repos/nix` update the `claude-stuff` input and switch mars and jupiter (the window
   rule, `1006a0a`, and dark GTK for every host, `09c4ce5`, are committed there). Then reload waybar; on jupiter add `"on-click": "claude-usage-app --toggle"`
   to `custom/claude` in `~/.config/waybar/config.jsonc` (done on mars).
@@ -43,7 +43,7 @@
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
-- `hub` session hub: active; stage 4, packaging (`plans/hub.md`)
+- `hub` session hub: active; stage 4 waits on your switch; stages 5–8 next (actions, history, starting sessions, usage) (`plans/hub.md`)
 - `app` phone app: active; stage 3, transcripts and the inbox (`plans/app.md`)
 - `tui` orchestrating TUI: draft, needs `hub` (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
