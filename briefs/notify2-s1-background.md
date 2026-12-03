@@ -36,8 +36,18 @@ false}` beside `--plugin-dir`), and don't touch the user's `claude-hub` service,
 sessions. Screenshots with `adb exec-out screencap -p`. Package lists need `--user 0` (a Secure Folder is
 user 150). Build the APK with `nix develop .#android -c claude-app-apk` from your worktree.
 
+**The phone is shared by three workers tonight**, and every install replaces the same app. Hold the lock for
+the whole of each phone session (install, pair, check, screenshots), and keep sessions short:
+`flock /tmp/note20.lock -c '<your commands>'`, or for a longer interactive spell take it with
+`exec 9>/tmp/note20.lock; flock 9` in one shell and release it by closing that shell. Install your own build
+at the start of each session, since another worker's may be on it; remove the temp hubs you paired before
+releasing. Do builds and everything else outside the lock.
+
 The Note20 is Android 13, which doesn't enforce service types: write down what would differ on Android 17
 and what the user must check on the S24 in the morning.
+
+The hour with the screen off holds the phone for an hour: do it last, once the others have had theirs (ask
+the lead), and during it nobody else installs.
 
 ## What a good answer looks like
 
