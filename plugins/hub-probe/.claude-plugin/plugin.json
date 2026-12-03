@@ -1,0 +1,1 @@
+{ "name": "hub-probe", "version": "0.1.0", "description": "Probes the mod API for the session hub: reports events to a stub hub and holds tool calls on it." }
