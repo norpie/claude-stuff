@@ -1,4 +1,4 @@
-# Status (2026-12-03 10:02)
+# Status (2026-12-03 16:29)
 
 ## Finished
 
@@ -18,7 +18,7 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- Workers: none.
+- Worker `hub-probe`: the four mod API questions for the session hub, live (`briefs/hub-probe.md`), since 12-03 16:29.
 
 ## Problems
 
