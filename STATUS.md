@@ -22,7 +22,8 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- Workers: none.
+- 20:54 Worker: `hub` stage 7, starting sessions from a folder (`briefs/hub-s7-start.md`).
+- 20:54 Worker: `app` stage 4, scrolling back through older history (`briefs/app-s4-history.md`).
 
 ## Problems
 
