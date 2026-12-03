@@ -331,3 +331,116 @@ async fn request_clients(socket: &Path) -> Value {
     let text = String::from_utf8(raw).unwrap();
     serde_json::from_str(text.split_once("\r\n\r\n").unwrap().1).unwrap()
 }
+
+/// The command items of a delta: (action, state, reason).
+fn commands_of(delta: &TranscriptDelta) -> Vec<(String, String, Option<String>)> {
+    delta
+        .items
+        .iter()
+        .map(|i| serde_json::to_value(i).unwrap())
+        .filter(|v| v["kind"] == "command")
+        .map(|v| {
+            (
+                v["action"].as_str().unwrap().to_string(),
+                v["state"].as_str().unwrap().to_string(),
+                v["reason"].as_str().map(str::to_string),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_through_the_hub_and_after_a_reconnect() {
+    use claude_hub::protocol::Action;
+
+    let dir = tempfile::tempdir().unwrap();
+    let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
+    let hubs: Arc<Hubs> = Hubs::new(dir.path().join("app"), "test".into());
+    hubs.pair(&payload(&hub).await).await.unwrap();
+    wait_for(&hubs, "connected", connected).await;
+    let mut runs = hello("s1");
+    runs["commands"] = json!(true);
+    post(&hub.socket, "/mod/hello", runs).await;
+    post(&hub.socket, "/mod/hello", hello("old")).await;
+    post(
+        &hub.socket,
+        "/mod/events",
+        json!({"session_id": "s1", "events": [
+            {"type": "agent", "id": "a1", "agent_type": "Explore", "description": "look",
+             "status": "running"},
+        ]}),
+    )
+    .await;
+    wait_for(&hubs, "the sessions", |v| {
+        v.sessions.len() == 2 && v.sessions.iter().any(|s| s.agents.len() == 1)
+    })
+    .await;
+    let hub_id = hub.handle.hub_id.clone();
+    hubs.open_transcript(TranscriptKey {
+        hub_id: hub_id.clone(),
+        session_id: "s1".into(),
+        agent_id: None,
+    });
+    wait_delta(&hubs, "the transcript", |_| true).await;
+
+    // Refused here before anything is sent.
+    let prompt = |t: &str| Action::Prompt { text: t.into() };
+    assert!(hubs.command(&hub_id, "s1", prompt("  ")).is_err());
+    assert!(hubs.command(&hub_id, "nope", prompt("hi")).is_err());
+    let note = |agent: &str| Action::Note {
+        agent_id: agent.into(),
+        text: "also the tests".into(),
+    };
+    assert!(hubs.command(&hub_id, "s1", note("a9")).is_err());
+
+    // A prompt: the mod takes it from its poll and reports it queued, then done.
+    let id = hubs.command(&hub_id, "s1", prompt("go on")).unwrap();
+    let reply = post(&hub.socket, "/mod/poll", json!({"session_id": "s1"})).await;
+    assert_eq!(reply["commands"][0]["command_id"], id.as_str());
+    assert_eq!(reply["commands"][0]["text"], "go on");
+    let result = |status: &str| {
+        json!({"session_id": "s1", "events": [
+            {"type": "command_result", "command_id": id, "status": status}]})
+    };
+    post(&hub.socket, "/mod/events", result("queued")).await;
+    let queued = wait_delta(&hubs, "queued", |d| {
+        commands_of(d).iter().any(|c| c.1 == "queued")
+    })
+    .await;
+    assert_eq!(queued.head.unwrap().waiting_prompts, 1);
+
+    // The connection drops and comes back: the hub's catch-up brings the command again.
+    hubs.reconnect();
+    post(&hub.socket, "/mod/events", result("done")).await;
+    wait_for(&hubs, "connected again", connected).await;
+    let done = wait_delta(&hubs, "done", |d| {
+        commands_of(d) == [("prompt".into(), "done".into(), None)]
+    })
+    .await;
+    assert_eq!(done.head.unwrap().waiting_prompts, 0);
+
+    // A note shows in its agent's transcript.
+    hubs.open_transcript(TranscriptKey {
+        hub_id: hub_id.clone(),
+        session_id: "s1".into(),
+        agent_id: Some("a1".into()),
+    });
+    hubs.command(&hub_id, "s1", note("a1")).unwrap();
+    wait_delta(&hubs, "the note pending", |d| {
+        commands_of(d) == [("note".into(), "pending".into(), None)]
+    })
+    .await;
+
+    // A session whose mod can't run commands: the hub refuses with its reason.
+    hubs.open_transcript(TranscriptKey {
+        hub_id: hub_id.clone(),
+        session_id: "old".into(),
+        agent_id: None,
+    });
+    hubs.command(&hub_id, "old", Action::Abort).unwrap();
+    wait_delta(&hubs, "the refusal", |d| {
+        commands_of(d) == [("abort".into(), "refused".into(), Some("unsupported".into()))]
+    })
+    .await;
+    hub.handle.stop().await;
+}
