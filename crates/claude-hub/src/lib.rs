@@ -1,6 +1,8 @@
 //! The hub: collects Claude Code sessions from the mod and serves them to clients.
 
 pub mod client;
+#[cfg(feature = "server")]
+pub mod history;
 pub mod pairing;
 pub mod protocol;
 #[cfg(feature = "server")]

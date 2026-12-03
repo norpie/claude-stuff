@@ -1,0 +1,397 @@
+[
+ {
+  "uuid": "bde0a485-d26d-43ab-b10e-295f665c3dfd",
+  "agent_id": null,
+  "at_ms": 1796325425875,
+  "role": "user",
+  "door": "prompt",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "Think briefly, then read numbers.txt and words.txt with the Read tool, and also try to read missing.txt (it does not exist). Then start one general-purpose subagent in the foreground that reads words.txt with the Read tool and reports its line count. Finally reply with a one-line summary.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "e17f38e7-7583-46f7-a912-ac6712ff85f1",
+  "agent_id": null,
+  "at_ms": 1796325427440,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "thinking"
+   }
+  ]
+ },
+ {
+  "uuid": "0292ebe2-2918-4840-b7b9-96d280604df1",
+  "agent_id": null,
+  "at_ms": 1796325427613,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01HKithjcRnJ3JzXRUUNpBgK",
+    "name": "Read",
+    "input": {
+     "file_path": "/tmp/hub-s6/scratch/numbers.txt"
+    }
+   }
+  ]
+ },
+ {
+  "uuid": "8e435c8c-2528-49b4-9430-4ed51b1949f1",
+  "agent_id": null,
+  "at_ms": 1796325427645,
+  "role": "user",
+  "door": "tool-result",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_result",
+    "tool_use_id": "toolu_01HKithjcRnJ3JzXRUUNpBgK",
+    "is_error": false,
+    "text": "1\t1\n2\t2\n3\t3\n4\t4\n5\t5\n6\t6\n7\t7\n8\t8\n9\t9\n10\t10\n11\t11\n12\t12\n13\t13\n14\t14\n15\t15\n16\t16\n17\t17\n18\t18\n19\t19\n20\t20\n21\t21\n22\t22\n23\t23\n24\t24\n25\t25\n26\t26\n27\t27\n28\t28\n29\t29\n30\t30\n31\t31\n32\t32\n33\t33\n34\t34\n35\t35\n36\t36\n37\t37\n38\t38\n39\t39\n40\t40\n41\t41\n42\t42\n43\t43\n44\t44\n45\t45\n46\t46\n47\t47\n48\t48\n49\t49\n50\t50\n51\t",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "3888295b-2996-4758-8468-3d7056fc9fef",
+  "agent_id": null,
+  "at_ms": 1796325427787,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_use",
+    "id": "toolu_013KsuVBCA2q9zzsM5Emyab1",
+    "name": "Read",
+    "input": {
+     "file_path": "/tmp/hub-s6/scratch/words.txt"
+    }
+   }
+  ]
+ },
+ {
+  "uuid": "7656ea00-e241-4a77-81e2-d63e0ef42c3a",
+  "agent_id": null,
+  "at_ms": 1796325427807,
+  "role": "user",
+  "door": "tool-result",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_result",
+    "tool_use_id": "toolu_013KsuVBCA2q9zzsM5Emyab1",
+    "is_error": false,
+    "text": "1\talpha\n2\tbeta\n3\tgamma\n4\t",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "bd56501c-0456-4ad6-938c-1499be830975",
+  "agent_id": null,
+  "at_ms": 1796325427916,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01VdViG7jx3JXN83kJWGFa9d",
+    "name": "Read",
+    "input": {
+     "file_path": "/tmp/hub-s6/scratch/missing.txt"
+    }
+   }
+  ]
+ },
+ {
+  "uuid": "aafde248-ccf2-47f1-bc66-70a875336b3d",
+  "agent_id": null,
+  "at_ms": 1796325427938,
+  "role": "user",
+  "door": "tool-result",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_result",
+    "tool_use_id": "toolu_01VdViG7jx3JXN83kJWGFa9d",
+    "is_error": true,
+    "text": "File does not exist. Note: your current working directory is /tmp/hub-s6/scratch.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "c58dd012-9f48-461d-8958-4e0e2cbb5d3f",
+  "agent_id": null,
+  "at_ms": 1796325429149,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "thinking"
+   }
+  ]
+ },
+ {
+  "uuid": "20f8754f-e8b0-4563-90bf-c3526f0c3604",
+  "agent_id": null,
+  "at_ms": 1796325429633,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01Sjta2xd9KgbBbPjsMpD6Z3",
+    "name": "Agent",
+    "input": {
+     "description": "Count lines in words.txt",
+     "prompt": "Read the file /tmp/hub-s6/scratch/words.txt with the Read tool, then report its line count. Reply with just the line count as a number and a short note on how you counted it. Do not modify any files.",
+     "subagent_type": "general-purpose"
+    }
+   }
+  ]
+ },
+ {
+  "uuid": "8258c08f-c4b1-4f42-8285-ae99c509e91a",
+  "agent_id": "aaa1a3a1a0bd75893",
+  "at_ms": 1796325429654,
+  "role": "user",
+  "door": "prompt",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "Read the file /tmp/hub-s6/scratch/words.txt with the Read tool, then report its line count. Reply with just the line count as a number and a short note on how you counted it. Do not modify any files.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "e75a3ee7-8e21-40e0-8fa0-fff134cfcbe2",
+  "agent_id": null,
+  "at_ms": 1796325429666,
+  "role": "user",
+  "door": "tool-result",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_result",
+    "tool_use_id": "toolu_01Sjta2xd9KgbBbPjsMpD6Z3",
+    "is_error": false,
+    "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: aaa1a3a1a0bd75893 (internal ID - do not mention to user. Use SendMessage with to: 'aaa1a3a1a0bd75893', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: /tmp/claude-1000/-tmp-hub-s6-scratch/b974c87d-cfc5-4df4-988b-4dca0231eef1/tasks/aaa1a3a1a0bd75893.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "7f2fc243-7880-4b20-a81e-e9403eeb810f",
+  "agent_id": "aaa1a3a1a0bd75893",
+  "at_ms": 1796325430905,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_use",
+    "id": "toolu_011uEoyuzkR163XetDqJBQ19",
+    "name": "Read",
+    "input": {
+     "file_path": "/tmp/hub-s6/scratch/words.txt"
+    }
+   }
+  ]
+ },
+ {
+  "uuid": "ec83c15d-b91c-429c-b75d-d9349dc1d4f9",
+  "agent_id": "aaa1a3a1a0bd75893",
+  "at_ms": 1796325430925,
+  "role": "user",
+  "door": "tool-result",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_result",
+    "tool_use_id": "toolu_011uEoyuzkR163XetDqJBQ19",
+    "is_error": false,
+    "text": "1\talpha\n2\tbeta\n3\tgamma\n4\t",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "e80a262c-49ca-432d-a383-8894c1f46c2f",
+  "agent_id": null,
+  "at_ms": 1796325432174,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "thinking"
+   }
+  ]
+ },
+ {
+  "uuid": "37dc8018-6028-4b29-8101-3ae4cdabf499",
+  "agent_id": null,
+  "at_ms": 1796325432811,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "numbers.txt has 51 lines (each `n n` for 1–51), and words.txt holds `alpha`, `beta`, `gamma`, plus an empty fourth line. missing.txt does not exist, as expected.\n\nI started the line-count subagent, but it launched in the background, not the foreground you asked for, so its count hasn't come back yet. I'll report the number when the completion notification arrives.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "189d36b8-ea3e-4329-89cc-722f27ac25d8",
+  "agent_id": null,
+  "at_ms": 1796325432839,
+  "role": "system",
+  "door": "notice",
+  "is_meta": false,
+  "name": "stop_hook_summary",
+  "blocks": []
+ },
+ {
+  "uuid": "bead465e-63a6-4c69-af57-08a7ff06752c",
+  "agent_id": null,
+  "at_ms": 1796325432846,
+  "role": "system",
+  "door": "notice",
+  "is_meta": false,
+  "name": "turn_duration",
+  "blocks": []
+ },
+ {
+  "uuid": "70674778-70f8-4946-a0c7-bd1467169c62",
+  "agent_id": "aaa1a3a1a0bd75893",
+  "at_ms": 1796325433550,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "thinking"
+   }
+  ]
+ },
+ {
+  "uuid": "602248be-edb3-4453-a24f-f3fa1e8e4c1e",
+  "agent_id": "aaa1a3a1a0bd75893",
+  "at_ms": 1796325433935,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "4\n\nI counted the lines in the Read tool's numbered output. Line 4 is blank, so the file has three words (alpha, beta, gamma) followed by an empty line. I did not run `wc -l` to confirm the byte-level newline count.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "b8ccfb38-40f1-4250-91a9-b709c2246fa7",
+  "agent_id": null,
+  "at_ms": 1796325433984,
+  "role": "user",
+  "door": "queue",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "<task-notification>\n<task-id>aaa1a3a1a0bd75893</task-id>\n<tool-use-id>toolu_01Sjta2xd9KgbBbPjsMpD6Z3</tool-use-id>\n<output-file>/tmp/claude-1000/-tmp-hub-s6-scratch/b974c87d-cfc5-4df4-988b-4dca0231eef1/tasks/aaa1a3a1a0bd75893.output</output-file>\n<status>completed</status>\n<summary>Agent \"Count lines in words.txt\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>4\n\nI counted the lines in the Read tool's numbered output. Line 4 is blank, so the file has three words (alpha, beta, gamma) followed by an empty line. I did not run `wc -l` to confirm the byte-level newline count.</result>\n<usage><subagent_tokens>11242</subagent_tokens><tool_uses>1</tool_uses><duration_ms>4335</duration_ms></usage>\n</task-notification>",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "4ca3708b-f0b8-4413-b00d-a3ada3a18dee",
+  "agent_id": null,
+  "at_ms": 1796325434003,
+  "role": "user",
+  "door": "prompt",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "<task-notification>\n<task-id>aaa1a3a1a0bd75893</task-id>\n<tool-use-id>toolu_01Sjta2xd9KgbBbPjsMpD6Z3</tool-use-id>\n<output-file>/tmp/claude-1000/-tmp-hub-s6-scratch/b974c87d-cfc5-4df4-988b-4dca0231eef1/tasks/aaa1a3a1a0bd75893.output</output-file>\n<status>completed</status>\n<summary>Agent \"Count lines in words.txt\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>4\n\nI counted the lines in the Read tool's numbered output. Line 4 is blank, so the file has three words (alpha, beta, gamma) followed by an empty line. I did not run `wc -l` to confirm the byte-level newline count.</result>\n<usage><subagent_tokens>11242</subagent_tokens><tool_uses>1</tool_uses><duration_ms>4335</duration_ms></usage>\n</task-notification>",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "1debf747-c682-45a8-93d0-e746e0e7bdba",
+  "agent_id": null,
+  "at_ms": 1796325435323,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "The subagent reports words.txt has 4 lines: `alpha`, `beta`, `gamma`, and a blank fourth line. It counted from the Read output and did not run `wc -l`, so the exact newline count is unconfirmed.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "5c35edc8-f5cd-4258-ad19-8dfb9a9cb3f7",
+  "agent_id": null,
+  "at_ms": 1796325435353,
+  "role": "system",
+  "door": "notice",
+  "is_meta": false,
+  "name": "stop_hook_summary",
+  "blocks": []
+ },
+ {
+  "uuid": "0b0fe2dd-1ac1-426c-b4b7-09e8b0cc9575",
+  "agent_id": null,
+  "at_ms": 1796325435358,
+  "role": "system",
+  "door": "notice",
+  "is_meta": false,
+  "name": "turn_duration",
+  "blocks": []
+ }
+]
