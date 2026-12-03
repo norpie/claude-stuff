@@ -836,6 +836,7 @@ mod tests {
                 started_ms: 0,
                 version: "1".into(),
             },
+            addresses: Vec::new(),
         };
         assert!(lines_of(Update::Message(welcome.clone()), false).is_empty());
         assert!(lines_of(Update::Message(welcome), true).is_empty());

@@ -41,6 +41,7 @@ use crate::title::TitleReader;
 const BROADCAST_CAPACITY: usize = 256;
 const SWEEP_EVERY: Duration = Duration::from_secs(5);
 const TITLES_EVERY: Duration = Duration::from_secs(10);
+const ADDRESSES_EVERY: Duration = Duration::from_secs(60);
 /// How long `Handle::stop` waits for client connections to close.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
@@ -133,6 +134,8 @@ struct Shared {
     /// Open authenticated connections per device id.
     connected: Mutex<HashMap<String, u32>>,
     configured_addresses: Vec<String>,
+    /// The latest of `addresses::detect`, sent in every `Welcome`.
+    addresses: Mutex<Vec<String>>,
     listen_port: u16,
     pair_ttl: Duration,
     refuse_delay: Duration,
@@ -158,6 +161,25 @@ impl Shared {
 
     fn titles(&self) -> MutexGuard<'_, HashMap<String, TitleReader>> {
         self.titles.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn addresses(&self) -> Vec<String> {
+        self.addresses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Detects the addresses again and keeps the result unless it is empty.
+    async fn refresh_addresses(&self) -> Vec<String> {
+        let found = addresses::detect(&self.configured_addresses, self.listen_port).await;
+        if !found.is_empty() {
+            *self
+                .addresses
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = found.clone();
+        }
+        found
     }
 
     /// Called with the state lock held, so events reach the broadcast in sequence order.
@@ -216,6 +238,7 @@ pub async fn serve(config: Config) -> anyhow::Result<Handle> {
         started_ms: now_ms(),
         version: env!("CARGO_PKG_VERSION").to_string(),
     };
+    let found = addresses::detect(&config.addresses, addr.port()).await;
     let shared = Arc::new(Shared {
         state: Mutex::new(State::new(hub.clone())),
         tx: broadcast::channel(BROADCAST_CAPACITY).0,
@@ -228,6 +251,7 @@ pub async fn serve(config: Config) -> anyhow::Result<Handle> {
         revoked: broadcast::channel(64).0,
         connected: Mutex::new(HashMap::new()),
         configured_addresses: config.addresses,
+        addresses: Mutex::new(found),
         listen_port: addr.port(),
         pair_ttl: config.pair_ttl,
         refuse_delay: config.refuse_delay,
@@ -264,6 +288,7 @@ pub async fn serve(config: Config) -> anyhow::Result<Handle> {
         closing,
     )));
     tasks.push(tokio::spawn(sweep_loop(shared.clone())));
+    tasks.push(tokio::spawn(addresses_loop(shared.clone())));
     tasks.push(tokio::spawn(titles_loop(shared)));
 
     Ok(Handle {
@@ -503,6 +528,15 @@ async fn sweep_loop(sh: Arc<Shared>) {
         let mut state = sh.state();
         let out = state.sweep(now_ms());
         sh.publish(out);
+    }
+}
+
+async fn addresses_loop(sh: Arc<Shared>) {
+    let mut tick = tokio::time::interval(ADDRESSES_EVERY);
+    tick.tick().await;
+    loop {
+        tick.tick().await;
+        sh.refresh_addresses().await;
     }
 }
 

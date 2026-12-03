@@ -316,6 +316,7 @@ async fn session(
         device_id: device_id.clone(),
         token,
         hub: sh.hub.clone(),
+        addresses: sh.addresses(),
     };
     if !send(&mut ws, &welcome).await {
         return;

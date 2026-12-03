@@ -333,6 +333,10 @@ pub enum ServerMsg {
         device_id: String,
         token: String,
         hub: HubInfo,
+        /// The hub's current addresses, in its order; empty when it has none or is older. A client
+        /// replaces its saved list with them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        addresses: Vec<String>,
     },
     /// Answers an `Auth` whose `resume` could be honoured: the events after `from_seq` up to `seq`
     /// follow as ordinary `Event` messages, then live ones.
@@ -708,6 +712,7 @@ mod tests {
                     started_ms: 1,
                     version: "0.1.0".into(),
                 },
+                addresses: vec!["10.0.0.2:47810".into(), "box.ts.net:47810".into()],
             },
             ServerMsg::Resumed {
                 from_seq: 3,
@@ -742,6 +747,15 @@ mod tests {
             let back: ServerMsg = serde_json::from_str(&text).unwrap();
             assert_eq!(msg, back, "{text}");
         }
+    }
+
+    #[test]
+    fn a_welcome_without_addresses_parses_as_an_empty_list() {
+        let text = r#"{"type":"welcome","device_id":"d","token":"t","hub":{"machine":"m","hub_id":"h","run_id":"r","started_ms":1,"version":"0.1.0"}}"#;
+        let ServerMsg::Welcome { addresses, .. } = serde_json::from_str(text).unwrap() else {
+            panic!("not a welcome");
+        };
+        assert!(addresses.is_empty());
     }
 
     #[test]

@@ -858,6 +858,29 @@ async fn an_answer_as_the_first_message_is_refused() {
 }
 
 #[tokio::test]
+async fn the_welcome_carries_the_addresses_and_the_client_saves_them() {
+    let hub = start(Duration::from_secs(1)).await;
+    let (mut creds, connection) = pair_device(&hub, "phone").await;
+    drop(connection);
+    creds.addresses = vec![hub.addr(), "127.0.0.1:9".into()];
+
+    let saved: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>> = Default::default();
+    let log = saved.clone();
+    let mut client = Client::new(creds, move |c| {
+        log.lock().unwrap().push(c.addresses.clone());
+        Ok(())
+    });
+    assert!(matches!(client.next().await, Update::Connected { .. }));
+    let Update::Message(ServerMsg::Welcome { addresses, .. }) = client.next().await else {
+        panic!("not a welcome");
+    };
+    assert_eq!(addresses, [hub.addr()]);
+    assert_eq!(*saved.lock().unwrap(), [vec![hub.addr()]]);
+    assert_eq!(client.credentials().addresses, [hub.addr()]);
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
 async fn stopping_the_hub_closes_open_client_connections() {
     let hub = start(Duration::from_secs(1)).await;
     let mut ws = connect(&hub).await;

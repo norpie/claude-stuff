@@ -273,6 +273,20 @@ impl Credentials {
     }
 }
 
+/// The list to save after a login: the hub's, in its order, with the address this connection used
+/// added last when the hub didn't name it. An empty list from the hub (an older hub, or one that
+/// found no address) changes nothing.
+pub fn updated_addresses(saved: &[String], from_hub: &[String], used: &str) -> Vec<String> {
+    if from_hub.is_empty() {
+        return saved.to_vec();
+    }
+    let mut out = from_hub.to_vec();
+    if !out.iter().any(|a| a == used) {
+        out.push(used.to_string());
+    }
+    out
+}
+
 /// An open, authenticated connection: what `pair` leaves behind.
 pub struct Connection {
     pub ws: Ws,
@@ -327,6 +341,7 @@ pub async fn pair(pairing: &Pairing, name: &str) -> anyhow::Result<(Credentials,
             device_id,
             token,
             hub,
+            ..
         } => {
             let credentials = Credentials {
                 hub_id: pairing.hub_id.clone(),
@@ -363,7 +378,8 @@ pub enum Update {
 type SaveFn = Box<dyn FnMut(&Credentials) -> anyhow::Result<()> + Send>;
 
 /// A connection that keeps itself up: it races the addresses, authenticates, saves each new token
-/// before passing anything on, and reconnects with the last event number it saw.
+/// and the hub's current addresses before passing anything on, and reconnects with the last event
+/// number it saw.
 pub struct Client {
     credentials: Credentials,
     save: SaveFn,
@@ -495,6 +511,7 @@ impl Client {
             device_id,
             token,
             hub,
+            addresses,
         } = &welcome
         else {
             unreachable!("matched above");
@@ -502,6 +519,7 @@ impl Client {
         let mut updated = self.credentials.clone();
         updated.device_id = device_id.clone();
         updated.token = token.clone();
+        updated.addresses = updated_addresses(&updated.addresses, addresses, &address);
         if let Err(e) = (self.save)(&updated) {
             return self.lost(format!("can't save the new token: {e:#}"));
         }
@@ -829,6 +847,7 @@ mod tests {
                     device_id: "d".into(),
                     token: format!("t{n}"),
                     hub: hub_info("run-1"),
+                    addresses: Vec::new(),
                 };
                 let event = ServerMsg::Event {
                     seq: 5 + n as u64,
@@ -928,6 +947,7 @@ mod tests {
                 device_id: "d".into(),
                 token: "new".into(),
                 hub: hub_info("r"),
+                addresses: Vec::new(),
             };
             let _ = ws
                 .send(Message::text(serde_json::to_string(&msg).unwrap()))
@@ -944,5 +964,66 @@ mod tests {
         assert!(error.contains("disk full"), "{error}");
         assert_eq!(retry_in, Duration::from_secs(1));
         assert_eq!(client.credentials().token, "t0", "the old token stays");
+    }
+
+    #[test]
+    fn the_saved_addresses_follow_the_hub() {
+        let saved = addrs(&["10.0.0.2:47810", "box.ts.net:47810"]);
+        let hub = addrs(&["10.0.0.9:47810", "box.ts.net:47810"]);
+        assert_eq!(
+            updated_addresses(&saved, &hub, "box.ts.net:47810"),
+            hub,
+            "the hub's list, in its order"
+        );
+        assert_eq!(
+            updated_addresses(&saved, &hub, "10.0.0.2:47810"),
+            addrs(&["10.0.0.9:47810", "box.ts.net:47810", "10.0.0.2:47810"]),
+            "the address that worked is kept, last"
+        );
+        assert_eq!(
+            updated_addresses(&saved, &[], "10.0.0.2:47810"),
+            saved,
+            "an empty list from the hub changes nothing"
+        );
+    }
+
+    /// A fake hub that welcomes each login with `addresses` and then reads until the client leaves.
+    async fn welcoming_hub(hub: &TestCert, addresses: Vec<String>) -> String {
+        serve_ws(hub, move |mut ws| {
+            let addresses = addresses.clone();
+            async move {
+                let _ = ws.next().await;
+                let reply = ServerMsg::Welcome {
+                    device_id: "d".into(),
+                    token: "t1".into(),
+                    hub: hub_info("run-1"),
+                    addresses,
+                };
+                let _ = ws
+                    .send(Message::text(serde_json::to_string(&reply).unwrap()))
+                    .await;
+                tokio::spawn(async move { while ws.next().await.is_some() {} });
+            }
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn the_client_saves_the_hubs_addresses_on_login() {
+        let hub = cert("localhost");
+        let address = welcoming_hub(&hub, addrs(&["10.9.9.9:47810"])).await;
+        let saved: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+        let log = saved.clone();
+        let mut creds = credentials();
+        creds.addresses = vec![address.clone()];
+        creds.fingerprint = fingerprint_of(&hub.der);
+        let mut client = Client::new(creds, move |c| {
+            log.lock().unwrap().push(c.addresses.clone());
+            Ok(())
+        });
+        assert!(matches!(client.next().await, Update::Connected { .. }));
+        let want = vec!["10.9.9.9:47810".to_string(), address];
+        assert_eq!(*saved.lock().unwrap(), vec![want.clone()]);
+        assert_eq!(client.credentials().addresses, want);
     }
 }

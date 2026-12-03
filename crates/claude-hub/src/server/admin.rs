@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{ApiError, Shared, addresses, now_ms, parse, short};
+use super::{ApiError, Shared, now_ms, parse, short};
 use crate::pairing::Pairing;
 
 #[derive(Deserialize, Default)]
@@ -38,7 +38,7 @@ pub(super) async fn pair(
         parse(&body)?
     };
     let ttl = request.ttl_s.map_or(sh.pair_ttl, Duration::from_secs);
-    let addresses = addresses::detect(&sh.configured_addresses, sh.listen_port).await;
+    let addresses = sh.refresh_addresses().await;
     if addresses.is_empty() {
         return Err((
             StatusCode::CONFLICT,
