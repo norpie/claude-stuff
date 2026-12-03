@@ -10,7 +10,16 @@ let
   cfg = config.services.claude-hub;
   toml = pkgs.formats.toml { };
   settings = lib.filterAttrs (_: v: v != null && v != [ ]) {
-    inherit (cfg) listen machine addresses;
+    inherit (cfg)
+      listen
+      machine
+      addresses
+      roots
+      models
+      ;
+    default_model = cfg.defaultModel;
+    tmux_session = cfg.tmuxSession;
+    claude_args = cfg.claudeArgs;
   };
   configFile = toml.generate "claude-hub.toml" settings;
 in
@@ -51,6 +60,51 @@ in
       default = null;
       description = "The machine name clients show. Null: the host name.";
     };
+
+    roots = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "~/repos" ];
+      description = ''
+        Folders clients may browse, make folders in and start sessions under: absolute or `~/`
+        paths. Empty: starting sessions is off.
+      '';
+    };
+
+    models = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [
+        "opus"
+        "sonnet"
+      ];
+      description = "The models a client may pick for a new session. Empty: `opus`, `sonnet`, `haiku`.";
+    };
+
+    defaultModel = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The model of a new session that names none. Null: claude's own default.";
+    };
+
+    tmuxSession = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        The tmux session (on the user's default tmux server) new sessions get a window in; made
+        when missing. Null: `claude-hub`.
+      '';
+    };
+
+    claudeArgs = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "--dangerously-skip-permissions" ];
+      description = ''
+        Arguments added to every `claude` the hub starts, after its own (`--session-id`,
+        `--model`, `--agent`). None may hold a single quote or a backslash.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -66,7 +120,8 @@ in
         X-Restart-Triggers = lib.optional (settings != { }) "${configFile}";
       };
       Service = {
-        # Address detection runs `tailscale` from the user manager's PATH.
+        # Address detection runs `tailscale`, and starting sessions `tmux` and `systemd-run`, from
+        # the user manager's PATH; `claude` is typed into the user's own shell in the new pane.
         ExecStart = "${lib.getExe cfg.package} serve";
         Restart = "on-failure";
         RestartSec = 5;

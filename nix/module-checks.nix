@@ -55,6 +55,14 @@ let
         "192.168.1.20"
         "box.example.ts.net:47811"
       ];
+      roots = [ "~/repos" ];
+      models = [
+        "opus"
+        "haiku"
+      ];
+      defaultModel = "opus";
+      tmuxSession = "hub";
+      claudeArgs = [ "--dangerously-skip-permissions" ];
     };
   };
 
@@ -90,6 +98,14 @@ let
       "192.168.1.20"
       "box.example.ts.net:47811"
     ];
+    roots = [ "~/repos" ];
+    models = [
+      "opus"
+      "haiku"
+    ];
+    default_model = "opus";
+    tmux_session = "hub";
+    claude_args = [ "--dangerously-skip-permissions" ];
   };
   hubService = c: c.systemd.user.services.claude-hub;
   hubConfig = full.xdg.configFile."claude-hub/config.toml".source;
@@ -123,8 +139,7 @@ assert lib.assertMsg (
         config = hubConfig;
         expect = builtins.toJSON expectHub;
         execStart = (hubService minimal).Service.ExecStart;
-        wantedBy = builtins.toJSON (hubService minimal).Install.WantedBy;
-      }
+        wantedBy = builtins.toJSON (hubService minimal).Install.WantedBy;      }
       ''
         python3 - <<'EOF'
         import json, os, shlex, tomllib
