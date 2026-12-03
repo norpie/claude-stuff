@@ -42,6 +42,38 @@ pub struct EventBatch {
     /// Events the mod's queue lost since its last batch.
     #[serde(default)]
     pub dropped: u64,
+    /// The main conversation's context, when it changed. Sent on a batch rather than as an event so a
+    /// hub older than the mod still takes the batch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextInfo>,
+}
+
+/// How full a conversation's context is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextInfo {
+    /// Tokens the context holds as of the last response.
+    #[serde(default)]
+    pub tokens: u64,
+    /// The model's context window.
+    #[serde(default)]
+    pub window: Option<u64>,
+    /// The token count at which it compacts itself; absent when auto-compaction is off or unknown.
+    #[serde(default)]
+    pub autocompact_at: Option<u64>,
+}
+
+/// An agent's own requests, summed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenUsage {
+    /// The uncached part of the input.
+    #[serde(default)]
+    pub input: u64,
+    #[serde(default)]
+    pub output: u64,
+    #[serde(default)]
+    pub cache_read: u64,
+    #[serde(default)]
+    pub cache_write: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,6 +125,9 @@ pub enum ModEvent {
         #[serde(default)]
         at_ms: u64,
     },
+    /// An event kind a later mod added; ignored.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What a client asks of a session.
@@ -331,6 +366,12 @@ pub struct AgentInfo {
     pub model: Option<String>,
     #[serde(default)]
     pub started_ms: Option<u64>,
+    /// The agent's context as of its last response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextInfo>,
+    /// Tokens the agent's own requests used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<TokenUsage>,
 }
 
 /// An agent as the hub keeps it.
@@ -370,6 +411,9 @@ pub struct SessionInfo {
     /// The main conversation has a turn running.
     pub busy: bool,
     pub ended: Option<Ended>,
+    /// The main conversation's context, once the mod has sent it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -800,6 +844,81 @@ mod tests {
     }
 
     #[test]
+    fn figures_are_optional_and_round_trip() {
+        let old: AgentInfo = serde_json::from_value(
+            json!({"id": "a1", "agent_type": "Explore", "status": "running"}),
+        )
+        .unwrap();
+        assert_eq!((old.context, old.usage), (None, None));
+        let batch: EventBatch =
+            serde_json::from_value(json!({"session_id": "s1", "events": []})).unwrap();
+        assert_eq!(batch.context, None);
+        assert!(
+            serde_json::to_value(&batch)
+                .unwrap()
+                .get("context")
+                .is_none()
+        );
+        assert_eq!(info().context, None);
+        assert!(
+            serde_json::to_value(info())
+                .unwrap()
+                .get("context")
+                .is_none()
+        );
+
+        let context = ContextInfo {
+            tokens: 120_000,
+            window: Some(200_000),
+            autocompact_at: Some(167_000),
+        };
+        let usage = TokenUsage {
+            input: 5,
+            output: 600,
+            cache_read: 70_000,
+            cache_write: 900,
+        };
+        let mut a = agent();
+        a.info.context = Some(context.clone());
+        a.info.usage = Some(usage);
+        let back: Agent = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
+        assert_eq!(a, back);
+        let mut s = info();
+        s.context = Some(context.clone());
+        let back: SessionInfo = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(s, back);
+        let sent: EventBatch = serde_json::from_value(json!({
+            "session_id": "s1", "events": [], "context": {"tokens": 7}
+        }))
+        .unwrap();
+        assert_eq!(
+            sent.context,
+            Some(ContextInfo {
+                tokens: 7,
+                window: None,
+                autocompact_at: None
+            })
+        );
+        assert_eq!(TokenUsage::default().output, 0);
+    }
+
+    #[test]
+    fn batch_with_an_unknown_event_keeps_the_known_ones() {
+        let batch: EventBatch = serde_json::from_value(json!({
+            "session_id": "s1",
+            "events": [
+                {"type": "turn_start", "at_ms": 1},
+                {"type": "from_a_later_mod", "x": [1, 2]},
+                {"type": "end", "at_ms": 3}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(batch.events.len(), 3);
+        assert_eq!(batch.events[1], ModEvent::Unknown);
+        assert!(matches!(batch.events[2], ModEvent::End { at_ms: 3, .. }));
+    }
+
+    #[test]
     fn row_leaves_optionals_out() {
         let row: Row = serde_json::from_value(
             json!({"uuid": "u", "role": "user", "door": "prompt", "blocks": []}),
@@ -839,6 +958,7 @@ mod tests {
                 reason: None,
                 at_ms: 7,
             }),
+            context: None,
         }
     }
 
@@ -854,6 +974,8 @@ mod tests {
                 label: None,
                 model: None,
                 started_ms: None,
+                context: None,
+                usage: None,
             },
             first_seen_ms: 3,
             ended_ms: None,

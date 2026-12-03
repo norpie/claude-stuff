@@ -1247,6 +1247,8 @@ mod tests {
                 label: None,
                 model: None,
                 started_ms: Some(1),
+                context: None,
+                usage: None,
             },
             first_seen_ms: 1,
             ended_ms: None,

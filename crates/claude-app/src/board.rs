@@ -787,6 +787,7 @@ mod tests {
             connected: true,
             busy: false,
             ended: None,
+            context: None,
         }
     }
 
@@ -806,6 +807,8 @@ mod tests {
                 label: None,
                 model: None,
                 started_ms: Some(started),
+                context: None,
+                usage: None,
             },
             first_seen_ms: started,
             ended_ms: ended,

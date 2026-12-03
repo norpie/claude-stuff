@@ -196,6 +196,8 @@ fn unknown_agent(id: &str, now: u64) -> Agent {
             label: None,
             model: None,
             started_ms: None,
+            context: None,
+            usage: None,
         },
         first_seen_ms: now,
         ended_ms: None,
@@ -239,6 +241,8 @@ fn merge_agent(old: &Agent, new: AgentInfo, now: u64) -> Agent {
     agent.info.label = new.label.or(agent.info.label);
     agent.info.model = new.model.or(agent.info.model);
     agent.info.started_ms = new.started_ms.or(agent.info.started_ms);
+    agent.info.context = new.context.or(agent.info.context);
+    agent.info.usage = new.usage.or(agent.info.usage);
     if agent.ended_ms.is_none() && is_final(&agent.info.status) {
         agent.ended_ms = Some(now);
     }
@@ -371,6 +375,7 @@ fn apply_event(
                 log.push(Event::SessionUpdated(s.info.clone()), out);
             }
         }
+        ModEvent::Unknown => {}
     }
 }
 
@@ -506,6 +511,7 @@ impl State {
                     connected: true,
                     busy: false,
                     ended: None,
+                    context: None,
                 },
                 agents: BTreeMap::new(),
                 rings: HashMap::new(),
@@ -812,6 +818,13 @@ impl State {
                 now,
             );
         }
+        if let Some(context) = batch.context
+            && s.info.context.as_ref() != Some(&context)
+        {
+            s.info.context = Some(context);
+            self.log
+                .push(Event::SessionUpdated(s.info.clone()), &mut out);
+        }
         Ok(out)
     }
 
@@ -970,7 +983,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{Block, Role};
+    use crate::protocol::{Block, ContextInfo, Role, TokenUsage};
 
     fn state() -> State {
         State::new(HubInfo {
@@ -1027,6 +1040,8 @@ mod tests {
             label: None,
             model: None,
             started_ms: None,
+            context: None,
+            usage: None,
         }
     }
 
@@ -1035,6 +1050,7 @@ mod tests {
             session_id: id.into(),
             events,
             dropped: 0,
+            context: None,
         }
     }
 
@@ -1050,6 +1066,74 @@ mod tests {
             Event::SessionUpdated(i) => i,
             other => panic!("not SessionUpdated: {other:?}"),
         }
+    }
+
+    fn ctx(tokens: u64) -> ContextInfo {
+        ContextInfo {
+            tokens,
+            window: Some(200_000),
+            autocompact_at: Some(167_000),
+        }
+    }
+
+    fn session_context(st: &State) -> Option<ContextInfo> {
+        snap(st)[0].info.context.clone()
+    }
+
+    #[test]
+    fn agent_update_without_figures_keeps_the_old_ones() {
+        let mut st = state();
+        st.hello(hello("s1"), 1000);
+        let mut a = agent("a1", "running");
+        a.context = Some(ctx(5000));
+        a.usage = Some(TokenUsage {
+            output: 42,
+            ..Default::default()
+        });
+        st.apply(batch("s1", vec![ModEvent::Agent(a)]), 1001)
+            .unwrap();
+        st.apply(
+            batch("s1", vec![ModEvent::Agent(agent("a1", "completed"))]),
+            1002,
+        )
+        .unwrap();
+        let got = &snap(&st)[0].agents[0].info;
+        assert_eq!(got.status, "completed");
+        assert_eq!(got.context, Some(ctx(5000)));
+        assert_eq!(got.usage.as_ref().unwrap().output, 42);
+        let mut newer = agent("a1", "completed");
+        newer.context = Some(ctx(6000));
+        st.apply(batch("s1", vec![ModEvent::Agent(newer)]), 1003)
+            .unwrap();
+        assert_eq!(snap(&st)[0].agents[0].info.context, Some(ctx(6000)));
+    }
+
+    #[test]
+    fn batch_context_sets_the_sessions_once() {
+        let mut st = state();
+        st.hello(hello("s1"), 1000);
+        let mut b = batch("s1", vec![ModEvent::Agent(agent("a1", "running"))]);
+        b.context = Some(ctx(9000));
+        let out = st.apply(b, 1001).unwrap();
+        assert_eq!(out.len(), 2);
+        assert!(matches!(out[0].1, Event::AgentUpdated { .. }));
+        assert_eq!(info_of(&out[1]).context, Some(ctx(9000)));
+        assert_eq!(session_context(&st), Some(ctx(9000)));
+
+        let mut same = batch("s1", vec![]);
+        same.context = Some(ctx(9000));
+        assert!(st.apply(same, 1002).unwrap().is_empty());
+
+        assert!(st.apply(batch("s1", vec![]), 1003).unwrap().is_empty());
+        assert_eq!(session_context(&st), Some(ctx(9000)));
+
+        let mut more = batch("s1", vec![]);
+        more.context = Some(ctx(9500));
+        assert_eq!(st.apply(more, 1004).unwrap().len(), 1);
+        assert_eq!(session_context(&st), Some(ctx(9500)));
+
+        st.hello(hello("s1"), 2000);
+        assert_eq!(session_context(&st), Some(ctx(9500)));
     }
 
     #[test]

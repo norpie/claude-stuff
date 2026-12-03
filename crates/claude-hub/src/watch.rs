@@ -69,15 +69,39 @@ fn session_summary(info: &SessionInfo) -> String {
     if info.busy {
         parts.push("busy".into());
     }
+    if let Some(c) = &info.context {
+        let limit = c.autocompact_at.or(c.window);
+        parts.push(match limit {
+            Some(limit) => format!("ctx {}/{}", tokens(c.tokens), tokens(limit)),
+            None => format!("ctx {}", tokens(c.tokens)),
+        });
+    }
     parts.push(format!("hellos {}", info.hellos));
     parts.join("  ")
 }
 
+/// A token count as `950` or `12.3k`.
+fn tokens(n: u64) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else {
+        format!("{:.1}k", n as f64 / 1000.0)
+    }
+}
+
 fn agent_summary(agent: &Agent) -> String {
-    format!(
-        "{} {} {}",
-        agent.info.agent_type, agent.info.status, agent.info.description
-    )
+    let info = &agent.info;
+    let mut out = format!("{} {} {}", info.agent_type, info.status, info.description);
+    if let Some(model) = &info.model {
+        out.push_str(&format!("  {model}"));
+    }
+    if let Some(c) = &info.context {
+        out.push_str(&format!("  ctx {}", tokens(c.tokens)));
+    }
+    if let Some(u) = &info.usage {
+        out.push_str(&format!("  out {}", tokens(u.output)));
+    }
+    out
 }
 
 fn agent_tree(agents: &[Agent], tz: &TimeZone, out: &mut Vec<String>) {
@@ -1008,6 +1032,7 @@ mod tests {
             connected: true,
             busy: true,
             ended: None,
+            context: None,
         }
     }
 
@@ -1023,6 +1048,8 @@ mod tests {
                 label: None,
                 model: None,
                 started_ms: None,
+                context: None,
+                usage: None,
             },
             first_seen_ms: T0,
             ended_ms: ended,
@@ -1046,6 +1073,46 @@ mod tests {
     fn event(event: Event) -> String {
         let msg = ServerMsg::Event { seq: 1, event };
         lines(&msg, T0, &TimeZone::UTC).remove(0)
+    }
+
+    #[test]
+    fn summaries_show_figures_when_known() {
+        use crate::protocol::{ContextInfo, TokenUsage};
+        let mut i = info();
+        assert!(!session_summary(&i).contains("ctx"));
+        i.context = Some(ContextInfo {
+            tokens: 123_456,
+            window: Some(200_000),
+            autocompact_at: Some(167_000),
+        });
+        assert!(session_summary(&i).contains("  ctx 123.5k/167.0k  hellos"));
+        i.context = Some(ContextInfo {
+            tokens: 950,
+            window: Some(200_000),
+            autocompact_at: None,
+        });
+        assert!(session_summary(&i).contains("ctx 950/200.0k"));
+        i.context = Some(ContextInfo {
+            tokens: 950,
+            ..Default::default()
+        });
+        assert!(session_summary(&i).contains("ctx 950  hellos"));
+
+        let mut a = agent("a1", None, "running", None);
+        assert_eq!(agent_summary(&a), "Explore running look around");
+        a.info.model = Some("haiku".into());
+        a.info.context = Some(ContextInfo {
+            tokens: 12_300,
+            ..Default::default()
+        });
+        a.info.usage = Some(TokenUsage {
+            output: 800,
+            ..Default::default()
+        });
+        assert_eq!(
+            agent_summary(&a),
+            "Explore running look around  haiku  ctx 12.3k  out 800"
+        );
     }
 
     #[test]
