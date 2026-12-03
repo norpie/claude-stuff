@@ -1,7 +1,8 @@
-# Status (2026-12-03 19:30)
+# Status (2026-12-03 19:42)
 
 ## Finished
 
+- 12-03 19:42 `app` stage 3, the first usable version: transcripts, the inbox, answering in the transcript, notification taps opening the session (`briefs/done/app-s3-transcripts.md`).
 - 12-03 19:26 `hub` stage 4: the nix package and `services.claude-hub`; clients learn the hub's current addresses on login and notice a dead link in ~25 s (`briefs/done/hub-s4-packaging.md`). The mod is enabled in `claude-config/settings.json` (`12a5fad`); `~/repos/nix` runs the service on both machines (`63b3a66` there).
 - 12-03 19:04 `app` stage 2: pairing by QR or paste and the live board of sessions and agents, checked on your phone but for a camera scan (`briefs/done/app-s2-board.md`).
 - 12-03 19:04 `hub` stage 3: questions answered from any client, raced against the terminal, late answers refused (`briefs/done/hub-s3-questions.md`).
@@ -18,7 +19,7 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- 19:10 Worker: `app` stage 3, transcripts, the inbox, answering (`briefs/app-s3-transcripts.md`).
+- Workers: none.
 
 ## Problems
 
@@ -44,7 +45,7 @@
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
 - `hub` session hub: active; stage 4 waits on your switch; stages 5–8 next (actions, history, starting sessions, usage) (`plans/hub.md`)
-- `app` phone app: active; stage 3, transcripts and the inbox (`plans/app.md`)
+- `app` phone app: active; stages 1–3 done, try it once the hub is switched in; stage 4 after hub stages 5–8 (`plans/app.md`)
 - `tui` orchestrating TUI: draft, needs `hub` (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29

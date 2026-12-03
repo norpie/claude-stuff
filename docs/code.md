@@ -68,16 +68,23 @@
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `icons/icon.png` the source of the icons.
-  - `src/lib.rs`: the entry point (`run`, also the desktop binary's); Tauri commands `board`, `pair`,
-    `remove_hub`, `reconnect`; the `board` event (coalesced, 100 ms); the barcode-scanner plugin on Android.
+  - `src/lib.rs`: the entry point (`run`, also the desktop binary's); the Tauri commands; the `board`
+    (coalesced, 100 ms), `transcript` and `link` events; deep links `claude-app://session/<id>[?q=<question>]`;
+    the barcode-scanner plugin on Android.
   - `src/hubs.rs`: the paired hubs: credentials per hub in `<app data>/hubs/<hub id>.json`
     (`CLAUDE_APP_DATA_DIR` overrides the data dir on desktop), one `claude_hub::client::Client` task per hub,
-    each hub's status, `reconnect` (on resume and `online`), and the `BoardView` sent to the page.
-  - `src/board.rs`: one hub's sessions and agents from its messages (no transcript rows), and the session and
-    agent views (project name, agent tree, finished agents folded).
-  - `ui/`: the static page (the usage window's palette and fonts, copied); `app.js` the board, machines,
-    pairing (scan on Android, paste everywhere), session placeholder; screens by URL hash for Android's back.
-  - `tests/hubs.rs`: the app's hub side against a real hub on loopback.
+    each hub's status, `reconnect` (on resume and `online`), the `BoardView` sent to the page, the watched
+    transcript and its deltas, `answer` through the client's outbox.
+  - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
+    settled questions and this app's answers; the session, agent, inbox and transcript views (project name,
+    agent tree, finished agents folded).
+  - `src/transcript.rs`: rows per conversation and the page's transcript items (tool pairing, agent reports,
+    questions, markdown to HTML).
+  - `ui/`: the static page (the usage window's palette and fonts, copied); `app.js` home (inbox, board,
+    machines), pairing (scan on Android, paste everywhere), routes and links, screens by URL hash for Android's
+    back; `transcript.js` the transcript screen (virtual list, question forms).
+  - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
+    recorded session's events for the transcript tests.
   - `gen/android/`: Tauri's Android project, committed. Changed from the template: `MainActivity.kt` (insets,
     and requesting `ACCESS_LOCAL_NETWORK`, without which Android 17 blocks LAN connections), themes, icons,
     `gradle.properties`, the manifest's permissions, ML Kit keep rules in `app/proguard-rules.pro` (R8 broke
