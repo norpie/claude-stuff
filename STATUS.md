@@ -1,7 +1,8 @@
-# Status (2026-12-03 21:49)
+# Status (2026-12-03 21:55)
 
 ## Finished
 
+- 12-03 21:55 `app` stage 4's new-session screen: browse or make a folder, pick model and agent, start from the phone (`briefs/done/app-s4-start.md`).
 - 12-03 21:49 `hub` stage 8: usage figures to clients; the hub accepts the trust dialog for its own starts (`briefs/done/hub-s8-usage.md`).
 - 12-03 21:28 `hub` stage 7: list and create folders under roots, start `claude` with a model and agent in the hub's tmux session (`briefs/done/hub-s7-start.md`).
 - 12-03 21:18 `app` stage 4's history: transcripts scroll back to their first row, subagents too (`briefs/done/app-s4-history.md`).
@@ -25,7 +26,7 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- 21:30 Worker: `app` stage 4, starting a session from the phone (`briefs/app-s4-start.md`).
+- 21:55 Worker: `app` stage 4, the usage screen (`briefs/app-s4-usage.md`).
 
 ## Problems
 
