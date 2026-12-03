@@ -269,6 +269,11 @@ impl Tmux<'_> {
             .env_remove("TMUX")
             .stdin(Stdio::null())
             .kill_on_drop(true);
+        // Under systemd there is no TERM, and a tmux server started here would give its panes
+        // what the user's tmux.conf makes of it (`default-terminal "$TERM"`: an empty one).
+        if std::env::var_os("TERM").is_none_or(|t| t.is_empty()) {
+            cmd.env("TERM", "tmux-256color");
+        }
         let out = match tokio::time::timeout(TMUX_TIMEOUT, cmd.output()).await {
             Ok(Ok(out)) => out,
             Ok(Err(e)) => return Err(format!("can't run {}: {e}", self.cfg.tmux)),
