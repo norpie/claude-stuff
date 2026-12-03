@@ -37,6 +37,20 @@
     in
     {
       devShells = forAllSystems (pkgs: {
+        # The Android SDK is unfree and its licence must be accepted, so this shell imports nixpkgs
+        # again with both allowed rather than allowing them for everything.
+        android = import ./nix/android-shell.nix {
+          pkgs = import nixpkgs {
+            inherit (pkgs.stdenv.hostPlatform) system;
+            overlays = [ rust-overlay.overlays.default ];
+            config = {
+              allowUnfree = true;
+              android_sdk.accept_license = true;
+            };
+          };
+          rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+        };
+
         default = pkgs.mkShell {
           packages = [
             (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml)
