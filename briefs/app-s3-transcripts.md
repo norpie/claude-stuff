@@ -56,3 +56,52 @@ Lint and tests pass. Write under Findings what you ran and saw, what the user sh
 `docs/code.md`.
 
 ## Findings
+
+Worker log, 2026-12-03, from 19:10. Branch `worktree-app-s3-transcripts`.
+
+### Live sample (19:13 to 19:17)
+
+Hub `serve --mod-socket /tmp/app-s3/mod.sock --state-dir /tmp/app-s3/state --listen 0.0.0.0:47820`, a
+`watch --json` client logging to `/tmp/app-s3/watch.jsonl`, one haiku session in tmux session `app-s3` from a
+scratch repo `/tmp/app-s3/demo` (branch `transcripts`), no-op `claude-notify` on `PATH`. What the rows look
+like (saved as `crates/claude-app/tests/fixtures/session.jsonl`):
+
+- Doors: `prompt` (the user's, and an agent's first row, its task), `response` (assistant), `tool-result`,
+  `queue` (`<task-notification>`s), `command` (`<command-name>` and `<local-command-stdout>`), `note`
+  (`is_meta` system reminders), `notice` (system rows with no blocks: `stop_hook_summary`, `turn_duration`).
+- Each assistant block comes as its own row (thinking, text, tool_use separately).
+- Background agents end with a `<task-notification>` (`task-id` = the agent's id, `tool-use-id` = the Agent
+  call, `summary`, `status`, `result` = the report in full). **Each notification arrived twice** (two
+  `queue` rows, different uuids, same text: once queued while a question was open, once delivered); the
+  transcript drops a user text equal to an earlier `queue` row's.
+- `AskUserQuestion`'s input spells `multiSelect`; the hub's `OpenQuestion` has `multi_select`. The question
+  id is the call's `tool_use_id`, so the question sits on its call in the transcript.
+- Haiku sessions have no `Grep` tool here (it failed with `No such tool available`).
+
+### Design
+
+- `src/transcript.rs`: a `Conversation` per (session, agent) keeps rows by arrival (dedup by uuid, 1000 kept;
+  `cut()` when older rows were dropped by the hub or here, or the first row is the mod's `backfill`).
+  `items()` makes the page's items: `prompt`, `reply` (an assistant row's text blocks joined), `tool` (one
+  line: name, target, ok/failed/running; input and output for the expanded view), `agent` (an Agent call:
+  type, description, the agent id from the notification's `tool-use-id` or by description, the report when it
+  ran in the foreground), `report` (a task notification, its result in full), `question` (on its
+  `AskUserQuestion` call; state open/answered/answered_in_terminal/aborted/gone from the hub's events, the
+  last `QuestionClosed` winning; `waiting` or `done` when the hub's account isn't known), `notice` (slash
+  commands, their output, interruptions, lost events). Thinking, meta rows and empty system rows are left out.
+  A result whose call is older than the kept rows shows as "Earlier call". An open question with no call in
+  the rows goes at the end of its conversation.
+- Markdown is rendered in Rust (`pulldown-cmark`, tables, strikethrough, task lists): raw HTML becomes
+  text, links and images keep only their text, so nothing from a session becomes markup on the page.
+- `board.rs` keeps per session the conversations, open questions, how closed ones ended, and this app's
+  answers (`sending`, then `accepted` or `refused: <reason>` from `AnswerResult`). `apply` says whether the
+  board and/or a transcript changed. A snapshot that overlaps what the app has keeps the older rows.
+- `hubs.rs`: the board view gains `inbox` (every open question across hubs, oldest first). One transcript is
+  watched at a time (`open_transcript`): the next `transcript` event carries all of it, later ones only the
+  items from the first changed one on (`from`, `len`, `rev`/`base` so the page can tell it missed one and ask
+  again). `answer` checks the answers as the hub would, marks it sending and puts `ClientMsg::Answer` in the
+  client's outbox; refused while the hub is offline.
+- `lib.rs`: commands `open_transcript`, `close_transcript`, `answer`, `hub_of_session`, `take_link`; events
+  `board` (only when the board changed) and `transcript`, both coalesced per 100 ms. Links
+  (`claude-app://session/<session id>[?q=<question id>]`): on Android from `tauri-plugin-deep-link`, kept until
+  the page takes them; on the desktop the first argument.
