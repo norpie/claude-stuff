@@ -164,3 +164,47 @@ the hub holds each request `check_chunk` seconds.
   that is off the tailnet may not refuse, and then the ask comes only at the 30 s cap: the mod should keep a
   short "is the hub there" fetch first, or remember a recent failure.
 - `tool.check`'s input carries `approver: "person"` in an interactive session, the subagent's included.
+
+### Q4: answering `AskUserQuestion` in the person's place — yes, from `tool.call`
+
+Logs `hub-20261203-164910.jsonl` (16:49) and `hub-20261203-165024.jsonl` (16:50 to 16:51), session 2.
+
+- **`{ result }` from `tool.call` (ask_mode `result`): yes.** The hook answered
+  `{ result: { questions, answers: { "Which colour?": "Blue" } } }` without calling `next`. No dialog was drawn;
+  the transcript showed `Answered Claude's questions: · Which colour? → Blue` and the model replied `You answered
+  "Blue".` Debug log: `tool.call AskUserQuestion toolu_011UNcWMD1vsqk6TpVSNNZi2: resolved by a hooks module
+  (result)`. `tool.check` was not raised at all (an answer at `tool.call` skips the permission check). 5 ms from
+  the call to the answer.
+- **Filling the input's `answers` and calling `next` (ask_mode `prefill`): no.** The filled input reached
+  `tool.check` (`"answers": {"Which size?": "Large"}`), core's verdict was `ask` ("Answer questions?"), the
+  dialog was drawn as usual, and the person's pick (Medium) replaced the prefilled one.
+- **Both at once (ask_mode `race`): yes.** The hook starts `next(e)` (the dialog) and a held fetch to the hub,
+  and returns whichever settles first. Hub first: the dialog was on screen for 15 s, then closed by itself
+  when the hook returned the hub's `{ result }` (`ask-race by hub ms 15054`, answer `Plum`, the model read it).
+  Person first: picked Monday after 4.7 s (`ask-race by dialog ms 4703`), the model read Monday. The losing hub
+  fetch was not cancelled: the hub held it to the end and answered at 25 s (`/ask-wait held-end answered 25.01`),
+  and the mod dropped that answer. So the hub must treat an answer that arrives after the question was settled
+  as stale; the settled answer reaches it anyway as the tool_result row at `session.append`.
+- A hub answer that takes longer than 30 s needs the same loop of short fetches as Q3 (not run for this tool;
+  the hook budget and fetch cap are the same).
+
+This makes the phone a peer of the terminal for questions: the mod shows the dialog and asks the hub at the
+same time, and the first answer wins. `investigations/APP_HUB.md`'s "for tools that need the person a
+`tool.check` hook only tightens" still holds for `tool.check`; the way round it is `tool.call`. Plan approval
+(`ExitPlanMode`) was not tried.
+
+### Other things that change the design
+
+- `$.http.fetch` has a fixed 30 s cap on the whole response, and ignores `signal` and `timeoutMs` (Q2). Every
+  wait on the hub (long-poll, permission, question) is a loop of fetches the hub answers within about 25 s.
+- `next.signal` is the only cancel the mod gets: on Esc the host closes the hook's in-flight fetch itself, and the
+  hub sees the connection close. Outside a dispatch (a `$.clock.after` loop) nothing cancels a fetch early.
+- A reload of the mod (any save in a watched plugin folder, or an update) kills its in-flight fetches and runs
+  `session.start` again in a fresh environment: the mod must re-announce the session and restart its loops,
+  and the hub must expect a session to reconnect with no state.
+- `$.agent.list()` drops a finished agent about 30 s after it completes; the mod reports agents as it sees
+  them.
+- `AbortSignal.timeout` is declared but absent at run time.
+- In an interactive session every `tool.check` input has `approver: "person"`, main loop and subagents alike.
+- None of this needs a helper process: long-poll in a loop, held checks and raced questions all worked with
+  `$.http.fetch` alone, over TCP and over a Unix socket alike.
