@@ -68,12 +68,31 @@
     <span class="state" id="t-state"></span>
   </header>
   <nav class="t-agents" id="t-agents"></nav>
-  <div class="t-scroll" id="t-scroll">
-    <div class="t-start" id="t-start"></div>
-    <div class="t-list" id="t-list"></div>
-    <div class="t-end" id="t-end"></div>
+  <div class="t-body">
+    <div class="t-scroll" id="t-scroll">
+      <div class="t-start" id="t-start"></div>
+      <div class="t-list" id="t-list"></div>
+      <div class="t-end" id="t-end"></div>
+    </div>
+    <button class="t-latest" id="t-latest" hidden>New below &#8595;</button>
   </div>
-  <button class="t-latest" id="t-latest" hidden>New below &#8595;</button>
+  <footer class="compose" id="compose" hidden>
+    <div class="c-confirm" id="c-confirm" hidden>
+      <p class="c-q">Stop the running turn?</p>
+      <p class="c-why">It can't be undone. A shell command the turn is running keeps going in the background.</p>
+      <div class="c-buttons">
+        <button class="c-cancel" id="c-cancel">Keep running</button>
+        <button class="c-stop-go" id="c-stop-go">Stop turn</button>
+      </div>
+    </div>
+    <p class="c-hint" id="c-hint"></p>
+    <div class="c-row">
+      <button class="c-stop" id="c-stop" aria-label="Stop the turn" hidden><i></i></button>
+      <textarea id="c-text" rows="1" spellcheck="true" autocapitalize="sentences"></textarea>
+      <button class="c-send" id="c-send" aria-label="Send">&#8593;</button>
+    </div>
+    <p class="c-error" id="c-error"></p>
+  </footer>
 </main>
 
 <div class="toast" id="toast" hidden></div>

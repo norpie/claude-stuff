@@ -86,6 +86,7 @@ const Transcript = (() => {
       case "reply": return 24 + 22 * lines(item.text, 44);
       case "agent": return 70 + (item.report ? 22 * lines(item.report, 44) : 0);
       case "report": return 64 + (item.text ? 22 * lines(item.text, 44) : 0);
+      case "command": return item.action === "abort" ? 40 : 76 + 21 * lines(item.text, 40);
       case "question": return item.state === "open"
         ? 140 + item.questions.reduce((n, q) => n + 70 + 52 * (q.options.length + 1), 0)
         : 110 + 30 * item.questions.length;
@@ -222,6 +223,9 @@ const Transcript = (() => {
     if (stick) { unseen = 0; $("t-latest").hidden = true; }
     schedule(false);
   }, { passive: true });
+  // The composer growing (a longer text, the abort confirmation) shrinks the list without a
+  // window resize.
+  new ResizeObserver(() => schedule()).observe(scroller);
   window.addEventListener("resize", () => {
     schedule();
     // The keyboard took part of the screen: keep the field being typed in visible.
@@ -268,6 +272,7 @@ const Transcript = (() => {
     head = delta.head;
     renderStart();
     renderEnd();
+    renderCompose();
     onHead(head);
     if (!loaded) {
       loaded = true;
@@ -332,8 +337,9 @@ const Transcript = (() => {
   const builders = {
     prompt(it) {
       const label = key && key.agent_id ? "Task" : "You";
+      const via = it.via ? ` · from ${it.via.mine ? "this phone" : it.via.by || "another device"}` : "";
       return h("div", {},
-        h("div", { class: "who" }, label, h("span", { class: "at" }, clock(it.at_ms))),
+        h("div", { class: "who" }, label + via, h("span", { class: "at" }, clock(it.at_ms))),
         h("div", { class: "bubble" }, it.text));
     },
 
@@ -399,7 +405,50 @@ const Transcript = (() => {
     question(it) {
       return h("div", {}, questionNode(it));
     },
+
+    command(it) {
+      const from = it.mine ? "this phone" : it.by || "another device";
+      const state = h("p", { class: `cmd-state ${it.state}` }, stateDot(it.state), commandStatus(it));
+      if (it.action === "abort") {
+        return h("div", { class: "cmd-line" }, `Stop requested from ${from} ·`, state);
+      }
+      const label = it.action === "note" ? `Note from ${from}` : `Prompt from ${from}`;
+      return h("div", { class: `cmd ${it.action}` },
+        h("div", { class: "who" }, label, h("span", { class: "at" }, clock(it.at_ms))),
+        h("div", { class: "bubble" }, it.text || ""),
+        state);
+    },
   };
+
+  const REASONS = {
+    unknown_session: "the hub doesn't know this session",
+    bad_command: "the hub couldn't read it",
+    unsupported: "this session's hub mod is too old to take commands",
+    session_ended: "the session has ended",
+    agent_gone: "the agent has finished",
+    not_busy: "nothing was running",
+    not_delivered: "the session didn't pick it up in time",
+    no_result: "the session never said what became of it",
+    reload: "the session's mod reloaded",
+    hub_restarted: "the hub restarted",
+  };
+
+  function commandStatus(it) {
+    const why = it.reason ? (REASONS[it.reason] || it.reason) : "";
+    switch (it.state) {
+      case "sending": return "Sending…";
+      case "pending": return "At the hub, waiting for the session to take it";
+      case "delivered": return "The session has it";
+      case "queued": return "Queued: runs when the current turn ends";
+      case "done":
+        if (it.action === "prompt") return "Started";
+        if (it.action === "abort") return "The turn stopped";
+        return "Delivered: the agent sees it at its next step";
+      case "refused": return `Not carried out: ${why || "refused"}`;
+      case "lost": return `No word back: ${why || "lost"}${it.action === "prompt" && it.reason === "reload" ? "; it may still run" : ""}`;
+      default: return it.state;
+    }
+  }
 
   // ---- questions ----
 
@@ -570,6 +619,7 @@ const Transcript = (() => {
       if (question) { target = question; seekTarget(); }
       return;
     }
+    saveDraft();
     key = k;
     rev = 0;
     head = null;
@@ -582,6 +632,7 @@ const Transcript = (() => {
     $("t-start").replaceChildren(h("p", {}, "Loading…"));
     $("t-end").replaceChildren();
     $("t-latest").hidden = true;
+    resetCompose();
     stick = true;
     unseen = 0;
     loaded = false;
@@ -591,11 +642,125 @@ const Transcript = (() => {
 
   function close() {
     if (!key) return;
+    saveDraft();
     key = null;
+    $("compose").hidden = true;
     list.replaceChildren();
     nodes.clear();
     invoke("close_transcript");
   }
+
+  // ---- the composer: a prompt to the session, a note to a running agent, abort ----
+
+  const text = $("c-text");
+  const drafts = new Map(); // route -> text not sent yet
+  let sendingNow = false;
+
+  function draftKey() { return key ? route(key) : ""; }
+  function saveDraft() {
+    if (!key) return;
+    if (text.value.trim()) drafts.set(draftKey(), text.value); else drafts.delete(draftKey());
+  }
+
+  function resetCompose() {
+    text.value = drafts.get(draftKey()) || "";
+    $("c-error").textContent = "";
+    $("c-confirm").hidden = true;
+    $("compose").hidden = true;
+    grow();
+  }
+
+  function grow() {
+    text.style.height = "auto";
+    text.style.height = `${Math.min(text.scrollHeight + 2, 150)}px`;
+  }
+
+  // What the composer can do for the open conversation, from the head.
+  function composeMode() {
+    if (!head) return { hidden: true };
+    const s = head.session;
+    if (key.agent_id) {
+      const a = head.agent;
+      if (!a || !a.running) return { hidden: true };
+      return { note: true, off: offReason(s), hint: "A note this agent reads at its next step. It may set aside what goes beyond its task." };
+    }
+    if (s.ended) return { hidden: true };
+    const waiting = head.waiting_prompts;
+    let hint = "";
+    if (s.busy) hint = "A turn is running: a prompt waits until it ends.";
+    if (waiting) hint += `${hint ? " " : ""}${waiting === 1 ? "1 prompt" : `${waiting} prompts`} waiting.`;
+    return { off: offReason(s), hint, busy: s.busy, stop: s.busy && s.connected && s.live };
+  }
+
+  function offReason(s) {
+    if (!s.live) return "The machine is offline.";
+    if (!s.connected) return "The session isn't connected to its hub.";
+    return "";
+  }
+
+  function renderCompose() {
+    const m = composeMode();
+    const el = $("compose");
+    if (m.hidden) {
+      el.hidden = true;
+      return;
+    }
+    const wasHidden = el.hidden;
+    el.hidden = false;
+    text.placeholder = m.off || (m.note ? "Note to this agent" : m.busy ? "Queue a prompt" : "Message the session");
+    text.disabled = !!m.off;
+    $("c-hint").textContent = m.off ? "" : m.hint;
+    $("c-hint").classList.toggle("busy", !!m.busy);
+    $("c-stop").hidden = !m.stop;
+    if (!m.stop) $("c-confirm").hidden = true;
+    refreshSend();
+    if (wasHidden && stick) schedule();
+  }
+
+  function refreshSend() {
+    $("c-send").disabled = sendingNow || text.disabled || !text.value.trim();
+  }
+
+  async function send(action) {
+    if (!key) return;
+    const k = key;
+    sendingNow = true;
+    refreshSend();
+    $("c-error").textContent = "";
+    try {
+      await invoke("command", { hubId: k.hub_id, sessionId: k.session_id, action });
+      return true;
+    } catch (e) {
+      if (key === k) $("c-error").textContent = String(e);
+      return false;
+    } finally {
+      sendingNow = false;
+      refreshSend();
+    }
+  }
+
+  text.addEventListener("input", () => { grow(); refreshSend(); });
+  text.addEventListener("focus", () => { if (stick) setTimeout(() => schedule(), 300); });
+  $("c-send").addEventListener("click", async () => {
+    const body = text.value;
+    if (!body.trim() || !key) return;
+    const action = key.agent_id
+      ? { type: "note", agent_id: key.agent_id, text: body }
+      : { type: "prompt", text: body };
+    const sentFrom = draftKey();
+    if (await send(action)) {
+      drafts.delete(sentFrom);
+      if (draftKey() === sentFrom) { text.value = ""; grow(); refreshSend(); }
+      stick = true;
+      schedule();
+    }
+  });
+  $("c-stop").addEventListener("click", () => { $("c-confirm").hidden = !$("c-confirm").hidden; });
+  $("c-cancel").addEventListener("click", () => { $("c-confirm").hidden = true; });
+  $("c-stop-go").addEventListener("click", async () => {
+    $("c-confirm").hidden = true;
+    if (await send({ type: "abort" })) { stick = true; schedule(); }
+  });
 
   return {
     apply, open, close, route, parse,
