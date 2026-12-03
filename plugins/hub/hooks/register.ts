@@ -5,7 +5,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 type Any = any
 
-const MOD_VERSION = '0.1.0'
+const MOD_VERSION = '0.2.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -16,6 +16,8 @@ const AGENT_WATCH_MS = 2000
 const BACKFILL_ROWS = 20
 const TEXT_MAX = 8000
 const INPUT_STRING_MAX = 2000
+const ASK_AGAIN_MS = 100
+const ASK_BACKOFF_MAX_MS = 5000
 
 function cut(text: string, max: number) {
   return text.length > max ? { text: text.slice(0, max), truncated: true } : { text, truncated: false }
@@ -341,6 +343,52 @@ async function checkBranch($: EngineInterface) {
   }
 }
 
+function convertQuestions(questions: Any): Any[] {
+  return (Array.isArray(questions) ? questions : []).map((q: Any) => {
+    const { question, header, options, multiSelect, ...rest } = q ?? {}
+    return {
+      ...cutStrings(rest),
+      question: String(question ?? ''),
+      header: String(header ?? ''),
+      options: (Array.isArray(options) ? options : []).map((o: Any) => ({
+        label: String(o?.label ?? ''),
+        description: o?.description ?? null,
+        preview: typeof o?.preview === 'string' ? cutStrings(o.preview) : null,
+      })),
+      multi_select: !!multiSelect,
+    }
+  })
+}
+
+// The hub's answer to a question, or undefined once there is none to wait for (answered in the
+// terminal, aborted, or settled at the hub some other way). Every fetch is answered within the
+// hub's poll hold, so a wait of any length is a loop of them.
+async function askHub($: EngineInterface, body: Any, race: { over: boolean }, signal: AbortSignal) {
+  let backoffMs = 0
+  while (!race.over && !signal.aborted) {
+    try {
+      const id = await $.session.id()
+      const reply = await post($, '/mod/ask', { ...body, session_id: id })
+      backoffMs = 0
+      if (!reply.known) {
+        await sendHello($, id)
+        continue
+      }
+      if (reply.status === 'answered' && reply.answers) return reply.answers
+      if (reply.status === 'closed') return undefined
+      await attempt(() => $.clock.sleep(ASK_AGAIN_MS, { signal }))
+    } catch {
+      backoffMs = backoffMs ? Math.min(backoffMs * 2, ASK_BACKOFF_MAX_MS) : BACKOFF_MIN_MS
+      await attempt(() => $.clock.sleep(backoffMs, { signal }))
+    }
+  }
+  return undefined
+}
+
+function questionDone(questionId: string, by: string, answers: Any) {
+  return { type: 'question_done', question_id: questionId, by, answers: answers ?? null, at_ms: Date.now() }
+}
+
 function guarded(fn: () => void) {
   try {
     fn()
@@ -396,6 +444,57 @@ export const register: Register = on => {
       enqueue($, { type: 'agent_report', agent_id: ev.agentId, status: String(ev.status), at_ms: Date.now() })
     })
     return next(e)
+  })
+
+  // AskUserQuestion goes to the hub as well as the terminal dialog: the first answer wins. The
+  // dialog stays the fallback, so a hub that is down or slow changes nothing.
+  on('tool.call', async ($, e, next) => {
+    const ev = e as Any
+    if (ev.tool !== 'AskUserQuestion' || !ev.tool_use_id || S.disabled || !S.socketPath) return next(e)
+    const questionId = String(ev.tool_use_id)
+    let body: Any
+    try {
+      touch($)
+      body = { question_id: questionId, agent_id: ev.agentId ?? null, questions: convertQuestions(ev.questions) }
+    } catch {
+      return next(e)
+    }
+    const signal = next.signal
+    const race = { over: false }
+    // After an abort the dispatch's `$` may be dead: queue without scheduling a flush; the turn's
+    // end, which follows, schedules it.
+    const report = (event: Any) => {
+      if (race.over) return
+      race.over = true
+      if (signal.aborted) {
+        S.queue.push(event)
+      } else {
+        guarded(() => enqueue($, event))
+      }
+    }
+    signal.addEventListener('abort', () => report(questionDone(questionId, 'aborted', null)))
+    const never = new Promise<never>(() => {})
+    const dialog = next(e).then(
+      (r: Any) => ({ by: 'terminal', r }),
+      (err: Any) => ({ by: 'error', err }),
+    )
+    const remote = askHub($, body, race, signal).then(
+      (answers: Any) => (answers ? { by: 'hub', answers } : never),
+      () => never,
+    )
+    const first: Any = await Promise.race([dialog, remote])
+    if (first.by === 'hub') {
+      report(questionDone(questionId, 'hub', first.answers))
+      return { result: { questions: ev.questions, answers: first.answers } }
+    }
+    const answers = first.r?.result?.answers
+    if (first.by === 'terminal' && answers && typeof answers === 'object') {
+      report(questionDone(questionId, 'terminal', answers))
+    } else {
+      report(questionDone(questionId, 'aborted', null))
+    }
+    if (first.by === 'error') throw first.err
+    return first.r
   })
 
   on('session.end', async ($, e, next) => {
