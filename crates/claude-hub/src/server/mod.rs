@@ -27,6 +27,7 @@ pub mod addresses;
 mod admin;
 mod clients;
 pub mod config;
+pub mod ctl;
 pub mod devices;
 pub mod tls;
 

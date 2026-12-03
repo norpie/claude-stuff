@@ -2,16 +2,17 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::time::Duration;
+use std::path::PathBuf;
 
-use futures_util::StreamExt;
+use anyhow::{Context, bail};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use tokio_tungstenite::tungstenite::Message;
+use tokio::signal::unix::{SignalKind, signal};
 
+use crate::client::{self, Client, Credentials, Update};
+use crate::pairing::Pairing;
 use crate::protocol::{Agent, Block, Event, HubInfo, ServerMsg, SessionInfo, SessionState};
 
-const RETRY_EVERY: Duration = Duration::from_secs(2);
 const ROW_TEXT_CHARS: usize = 100;
 
 fn short(id: &str) -> &str {
@@ -235,30 +236,75 @@ fn print(lines: &[String]) {
     let _ = out.flush();
 }
 
-/// Connects and prints until killed; reconnects every 2 s after the connection closes.
-pub async fn run(url: &str, json: bool) -> anyhow::Result<()> {
+/// The lines to print for one client update. `json` prints server messages as received, except
+/// `Welcome`, which carries the token.
+pub fn update_lines(update: &Update, now_ms: u64, tz: &TimeZone, json: bool) -> Vec<String> {
+    match update {
+        Update::Connected { address } => vec![format!("connected to {address}")],
+        Update::Message(ServerMsg::Resumed { from_seq, seq }) => vec![format!(
+            "resumed from {from_seq} to {seq} ({} events)",
+            seq.saturating_sub(*from_seq)
+        )],
+        Update::Message(ServerMsg::Welcome { .. }) => Vec::new(),
+        Update::Message(msg) if json => serde_json::to_string(msg).into_iter().collect(),
+        Update::Message(msg) => lines(msg, now_ms, tz),
+        Update::Disconnected { error, retry_in } => vec![format!(
+            "disconnected: {error} (retrying in {}s)",
+            retry_in.as_secs()
+        )],
+        Update::Refused { reason } => vec![format!("refused by the hub: {reason}")],
+    }
+}
+
+pub struct Options {
+    /// A pairing payload; without it the credentials file must exist.
+    pub pair: Option<String>,
+    pub credentials: PathBuf,
+    /// The device name given when pairing.
+    pub name: String,
+    pub json: bool,
+}
+
+/// Pairs when asked, then prints until killed. SIGUSR1 drops the connection, which reconnects at
+/// once with catch-up. A refusal ends the run with an error.
+pub async fn run(options: Options) -> anyhow::Result<()> {
     let tz = TimeZone::system();
-    loop {
-        match tokio_tungstenite::connect_async(url).await {
-            Ok((mut ws, _)) => {
-                print(&[format!("connected to {url}")]);
-                while let Some(frame) = ws.next().await {
-                    let text = match frame {
-                        Ok(Message::Text(text)) => text,
-                        Ok(Message::Close(_)) | Err(_) => break,
-                        Ok(_) => continue,
-                    };
-                    if json {
-                        print(&[text.as_str().to_string()]);
-                    } else if let Ok(msg) = serde_json::from_str::<ServerMsg>(text.as_str()) {
-                        print(&lines(&msg, crate::server::now_ms(), &tz));
-                    }
-                }
-                print(&["connection closed".to_string()]);
-            }
-            Err(e) => print(&[format!("can't connect to {url}: {e}")]),
+    let path = options.credentials.clone();
+    let save = {
+        let path = path.clone();
+        move |credentials: &Credentials| credentials.save(&path)
+    };
+    let mut client = match &options.pair {
+        Some(text) => {
+            let pairing = Pairing::parse(text).context("can't read the pairing payload")?;
+            let (credentials, connection) = client::pair(&pairing, &options.name).await?;
+            credentials.save(&path)?;
+            print(&[format!(
+                "paired as {} with {}, credentials in {}",
+                options.name,
+                pairing.machine,
+                path.display()
+            )]);
+            Client::with_connection(credentials, connection, save)
         }
-        tokio::time::sleep(RETRY_EVERY).await;
+        None => {
+            let credentials = Credentials::load(&path).with_context(
+                || "pair first: claude-hub watch --pair '<payload from `claude-hub pair`>'",
+            )?;
+            Client::new(credentials, save)
+        }
+    };
+    let mut usr1 = signal(SignalKind::user_defined1()).context("can't watch SIGUSR1")?;
+    loop {
+        tokio::select! {
+            update = client.next() => {
+                print(&update_lines(&update, crate::server::now_ms(), &tz, options.json));
+                if let Update::Refused { reason } = update {
+                    bail!("the hub refused this device ({reason}); pair again");
+                }
+            }
+            _ = usr1.recv() => client.disconnect(),
+        }
     }
 }
 
@@ -502,5 +548,72 @@ mod tests {
             })
             .ends_with("row assistant tool_result")
         );
+    }
+
+    #[test]
+    fn update_lines_for_each_kind() {
+        let tz = TimeZone::UTC;
+        let lines_of = |u: Update, json| update_lines(&u, T0, &tz, json);
+        assert_eq!(
+            lines_of(
+                Update::Connected {
+                    address: "10.0.0.2:47810".into()
+                },
+                false
+            ),
+            ["connected to 10.0.0.2:47810"]
+        );
+        assert_eq!(
+            lines_of(
+                Update::Message(ServerMsg::Resumed {
+                    from_seq: 4,
+                    seq: 9
+                }),
+                false
+            ),
+            ["resumed from 4 to 9 (5 events)"]
+        );
+        assert_eq!(
+            lines_of(
+                Update::Disconnected {
+                    error: "the hub closed the connection".into(),
+                    retry_in: std::time::Duration::from_secs(2)
+                },
+                false
+            ),
+            ["disconnected: the hub closed the connection (retrying in 2s)"]
+        );
+        assert_eq!(
+            lines_of(
+                Update::Refused {
+                    reason: "revoked".into()
+                },
+                false
+            ),
+            ["refused by the hub: revoked"]
+        );
+        let welcome = ServerMsg::Welcome {
+            device_id: "d".into(),
+            token: "secret".into(),
+            hub: HubInfo {
+                machine: "m".into(),
+                hub_id: "h".into(),
+                run_id: "r".into(),
+                started_ms: 0,
+                version: "1".into(),
+            },
+        };
+        assert!(lines_of(Update::Message(welcome.clone()), false).is_empty());
+        assert!(lines_of(Update::Message(welcome), true).is_empty());
+
+        let event = ServerMsg::Event {
+            seq: 3,
+            event: Event::SessionRemoved {
+                session_id: "s1".into(),
+            },
+        };
+        let json = lines_of(Update::Message(event.clone()), true);
+        assert_eq!(serde_json::from_str::<ServerMsg>(&json[0]).unwrap(), event);
+        assert_eq!(lines_of(Update::Message(event), false).len(), 1);
     }
 }

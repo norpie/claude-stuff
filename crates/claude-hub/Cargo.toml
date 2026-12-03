@@ -11,9 +11,9 @@ server = [
     "dep:clap",
     "dep:if-addrs",
     "dep:jiff",
+    "dep:qrcode",
     "dep:rcgen",
     "dep:toml",
-    "tokio-tungstenite/connect",
 ]
 
 [[bin]]
@@ -28,6 +28,7 @@ clap = { workspace = true, optional = true }
 futures-util.workspace = true
 if-addrs = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
+qrcode = { workspace = true, optional = true }
 rcgen = { workspace = true, optional = true }
 ring.workspace = true
 rustls.workspace = true

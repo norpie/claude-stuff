@@ -1,13 +1,16 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use anyhow::{Context, anyhow};
+use anyhow::{Context, anyhow, bail};
 use clap::{Parser, Subcommand};
+use claude_hub::pairing::Pairing;
 use claude_hub::server::config::{FileConfig, default_config_path, default_state_dir};
 use claude_hub::server::{
     Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, DEFAULT_LISTEN, DEFAULT_PAIR_TTL, DEFAULT_POLL_HOLD,
-    DEFAULT_REFUSE_DELAY, default_machine, default_socket, serve,
+    DEFAULT_REFUSE_DELAY, ctl, default_machine, default_socket, now_ms, serve,
 };
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use tokio::signal::unix::{SignalKind, signal};
 
 #[derive(Parser)]
@@ -45,20 +48,106 @@ enum Command {
         #[arg(long)]
         machine: Option<String>,
     },
-    /// Print the board and then every event from a running hub.
+    /// Make a one-time pairing code and show it as a QR code and as text.
+    Pair {
+        /// The running hub's local socket (default `$XDG_RUNTIME_DIR/claude-hub/mod.sock`).
+        #[arg(long)]
+        mod_socket: Option<PathBuf>,
+        /// Seconds the code stays valid (default: the hub's, 300).
+        #[arg(long)]
+        ttl: Option<u64>,
+    },
+    /// List paired devices, or revoke one.
+    Clients {
+        #[arg(long)]
+        mod_socket: Option<PathBuf>,
+        #[command(subcommand)]
+        action: Option<ClientsAction>,
+    },
+    /// Print the board and then every event from a hub it is paired with.
     Watch {
-        #[arg(long, default_value = "ws://127.0.0.1:47810/ws")]
-        url: String,
+        /// The payload `claude-hub pair` printed; pairs and saves the credentials.
+        #[arg(long)]
+        pair: Option<String>,
+        /// Where the credentials are kept (default `$XDG_STATE_HOME/claude-hub/watch.json`).
+        #[arg(long)]
+        credentials: Option<PathBuf>,
+        /// The device name when pairing (default `watch@<host>`).
+        #[arg(long)]
+        name: Option<String>,
         /// Print each message as received instead of formatted lines.
         #[arg(long)]
         json: bool,
     },
 }
 
+#[derive(Subcommand)]
+enum ClientsAction {
+    /// Remove a device and close its connections. Takes its id, a unique id prefix or its name.
+    Revoke { device: String },
+}
+
+fn local_socket(given: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    given
+        .or_else(default_socket)
+        .ok_or_else(|| anyhow!("XDG_RUNTIME_DIR is not set: pass --mod-socket"))
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
-        Command::Watch { url, json } => claude_hub::watch::run(&url, json).await,
+        Command::Pair { mod_socket, ttl } => {
+            let reply = ctl::pair(&local_socket(mod_socket)?, ttl).await?;
+            let pairing = Pairing::parse(&reply.payload)?;
+            println!("{}", ctl::qr_text(&reply.payload)?);
+            println!("{}", reply.payload);
+            println!("addresses:");
+            for address in &pairing.addresses {
+                println!("  {address}");
+            }
+            let left = reply.expires_ms.saturating_sub(now_ms()) / 1000;
+            let expires = Timestamp::from_millisecond(reply.expires_ms as i64)?
+                .to_zoned(TimeZone::system())
+                .strftime("%H:%M:%S");
+            println!("valid once, until {expires} ({left} s)");
+            Ok(())
+        }
+        Command::Clients { mod_socket, action } => {
+            let socket = local_socket(mod_socket)?;
+            let rows = ctl::clients(&socket).await?;
+            match action {
+                None => {
+                    for line in ctl::clients_table(&rows, &TimeZone::system()) {
+                        println!("{line}");
+                    }
+                }
+                Some(ClientsAction::Revoke { device }) => {
+                    let row = ctl::find_client(&rows, &device)?;
+                    if !ctl::revoke(&socket, &row.id).await? {
+                        bail!("{} was already gone", row.name);
+                    }
+                    println!("revoked {} ({})", row.name, row.id);
+                }
+            }
+            Ok(())
+        }
+        Command::Watch {
+            pair,
+            credentials,
+            name,
+            json,
+        } => {
+            let credentials = credentials
+                .or_else(|| default_state_dir().map(|d| d.join("watch.json")))
+                .ok_or_else(|| anyhow!("HOME is not set: pass --credentials"))?;
+            claude_hub::watch::run(claude_hub::watch::Options {
+                pair,
+                credentials,
+                name: name.unwrap_or_else(|| format!("watch@{}", default_machine())),
+                json,
+            })
+            .await
+        }
         Command::Serve {
             mod_socket,
             listen,
@@ -84,9 +173,7 @@ async fn main() -> anyhow::Result<()> {
             } else {
                 addresses
             };
-            let socket = mod_socket
-                .or_else(default_socket)
-                .ok_or_else(|| anyhow!("XDG_RUNTIME_DIR is not set: pass --mod-socket"))?;
+            let socket = local_socket(mod_socket)?;
             let handle = serve(Config {
                 socket,
                 listen,
