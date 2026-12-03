@@ -51,6 +51,9 @@ to it, with a protocol of the repo's own for the app now and the TUI later.
     own mod. Grouping teammates comes back if teams come into use.
 13. **Order (user, 2026-12-03).** The first version the user would use: the board, live transcripts and
     questions. Then prompts, abort and notes; then starting sessions; then usage.
+14. **Trust dialog (user, 2026-12-03).** A session the hub starts under one of its roots has Claude's "trust
+    this folder?" dialog accepted by the hub; the roots are already the folders the user chose to start
+    sessions in.
 
 ## Stages
 
@@ -96,3 +99,4 @@ Proposed by the lead, 2026-12-03; each ends with the lint and tests, and the `ap
 - 2026-12-03 20:54 Stage 6 done (`briefs/done/hub-s6-history.md`): `ClientMsg::History` (session, agent, before a row, limit ≤ 500) answered by `ServerMsg::History(HistoryPage)` from the transcript files, the rows as the mod would send them. Live: pages reached the first row of a main and a subagent conversation; every live row that is in a file matched (41 of 44; queue rows and one interrupt note are never written); an ended session paged after a hub restart; a 126 MB transcript (10557 rows) paged end to start in 106 pages, median 2 ms, max 85 ms. Two conversion mistakes found and fixed (local command notices, typed `/compact`). Not built: the mod fallback, since only `-p` sessions can lack a transcript and they don't poll the hub. Open: a client whose oldest row isn't in the file gets `unknown_row` and asks with the next; `/compact` adds rows to pages that never arrived live, so clients merge by uuid.
 - 2026-12-03 20:54 Stage 7 started (`briefs/done/hub-s7-start.md`).
 - 2026-12-03 21:28 Stage 7 done (`briefs/done/hub-s7-start.md`): `Roots`, `Folder`, `CreateFolder`, `Start` from clients; `StartInfo` (starting, launched, ready, failed) to every client; the hub picks the session id (`--session-id`). Live: listing with branches and agents, symlink, `..` and unconfigured roots refused, a created folder, a start with a project agent that answered in character, a prompt to the new session ran. Under systemd: `tmux` and `claude` resolve; stopping the service killed its sessions (tmux makes panes `PartOf` the server's unit), fixed by a scope for the tmux server; an empty `TERM` broke the user's tmux.conf, fixed. Open: started sessions run in the default permission mode unless `claudeArgs` says otherwise; a git repo never opened by hand shows the trust dialog (reported as `untrusted`); plugin and built-in agents not listed; starts aren't kept across a hub restart; not tried on the user's own tmux server.
+- 2026-12-03 21:30 Decision 14 (auto-trust under roots) taken with the user; stage 8 started with it (`briefs/hub-s8-usage.md`).

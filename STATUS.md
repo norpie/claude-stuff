@@ -1,4 +1,4 @@
-# Status (2026-12-03 21:28)
+# Status (2026-12-03 21:30)
 
 ## Finished
 
@@ -24,7 +24,8 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- Workers: none.
+- 21:30 Worker: `hub` stage 8, usage to clients and auto-trust for started sessions (`briefs/hub-s8-usage.md`).
+- 21:30 Worker: `app` stage 4, starting a session from the phone (`briefs/app-s4-start.md`).
 
 ## Problems
 
@@ -49,7 +50,7 @@
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
-- `hub` session hub: active; stage 4 waits on your switch; stages 5–7 done; 8 (usage) next (`plans/hub.md`)
+- `hub` session hub: active; stage 4 waits on your switch; stage 8, usage and auto-trust (`plans/hub.md`)
 - `app` phone app: active; stages 1–3 done, try it once the hub is switched in; stage 4 after hub stages 5–8 (`plans/app.md`)
 - `tui` orchestrating TUI: draft, needs `hub` (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
