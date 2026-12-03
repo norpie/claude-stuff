@@ -1,7 +1,8 @@
-# Status (2026-12-03 20:14)
+# Status (2026-12-03 20:32)
 
 ## Finished
 
+- 12-03 20:32 `app` stage 4's actions: prompt, stop and notes to subagents from the phone, with each command's state (`briefs/done/app-s4-actions.md`).
 - 12-03 20:14 `hub` stage 5: prompt, abort and a note to a subagent from a client; abort leaves a running tool going in the background (`briefs/done/hub-s5-actions.md`).
 - 12-03 19:42 `app` stage 3, the first usable version: transcripts, the inbox, answering in the transcript, notification taps opening the session (`briefs/done/app-s3-transcripts.md`).
 - 12-03 19:26 `hub` stage 4: the nix package and `services.claude-hub`; clients learn the hub's current addresses on login and notice a dead link in ~25 s (`briefs/done/hub-s4-packaging.md`). The mod is enabled in `claude-config/settings.json` (`12a5fad`); `~/repos/nix` runs the service on both machines (`63b3a66` there).
@@ -21,7 +22,6 @@
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
 - 20:14 Worker: `hub` stage 6, older transcript pages (`briefs/hub-s6-history.md`).
-- 20:14 Worker: `app` stage 4, prompt, abort and notes from the phone (`briefs/app-s4-actions.md`).
 
 ## Problems
 

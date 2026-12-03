@@ -80,15 +80,19 @@
   - `src/hubs.rs`: the paired hubs: credentials per hub in `<app data>/hubs/<hub id>.json`
     (`CLAUDE_APP_DATA_DIR` overrides the data dir on desktop), one `claude_hub::client::Client` task per hub,
     each hub's status, `reconnect` (on resume and `online`), the `BoardView` sent to the page, the watched
-    transcript and its deltas, `answer` through the client's outbox.
+    transcript and its deltas, `answer` and `command` (prompt, abort, note) through the client's outbox.
   - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
     settled questions and this app's answers; the session, agent, inbox and transcript views (project name,
     agent tree, finished agents folded).
+  - `src/commands.rs`: each session's commands (this app's from sending, every client's from
+    `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
+    reconnect.
   - `src/transcript.rs`: rows per conversation and the page's transcript items (tool pairing, agent reports,
     questions, markdown to HTML).
   - `ui/`: the static page (the usage window's palette and fonts, copied); `app.js` home (inbox, board,
     machines), pairing (scan on Android, paste everywhere), routes and links, screens by URL hash for Android's
-    back; `transcript.js` the transcript screen (virtual list, question forms).
+    back; `transcript.js` the transcript screen (virtual list, question forms, the composer for prompts
+    and notes, abort with its confirmation, command items).
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
     recorded session's events for the transcript tests.
   - `gen/android/`: Tauri's Android project, committed. Changed from the template: `MainActivity.kt` (insets,
