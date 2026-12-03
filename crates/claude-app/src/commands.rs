@@ -1,0 +1,461 @@
+//! Commands to a session (a prompt, an abort, a note to a subagent) and where each stands: this
+//! app's own from the moment it sends one, and every client's as the hub reports them with
+//! `ServerMsg::Command`. They aren't in the hub's numbered event log, so they live here and not in
+//! the transcript's rows.
+
+use std::collections::BTreeMap;
+
+use claude_hub::protocol::{Action, ClientMsg, CommandInfo, CommandStatus};
+use serde::Serialize;
+
+use crate::transcript::Item;
+
+/// The longest text the hub takes (`claude_hub::state::COMMAND_TEXT_MAX`, behind the library's
+/// `server` feature).
+pub const TEXT_MAX: usize = 100_000;
+/// Commands kept per session; the oldest settled ones go first.
+const KEPT: usize = 64;
+
+/// Where a command stands, as the page shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandState {
+    /// This app sent it and the hub hasn't said anything yet.
+    Sending,
+    Pending,
+    Delivered,
+    Queued,
+    Done,
+    Refused,
+    Lost,
+}
+
+impl From<CommandStatus> for CommandState {
+    fn from(status: CommandStatus) -> CommandState {
+        match status {
+            CommandStatus::Pending => CommandState::Pending,
+            CommandStatus::Delivered => CommandState::Delivered,
+            CommandStatus::Queued => CommandState::Queued,
+            CommandStatus::Done => CommandState::Done,
+            CommandStatus::Refused => CommandState::Refused,
+            CommandStatus::Lost => CommandState::Lost,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Command {
+    info: CommandInfo,
+    /// The hub has said something about it.
+    heard: bool,
+    /// Sent by this app.
+    mine: bool,
+    /// Arrival order here, for commands with the same time.
+    order: u64,
+}
+
+impl Command {
+    fn state(&self) -> CommandState {
+        if self.heard {
+            self.info.status.into()
+        } else {
+            CommandState::Sending
+        }
+    }
+
+    fn settled(&self) -> bool {
+        self.heard && self.info.status.is_final()
+    }
+
+    /// The conversation it shows in: the session's own, or the agent's for a note.
+    fn conversation(&self) -> Option<&str> {
+        match &self.info.action {
+            Action::Note { agent_id, .. } => Some(agent_id),
+            Action::Prompt { .. } | Action::Abort => None,
+        }
+    }
+
+    fn item(&self) -> Item {
+        let (action, text) = match &self.info.action {
+            Action::Prompt { text } => ("prompt", Some(text.clone())),
+            Action::Abort => ("abort", None),
+            Action::Note { text, .. } => ("note", Some(text.clone())),
+        };
+        Item::Command {
+            id: format!("cmd:{}", self.info.command_id),
+            at_ms: self.info.sent_ms,
+            action,
+            text,
+            state: self.state(),
+            reason: self.info.reason.clone(),
+            by: self.info.by.clone(),
+            mine: self.mine,
+            updated_ms: self.info.updated_ms,
+        }
+    }
+}
+
+/// One session's commands by id.
+#[derive(Debug, Clone, Default)]
+pub struct Commands {
+    by_id: BTreeMap<String, Command>,
+    next_order: u64,
+}
+
+impl Commands {
+    /// Notes a command this app is about to send. `now` is the phone's clock, used only until the
+    /// hub's word gives the command its time.
+    pub fn sending(&mut self, session_id: &str, command_id: &str, action: Action, now: u64) {
+        let order = self.bump();
+        self.by_id.insert(
+            command_id.to_string(),
+            Command {
+                info: CommandInfo {
+                    session_id: session_id.to_string(),
+                    command_id: command_id.to_string(),
+                    action,
+                    status: CommandStatus::Pending,
+                    reason: None,
+                    by: None,
+                    sent_ms: now,
+                    updated_ms: 0,
+                },
+                heard: false,
+                mine: true,
+                order,
+            },
+        );
+        self.trim();
+    }
+
+    /// Takes back a command that couldn't be handed to the connection.
+    pub fn not_sent(&mut self, command_id: &str) {
+        if self.by_id.get(command_id).is_some_and(|c| !c.heard) {
+            self.by_id.remove(command_id);
+        }
+    }
+
+    /// The hub's word on a command. An older word than the one held (by `updated_ms`) is ignored;
+    /// a settled command is only changed by a later word (the hub may correct a `lost`).
+    pub fn apply(&mut self, info: &CommandInfo) -> bool {
+        if let Some(c) = self.by_id.get_mut(&info.command_id) {
+            if c.heard && info.updated_ms < c.info.updated_ms {
+                return false;
+            }
+            if c.heard && c.info == *info {
+                return false;
+            }
+            c.info = info.clone();
+            c.heard = true;
+            return true;
+        }
+        let order = self.bump();
+        self.by_id.insert(
+            info.command_id.clone(),
+            Command {
+                info: info.clone(),
+                heard: true,
+                mine: false,
+                order,
+            },
+        );
+        self.trim();
+        true
+    }
+
+    /// This app's commands the hub hasn't acknowledged, to send again after a reconnect: one sent
+    /// just before a connection died may never have reached the hub, and the hub answers a repeated
+    /// id with the command's state instead of running it twice.
+    pub fn unheard(&self) -> Vec<ClientMsg> {
+        self.by_id
+            .values()
+            .filter(|c| c.mine && !c.heard)
+            .map(|c| ClientMsg::Command {
+                session_id: c.info.session_id.clone(),
+                command_id: c.info.command_id.clone(),
+                action: c.info.action.clone(),
+            })
+            .collect()
+    }
+
+    /// The hub restarted: it no longer knows the commands it had, so the unsettled ones it heard
+    /// will get no more word.
+    pub fn hub_restarted(&mut self) -> bool {
+        let mut changed = false;
+        for c in self.by_id.values_mut() {
+            if c.heard && !c.info.status.is_final() {
+                c.info.status = CommandStatus::Lost;
+                c.info.reason = Some("hub_restarted".into());
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Prompts waiting behind the running turn, or not yet taken by the session.
+    pub fn waiting_prompts(&self) -> usize {
+        self.by_id
+            .values()
+            .filter(|c| matches!(c.info.action, Action::Prompt { .. }) && !c.settled())
+            .count()
+    }
+
+    /// Places the commands of one conversation among its items: each after the last item from
+    /// no later than it was sent. Those the hub hasn't heard of yet go at the end.
+    pub fn place(&self, items: &mut Vec<Item>, agent_id: Option<&str>) {
+        let mut mine: Vec<&Command> = self
+            .by_id
+            .values()
+            .filter(|c| c.conversation() == agent_id)
+            .collect();
+        mine.sort_by_key(|c| (!c.heard, c.info.sent_ms, c.order));
+        for c in mine {
+            let at = if c.heard {
+                items
+                    .iter()
+                    .rposition(|i| i.at_ms() <= c.info.sent_ms)
+                    .map_or(0, |i| i + 1)
+            } else {
+                items.len()
+            };
+            items.insert(at, c.item());
+        }
+    }
+
+    fn bump(&mut self) -> u64 {
+        self.next_order += 1;
+        self.next_order
+    }
+
+    /// Keeps the last [`KEPT`], dropping the oldest settled first.
+    fn trim(&mut self) {
+        while self.by_id.len() > KEPT {
+            let oldest = self
+                .by_id
+                .values()
+                .filter(|c| c.settled())
+                .min_by_key(|c| (c.info.updated_ms, c.order))
+                .or_else(|| self.by_id.values().min_by_key(|c| c.order))
+                .map(|c| c.info.command_id.clone());
+            match oldest {
+                Some(id) => self.by_id.remove(&id),
+                None => break,
+            };
+        }
+    }
+}
+
+/// Checks a command's text as the hub will.
+pub fn check_text(text: &str) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Err("nothing to send".into());
+    }
+    if text.len() > TEXT_MAX {
+        return Err(format!(
+            "too long: {} bytes, the hub takes {TEXT_MAX}",
+            text.len()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(
+        id: &str,
+        action: Action,
+        status: CommandStatus,
+        sent: u64,
+        updated: u64,
+    ) -> CommandInfo {
+        CommandInfo {
+            session_id: "s1".into(),
+            command_id: id.into(),
+            action,
+            status,
+            reason: None,
+            by: Some("phone".into()),
+            sent_ms: sent,
+            updated_ms: updated,
+        }
+    }
+
+    fn prompt(text: &str) -> Action {
+        Action::Prompt { text: text.into() }
+    }
+
+    fn states(c: &Commands, agent: Option<&str>) -> Vec<(String, CommandState)> {
+        let mut items = Vec::new();
+        c.place(&mut items, agent);
+        items
+            .into_iter()
+            .map(|i| match i {
+                Item::Command { id, state, .. } => (id, state),
+                other => panic!("not a command: {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_command_goes_from_sending_through_the_hubs_word() {
+        let mut c = Commands::default();
+        c.sending("s1", "c1", prompt("go"), 5);
+        assert_eq!(states(&c, None), [("cmd:c1".into(), CommandState::Sending)]);
+        assert_eq!(c.unheard().len(), 1);
+        assert_eq!(c.waiting_prompts(), 1);
+
+        for (status, at) in [
+            (CommandStatus::Pending, 10),
+            (CommandStatus::Delivered, 11),
+            (CommandStatus::Queued, 12),
+        ] {
+            assert!(c.apply(&info("c1", prompt("go"), status, 10, at)));
+        }
+        assert_eq!(states(&c, None)[0].1, CommandState::Queued);
+        assert!(c.unheard().is_empty());
+        // The same word again (the catch-up after a reconnect) changes nothing; an older one is
+        // ignored.
+        assert!(!c.apply(&info("c1", prompt("go"), CommandStatus::Queued, 10, 12)));
+        assert!(!c.apply(&info("c1", prompt("go"), CommandStatus::Pending, 10, 10)));
+        assert!(c.apply(&info("c1", prompt("go"), CommandStatus::Done, 10, 20)));
+        assert_eq!(states(&c, None)[0].1, CommandState::Done);
+        assert_eq!(c.waiting_prompts(), 0);
+        // A later word corrects a settled one.
+        let mut lost = info("c1", prompt("go"), CommandStatus::Lost, 10, 30);
+        lost.reason = Some("reload".into());
+        assert!(c.apply(&lost));
+        assert_eq!(states(&c, None)[0].1, CommandState::Lost);
+    }
+
+    #[test]
+    fn a_refusal_keeps_its_reason_and_other_clients_commands_show() {
+        let mut c = Commands::default();
+        c.sending("s1", "c1", Action::Abort, 5);
+        let mut refused = info("c1", Action::Abort, CommandStatus::Refused, 10, 10);
+        refused.reason = Some("not_busy".into());
+        c.apply(&refused);
+        c.apply(&info("other", prompt("hi"), CommandStatus::Pending, 11, 11));
+        let mut items = Vec::new();
+        c.place(&mut items, None);
+        let summary: Vec<_> = items
+            .iter()
+            .map(|i| match i {
+                Item::Command {
+                    action,
+                    state,
+                    reason,
+                    mine,
+                    ..
+                } => (*action, *state, reason.clone(), *mine),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (
+                    "abort",
+                    CommandState::Refused,
+                    Some("not_busy".into()),
+                    true
+                ),
+                ("prompt", CommandState::Pending, None, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn notes_show_in_their_agents_conversation() {
+        let mut c = Commands::default();
+        let note = Action::Note {
+            agent_id: "a1".into(),
+            text: "also check the tests".into(),
+        };
+        c.sending("s1", "n1", note, 5);
+        c.sending("s1", "p1", prompt("go"), 6);
+        assert_eq!(
+            states(&c, Some("a1")),
+            [("cmd:n1".into(), CommandState::Sending)]
+        );
+        assert_eq!(states(&c, None), [("cmd:p1".into(), CommandState::Sending)]);
+        assert!(states(&c, Some("a2")).is_empty());
+    }
+
+    #[test]
+    fn commands_go_by_their_time_among_the_items() {
+        let notice = |id: &str, at: u64| Item::Notice {
+            id: id.into(),
+            at_ms: at,
+            text: String::new(),
+        };
+        let mut c = Commands::default();
+        c.apply(&info("c1", prompt("a"), CommandStatus::Done, 15, 15));
+        c.apply(&info("c2", prompt("b"), CommandStatus::Queued, 15, 16));
+        c.apply(&info("c0", prompt("z"), CommandStatus::Done, 1, 2));
+        c.sending("s1", "c3", prompt("c"), 999_999);
+        let mut items = vec![notice("n10", 10), notice("n20", 20), notice("n30", 30)];
+        c.place(&mut items, None);
+        let ids: Vec<&str> = items.iter().map(Item::id).collect();
+        assert_eq!(
+            ids,
+            ["cmd:c0", "n10", "cmd:c1", "cmd:c2", "n20", "n30", "cmd:c3"]
+        );
+    }
+
+    #[test]
+    fn a_hub_restart_loses_what_it_held_and_resends_go_for_unheard_ones() {
+        let mut c = Commands::default();
+        c.apply(&info("c1", prompt("a"), CommandStatus::Queued, 1, 1));
+        c.apply(&info("c2", prompt("b"), CommandStatus::Done, 1, 1));
+        c.sending("s1", "c3", prompt("c"), 2);
+        c.sending("s1", "gone", prompt("d"), 2);
+        c.not_sent("gone");
+        assert!(c.hub_restarted());
+        let got = states(&c, None);
+        assert_eq!(
+            got,
+            [
+                ("cmd:c1".into(), CommandState::Lost),
+                ("cmd:c2".into(), CommandState::Done),
+                ("cmd:c3".into(), CommandState::Sending),
+            ]
+        );
+        assert_eq!(
+            c.unheard(),
+            [ClientMsg::Command {
+                session_id: "s1".into(),
+                command_id: "c3".into(),
+                action: prompt("c"),
+            }]
+        );
+    }
+
+    #[test]
+    fn settled_commands_go_first_past_the_cap() {
+        let mut c = Commands::default();
+        c.sending("s1", "open", prompt("keep me"), 0);
+        for i in 0..KEPT as u64 + 5 {
+            c.apply(&info(
+                &format!("c{i}"),
+                Action::Abort,
+                CommandStatus::Done,
+                i,
+                i,
+            ));
+        }
+        let mut items = Vec::new();
+        c.place(&mut items, None);
+        assert_eq!(items.len(), KEPT);
+        assert_eq!(items.last().unwrap().id(), "cmd:open");
+        assert_eq!(items[0].id(), "cmd:c6");
+    }
+
+    #[test]
+    fn texts_are_checked_as_the_hub_does() {
+        assert!(check_text("  \n").is_err());
+        assert!(check_text(&"x".repeat(TEXT_MAX + 1)).is_err());
+        assert!(check_text("go").is_ok());
+    }
+}

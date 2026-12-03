@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use anyhow::{Context, bail};
 use claude_hub::client::{self, Client, Credentials, Update};
 use claude_hub::pairing::Pairing;
-use claude_hub::protocol::{Answers, ClientMsg, ServerMsg};
+use claude_hub::protocol::{Action, Answers, ClientMsg, ServerMsg};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
@@ -126,6 +126,8 @@ pub struct Hubs {
     board_dirty: AtomicBool,
     transcript_dirty: AtomicBool,
     watched: Mutex<Option<Watched>>,
+    /// Makes this app's command ids unique within a millisecond.
+    command_counter: AtomicU64,
 }
 
 impl Hubs {
@@ -140,6 +142,7 @@ impl Hubs {
             board_dirty: AtomicBool::new(true),
             transcript_dirty: AtomicBool::new(false),
             watched: Mutex::new(None),
+            command_counter: AtomicU64::new(0),
         })
     }
 
@@ -272,6 +275,41 @@ impl Hubs {
         drop(hubs);
         self.touch(board::Changed::BOTH);
         Ok(())
+    }
+
+    /// Sends a command to a session: a prompt, an abort, or a note to one of its agents. Returns
+    /// the command's id; where it stands shows in the transcript as the hub reports it.
+    pub fn command(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+        action: Action,
+    ) -> anyhow::Result<String> {
+        let mut hubs = self.lock();
+        let hub = hubs.get_mut(hub_id).context("that machine isn't paired")?;
+        if !matches!(hub.status, Status::Connected { .. }) {
+            bail!("{} is offline", hub.machine);
+        }
+        hub.board
+            .check_command(session_id, &action)
+            .map_err(anyhow::Error::msg)?;
+        let now = now_ms();
+        let n = self.command_counter.fetch_add(1, Ordering::Relaxed);
+        let command_id = format!("app-{now}-{n}");
+        hub.board
+            .command_sending(session_id, &command_id, action.clone(), now);
+        let sent = hub.outbox.send(ClientMsg::Command {
+            session_id: session_id.to_string(),
+            command_id: command_id.clone(),
+            action,
+        });
+        if sent.is_err() {
+            hub.board.command_not_sent(session_id, &command_id);
+            bail!("the connection to {} has stopped", hub.machine);
+        }
+        drop(hubs);
+        self.touch(board::Changed::TRANSCRIPT);
+        Ok(command_id)
     }
 
     /// The hub that has the session, for a link that names only the session.
@@ -461,6 +499,9 @@ impl Hubs {
         let changed = match update {
             Update::Connected { address } => {
                 hub.status = Status::Connected { address };
+                for msg in hub.board.unheard_commands() {
+                    let _ = hub.outbox.send(msg);
+                }
                 board::Changed::BOTH
             }
             Update::Message(msg) => {
@@ -486,6 +527,12 @@ impl Hubs {
         drop(hubs);
         self.touch(changed);
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 fn saver(path: PathBuf) -> impl FnMut(&Credentials) -> anyhow::Result<()> + Send + 'static {

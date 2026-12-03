@@ -11,6 +11,8 @@ use claude_hub::protocol::{
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::commands::CommandState;
+
 /// The rows the hub keeps per conversation (`claude_hub::state::ROWS_PER_CONVERSATION`, which is
 /// behind the library's `server` feature). A snapshot with this many has likely lost older ones.
 const HUB_ROWS: usize = 200;
@@ -208,6 +210,20 @@ pub enum Item {
         at_ms: u64,
         text: String,
     },
+    /// A command to the session (`prompt`, `abort`) or, in an agent's conversation, a note to it.
+    Command {
+        id: String,
+        at_ms: u64,
+        action: &'static str,
+        text: Option<String>,
+        state: CommandState,
+        reason: Option<String>,
+        /// The device that sent it.
+        by: Option<String>,
+        /// Sent by this app.
+        mine: bool,
+        updated_ms: u64,
+    },
 }
 
 impl Item {
@@ -219,7 +235,21 @@ impl Item {
             | Item::Agent { id, .. }
             | Item::Report { id, .. }
             | Item::Question { id, .. }
-            | Item::Notice { id, .. } => id,
+            | Item::Notice { id, .. }
+            | Item::Command { id, .. } => id,
+        }
+    }
+
+    pub fn at_ms(&self) -> u64 {
+        match self {
+            Item::Prompt { at_ms, .. }
+            | Item::Reply { at_ms, .. }
+            | Item::Tool { at_ms, .. }
+            | Item::Agent { at_ms, .. }
+            | Item::Report { at_ms, .. }
+            | Item::Question { at_ms, .. }
+            | Item::Notice { at_ms, .. }
+            | Item::Command { at_ms, .. } => *at_ms,
         }
     }
 
@@ -293,7 +323,7 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
                 gaps += 1;
                 out.push(Item::Notice {
                     id: format!("gap:{gaps}"),
-                    at_ms: out.last().map_or(0, item_ms),
+                    at_ms: out.last().map_or(0, Item::at_ms),
                     text: format!("{dropped} events from the session were lost on the way"),
                 });
                 continue;
@@ -400,18 +430,6 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
         }
     }
     out
-}
-
-fn item_ms(item: &Item) -> u64 {
-    match item {
-        Item::Prompt { at_ms, .. }
-        | Item::Reply { at_ms, .. }
-        | Item::Tool { at_ms, .. }
-        | Item::Agent { at_ms, .. }
-        | Item::Report { at_ms, .. }
-        | Item::Question { at_ms, .. }
-        | Item::Notice { at_ms, .. } => *at_ms,
-    }
 }
 
 fn user_items(row: &Row, out: &mut Vec<Item>, queued: &mut HashSet<String>, cx: &Context<'_>) {

@@ -3,9 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use claude_hub::protocol::{Agent, Answers, Event, OpenQuestion, Row, ServerMsg, SessionInfo};
+use claude_hub::protocol::{
+    Action, Agent, Answers, ClientMsg, Event, OpenQuestion, Row, ServerMsg, SessionInfo,
+};
 use serde::Serialize;
 
+use crate::commands::Commands;
 use crate::transcript::{self, Conversation, Item, Sent, Settled};
 
 /// How many finished agents a session keeps on show, besides the running ones.
@@ -25,6 +28,7 @@ struct Session {
     settled: BTreeMap<String, Settled>,
     /// This app's answers and the hub's replies to them.
     sent: BTreeMap<String, Sent>,
+    commands: Commands,
 }
 
 impl Session {
@@ -37,6 +41,7 @@ impl Session {
             open: BTreeMap::new(),
             settled: BTreeMap::new(),
             sent: BTreeMap::new(),
+            commands: Commands::default(),
         }
     }
 }
@@ -72,13 +77,17 @@ impl Changed {
 #[derive(Debug, Clone, Default)]
 pub struct HubBoard {
     sessions: BTreeMap<String, Session>,
+    /// The hub run the sessions came from: a new one means the hub restarted.
+    run_id: Option<String>,
 }
 
 impl HubBoard {
     /// Applies a message from the hub and says what it changed.
     pub fn apply(&mut self, msg: &ServerMsg) -> Changed {
         match msg {
-            ServerMsg::Snapshot { sessions, .. } => {
+            ServerMsg::Snapshot { hub, sessions, .. } => {
+                let restarted = self.run_id.as_ref().is_some_and(|r| *r != hub.run_id);
+                self.run_id = Some(hub.run_id.clone());
                 let mut old = std::mem::take(&mut self.sessions);
                 for state in sessions {
                     let id = state.info.session_id.clone();
@@ -110,6 +119,10 @@ impl HubBoard {
                     if let Some(before) = before {
                         session.settled = before.settled;
                         session.sent = before.sent;
+                        session.commands = before.commands;
+                        if restarted {
+                            session.commands.hub_restarted();
+                        }
                     }
                     self.sessions.insert(id, session);
                 }
@@ -132,6 +145,16 @@ impl HubBoard {
                     };
                     s.sent.insert(question_id.clone(), sent);
                     Changed::BOTH
+                }
+                None => Changed::NONE,
+            },
+            ServerMsg::Command(info) => match self.sessions.get_mut(&info.session_id) {
+                Some(s) => {
+                    if s.commands.apply(info) {
+                        Changed::TRANSCRIPT
+                    } else {
+                        Changed::NONE
+                    }
                 }
                 None => Changed::NONE,
             },
@@ -285,7 +308,8 @@ impl HubBoard {
             settled: &s.settled,
             sent: &s.sent,
         };
-        let items = transcript::items(conversation, agent_id, &cx);
+        let mut items = transcript::items(conversation, agent_id, &cx);
+        s.commands.place(&mut items, agent_id);
         let agent = agent_id.and_then(|id| s.agents.get(id));
         Some(TranscriptView {
             head: TranscriptHead {
@@ -304,6 +328,7 @@ impl HubBoard {
                 }),
                 cut: conversation.cut(),
                 first_ms: conversation.first_ms(),
+                waiting_prompts: s.commands.waiting_prompts(),
             },
             items,
         })
@@ -321,6 +346,56 @@ impl HubBoard {
         if let Some(s) = self.sessions.get_mut(session_id) {
             s.sent.remove(question_id);
         }
+    }
+
+    /// Checks a command before it is sent, as far as this app can tell.
+    pub fn check_command(&self, session_id: &str, action: &Action) -> Result<(), String> {
+        let s = self
+            .sessions
+            .get(session_id)
+            .ok_or("the hub no longer has this session")?;
+        if s.info.ended.is_some() {
+            return Err("the session has ended".into());
+        }
+        if !s.info.connected {
+            return Err("the session isn't connected to its hub".into());
+        }
+        match action {
+            Action::Prompt { text } => crate::commands::check_text(text),
+            Action::Abort => Ok(()),
+            Action::Note { agent_id, text } => match s.agents.get(agent_id) {
+                Some(a) if a.ended_ms.is_none() => crate::commands::check_text(text),
+                Some(_) => Err("the agent has finished".into()),
+                None => Err("the hub doesn't list this agent".into()),
+            },
+        }
+    }
+
+    /// Notes a command this app is about to send; the hub's `Command` messages follow it.
+    pub fn command_sending(
+        &mut self,
+        session_id: &str,
+        command_id: &str,
+        action: Action,
+        now: u64,
+    ) {
+        if let Some(s) = self.sessions.get_mut(session_id) {
+            s.commands.sending(session_id, command_id, action, now);
+        }
+    }
+
+    pub fn command_not_sent(&mut self, session_id: &str, command_id: &str) {
+        if let Some(s) = self.sessions.get_mut(session_id) {
+            s.commands.not_sent(command_id);
+        }
+    }
+
+    /// This app's commands the hub hasn't acknowledged, to send again.
+    pub fn unheard_commands(&self) -> Vec<ClientMsg> {
+        self.sessions
+            .values()
+            .flat_map(|s| s.commands.unheard())
+            .collect()
     }
 
     pub fn has_session(&self, session_id: &str) -> bool {
@@ -379,6 +454,8 @@ pub struct TranscriptHead {
     /// The kept rows start after the conversation did.
     pub cut: bool,
     pub first_ms: Option<u64>,
+    /// The session's prompts not yet started.
+    pub waiting_prompts: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -856,6 +933,7 @@ mod tests {
                 Item::Prompt { .. } => "prompt".into(),
                 Item::Reply { .. } => "reply".into(),
                 Item::Notice { text, .. } => format!("notice:{text}"),
+                Item::Command { action, .. } => format!("command:{action}"),
             })
             .collect();
         assert_eq!(

@@ -2,13 +2,14 @@
 //! `mobile_entry_point`; `src/main.rs` runs the same app on the desktop.
 
 pub mod board;
+pub mod commands;
 pub mod hubs;
 pub mod transcript;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use claude_hub::protocol::Answers;
+use claude_hub::protocol::{Action, Answers};
 use tauri::{Emitter, Manager, State};
 
 use crate::hubs::{BoardView, Hubs, TranscriptKey};
@@ -68,6 +69,18 @@ fn answer(
     answers: Answers,
 ) -> Result<(), String> {
     hubs.answer(&hub_id, &session_id, &question_id, answers)
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Sends a prompt, an abort or a note to a subagent; returns the command's id.
+#[tauri::command]
+fn command(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    session_id: String,
+    action: Action,
+) -> Result<String, String> {
+    hubs.command(&hub_id, &session_id, action)
         .map_err(|e| format!("{e:#}"))
 }
 
@@ -134,6 +147,7 @@ pub fn run() {
             open_transcript,
             close_transcript,
             answer,
+            command,
             hub_of_session,
             take_link,
         ])
