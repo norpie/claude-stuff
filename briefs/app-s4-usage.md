@@ -105,4 +105,57 @@ a copy of `state.json` and a backup of `usage.db` taken through Python's sqlite3
 - The readout: a tap on the chart shows the hour's figures ("Thu 09:00 … Claude Code here 12.2%,
   Measured 15%") and stays after the finger lifts.
 - Changed after the first look: the chart title wrapped beside the window pager ("This window, by
-  model"), now "By model" / "Earlier, by model"; unavailable is amber rather than red.
+  model"), now "By model" / "Earlier"; unavailable is amber rather than red.
+- Several hubs: `no-daemon`'s directory given the same `usage.db` and a `state.json` an hour older
+  (15%): the home line still showed one reading (33%), and its row on the screen said "same account as
+  usage-test, read 1 h 4 min ago". Then a `state.json` with another weekly reset (61%, Sun 13:00): two
+  home rows named by machine, and tabs on the screen.
+- Found and fixed in ac00dfc: the screen kept the tab's position, so an account that became fresher
+  took the tab over; the pick now follows the hub, and a home row opens its own account. The
+  unavailable home line printed `[object HTMLSpanElement]` (the `el` helper takes text, not a child); it
+  now names each machine's reason ("Usage unavailable. no-daemon: no usage daemon; usage-test: no usage
+  daemon."). The chart's title and pager no longer wrap ("22 Nov – 29 Nov" had).
+- Unavailable: both `state.json` files moved away: the home line gave the reasons, the screen "Usage is
+  unavailable: no machine sent figures", the header "No data", and each machine's reason in amber.
+  Moved back: the figures were back within about 2 s.
+- Light mode (`cmd uimode night no`, put back to `yes`): the home line, tabs, hero, chart and an
+  earlier week (Fable 5.1 in amber) all read well. Paging back and forth works.
+- A Spotify promotion came to the front once while I drove the phone (22:09); I didn't touch it and
+  brought the app back with `monkey`, checking the foreground app before taps after that.
+- Teardown: both test hubs removed in the app (their readings went with them; the user's `jupiter`
+  left), both hubs stopped by PID. The user's service, daemon and sessions untouched. The app on the
+  phone is this branch's build (ac00dfc).
+
+### Lint and tests (22:14)
+
+Lint clean; `cargo nextest run --workspace`: 513 passed.
+
+### What the user should try
+
+Once the hub service runs hub stage 8 (the deployed `jupiter` hub sends no usage yet): the weekly line
+under the home screen's title; tap it for the usage screen; drag a finger along the chart for the
+readout, page to earlier weeks with ‹ ›, and compare with the desktop window.
+
+### Open
+
+- The user's own hub wasn't tried: its service predates hub stage 8 and sends no usage.
+- "Same account" is judged by the weekly reset time (within 10 minutes): two accounts resetting within
+  the same 10 minutes would show as one.
+- The page gets ~110 KB per usage change per account (at most every 5 minutes); not measured for jank.
+- Ages use the phone's clock; the chart's "now" is the hub's read time (`generated_at`), as on the
+  desktop, so the series and forecast start there.
+
+### Lines for `docs/code.md`
+
+Under `crates/claude-app/`:
+
+- `src/usage.rs`: plan usage from the hubs: `Reading` (a hub's last `UsageInfo`, its `fetched_at` and
+  weekly reset read out), `choose` (the freshest reading per account, accounts told apart by the
+  weekly reset time; each hub's role: shown, older, ended, unavailable, unheard) into `UsageView`.
+- `ui/usage.js`: the home screen's usage line and the usage screen (`#usage`): the desktop window's
+  hero, chart, pace and projects (copied from `crates/claude-usage-app/ui/app.js`), one tab per
+  account, and what each machine sent.
+
+And amend: `src/hubs.rs` keeps each hub's last usage (`Hubs::usage`, `take_usage_change`);
+`src/lib.rs` the `usage` command and event; `ui/style.css` the chart palette and the desktop rules
+scoped under `.usage`.
