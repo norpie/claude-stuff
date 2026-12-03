@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="style.css">
 <script src="transcript.js" defer></script>
 <script src="start.js" defer></script>
+<script src="usage.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -17,6 +18,8 @@
     <h1>Sessions</h1>
     <span class="live" id="live"><span class="live-dot"></span><span id="live-text">No hub</span></span>
   </header>
+
+  <button class="card usage-line" id="usage-line" hidden></button>
 
   <section class="card inbox-card" id="inbox-card">
     <div class="card-head">
@@ -77,6 +80,49 @@
     <h1>Starting a session</h1>
   </header>
   <div class="n-body" id="st-body"></div>
+</main>
+
+<main class="screen usage" id="usage" hidden>
+  <header class="titlebar">
+    <button class="back" data-back aria-label="Back">&#8249;</button>
+    <h1>Usage</h1>
+    <span class="live" id="u-live"><span class="live-dot"></span><span id="u-live-text"></span></span>
+  </header>
+  <nav class="u-tabs" id="u-tabs" hidden></nav>
+
+  <section class="hero" id="u-hero"></section>
+
+  <section class="card chart-card">
+    <div class="card-head">
+      <h2 id="u-chart-title">By model</h2>
+      <div class="nav">
+        <button class="nav-btn" id="u-prev" aria-label="Previous window">&#8249;</button>
+        <span class="nav-label" id="u-window-label"></span>
+        <button class="nav-btn" id="u-next" aria-label="Next window">&#8250;</button>
+      </div>
+    </div>
+    <div class="legend" id="u-legend"></div>
+    <div class="plot" id="u-plot">
+      <svg id="u-chart" role="img" aria-label="Cumulative usage per model"></svg>
+      <svg id="u-strip" role="img" aria-label="Usage per hour"></svg>
+      <div class="tip" id="u-tip" hidden></div>
+    </div>
+  </section>
+
+  <section class="card u-more">
+    <h2>Pace</h2>
+    <dl class="facts" id="u-facts"></dl>
+  </section>
+
+  <section class="card u-more">
+    <h2>Projects</h2>
+    <ol class="bars" id="u-projects"></ol>
+  </section>
+
+  <section class="card">
+    <h2>Machines</h2>
+    <ul class="machines u-sources" id="u-sources"></ul>
+  </section>
 </main>
 
 <main class="transcript" id="session" hidden>

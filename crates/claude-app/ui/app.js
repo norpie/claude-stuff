@@ -268,6 +268,7 @@ function render() {
   renderBoard();
   renderMachines();
   NewSession.onBoard();
+  Usage.tick();
   followLink();
 }
 
@@ -284,6 +285,7 @@ function route() {
   }
   const transcript = Transcript.parse(hash);
   NewSession.routed(hash);
+  Usage.routed(hash);
   $("home").hidden = !(hash === "" || hash === "#");
   $("pair").hidden = !(hash === "#pair" || hash === "#scan");
   $("session").hidden = !transcript;
@@ -411,12 +413,17 @@ document.addEventListener("visibilitychange", () => {
 // Relative times ("5 min ago", how long a question has waited) age without an update.
 setInterval(() => {
   if (location.hash === "" || location.hash === "#") { renderInbox(); renderBoard(); }
+  Usage.tick();
 }, 30000);
 
 Transcript.onHead(renderTranscriptHead);
 listen("board", (e) => { board = e.payload; render(); });
 listen("transcript", (e) => Transcript.apply(e.payload));
 listen("link", () => checkLink());
+// The first answer can come after a newer event.
+let usageHeard = false;
+listen("usage", (e) => { usageHeard = true; Usage.receive(e.payload); });
+invoke("usage").then((u) => { if (!usageHeard) Usage.receive(u); });
 invoke("board").then((b) => { board = b; render(); });
 if (location.hash) history.replaceState(null, "", location.pathname);
 route();

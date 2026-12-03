@@ -13,6 +13,15 @@
   --good: #4F7A2B;
   --warn: #A8761A;
   --crit: #B7432C;
+  --grid: #E9E6DD;
+  --fill-alpha: .24;
+
+  --m-opus: #C95F3A;
+  --m-fable: #3A78BF;
+  --m-fable-old: #B8861C;
+  --m-haiku: #9A5FB8;
+  --m-sonnet: #5A8A30;
+  --m-other: #8F8C83;
 
   --serif: "Source Serif 4", "Tiempos Text", Georgia, serif;
   --sans: "Inter", system-ui, sans-serif;
@@ -24,6 +33,9 @@
     --desk: #141413; --surface: #262624; --card: #2D2D2A; --ink: #F3F1EA; --ink-2: #B5B2A8;
     --ink-3: #85827A; --rule: #3A3935; --accent: #E0784F;
     --accent-soft: rgba(224, 120, 79, .18); --good: #8DB860; --warn: #D9A13A; --crit: #E8775C;
+    --grid: #34332F; --fill-alpha: .26;
+    --m-opus: #E0784F; --m-fable: #5B95D8; --m-fable-old: #C2922F; --m-haiku: #B07FD0;
+    --m-sonnet: #78A848; --m-other: #85827A;
   }
 }
 
@@ -394,3 +406,99 @@ html.in-transcript, html.in-transcript body { overflow: hidden; }
   white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
 .st-more summary { color: var(--ink-2); font-size: 13px; }
 .st-more[open] summary { margin-bottom: 8px; }
+
+/* Usage: the line on the home screen */
+.usage-line { display: flex; flex-direction: column; gap: 10px; width: 100%; border: 0; text-align: left; padding: 12px 16px 14px; }
+.uh-row { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 12px; }
+.uh-label { grid-column: 1 / -1; color: var(--ink-2); font-size: 12.5px; }
+.uh-stale { color: var(--warn); }
+.uh-num { font: 500 30px/1 var(--serif); letter-spacing: -.6px; display: flex; align-items: baseline; gap: 6px; }
+.uh-pct { font-size: 16px; color: var(--ink-2); letter-spacing: 0; margin-left: -4px; }
+.uh-proj { font: 500 16px/1 var(--serif); color: var(--ink-2); letter-spacing: 0; }
+.uh-side { color: var(--ink-2); font-size: 13px; text-align: right; }
+.uh-side strong { color: var(--ink); font-weight: 600; }
+.uh-meter { grid-column: 1 / -1; position: relative; height: 6px; border-radius: 3px; background: var(--surface); margin-top: 6px; }
+.uh-meter i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--accent); }
+.uh-meter b { position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--ink); }
+.uh-none { color: var(--ink-3); font-size: 13.5px; grid-column: 1 / -1; }
+.usage-line.off { padding: 12px 16px; }
+
+/* Usage: the screen, as the desktop usage window (crates/claude-usage-app/ui/style.css) */
+.usage { gap: 14px; }
+.usage.failed .chart-card, .usage.failed .u-more { display: none; }
+.u-tabs { display: flex; gap: 6px; overflow-x: auto; }
+.u-tab { border: 1px solid var(--rule); background: transparent; border-radius: 999px; padding: 6px 14px; font-size: 13.5px; color: var(--ink-2); }
+.u-tab.on { background: var(--accent-soft); border-color: transparent; color: var(--accent); font-weight: 500; }
+
+.usage .hero { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; align-items: end; padding: 2px 2px 0; }
+.usage .hero-label { grid-column: 1 / -1; color: var(--ink-2); font-size: 13px; }
+.usage .hero-num { font: 500 52px/0.95 var(--serif); letter-spacing: -1.2px; display: flex; align-items: baseline; gap: 10px; }
+.usage .hero-num .pct { font-size: 26px; letter-spacing: 0; color: var(--ink-2); margin-left: -6px; }
+.usage .hero-num .arrow { font: 400 22px/1 var(--serif); color: var(--ink-3); letter-spacing: 0; }
+.usage .hero-num .proj { font: 500 26px/1 var(--serif); color: var(--ink-2); letter-spacing: -.3px; }
+.usage .hero-side { text-align: right; color: var(--ink-2); font-size: 13px; line-height: 1.5; }
+.usage .hero-side strong { color: var(--ink); font-weight: 600; }
+.usage .meter { grid-column: 1 / -1; position: relative; height: 8px; border-radius: 4px; background: var(--card); margin-top: 8px; }
+.usage .meter-fill { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--accent); }
+.usage .meter-proj { position: absolute; top: 0; bottom: 0; border-radius: 0 4px 4px 0;
+  background: repeating-linear-gradient(135deg, var(--accent-soft) 0 3px, transparent 3px 6px), var(--accent-soft); }
+.usage .meter-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--ink); }
+.usage .hero-label.next { margin-top: 12px; }
+.usage .hero-num.wide { grid-column: 1 / -1; font-size: 32px; letter-spacing: -.6px; gap: 7px; }
+.usage .hero-num.wide .pct { font-size: 17px; margin-left: -4px; }
+.usage .hero-num.wide .arrow { font-size: 15px; }
+.usage .hero-num.wide .proj { font-size: 17px; }
+
+.usage .card h2 { margin: 0 0 10px; }
+.usage .card-head { align-items: center; margin-bottom: 0; }
+.usage .card-head h2 { margin: 0; }
+.usage .nav { display: inline-flex; align-items: center; gap: 2px; color: var(--ink-2); font-size: 13px; }
+.usage .nav-btn { border: 0; background: transparent; width: 36px; height: 36px; border-radius: 8px;
+  font-size: 22px; line-height: 1; color: var(--ink-2); }
+.usage .nav-btn:active:not(:disabled) { background: var(--surface); color: var(--ink); }
+.usage .nav-btn:disabled { opacity: .3; }
+.usage .nav-label { min-width: 96px; text-align: center; }
+
+.usage .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 6px; font-size: 12.5px; color: var(--ink-2); }
+.usage .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.usage .legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.usage .legend b { color: var(--ink); font-weight: 500; }
+.usage .legend .ref i { height: 0; border-radius: 0; border-top: 1.5px solid var(--ink-2); width: 12px; }
+.usage .legend .fc i { height: 0; border-radius: 0; border-top: 1.5px dashed var(--accent); width: 12px; }
+
+.usage .plot { position: relative; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.usage .plot svg { display: block; width: 100%; overflow: visible; }
+#u-chart { height: 240px; }
+#u-strip { height: 44px; margin-top: 4px; }
+.usage .axis text, .usage .strip-label { fill: var(--ink-3); font: 10.5px var(--sans); }
+.usage .grid line { stroke: var(--grid); stroke-width: 1; }
+.usage .limit-line { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 2 3; }
+.usage .reading { fill: none; stroke: var(--ink-2); stroke-width: 1.4; stroke-linejoin: round; }
+.usage .forecast { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 4 3; }
+.usage .forecast-band { fill: var(--accent-soft); }
+.usage .now-dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+.usage .cross { stroke: var(--ink-2); stroke-width: 1; }
+
+.usage .tip { position: absolute; pointer-events: none; z-index: 2;
+  min-width: 170px; padding: 8px 10px; border-radius: 9px;
+  background: var(--surface); color: var(--ink); font-size: 12px;
+  box-shadow: 0 8px 24px -6px rgba(0,0,0,.22), 0 0 0 1px var(--rule); }
+.usage .tip-time { color: var(--ink-2); margin-bottom: 4px; }
+.usage .tip-row { display: flex; align-items: center; gap: 6px; }
+.usage .tip-row i { width: 8px; height: 8px; border-radius: 2px; }
+.usage .tip-row span:nth-child(2) { flex: 1; color: var(--ink-2); }
+.usage .tip-row.total { border-top: 1px solid var(--rule); margin-top: 4px; padding-top: 4px; }
+.usage .tip-row.total span:nth-child(2) { color: var(--ink); }
+.usage .tip small { color: var(--ink-3); }
+
+.usage .bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.usage .bars li { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; font-size: 13px; }
+.usage .bars .name { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage .bars .val { color: var(--ink-2); }
+.usage .bars .track { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--surface); }
+.usage .bars .track span { display: block; height: 100%; border-radius: 2px; background: var(--ink-2); opacity: .7; }
+.usage .bars li:first-child .track span { background: var(--accent); opacity: 1; }
+.usage .facts { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 7px 10px; font-size: 13px; }
+.usage .facts dt { color: var(--ink-2); }
+.usage .facts dd { margin: 0; text-align: right; color: var(--ink); }
+.usage .hero .empty { grid-column: 1 / -1; padding: 18px 0 6px; font-size: 14px; }
