@@ -295,11 +295,13 @@ pub fn row_from_line(line: &[u8], agent_id: Option<&str>) -> Option<Row> {
             m.get("name").and_then(Value::as_str).map(String::from),
             m.get("content"),
         ),
-        None => (
-            None,
-            o.get("subtype").and_then(Value::as_str).map(String::from),
-            o.get("content"),
-        ),
+        None => {
+            let subtype = o.get("subtype").and_then(Value::as_str);
+            // A local command's notice goes to the model as a user message, so the mod sees it with
+            // that role (2.1.332); the other notices have none.
+            let role = (subtype == Some("local_command")).then_some("user");
+            (role, subtype.map(String::from), o.get("content"))
+        }
     };
     let role = match role {
         Some("user") => Role::User,
@@ -307,6 +309,11 @@ pub fn row_from_line(line: &[u8], agent_id: Option<&str>) -> Option<Row> {
         _ => Role::System,
     };
     let blocks = match content {
+        Some(Value::String(text)) if kind == "user" => {
+            vec![text_block(
+                &typed_command(text).unwrap_or_else(|| text.clone()),
+            )]
+        }
         Some(Value::String(text)) => vec![text_block(text)],
         Some(Value::Array(blocks)) => blocks.iter().map(convert_block).collect(),
         _ => Vec::new(),
@@ -325,6 +332,30 @@ pub fn row_from_line(line: &[u8], agent_id: Option<&str>) -> Option<Row> {
         is_meta: truthy(o.get("isMeta")),
         name,
         blocks,
+    })
+}
+
+/// A slash command the user typed that the model sees (`/compact`) is filed as its
+/// `<command-name>` record, but reaches `session.append` as the typed line.
+fn typed_command(text: &str) -> Option<String> {
+    // Each tag in turn, with only whitespace between them: returns the tag's text and the rest.
+    fn tag<'a>(s: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
+        let rest = s.trim_start().strip_prefix(&format!("<{name}>"))?;
+        let close = format!("</{name}>");
+        let end = rest.find(&close)?;
+        Some((&rest[..end], &rest[end + close.len()..]))
+    }
+    let (name, rest) = tag(text, "command-name")?;
+    let (_, rest) = tag(rest, "command-message")?;
+    let (args, rest) = tag(rest, "command-args")?;
+    if !rest.trim().is_empty() || !name.starts_with('/') {
+        return None;
+    }
+    let args = args.trim();
+    Some(if args.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name} {args}")
     })
 }
 
@@ -705,6 +736,35 @@ mod tests {
                 truncated: false
             }]
         );
+        let local = json!({"type": "system", "subtype": "local_command", "uuid": "s2",
+                           "content": "<local-command-stdout>ok</local-command-stdout>"});
+        let row = row_from_line(local.to_string().as_bytes(), None).unwrap();
+        assert_eq!(
+            (row.role, row.name.as_deref()),
+            (Role::User, Some("local_command"))
+        );
+
+        let typed = |args: &str| {
+            let content = format!(
+                "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args>{args}</command-args>"
+            );
+            let line = json!({"type": "user", "uuid": "c1",
+                              "message": {"role": "user", "content": content}});
+            match &row_from_line(line.to_string().as_bytes(), None)
+                .unwrap()
+                .blocks[0]
+            {
+                Block::Text { text, .. } => text.clone(),
+                other => panic!("not text: {other:?}"),
+            }
+        };
+        assert_eq!(typed(""), "/compact");
+        assert_eq!(typed("keep it very short"), "/compact keep it very short");
+        assert_eq!(
+            typed("x</command-args> and more"),
+            "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args>x</command-args> and more</command-args>"
+        );
+
         let meta = json!({"type": "user", "uuid": "m1", "isMeta": true,
                           "message": {"role": "user", "content": []}});
         assert!(
