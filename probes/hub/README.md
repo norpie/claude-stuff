@@ -38,7 +38,8 @@ them all; `hub.py ctl release` answers every held `/poll` with `{"cmd": "noop"}`
 | `check_hold` | `0` | Seconds to hold such a check in all. |
 | `check_chunk` | `0` | When set, the hub answers `{"decision":"wait"}` after this many seconds and the mod asks again, so no single fetch passes the host's 30 s cap. |
 | `check_answer` | `pass` | `allow`, `deny`, `ask`, or `pass` (the mod hands up the engine's own verdict). |
-| `ask_mode` | `pass` | For `AskUserQuestion` at `tool.call`: `pass` (the dialog runs), `result` (the hook answers in the tool's place), `prefill` (the hook fills the input's `answers` and calls `next`). |
+| `ask_mode` | `pass` | For `AskUserQuestion` at `tool.call`: `pass` (the dialog runs), `result` (the hook answers in the tool's place), `prefill` (the hook fills the input's `answers` and calls `next`), `race` (the dialog runs while the hub holds `/ask-wait`; the first answer wins). |
+| `ask_hold` | `15` | In `race`, seconds the hub holds `/ask-wait` before answering. |
 | `ask_answer` | `null` | The answers for `result` and `prefill`: `{"<question text>": "<label>"}`; `null` picks each question's last option. |
 
 ## Reading the log
