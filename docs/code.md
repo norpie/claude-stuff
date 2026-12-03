@@ -33,23 +33,26 @@
 - `contrib/waybar/`: the waybar module entry (a click toggles the window) and its CSS.
 - `contrib/hyprland/`: the window rule for the usage window (float, size, bottom-right above the bar).
 - `plugins/hub/`: the mod that reports a session to the local hub (`hooks/register.ts`), listed in
-  `.claude-plugin/marketplace.json`.
+  `.claude-plugin/marketplace.json`; its `tool.call` races `AskUserQuestion`'s dialog against the hub.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
   - `src/protocol.rs`: the wire types (mod side: `Hello`, `EventBatch`, `ModEvent`, `Row`, `AgentInfo`;
     client side: `ServerMsg`, `Event`, `SessionState`), shared with the app.
   - `src/state.rs`: sessions, agents, rows (200 per conversation, deduplicated by uuid), the numbered event
-    buffer (2000), liveness sweep; no I/O, every call takes `now_ms`.
+    buffer (2000), liveness sweep; no I/O, every call takes `now_ms`. Also each session's open questions and
+    the last settled ones (`ask`, `ask_status`, `ask_ended`, `answer`, `AnswerError`); a question is abandoned
+    on a dropped ask, a new mod copy's hello, the session's end, or 10 s with no ask.
   - The library's `server` feature (default) gates the daemon, `watch` and the binary; without it the library
     is `protocol`, `pairing` and `client`, and builds for Android.
   - `src/pairing.rs`: the pairing payload (`claude-hub://pair?...`), `Pairing::parse`/`to_uri`, `Fingerprint`.
   - `src/client.rs`: the client library: pinned-fingerprint TLS, `race` over addresses, `connect_one`, `pair`,
-    `Credentials`, and `Client` (token rotation, reconnect, resume).
+    `Credentials`, and `Client` (token rotation, reconnect, resume; `outbox()` for messages to the hub).
   - `src/server/mod.rs`: `serve(Config)`: the mod's HTTP router on a Unix socket (`/mod/hello`, `/mod/events`,
-    `/mod/poll` held 25 s), the client listener, sweep and title timers.
+    `/mod/poll` held 25 s, `/mod/ask` held up to the same and woken by any closed question), the client
+    listener, sweep and title timers.
   - `src/server/clients.rs`: the TLS listener and the per-connection protocol (pair/auth, `Welcome`, resume or
-    snapshot, revocation).
+    snapshot, revocation, `answer` messages after the login).
   - `src/server/admin.rs`: `/admin/pair`, `/admin/clients`, `/admin/revoke` on the local socket;
     `src/server/ctl.rs` the CLI side of `pair` and `clients` (requests, table, QR text).
   - `src/server/devices.rs`: devices, pairing codes and token rotation; `clients.json`.
@@ -57,13 +60,25 @@
   - `src/server/addresses.rs`: configured or detected addresses (LAN, then Tailscale).
   - `src/server/config.rs`: `config.toml`, state dir defaults, atomic writes.
   - `src/title.rs`: the session's name from its transcript's `custom-title`/`ai-title` rows, read incrementally.
-  - `src/watch.rs`: the test client: pairs from the payload, keeps its token in a file, resumes on reconnect (SIGUSR1 drops the connection); `lines()` formats messages.
+  - `src/watch.rs`: the test client: pairs from the payload, keeps its token in a file, resumes on reconnect (SIGUSR1 drops the connection), open questions, `answer <id> <answer>[ || ...]` on stdin (option
+    numbers stand for labels); `lines()` formats messages.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
-  window of the same page. `src/lib.rs` the entry point (`run`, also the desktop binary's), `ui/` the static
-  page (the usage window's palette and fonts, copied), `gen/android/` Tauri's Android project (committed;
-  changed from the template: `MainActivity.kt` insets, themes, icons, `gradle.properties`), `icons/icon.png`
-  the source of the icons.
+  window of the same page. `icons/icon.png` the source of the icons.
+  - `src/lib.rs`: the entry point (`run`, also the desktop binary's); Tauri commands `board`, `pair`,
+    `remove_hub`, `reconnect`; the `board` event (coalesced, 100 ms); the barcode-scanner plugin on Android.
+  - `src/hubs.rs`: the paired hubs: credentials per hub in `<app data>/hubs/<hub id>.json`
+    (`CLAUDE_APP_DATA_DIR` overrides the data dir on desktop), one `claude_hub::client::Client` task per hub,
+    each hub's status, `reconnect` (on resume and `online`), and the `BoardView` sent to the page.
+  - `src/board.rs`: one hub's sessions and agents from its messages (no transcript rows), and the session and
+    agent views (project name, agent tree, finished agents folded).
+  - `ui/`: the static page (the usage window's palette and fonts, copied); `app.js` the board, machines,
+    pairing (scan on Android, paste everywhere), session placeholder; screens by URL hash for Android's back.
+  - `tests/hubs.rs`: the app's hub side against a real hub on loopback.
+  - `gen/android/`: Tauri's Android project, committed. Changed from the template: `MainActivity.kt` (insets,
+    and requesting `ACCESS_LOCAL_NETWORK`, without which Android 17 blocks LAN connections), themes, icons,
+    `gradle.properties`, the manifest's permissions, ML Kit keep rules in `app/proguard-rules.pro` (R8 broke
+    the scanner). `capabilities/android.json` grants the scanner on Android only.
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by
   `wrapGAppsHook3`; `claude-notify.nix`), the home-manager modules
   (`home-manager.nix` for `services.claude-usage`, `home-manager-notify.nix` for `services.claude-notify`,
