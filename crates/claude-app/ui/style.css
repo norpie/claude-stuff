@@ -192,7 +192,7 @@ html.in-transcript, html.in-transcript body { overflow: hidden; }
 .t-agent-head .text-btn { flex: none; font-size: 13px; }
 
 .t-body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
-.t-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+.t-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; overflow-anchor: none; }
 .t-start, .t-end { padding: 10px 16px; text-align: center; color: var(--ink-3); font-size: 12.5px; }
 .t-start p, .t-end p { margin: 0; }
 .t-start .cut { color: var(--warn); }

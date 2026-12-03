@@ -54,6 +54,7 @@ function toast(text, ms = 3500) {
 
 const Transcript = (() => {
   const OVERSCAN = 900; // px rendered above and below the visible part
+  const OLDER_AHEAD = 2; // screens from the top at which the next older page is asked for
   const scroller = $("t-scroll");
   const list = $("t-list");
   const topPad = h("div", { class: "t-pad" });
@@ -75,6 +76,7 @@ const Transcript = (() => {
   let unseen = 0;
   let frame = 0;
   let followNext = true;
+  let askedAt = -1; // the rev an older page was last asked for at
   let onHead = () => {};
 
   function estimate(item) {
@@ -129,17 +131,24 @@ const Transcript = (() => {
   // Renders the items on screen and near it, keeping what the user looks at in place.
   // `follow`: keep to the bottom when the view is there. Renders caused by the user scrolling
   // never do, or a drag that starts near the bottom would be pulled back down.
-  function render(follow = true) {
+  // `pin`: { index, within } keeps item `index` at `within` px above the view's top, for when the
+  // items above it changed (an older page arrived) and the rendered nodes no longer say where it is.
+  function render(follow = true, pin = null) {
     frame = 0;
     if (!key) return;
     computeOffsets();
+    if (pin) {
+      // Room for the new position before the pads are set again, or the scroll would be clamped.
+      bottomPad.style.height = `${offsets[items.length]}px`;
+      scroller.scrollTop = list.offsetTop + offsets[pin.index] + pin.within;
+    }
     const listTop = list.offsetTop;
     const top = scroller.scrollTop - listTop;
     const view = scroller.clientHeight;
 
     // The anchor: the first rendered node still visible at the top.
     let anchor = null, anchorTop = 0;
-    if (!stick) {
+    if (!stick && !pin) {
       const scrollerTop = scroller.getBoundingClientRect().top;
       for (const child of list.children) {
         if (child === topPad || child === bottomPad) continue;
@@ -180,7 +189,9 @@ const Transcript = (() => {
     topPad.style.height = `${offsets[first]}px`;
     bottomPad.style.height = `${offsets[items.length] - offsets[last + 1 > items.length ? items.length : last + 1]}px`;
 
-    if (stick && follow) {
+    if (pin) {
+      scroller.scrollTop = list.offsetTop + offsets[pin.index] + pin.within;
+    } else if (stick && follow) {
       scroller.scrollTop = scroller.scrollHeight;
     } else if (anchor && anchor.isConnected) {
       const moved = anchor.getBoundingClientRect().top - anchorTop;
@@ -222,7 +233,17 @@ const Transcript = (() => {
     stick = atBottom();
     if (stick) { unseen = 0; $("t-latest").hidden = true; }
     schedule(false);
+    wantOlder();
   }, { passive: true });
+
+  // Asks for the next older page when the top is near and there may be one.
+  function wantOlder() {
+    if (!key || !loaded || !head || !head.older || head.older.state !== "more") return;
+    if (!head.session.live || askedAt === rev) return;
+    if (scroller.scrollTop - list.offsetTop > OLDER_AHEAD * scroller.clientHeight) return;
+    askedAt = rev;
+    invoke("load_older", { key }).catch(() => {});
+  }
   // The composer growing (a longer text, the abort confirmation) shrinks the list without a
   // window resize.
   new ResizeObserver(() => schedule()).observe(scroller);
@@ -249,23 +270,39 @@ const Transcript = (() => {
       return;
     }
     const before = items.length;
+    // What the user looks at, to keep in place when items above it change.
+    let pin = null;
+    if (loaded && !stick && delta.base !== 0 && items.length) {
+      computeOffsets();
+      const y = scroller.scrollTop - list.offsetTop;
+      const i = indexAt(Math.max(0, y));
+      pin = { id: items[i].id, index: i, within: y - offsets[i] };
+    }
     if (delta.base === 0) {
       items = [];
       heights = [];
       nodes.clear();
     }
-    const old = items.slice(delta.from);
-    items.splice(delta.from, items.length - delta.from, ...delta.items);
-    heights.length = delta.from;
-    delta.items.forEach((it, j) => {
+    const tail = delta.base === 0 ? 0 : delta.tail;
+    const keepFrom = items.length - tail;
+    const old = items.slice(delta.from, keepFrom);
+    const fresh = delta.items.map((it, j) => {
       const prev = old[j];
       const cached = nodes.get(it.id);
       // A changed item keeps its measured height until it is measured again.
-      heights.push(prev && prev.id === it.id && cached ? cached.node.offsetHeight || estimate(it) : estimate(it));
+      return prev && prev.id === it.id && cached ? cached.node.offsetHeight || estimate(it) : estimate(it);
     });
-    for (const it of old) if (!items.includes(it)) {
+    items.splice(delta.from, keepFrom - delta.from, ...delta.items);
+    heights.splice(delta.from, keepFrom - delta.from, ...fresh);
+    // The page's items are new objects: a replaced one's node is never reused.
+    for (const it of old) {
       const c = nodes.get(it.id);
       if (c && c.item === it) { c.node.remove(); nodes.delete(it.id); }
+    }
+    if (pin) {
+      if (pin.index >= keepFrom) pin.index += items.length - before;
+      else if (pin.index >= delta.from) pin.index = items.findIndex((it) => it.id === pin.id);
+      if (pin.index < 0 || pin.index >= items.length) pin = null;
     }
     offsetsStale = true;
     rev = delta.rev;
@@ -277,14 +314,16 @@ const Transcript = (() => {
     if (!loaded) {
       loaded = true;
       if (!seekTarget()) { stick = true; render(); }
+      wantOlder();
       return;
     }
     if (seekTarget()) return;
-    if (!stick && delta.base !== 0 && items.length > before) {
+    if (!stick && delta.base !== 0 && tail === 0 && items.length > before) {
       unseen += items.length - before;
       $("t-latest").hidden = false;
     }
-    render();
+    render(true, pin);
+    wantOlder();
   }
 
   function renderStart() {
@@ -293,15 +332,36 @@ const Transcript = (() => {
       el.replaceChildren(h("p", {}, "This session is no longer on the hub."));
       return;
     }
+    const older = head.older || { state: "start" };
+    if (older.state === "refused") {
+      const why = OLDER_REASONS[older.reason] || older.reason || "refused";
+      el.replaceChildren(
+        h("p", { class: "cut" }, `Earlier messages can't be loaded: ${why}.`),
+        h("button", { class: "text-btn", onclick: () => invoke("load_older", { key }).catch((e) => toast(String(e))) }, "Try again"));
+      return;
+    }
+    if (older.state !== "start") {
+      el.replaceChildren(head.session.live
+        ? h("p", { class: "working" }, h("i"), items.length ? "Loading earlier messages" : "Loading")
+        : h("p", {}, "Earlier messages load once the machine is back online."));
+      return;
+    }
     if (!items.length) {
       el.replaceChildren(h("p", {}, head.agent || key.agent_id ? "Nothing from this agent yet." : "Nothing in this session yet."));
       return;
     }
     const when = head.first_ms ? clock(head.first_ms) : "";
-    el.replaceChildren(head.cut
-      ? h("p", { class: "cut" }, `Earlier messages aren't kept on the hub. This starts at ${when}.`)
-      : h("p", {}, `Start of the ${key.agent_id ? "agent's work" : "session"} · ${when}`));
+    el.replaceChildren(h("p", {}, `Start of the ${key.agent_id ? "agent's work" : "session"} · ${when}`));
   }
+
+  const OLDER_REASONS = {
+    unknown_session: "the hub can't find this session's transcript",
+    unknown_agent: "the hub can't find this agent's transcript",
+    unknown_row: "the hub can't find where these messages are in the transcript",
+    read_failed: "the hub couldn't read the transcript",
+    bad_request: "the hub couldn't read the request",
+    no_answer: "the hub didn't answer; it may be older than this app",
+  };
 
   function renderEnd() {
     const el = $("t-end");
@@ -636,6 +696,7 @@ const Transcript = (() => {
     stick = true;
     unseen = 0;
     loaded = false;
+    askedAt = -1;
     target = question || null;
     invoke("open_transcript", { key: k });
   }
