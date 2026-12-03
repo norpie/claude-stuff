@@ -65,18 +65,23 @@
   - `src/server/start.rs`: starting sessions: `StartConfig` (roots, models, tmux, the `claude` line),
     `request` and `run` (session id made by the hub, a window in the hub's tmux session, the line typed into
     the user's shell, then waiting for the hello: `ready`, `untrusted` from the trust dialog, or
-    `no_hello`), `Starts` (the last 64). Under systemd the tmux server is started in a scope of its own
+    `no_hello`), `Starts` (the last 64); answers the trust dialog in its own starts (`auto_trust`: Down,
+    look again, Enter only on Yes). Under systemd the tmux server is started in a scope of its own
     (tmux makes panes `PartOf` the server's unit, so stopping the hub would kill them).
+  - `src/server/usage.rs`: the `claude-usage` daemon's figures for clients: `UsageConfig`, `load`
+    (`claude_usage::view::load` into JSON, or `no_daemon`/`read_failed`), `run` (watches the dir for
+    `state.json`, and its parent while it's missing; debounced, plus a 60 s tick; sends only a changed reading).
   - `src/server/clients.rs`: the TLS listener and the per-connection protocol (pair/auth, `Welcome`, resume or
     snapshot, revocation, `answer`, `command` and `history` messages after the login (history read on a blocking
     thread, two at a time per connection), recent commands after the catch-up); `roots`, `folder`, `create_folder` (blocking threads)
-    and `start`, with start changes forwarded to every client.
+    and `start`, with start changes forwarded to every client; the usage after the catch-up and on each change, and
+    `usage` answered.
   - `src/server/admin.rs`: `/admin/pair`, `/admin/clients`, `/admin/revoke` on the local socket;
     `src/server/ctl.rs` the CLI side of `pair` and `clients` (requests, table, QR text).
   - `src/server/devices.rs`: devices, pairing codes and token rotation; `clients.json`.
   - `src/server/tls.rs`: the hub's certificate, key and id in the state dir.
   - `src/server/addresses.rs`: configured or detected addresses (LAN, then Tailscale).
-  - `src/server/config.rs`: `config.toml` (also the start keys, `FileConfig::start_config`), state dir
+  - `src/server/config.rs`: `config.toml` (also the start keys, `FileConfig::start_config`, and `auto_trust`, `usage_dir`, `usage_windows`), state dir
     defaults, atomic writes. `serve_with(Config, Options)` in `server/mod.rs` takes the start options.
   - `src/history.rs`: older rows on demand: a transcript line as the row the mod sends (`row_from_line`, the
     mod's `convertAppended` in Rust), pages read backwards from the end or from a row (`Anchors` keeps where
@@ -125,7 +130,7 @@
   `wrapGAppsHook3`; `claude-notify.nix`; `claude-hub.nix`, the hub alone), the home-manager modules
   (`home-manager.nix` for `services.claude-usage`, `home-manager-notify.nix` for `services.claude-notify`,
   `home-manager-hub.nix` for `services.claude-hub`, a user service running `claude-hub serve` (options
-  `roots`, `models`, `defaultModel`, `tmuxSession`, `claudeArgs` among others), all imported by
+  `roots`, `models`, `defaultModel`, `tmuxSession`, `claudeArgs`, `autoTrust`, `usageDir`, `usageWindows`), all imported by
   `homeManagerModules.default`) and `module-checks.nix` (flake checks evaluating the modules against stand-in
   options, and that the app lands on PATH), exported by `flake.nix`.
 - `flake.nix`, `rust-toolchain.toml`, `.envrc`: the dev shell and its toolchain.
