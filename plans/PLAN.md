@@ -61,6 +61,18 @@ usage figures when the `claude-usage` daemon runs on that machine. Decisions in 
   prompts, stop and notes, history, new sessions and usage. The user prefers it to Remote Control
   (2026-12-03).
 
+## `notify2`: notifications through the hub and the app
+
+The app keeps its hub connections in the background with a foreground service and shows the sessions'
+notifications itself: questions answered from the notification, turns ending in watched sessions, Claude's own
+`notify`. Replaces `claude-notify` and ntfy for Claude Code. Stages in `notify2.md`.
+
+- State: active
+- Needs: `hub`, `app`
+- Optional: none
+- Exit: for a day the user's Claude Code notifications come only from the app, with `claude-notify` off on
+  both machines, and a question is answered from a notification.
+
 ## `tui`: one TUI for every session
 
 Every Claude Code session lives in a hidden tmux pane, and one TUI built on tuidom-ui (`~/repos/tuidom`)
@@ -70,9 +82,6 @@ orchestrates them all through the hubs.
 - Needs: `hub`
 - Optional: `app` (the protocol settled by a first client)
 - Exit: the user works through the TUI alone for a day, with no session attached directly.
-
-Later, the hub takes over the phone notifications from `claude-notify`; that becomes a milestone of its own when
-it comes up.
 
 ## `notify`: notifications to the phone (was 3)
 
