@@ -226,12 +226,20 @@ async fn a_transcript_and_an_answer_through_the_hub() {
     .await;
     wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
     let hub_id = hub.handle.hub_id.clone();
-    hubs.open_transcript(TranscriptKey {
-        hub_id: hub_id.clone(),
-        session_id: "s1".into(),
-        agent_id: None,
-    });
-    let whole = wait_delta(&hubs, "the whole transcript", |d| d.len == 3).await;
+    // The session can show before its rows: open again until the whole transcript has them, since
+    // a later delta would only carry the change.
+    let whole = loop {
+        hubs.open_transcript(TranscriptKey {
+            hub_id: hub_id.clone(),
+            session_id: "s1".into(),
+            agent_id: None,
+        });
+        let delta = wait_delta(&hubs, "the whole transcript", |_| true).await;
+        if delta.len == 3 {
+            break delta;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
     assert_eq!((whole.base, whole.from, whole.items.len()), (0, 0, 3));
     let kinds: Vec<String> = whole.items.iter().map(kind).collect();
     assert_eq!(kinds, ["prompt", "reply", "question"]);
