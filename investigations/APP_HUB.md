@@ -1,7 +1,7 @@
 # A phone app for multi-agent sessions, through a hub
 
-Investigated 2026-12-01 against Claude Code 2.1.332. Nothing here has been run yet: it comes from the mod API's
-type declarations and reference, and from Anthropic's support articles on billing.
+Investigated 2026-12-01 against Claude Code 2.1.332, from the mod API's type declarations and reference and
+from Anthropic's support articles on billing. The open questions were probed live on 2026-12-03 (Probed, below).
 
 ## The idea
 
@@ -65,8 +65,9 @@ and their content comes from the mod in their own process.
 
 Limits:
 
-- For tools that need the person (`AskUserQuestion`, plan approval) a `tool.check` hook only tightens. Whether a
-  `tool.call` hook can answer `AskUserQuestion` in the person's place is unchecked.
+- For tools that need the person (`AskUserQuestion`, plan approval) a `tool.check` hook only tightens, but a
+  `tool.call` hook can answer `AskUserQuestion` itself (Probed). Plan approval is unchecked.
+- `$.http.fetch` gets 30 s for the whole response, whatever the options (Probed).
 - `$.ui.view`, which switches the agent shown in the terminal, works only in answer to the person's own input.
 - A mod can't listen on a port or socket. It reaches out with `$.http.fetch` (to a URL, or a Unix socket with
   `socketPath`) and can start a long-lived child with `$.process.spawn`, reading its output as a stream; the
@@ -87,11 +88,17 @@ Design points:
 
 - **Mods connect out.** Commands reach a session either by a long-poll (the mod keeps a fetch to the hub open and
   the hub answers it with a command) or through a small helper the mod spawns, which prints commands as lines.
-  Long-poll needs no extra process, if `$.http.fetch` lets a request stay open long enough.
+  Long-poll it is: no extra process, as a loop of fetches the hub answers within about 25 s (Probed).
 - **One central hub or one per machine.** One hub (on jupiter) that mods on every machine post to over the
   tailnet keeps the app simple; sessions elsewhere then stop reporting while jupiter is down.
 - **A permission wait blocks that agent.** The mod gives up after a timeout and answers `ask`, so the terminal
-  dialog appears. A hub that can't be reached also means `ask`, never `allow`.
+  dialog appears. A hub that can't be reached also means `ask`, never `allow`. A remote hub that has gone silent
+  (rather than refusing) costs a 30 s fetch before the `ask`, so the mod remembers a recent failure.
+- **Questions race.** The mod shows the terminal dialog and asks the hub at once; the first answer wins, and the
+  hub drops a late one as stale.
+- **Reloads.** A mod reload kills its fetches and runs `session.start` again, so the hub expects a session to
+  reconnect with no state. `$.agent.list()` forgets a finished agent after about 30 s, so the mod reports agents
+  as they appear.
 - **The hub can approve tool calls**, so it is as powerful as me at the terminal: tailnet only, and the app
   authenticates.
 - **Session identity:** the session id, host, working folder and tmux pane, so the app can tell sessions apart
@@ -105,11 +112,22 @@ Mod UI also draws on a `mobile` surface, which seems to be the Claude app throug
 pane written as a mod might show in the official app with no Android code. How well that works on the phone is
 unchecked.
 
-## To check first
+## Probed
 
-A mod plus a stub hub that only logs, to answer:
+2026-12-03, Claude Code 2.1.332, with the mod in `plugins/hub-probe/` and the stub hub in `probes/hub/` (how to
+run them: `probes/hub/README.md`). Log lines and figures: `briefs/done/hub-probe.md`.
 
-1. Do a subagent's rows arrive at `session.append` with the right `agentId`, live?
-2. How long does a long-poll `$.http.fetch` stay open before something cuts it?
-3. Can a `tool.check` hook wait a minute or more for an answer without the session misbehaving?
-4. Can a `tool.call` hook answer `AskUserQuestion`?
+1. **Subagent rows arrive live and tagged: yes.** Each row reaches `session.append` as it is stored, with the
+   subagent's `agentId`, the same id as in `$.agent.list()` and on the turn and tool events. Attachment rows
+   (environment, instructions) come too and need filtering.
+2. **A fetch stays open 30 s, no more.** The host cuts every `$.http.fetch` at 30 s, over TCP or a Unix socket,
+   streamed or not; `signal` and `timeoutMs` are ignored, and `AbortSignal.timeout` is missing at run time.
+3. **A `tool.check` hook can wait as long as needed, in fetches under 30 s.** Held 60 s and 5 min (12 fetches)
+   with no budget trouble; the terminal stayed usable, Esc aborted cleanly and the host closed the fetch, and a
+   subagent's call held the same way. A single fetch past 30 s fails and the hook answers `ask`.
+4. **A `tool.call` hook can answer `AskUserQuestion`: yes.** Returning `{ result: { questions, answers } }`
+   skips the dialog and the model reads the answer. Racing it against the dialog (`next`) works, first answer
+   wins. Prefilling the input's `answers` doesn't.
+
+Still unchecked: plan approval (`ExitPlanMode`), and a hub-held question answered after more than 30 s (expected
+to work with the same loop as 3).

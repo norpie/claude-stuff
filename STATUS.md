@@ -1,7 +1,8 @@
-# Status (2026-12-03 16:29)
+# Status (2026-12-03 16:52)
 
 ## Finished
 
+- 12-03 16:52 Hub probe: all four mod API questions answered yes, with a 30 s cap on every fetch; folded into `investigations/APP_HUB.md` (`briefs/done/hub-probe.md`).
 - 12-03 10:02 Forecast after a reset: the spread's past-week errors bounded (±1370 → ±52 on tonight's data); the app's forecast stops at 100%.
 - 12-02 22:32 `desktop` stage 3 in the repo: the app in the `claude-usage` package, the waybar click, the Hyprland rule (`briefs/done/desktop-s3-packaging.md`).
 - 12-02 22:20 `desktop` stage 2: `claude-usage-app`, the window as a Tauri app, live updates, `--toggle` (`briefs/done/desktop-s2-app.md`).
@@ -18,7 +19,7 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- Worker `hub-probe`: the four mod API questions for the session hub, live (`briefs/hub-probe.md`), since 12-03 16:29.
+- Workers: none.
 
 ## Problems
 

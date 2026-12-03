@@ -2,7 +2,7 @@
 
 `hub.py` is a stand-in for the session hub in `investigations/APP_HUB.md`. It logs every request from the
 probe mod (`plugins/hub-probe/`) as a JSON line and holds or answers the requests the probes need held. The
-answers it gave are in `briefs/hub-probe.md` (or `briefs/done/hub-probe.md` once it is closed).
+answers it gave are in `briefs/done/hub-probe.md` (or `briefs/done/hub-probe.md` once it is closed).
 
 Python 3 standard library only; nothing to build.
 
