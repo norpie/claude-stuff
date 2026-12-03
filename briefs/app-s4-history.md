@@ -39,3 +39,35 @@ came live and by page appear once. Tests for the merge (by uuid, order, `unknown
 tests pass. Findings: what you ran and saw, what the user should try, the lines for `docs/code.md`.
 
 ## Findings
+
+Worker log, 2026-12-03, from 20:58. Branch `worktree-app-s4-history`. Not marked large: the worker writes the
+code itself.
+
+### Design (21:05)
+
+- `transcript::Conversation` knows what lies before its first kept row (`Older`): `more` (may be older rows:
+  ask), `loading` (a request out, before a row or the newest page), `start`, `refused` (the hub's reason). The
+  old `cut()` guess (a 200-row snapshot, a `backfill` first row) is gone: every transcript asks once, which is
+  also what fixes a reconnect after a hub restart (the snapshot has none of the old rows; the first ask has no
+  `before` when the app keeps no row the file could have).
+- `ask_older`: `before` is the oldest kept row that isn't a `queue` row (in no file) or one the hub already
+  answered `unknown_row` for; none: the newest page. `apply_page` takes only the page it waits for (same
+  `before`). `unknown_row`: that row is noted and the next one asked at once (`PageOutcome::Retry`, sent by
+  `Hubs::on_update`). Other reasons: `refused`, which the page offers to try again.
+- **Merge by uuid**: a run of the page's new rows goes before the kept row that follows it in the page; the run
+  after the page's last kept row goes just after that row, or first when the page has none (the rows above
+  `before` here are ones no file has: queued messages, unfiled notes). Rows already kept stay as they came live.
+- **Memory**: live rows still drop the oldest past 1000 per conversation, but not once older pages were loaded;
+  closing the transcript (or opening another) trims it back to 1000 (`Conversation::trim`).
+- **No answer**: the connection dropping puts a request back to `more`; a request unanswered after 20 s is
+  `refused` with `no_answer` (a hub from before stage 6 ignores the message).
+- `Hubs::load_older` (Tauri `load_older`, async so it runs on the runtime for the timeout task).
+  `TranscriptDelta` gains `tail`: the items kept at the end, so a page added above re-sends only the new items
+  and the few whose pairing changed (a result whose call was "Earlier call"), not the whole list.
+- `/compact`'s summary, which pages have as a user row the mod never saw, shows as a notice ("Conversation
+  compacted") instead of a prompt from the user.
+- The page: asks for the next page when the view is within two screens of the top and the state is `more`
+  (once per delta); the top line says "Loading earlier messages", the start, or why it can't load, with "Try
+  again". An item above the view changing keeps the item at the view's top where it was by id (`render`'s
+  `pin`), since the nodes on screen are replaced with the new offsets; `overflow-anchor: none` on the scroller
+  so Chrome's own scroll anchoring doesn't move it as well. "New below" counts only items added at the end.
