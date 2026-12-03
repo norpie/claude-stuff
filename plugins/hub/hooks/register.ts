@@ -1,11 +1,12 @@
 // Reports this session to the local claude-hub (crates/claude-hub): its rows, agents and turns go to
 // the hub's Unix socket. No hook waits on the hub: they queue an event and pass on; all traffic
-// runs from timers.
+// runs from timers. The hub's commands (a prompt, an abort, a note to a subagent) arrive on the
+// poll's reply.
 import type { EngineInterface, Register } from 'claude-code'
 
 type Any = any
 
-const MOD_VERSION = '0.2.0'
+const MOD_VERSION = '0.3.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -155,6 +156,11 @@ const S = {
   backoffMs: 0,
   pollBackoffMs: 0,
   agentsSent: new Map<string, string>(),
+  // The main loop's running turn, from its turn.start to its turn.complete.
+  mainTurn: undefined as string | undefined,
+  // Prompts submitted for the hub whose turn hasn't started yet.
+  waiting: [] as { commandId: string; text: string }[],
+  commandsTaken: new Set<string>(),
 }
 
 function enqueue($: EngineInterface, event: Any) {
@@ -211,6 +217,7 @@ async function buildHello($: EngineInterface, id: string) {
     agent_type: info?.agentType,
     mod_version: MOD_VERSION,
     started_ms: S.loadedMs,
+    commands: true,
   }
 }
 
@@ -262,6 +269,11 @@ async function pollOnce($: EngineInterface) {
     if (!reply.known) {
       S.helloOwed = true
       scheduleFlush($, 0)
+    }
+    for (const command of Array.isArray(reply.commands) ? reply.commands : []) {
+      if (!command?.command_id || S.commandsTaken.has(command.command_id)) continue
+      S.commandsTaken.add(command.command_id)
+      void runCommand($, command)
     }
   } catch {
     S.pollBackoffMs = S.pollBackoffMs ? Math.min(S.pollBackoffMs * 2, BACKOFF_MAX_MS) : BACKOFF_MIN_MS
@@ -385,6 +397,102 @@ async function askHub($: EngineInterface, body: Any, race: { over: boolean }, si
   return undefined
 }
 
+function commandResult($: EngineInterface, commandId: string, status: string, reason?: string) {
+  guarded(() =>
+    enqueue($, { type: 'command_result', command_id: commandId, status, reason: reason ?? null, at_ms: Date.now() }),
+  )
+}
+
+function errorText(err: Any) {
+  return String(err?.message ?? err ?? 'failed').slice(0, 500)
+}
+
+// The prompt's turn is the first main turn.start with its text.
+function promptStarted($: EngineInterface, text: string) {
+  const i = S.waiting.findIndex(w => w.text.trim() === text.trim())
+  if (i < 0) return
+  const [w] = S.waiting.splice(i, 1)
+  commandResult($, w.commandId, 'done')
+}
+
+async function runPrompt($: EngineInterface, commandId: string, text: string) {
+  const busy = S.mainTurn !== undefined
+  const entry = { commandId, text }
+  S.waiting.push(entry)
+  const forget = () => {
+    const i = S.waiting.indexOf(entry)
+    if (i >= 0) S.waiting.splice(i, 1)
+    return i >= 0
+  }
+  let result: Any
+  try {
+    result = await $.prompt.submit({ text, asUser: true })
+  } catch (err) {
+    if (forget()) commandResult($, commandId, 'refused', errorText(err))
+    return
+  }
+  if (result?.drop !== undefined) {
+    if (forget()) commandResult($, commandId, 'refused', `dropped: ${result.drop}`)
+    return
+  }
+  // Still waiting: either behind the running turn, or a hook changed the text so no turn.start
+  // matches; the submit resolving on an idle session means its turn started.
+  if (!S.waiting.includes(entry)) return
+  if (busy) {
+    commandResult($, commandId, 'queued')
+  } else {
+    forget()
+    commandResult($, commandId, 'done')
+  }
+}
+
+async function runAbort($: EngineInterface, commandId: string) {
+  const turnId = S.mainTurn
+  if (!turnId) {
+    commandResult($, commandId, 'refused', 'not_busy')
+    return
+  }
+  try {
+    await $.turn.abort({ turnId })
+    commandResult($, commandId, 'done')
+  } catch (err) {
+    commandResult($, commandId, 'refused', S.mainTurn === turnId ? errorText(err) : 'not_busy')
+  }
+}
+
+async function runNote($: EngineInterface, commandId: string, agentId: string, text: string) {
+  try {
+    const result: Any = await $.session.append({
+      agentId,
+      message: { type: 'user', content: [{ type: 'text', text }] },
+    } as Any)
+    if (result?.deny !== undefined) commandResult($, commandId, 'refused', `denied: ${result.deny}`)
+    else commandResult($, commandId, 'done')
+  } catch (err) {
+    const agents = await attempt(() => $.agent.list())
+    const running = (agents ?? []).some((a: Any) => a.id === agentId && a.status === 'running')
+    commandResult($, commandId, 'refused', running ? errorText(err) : 'agent_gone')
+  }
+}
+
+async function runCommand($: EngineInterface, command: Any) {
+  const id = String(command.command_id)
+  try {
+    switch (command.type) {
+      case 'prompt':
+        return await runPrompt($, id, String(command.text ?? ''))
+      case 'abort':
+        return await runAbort($, id)
+      case 'note':
+        return await runNote($, id, String(command.agent_id ?? ''), String(command.text ?? ''))
+      default:
+        commandResult($, id, 'refused', `unknown command ${String(command.type)}`)
+    }
+  } catch (err) {
+    commandResult($, id, 'refused', errorText(err))
+  }
+}
+
 function questionDone(questionId: string, by: string, answers: Any) {
   return { type: 'question_done', question_id: questionId, by, answers: answers ?? null, at_ms: Date.now() }
 }
@@ -422,7 +530,12 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     guarded(() => {
       touch($)
-      enqueue($, { type: 'turn_start', agent_id: (e as Any).agentId ?? null, at_ms: Date.now() })
+      const ev = e as Any
+      enqueue($, { type: 'turn_start', agent_id: ev.agentId ?? null, at_ms: Date.now() })
+      if (ev.agentId === undefined) {
+        S.mainTurn = ev.turnId
+        if (S.waiting.length > 0) promptStarted($, String(ev.text ?? ''))
+      }
     })
     return next(e)
   })
@@ -432,7 +545,10 @@ export const register: Register = on => {
       touch($)
       const ev = e as Any
       enqueue($, { type: 'turn_end', agent_id: ev.agentId ?? null, reason: ev.reason ?? null, at_ms: Date.now() })
-      if (!ev.agentId) $.clock.after(0, () => void checkBranch($))
+      if (!ev.agentId) {
+        if (S.mainTurn === ev.turnId) S.mainTurn = undefined
+        $.clock.after(0, () => void checkBranch($))
+      }
     })
     return next(e)
   })
