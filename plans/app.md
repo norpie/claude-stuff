@@ -54,3 +54,4 @@ Proposed by the lead, 2026-12-03.
 - 2026-12-03 17:35 Stage 1 started (`briefs/done/app-s1-android.md`).
 - 2026-12-03 17:48 Stage 1 done: `nix develop .#android -c claude-app-apk` builds a signed arm64 APK (12.8 MB) in about a minute; installed with `claude-app-install` and running on the phone (Galaxy S24 Ultra, Android 17), the empty board in dark mode. SDK platforms 36 and 37, NDK 29, JDK 21 (17 crashed Gradle once). Not yet seen: light mode, the icon, the keyboard inset. Key in `~/.local/share/claude-app/`, a symlink to `~/persist/claude-app/` (17:55), which is backed up.
 - 2026-12-03 18:00 The user: light mode and the launcher icon look right on the phone (the icon "fine for now"). The keyboard inset can't be tried until there is a text field; checked in stage 3.
+- 2026-12-03 18:44 Stage 2 started (`briefs/app-s2-board.md`).

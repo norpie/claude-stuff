@@ -1,4 +1,4 @@
-# Status (2026-12-03 18:39)
+# Status (2026-12-03 18:44)
 
 ## Finished
 
@@ -22,7 +22,8 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- Workers: none.
+- 18:44 Worker: `app` stage 2, pairing and the board (`briefs/app-s2-board.md`).
+- 18:44 Worker: `hub` stage 3, questions answered from a client (`briefs/hub-s3-questions.md`).
 
 ## Problems
 
@@ -30,7 +31,7 @@
 
 ## Next
 
-- `app` stage 2 (pairing and the board) and `hub` stage 3 (questions), in parallel.
+- `app` stage 3 (transcripts and the inbox), after both.
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
 
@@ -46,8 +47,8 @@
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
-- `hub` session hub: active; stages 1–2 done, stage 3 (questions) next (`plans/hub.md`)
-- `app` phone app: active; stage 1 done, stage 2 (pairing and the board) ready (`plans/app.md`)
+- `hub` session hub: active; stage 3, questions (`plans/hub.md`)
+- `app` phone app: active; stage 2, pairing and the board (`plans/app.md`)
 - `tui` orchestrating TUI: draft, needs `hub` (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
