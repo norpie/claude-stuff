@@ -17,7 +17,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use super::{Shared, now_ms, short};
-use crate::protocol::{ClientMsg, Resume, ServerMsg};
+use crate::protocol::{ClientMsg, CommandInfo, CommandStatus, Resume, ServerMsg};
 use crate::state::Numbered;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -178,7 +178,7 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
     let (device_id, token) = match first {
         ClientMsg::Pair { code, name } => devices.pair(&code, &name, addr, now),
         ClientMsg::Auth { token, .. } => devices.auth(&token, addr, now),
-        ClientMsg::Answer { .. } => return Err("bad_message"),
+        ClientMsg::Answer { .. } | ClientMsg::Command { .. } => return Err("bad_message"),
     }
     .map_err(|r| r.as_str())?;
     if let Err(e) = devices.save(&sh.devices_path) {
@@ -200,13 +200,39 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
     })
 }
 
-/// What a client gets after `Welcome`: a replay when it can have one, else a snapshot. Taken under
-/// the state lock together with the subscription, so no event is lost or repeated.
-fn catch_up(
+struct CatchUp {
+    msgs: Vec<ServerMsg>,
+    rx: broadcast::Receiver<Numbered>,
+    commands: broadcast::Receiver<CommandInfo>,
+    seq: u64,
+    how: String,
+}
+
+/// What a client gets after `Welcome`: a replay when it can have one, else a snapshot, then the
+/// recent commands. Taken under the state lock together with the subscriptions, so no event or
+/// command change is lost or repeated.
+fn catch_up(sh: &Shared, resume: Option<Resume>) -> CatchUp {
+    let state = sh.state();
+    let commands = sh.commands_tx.subscribe();
+    let recent = state
+        .recent_commands(now_ms())
+        .into_iter()
+        .map(ServerMsg::Command);
+    let (msgs, rx, seq, how) = events_catch_up(sh, &state, resume);
+    CatchUp {
+        msgs: msgs.into_iter().chain(recent).collect(),
+        rx,
+        commands,
+        seq,
+        how,
+    }
+}
+
+fn events_catch_up(
     sh: &Shared,
+    state: &crate::state::State,
     resume: Option<Resume>,
 ) -> (Vec<ServerMsg>, broadcast::Receiver<Numbered>, u64, String) {
-    let state = sh.state();
     let rx = sh.tx.subscribe();
     let seq = state.seq();
     if let Some(resume) = resume
@@ -227,17 +253,67 @@ fn catch_up(
     (vec![state.snapshot()], rx, seq, "snapshot".to_string())
 }
 
-/// A message after the login. Anything but an answer is ignored, so a newer client's messages
-/// don't end the connection.
+/// A message after the login; what to answer the sender alone. Anything but an answer or a command
+/// is ignored, so a newer client's messages don't end the connection.
 fn handle(sh: &Shared, text: &str, device_name: &str) -> Option<ServerMsg> {
-    let Ok(ClientMsg::Answer {
-        session_id,
-        question_id,
-        answers,
-    }) = serde_json::from_str(text)
-    else {
-        return None;
-    };
+    match serde_json::from_str(text) {
+        Ok(ClientMsg::Answer {
+            session_id,
+            question_id,
+            answers,
+        }) => Some(answer(sh, session_id, question_id, answers, device_name)),
+        Ok(ClientMsg::Command {
+            session_id,
+            command_id,
+            action,
+        }) => command(sh, session_id, command_id, action, device_name),
+        _ => None,
+    }
+}
+
+/// A new command reaches the sender with every other client; a repeated or malformed one is
+/// answered to the sender alone.
+fn command(
+    sh: &Shared,
+    session_id: String,
+    command_id: String,
+    action: crate::protocol::Action,
+    device_name: &str,
+) -> Option<ServerMsg> {
+    let now = now_ms();
+    let mut state = sh.state();
+    match state.command(&session_id, &command_id, action.clone(), device_name, now) {
+        Ok((_, true)) => {
+            sh.publish_commands(&mut state);
+            None
+        }
+        Ok((known, false)) => Some(ServerMsg::Command(known)),
+        Err(e) => {
+            eprintln!(
+                "command {command_id} from {device_name} refused: {}",
+                e.as_str()
+            );
+            Some(ServerMsg::Command(CommandInfo {
+                session_id,
+                command_id,
+                action,
+                status: CommandStatus::Refused,
+                reason: Some(e.as_str().to_string()),
+                by: Some(device_name.to_string()),
+                sent_ms: now,
+                updated_ms: now,
+            }))
+        }
+    }
+}
+
+fn answer(
+    sh: &Shared,
+    session_id: String,
+    question_id: String,
+    answers: crate::protocol::Answers,
+    device_name: &str,
+) -> ServerMsg {
     let result = {
         let mut state = sh.state();
         state
@@ -250,12 +326,12 @@ fn handle(sh: &Shared, text: &str, device_name: &str) -> Option<ServerMsg> {
             e.as_str()
         );
     }
-    Some(ServerMsg::AnswerResult {
+    ServerMsg::AnswerResult {
         session_id,
         question_id,
         accepted: result.is_ok(),
         reason: result.err().map(|e| e.as_str().to_string()),
-    })
+    }
 }
 
 fn snapshot_and_subscribe(sh: &Shared) -> (ServerMsg, broadcast::Receiver<Numbered>, u64) {
@@ -284,7 +360,7 @@ async fn session(
     };
     let resume = match &first {
         ClientMsg::Auth { resume, .. } => resume.clone(),
-        ClientMsg::Pair { .. } | ClientMsg::Answer { .. } => None,
+        ClientMsg::Pair { .. } | ClientMsg::Answer { .. } | ClientMsg::Command { .. } => None,
     };
     let paired = matches!(first, ClientMsg::Pair { .. });
 
@@ -311,7 +387,13 @@ async fn session(
     }
 
     let guard = Connection::new(sh.clone(), device_id.clone(), name.clone(), addr.clone());
-    let (initial, mut rx, mut last, how) = catch_up(&sh, resume);
+    let CatchUp {
+        msgs: initial,
+        mut rx,
+        mut commands,
+        seq: mut last,
+        how,
+    } = catch_up(&sh, resume);
     let welcome = ServerMsg::Welcome {
         device_id: device_id.clone(),
         token,
@@ -360,6 +442,22 @@ async fn session(
                     last = seq;
                     if !send(&mut ws, &snapshot).await {
                         break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+            change = commands.recv() => match change {
+                Ok(c) => {
+                    if !send(&mut ws, &ServerMsg::Command(c)).await {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let recent = sh.state().recent_commands(now_ms());
+                    for c in recent {
+                        if !send(&mut ws, &ServerMsg::Command(c)).await {
+                            break;
+                        }
                     }
                 }
                 Err(broadcast::error::RecvError::Closed) => break,

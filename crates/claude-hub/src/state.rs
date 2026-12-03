@@ -6,9 +6,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::protocol::{
-    Agent, AgentInfo, Answers, AskRequest, AskStatus, Ended, Event, EventBatch, Hello, HubInfo,
-    ModEvent, OpenQuestion, QuestionOutcome, QuestionSide, Row, ServerMsg, SessionInfo,
-    SessionState,
+    Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, CommandInfo, CommandStatus, Ended,
+    Event, EventBatch, Hello, HubInfo, ModCommand, ModEvent, OpenQuestion, QuestionOutcome,
+    QuestionSide, Row, ServerMsg, SessionInfo, SessionState,
 };
 
 pub const ROWS_PER_CONVERSATION: usize = 200;
@@ -17,6 +17,16 @@ pub const SETTLED_KEPT: usize = 64;
 /// An open question with no ask held or made for this long is taken as abandoned.
 pub const QUESTION_IDLE_MS: u64 = 10_000;
 pub const EVENT_BUFFER: usize = 2000;
+/// Commands remembered per session, so a repeated id or a late result finds its command.
+pub const COMMANDS_KEPT: usize = 64;
+/// A command the mod hasn't taken in this long is refused `not_delivered`.
+pub const COMMAND_PICKUP_MS: u64 = 30_000;
+/// A command the mod took and said nothing more about in this long is `lost`.
+pub const COMMAND_RESULT_MS: u64 = 60_000;
+/// Settled commands updated within this long are sent to a client after its login.
+pub const COMMAND_REPLAY_MS: u64 = 15 * 60 * 1000;
+pub const COMMAND_ID_MAX: usize = 128;
+pub const COMMAND_TEXT_MAX: usize = 100_000;
 /// A session with no request and no held poll for this long is marked disconnected.
 pub const DISCONNECT_AFTER_MS: u64 = 40_000;
 /// A session ended or disconnected for this long is removed.
@@ -61,6 +71,10 @@ struct Session {
     questions: BTreeMap<String, Asked>,
     /// The last questions settled, oldest first, so a late ask or answer is told what happened.
     settled: VecDeque<(String, Settled)>,
+    /// Commands, oldest first.
+    commands: VecDeque<CommandInfo>,
+    /// The mod said it runs commands.
+    runs_commands: bool,
 }
 
 #[derive(Debug)]
@@ -99,11 +113,71 @@ impl AnswerError {
     }
 }
 
+/// Why a client's command was refused before the hub kept it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandError {
+    UnknownSession,
+    BadCommand,
+}
+
+impl CommandError {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CommandError::UnknownSession => "unknown_session",
+            CommandError::BadCommand => "bad_command",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct State {
     hub: HubInfo,
     sessions: BTreeMap<String, Session>,
     log: Log,
+    /// Commands as they changed, for the server to send to clients ([`State::take_command_changes`]).
+    command_changes: Vec<CommandInfo>,
+}
+
+fn set_command(
+    changes: &mut Vec<CommandInfo>,
+    command: &mut CommandInfo,
+    status: CommandStatus,
+    reason: Option<&str>,
+    now: u64,
+) {
+    command.status = status;
+    command.reason = reason.map(str::to_string);
+    command.updated_ms = now;
+    changes.push(command.clone());
+}
+
+/// Settles every unsettled command: those the mod hasn't taken as `untaken`, the rest as `lost`.
+fn settle_commands(
+    s: &mut Session,
+    changes: &mut Vec<CommandInfo>,
+    untaken: CommandStatus,
+    reason: &str,
+    now: u64,
+) {
+    for c in s.commands.iter_mut().filter(|c| !c.status.is_final()) {
+        let status = if c.status == CommandStatus::Pending {
+            untaken
+        } else {
+            CommandStatus::Lost
+        };
+        set_command(changes, c, status, Some(reason), now);
+    }
+}
+
+fn valid_command(command_id: &str, action: &Action) -> bool {
+    let text_ok = |t: &str| !t.trim().is_empty() && t.len() <= COMMAND_TEXT_MAX;
+    !command_id.is_empty()
+        && command_id.len() <= COMMAND_ID_MAX
+        && match action {
+            Action::Prompt { text } => text_ok(text),
+            Action::Abort => true,
+            Action::Note { agent_id, text } => !agent_id.is_empty() && text_ok(text),
+        }
 }
 
 fn is_final(status: &str) -> bool {
@@ -181,7 +255,14 @@ fn emit_agent(s: &Session, log: &mut Log, out: &mut Vec<Numbered>, id: &str) {
     );
 }
 
-fn apply_event(s: &mut Session, log: &mut Log, out: &mut Vec<Numbered>, ev: ModEvent, now: u64) {
+fn apply_event(
+    s: &mut Session,
+    log: &mut Log,
+    out: &mut Vec<Numbered>,
+    changes: &mut Vec<CommandInfo>,
+    ev: ModEvent,
+    now: u64,
+) {
     let session_id = s.info.session_id.clone();
     match ev {
         ModEvent::Row(row) => {
@@ -258,8 +339,26 @@ fn apply_event(s: &mut Session, log: &mut Log, out: &mut Vec<Numbered>, ev: ModE
                 close_question(s, log, out, &question_id, outcome, answers, by);
             }
         }
+        ModEvent::CommandResult {
+            command_id,
+            status,
+            reason,
+            ..
+        } => {
+            let Some(c) = s.commands.iter_mut().find(|c| c.command_id == command_id) else {
+                return;
+            };
+            let goes_back = matches!(status, CommandStatus::Pending | CommandStatus::Delivered)
+                || (status == CommandStatus::Queued && c.status == CommandStatus::Queued);
+            // A late word from the mod still corrects `lost`.
+            let open = !c.status.is_final() || c.status == CommandStatus::Lost;
+            if open && !goes_back {
+                set_command(changes, c, status, reason.as_deref(), now);
+            }
+        }
         ModEvent::End { reason, at_ms } => {
             abandon_questions(s, log, out);
+            settle_commands(s, changes, CommandStatus::Refused, "session_ended", now);
             let before = s.info.clone();
             s.info.ended = Some(Ended {
                 reason,
@@ -373,6 +472,7 @@ impl State {
                 buffer: VecDeque::new(),
                 next_seq: 1,
             },
+            command_changes: Vec::new(),
         }
     }
 
@@ -416,9 +516,12 @@ impl State {
                 mod_started_ms: hello.started_ms,
                 questions: BTreeMap::new(),
                 settled: VecDeque::new(),
+                commands: VecDeque::new(),
+                runs_commands: false,
             });
         let new_mod = s.mod_started_ms != hello.started_ms;
         s.mod_started_ms = hello.started_ms;
+        s.runs_commands = hello.commands;
         let info = &mut s.info;
         info.cwd = hello.cwd;
         info.repo_root = hello.repo_root;
@@ -439,7 +542,119 @@ impl State {
         // A new copy of the mod (a reload) has lost the hooks that were asking.
         if new_mod {
             abandon_questions(s, &mut self.log, &mut out);
+            // The new copy doesn't know what the old one took, nor which queued prompt is whose.
+            let changes = &mut self.command_changes;
+            for c in s
+                .commands
+                .iter_mut()
+                .filter(|c| matches!(c.status, CommandStatus::Delivered | CommandStatus::Queued))
+            {
+                set_command(changes, c, CommandStatus::Lost, Some("reload"), now);
+            }
         }
+        out
+    }
+
+    /// A client's command. Kept unless it is malformed or names no session; one the session can't
+    /// run is kept as `refused`. The same id again answers the command as it stands, and `false`.
+    pub fn command(
+        &mut self,
+        session_id: &str,
+        command_id: &str,
+        action: Action,
+        by: &str,
+        now: u64,
+    ) -> Result<(CommandInfo, bool), CommandError> {
+        if !valid_command(command_id, &action) {
+            return Err(CommandError::BadCommand);
+        }
+        let s = self
+            .sessions
+            .get_mut(session_id)
+            .ok_or(CommandError::UnknownSession)?;
+        if let Some(c) = s.commands.iter().find(|c| c.command_id == command_id) {
+            return Ok((c.clone(), false));
+        }
+        let refusal = if s.info.ended.is_some() {
+            Some("session_ended")
+        } else if !s.runs_commands {
+            Some("unsupported")
+        } else if let Action::Note { agent_id, .. } = &action
+            && s.agents.get(agent_id).is_some_and(|a| a.ended_ms.is_some())
+        {
+            Some("agent_gone")
+        } else {
+            None
+        };
+        let command = CommandInfo {
+            session_id: session_id.to_string(),
+            command_id: command_id.to_string(),
+            action,
+            status: if refusal.is_some() {
+                CommandStatus::Refused
+            } else {
+                CommandStatus::Pending
+            },
+            reason: refusal.map(str::to_string),
+            by: Some(by.to_string()),
+            sent_ms: now,
+            updated_ms: now,
+        };
+        if s.commands.len() >= COMMANDS_KEPT {
+            let oldest_settled = s.commands.iter().position(|c| c.status.is_final());
+            s.commands.remove(oldest_settled.unwrap_or(0));
+        }
+        s.commands.push_back(command.clone());
+        self.command_changes.push(command.clone());
+        Ok((command, true))
+    }
+
+    /// The commands waiting for the session's mod, now marked delivered.
+    pub fn take_commands(&mut self, session_id: &str, now: u64) -> Vec<ModCommand> {
+        let Some(s) = self.sessions.get_mut(session_id) else {
+            return Vec::new();
+        };
+        if !s.runs_commands {
+            return Vec::new();
+        }
+        let mut taken = Vec::new();
+        for c in s
+            .commands
+            .iter_mut()
+            .filter(|c| c.status == CommandStatus::Pending)
+        {
+            taken.push(ModCommand {
+                command_id: c.command_id.clone(),
+                action: c.action.clone(),
+            });
+            set_command(
+                &mut self.command_changes,
+                c,
+                CommandStatus::Delivered,
+                None,
+                now,
+            );
+        }
+        taken
+    }
+
+    /// Commands that changed since the last call, in the order they changed.
+    pub fn take_command_changes(&mut self) -> Vec<CommandInfo> {
+        std::mem::take(&mut self.command_changes)
+    }
+
+    /// Every unsettled command and those settled recently, oldest change first.
+    pub fn recent_commands(&self, now: u64) -> Vec<CommandInfo> {
+        let mut out: Vec<CommandInfo> = self
+            .sessions
+            .values()
+            .flat_map(|s| s.commands.iter())
+            .filter(|c| {
+                !c.status.is_final() || now.saturating_sub(c.updated_ms) < COMMAND_REPLAY_MS
+            })
+            .cloned()
+            .collect();
+        out.sort_by_key(|c| c.updated_ms);
         out
     }
 
@@ -588,7 +803,14 @@ impl State {
             );
         }
         for ev in batch.events {
-            apply_event(s, &mut self.log, &mut out, ev, now);
+            apply_event(
+                s,
+                &mut self.log,
+                &mut out,
+                &mut self.command_changes,
+                ev,
+                now,
+            );
         }
         Ok(out)
     }
@@ -649,6 +871,22 @@ impl State {
                     None,
                     None,
                 );
+            }
+            for c in s.commands.iter_mut() {
+                let (status, reason) = match c.status {
+                    CommandStatus::Pending
+                        if now.saturating_sub(c.sent_ms) >= COMMAND_PICKUP_MS =>
+                    {
+                        (CommandStatus::Refused, "not_delivered")
+                    }
+                    CommandStatus::Delivered
+                        if now.saturating_sub(c.updated_ms) >= COMMAND_RESULT_MS =>
+                    {
+                        (CommandStatus::Lost, "no_result")
+                    }
+                    _ => continue,
+                };
+                set_command(&mut self.command_changes, c, status, Some(reason), now);
             }
             if s.info.connected
                 && s.polls == 0
@@ -758,6 +996,7 @@ mod tests {
             agent_type: None,
             mod_version: "0.1".into(),
             started_ms: 0,
+            commands: true,
         }
     }
 
@@ -1378,5 +1617,325 @@ mod tests {
         assert!(st.sweep(long + QUESTION_IDLE_MS - 1).is_empty());
         let out = st.sweep(long + QUESTION_IDLE_MS);
         assert_eq!(closed(&out[0]).0, QuestionOutcome::Gone);
+    }
+
+    fn prompt(text: &str) -> Action {
+        Action::Prompt { text: text.into() }
+    }
+
+    fn result(id: &str, status: CommandStatus, reason: Option<&str>) -> ModEvent {
+        ModEvent::CommandResult {
+            command_id: id.into(),
+            status,
+            reason: reason.map(Into::into),
+            at_ms: 0,
+        }
+    }
+
+    fn statuses(changes: &[CommandInfo]) -> Vec<(String, CommandStatus, Option<String>)> {
+        changes
+            .iter()
+            .map(|c| (c.command_id.clone(), c.status, c.reason.clone()))
+            .collect()
+    }
+
+    fn one(
+        id: &str,
+        status: CommandStatus,
+        reason: Option<&str>,
+    ) -> Vec<(String, CommandStatus, Option<String>)> {
+        vec![(id.into(), status, reason.map(Into::into))]
+    }
+
+    #[test]
+    fn a_command_goes_pending_delivered_queued_done() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let (c, new) = st.command("s1", "c1", prompt("hi"), "phone", 10).unwrap();
+        assert!(new);
+        assert_eq!(
+            (c.status, c.by.as_deref(), c.sent_ms),
+            (CommandStatus::Pending, Some("phone"), 10)
+        );
+        assert_eq!(
+            statuses(&st.take_command_changes()),
+            one("c1", CommandStatus::Pending, None)
+        );
+
+        let taken = st.take_commands("s1", 20);
+        assert_eq!(
+            taken,
+            vec![ModCommand {
+                command_id: "c1".into(),
+                action: prompt("hi")
+            }]
+        );
+        assert_eq!(
+            statuses(&st.take_command_changes()),
+            one("c1", CommandStatus::Delivered, None)
+        );
+        assert!(st.take_commands("s1", 21).is_empty());
+
+        st.apply(
+            batch("s1", vec![result("c1", CommandStatus::Queued, None)]),
+            30,
+        )
+        .unwrap();
+        assert_eq!(
+            statuses(&st.take_command_changes()),
+            one("c1", CommandStatus::Queued, None)
+        );
+        // A queued prompt waits for the turn however long it runs.
+        st.sweep(30 + 10 * COMMAND_RESULT_MS);
+        assert!(st.take_command_changes().is_empty());
+        st.apply(
+            batch("s1", vec![result("c1", CommandStatus::Done, None)]),
+            40,
+        )
+        .unwrap();
+        assert_eq!(
+            statuses(&st.take_command_changes()),
+            one("c1", CommandStatus::Done, None)
+        );
+        // Nothing moves a settled command but a late word on a lost one.
+        st.apply(
+            batch("s1", vec![result("c1", CommandStatus::Refused, Some("x"))]),
+            50,
+        )
+        .unwrap();
+        assert!(st.take_command_changes().is_empty());
+    }
+
+    #[test]
+    fn the_same_id_again_answers_the_command_as_it_stands() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.command("s1", "c1", Action::Abort, "phone", 10).unwrap();
+        st.take_commands("s1", 11);
+        st.take_command_changes();
+        let (again, new) = st.command("s1", "c1", Action::Abort, "laptop", 12).unwrap();
+        assert!(!new);
+        assert_eq!(
+            (again.status, again.by.as_deref()),
+            (CommandStatus::Delivered, Some("phone"))
+        );
+        assert!(st.take_command_changes().is_empty());
+        assert!(st.take_commands("s1", 13).is_empty());
+    }
+
+    #[test]
+    fn bad_and_unrunnable_commands_are_refused() {
+        let mut st = state();
+        assert_eq!(
+            st.command("nope", "c1", Action::Abort, "p", 0),
+            Err(CommandError::UnknownSession)
+        );
+        st.hello(hello("s1"), 0);
+        for (id, action) in [
+            ("", Action::Abort),
+            ("c1", prompt("  ")),
+            (
+                "c1",
+                Action::Note {
+                    agent_id: String::new(),
+                    text: "x".into(),
+                },
+            ),
+            (
+                "c1",
+                Action::Note {
+                    agent_id: "a1".into(),
+                    text: String::new(),
+                },
+            ),
+            ("c1", prompt(&"x".repeat(COMMAND_TEXT_MAX + 1))),
+            (&"c".repeat(COMMAND_ID_MAX + 1), Action::Abort),
+        ] {
+            assert_eq!(
+                st.command("s1", id, action, "p", 0),
+                Err(CommandError::BadCommand)
+            );
+        }
+        assert!(st.take_command_changes().is_empty());
+
+        // A finished agent can't take a note; one the hub hasn't heard of yet is left to the mod.
+        st.apply(
+            batch("s1", vec![ModEvent::Agent(agent("a1", "completed"))]),
+            1,
+        )
+        .unwrap();
+        let note = |agent: &str| Action::Note {
+            agent_id: agent.into(),
+            text: "x".into(),
+        };
+        let (c, _) = st.command("s1", "n1", note("a1"), "p", 2).unwrap();
+        assert_eq!(
+            (c.status, c.reason.as_deref()),
+            (CommandStatus::Refused, Some("agent_gone"))
+        );
+        let (c, _) = st.command("s1", "n2", note("a9"), "p", 2).unwrap();
+        assert_eq!(c.status, CommandStatus::Pending);
+
+        let mut old = hello("s2");
+        old.commands = false;
+        st.hello(old, 0);
+        let (c, _) = st.command("s2", "c1", prompt("hi"), "p", 3).unwrap();
+        assert_eq!(
+            (c.status, c.reason.as_deref()),
+            (CommandStatus::Refused, Some("unsupported"))
+        );
+        assert!(st.take_commands("s2", 4).is_empty());
+
+        st.apply(
+            batch(
+                "s1",
+                vec![ModEvent::End {
+                    reason: None,
+                    at_ms: 0,
+                }],
+            ),
+            5,
+        )
+        .unwrap();
+        let (c, _) = st.command("s1", "c9", prompt("hi"), "p", 6).unwrap();
+        assert_eq!(
+            (c.status, c.reason.as_deref()),
+            (CommandStatus::Refused, Some("session_ended"))
+        );
+    }
+
+    #[test]
+    fn untaken_and_unanswered_commands_time_out_and_a_late_word_corrects_lost() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.command("s1", "c1", prompt("a"), "p", 0).unwrap();
+        st.command("s1", "c2", prompt("b"), "p", 1000).unwrap();
+        st.take_command_changes();
+        st.sweep(COMMAND_PICKUP_MS - 1);
+        assert!(st.take_command_changes().is_empty());
+        st.sweep(COMMAND_PICKUP_MS);
+        assert_eq!(
+            statuses(&st.take_command_changes()),
+            one("c1", CommandStatus::Refused, Some("not_delivered"))
+        );
+
+        let at = COMMAND_PICKUP_MS + 1;
+        st.take_commands("s1", at);
+        st.take_command_changes();
+        st.sweep(at + COMMAND_RESULT_MS - 1);
+        assert!(st.take_command_changes().is_empty());
+        st.sweep(at + COMMAND_RESULT_MS);
+        assert_eq!(
+            statuses(&st.take_command_changes()),
+            one("c2", CommandStatus::Lost, Some("no_result"))
+        );
+        st.apply(
+            batch("s1", vec![result("c2", CommandStatus::Done, None)]),
+            at + COMMAND_RESULT_MS + 1,
+        )
+        .unwrap();
+        assert_eq!(
+            statuses(&st.take_command_changes()),
+            one("c2", CommandStatus::Done, None)
+        );
+    }
+
+    #[test]
+    fn a_reload_loses_taken_commands_and_the_end_settles_the_rest() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.command("s1", "taken", prompt("a"), "p", 1).unwrap();
+        st.command("s1", "queued", prompt("b"), "p", 1).unwrap();
+        st.take_commands("s1", 2);
+        st.apply(
+            batch("s1", vec![result("queued", CommandStatus::Queued, None)]),
+            3,
+        )
+        .unwrap();
+        st.command("s1", "waiting", Action::Abort, "p", 4).unwrap();
+        st.take_command_changes();
+
+        // The same copy of the mod saying hello again changes nothing.
+        st.hello(hello("s1"), 5);
+        assert!(st.take_command_changes().is_empty());
+        let mut reloaded = hello("s1");
+        reloaded.started_ms = 99;
+        st.hello(reloaded, 6);
+        let mut got = statuses(&st.take_command_changes());
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            got,
+            vec![
+                ("queued".into(), CommandStatus::Lost, Some("reload".into())),
+                ("taken".into(), CommandStatus::Lost, Some("reload".into())),
+            ]
+        );
+
+        st.take_commands("s1", 7);
+        st.command("s1", "late", prompt("c"), "p", 8).unwrap();
+        st.take_command_changes();
+        st.apply(
+            batch(
+                "s1",
+                vec![ModEvent::End {
+                    reason: None,
+                    at_ms: 0,
+                }],
+            ),
+            9,
+        )
+        .unwrap();
+        let mut got = statuses(&st.take_command_changes());
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            got,
+            vec![
+                (
+                    "late".into(),
+                    CommandStatus::Refused,
+                    Some("session_ended".into())
+                ),
+                (
+                    "waiting".into(),
+                    CommandStatus::Lost,
+                    Some("session_ended".into())
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn recent_commands_keep_open_ones_and_the_last_settled() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.command("s1", "old", Action::Abort, "p", 0).unwrap();
+        st.take_commands("s1", 0);
+        st.apply(
+            batch("s1", vec![result("old", CommandStatus::Done, None)]),
+            0,
+        )
+        .unwrap();
+        st.command("s1", "open", Action::Abort, "p", 10).unwrap();
+        let ids = |st: &State, now| -> Vec<String> {
+            st.recent_commands(now)
+                .into_iter()
+                .map(|c| c.command_id)
+                .collect()
+        };
+        assert_eq!(ids(&st, 100), vec!["old", "open"]);
+        assert_eq!(ids(&st, COMMAND_REPLAY_MS), vec!["open"]);
+
+        for n in 0..COMMANDS_KEPT {
+            st.command("s1", &format!("x{n}"), Action::Abort, "p", 20)
+                .unwrap();
+        }
+        // The oldest settled command makes room first.
+        assert_eq!(st.sessions["s1"].commands.len(), COMMANDS_KEPT);
+        assert!(
+            st.sessions["s1"]
+                .commands
+                .iter()
+                .all(|c| c.command_id != "old")
+        );
     }
 }

@@ -497,7 +497,8 @@ impl Client {
             ServerMsg::Event { seq, .. } => self.seq = Some(*seq),
             ServerMsg::Welcome { .. }
             | ServerMsg::Refused { .. }
-            | ServerMsg::AnswerResult { .. } => {}
+            | ServerMsg::AnswerResult { .. }
+            | ServerMsg::Command(_) => {}
         }
     }
 

@@ -33,7 +33,8 @@ pub mod tls;
 
 use crate::pairing::Fingerprint;
 use crate::protocol::{
-    AskReply, AskRequest, AskStatus, Event, EventBatch, Hello, HubInfo, ModEvent, ModReply,
+    AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello, HubInfo,
+    ModEvent, ModReply,
 };
 use crate::state::{Numbered, State};
 use crate::title::TitleReader;
@@ -142,6 +143,10 @@ struct Shared {
     first_message_timeout: Duration,
     /// Woken whenever a client answers a question, so held asks look again.
     answered: Notify,
+    /// Command changes, to every client; outside the numbered events.
+    commands_tx: broadcast::Sender<CommandInfo>,
+    /// Woken whenever a command is waiting for a mod, so held polls look again.
+    commands_ready: Notify,
 }
 
 impl Shared {
@@ -180,6 +185,29 @@ impl Shared {
                 .unwrap_or_else(PoisonError::into_inner) = found.clone();
         }
         found
+    }
+
+    /// Sends the commands that changed to every client. Called with the state lock held, so the
+    /// changes go out in order and none slips past a client's catch-up.
+    fn publish_commands(&self, state: &mut State) {
+        let mut waiting = false;
+        for c in state.take_command_changes() {
+            eprintln!(
+                "command {} in {}: {:?}{}",
+                c.command_id,
+                short(&c.session_id),
+                c.status,
+                c.reason
+                    .as_deref()
+                    .map(|r| format!(" ({r})"))
+                    .unwrap_or_default()
+            );
+            waiting |= c.status == CommandStatus::Pending;
+            let _ = self.commands_tx.send(c);
+        }
+        if waiting {
+            self.commands_ready.notify_waiters();
+        }
     }
 
     /// Called with the state lock held, so events reach the broadcast in sequence order.
@@ -257,6 +285,8 @@ pub async fn serve(config: Config) -> anyhow::Result<Handle> {
         refuse_delay: config.refuse_delay,
         first_message_timeout: config.first_message_timeout,
         answered: Notify::new(),
+        commands_tx: broadcast::channel(BROADCAST_CAPACITY).0,
+        commands_ready: Notify::new(),
     });
     eprintln!("mod socket {}", config.socket.display());
     eprintln!(
@@ -360,6 +390,7 @@ async fn mod_hello(
         );
     }
     sh.publish(out);
+    sh.publish_commands(&mut state);
     Ok(reply(true))
 }
 
@@ -381,6 +412,7 @@ async fn mod_events(
                 sh.titles().remove(&id);
             }
             sh.publish(out);
+            sh.publish_commands(&mut state);
             Ok(reply(true))
         }
         Err(_) => Ok(reply(false)),
@@ -423,7 +455,29 @@ async fn mod_poll(
             session_id: req.session_id,
         }
     };
-    tokio::time::sleep(sh.poll_hold).await;
+    let deadline = tokio::time::Instant::now() + sh.poll_hold;
+    loop {
+        let notified = sh.commands_ready.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let commands = {
+            let mut state = sh.state();
+            let commands = state.take_commands(&guard.session_id, now_ms());
+            sh.publish_commands(&mut state);
+            commands
+        };
+        if !commands.is_empty() {
+            drop(guard);
+            return Ok(Json(ModReply {
+                known: true,
+                commands,
+            }));
+        }
+        tokio::select! {
+            () = &mut notified => {}
+            () = tokio::time::sleep_until(deadline) => break,
+        }
+    }
     drop(guard);
     Ok(reply(true))
 }
@@ -528,6 +582,7 @@ async fn sweep_loop(sh: Arc<Shared>) {
         let mut state = sh.state();
         let out = state.sweep(now_ms());
         sh.publish(out);
+        sh.publish_commands(&mut state);
     }
 }
 

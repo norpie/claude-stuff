@@ -1,6 +1,6 @@
 //! `claude-hub watch`: a text client that prints the board and then every event.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -13,8 +13,8 @@ use tokio::signal::unix::{SignalKind, signal};
 use crate::client::{self, Client, Credentials, Update};
 use crate::pairing::Pairing;
 use crate::protocol::{
-    Agent, Answers, Block, ClientMsg, Event, HubInfo, OpenQuestion, Question, QuestionOutcome,
-    ServerMsg, SessionInfo, SessionState,
+    Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, HubInfo,
+    OpenQuestion, Question, QuestionOutcome, ServerMsg, SessionInfo, SessionState,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -296,6 +296,39 @@ fn event_line(event: &Event, now_ms: u64, tz: &TimeZone) -> String {
     .to_string()
 }
 
+fn command_line(c: &CommandInfo, tz: &TimeZone) -> String {
+    let (agent, what) = match &c.action {
+        Action::Prompt { text } => (None, format!("prompt \"{}\"", one_line(text, 60))),
+        Action::Abort => (None, "abort".to_string()),
+        Action::Note { agent_id, text } => (
+            Some(agent_id.as_str()),
+            format!("note \"{}\"", one_line(text, 60)),
+        ),
+    };
+    let status = match c.status {
+        CommandStatus::Pending => "pending",
+        CommandStatus::Delivered => "delivered",
+        CommandStatus::Queued => "queued",
+        CommandStatus::Done => "done",
+        CommandStatus::Refused => "refused",
+        CommandStatus::Lost => "lost",
+    };
+    let mut line = format!(
+        "{} {} {} command {} {what} {status}",
+        clock(c.updated_ms, tz, "%H:%M:%S"),
+        short(&c.session_id),
+        agent.map_or("main", short),
+        c.command_id,
+    );
+    if let Some(reason) = &c.reason {
+        line = format!("{line}: {reason}");
+    }
+    if let Some(by) = &c.by {
+        line = format!("{line} (from {by})");
+    }
+    line
+}
+
 /// The lines to print for one message. `now_ms` stamps event lines.
 pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
     match msg {
@@ -320,9 +353,118 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
                 reason.as_deref().unwrap_or("-")
             )
         }],
+        ServerMsg::Command(c) => vec![command_line(c, tz)],
         ServerMsg::Welcome { .. } | ServerMsg::Resumed { .. } | ServerMsg::Refused { .. } => {
             Vec::new()
         }
+    }
+}
+
+/// The sessions and agents the watch has seen, to resolve `prompt`, `abort` and `note` against.
+#[derive(Debug, Default)]
+pub struct Known {
+    sessions: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// The one id that is `id`, or starts or ends with it.
+fn resolve<'a>(
+    ids: impl Iterator<Item = &'a String>,
+    id: &str,
+    what: &str,
+) -> Result<String, String> {
+    let ids: Vec<&String> = ids.collect();
+    if let Some(exact) = ids.iter().find(|i| i.as_str() == id) {
+        return Ok((*exact).clone());
+    }
+    let found: Vec<&&String> = ids
+        .iter()
+        .filter(|i| i.starts_with(id) || i.ends_with(id))
+        .collect();
+    match found.as_slice() {
+        [one] => Ok((**one).clone()),
+        [] => Err(format!("no {what} matches {id}")),
+        _ => Err(format!("{id} matches several {what}s")),
+    }
+}
+
+impl Known {
+    pub fn note(&mut self, msg: &ServerMsg) {
+        match msg {
+            ServerMsg::Snapshot { sessions, .. } => {
+                self.sessions = sessions
+                    .iter()
+                    .map(|s| {
+                        let agents = s.agents.iter().map(|a| a.info.id.clone()).collect();
+                        (s.info.session_id.clone(), agents)
+                    })
+                    .collect();
+            }
+            ServerMsg::Event { event, .. } => match event {
+                Event::SessionUpdated(info) => {
+                    self.sessions.entry(info.session_id.clone()).or_default();
+                }
+                Event::SessionRemoved { session_id } => {
+                    self.sessions.remove(session_id);
+                }
+                Event::AgentUpdated { session_id, agent } => {
+                    self.sessions
+                        .entry(session_id.clone())
+                        .or_default()
+                        .insert(agent.info.id.clone());
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// `prompt <session> <text>`, `abort <session>` or `note <session> <agent> <text>`, ids as a
+    /// unique start or end; `None` when the line is none of these.
+    pub fn parse(&self, line: &str, command_id: &str) -> Option<Result<ClientMsg, String>> {
+        let line = line.trim();
+        let (verb, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let usage = match verb {
+            "prompt" => "usage: prompt <session> <text>",
+            "abort" => "usage: abort <session>",
+            "note" => "usage: note <session> <agent> <text>",
+            _ => return None,
+        };
+        Some(self.parse_command(verb, rest.trim(), command_id, usage))
+    }
+
+    fn parse_command(
+        &self,
+        verb: &str,
+        rest: &str,
+        command_id: &str,
+        usage: &str,
+    ) -> Result<ClientMsg, String> {
+        let (session, rest) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        if session.is_empty() {
+            return Err(usage.to_string());
+        }
+        let session_id = resolve(self.sessions.keys(), session, "session")?;
+        let rest = rest.trim();
+        let action = match verb {
+            "prompt" if !rest.is_empty() => Action::Prompt {
+                text: rest.to_string(),
+            },
+            "abort" if rest.is_empty() => Action::Abort,
+            "note" => {
+                let (agent, text) = rest.split_once(char::is_whitespace).ok_or(usage)?;
+                let agents = &self.sessions[&session_id];
+                Action::Note {
+                    agent_id: resolve(agents.iter(), agent, "agent")?,
+                    text: text.trim().to_string(),
+                }
+            }
+            _ => return Err(usage.to_string()),
+        };
+        Ok(ClientMsg::Command {
+            session_id,
+            command_id: command_id.to_string(),
+            action,
+        })
     }
 }
 
@@ -513,6 +655,9 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     let mut usr1 = signal(SignalKind::user_defined1()).context("can't watch SIGUSR1")?;
     let outbox = client.outbox();
     let mut questions = OpenQuestions::default();
+    let mut known = Known::default();
+    let mut sent = 0u32;
+    let run_id = crate::server::now_ms();
     let mut stdin = BufReader::new(tokio::io::stdin()).lines();
     let mut stdin_open = true;
     loop {
@@ -521,6 +666,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
                 print(&update_lines(&update, crate::server::now_ms(), &tz, options.json));
                 if let Update::Message(msg) = &update {
                     questions.note(msg);
+                    known.note(msg);
                 }
                 if let Update::Refused { reason } = update {
                     bail!("the hub refused this device ({reason}); pair again");
@@ -528,12 +674,21 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
             }
             line = stdin.next_line(), if stdin_open => match line {
                 Ok(Some(line)) if line.trim().is_empty() => {}
-                Ok(Some(line)) => match questions.parse(&line) {
-                    Ok(msg) => {
-                        let _ = outbox.send(msg);
+                Ok(Some(line)) => {
+                    let command_id = format!("w{run_id}-{}", sent + 1);
+                    let parsed = known
+                        .parse(&line, &command_id)
+                        .unwrap_or_else(|| questions.parse(&line));
+                    match parsed {
+                        Ok(msg) => {
+                            if matches!(msg, ClientMsg::Command { .. }) {
+                                sent += 1;
+                            }
+                            let _ = outbox.send(msg);
+                        }
+                        Err(e) => print(&[e]),
                     }
-                    Err(e) => print(&[e]),
-                },
+                }
                 Ok(None) | Err(_) => stdin_open = false,
             },
             _ = usr1.recv() => client.disconnect(),
@@ -966,5 +1121,101 @@ mod tests {
         assert_eq!(id, "toolu_02xyz");
         let (id, _) = answers_of(&open, "answer abc Red");
         assert_eq!(id, "toolu_01abc");
+    }
+
+    #[test]
+    fn command_lines() {
+        let mut c = CommandInfo {
+            session_id: "0123456789abcdef".into(),
+            command_id: "w1-1".into(),
+            action: Action::Prompt {
+                text: "carry on\nplease".into(),
+            },
+            status: CommandStatus::Queued,
+            reason: None,
+            by: Some("phone".into()),
+            sent_ms: T0,
+            updated_ms: T0,
+        };
+        let line = |c: &CommandInfo| lines(&ServerMsg::Command(c.clone()), T0, &TimeZone::UTC);
+        assert_eq!(
+            line(&c),
+            vec![
+                r#"22:13:20 01234567 main command w1-1 prompt "carry on please" queued (from phone)"#
+            ]
+        );
+        c.action = Action::Note {
+            agent_id: "a1b2c3d4e5".into(),
+            text: "stop".into(),
+        };
+        c.status = CommandStatus::Refused;
+        c.reason = Some("agent_gone".into());
+        c.by = None;
+        assert_eq!(
+            line(&c),
+            vec![r#"22:13:20 01234567 a1b2c3d4 command w1-1 note "stop" refused: agent_gone"#]
+        );
+    }
+
+    #[test]
+    fn prompt_abort_and_note_resolve_sessions_and_agents() {
+        let mut known = Known::default();
+        let mut state = SessionState {
+            info: info(),
+            agents: vec![agent("a1b2c3d4e5", None, "running", None)],
+            rows: Vec::new(),
+            questions: Vec::new(),
+        };
+        let mut other = state.clone();
+        other.info.session_id = "0123ffff".into();
+        other.agents.clear();
+        state.agents.push(agent("a1ffff", None, "running", None));
+        known.note(&ServerMsg::Snapshot {
+            hub: HubInfo {
+                machine: "box".into(),
+                hub_id: "h".into(),
+                run_id: "r".into(),
+                started_ms: 0,
+                version: "0".into(),
+            },
+            seq: 0,
+            sessions: vec![state, other],
+        });
+        let parse = |line: &str| known.parse(line, "c1").unwrap();
+        assert_eq!(
+            parse("prompt 01234567 go on, then stop"),
+            Ok(ClientMsg::Command {
+                session_id: "0123456789abcdef".into(),
+                command_id: "c1".into(),
+                action: Action::Prompt {
+                    text: "go on, then stop".into()
+                }
+            })
+        );
+        assert!(matches!(
+            parse("abort cdef"),
+            Ok(ClientMsg::Command {
+                action: Action::Abort,
+                ..
+            })
+        ));
+        assert_eq!(
+            parse("note 0123456 a1b2 look at the tests"),
+            Ok(ClientMsg::Command {
+                session_id: "0123456789abcdef".into(),
+                command_id: "c1".into(),
+                action: Action::Note {
+                    agent_id: "a1b2c3d4e5".into(),
+                    text: "look at the tests".into()
+                }
+            })
+        );
+        assert!(parse("abort 0123").unwrap_err().contains("several"));
+        assert!(parse("note cdef a1 x").unwrap_err().contains("several"));
+        assert!(parse("note cdef zz x").unwrap_err().contains("no agent"));
+        assert!(parse("prompt cdef").is_err());
+        assert!(parse("abort cdef now").is_err());
+        assert!(parse("abort").is_err());
+        assert!(known.parse("answer x 1", "c1").is_none());
     }
 }

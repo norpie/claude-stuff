@@ -3,7 +3,9 @@ use std::time::{Duration, Instant};
 
 use claude_hub::client::{self, Client, Credentials, Update, Ws};
 use claude_hub::pairing::{Fingerprint, Pairing};
-use claude_hub::protocol::{ClientMsg, Event, QuestionOutcome, Resume, ServerMsg};
+use claude_hub::protocol::{
+    Action, ClientMsg, CommandInfo, CommandStatus, Event, QuestionOutcome, Resume, ServerMsg,
+};
 use claude_hub::server::{Config, Handle, serve};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -928,4 +930,259 @@ async fn stopping_the_hub_closes_open_client_connections() {
         .await;
         assert!(end.is_ok(), "the connection stayed open");
     }
+}
+
+fn hello_runs_commands(id: &str) -> Value {
+    let mut hello = hello(id);
+    hello["commands"] = json!(true);
+    hello
+}
+
+fn command_msg(session: &str, id: &str, action: Action) -> ClientMsg {
+    ClientMsg::Command {
+        session_id: session.into(),
+        command_id: id.into(),
+        action,
+    }
+}
+
+/// Reads past other messages to the next command update.
+async fn next_command(ws: &mut Ws) -> CommandInfo {
+    loop {
+        if let ServerMsg::Command(c) = next_msg(ws).await {
+            return c;
+        }
+    }
+}
+
+fn status_of(c: &CommandInfo) -> (&str, CommandStatus, Option<&str>) {
+    (c.command_id.as_str(), c.status, c.reason.as_deref())
+}
+
+async fn command_result(hub: &Hub, id: &str, status: &str, reason: Option<&str>) {
+    let (code, reply) = post(
+        &hub.socket,
+        "/mod/events",
+        json!({"session_id": "sess-1", "events": [
+            {"type": "command_result", "command_id": id, "status": status, "reason": reason}
+        ]}),
+        true,
+    )
+    .await;
+    assert_eq!((code, reply["known"].as_bool()), (200, Some(true)));
+}
+
+#[tokio::test]
+async fn a_command_wakes_the_held_poll_and_every_client_follows_it() {
+    let hub = start(Duration::from_secs(2)).await;
+    let mut phone = connect(&hub).await;
+    let mut tablet = connect(&hub).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        hello_runs_commands("sess-1"),
+        true,
+    )
+    .await;
+
+    let socket = hub.socket.clone();
+    let poll = tokio::spawn(async move {
+        let started = Instant::now();
+        let reply = post(&socket, "/mod/poll", json!({"session_id": "sess-1"}), true).await;
+        (reply, started.elapsed())
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let prompt = Action::Prompt {
+        text: "go on".into(),
+    };
+    send(&mut phone, &command_msg("sess-1", "c1", prompt.clone())).await;
+
+    let ((code, reply), held) = poll.await.unwrap();
+    assert_eq!(code, 200);
+    assert_eq!(
+        reply,
+        json!({"known": true, "commands": [{"command_id": "c1", "type": "prompt", "text": "go on"}]})
+    );
+    assert!(
+        held < Duration::from_millis(1500),
+        "answered after {held:?}"
+    );
+
+    command_result(&hub, "c1", "queued", None).await;
+    command_result(&hub, "c1", "done", None).await;
+    for ws in [&mut phone, &mut tablet] {
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            let c = next_command(ws).await;
+            assert_eq!(
+                (c.action.clone(), c.by.as_deref()),
+                (prompt.clone(), Some("test"))
+            );
+            seen.push(c.status);
+        }
+        assert_eq!(
+            seen,
+            [
+                CommandStatus::Pending,
+                CommandStatus::Delivered,
+                CommandStatus::Queued,
+                CommandStatus::Done
+            ]
+        );
+    }
+
+    // The next poll has nothing more.
+    let (_, reply) = post(
+        &hub.socket,
+        "/mod/poll",
+        json!({"session_id": "sess-1"}),
+        true,
+    )
+    .await;
+    assert_eq!(reply["commands"], json!([]));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn refusals_and_repeats_answer_the_sender_alone() {
+    let hub = start(Duration::from_millis(300)).await;
+    let mut phone = connect(&hub).await;
+    let mut tablet = connect(&hub).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        hello_runs_commands("sess-1"),
+        true,
+    )
+    .await;
+    post(&hub.socket, "/mod/hello", hello("old-mod"), true).await;
+
+    send(&mut phone, &command_msg("nope", "c1", Action::Abort)).await;
+    let c = next_command(&mut phone).await;
+    assert_eq!(
+        status_of(&c),
+        ("c1", CommandStatus::Refused, Some("unknown_session"))
+    );
+    let empty = Action::Prompt { text: " ".into() };
+    send(&mut phone, &command_msg("sess-1", "c2", empty)).await;
+    let c = next_command(&mut phone).await;
+    assert_eq!(
+        status_of(&c),
+        ("c2", CommandStatus::Refused, Some("bad_command"))
+    );
+
+    // A session whose mod doesn't run commands: kept as refused, and every client is told.
+    send(&mut phone, &command_msg("old-mod", "c3", Action::Abort)).await;
+    for ws in [&mut phone, &mut tablet] {
+        let c = next_command(ws).await;
+        assert_eq!(
+            status_of(&c),
+            ("c3", CommandStatus::Refused, Some("unsupported"))
+        );
+    }
+
+    send(&mut phone, &command_msg("sess-1", "c4", Action::Abort)).await;
+    let first = next_command(&mut phone).await;
+    assert_eq!(status_of(&first), ("c4", CommandStatus::Pending, None));
+    assert_eq!(next_command(&mut tablet).await, first);
+    send(&mut phone, &command_msg("sess-1", "c4", Action::Abort)).await;
+    assert_eq!(next_command(&mut phone).await, first);
+    let (_, reply) = post(
+        &hub.socket,
+        "/mod/poll",
+        json!({"session_id": "sess-1"}),
+        true,
+    )
+    .await;
+    assert_eq!(reply["commands"].as_array().unwrap().len(), 1);
+    command_result(&hub, "c4", "refused", Some("not_busy")).await;
+    // The tablet heard nothing of the repeat: its next updates are the delivery and the result.
+    let c = next_command(&mut tablet).await;
+    assert_eq!(status_of(&c), ("c4", CommandStatus::Delivered, None));
+    let c = next_command(&mut tablet).await;
+    assert_eq!(
+        status_of(&c),
+        ("c4", CommandStatus::Refused, Some("not_busy"))
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_client_logging_in_gets_the_recent_commands_after_its_catch_up() {
+    let hub = start(Duration::from_millis(300)).await;
+    let mut device = Device::new(&hub).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        hello_runs_commands("sess-1"),
+        true,
+    )
+    .await;
+    let (mut ws, _) = device.login(&hub, None).await;
+    let ServerMsg::Snapshot { hub: info, .. } = next_msg(&mut ws).await else {
+        panic!("expected a snapshot");
+    };
+    let note = Action::Note {
+        agent_id: "a1".into(),
+        text: "stop after this file".into(),
+    };
+    send(&mut ws, &command_msg("sess-1", "n1", note)).await;
+    next_command(&mut ws).await;
+    let (_, reply) = post(
+        &hub.socket,
+        "/mod/poll",
+        json!({"session_id": "sess-1"}),
+        true,
+    )
+    .await;
+    assert_eq!(reply["commands"][0]["agent_id"], "a1");
+    command_result(&hub, "n1", "done", None).await;
+    let mut last_seq = 0;
+    loop {
+        match next_msg(&mut ws).await {
+            ServerMsg::Event { seq, .. } => last_seq = seq,
+            ServerMsg::Command(c) if c.status == CommandStatus::Done => break,
+            _ => {}
+        }
+    }
+    drop(ws);
+
+    let resume = Resume {
+        run_id: info.run_id,
+        seq: last_seq,
+    };
+    let (mut ws, welcome) = device.login(&hub, Some(resume)).await;
+    assert!(matches!(welcome, ServerMsg::Welcome { .. }));
+    assert!(matches!(next_msg(&mut ws).await, ServerMsg::Resumed { .. }));
+    let c = next_command(&mut ws).await;
+    assert_eq!(status_of(&c), ("n1", CommandStatus::Done, None));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn the_end_of_the_session_settles_its_commands() {
+    let hub = start(Duration::from_millis(300)).await;
+    let mut ws = connect(&hub).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        hello_runs_commands("sess-1"),
+        true,
+    )
+    .await;
+    send(&mut ws, &command_msg("sess-1", "c1", Action::Abort)).await;
+    next_command(&mut ws).await;
+    post(
+        &hub.socket,
+        "/mod/events",
+        json!({"session_id": "sess-1", "events": [{"type": "end", "reason": "exit"}]}),
+        true,
+    )
+    .await;
+    let c = next_command(&mut ws).await;
+    assert_eq!(
+        status_of(&c),
+        ("c1", CommandStatus::Refused, Some("session_ended"))
+    );
+    hub.handle.stop().await;
 }

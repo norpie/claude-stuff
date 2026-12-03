@@ -30,6 +30,9 @@ pub struct Hello {
     pub mod_version: String,
     #[serde(default)]
     pub started_ms: u64,
+    /// The mod runs the commands `/mod/poll` hands it (mod 0.3.0 on).
+    #[serde(default)]
+    pub commands: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -81,6 +84,80 @@ pub enum ModEvent {
         #[serde(default)]
         at_ms: u64,
     },
+    /// What became of a command the mod took: `queued`, `done` or `refused`.
+    CommandResult {
+        command_id: String,
+        status: CommandStatus,
+        #[serde(default)]
+        reason: Option<String>,
+        #[serde(default)]
+        at_ms: u64,
+    },
+}
+
+/// What a client asks of a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Action {
+    /// Submitted as if typed; it waits for the running turn to end.
+    Prompt { text: String },
+    /// Stops the main conversation's running turn, as Esc does.
+    Abort,
+    /// Text a running subagent reads at its next request.
+    Note { agent_id: String, text: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandStatus {
+    /// At the hub, waiting for the mod to take it.
+    Pending,
+    /// The mod took it.
+    Delivered,
+    /// A prompt waiting behind the running turn.
+    Queued,
+    /// The prompt's turn started, the turn was aborted, or the note was accepted.
+    Done,
+    /// Not carried out; `reason` says why.
+    Refused,
+    /// The mod took it and never said what became of it (a reload, the session's end).
+    Lost,
+}
+
+impl CommandStatus {
+    pub fn is_final(self) -> bool {
+        matches!(
+            self,
+            CommandStatus::Done | CommandStatus::Refused | CommandStatus::Lost
+        )
+    }
+}
+
+/// A command and where it stands, as clients see it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommandInfo {
+    pub session_id: String,
+    pub command_id: String,
+    pub action: Action,
+    pub status: CommandStatus,
+    /// Why it was refused or lost: `unknown_session`, `bad_command`, `unsupported` (the session's mod
+    /// is too old), `session_ended`, `agent_gone`, `not_busy` (nothing to abort), `not_delivered`
+    /// (the mod didn't take it in time), `no_result`, `reload`, or the session's own words.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// The name of the device that sent it.
+    #[serde(default)]
+    pub by: Option<String>,
+    pub sent_ms: u64,
+    pub updated_ms: u64,
+}
+
+/// A command as the hub hands it to the mod.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModCommand {
+    pub command_id: String,
+    #[serde(flatten)]
+    pub action: Action,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,8 +255,9 @@ pub enum QuestionOutcome {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModReply {
     pub known: bool,
+    /// Commands for the mod to run, on `/mod/poll`'s reply.
     #[serde(default)]
-    pub commands: Vec<Value>,
+    pub commands: Vec<ModCommand>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,6 +435,9 @@ pub enum ServerMsg {
         #[serde(default)]
         reason: Option<String>,
     },
+    /// A command's state: to every client on each change and after the login's catch-up; to the
+    /// sender alone when the hub refused it outright or it was sent again.
+    Command(CommandInfo),
 }
 
 /// The first message a client sends; the hub says nothing before it.
@@ -375,6 +456,14 @@ pub enum ClientMsg {
         session_id: String,
         question_id: String,
         answers: Answers,
+    },
+    /// After the login: asks a session to act. `command_id` is the client's, unique per session; the
+    /// same id again is answered with the command's state and not run twice. The hub answers with
+    /// `ServerMsg::Command`.
+    Command {
+        session_id: String,
+        command_id: String,
+        action: Action,
     },
 }
 
@@ -802,5 +891,81 @@ mod tests {
         })
         .unwrap();
         assert_eq!(refused, json!({"type": "refused", "reason": "revoked"}));
+    }
+
+    #[test]
+    fn command_messages_on_the_wire() {
+        let msg: ClientMsg = serde_json::from_value(json!({
+            "type": "command", "session_id": "s1", "command_id": "c1",
+            "action": {"type": "note", "agent_id": "a1", "text": "stop"}
+        }))
+        .unwrap();
+        assert_eq!(
+            msg,
+            ClientMsg::Command {
+                session_id: "s1".into(),
+                command_id: "c1".into(),
+                action: Action::Note {
+                    agent_id: "a1".into(),
+                    text: "stop".into()
+                }
+            }
+        );
+        let abort: Action = serde_json::from_value(json!({"type": "abort"})).unwrap();
+        assert_eq!(abort, Action::Abort);
+
+        let reply = ModReply {
+            known: true,
+            commands: vec![ModCommand {
+                command_id: "c1".into(),
+                action: Action::Prompt { text: "hi".into() },
+            }],
+        };
+        let wire = serde_json::to_value(&reply).unwrap();
+        assert_eq!(
+            wire,
+            json!({"known": true, "commands": [{"command_id": "c1", "type": "prompt", "text": "hi"}]})
+        );
+        assert_eq!(serde_json::from_value::<ModReply>(wire).unwrap(), reply);
+
+        let result: ModEvent = serde_json::from_value(json!({
+            "type": "command_result", "command_id": "c1", "status": "refused", "reason": "not_busy"
+        }))
+        .unwrap();
+        assert!(matches!(
+            result,
+            ModEvent::CommandResult {
+                status: CommandStatus::Refused,
+                at_ms: 0,
+                ..
+            }
+        ));
+
+        let info = CommandInfo {
+            session_id: "s1".into(),
+            command_id: "c1".into(),
+            action: Action::Abort,
+            status: CommandStatus::Queued,
+            reason: None,
+            by: Some("phone".into()),
+            sent_ms: 1,
+            updated_ms: 2,
+        };
+        let msg = ServerMsg::Command(info.clone());
+        let wire = serde_json::to_value(&msg).unwrap();
+        assert_eq!(wire["type"], "command");
+        assert_eq!(wire["status"], "queued");
+        assert_eq!(wire["action"], json!({"type": "abort"}));
+        assert_eq!(serde_json::from_value::<ServerMsg>(wire).unwrap(), msg);
+        assert!(!CommandStatus::Queued.is_final() && CommandStatus::Lost.is_final());
+    }
+
+    #[test]
+    fn an_old_hello_does_not_run_commands() {
+        let hello: Hello = serde_json::from_value(
+            json!({"session_id": "s1", "cwd": "/w", "mod_version": "0.2.0"}),
+        )
+        .unwrap();
+        assert!(!hello.commands);
     }
 }
