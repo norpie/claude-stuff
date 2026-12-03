@@ -106,7 +106,8 @@
   "enabledPlugins": {
     "pyright-lsp@claude-plugins-official": false,
     "rust-analyzer-lsp@claude-plugins-official": false,
-    "self-compact@claude-stuff": true
+    "self-compact@claude-stuff": true,
+    "hub@claude-stuff": true
   },
   "extraKnownMarketplaces": {
     "claude-stuff": {
