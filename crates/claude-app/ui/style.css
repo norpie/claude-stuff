@@ -451,13 +451,13 @@ html.in-transcript, html.in-transcript body { overflow: hidden; }
 
 .usage .card h2 { margin: 0 0 10px; }
 .usage .card-head { align-items: center; margin-bottom: 0; }
-.usage .card-head h2 { margin: 0; }
-.usage .nav { display: inline-flex; align-items: center; gap: 2px; color: var(--ink-2); font-size: 13px; }
-.usage .nav-btn { border: 0; background: transparent; width: 36px; height: 36px; border-radius: 8px;
+.usage .card-head h2 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage .nav { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--ink-2); font-size: 13px; }
+.usage .nav-btn { border: 0; background: transparent; width: 32px; height: 36px; border-radius: 8px;
   font-size: 22px; line-height: 1; color: var(--ink-2); }
 .usage .nav-btn:active:not(:disabled) { background: var(--surface); color: var(--ink); }
 .usage .nav-btn:disabled { opacity: .3; }
-.usage .nav-label { min-width: 96px; text-align: center; }
+.usage .nav-label { min-width: 92px; text-align: center; white-space: nowrap; }
 
 .usage .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 6px; font-size: 12.5px; color: var(--ink-2); }
 .usage .legend span { display: inline-flex; align-items: center; gap: 6px; }

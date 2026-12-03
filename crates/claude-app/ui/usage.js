@@ -11,12 +11,13 @@ const Usage = (() => {
   const STALE_MS = 15 * 60000;
   const WHY = {
     off: "its hub reads no usage",
-    no_daemon: "no usage daemon there",
+    no_daemon: "no usage daemon",
     read_failed: "its hub couldn't read the daemon's figures",
   };
 
   let data = { entries: [], shown: [] };
   let account = 0; // the index in data.shown on screen
+  let picked = null; // the hub whose account was picked, kept when the order of accounts changes
   let visible = false;
 
   // The reading drawn now; set by use(). NOW is when the hub read it: the series end there.
@@ -117,11 +118,17 @@ const Usage = (() => {
     if (!heard.length) return;
     if (data.shown.length) {
       line.className = "card usage-line";
-      line.replaceChildren(...data.shown.map((s) => homeRow(s, data.shown.length > 1)));
+      line.replaceChildren(...data.shown.map((s) => {
+        const row = homeRow(s, data.shown.length > 1);
+        row.onclick = () => pick(s.hub_id);
+        return row;
+      }));
     } else {
       line.className = "card usage-line off";
-      const why = heard.length === 1 ? ` on ${heard[0].machine}: ${WHY[heard[0].reason] ?? heard[0].reason}` : "";
-      line.replaceChildren(el("div", { class: "uh-row" }, el("span", { class: "uh-none" }, `Usage unavailable${why}.`)));
+      const why = heard.map((e) => `${e.machine}: ${WHY[e.reason] ?? e.reason ?? "an ended week"}`).join("; ");
+      const row = el("div", { class: "uh-row" });
+      row.append(el("span", { class: "uh-none" }, `Usage unavailable. ${why}.`));
+      line.replaceChildren(row);
     }
   }
 
@@ -159,7 +166,7 @@ const Usage = (() => {
     if (tabs.hidden) return;
     tabs.replaceChildren(...data.shown.map((s, i) => {
       const b = el("button", { class: `u-tab ${i === account ? "on" : ""}` }, s.machine);
-      b.onclick = () => { if (account !== i) { account = i; win = null; renderScreen(); } };
+      b.onclick = () => { if (account !== i) { pick(s.hub_id); renderScreen(); } };
       return b;
     }));
   }
@@ -280,7 +287,7 @@ const Usage = (() => {
     const w = H.windows[shownWin()];
     const s = new Date(w.start), e = new Date(+new Date(w.end) - 60000);
     $("u-window-label").textContent = `${dateFmt.format(s)} – ${dateFmt.format(e)}`;
-    $("u-chart-title").textContent = shownWin() === H.windows.length - 1 ? "By model" : "Earlier, by model";
+    $("u-chart-title").textContent = shownWin() === H.windows.length - 1 ? "By model" : "Earlier";
     $("u-prev").disabled = shownWin() === 0;
     $("u-next").disabled = shownWin() === H.windows.length - 1;
   }
@@ -544,8 +551,16 @@ const Usage = (() => {
     }));
   }
 
+  // Shows the account of the hub's reading.
+  function pick(hubId) {
+    picked = hubId;
+    const i = data.entries.find((e) => e.hub_id === hubId)?.shown ?? 0;
+    if (i !== account) { account = i; win = null; hover = null; }
+  }
+
   function renderScreen() {
     if (!visible) return;
+    if (picked) pick(picked);
     if (account >= data.shown.length) { account = 0; win = null; }
     const has = data.shown.length > 0;
     $("usage").classList.toggle("failed", !has);
