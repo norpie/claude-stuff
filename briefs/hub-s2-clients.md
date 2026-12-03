@@ -303,3 +303,44 @@ Worker log, 2026-12-03.
   pass; Android check still passes. Additions: `Config::first_message_timeout` and `refuse_delay` (for tests);
   `Refused { server_error }` when `clients.json` can't be saved (the login is undone). A reconnect with nothing
   missed gets `Resumed` with no events.
+- Step 5 (278bd1b): `claude-hub pair`, `claude-hub clients` (and `revoke <id|prefix|name>`), `watch` on the
+  `Client` (`--pair`, `--credentials`, `--name`, `--json` without the `Welcome`'s token; SIGUSR1 drops the
+  connection; `Refused` exits 1). Admin client, table and QR text in `server/ctl.rs`. 385 workspace tests.
+
+### Step 6, live check, 18:33 to 18:38
+
+Hub `serve --mod-socket /tmp/hub-s2/mod.sock --state-dir /tmp/hub-s2/state --listen 0.0.0.0:47911` with no
+`--address`, `watch` logging to `/tmp/hub-s2/watch.log`, one interactive haiku session with the mod in tmux
+session `hub-s2` (no-op `claude-notify` on `PATH`). All from jupiter itself.
+
+- **Detected addresses**: `192.168.1.94:47911`, `jupiter.tail9cc75d.ts.net:47911`, `100.125.116.5:47911` (LAN,
+  then Tailscale name and IP; docker0 and the down virbr0 skipped).
+- **Pairing from the printed text**: `watch --pair '<payload>'` paired as `watch@jupiter`, saved
+  `watch.json` (0600), connected over TLS to `192.168.1.94:47911` and got the snapshot. The session's hello,
+  rows and turns then arrived live.
+- **Rotation and catch-up**: three SIGUSR1s: `watch.json` changed each time (three different hashes), each
+  reconnect printed `resumed from 8 to 8 (0 events)` and no second board; the hub logged `resumed from 8`.
+  A drop with real missed events couldn't be forced from outside (stopping the watch with SIGSTOP and queuing
+  SIGUSR1 left the rows in the socket, read before the drop); the exact replay is covered by `tests/serve.rs`.
+- **Hub restart**: same certificate fingerprint and hub id, the same device's token still valid; the watch
+  retried (1 s, 2 s) and got a fresh snapshot (new `run_id`), as it should.
+- **Address order**: a payload with the first address changed to an unused LAN IP (`192.168.1.250`)
+  connected by `jupiter.tail9cc75d.ts.net:47911`.
+- **Refusals**: a payload with one changed fingerprint digit failed on all three addresses (`invalid peer
+  certificate`) and wrote no credentials; the spent code from the first payload got `bad_code`; `clients
+  revoke watch@jupiter` closed the running watch (`refused by the hub: revoked`, exit 1) and a restart of it
+  got `bad_token`; `clients` then listed only the other device.
+- **QR**: the terminal text, turned into an image (filled half-blocks light, blanks dark, as a dark terminal
+  shows it; `/tmp/hub-s2/qrtools/topbm.py`), decodes with `zbarimg` to exactly the payload text.
+- Everything stopped after: session `/exit`, tmux session killed, hub by PID; the watches had exited.
+
+### Open after stage 2
+
+- **Not checked across machines**: every connection above came from jupiter to its own addresses, which
+  doesn't pass the NixOS firewall the way a phone or mars would. Port 47810 likely needs opening on the LAN
+  interface (stage 4's module); `tailscale0` is often trusted. No ssh to mars from here (unknown host key).
+- **QR on a light terminal** shows inverted (light modules drawn as filled blocks). Many scanners read
+  inverted codes; check with the phone in `app` stage 2.
+- A pairing whose `Welcome` is lost leaves a device with no client (code spent): revoke it and pair again.
+- A hub stopping drops TLS without `close_notify`, so clients log an unexpected-EOF error before retrying.
+- The lead's `docs/code.md` lines are in the final report.
