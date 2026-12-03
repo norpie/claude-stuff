@@ -1,0 +1,22 @@
+[package]
+name = "claude-app"
+version = "0.1.0"
+edition.workspace = true
+
+# Android loads the app as a shared library; the binary runs the same page on the desktop.
+[lib]
+name = "claude_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "claude-app"
+path = "src/main.rs"
+
+[dependencies]
+tauri.workspace = true
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[lints]
+workspace = true

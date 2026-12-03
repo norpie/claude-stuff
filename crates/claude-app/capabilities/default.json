@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The app's one window. Nothing calls into Rust yet.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
