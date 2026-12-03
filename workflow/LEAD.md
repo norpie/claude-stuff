@@ -67,6 +67,16 @@ defined in `.claude/agents/` with their model, effort and isolation, so spawning
 - **Routine goes to `triage` and `chore`**: the lead's check-ins, status polls for the user ("what is each agent
   up to"), log reading, and the tests and notes on a landing branch. A lead that runs hundreds of shell commands
   itself gets its context summarized over and over.
+- **Large stages: spec by the worker, code by a chore.** For a stage of several steps across many files, the lead
+  says so in the spawn prompt, and the `worker` (Opus) first writes a spec into its brief's Steps: numbered steps,
+  the files each may touch, and the check that ends each (a test, a build, a run's figure). It then runs one
+  `chore` (Sonnet) through them, resuming the same chore with each next step so it keeps one worktree and one
+  build, and reviews each step before sending the next. Finding causes stays with the worker: the chore reports
+  what happened, the worker decides why. A smaller stage stays with the worker alone.
+- **Takeovers**: an agent continuing a stopped one is started with `isolation: worktree` and told to reset its
+  branch onto the stopped agent's first, then read the brief.
+- **Shared work files are the lead's**: data files every run reads (catalogues, lists) are changed only by the
+  lead. Agents work on copies passed by environment variable and report the lines to add.
 - **Measurement series go to a `chore`** in its own worktree, so the lead's own runs stay few.
 - **Small items get two measurement series.** An item worth under a threshold the plan names, with two
   inconclusive series (results within each other's spread, or a series spoilt by a build or a hang), is parked
@@ -76,6 +86,8 @@ defined in `.claude/agents/` with their model, effort and isolation, so spawning
 - **Stuck work** goes to the `investigator`, the lead's own included: when the lead sees a sign (listed in
   `AGENTS.md`) it writes the brief instead of trying one more run or fix, and checks the write-up and commits
   that come back before acting on them.
+- **Investigator checkpoints**: at about 3 hours or 20 runs on one problem, an investigator commits where things
+  stand in its brief and reports; the lead decides whether it goes on, is narrowed, or is parked.
 
 A brief is a file in `briefs/` (`briefs/TEMPLATE.md`): the symptom, the evidence with paths, what was ruled out
 and how, and what a good answer looks like. Its result comes back as a write-up in the same file and commits

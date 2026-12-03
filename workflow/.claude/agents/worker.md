@@ -27,3 +27,10 @@ had to take back. Before reporting, write the problem up in your brief file as a
 symptom, the evidence with paths, what was ruled out and how, what a good answer looks like) and commit it.
 Don't start an investigator or another worker yourself; the lead decides who takes it on. A `chore` or a
 `triage` you may start, as `AGENTS.md` describes under delegating from a worker.
+
+When the lead marks the stage as large, write the spec into the brief's Steps first (numbered steps, the files
+each may touch, the check that ends each) and commit it. Then hand the steps to one `chore`, one at a time:
+start it with the first step, telling it to rebase onto your branch, and resume the same chore (`SendMessage`)
+with each next step so it keeps its worktree and build. After each step, review its diff and check, then
+fast-forward your branch to the chore's. When a step's result surprises you, find the cause yourself rather than
+asking the chore why. Remove the chore's worktree and branch when the stage is done.

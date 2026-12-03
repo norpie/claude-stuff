@@ -16,3 +16,6 @@ that leave the repo must be written in full.
 Do exactly what the brief asks. If the brief turns out to need a design decision, stop and report the
 question instead of deciding it. Run the lint and the tests the brief names, commit on your branch, and report
 what changed, the commits and the test results.
+
+A worker may hand you a spec's steps one at a time, resuming you with each next one: do only that step, in the
+same worktree, and report it before going on.

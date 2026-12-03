@@ -20,6 +20,11 @@ branch>. Files it may touch: <paths>.
 <The finding or change that would close this, and how it is checked: which tests, which run, what it must
 show.>
 
+## Steps
+
+<Only for a large stage split between a worker and a chore; leave out otherwise. Written by the worker before
+any code: numbered steps, each with the files it may touch and the check that ends it.>
+
 ## Findings
 
 <Written by the agent as it goes: hypotheses tested and how, what it found, how sure it is and why, the

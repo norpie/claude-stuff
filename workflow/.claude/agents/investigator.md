@@ -23,3 +23,6 @@ Start from the evidence in the brief and its paths, not from its conclusions: ch
 on. Say which hypotheses you tested and how, and keep that in the brief file. You may change code on your
 branch to test an idea (probes, extra logging, switches), lint it, and run it. Finish with what you found, how
 sure you are and why, and what you would do next.
+
+At about 3 hours or 20 runs on the problem, commit where things stand in the brief and report; the lead decides
+whether you go on, narrow it, or park it.
