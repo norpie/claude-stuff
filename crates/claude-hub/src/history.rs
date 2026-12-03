@@ -160,8 +160,11 @@ impl Anchors {
             found.push((row, at));
         }
         found.reverse();
-        let offsets: Vec<(String, u64)> =
+        let mut offsets: Vec<(String, u64)> =
             found.iter().map(|(r, at)| (r.uuid.clone(), *at)).collect();
+        if let Some(uuid) = before {
+            offsets.push((uuid.to_string(), end));
+        }
         self.put(path, &meta, &offsets);
         Ok(Page {
             rows: found.into_iter().map(|(r, _)| r).collect(),
