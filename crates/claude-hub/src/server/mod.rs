@@ -32,13 +32,15 @@ pub mod devices;
 pub mod folders;
 pub mod start;
 pub mod tls;
+pub mod usage;
 
 use self::start::{StartConfig, Starts};
+use self::usage::UsageConfig;
 use crate::history::Anchors;
 use crate::pairing::Fingerprint;
 use crate::protocol::{
     AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello, HubInfo,
-    ModEvent, ModReply, StartInfo,
+    ModEvent, ModReply, StartInfo, UsageInfo,
 };
 use crate::state::{Numbered, State};
 use crate::title::TitleReader;
@@ -162,6 +164,8 @@ struct Shared {
     starts_tx: broadcast::Sender<StartInfo>,
     /// Held while a start runs tmux.
     launching: tokio::sync::Mutex<()>,
+    /// The latest usage reading, to every client.
+    usage: watch::Sender<UsageInfo>,
 }
 
 impl Shared {
@@ -314,6 +318,7 @@ pub async fn serve_with_projects(
         Options {
             projects_dir,
             start: StartConfig::default(),
+            usage: UsageConfig::default(),
         },
     )
     .await
@@ -325,6 +330,8 @@ pub struct Options {
     pub projects_dir: Option<PathBuf>,
     /// Roots, models and tmux for starting sessions; no roots: starting is off.
     pub start: StartConfig,
+    /// Where the `claude-usage` daemon's figures are read; no directory: usage is off.
+    pub usage: UsageConfig,
 }
 
 /// [`serve`] with the options a plain [`Config`] doesn't carry.
@@ -332,6 +339,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     let Options {
         projects_dir,
         start,
+        usage,
     } = options;
     let keys = HubKeys::load_or_create(&config.state_dir, &config.machine)?;
     let tls = keys.server_config()?;
@@ -352,6 +360,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         version: env!("CARGO_PKG_VERSION").to_string(),
     };
     let found = addresses::detect(&config.addresses, addr.port()).await;
+    let first_usage = usage::first(&usage).await;
     let shared = Arc::new(Shared {
         state: Mutex::new(State::new(hub.clone())),
         tx: broadcast::channel(BROADCAST_CAPACITY).0,
@@ -379,6 +388,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         starts: Mutex::new(Starts::default()),
         starts_tx: broadcast::channel(BROADCAST_CAPACITY).0,
         launching: tokio::sync::Mutex::new(()),
+        usage: watch::channel(first_usage).0,
     });
     eprintln!("mod socket {}", config.socket.display());
     eprintln!(
@@ -411,6 +421,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     )));
     tasks.push(tokio::spawn(sweep_loop(shared.clone())));
     tasks.push(tokio::spawn(addresses_loop(shared.clone())));
+    tasks.push(tokio::spawn(usage::run(usage, shared.usage.clone())));
     tasks.push(tokio::spawn(titles_loop(shared)));
 
     Ok(Handle {

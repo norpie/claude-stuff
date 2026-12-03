@@ -15,7 +15,7 @@ use crate::pairing::Pairing;
 use crate::protocol::{
     Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, FolderCreated,
     FolderListing, HistoryPage, HubInfo, OpenQuestion, Question, QuestionOutcome, ServerMsg,
-    SessionInfo, SessionState, StartInfo, StartOptions, StartStatus,
+    SessionInfo, SessionState, StartInfo, StartOptions, StartStatus, UsageInfo,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -425,6 +425,9 @@ fn start_lines(start: &StartInfo, tz: &TimeZone) -> Vec<String> {
             line = format!("{line} {what} {value}");
         }
     }
+    if start.trusted {
+        line = format!("{line} trusted by the hub");
+    }
     if let Some(reason) = &start.reason {
         line = format!("{line}: {reason}");
     }
@@ -439,6 +442,48 @@ fn start_lines(start: &StartInfo, tz: &TimeZone) -> Vec<String> {
             .flat_map(|o| o.lines())
             .map(|l| format!("  | {l}")),
     );
+    out
+}
+
+/// Each limit's reading and its forecast at the reset, from the view's JSON.
+fn usage_lines(usage: &UsageInfo, tz: &TimeZone) -> Vec<String> {
+    let at = clock(usage.updated_ms, tz, "%H:%M:%S");
+    let Some(view) = usage.view.as_ref().filter(|_| usage.available) else {
+        return vec![format!(
+            "{at} usage unavailable: {}",
+            usage.reason.as_deref().unwrap_or("-")
+        )];
+    };
+    let state = &view["state"];
+    let history = &view["history"];
+    let mut out = vec![format!(
+        "{at} usage {}, read {}, {} windows of history, {} models, {} bytes",
+        state["status"].as_str().unwrap_or("?"),
+        state["fetched_at"].as_str().unwrap_or("never"),
+        history["windows"].as_array().map_or(0, Vec::len),
+        history["models"].as_array().map_or(0, Vec::len),
+        view.to_string().len()
+    )];
+    for limit in state["snapshot"]["limits"].as_array().into_iter().flatten() {
+        let key = match limit["model"].as_str() {
+            Some(m) => format!("{}:{m}", limit["kind"].as_str().unwrap_or("?")),
+            None => limit["kind"].as_str().unwrap_or("?").to_string(),
+        };
+        let forecast = &state["forecasts"][&key];
+        let ahead = match forecast["state"].as_str() {
+            Some("projected") => format!(
+                ", {:.0}% expected at the reset",
+                forecast["expected_at_reset"].as_f64().unwrap_or(0.0)
+            ),
+            Some("blocked") => ", blocked".to_string(),
+            _ => String::new(),
+        };
+        out.push(format!(
+            "  {} {:.0}%{ahead}",
+            limit["label"].as_str().unwrap_or(&key),
+            limit["percent"].as_f64().unwrap_or(0.0)
+        ));
+    }
     out
 }
 
@@ -498,6 +543,7 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
         ServerMsg::Folder(listing) => folder_lines(listing),
         ServerMsg::FolderCreated(created) => vec![created_line(created)],
         ServerMsg::Start(start) => start_lines(start, tz),
+        ServerMsg::Usage(usage) => usage_lines(usage, tz),
         ServerMsg::Welcome { .. } | ServerMsg::Resumed { .. } | ServerMsg::Refused { .. } => {
             Vec::new()
         }
@@ -566,7 +612,7 @@ impl Known {
     }
 
     /// `prompt <session> <text>`, `abort <session>`, `note <session> <agent> <text>` or `history
-    /// <session> [<agent>|main] [<before>|-] [<limit>]`, ids as a unique start or end (`history`
+    /// <session> [<agent>|main] [<before>|-] [<limit>]`, `usage`, ids as a unique start or end (`history`
     /// also takes a full id the watch hasn't seen), or one of `parse_start`'s; `None` when the line
     /// is none of these. `command_id` is also a start's id.
     pub fn parse(&self, line: &str, command_id: &str) -> Option<Result<ClientMsg, String>> {
@@ -574,6 +620,7 @@ impl Known {
         let (verb, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         match verb {
             "history" => return Some(self.parse_history(rest)),
+            "usage" if rest.trim().is_empty() => return Some(Ok(ClientMsg::Usage)),
             "roots" | "ls" | "mkdir" | "start" => {
                 return Some(self.parse_start(verb, rest, command_id));
             }

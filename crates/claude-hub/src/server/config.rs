@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use super::folders::expand_home;
 use super::start::StartConfig;
+use super::usage::UsageConfig;
 
 /// `config.toml`; every key is optional and a flag overrides it.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
@@ -37,6 +38,13 @@ pub struct FileConfig {
     pub claude: Option<String>,
     /// Arguments added after the hub's own on every started `claude`.
     pub claude_args: Vec<String>,
+    /// Answer claude's trust dialog in sessions the hub starts under its roots (default true).
+    pub auto_trust: Option<bool>,
+    /// The `claude-usage` daemon's state directory (default the daemon's own:
+    /// `$XDG_STATE_HOME/claude-usage`, else `~/.local/state/claude-usage`).
+    pub usage_dir: Option<String>,
+    /// Weekly windows of usage history sent to clients, counting the current one (default 4).
+    pub usage_windows: Option<usize>,
 }
 
 impl FileConfig {
@@ -148,6 +156,28 @@ impl FileConfig {
             tmux: self.tmux.clone().unwrap_or(defaults.tmux),
             claude: self.claude.clone().unwrap_or(defaults.claude),
             claude_args: self.claude_args.clone(),
+            auto_trust: self.auto_trust.unwrap_or(defaults.auto_trust),
+            ..defaults
+        })
+    }
+
+    /// Where usage is read, `~/` expanded under `home`; `default_dir` when the file names none.
+    pub fn usage_config(
+        &self,
+        home: Option<&Path>,
+        default_dir: Option<PathBuf>,
+    ) -> anyhow::Result<UsageConfig> {
+        let dir =
+            match &self.usage_dir {
+                Some(d) => Some(expand_home(d, home).with_context(|| {
+                    format!("{d} in the config is not an absolute or `~/` path")
+                })?),
+                None => default_dir,
+            };
+        let defaults = UsageConfig::default();
+        Ok(UsageConfig {
+            dir,
+            windows: self.usage_windows.unwrap_or(defaults.windows).max(1),
             ..defaults
         })
     }
@@ -238,6 +268,27 @@ mod tests {
 
         let relative = FileConfig::parse("roots = [\"repos\"]").unwrap();
         assert!(relative.start_config(Some(Path::new("/home/u"))).is_err());
+        assert!(start.auto_trust);
+        let off = FileConfig::parse("auto_trust = false").unwrap();
+        assert!(!off.start_config(None).unwrap().auto_trust);
+    }
+
+    #[test]
+    fn the_usage_keys_parse_and_default_to_the_daemons_dir() {
+        let home = Some(Path::new("/home/u"));
+        let daemon = Some(PathBuf::from("/home/u/.local/state/claude-usage"));
+        let none = FileConfig::default()
+            .usage_config(home, daemon.clone())
+            .unwrap();
+        assert_eq!((none.dir, none.windows), (daemon.clone(), 4));
+        let cfg = FileConfig::parse("usage_dir = \"~/u\"\nusage_windows = 2\n").unwrap();
+        let usage = cfg.usage_config(home, daemon.clone()).unwrap();
+        assert_eq!(
+            (usage.dir, usage.windows),
+            (Some(PathBuf::from("/home/u/u")), 2)
+        );
+        let relative = FileConfig::parse("usage_dir = \"u\"").unwrap();
+        assert!(relative.usage_config(home, daemon).is_err());
     }
 
     #[test]

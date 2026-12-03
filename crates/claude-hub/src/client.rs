@@ -503,7 +503,8 @@ impl Client {
             | ServerMsg::Roots(_)
             | ServerMsg::Folder(_)
             | ServerMsg::FolderCreated(_)
-            | ServerMsg::Start(_) => {}
+            | ServerMsg::Start(_)
+            | ServerMsg::Usage(_) => {}
         }
     }
 

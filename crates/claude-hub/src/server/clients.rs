@@ -187,7 +187,8 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
         | ClientMsg::Roots
         | ClientMsg::Folder { .. }
         | ClientMsg::CreateFolder { .. }
-        | ClientMsg::Start { .. } => {
+        | ClientMsg::Start { .. }
+        | ClientMsg::Usage => {
             return Err("bad_message");
         }
     }
@@ -323,6 +324,7 @@ fn handle(sh: &Arc<Shared>, text: &str, device_name: &str, later: &Later) -> Opt
             agent,
         }) => start::request(sh, start_id, root, path, model, agent, device_name)
             .map(ServerMsg::Start),
+        Ok(ClientMsg::Usage) => Some(ServerMsg::Usage(sh.usage.borrow().clone())),
         _ => None,
     }
 }
@@ -547,7 +549,8 @@ async fn session(
         | ClientMsg::Roots
         | ClientMsg::Folder { .. }
         | ClientMsg::CreateFolder { .. }
-        | ClientMsg::Start { .. } => None,
+        | ClientMsg::Start { .. }
+        | ClientMsg::Usage => None,
     };
     let paired = matches!(first, ClientMsg::Pair { .. });
 
@@ -598,6 +601,11 @@ async fn session(
         if !send(&mut ws, msg).await {
             return;
         }
+    }
+    let mut usage = sh.usage.subscribe();
+    let first_usage = ServerMsg::Usage(usage.borrow_and_update().clone());
+    if !send(&mut ws, &first_usage).await {
+        return;
     }
 
     let mut starts = sh.starts_tx.subscribe();
@@ -669,6 +677,12 @@ async fn session(
                 Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => break,
             },
+            Ok(()) = usage.changed() => {
+                let msg = ServerMsg::Usage(usage.borrow_and_update().clone());
+                if !send(&mut ws, &msg).await {
+                    break;
+                }
+            }
             true = stopping(&mut closing) => {
                 let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
                 break;

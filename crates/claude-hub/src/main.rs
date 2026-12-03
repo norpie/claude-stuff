@@ -166,6 +166,8 @@ async fn main() -> anyhow::Result<()> {
             let mut start = file.start_config(home.as_deref())?;
             start.user_agents = default_user_agents();
             start.server_scope = under_systemd();
+            let usage =
+                file.usage_config(home.as_deref(), claude_usage::store::default_state_dir())?;
             let state_dir = state_dir
                 .or(file.state_dir)
                 .or_else(default_state_dir)
@@ -195,6 +197,7 @@ async fn main() -> anyhow::Result<()> {
                 Options {
                     projects_dir: default_projects_dir(),
                     start,
+                    usage,
                 },
             )
             .await?;

@@ -450,6 +450,25 @@ pub enum ServerMsg {
     /// Not in the numbered events and not replayed after a reconnect: send the start again to learn
     /// its state. `ready` may arrive just before the session's own `SessionUpdated`.
     Start(StartInfo),
+    /// The machine's plan usage: after the login's catch-up, to every client when it changes, and
+    /// to the sender alone in answer to `ClientMsg::Usage`.
+    Usage(UsageInfo),
+}
+
+/// The plan usage the local `claude-usage` daemon recorded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageInfo {
+    pub available: bool,
+    /// When available: the usage window's payload, the JSON of `claude_usage::view::View`
+    /// (`generated_at`, `state` as in the daemon's `state.json`, and `history`).
+    #[serde(default)]
+    pub view: Option<serde_json::Value>,
+    /// When unavailable: `off` (the hub reads no usage), `no_daemon` (no `state.json` or
+    /// `usage.db` yet) or `read_failed`.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// When the hub read it.
+    pub updated_ms: u64,
 }
 
 /// Where sessions can be started and with what.
@@ -549,13 +568,17 @@ pub struct StartInfo {
     pub tmux_pane: Option<String>,
     /// `off` (no roots configured), `unknown_root`, `bad_path`, `not_found`, `not_a_folder`,
     /// `unknown_model`, `unknown_agent`, `bad_start` (a malformed request), `tmux_failed` (tmux's
-    /// error in `output`), `untrusted` (claude asks in its pane whether to trust the folder;
-    /// answered there, the start turns `ready`) or `no_hello` (no hello in time); for the last two
-    /// `output` has the pane's last lines.
+    /// error in `output`), `untrusted` (claude asks in its pane whether to trust the folder and
+    /// the hub didn't answer it; answered there, the start turns `ready`) or `no_hello` (no hello
+    /// in time); for the last two `output` has the pane's last lines.
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
     pub output: Option<String>,
+    /// The hub answered claude's trust dialog for the folder itself (a git repo not opened by hand
+    /// before); set while `launched`, and kept.
+    #[serde(default)]
+    pub trusted: bool,
     /// The name of the device that asked.
     #[serde(default)]
     pub by: Option<String>,
@@ -655,6 +678,8 @@ pub enum ClientMsg {
         #[serde(default)]
         agent: Option<String>,
     },
+    /// After the login: asks for the usage again. The hub answers with `ServerMsg::Usage`.
+    Usage,
 }
 
 /// The last event a client saw, and the hub run it saw it in.

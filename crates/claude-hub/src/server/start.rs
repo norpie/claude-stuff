@@ -24,6 +24,14 @@ const WATCH_EVERY: Duration = Duration::from_secs(2);
 /// In claude 2.1.332's dialog for a folder not yet trusted. A git repo isn't trusted through a
 /// trusted parent folder; a plain folder is.
 const TRUST_DIALOG: &str = "Yes, I trust this folder";
+/// The dialog's other choice, where its cursor starts; Enter there ends claude.
+const DISTRUST: &str = "No, exit";
+/// The dialog's cursor.
+const CURSOR: char = '❯';
+/// Rounds of answering the dialog before the start is given up as `untrusted`.
+const TRUST_TRIES: u32 = 3;
+/// How long the pane gets to redraw after a key.
+const REDRAW: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone)]
 pub struct StartConfig {
@@ -43,6 +51,9 @@ pub struct StartConfig {
     /// Make the tmux session through `systemd-run --user --scope`, so a tmux server it starts
     /// isn't in the hub's unit (see [`under_systemd`]).
     pub server_scope: bool,
+    /// Answer claude's trust dialog in the sessions the hub starts (decision 14). They are all
+    /// under a root, which the user chose to start sessions in.
+    pub auto_trust: bool,
 }
 
 /// The hub runs as a systemd service, which sets `INVOCATION_ID`.
@@ -64,6 +75,7 @@ impl Default for StartConfig {
             user_agents: None,
             hello_timeout: DEFAULT_HELLO_TIMEOUT,
             server_scope: false,
+            auto_trust: true,
         }
     }
 }
@@ -369,6 +381,24 @@ impl Tmux<'_> {
         Ok(())
     }
 
+    async fn key(&self, pane: &str, key: &str) -> Result<(), String> {
+        self.run(&["send-keys", "-t", pane, key]).await.map(drop)
+    }
+
+    /// Moves the trust dialog's cursor to Yes and confirms; true once Enter went with the cursor
+    /// on Yes. Never sends Enter with the cursor anywhere else, which could end claude.
+    async fn trust(&self, pane: &str, seen: &str) -> bool {
+        let mut dialog = trust_dialog(seen);
+        if dialog == Some(Choice::No) {
+            if self.key(pane, "Down").await.is_err() {
+                return false;
+            }
+            tokio::time::sleep(REDRAW).await;
+            dialog = self.tail(pane).await.as_deref().and_then(trust_dialog);
+        }
+        dialog == Some(Choice::Yes) && self.key(pane, "Enter").await.is_ok()
+    }
+
     /// The pane's last non-empty lines.
     async fn tail(&self, pane: &str) -> Option<String> {
         let text = self.run(&["capture-pane", "-p", "-t", pane]).await.ok()?;
@@ -400,6 +430,7 @@ pub(super) fn request(
         tmux_pane: None,
         reason: None,
         output: None,
+        trusted: false,
         by: Some(device_name.to_string()),
         sent_ms: now,
         updated_ms: now,
@@ -494,6 +525,7 @@ async fn run(sh: Arc<Shared>, start: StartInfo) {
         sh.publish_start(s);
     }
     let deadline = tokio::time::Instant::now() + cfg.hello_timeout;
+    let mut trust_tries = 0;
     loop {
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
         tokio::time::sleep(left.min(WATCH_EVERY)).await;
@@ -505,14 +537,47 @@ async fn run(sh: Arc<Shared>, start: StartInfo) {
             return;
         }
         let tail = tmux.tail(&pane).await;
-        if tail.as_deref().is_some_and(|t| t.contains(TRUST_DIALOG)) {
-            eprintln!("start {id}: the folder isn't trusted");
-            return fail(&sh, &id, "untrusted", tail);
+        if let Some(seen) = tail.as_deref().filter(|t| t.contains(TRUST_DIALOG)) {
+            if !cfg.auto_trust || trust_tries >= TRUST_TRIES {
+                eprintln!("start {id}: the folder isn't trusted");
+                return fail(&sh, &id, "untrusted", tail);
+            }
+            trust_tries += 1;
+            if tmux.trust(&pane, seen).await {
+                eprintln!("start {id}: trusted the folder in {pane}");
+                if let Some(s) = sh.starts().update(&id, now_ms(), |s| s.trusted = true) {
+                    sh.publish_start(s);
+                }
+            }
+            continue;
         }
         if left.is_zero() {
             eprintln!("start {id}: no hello from {}", short(&session_id));
             return fail(&sh, &id, "no_hello", tail);
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Yes,
+    No,
+}
+
+/// Where the trust dialog's cursor is, when the pane shows the dialog; `None` when it doesn't, or
+/// the cursor can't be told.
+fn trust_dialog(pane: &str) -> Option<Choice> {
+    let on = |choice: &str| {
+        pane.lines()
+            .any(|l| l.contains(choice) && l.trim_start().starts_with(CURSOR))
+    };
+    if !pane.contains(TRUST_DIALOG) {
+        return None;
+    }
+    match (on(TRUST_DIALOG), on(DISTRUST)) {
+        (true, false) => Some(Choice::Yes),
+        (false, true) => Some(Choice::No),
+        _ => None,
     }
 }
 
@@ -605,6 +670,7 @@ mod tests {
             tmux_pane: None,
             reason: None,
             output: None,
+            trusted: false,
             by: None,
             sent_ms: 1,
             updated_ms: 1,
@@ -632,6 +698,20 @@ mod tests {
         let late = starts.hello("s2", None, 8).unwrap();
         assert_eq!((late.status, late.reason), (StartStatus::Ready, None));
         assert_eq!(starts.hello("other", None, 9), None);
+    }
+
+    #[test]
+    fn the_trust_dialogs_cursor_is_read_from_the_pane() {
+        let dialog = |no: &str, yes: &str| {
+            format!(
+                " Accessing workspace:\n /tmp/r/repo\n Quick safety check: Is this a project you created or one you trust?\n Security guide\n {no}No, exit\n {yes}Yes, I trust this folder\n Enter to confirm · Esc to cancel"
+            )
+        };
+        assert_eq!(trust_dialog(&dialog("❯ ", "  ")), Some(Choice::No));
+        assert_eq!(trust_dialog(&dialog("  ", "❯ ")), Some(Choice::Yes));
+        assert_eq!(trust_dialog(&dialog("  ", "  ")), None);
+        assert_eq!(trust_dialog(&dialog("❯ ", "❯ ")), None);
+        assert_eq!(trust_dialog("$ claude --session-id x\n❯ "), None);
     }
 
     #[test]

@@ -9,8 +9,10 @@ default = ["server"]
 server = [
     "dep:axum",
     "dep:clap",
+    "dep:claude-usage",
     "dep:if-addrs",
     "dep:jiff",
+    "dep:notify",
     "dep:qrcode",
     "dep:rcgen",
     "dep:toml",
@@ -25,9 +27,11 @@ required-features = ["server"]
 anyhow.workspace = true
 axum = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
+claude-usage = { path = "../claude-usage", optional = true }
 futures-util.workspace = true
 if-addrs = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
+notify = { workspace = true, optional = true }
 qrcode = { workspace = true, optional = true }
 rcgen = { workspace = true, optional = true }
 ring.workspace = true

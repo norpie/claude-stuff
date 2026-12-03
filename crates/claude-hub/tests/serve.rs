@@ -164,7 +164,17 @@ async fn connect(hub: &Hub) -> Ws {
     pair_device(hub, "test").await.1.ws
 }
 
+/// The next message other than `Usage`, which every client gets after its login.
 async fn next_msg(ws: &mut Ws) -> ServerMsg {
+    loop {
+        match next_any(ws).await {
+            ServerMsg::Usage(_) => {}
+            msg => return msg,
+        }
+    }
+}
+
+async fn next_any(ws: &mut Ws) -> ServerMsg {
     loop {
         let frame = tokio::time::timeout(Duration::from_secs(5), ws.next())
             .await
@@ -897,6 +907,10 @@ async fn the_hub_answers_pings_so_a_quiet_client_stays_connected() {
         client.next().await,
         Update::Message(ServerMsg::Snapshot { .. })
     ));
+    assert!(matches!(
+        client.next().await,
+        Update::Message(ServerMsg::Usage(_))
+    ));
     let quiet = tokio::time::timeout(Duration::from_secs(1), client.next()).await;
     assert!(quiet.is_err(), "the connection was dropped: {quiet:?}");
     hub.handle.stop().await;
@@ -1329,7 +1343,9 @@ async fn history_before_the_login_is_refused() {
 }
 
 /// A stand-in for tmux: logs each call's arguments, a line each, and answers as tmux would. The
-/// session exists once `new-session` ran.
+/// session exists once `new-session` ran. With a file `untrusted` the pane shows claude's trust
+/// dialog once it has been looked at, its cursor on "No" until a `Down` (ignored while a file `stuck` is there); Enter on
+/// "Yes" closes the dialog and writes `trusted`, Enter on "No" writes `exited`.
 const FAKE_TMUX: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
 printf '%s\n' "$*" >> "$dir/tmux.log"
@@ -1337,9 +1353,19 @@ case "$1" in
   has-session) test -e "$dir/has-session" ;;
   new-session) touch "$dir/has-session"; echo '%7' ;;
   new-window) echo '%8' ;;
-  send-keys) exit 0 ;;
+  send-keys)
+    if test -e "$dir/untrusted" && test -e "$dir/shown"; then
+      case "$4" in
+        Down) test -e "$dir/stuck" || touch "$dir/on-yes" ;;
+        Enter) if test -e "$dir/on-yes"; then rm -f "$dir/untrusted" "$dir/on-yes"; touch "$dir/trusted"
+               else touch "$dir/exited"; fi ;;
+      esac
+    fi ;;
   capture-pane)
-    if test -e "$dir/untrusted"; then printf ' > No, exit\n   Yes, I trust this folder\n'
+    if test -e "$dir/untrusted"; then
+      touch "$dir/shown"
+      if test -e "$dir/on-yes"; then no='  '; yes='❯ '; else no='❯ '; yes='  '; fi
+      printf ' Quick safety check: Is this a project you created or one you trust?\n %sNo, exit\n %sYes, I trust this folder\n Enter to confirm\n' "$no" "$yes"
     else printf 'fish: Unknown command: claude\n\n$ \n'; fi ;;
   *) echo "unknown command $1" >&2; exit 1 ;;
 esac
@@ -1352,6 +1378,10 @@ struct StartHub {
 }
 
 async fn start_hub() -> StartHub {
+    start_hub_with(false, Duration::from_millis(500)).await
+}
+
+async fn start_hub_with(auto_trust: bool, hello_timeout: Duration) -> StartHub {
     use claude_hub::server::start::StartConfig;
     use claude_hub::server::{Options, serve_with};
     use std::os::unix::fs::PermissionsExt;
@@ -1381,7 +1411,8 @@ async fn start_hub() -> StartHub {
         tmux: tmux.display().to_string(),
         tmux_session: "hub-test".into(),
         claude_args: vec!["--settings".into(), r#"{"x":false}"#.into()],
-        hello_timeout: Duration::from_millis(500),
+        hello_timeout,
+        auto_trust,
         ..StartConfig::default()
     };
     let handle = serve_with(
@@ -1389,6 +1420,7 @@ async fn start_hub() -> StartHub {
         Options {
             projects_dir: None,
             start,
+            usage: Default::default(),
         },
     )
     .await
@@ -1647,5 +1679,189 @@ async fn with_no_roots_starting_is_off() {
     send(&mut ws, &start_msg("s", "/tmp", "", None)).await;
     let reason = failed_start(&mut ws, "s").await.reason;
     assert_eq!(reason.as_deref(), Some("off"));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn the_hub_answers_the_trust_dialog_of_its_own_start() {
+    let StartHub { hub, root, tools } = start_hub_with(true, Duration::from_secs(10)).await;
+    let mut ws = connect(&hub).await;
+    let given = root.display().to_string();
+    std::fs::write(tools.join("untrusted"), "").unwrap();
+    send(&mut ws, &start_msg("t1", &given, "proj", None)).await;
+    let trusted = next_where(&mut ws, |m| match m {
+        ServerMsg::Start(s) if s.start_id == "t1" && s.trusted => Some(s),
+        ServerMsg::Start(s) if s.status == StartStatus::Failed => panic!("{s:?}"),
+        _ => None,
+    })
+    .await;
+    assert_eq!(trusted.status, StartStatus::Launched);
+    assert!(tools.join("trusted").exists());
+    assert!(!tools.join("exited").exists());
+    let log = std::fs::read_to_string(tools.join("tmux.log")).unwrap();
+    let keys: Vec<&str> = log
+        .lines()
+        .filter(|l| l.starts_with("send-keys") && !l.contains(" -l "))
+        .collect();
+    // The claude line's Enter, then the dialog: down to Yes, and Enter.
+    assert_eq!(
+        keys,
+        [
+            "send-keys -t %7 Enter",
+            "send-keys -t %7 Down",
+            "send-keys -t %7 Enter"
+        ]
+    );
+
+    post(
+        &hub.socket,
+        "/mod/hello",
+        hello(trusted.session_id.as_deref().unwrap()),
+        true,
+    )
+    .await;
+    let ready = next_where(&mut ws, |m| match m {
+        ServerMsg::Start(s) if s.status == StartStatus::Ready => Some(s),
+        _ => None,
+    })
+    .await;
+    assert!(ready.trusted);
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_trust_dialog_whose_cursor_wont_reach_yes_is_never_confirmed() {
+    let StartHub { hub, root, tools } = start_hub_with(true, Duration::from_millis(500)).await;
+    let mut ws = connect(&hub).await;
+    let given = root.display().to_string();
+    std::fs::write(tools.join("untrusted"), "").unwrap();
+    std::fs::write(tools.join("stuck"), "").unwrap();
+    send(&mut ws, &start_msg("t2", &given, "proj", None)).await;
+    let failed = failed_start(&mut ws, "t2").await;
+    assert_eq!(failed.reason.as_deref(), Some("untrusted"));
+    assert!(!failed.trusted);
+    assert!(!tools.join("exited").exists());
+    let log = std::fs::read_to_string(tools.join("tmux.log")).unwrap();
+    assert_eq!(log.matches("send-keys -t %7 Enter").count(), 1, "{log}");
+    assert_eq!(log.matches("send-keys -t %7 Down").count(), 3, "{log}");
+
+    // Nothing is started, so nothing is trusted, outside the roots.
+    send(&mut ws, &start_msg("t3", &given, "../outside", None)).await;
+    let reason = failed_start(&mut ws, "t3").await.reason;
+    assert_eq!(reason.as_deref(), Some("bad_path"));
+    hub.handle.stop().await;
+}
+
+fn usage_state(percent: f64) -> String {
+    json!({
+        "version": 2, "status": "ok", "message": null,
+        "fetched_at": "2026-12-03T20:29:36Z",
+        "last_attempt_at": "2026-12-03T20:29:36Z",
+        "next_poll_at": "2026-12-03T20:34:50Z",
+        "snapshot": {
+            "fetched_at": "2026-12-03T20:29:36Z",
+            "limits": [{"kind": "weekly_all", "group": "weekly", "label": "Weekly, all models",
+                        "model": null, "percent": percent,
+                        "resets_at": "2026-12-09T23:00:00Z", "severity": "normal",
+                        "active": true}],
+            "breakdown": null
+        },
+        "forecasts": {"weekly_all": null},
+        "ingest": null
+    })
+    .to_string()
+}
+
+/// As the daemon writes it: a temp file renamed over `state.json`.
+fn write_usage_state(dir: &Path, percent: f64) {
+    let tmp = dir.join("state.json.tmp");
+    std::fs::write(&tmp, usage_state(percent)).unwrap();
+    std::fs::rename(&tmp, dir.join("state.json")).unwrap();
+}
+
+async fn next_usage(ws: &mut Ws) -> claude_hub::protocol::UsageInfo {
+    loop {
+        if let ServerMsg::Usage(u) = next_any(ws).await {
+            return u;
+        }
+    }
+}
+
+fn percent(u: &claude_hub::protocol::UsageInfo) -> f64 {
+    assert!(u.available, "{u:?}");
+    u.view.as_ref().unwrap()["state"]["snapshot"]["limits"][0]["percent"]
+        .as_f64()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn usage_reaches_clients_on_login_and_on_each_change_of_state_json() {
+    use claude_hub::server::usage::UsageConfig;
+    use claude_hub::server::{Options, serve_with};
+
+    let dir = tempfile::tempdir().unwrap();
+    let usage = dir.path().join("usage");
+    std::fs::create_dir(&usage).unwrap();
+    let socket = dir.path().join("mod.sock");
+    let state_dir = dir.path().join("state");
+    let handle = serve_with(
+        config(&socket, &state_dir, Duration::from_secs(1)),
+        Options {
+            projects_dir: None,
+            start: Default::default(),
+            usage: UsageConfig {
+                dir: Some(usage.clone()),
+                quiet: Duration::from_millis(50),
+                max_wait: Duration::from_millis(500),
+                ..UsageConfig::default()
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let hub = Hub {
+        handle,
+        socket,
+        state_dir,
+        _dir: dir,
+    };
+    let mut ws = connect(&hub).await;
+    // No daemon yet.
+    let none = next_usage(&mut ws).await;
+    assert_eq!(
+        (none.available, none.reason.as_deref()),
+        (false, Some("no_daemon"))
+    );
+
+    // The daemon starts: its store, then its state.
+    claude_usage::store::Store::open(&usage.join("usage.db")).unwrap();
+    write_usage_state(&usage, 19.0);
+    let first = next_usage(&mut ws).await;
+    assert_eq!(percent(&first), 19.0);
+    let history = &first.view.as_ref().unwrap()["history"];
+    assert_eq!(history["windows"].as_array().unwrap().len(), 4);
+
+    write_usage_state(&usage, 25.0);
+    assert_eq!(percent(&next_usage(&mut ws).await), 25.0);
+
+    // A client logging in now gets it at once, and anyone can ask again.
+    let mut late = connect(&hub).await;
+    assert_eq!(percent(&next_usage(&mut late).await), 25.0);
+    send(&mut late, &ClientMsg::Usage).await;
+    assert_eq!(percent(&next_usage(&mut late).await), 25.0);
+
+    std::fs::remove_file(usage.join("state.json")).unwrap();
+    let gone = next_usage(&mut ws).await;
+    assert_eq!(gone.reason.as_deref(), Some("no_daemon"));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_hub_reading_no_usage_says_it_is_off() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut ws = connect(&hub).await;
+    let off = next_usage(&mut ws).await;
+    assert_eq!((off.available, off.reason.as_deref()), (false, Some("off")));
+    assert_eq!(off.view, None);
     hub.handle.stop().await;
 }
