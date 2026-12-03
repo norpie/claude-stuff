@@ -249,3 +249,17 @@ the session's name (or note what does), and a session started with no hub runnin
 appears once the hub starts. Everything stopped after.
 
 ## Findings
+
+Worker log, 2026-12-03.
+
+- 17:40 Steps written (9f8b2a5). Chore started on step 1 in its own worktree (branch
+  `worktree-agent-a3e706914795532df`), resumed for each step; each reviewed and fast-forwarded here.
+- Step 1 (b917c2a): protocol types, 5 tests. `ServerMsg` has `#[allow(clippy::large_enum_variant)]` rather
+  than a boxed `Event`, to keep the shape simple for clients.
+- Step 2 (24ca0a8): `State`, 14 tests. `touch`/`poll_*`/`set_name` return `Option<Vec<(seq, Event)>>` (None:
+  unknown session). After `End` only a hello reconnects a session. Main-turn `Turn` events only when `busy`
+  changes; agent turns always pass.
+- Step 3 (2ad08a1): `serve` (axum 0.8: mod router on the Unix socket, `/ws` on TCP), `title.rs`, 6 serve
+  tests (~1 s). Titles are read for every session with a transcript path (not only connected ones).
+- Step 4 (0f0f7dd): `watch`, 5 formatting tests; tokio-tungstenite 0.29 so the lock has one tungstenite.
+  Hand check against curl-fed hub showed the board and event lines.
