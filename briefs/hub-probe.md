@@ -136,3 +136,31 @@ For the design: long-poll works with no extra process, as a loop of fetches each
 arrive between polls). Latency to a command is the hub's answer time plus the gap the mod leaves between
 polls. A helper process from `$.process.spawn` is only needed if something must reach the session faster than
 that or while the mod is reloading.
+
+### Q3: a `tool.check` hook waiting on the hub — yes, in fetches under 30 s each
+
+Run 2 (session in manual mode via shift+tab), log `hub-20261203-163635.jsonl` 16:37:59 to 16:48:42, debug log
+`/tmp/hub-probe/debug-s2.log` (not kept). The hook posts `/check` and, while the hub answers `wait`, posts again;
+the hub holds each request `check_chunk` seconds.
+
+| Case | What happened | Figures |
+| --- | --- | --- |
+| One fetch held 60 s (`check_chunk=0`) | The host cut the fetch at 30 s; the hook answered `ask` and the terminal dialog showed `hub-probe: the hub could not be reached [plugin:hub-probe]` | `check-hub-down ms 30001`; `tool.check settled in 30001.8ms` |
+| 60 s in 25 s chunks | Held, then allowed; the tool ran | `check-end ms 60029 rounds 3`; `settled in 60029.7ms` |
+| 5 min in 25 s chunks | Held, then allowed | `check-end ms 300133 rounds 12`; `settled in 300134.4ms` |
+| Esc at 20 s | `next.signal` aborted (`HooksError: user-cancel`), the host closed the in-flight fetch at once (hub `client-closed 20.208`), the tool result was an error and the turn ended `aborted` with "Interrupted · What should Claude do instead?" | `check-aborted ms 20130` |
+| A subagent's Bash, 60 s in chunks | Held the same way, tagged with the subagent's `agentId`; the main loop's turn had ended and the session stayed idle meanwhile | `check-end a87391bd80d8bd5ed ms 60028 rounds 3` |
+| Hub down (process stopped) | Connection refused; the hook answered `ask` and the dialog appeared | `tool.check settled in 1.1ms` |
+
+- The 10 s budget does exclude the wait: hooks of 30, 60 and 300 s settled with no `.catch` call, no timeout or
+  lingering line in the debug log (`grep -i 'hub-probe.*(budget|timed out|outran|lingering|skipped)'`: 0).
+- The terminal stays usable during a wait: the spinner runs and text typed into the prompt during the 60 s hold
+  (`typed during the wait`) stayed in the prompt box after the tool ran. Esc needs pressing twice in this user's
+  setup: the first leaves vim insert mode.
+- Once the signal aborted, the hook's own `$.http.fetch` to report it was dropped (no `check-hub-down` line after
+  the Esc), so a mod should tell the hub about a cancel from the abort listener, before its next `$` call, or
+  let the hub notice the closed connection, as this hub did.
+- Hub down meant `ask` in about 1 ms here because localhost refuses the connection. A hub on another machine
+  that is off the tailnet may not refuse, and then the ask comes only at the 30 s cap: the mod should keep a
+  short "is the hub there" fetch first, or remember a recent failure.
+- `tool.check`'s input carries `approver: "person"` in an interactive session, the subagent's included.

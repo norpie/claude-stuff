@@ -154,7 +154,11 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"decision": answer if tool in tools else "pass"})
         elif path == "/ask-question":
             with lock:
-                self.reply({"mode": settings["ask_mode"], "answers": settings["ask_answer"]})
+                mode, answers = settings["ask_mode"], settings["ask_answer"]
+            if answers is None and isinstance(body, dict):
+                # The last option of each question, so a hub answer is told apart from a default.
+                answers = {q["question"]: q["options"][-1]["label"] for q in body.get("questions") or []}
+            self.reply({"mode": mode, "answers": answers})
         else:
             self.reply({"ok": True})
 
