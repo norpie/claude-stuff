@@ -26,6 +26,7 @@ serde_json = "1"
 signal-hook = "0.3"
 tauri = { version = "2", features = ["custom-protocol"] }
 tauri-build = { version = "2", features = [] }
+tauri-plugin-barcode-scanner = "2"
 tempfile = "3"
 tokio = { version = "1", features = ["io-std", "macros", "rt"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

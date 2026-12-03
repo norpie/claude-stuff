@@ -13,7 +13,20 @@ name = "claude-app"
 path = "src/main.rs"
 
 [dependencies]
+anyhow.workspace = true
+claude-hub = { path = "../claude-hub", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
 tauri.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+tauri-plugin-barcode-scanner.workspace = true
+
+[dev-dependencies]
+claude-hub = { path = "../claude-hub", features = ["server"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread"] }
 
 [build-dependencies]
 tauri-build.workspace = true
