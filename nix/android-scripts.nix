@@ -42,8 +42,10 @@ let
       trap 'rm -f "$aligned"' EXIT
       "$tools/zipalign" -f -p 4 "$unsigned" "$aligned"
       mkdir -p "$(dirname "$apk")"
+      # v2 and v3 cover minSdk 24; a v4 signature would leave an .idsig beside the APK, which makes
+      # adb try an incremental install.
       "$tools/apksigner" sign --ks "$keystore" --ks-pass "file:$pass" --ks-key-alias claude-app \
-        --out "$apk" "$aligned"
+        --v4-signing-enabled false --out "$apk" "$aligned"
       "$tools/apksigner" verify "$apk"
       echo "$apk"
     '';
@@ -54,7 +56,7 @@ let
     text = ''
       ${common}
       adb install -r "$apk"
-      adb shell monkey -p local.claude.app -c android.intent.category.LAUNCHER 1 > /dev/null
+      adb shell monkey -p local.claude.app -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1
     '';
   };
 in
