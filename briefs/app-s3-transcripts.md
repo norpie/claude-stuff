@@ -105,3 +105,65 @@ like (saved as `crates/claude-app/tests/fixtures/session.jsonl`):
   `board` (only when the board changed) and `transcript`, both coalesced per 100 ms. Links
   (`claude-app://session/<session id>[?q=<question id>]`): on Android from `tauri-plugin-deep-link`, kept until
   the page takes them; on the desktop the first argument.
+- The page (`ui/transcript.js`, `ui/app.js`): the transcript is its own screen (`#s/<hub>/<session>[/a/<agent>]
+  [/q/<question>]`), a virtual list of measured items that keeps the item under the eye still when rows arrive
+  above or change height, stays at the bottom when it was there, and otherwise shows "New below". Tool lines
+  expand in place; an Agent call or a report links to the agent's transcript, and the header's agent tree
+  to each one. The inbox is the home screen's first card. A question form keeps its picks while rows arrive.
+- `claude-notify` sets each notification's click to `claude-app://session/<id>` (`app_links = false` turns it
+  off). What it knows: the session id (hook input; `CLAUDE_CODE_SESSION_ID` for the MCP server). What it
+  doesn't: which hub has the session (the app asks each), or the question id (a `Notification` hook carries
+  none; `ask` questions are claude-notify's own, not `AskUserQuestion`s). So a link opens the session, at its
+  oldest open question if it has one. The home-manager module can't set `app_links` yet (`nix/` was off
+  limits).
+
+### On the phone (19:25 to 19:40, Galaxy S24 Ultra)
+
+APK from `claude-app-apk`, paired with the test hub on 47820. Checked, with screenshots:
+
+- Board, inbox and the session's transcript: markdown (lists, code, tables, code blocks), tool lines with
+  failed ones marked, expanding a tool line (input, output, the error in red), agent items with "Open its
+  transcript", a background agent's report in full, slash commands as quiet notices.
+- **Bug found and fixed**: scrolling up didn't move. Every render while at the bottom pinned to the bottom,
+  including the renders the scroll itself scheduled, so a drag starting there was pulled back. Renders from a
+  scroll now never pin.
+- A live question (two questions, a preview, a multi-select) appeared in the inbox; tapping it opened the
+  transcript scrolled to the form. Picked Production, Tests and an "Other" with typed text: the keyboard
+  pushes the page up and the field and Send stay above it. The hub logged "Answered by phone (SM-S928B)",
+  Claude got `Tests, fuzz for 5 minutes`, the form turned into the answer with "Sent: the session has your
+  answer."
+- A question answered in the terminal: the inbox emptied and the form showed "Answered in the terminal" with
+  the answer. The `stale` refusal was only tested through the hub (`tests/hubs.rs`), not raced on the phone.
+- Scrolled up while rows arrived: the view held, "New below" appeared and took me down.
+- Three background agents live: each one's transcript fills in as it works.
+- Deep link by `adb shell am start -a android.intent.action.VIEW -d claude-app://session/<id>`, which is what
+  ntfy does with a click: from a running app and from a cold start, both open the session. A real ntfy
+  notification from this claude-notify wasn't sent.
+- A 150-call run (the main transcript about 200 items, 300 rows): flinging top to bottom and back, 421 frames,
+  0.48% janky, 99th percentile 6 ms (`dumpsys gfxinfo`).
+
+### What the user should try
+
+Pair the real hub, open a long session and scroll it; answer a question from the inbox, once with "Other";
+tap a claude-notify notification (after the notify change is deployed) and check it opens that session.
+
+### Open
+
+- A transcript reopened after the hub dropped rows says at the top that earlier messages aren't kept on the hub; not seen live
+  (no reconnect with more than 200 rows was tried).
+- How settled questions ended is only known for those closed while the app was connected: after a reconnect a
+  past question shows "Done" without who answered.
+- `app_links` in the home-manager module.
+
+### Lines for `docs/code.md`
+
+- `crates/claude-app/src/transcript.rs`: rows per conversation and the page's transcript items (tool pairing,
+  agent reports, questions, markdown to HTML).
+- `crates/claude-app/src/board.rs`: also keeps each session's conversations, open and settled questions and
+  this app's answers; the inbox and transcript views.
+- `crates/claude-app/src/hubs.rs`: the watched transcript and its deltas, `answer` through the client's outbox.
+- `crates/claude-app/src/lib.rs`: the commands, the `board`/`transcript`/`link` events, deep links.
+- `crates/claude-app/ui/transcript.js`: the transcript screen (virtual list, question forms);
+  `ui/app.js`: home (inbox, board, machines), routes, links.
+- `crates/claude-app/tests/fixtures/session.jsonl`: a recorded session's events for the transcript tests.
+- `crates/claude-notify/src/config.rs`: `app_links`, the notification click that opens the session in the app.
