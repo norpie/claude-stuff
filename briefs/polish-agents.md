@@ -34,8 +34,8 @@ two-level tree.
 
 ## Testing on a phone
 
-The test phone is a Galaxy Note20 Ultra (Android 13, SDK 33), adb serial `R5CN807MWEY`, on USB for the night.
-Run every adb command, `claude-app-install` included, with `ANDROID_SERIAL=R5CN807MWEY` (or `-s`): the
+The test phone is a Galaxy Note20 Ultra (Android 13, SDK 33), adb over Wi-Fi at `192.168.0.107:5555` (it was `R5CN807MWEY` on USB), on a charger for the night.
+Run every adb command, `claude-app-install` included, with `ANDROID_SERIAL=192.168.0.107:5555` (or `-s`): the
 user's own S24 must never be touched. It has no hubs paired; pair it only with temp hubs of your own (own
 socket, port and state dir, the mod switched off in test sessions with `enabledPlugins: {"hub@claude-stuff":
 false}` beside `--plugin-dir`), and don't touch the user's `claude-hub` service, its paired devices or their

@@ -28,8 +28,8 @@ The Android project in `crates/claude-app/gen/android/` (Tauri 2, Kotlin), the c
 
 ## Testing on a phone
 
-The test phone is a Galaxy Note20 Ultra (Android 13, SDK 33), adb serial `R5CN807MWEY`, on USB for the night.
-Run every adb command, `claude-app-install` included, with `ANDROID_SERIAL=R5CN807MWEY` (or `-s`): the
+The test phone is a Galaxy Note20 Ultra (Android 13, SDK 33), adb over Wi-Fi at `192.168.0.107:5555` (it was `R5CN807MWEY` on USB), on a charger for the night.
+Run every adb command, `claude-app-install` included, with `ANDROID_SERIAL=192.168.0.107:5555` (or `-s`): the
 user's own S24 must never be touched. It has no hubs paired; pair it only with temp hubs of your own (own
 socket, port and state dir, the mod switched off in test sessions with `enabledPlugins: {"hub@claude-stuff":
 false}` beside `--plugin-dir`), and don't touch the user's `claude-hub` service, its paired devices or their
@@ -54,7 +54,7 @@ the lead), and during it nobody else installs.
 On the Note20 against a temp hub (on this machine, reachable over the LAN): with the screen off for an hour
 (through Doze: `adb shell dumpsys deviceidle force-idle` for a forced check besides the real wait), an
 event the hub sends reaches the app within seconds; logged with times, e.g. the app logging each event it
-receives to logcat. A Wi-Fi drop and return (`svc wifi disable/enable`) reconnects. Battery used over the
+receives to logcat. A Wi-Fi drop and return (`svc wifi disable/enable`) reconnects (adb runs over that Wi-Fi: run the drop on the phone in the background, e.g. `adb shell 'nohup sh -c "svc wifi disable; sleep 60; svc wifi enable" >/dev/null 2>&1 &'`, then `adb connect 192.168.0.107:5555` again; if adb doesn't come back, stop and tell the lead). Battery used over the
 hour, roughly (`dumpsys batterystats` for the package). Lint and tests pass. Findings: the service type and
 why, the figures, the S24 checks for the user.
 
