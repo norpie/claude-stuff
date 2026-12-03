@@ -1,7 +1,8 @@
-# Status (2026-12-03 20:32)
+# Status (2026-12-03 20:54)
 
 ## Finished
 
+- 12-03 20:54 `hub` stage 6: older transcript pages read from the session files on request (`briefs/done/hub-s6-history.md`).
 - 12-03 20:32 `app` stage 4's actions: prompt, stop and notes to subagents from the phone, with each command's state (`briefs/done/app-s4-actions.md`).
 - 12-03 20:14 `hub` stage 5: prompt, abort and a note to a subagent from a client; abort leaves a running tool going in the background (`briefs/done/hub-s5-actions.md`).
 - 12-03 19:42 `app` stage 3, the first usable version: transcripts, the inbox, answering in the transcript, notification taps opening the session (`briefs/done/app-s3-transcripts.md`).
@@ -21,7 +22,7 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- 20:14 Worker: `hub` stage 6, older transcript pages (`briefs/hub-s6-history.md`).
+- Workers: none.
 
 ## Problems
 
@@ -46,7 +47,7 @@
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
-- `hub` session hub: active; stage 4 waits on your switch; stage 5 done; 6–8 next (history, starting sessions, usage) (`plans/hub.md`)
+- `hub` session hub: active; stage 4 waits on your switch; stages 5–6 done; 7–8 next (starting sessions, usage) (`plans/hub.md`)
 - `app` phone app: active; stages 1–3 done, try it once the hub is switched in; stage 4 after hub stages 5–8 (`plans/app.md`)
 - `tui` orchestrating TUI: draft, needs `hub` (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)

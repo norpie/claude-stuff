@@ -56,20 +56,26 @@
   - `src/server/mod.rs`: `serve(Config)`: the mod's HTTP router on a Unix socket (`/mod/hello`, `/mod/events`,
     `/mod/poll` held 25 s, `/mod/ask` held up to the same and woken by any closed question), the client
     listener, sweep and title timers; the address list refreshed every 60 s and sent in `Welcome`;
-    `Handle::stop` closes client connections. `/mod/poll` answers at once with pending commands
+    `Handle::stop` closes client connections; each session's transcript path from its hellos (kept after
+    it ends), `serve_with_projects` (`serve` uses `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`). `/mod/poll` answers at once with pending commands
     (woken by `commands_ready`); command changes go out on their own broadcast (`publish_commands`).
   - `src/server/clients.rs`: the TLS listener and the per-connection protocol (pair/auth, `Welcome`, resume or
-    snapshot, revocation, `answer` and `command` messages after the login, recent commands after the
-    catch-up).
+    snapshot, revocation, `answer`, `command` and `history` messages after the login (history read on a blocking
+    thread, two at a time per connection), recent commands after the catch-up).
   - `src/server/admin.rs`: `/admin/pair`, `/admin/clients`, `/admin/revoke` on the local socket;
     `src/server/ctl.rs` the CLI side of `pair` and `clients` (requests, table, QR text).
   - `src/server/devices.rs`: devices, pairing codes and token rotation; `clients.json`.
   - `src/server/tls.rs`: the hub's certificate, key and id in the state dir.
   - `src/server/addresses.rs`: configured or detected addresses (LAN, then Tailscale).
   - `src/server/config.rs`: `config.toml`, state dir defaults, atomic writes.
+  - `src/history.rs`: older rows on demand: a transcript line as the row the mod sends (`row_from_line`, the
+    mod's `convertAppended` in Rust), pages read backwards from the end or from a row (`Anchors` keeps where
+    pages' rows are, per file), `find_transcript` under the projects folder, `agent_path` for a subagent's
+    file. `tests/fixtures/history/` a recorded session's files and its live rows.
   - `src/title.rs`: the session's name from its transcript's `custom-title`/`ai-title` rows, read incrementally.
   - `src/watch.rs`: the test client: pairs from the payload, keeps its token in a file, resumes on reconnect (SIGUSR1 drops the connection), open questions, `answer <id> <answer>[ || ...]` on stdin (option
-    numbers stand for labels), `prompt <session> <text>`, `abort <session>`, `note <session> <agent> <text>`;
+    numbers stand for labels), `prompt <session> <text>`, `abort <session>`, `note <session> <agent> <text>`,
+    `history <session> [<agent>|main] [<before>|-] [<limit>]`;
     `lines()` formats messages.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
