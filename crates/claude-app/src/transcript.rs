@@ -191,6 +191,12 @@ impl Conversation {
                     None => PageOutcome::Applied,
                 };
             }
+            // A session just started has no transcript file until its first prompt: with no rows
+            // here either, there is nothing earlier.
+            Some("unknown_session") if !self.entries.iter().any(|e| matches!(e, Entry::Row(_))) => {
+                self.older = Older::Start;
+                return PageOutcome::Applied;
+            }
             Some(reason) => {
                 self.older = Older::Refused {
                     reason: reason.to_string(),
@@ -1573,6 +1579,25 @@ mod tests {
         // A refusal can be tried again.
         assert!(c.ask_older().is_some());
         assert_eq!(uuids(&c), ["r5"]);
+    }
+
+    #[test]
+    fn no_file_and_no_rows_is_the_start() {
+        let mut fresh = Conversation::default();
+        fresh.ask_older().unwrap();
+        fresh.apply_page(&refusal(None, "unknown_session"));
+        assert_eq!(*fresh.older(), Older::Start);
+        assert!(fresh.ask_older().is_none());
+
+        let mut c = conversation(vec![row("r5", Role::User, vec![])]);
+        c.ask_older().unwrap();
+        c.apply_page(&refusal(Some("r5"), "unknown_session"));
+        assert_eq!(
+            *c.older(),
+            Older::Refused {
+                reason: "unknown_session".into()
+            }
+        );
     }
 
     #[test]
