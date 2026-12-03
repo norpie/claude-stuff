@@ -1,4 +1,4 @@
-# Status (2026-12-03 19:04)
+# Status (2026-12-03 19:10)
 
 ## Finished
 
@@ -17,7 +17,8 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- Workers: none.
+- 19:10 Worker: `app` stage 3, transcripts, the inbox, answering (`briefs/app-s3-transcripts.md`).
+- 19:10 Worker: `hub` stage 4, packaging, fresh addresses on login, keepalive (`briefs/hub-s4-packaging.md`).
 
 ## Problems
 
@@ -26,7 +27,7 @@
 
 ## Next
 
-- `app` stage 3 (transcripts, the inbox, answering) and `hub` stage 4 (packaging, the firewall port).
+- After `hub` stage 4: the lead applies the `~/repos/nix` lines and enables the mod; you switch mars and jupiter.
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
 
@@ -42,8 +43,8 @@
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
-- `hub` session hub: active; stages 1–3 done; stage 4 (packaging) next (`plans/hub.md`)
-- `app` phone app: active; stages 1–2 done; stage 3 (transcripts and the inbox) ready (`plans/app.md`)
+- `hub` session hub: active; stage 4, packaging (`plans/hub.md`)
+- `app` phone app: active; stage 3, transcripts and the inbox (`plans/app.md`)
 - `tui` orchestrating TUI: draft, needs `hub` (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
