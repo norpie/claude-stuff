@@ -71,3 +71,73 @@ code itself.
   again". An item above the view changing keeps the item at the view's top where it was by id (`render`'s
   `pin`), since the nodes on screen are replaced with the new offsets; `overflow-anchor: none` on the scroller
   so Chrome's own scroll anchoring doesn't move it as well. "New below" counts only items added at the end.
+
+### Tests (21:05)
+
+- `transcript.rs`: the cap and paged conversations, paging to the start, `queue` rows skipped and the
+  `unknown_row` retry with the page placed above the unfiled rows, merge by uuid (a live row arriving while the
+  newest page is read; runs placed around kept rows), stale pages, refusals, lost requests and the timeout.
+- `tests/hubs.rs` `older_pages_through_the_hub`: a real hub with a 250-row transcript under a temp projects
+  folder (all hub tests now use one, so none read `~/.claude/projects`), live rows `queue` + the last two: three
+  pages to the start, each delta `from` 0 with the items below kept (`tail`), the whole transcript then exactly
+  the file's rows in order with the queued row above the live ones; an agent with no file: `unknown_agent`.
+- 474 workspace tests pass; lint clean.
+
+### On the phone (21:06 to 21:16, Galaxy S24 Ultra)
+
+Test hub `claude-hub serve --mod-socket /tmp/app-s4h/mod.sock --state-dir /tmp/app-s4h/state --listen
+0.0.0.0:47950 --machine s4h-test` with `CLAUDE_CONFIG_DIR=/tmp/app-s4h/config`, whose `projects/` held a copy
+of a finished session of this repo (`7505f234-...`, 720 rows, 3 `/compact`s, 7 subagents). The session was
+announced by a hello and events posted to the mod socket (one subagent, a `queue` row, the file's last row,
+and a newest row in no file); paired by paste beside the user's hub.
+
+- **Main conversation to the start**: opening it asked at once (3 rows kept), and scrolling up asked page
+  after page: 8 pages of 100 and one of 19 with `start` (11–41 ms each at the hub), 720 rows = the file's 720.
+  "Start of the session · 14:20" over the first prompt. The queued row sat above the live ones, as merged.
+- **The view holds**: a slow 600 px drag during which a page arrived moved the content by exactly the drag
+  (screenshots either side). Flinging the paged transcript down and up: 2422 frames, 2.0% janky, 95th
+  percentile 8 ms.
+- **Found and fixed** (1d12fb9): on opening, the first page arrived while the view followed the bottom, and the
+  view ended mid-transcript: `render` picked the items around the old scroll position, scrolled to the bottom
+  of estimated heights, and measuring them moved the bottom. Following the bottom now renders the last items.
+- **A subagent** with no rows kept: the newest page first ("before the end"), then 4 more to "Start of the
+  agent's work" with its task (483 rows).
+- **After a hub restart** (the test hub stopped and started on the same state; the session announced again
+  with one new row in no file): the app asked before that row (`unknown_row`), then the newest page, and paged
+  back 9 pages to the start; the new row stayed last.
+- **A real session** (haiku, `--plugin-dir` this worktree's `plugins/hub`, the user's mod off in `--settings`,
+  tmux `app-s4h`): two prompts, a Read, `/compact`, a prompt. Opened in the app: one ask, 0 rows and `start`
+  (every row came live). After a hub restart and one more prompt: the newest page (19 rows, start) put the
+  whole conversation back, each row once, the compact summary as "Conversation compacted: it went on from a
+  summary", the live rows after it.
+- Teardown: the session `/exit`ed and its tmux session gone, the test hub removed in the app (the user's hub
+  left), the hub stopped by PID. Nothing from `/tmp/app-s4h` running.
+
+### What the user should try
+
+Once the main checkout's app is rebuilt **and the user's hub service runs a build with stage 6** (the one
+running now, `/nix/store/hkjb3qxd...-claude-hub-0.1.0`, has no history support: the app would say after 20 s
+that the hub didn't answer and may be older than the app): open a long session and scroll up to its first
+message; open a finished subagent and do the same; restart the hub service and check a transcript still pages
+back.
+
+### Open
+
+- `/compact`'s rows come in the file's order: its summary notice shows before the `/compact` prompt the mod
+  sent live.
+- Nothing pages forward: a gap in the middle (rows lost while the app was away, beyond what the hub's catch-up
+  resends) isn't filled; after a hub restart the conversation is replaced and paged again instead.
+- The scroll position is set by script when a page lands; that may end a fling early on some WebViews. Not
+  seen here.
+
+### Lines for `docs/code.md`
+
+- `crates/claude-app/src/transcript.rs`: also what lies before a conversation's first kept row (`Older`), the
+  request for the next older page (`ask_older`, skipping rows no transcript has) and the merge of a page by uuid
+  (`apply_page`).
+- `crates/claude-app/src/board.rs`: also routes `ServerMsg::History` to its conversation, the `unknown_row`
+  retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes.
+- `crates/claude-app/src/hubs.rs`: also `load_older` (sends `ClientMsg::History`, refused as `no_answer`
+  after 20 s), deltas that keep the items at the end (`tail`).
+- `crates/claude-app/ui/transcript.js`: also asks for older pages near the top and keeps the view still as they
+  land (`render`'s `pin`).
