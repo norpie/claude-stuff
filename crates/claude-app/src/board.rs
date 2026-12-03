@@ -427,7 +427,7 @@ impl HubBoard {
                 }),
                 older: OlderView::of(conversation.older()),
                 first_ms: conversation.first_ms(),
-                waiting_prompts: s.commands.waiting_prompts(),
+                waiting_prompts: crate::commands::waiting_prompts(&items),
             },
             items,
         })

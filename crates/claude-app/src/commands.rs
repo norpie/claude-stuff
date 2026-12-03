@@ -192,17 +192,11 @@ impl Commands {
         changed
     }
 
-    /// Prompts waiting behind the running turn, or not yet taken by the session.
-    pub fn waiting_prompts(&self) -> usize {
-        self.by_id
-            .values()
-            .filter(|c| matches!(c.info.action, Action::Prompt { .. }) && !c.settled())
-            .count()
-    }
-
     /// Places the commands of one conversation among its items: each after the last item from
-    /// no later than it was sent. Those the hub hasn't heard of yet go at the end. A prompt that
-    /// started and whose row is there marks that row instead of showing twice.
+    /// no later than it was sent. Those the hub hasn't heard of yet go at the end. A prompt whose
+    /// row is there marks that row instead of showing twice, whatever the hub last said of it: a
+    /// prompt queued behind a turn can be taken into that turn, so its row comes while the hub
+    /// still has it as queued.
     pub fn place(&self, items: &mut Vec<Item>, agent_id: Option<&str>) {
         let mut mine: Vec<&Command> = self
             .by_id
@@ -221,7 +215,7 @@ impl Commands {
             };
             if let Action::Prompt { text } = &c.info.action
                 && c.heard
-                && c.info.status == CommandStatus::Done
+                && c.info.status != CommandStatus::Refused
                 && let Some(Item::Prompt { via, .. }) = items[at..].iter_mut().find(|i| {
                     matches!(i, Item::Prompt { text: t, via: None, .. } if t.trim() == text.trim())
                 })
@@ -257,6 +251,27 @@ impl Commands {
             };
         }
     }
+}
+
+/// The prompts among a conversation's placed items still waiting behind the running turn or not
+/// yet taken by the session. One whose row has come gave way to it and isn't counted.
+pub fn waiting_prompts(items: &[Item]) -> usize {
+    items
+        .iter()
+        .filter(|i| {
+            matches!(
+                i,
+                Item::Command {
+                    action: "prompt",
+                    state: CommandState::Sending
+                        | CommandState::Pending
+                        | CommandState::Delivered
+                        | CommandState::Queued,
+                    ..
+                }
+            )
+        })
+        .count()
 }
 
 /// Checks a command's text as the hub will.
@@ -300,6 +315,12 @@ mod tests {
         Action::Prompt { text: text.into() }
     }
 
+    fn waiting(c: &Commands) -> usize {
+        let mut items = Vec::new();
+        c.place(&mut items, None);
+        waiting_prompts(&items)
+    }
+
     fn states(c: &Commands, agent: Option<&str>) -> Vec<(String, CommandState)> {
         let mut items = Vec::new();
         c.place(&mut items, agent);
@@ -318,7 +339,7 @@ mod tests {
         c.sending("s1", "c1", prompt("go"), 5);
         assert_eq!(states(&c, None), [("cmd:c1".into(), CommandState::Sending)]);
         assert_eq!(c.unheard().len(), 1);
-        assert_eq!(c.waiting_prompts(), 1);
+        assert_eq!(waiting(&c), 1);
 
         for (status, at) in [
             (CommandStatus::Pending, 10),
@@ -335,7 +356,7 @@ mod tests {
         assert!(!c.apply(&info("c1", prompt("go"), CommandStatus::Pending, 10, 10)));
         assert!(c.apply(&info("c1", prompt("go"), CommandStatus::Done, 10, 20)));
         assert_eq!(states(&c, None)[0].1, CommandState::Done);
-        assert_eq!(c.waiting_prompts(), 0);
+        assert_eq!(waiting(&c), 0);
         // A later word corrects a settled one.
         let mut lost = info("c1", prompt("go"), CommandStatus::Lost, 10, 30);
         lost.reason = Some("reload".into());
@@ -447,6 +468,47 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_queued_prompt_gives_way_to_its_row() {
+        let prompt_item = |id: &str, at: u64, text: &str| Item::Prompt {
+            id: id.into(),
+            at_ms: at,
+            text: text.into(),
+            via: None,
+        };
+        let notice = |id: &str, at: u64| Item::Notice {
+            id: id.into(),
+            at_ms: at,
+            text: String::new(),
+        };
+        let mut c = Commands::default();
+        c.sending("s1", "c1", prompt("hi"), 0);
+        c.apply(&info("c1", prompt("hi"), CommandStatus::Queued, 15, 15));
+        let mut refused = info("c2", prompt("again"), CommandStatus::Refused, 16, 16);
+        refused.reason = Some("session_ended".into());
+        c.apply(&refused);
+        let mut items = vec![
+            notice("tool1", 10),
+            notice("tool2", 20),
+            prompt_item("p1", 30, "hi"),
+            prompt_item("p2", 40, "again"),
+        ];
+        c.place(&mut items, None);
+        assert_eq!(waiting_prompts(&items), 0);
+        let ids: Vec<&str> = items.iter().map(Item::id).collect();
+        // The queued one shows once, as its row; a refused one never ran, so a row with its text
+        // is someone else's.
+        assert_eq!(ids, ["tool1", "cmd:c2", "tool2", "p1", "p2"]);
+        assert!(matches!(
+            &items[3],
+            Item::Prompt {
+                via: Some(Via { mine: true, .. }),
+                ..
+            }
+        ));
+        assert!(matches!(&items[4], Item::Prompt { via: None, .. }));
     }
 
     #[test]
