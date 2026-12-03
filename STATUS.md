@@ -1,7 +1,8 @@
-# Status (2026-12-03 21:55)
+# Status (2026-12-03 22:13)
 
 ## Finished
 
+- 12-03 22:13 `app` stage 4 done with the usage screen: the home line and the desktop window's figures and chart on the phone (`briefs/done/app-s4-usage.md`).
 - 12-03 21:55 `app` stage 4's new-session screen: browse or make a folder, pick model and agent, start from the phone (`briefs/done/app-s4-start.md`).
 - 12-03 21:49 `hub` stage 8: usage figures to clients; the hub accepts the trust dialog for its own starts (`briefs/done/hub-s8-usage.md`).
 - 12-03 21:28 `hub` stage 7: list and create folders under roots, start `claude` with a model and agent in the hub's tmux session (`briefs/done/hub-s7-start.md`).
@@ -26,7 +27,7 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- 21:55 Worker: `app` stage 4, the usage screen (`briefs/app-s4-usage.md`).
+- Workers: none.
 
 ## Problems
 
@@ -52,7 +53,7 @@
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
 - `hub` session hub: active; stage 4 waits on your switch; stages 1–8 built; the exit waits on your switch and a check on mars (`plans/hub.md`)
-- `app` phone app: active; stages 1–3 done, try it once the hub is switched in; stage 4 after hub stages 5–8 (`plans/app.md`)
+- `app` phone app: active; stages 1–4 built; the exit is your use of it on mars, after the switch (`plans/app.md`)
 - `tui` orchestrating TUI: draft, needs `hub` (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29

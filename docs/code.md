@@ -97,14 +97,14 @@
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `icons/icon.png` the source of the icons.
   - `src/lib.rs`: the entry point (`run`, also the desktop binary's); the Tauri commands; the `board`
-    (coalesced, 100 ms), `transcript` and `link` events; deep links `claude-app://session/<id>[?q=<question>]`;
+    (coalesced, 100 ms), `transcript`, `link` and `usage` events; deep links `claude-app://session/<id>[?q=<question>]`;
     the barcode-scanner plugin on Android.
   - `src/hubs.rs`: the paired hubs: credentials per hub in `<app data>/hubs/<hub id>.json`
     (`CLAUDE_APP_DATA_DIR` overrides the data dir on desktop), one `claude_hub::client::Client` task per hub,
     each hub's status, `reconnect` (on resume and `online`), the `BoardView` sent to the page, the watched
     transcript and its deltas, `answer` and `command` (prompt, abort, note) through the client's outbox, `load_older`
     (`ClientMsg::History`, refused as `no_answer` after 20 s), deltas that keep the items at the end (`tail`); `start_options`, `list_folder`, `create_folder`,
-    `start_session`, and `BoardView.starts`.
+    `start_session`, and `BoardView.starts`; each hub's last usage (`Hubs::usage`, `take_usage_change`).
   - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
     settled questions and this app's answers; the session, agent, inbox and transcript views (project name,
     agent tree, finished agents folded); routes `ServerMsg::History` to its conversation, `unknown_row`
@@ -115,6 +115,9 @@
   - `src/starts.rs`: starting sessions: `Waiting` (requests the hub answers to this app alone, matched to
     replies by what they echo), `Starts` (this app's starts on one hub, sent again on a login to the same hub
     run, `lost` after a restart), `StartView` (with `on_board`).
+  - `src/usage.rs`: plan usage from the hubs: `Reading` (a hub's last `UsageInfo`, its `fetched_at` and weekly
+    reset read out), `choose` (the freshest reading per account, accounts told apart by the weekly reset time;
+    each hub's role: shown, older, ended, unavailable, unheard) into `UsageView`.
   - `src/transcript.rs`: rows per conversation and the page's transcript items (tool pairing, agent reports,
     questions, markdown to HTML); what lies before a conversation's first kept row (`Older`), the request
     for the next older page (`ask_older`, skipping rows no transcript has), the merge of a page by uuid
@@ -124,7 +127,9 @@
     back; `transcript.js` the transcript screen (virtual list, question forms, the composer for prompts
     and notes, abort with its confirmation, command items, older pages asked for near the top with the view held
     still as they land); `start.js` the new-session screens (`#new` machines, roots, a folder with the model,
-    agent, start and new-folder forms; `#start/<hub>/<id>` a start's steps).
+    agent, start and new-folder forms; `#start/<hub>/<id>` a start's steps); `usage.js` the home screen's usage line and the usage screen
+    (`#usage`: the desktop window's hero, chart, pace and projects copied from
+    `crates/claude-usage-app/ui/app.js`, one tab per account, what each machine sent).
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
     recorded session's events for the transcript tests; also browsing, a folder and a start against a hub with
     a stand-in tmux.
