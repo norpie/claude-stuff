@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# ML Kit (the barcode scanner) crashed in its frame analyzer once R8 had optimized it: a
+# NullPointerException in com.google.android.gms.internal.mlkit_vision_common.
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_** { *; }
+-keep class com.google.android.gms.vision.** { *; }
