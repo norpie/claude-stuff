@@ -101,12 +101,8 @@ button { font: inherit; color: inherit; }
 .meter-proj { position: absolute; top: 0; bottom: 0; border-radius: 0 4px 4px 0;
   background: repeating-linear-gradient(135deg, var(--accent-soft) 0 3px, transparent 3px 6px), var(--accent-soft); }
 .meter-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--ink); }
-.chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px; border-radius: 999px;
-  background: var(--card); color: var(--ink-2); font-size: 11.5px; }
-.chip .sw { width: 8px; height: 8px; border-radius: 2px; }
-.chip.blocked { color: var(--ink); }
-.chip.blocked::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--crit); }
+.hero-label.next { margin-top: 14px; }
+.hero-num.wide { grid-column: 1 / -1; }
 
 /* Cards */
 .card { background: var(--card); border-radius: 11px; padding: 12px 14px 12px; }

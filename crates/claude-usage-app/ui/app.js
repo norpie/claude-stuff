@@ -120,25 +120,38 @@ function renderHero() {
     hero.append(el("div", { class: "empty" }, "No reading yet."));
     return;
   }
-  const current = f?.state === "projected" ? f.current : all.percent;
-  hero.append(el("div", { class: "hero-label" }, "Weekly · all models"));
-
-  const num = el("div", { class: "hero-num" });
-  num.append(document.createTextNode(Math.round(current)), el("span", { class: "pct" }, "%"));
-  if (f?.state === "projected") {
-    num.append(el("span", { class: "arrow" }, "→"), el("span", { class: "proj" }, fmtPct(Math.min(100, f.expected_at_reset))));
-  } else if (f?.state === "blocked") {
-    num.append(el("span", { class: "proj" }, "blocked"));
-  }
-  hero.append(num);
-
+  const [label, num, meter] = limitRow("Weekly · all models", all, f);
   const side = el("div", { class: "hero-side" });
   const resets = f?.resets_at ?? f?.until ?? all.resets_at;
   const l1 = el("div");
   l1.append("Resets in ", el("strong", {}, until(resets)));
   const l2 = el("div", {}, whenFmt.format(new Date(resets)));
   side.append(l1, l2);
-  hero.append(side);
+  hero.append(label, num, side, meter);
+
+  for (const l of limits) {
+    if (l.kind === "weekly_all") continue;
+    const key = l.model ? `${l.kind}:${l.model}` : l.kind;
+    const lf = S.forecasts?.[key];
+    const left = l.model && f?.excluded?.includes(l.model.toLowerCase()) ? " · left out of the forecast above" : "";
+    const row = limitRow(`${l.model ? `Weekly · ${l.model}` : l.label}${left}`, l, lf);
+    row[0].classList.add("next");
+    row[1].classList.add("wide");
+    hero.append(...row);
+  }
+}
+
+// The label, the numbers and the meter of one limit, as children of the hero's grid.
+function limitRow(name, l, f) {
+  const current = f?.state === "projected" ? f.current : l.percent;
+  const label = el("div", { class: "hero-label" }, name);
+  const num = el("div", { class: "hero-num" });
+  num.append(document.createTextNode(Math.round(current)), el("span", { class: "pct" }, "%"));
+  if (f?.state === "projected") {
+    num.append(el("span", { class: "arrow" }, "→"), el("span", { class: "proj" }, fmtPct(Math.min(100, f.expected_at_reset))));
+  } else if (f?.state === "blocked") {
+    num.append(el("span", { class: "proj" }, `blocked until ${timeFmt.format(new Date(f.until))}`));
+  }
 
   const meter = el("div", { class: "meter", role: "img",
     "aria-label": `${Math.round(current)}% used, ${f?.expected_at_reset ? Math.round(f.expected_at_reset) + "% expected at reset" : ""}` });
@@ -154,25 +167,7 @@ function renderHero() {
     tick.style.left = `calc(${clamp(f.expected_at_reset)}% - 1px)`;
     meter.append(p, tick);
   }
-  hero.append(meter);
-
-  const chips = el("div", { class: "chips" });
-  for (const l of limits) {
-    if (l.kind === "weekly_all") continue;
-    const key = l.model ? `${l.kind}:${l.model}` : l.kind;
-    const lf = S.forecasts?.[key];
-    const name = l.model ?? l.label;
-    if (lf?.state === "blocked") {
-      const left = f?.excluded?.includes(name.toLowerCase()) ? " · left out of the forecast" : "";
-      chips.append(el("span", { class: "chip blocked" }, `${name} · blocked until ${timeFmt.format(new Date(lf.until))}${left}`));
-    } else {
-      const c = el("span", { class: "chip" });
-      c.append(`${name} · ${fmtPct(l.percent)}`);
-      if (lf?.state === "projected") c.append(` → ${fmtPct(lf.expected_at_reset)}`);
-      chips.append(c);
-    }
-  }
-  if (chips.childElementCount) hero.append(chips);
+  return [label, num, meter];
 }
 
 // ---- the window chart
