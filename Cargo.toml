@@ -27,7 +27,8 @@ tauri = { version = "2", features = ["custom-protocol"] }
 tauri-build = { version = "2", features = [] }
 tempfile = "3"
 tokio = { version = "1", features = ["io-std", "macros", "rt"] }
-tokio-tungstenite = "0.29"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 ureq = { version = "3", features = ["json"] }
 walkdir = "2"

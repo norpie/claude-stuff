@@ -12,9 +12,8 @@ server = [
     "dep:if-addrs",
     "dep:jiff",
     "dep:rcgen",
-    "dep:ring",
-    "dep:rustls",
     "dep:toml",
+    "tokio-tungstenite/connect",
 ]
 
 [[bin]]
@@ -30,17 +29,23 @@ futures-util.workspace = true
 if-addrs = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
 rcgen = { workspace = true, optional = true }
-ring = { workspace = true, optional = true }
-rustls = { workspace = true, optional = true }
+ring.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["net", "process", "time", "sync", "rt-multi-thread", "signal"] }
+tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 toml = { workspace = true, optional = true }
 
 [dev-dependencies]
+rcgen.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
+
+[[test]]
+name = "serve"
+required-features = ["server"]
 
 [lints]
 workspace = true
