@@ -4,6 +4,7 @@
 pub mod board;
 pub mod commands;
 pub mod hubs;
+pub mod keepalive;
 pub mod starts;
 pub mod transcript;
 pub mod usage;
@@ -164,6 +165,7 @@ pub fn run() {
         .plugin(tauri_plugin_barcode_scanner::init())
         .plugin(tauri_plugin_deep_link::init());
     builder
+        .plugin(keepalive::init())
         .manage(PendingLink::default())
         .setup(|app| {
             // CLAUDE_APP_DATA_DIR keeps a desktop test run away from the real credentials.
@@ -171,19 +173,33 @@ pub fn run() {
                 Some(dir) => dir.into(),
                 None => app.path().app_data_dir()?,
             };
+            keepalive::log(&format!("setup, data in {}", data_dir.display()));
             let hubs = Hubs::new(hubs::hubs_dir(&data_dir), hubs::device_name());
             app.manage(Arc::clone(&hubs));
             listen_for_links(app)?;
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 for error in hubs.start_saved() {
-                    eprintln!("claude-app: skipped saved hub: {error}");
+                    keepalive::log(&format!("skipped saved hub: {error}"));
                 }
+                let mut paired = !hubs.view().hubs.is_empty();
+                keepalive::keep_connected(&handle, paired).await;
+                let mut last = String::new();
                 loop {
                     hubs.changed().await;
                     tokio::time::sleep(EMIT_EVERY).await;
                     if hubs.take_board_change() {
-                        let _ = handle.emit("board", hubs.view());
+                        let view = hubs.view();
+                        let summary = keepalive::summary(&view);
+                        if summary != last {
+                            keepalive::log(&summary);
+                            last = summary;
+                        }
+                        if paired != !view.hubs.is_empty() {
+                            paired = !paired;
+                            keepalive::keep_connected(&handle, paired).await;
+                        }
+                        let _ = handle.emit("board", view);
                     }
                     if hubs.take_usage_change() {
                         let _ = handle.emit("usage", hubs.usage());
@@ -198,7 +214,15 @@ pub fn run() {
         .on_window_event(|window, event| {
             #[cfg(mobile)]
             if let tauri::WindowEvent::Resumed = event {
-                window.state::<Arc<Hubs>>().reconnect();
+                let hubs = window.state::<Arc<Hubs>>();
+                hubs.reconnect();
+                // A start refused while in the background is made good here.
+                if !hubs.view().hubs.is_empty() {
+                    let handle = window.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        keepalive::keep_connected(&handle, true).await;
+                    });
+                }
             }
             #[cfg(not(mobile))]
             let _ = (window, event);

@@ -1,4 +1,8 @@
 <resources>
     <string name="app_name">"Claude"</string>
     <string name="main_activity_title">"Claude"</string>
+    <string name="connection_channel">Connection to your machines</string>
+    <string name="connection_channel_about">Shown while the app stays connected in the background. Turn it off to hide it; the connection stays.</string>
+    <string name="connection_title">Connected to your machines</string>
+    <string name="connection_text">Keeps the link to the hubs while the app is in the background.</string>
 </resources>
