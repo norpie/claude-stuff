@@ -36,15 +36,28 @@
   `.claude-plugin/marketplace.json`.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
-- `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve` and `watch`.
+- `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
   - `src/protocol.rs`: the wire types (mod side: `Hello`, `EventBatch`, `ModEvent`, `Row`, `AgentInfo`;
     client side: `ServerMsg`, `Event`, `SessionState`), shared with the app.
   - `src/state.rs`: sessions, agents, rows (200 per conversation, deduplicated by uuid), the numbered event
     buffer (2000), liveness sweep; no I/O, every call takes `now_ms`.
-  - `src/server.rs`: `serve(Config)`: the mod's HTTP router on a Unix socket (`/mod/hello`, `/mod/events`,
-    `/mod/poll` held 25 s), the clients' WebSocket `/ws` on TCP (snapshot, then events), sweep and title timers.
+  - The library's `server` feature (default) gates the daemon, `watch` and the binary; without it the library
+    is `protocol`, `pairing` and `client`, and builds for Android.
+  - `src/pairing.rs`: the pairing payload (`claude-hub://pair?...`), `Pairing::parse`/`to_uri`, `Fingerprint`.
+  - `src/client.rs`: the client library: pinned-fingerprint TLS, `race` over addresses, `connect_one`, `pair`,
+    `Credentials`, and `Client` (token rotation, reconnect, resume).
+  - `src/server/mod.rs`: `serve(Config)`: the mod's HTTP router on a Unix socket (`/mod/hello`, `/mod/events`,
+    `/mod/poll` held 25 s), the client listener, sweep and title timers.
+  - `src/server/clients.rs`: the TLS listener and the per-connection protocol (pair/auth, `Welcome`, resume or
+    snapshot, revocation).
+  - `src/server/admin.rs`: `/admin/pair`, `/admin/clients`, `/admin/revoke` on the local socket;
+    `src/server/ctl.rs` the CLI side of `pair` and `clients` (requests, table, QR text).
+  - `src/server/devices.rs`: devices, pairing codes and token rotation; `clients.json`.
+  - `src/server/tls.rs`: the hub's certificate, key and id in the state dir.
+  - `src/server/addresses.rs`: configured or detected addresses (LAN, then Tailscale).
+  - `src/server/config.rs`: `config.toml`, state dir defaults, atomic writes.
   - `src/title.rs`: the session's name from its transcript's `custom-title`/`ai-title` rows, read incrementally.
-  - `src/watch.rs`: the text test client; `lines()` formats messages.
+  - `src/watch.rs`: the test client: pairs from the payload, keeps its token in a file, resumes on reconnect (SIGUSR1 drops the connection); `lines()` formats messages.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `src/lib.rs` the entry point (`run`, also the desktop binary's), `ui/` the static

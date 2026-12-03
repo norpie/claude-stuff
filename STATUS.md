@@ -1,7 +1,8 @@
-# Status (2026-12-03 18:10)
+# Status (2026-12-03 18:39)
 
 ## Finished
 
+- 12-03 18:39 `hub` stage 2: clients over pinned TLS, `claude-hub pair` with a QR code, rotating tokens, revoke, catch-up; the client library builds for Android (`briefs/done/hub-s2-clients.md`).
 - 12-03 18:06 `hub` stage 1: `claude-hub serve` and `watch`, and the mod in `plugins/hub/`; sessions and subagents show live and survive a mod reload (`briefs/done/hub-s1-read-side.md`).
 - 12-03 17:48 `app` stage 1: a signed APK from `nix develop .#android -c claude-app-apk`, running on your phone (`briefs/done/app-s1-android.md`).
 - 12-03 16:52 Hub probe: all four mod API questions answered yes, with a 30 s cap on every fetch; folded into `investigations/APP_HUB.md` (`briefs/done/hub-probe.md`).
@@ -21,7 +22,7 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- 18:10 Worker: `hub` stage 2, TLS, pairing, tokens, catch-up (`briefs/hub-s2-clients.md`).
+- Workers: none.
 
 ## Problems
 
@@ -29,7 +30,7 @@
 
 ## Next
 
-- `app` stage 2 (pairing and the board), after `hub` stage 2.
+- `app` stage 2 (pairing and the board) and `hub` stage 3 (questions), in parallel.
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
 
@@ -45,8 +46,8 @@
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
-- `hub` session hub: active; stage 2, TLS, pairing and tokens (`plans/hub.md`)
-- `app` phone app: active; stage 1 done, stage 2 waits on `hub` stage 2 (`plans/app.md`)
+- `hub` session hub: active; stages 1–2 done, stage 3 (questions) next (`plans/hub.md`)
+- `app` phone app: active; stage 1 done, stage 2 (pairing and the board) ready (`plans/app.md`)
 - `tui` orchestrating TUI: draft, needs `hub` (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
