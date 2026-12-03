@@ -1853,6 +1853,20 @@ async fn usage_reaches_clients_on_login_and_on_each_change_of_state_json() {
     std::fs::remove_file(usage.join("state.json")).unwrap();
     let gone = next_usage(&mut ws).await;
     assert_eq!(gone.reason.as_deref(), Some("no_daemon"));
+    write_usage_state(&usage, 30.0);
+    assert_eq!(percent(&next_usage(&mut ws).await), 30.0);
+
+    // The directory itself goes and comes back.
+    std::fs::remove_dir_all(&usage).unwrap();
+    assert!(!next_usage(&mut ws).await.available);
+    std::fs::create_dir(&usage).unwrap();
+    claude_usage::store::Store::open(&usage.join("usage.db")).unwrap();
+    write_usage_state(&usage, 31.0);
+    let back = tokio::time::timeout(Duration::from_secs(5), next_usage(&mut ws)).await;
+    assert_eq!(
+        percent(&back.expect("no usage after the directory came back")),
+        31.0
+    );
     hub.handle.stop().await;
 }
 

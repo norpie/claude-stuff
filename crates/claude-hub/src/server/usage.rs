@@ -112,14 +112,17 @@ pub(super) async fn run(cfg: UsageConfig, tx: watch::Sender<UsageInfo>) {
         if watcher.is_none() {
             watcher = watch_dir(&dir, events.clone()).ok();
         }
+        let mut again = false;
         if !first {
             let (d, windows) = (dir.clone(), cfg.windows);
             let fresh = tokio::task::spawn_blocking(move || load(&d, windows))
                 .await
                 .unwrap_or_else(|_| unavailable("read_failed"));
             if fresh.reason.as_deref() == Some("no_daemon") {
-                // The directory may have been removed, taking the watch with it.
-                watcher = None;
+                // The directory may have been removed and made again, taking the watch with it.
+                watcher = watch_dir(&dir, events.clone()).ok();
+                // Files that came before the new watch would otherwise wait for the tick.
+                again = dir.join(STATE_FILE).is_file() && dir.join(DB_FILE).is_file();
             }
             tx.send_if_modified(|last| {
                 if same(last, &fresh) {
@@ -131,6 +134,9 @@ pub(super) async fn run(cfg: UsageConfig, tx: watch::Sender<UsageInfo>) {
             });
         }
         first = false;
+        if again {
+            continue;
+        }
         tokio::select! {
             got = changed.recv() => {
                 if got.is_none() {
@@ -143,19 +149,28 @@ pub(super) async fn run(cfg: UsageConfig, tx: watch::Sender<UsageInfo>) {
     }
 }
 
+/// Watches `dir` for changes to `state.json`; while `dir` doesn't exist, its parent for `dir`
+/// being made.
 fn watch_dir(dir: &Path, tx: mpsc::UnboundedSender<()>) -> notify::Result<RecommendedWatcher> {
     let target = dir.join(STATE_FILE);
+    let made = dir.to_path_buf();
     let mut w = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
         if let Ok(ev) = ev
             && !ev.kind.is_access()
-            && ev.paths.iter().any(|p| p == &target)
+            && ev.paths.iter().any(|p| p == &target || p == &made)
         {
             let _ = tx.send(());
         }
     })?;
     // The daemon replaces the file by a rename, so the directory is watched, not the file.
-    w.watch(dir, RecursiveMode::NonRecursive)?;
-    Ok(w)
+    match w.watch(dir, RecursiveMode::NonRecursive) {
+        Ok(()) => Ok(w),
+        Err(e) => {
+            let parent = dir.parent().ok_or(e)?;
+            w.watch(parent, RecursiveMode::NonRecursive)?;
+            Ok(w)
+        }
+    }
 }
 
 /// Returns once `rx` has been quiet for `quiet`, or `max_wait` after the call.
