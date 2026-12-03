@@ -28,7 +28,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: none.
+- Workers: `polish-quick` items 1, 4, 8 (`briefs/polish-quick.md`, 00:33); `polish-agents` items 2, 6, hub side first (`briefs/polish-agents.md`, 00:33); `notify2` stage 1 (`briefs/notify2-s1-background.md`, 00:33). All test on the Note20.
 
 ## Problems
 
@@ -37,7 +37,6 @@
 
 ## Next
 
-- `notify2` stage 1: probe a foreground service keeping the app connected with the screen off (`plans/notify2.md`).
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
 
@@ -53,8 +52,8 @@
 - `desktop` usage window: active; stages 1–3 done, stage 4 (polish from use) next (`plans/desktop.md`)
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
-- `notify2` notifications through the app: active; stage 1 next (`plans/notify2.md`)
-- `polish` the app from use: active; 8 items listed, none started (`plans/polish.md`)
+- `notify2` notifications through the app: active; stage 1 in progress (`plans/notify2.md`)
+- `polish` the app from use: active; items 1, 2, 4, 6, 8 in progress (`plans/polish.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
