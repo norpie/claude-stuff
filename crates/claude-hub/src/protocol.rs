@@ -1,0 +1,465 @@
+//! Wire types shared by the hub, the mod and clients. Times are milliseconds since the Unix epoch.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// First request of a session, and the re-announce after a reload.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Hello {
+    pub session_id: String,
+    pub cwd: String,
+    #[serde(default)]
+    pub repo_root: Option<String>,
+    #[serde(default)]
+    pub repo_remote: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub tmux_pane: Option<String>,
+    /// The `$TMUX` value: socket,pid,session.
+    #[serde(default)]
+    pub tmux: Option<String>,
+    #[serde(default)]
+    pub transcript_path: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub agent_type: Option<String>,
+    pub mod_version: String,
+    #[serde(default)]
+    pub started_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventBatch {
+    pub session_id: String,
+    pub events: Vec<ModEvent>,
+    /// Events the mod's queue lost since its last batch.
+    #[serde(default)]
+    pub dropped: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ModEvent {
+    Row(Row),
+    Agent(AgentInfo),
+    AgentReport {
+        agent_id: String,
+        status: String,
+        #[serde(default)]
+        at_ms: u64,
+    },
+    TurnStart {
+        #[serde(default)]
+        agent_id: Option<String>,
+        #[serde(default)]
+        at_ms: u64,
+    },
+    TurnEnd {
+        #[serde(default)]
+        agent_id: Option<String>,
+        #[serde(default)]
+        reason: Option<String>,
+        #[serde(default)]
+        at_ms: u64,
+    },
+    End {
+        #[serde(default)]
+        reason: Option<String>,
+        #[serde(default)]
+        at_ms: u64,
+    },
+}
+
+/// The hub's answer to every mod request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModReply {
+    pub known: bool,
+    #[serde(default)]
+    pub commands: Vec<Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    User,
+    Assistant,
+    System,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Row {
+    pub uuid: String,
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    #[serde(default)]
+    pub at_ms: u64,
+    pub role: Role,
+    pub door: String,
+    #[serde(default)]
+    pub is_meta: bool,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Block {
+    Text {
+        text: String,
+        #[serde(default)]
+        truncated: bool,
+    },
+    Thinking,
+    ToolUse {
+        id: String,
+        name: String,
+        #[serde(default)]
+        input: Value,
+    },
+    ToolResult {
+        tool_use_id: String,
+        #[serde(default)]
+        is_error: bool,
+        text: String,
+        #[serde(default)]
+        truncated: bool,
+    },
+    Other {
+        kind: String,
+    },
+}
+
+/// An agent as the mod sends it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentInfo {
+    pub id: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    pub agent_type: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    pub status: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub started_ms: Option<u64>,
+}
+
+/// An agent as the hub keeps it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Agent {
+    #[serde(flatten)]
+    pub info: AgentInfo,
+    pub first_seen_ms: u64,
+    pub ended_ms: Option<u64>,
+    pub report_status: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ended {
+    pub reason: Option<String>,
+    pub at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub session_id: String,
+    pub machine: String,
+    pub cwd: String,
+    pub repo_root: Option<String>,
+    pub repo_remote: Option<String>,
+    pub branch: Option<String>,
+    pub tmux_pane: Option<String>,
+    pub tmux: Option<String>,
+    /// The session's title.
+    pub name: Option<String>,
+    pub model: Option<String>,
+    pub agent_type: Option<String>,
+    pub first_seen_ms: u64,
+    pub last_hello_ms: u64,
+    pub hellos: u32,
+    pub connected: bool,
+    /// The main conversation has a turn running.
+    pub busy: bool,
+    pub ended: Option<Ended>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionState {
+    pub info: SessionInfo,
+    pub agents: Vec<Agent>,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HubInfo {
+    pub machine: String,
+    /// Random per start, so a client can tell a restarted hub.
+    pub hub_id: String,
+    pub started_ms: u64,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
+pub enum ServerMsg {
+    Snapshot {
+        hub: HubInfo,
+        seq: u64,
+        sessions: Vec<SessionState>,
+    },
+    Event {
+        seq: u64,
+        event: Event,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    SessionUpdated(SessionInfo),
+    SessionRemoved {
+        session_id: String,
+    },
+    AgentUpdated {
+        session_id: String,
+        agent: Agent,
+    },
+    Row {
+        session_id: String,
+        row: Row,
+    },
+    Turn {
+        session_id: String,
+        agent_id: Option<String>,
+        busy: bool,
+        reason: Option<String>,
+    },
+    Gap {
+        session_id: String,
+        dropped: u64,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn hello_full_and_minimal() {
+        let full: Hello = serde_json::from_value(json!({
+            "session_id": "s1", "cwd": "/w", "repo_root": "/w", "repo_remote": "git@x:y.git",
+            "branch": "main", "tmux_pane": "%3", "tmux": "/tmp/tmux-1/default,123,0",
+            "transcript_path": "/t.jsonl", "model": "opus", "agent_type": "main",
+            "mod_version": "0.1.0", "started_ms": 1700000000000u64, "extra": true
+        }))
+        .unwrap();
+        assert_eq!(full.tmux_pane.as_deref(), Some("%3"));
+        assert_eq!(full.started_ms, 1_700_000_000_000);
+
+        let min: Hello = serde_json::from_value(
+            json!({"session_id": "s1", "cwd": "/w", "mod_version": "0.1.0"}),
+        )
+        .unwrap();
+        assert_eq!(min.repo_root, None);
+        assert_eq!(min.started_ms, 0);
+    }
+
+    #[test]
+    fn batch_with_every_event_kind() {
+        let batch: EventBatch = serde_json::from_value(json!({
+            "session_id": "s1",
+            "events": [
+                {"type": "row", "uuid": "u1", "agent_id": "a1", "at_ms": 5, "role": "assistant",
+                 "door": "transcript", "is_meta": false, "name": null, "blocks": [
+                    {"type": "text", "text": "hi", "truncated": true},
+                    {"type": "thinking"},
+                    {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}},
+                    {"type": "tool_result", "tool_use_id": "t1", "is_error": true, "text": "x"},
+                    {"type": "other", "kind": "image"}
+                ]},
+                {"type": "agent", "id": "a1", "parent_id": null, "agent_type": "Explore",
+                 "description": "look", "name": null, "status": "running", "label": "x",
+                 "model": null, "started_ms": 4},
+                {"type": "agent_report", "agent_id": "a1", "status": "completed", "at_ms": 9},
+                {"type": "turn_start", "at_ms": 1},
+                {"type": "turn_end", "agent_id": "a1", "reason": "stop", "at_ms": 2},
+                {"type": "end", "reason": "logout", "at_ms": 3}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(batch.dropped, 0);
+        assert_eq!(batch.events.len(), 6);
+        let ModEvent::Row(row) = &batch.events[0] else {
+            panic!("not a row")
+        };
+        assert_eq!(row.role, Role::Assistant);
+        assert_eq!(row.blocks.len(), 5);
+        assert_eq!(
+            row.blocks[3],
+            Block::ToolResult {
+                tool_use_id: "t1".into(),
+                is_error: true,
+                text: "x".into(),
+                truncated: false
+            }
+        );
+        assert!(matches!(
+            batch.events[3],
+            ModEvent::TurnStart {
+                agent_id: None,
+                at_ms: 1
+            }
+        ));
+    }
+
+    #[test]
+    fn row_leaves_optionals_out() {
+        let row: Row = serde_json::from_value(
+            json!({"uuid": "u", "role": "user", "door": "prompt", "blocks": []}),
+        )
+        .unwrap();
+        assert!(!row.is_meta);
+        assert_eq!(row.agent_id, None);
+    }
+
+    #[test]
+    fn mod_reply_round_trips() {
+        let reply: ModReply =
+            serde_json::from_value(json!({"known": true, "commands": []})).unwrap();
+        let back: ModReply = serde_json::from_str(&serde_json::to_string(&reply).unwrap()).unwrap();
+        assert_eq!(reply, back);
+    }
+
+    fn info() -> SessionInfo {
+        SessionInfo {
+            session_id: "s1".into(),
+            machine: "m".into(),
+            cwd: "/w".into(),
+            repo_root: None,
+            repo_remote: Some("r".into()),
+            branch: None,
+            tmux_pane: None,
+            tmux: None,
+            name: None,
+            model: Some("opus".into()),
+            agent_type: None,
+            first_seen_ms: 1,
+            last_hello_ms: 2,
+            hellos: 1,
+            connected: true,
+            busy: false,
+            ended: Some(Ended {
+                reason: None,
+                at_ms: 7,
+            }),
+        }
+    }
+
+    fn agent() -> Agent {
+        Agent {
+            info: AgentInfo {
+                id: "a1".into(),
+                parent_id: None,
+                agent_type: "unknown".into(),
+                description: String::new(),
+                name: None,
+                status: "running".into(),
+                label: None,
+                model: None,
+                started_ms: None,
+            },
+            first_seen_ms: 3,
+            ended_ms: None,
+            report_status: Some("completed".into()),
+        }
+    }
+
+    fn row() -> Row {
+        Row {
+            uuid: "u".into(),
+            agent_id: None,
+            at_ms: 1,
+            role: Role::System,
+            door: "d".into(),
+            is_meta: true,
+            name: None,
+            blocks: vec![Block::Thinking, Block::Other { kind: "k".into() }],
+        }
+    }
+
+    #[test]
+    fn server_msgs_round_trip() {
+        let msgs = vec![
+            ServerMsg::Snapshot {
+                hub: HubInfo {
+                    machine: "m".into(),
+                    hub_id: "h".into(),
+                    started_ms: 1,
+                    version: "0.1.0".into(),
+                },
+                seq: 4,
+                sessions: vec![SessionState {
+                    info: info(),
+                    agents: vec![agent()],
+                    rows: vec![row()],
+                }],
+            },
+            ServerMsg::Event {
+                seq: 5,
+                event: Event::SessionUpdated(info()),
+            },
+            ServerMsg::Event {
+                seq: 6,
+                event: Event::SessionRemoved {
+                    session_id: "s1".into(),
+                },
+            },
+            ServerMsg::Event {
+                seq: 7,
+                event: Event::AgentUpdated {
+                    session_id: "s1".into(),
+                    agent: agent(),
+                },
+            },
+            ServerMsg::Event {
+                seq: 8,
+                event: Event::Row {
+                    session_id: "s1".into(),
+                    row: row(),
+                },
+            },
+            ServerMsg::Event {
+                seq: 9,
+                event: Event::Turn {
+                    session_id: "s1".into(),
+                    agent_id: Some("a1".into()),
+                    busy: true,
+                    reason: None,
+                },
+            },
+            ServerMsg::Event {
+                seq: 10,
+                event: Event::Gap {
+                    session_id: "s1".into(),
+                    dropped: 3,
+                },
+            },
+        ];
+        for msg in msgs {
+            let text = serde_json::to_string(&msg).unwrap();
+            let back: ServerMsg = serde_json::from_str(&text).unwrap();
+            assert_eq!(msg, back, "{text}");
+        }
+    }
+}
