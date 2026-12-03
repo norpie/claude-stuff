@@ -40,6 +40,14 @@ pub struct StartConfig {
     /// The user's agents (`$CLAUDE_CONFIG_DIR/agents` or `~/.claude/agents`).
     pub user_agents: Option<PathBuf>,
     pub hello_timeout: Duration,
+    /// Make the tmux session through `systemd-run --user --scope`, so a tmux server it starts
+    /// isn't in the hub's unit (see [`under_systemd`]).
+    pub server_scope: bool,
+}
+
+/// The hub runs as a systemd service, which sets `INVOCATION_ID`.
+pub fn under_systemd() -> bool {
+    std::env::var_os("INVOCATION_ID").is_some_and(|v| !v.is_empty())
 }
 
 impl Default for StartConfig {
@@ -55,6 +63,7 @@ impl Default for StartConfig {
             claude_args: Vec::new(),
             user_agents: None,
             hello_timeout: DEFAULT_HELLO_TIMEOUT,
+            server_scope: false,
         }
     }
 }
@@ -261,7 +270,27 @@ struct Tmux<'a> {
 impl Tmux<'_> {
     /// Runs tmux and gives its output, or its error text.
     async fn run(&self, args: &[&str]) -> Result<String, String> {
-        let mut cmd = tokio::process::Command::new(&self.cfg.tmux);
+        self.run_in(args, false).await
+    }
+
+    /// `own_scope`: in a systemd scope of its own when the config says so, for a call that may
+    /// start the tmux server. tmux makes each pane's scope `PartOf` the unit its server runs in,
+    /// so a server in the hub's service would have every session stopped with the hub.
+    async fn run_in(&self, args: &[&str], own_scope: bool) -> Result<String, String> {
+        let mut cmd = if own_scope && self.cfg.server_scope {
+            let mut cmd = tokio::process::Command::new("systemd-run");
+            cmd.args([
+                "--user",
+                "--scope",
+                "--quiet",
+                "--collect",
+                "--description=tmux server started by claude-hub",
+            ])
+            .arg(&self.cfg.tmux);
+            cmd
+        } else {
+            tokio::process::Command::new(&self.cfg.tmux)
+        };
         if let Some(socket) = &self.cfg.tmux_socket {
             cmd.arg("-S").arg(socket);
         }
@@ -314,19 +343,22 @@ impl Tmux<'_> {
             ])
             .await
         } else {
-            self.run(&[
-                "new-session",
-                "-d",
-                "-P",
-                "-F",
-                "#{pane_id}",
-                "-s",
-                session,
-                "-c",
-                dir,
-                "-n",
-                name,
-            ])
+            self.run_in(
+                &[
+                    "new-session",
+                    "-d",
+                    "-P",
+                    "-F",
+                    "#{pane_id}",
+                    "-s",
+                    session,
+                    "-c",
+                    dir,
+                    "-n",
+                    name,
+                ],
+                true,
+            )
             .await
         }
     }

@@ -5,7 +5,7 @@ use anyhow::{Context, anyhow, bail};
 use clap::{Parser, Subcommand};
 use claude_hub::pairing::Pairing;
 use claude_hub::server::config::{FileConfig, default_config_path, default_state_dir};
-use claude_hub::server::start::default_user_agents;
+use claude_hub::server::start::{default_user_agents, under_systemd};
 use claude_hub::server::{
     Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, DEFAULT_LISTEN, DEFAULT_PAIR_TTL, DEFAULT_POLL_HOLD,
     DEFAULT_REFUSE_DELAY, Options, ctl, default_machine, default_projects_dir, default_socket,
@@ -165,6 +165,7 @@ async fn main() -> anyhow::Result<()> {
             let home = std::env::var_os("HOME").map(PathBuf::from);
             let mut start = file.start_config(home.as_deref())?;
             start.user_agents = default_user_agents();
+            start.server_scope = under_systemd();
             let state_dir = state_dir
                 .or(file.state_dir)
                 .or_else(default_state_dir)
