@@ -52,3 +52,82 @@ scrollbar anywhere, and a prompt queued during a turn shows once after it runs, 
 Lint and tests pass. Findings: what you changed, screenshots' paths if useful, what the user should look at.
 
 ## Findings
+
+### #8, the queued prompt shown twice (00:30)
+
+- Cause, in the app: `Commands::place` (`src/commands.rs`) let a prompt command give way to its row
+  ("You · from this phone") only once the hub had marked it `done`. The mod marks a queued prompt `done` at the
+  first main `turn.start` with its text (`plugins/hub/hooks/register.ts`, `promptStarted`), or when its submit
+  resolves after the turn it waited behind. Until then the command item stayed beside the real row. The user's
+  order (queued item, tool calls, real row) fits the row arriving while the hub still had it `queued`;
+  confirmed live below or not.
+- Fix (app only): a prompt command the hub has heard of and hasn't refused now marks the first row after its
+  place with the same text, whatever its state; a refused one never ran, so a row with its text is someone
+  else's. The composer's count of waiting prompts is now taken from the placed items
+  (`commands::waiting_prompts`), so a prompt whose row came no longer counts as waiting. Test:
+  `a_queued_prompt_gives_way_to_its_row`. No hub change needed.
+
+### #4, scrollbars
+
+`* { scrollbar-width: none }` and `::-webkit-scrollbar { display: none }` in `ui/style.css`: every scroller
+(transcript, lists, usage, pickers, code blocks, textareas) still scrolls, with no bar, in both themes.
+
+### #1, hint prose: what changed (for the user to review)
+
+Composer (`ui/transcript.js`, `ui/index.html`):
+- Under the composer: "A turn is running: a prompt waits until it ends." and "N prompts waiting." become
+  "N queued" (orange while busy), shown only when prompts wait; the session's busy dot in the title bar and the
+  placeholder "Queue a prompt" show the running turn.
+- Note mode: "A note this agent reads at its next step. It may set aside what goes beyond its task." removed.
+- Off reasons (placeholder): "The machine is offline." to "Machine offline"; "The session isn't connected to
+  its hub." to "Session not connected".
+- Stop confirmation: "It can't be undone. A shell command the turn is running keeps going in the background."
+  removed; "Stop the running turn?" with its two buttons stays. (The background Bash caveat is gone with it:
+  the user should say if they want that back as a tag.)
+
+Command items (`commandStatus`), dot colour unchanged:
+- pending "At the hub, waiting for the session to take it" to "At the hub"; delivered "The session has it" to
+  "Delivered"; queued "Queued: runs when the current turn ends" to "Queued"; abort done "The turn stopped" to
+  "Stopped"; note done "Delivered: the agent sees it at its next step" to "Delivered"; refused "Not carried
+  out: reason" to "Refused · reason"; lost "No word back: reason; it may still run" to "Lost · reason".
+
+Questions:
+- States: "Waiting for your answer" to "Open"; "Answered in the terminal" to "Answered in terminal";
+  "Dismissed: the turn was stopped" to "Dismissed"; "No longer asked" to "Withdrawn".
+- After answering: "Sent: the session has your answer." to "Sent"; "Not sent: it was answered in the terminal
+  first." to "Not sent · answered in terminal"; "Not taken by the hub (x)." to "Refused · x"; "The machine is
+  offline; the answer can go once it is back." to "Machine offline".
+
+Transcript:
+- "This session is no longer on the hub." to "Session gone from the hub"; "Earlier messages load once the
+  machine is back online." to "Machine offline"; "Nothing from this agent yet." / "Nothing in this session
+  yet." to "Nothing yet"; "Cut at 8,000 characters by the hub." to "Cut at 8,000 characters".
+- Notices from `src/transcript.rs`: "Conversation compacted: it went on from a summary" to "Compacted";
+  "N events from the session were lost on the way" to "N events lost".
+
+Home and pairing (`ui/app.js`, `ui/index.html`):
+- Empty board: "Pair a machine's hub to see its sessions and agents here." and "Sessions started with the
+  hub's mod show up here." removed (the heading and button stay).
+- Link toast "Opening the session once its machine is connected…" to "Waiting for its machine…".
+- Pair screen: "On the machine, run `claude-hub pair`, then scan the code it prints." to just the command
+  `claude-hub pair`; "Or paste the text printed under the code:" to "Or paste"; the scanner's "Point the camera
+  at the code `claude-hub pair` printed." removed; "The camera permission was refused; allow it in the app's
+  settings, or paste the text." to "Camera permission refused".
+
+New session (`ui/start.js`):
+- "Starting sessions is off on that machine: its hub has no roots in its config." to "No roots in the hub's
+  config" (and "No roots in <machine>'s hub config").
+- no_hello "The session hasn't reported to the hub in time. It still opens here if it comes up." to "No word
+  from the session yet".
+- "This start isn't known any more (the app restarted). If it came up, it is on the board." to "Start unknown:
+  the app restarted"; lost "The hub restarted before the session came up. If it started, it shows on the
+  board." to "The hub restarted"; "<machine> is offline; this picks up when it is back." to "<machine>
+  offline"; step notes "answer it in the terminal" to "answer in the terminal", "the hub trusted the folder" to
+  "trusted".
+
+Usage (`ui/usage.js`): "Usage is unavailable: no machine sent figures. Each machine's reason is below." to
+"Usage unavailable" (the reasons stay in the machines list).
+
+Kept: error reasons (folder, start and older-page refusals, the `REASONS` table), step labels, empty states of
+a few words ("No open questions.", "No reading yet."), "Loading earlier messages", "No result yet."/"No
+output." on a tool.
