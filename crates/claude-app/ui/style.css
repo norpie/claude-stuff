@@ -158,8 +158,6 @@ html.scanning, html.scanning body { background: transparent !important; }
 html.scanning .screen { display: none; }
 .scanner { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 22px; padding: 24px; color: #FFF; text-align: center; }
-.scanner p { margin: 0; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
-.scanner code { background: rgba(0,0,0,.45); color: #FFF; }
 .scanner .primary { width: auto; padding: 11px 28px; }
 .viewfinder { width: min(70vw, 300px); aspect-ratio: 1; border-radius: 18px; box-shadow: 0 0 0 4000px rgba(0,0,0,.45);
   outline: 3px solid var(--accent); }
@@ -354,8 +352,7 @@ html.in-transcript, html.in-transcript body { overflow: hidden; }
 .c-error { margin: 0 4px; font-size: 12.5px; color: var(--crit); }
 .c-error:empty { display: none; }
 .c-confirm { background: var(--card); border-radius: 13px; padding: 12px 14px; box-shadow: inset 0 0 0 1.5px var(--crit); }
-.c-q { margin: 0; font: 500 16px/1.3 var(--serif); }
-.c-why { margin: 4px 0 10px; font-size: 13px; color: var(--ink-2); }
+.c-q { margin: 0 0 10px; font: 500 16px/1.3 var(--serif); }
 .c-buttons { display: flex; gap: 8px; }
 .c-buttons button { flex: 1; border: 0; border-radius: 10px; padding: 10px; font-weight: 500; }
 .c-cancel { background: var(--surface); }

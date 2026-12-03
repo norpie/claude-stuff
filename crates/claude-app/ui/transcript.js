@@ -333,7 +333,7 @@ const Transcript = (() => {
   function renderStart() {
     const el = $("t-start");
     if (!head) {
-      el.replaceChildren(h("p", {}, "This session is no longer on the hub."));
+      el.replaceChildren(h("p", {}, "Session gone from the hub"));
       return;
     }
     const older = head.older || { state: "start" };
@@ -347,11 +347,11 @@ const Transcript = (() => {
     if (older.state !== "start") {
       el.replaceChildren(head.session.live
         ? h("p", { class: "working" }, h("i"), items.length ? "Loading earlier messages" : "Loading")
-        : h("p", {}, "Earlier messages load once the machine is back online."));
+        : h("p", {}, "Machine offline"));
       return;
     }
     if (!items.length) {
-      el.replaceChildren(h("p", {}, head.agent || key.agent_id ? "Nothing from this agent yet." : "Nothing in this session yet."));
+      el.replaceChildren(h("p", {}, "Nothing yet"));
       return;
     }
     const when = head.first_ms ? clock(head.first_ms) : "";
@@ -410,7 +410,7 @@ const Transcript = (() => {
     reply(it) {
       return h("div", {},
         h("div", { class: "md", html: it.html || "" }),
-        it.truncated ? h("p", { class: "cutnote" }, "Cut at 8,000 characters by the hub.") : null);
+        it.truncated ? h("p", { class: "cutnote" }, "Cut at 8,000 characters") : null);
     },
 
     tool(it) {
@@ -436,7 +436,7 @@ const Transcript = (() => {
           it.output == null
             ? h("p", { class: "io-none" }, it.state === "running" ? "No result yet." : "No output.")
             : h("pre", { class: `io ${it.state === "failed" ? "failed" : ""}` }, it.output || "(empty)"));
-        if (it.truncated) node.append(h("p", { class: "cutnote" }, "Cut at 8,000 characters by the hub."));
+        if (it.truncated) node.append(h("p", { class: "cutnote" }, "Cut at 8,000 characters"));
       }
       return node;
     },
@@ -501,15 +501,15 @@ const Transcript = (() => {
     const why = it.reason ? (REASONS[it.reason] || it.reason) : "";
     switch (it.state) {
       case "sending": return "Sending…";
-      case "pending": return "At the hub, waiting for the session to take it";
-      case "delivered": return "The session has it";
-      case "queued": return "Queued: runs when the current turn ends";
+      case "pending": return "At the hub";
+      case "delivered": return "Delivered";
+      case "queued": return "Queued";
       case "done":
         if (it.action === "prompt") return "Started";
-        if (it.action === "abort") return "The turn stopped";
-        return "Delivered: the agent sees it at its next step";
-      case "refused": return `Not carried out: ${why || "refused"}`;
-      case "lost": return `No word back: ${why || "lost"}${it.action === "prompt" && it.reason === "reload" ? "; it may still run" : ""}`;
+        if (it.action === "abort") return "Stopped";
+        return "Delivered";
+      case "refused": return why ? `Refused · ${why}` : "Refused";
+      case "lost": return why ? `Lost · ${why}` : "Lost";
       default: return it.state;
     }
   }
@@ -534,11 +534,11 @@ const Transcript = (() => {
   }
 
   const QUESTION_STATES = {
-    open: "Waiting for your answer",
+    open: "Open",
     answered: "Answered",
-    answered_in_terminal: "Answered in the terminal",
-    aborted: "Dismissed: the turn was stopped",
-    gone: "No longer asked",
+    answered_in_terminal: "Answered in terminal",
+    aborted: "Dismissed",
+    gone: "Withdrawn",
     waiting: "Asked",
     done: "Answered",
   };
@@ -547,10 +547,10 @@ const Transcript = (() => {
     if (!sent) return null;
     switch (sent.state) {
       case "sending": return h("p", { class: "sent" }, "Sending…");
-      case "accepted": return h("p", { class: "sent ok" }, "Sent: the session has your answer.");
+      case "accepted": return h("p", { class: "sent ok" }, "Sent");
       case "refused": return h("p", { class: "sent bad" }, sent.reason === "stale"
-        ? "Not sent: it was answered in the terminal first."
-        : `Not taken by the hub (${sent.reason}).`);
+        ? "Not sent · answered in terminal"
+        : `Refused · ${sent.reason}`);
       default: return null;
     }
   }
@@ -652,7 +652,7 @@ const Transcript = (() => {
       }
     });
     node.append(send, error);
-    if (head && !head.session.live) node.append(h("p", { class: "q-hint" }, "The machine is offline; the answer can go once it is back."));
+    if (head && !head.session.live) node.append(h("p", { class: "q-hint" }, "Machine offline"));
     node.append(sentLine(it.sent) || "");
     refresh();
     return node;
@@ -747,19 +747,17 @@ const Transcript = (() => {
     if (key.agent_id) {
       const a = head.agent;
       if (!a || !a.running) return { hidden: true };
-      return { note: true, off: offReason(s), hint: "A note this agent reads at its next step. It may set aside what goes beyond its task." };
+      return { note: true, off: offReason(s), hint: "" };
     }
     if (s.ended) return { hidden: true };
     const waiting = head.waiting_prompts;
-    let hint = "";
-    if (s.busy) hint = "A turn is running: a prompt waits until it ends.";
-    if (waiting) hint += `${hint ? " " : ""}${waiting === 1 ? "1 prompt" : `${waiting} prompts`} waiting.`;
+    const hint = waiting ? `${waiting} queued` : "";
     return { off: offReason(s), hint, busy: s.busy, stop: s.busy && s.connected && s.live };
   }
 
   function offReason(s) {
-    if (!s.live) return "The machine is offline.";
-    if (!s.connected) return "The session isn't connected to its hub.";
+    if (!s.live) return "Machine offline";
+    if (!s.connected) return "Session not connected";
     return "";
   }
 

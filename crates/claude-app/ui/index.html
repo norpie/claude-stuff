@@ -53,9 +53,9 @@
     <h1>Pair a machine</h1>
   </header>
   <section class="card">
-    <p class="hint">On the machine, run <code>claude-hub pair</code>, then scan the code it prints.</p>
+    <p class="hint"><code>claude-hub pair</code></p>
     <button class="primary" id="scan" hidden>Scan the code</button>
-    <label class="hint" for="payload">Or paste the text printed under the code:</label>
+    <label class="hint" for="payload">Or paste</label>
     <textarea id="payload" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off"
       placeholder="claude-hub://pair?v=1&amp;..."></textarea>
     <button class="primary" id="pair-go">Pair</button>
@@ -146,7 +146,6 @@
   <footer class="compose" id="compose" hidden>
     <div class="c-confirm" id="c-confirm" hidden>
       <p class="c-q">Stop the running turn?</p>
-      <p class="c-why">It can't be undone. A shell command the turn is running keeps going in the background.</p>
       <div class="c-buttons">
         <button class="c-cancel" id="c-cancel">Keep running</button>
         <button class="c-stop-go" id="c-stop-go">Stop turn</button>
@@ -166,7 +165,6 @@
 
 <div class="scanner" id="scanner" hidden>
   <div class="viewfinder"></div>
-  <p>Point the camera at the code <code>claude-hub pair</code> printed.</p>
   <button class="primary" data-back>Cancel</button>
 </div>
 </body>

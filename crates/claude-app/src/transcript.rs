@@ -509,7 +509,7 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
                 out.push(Item::Notice {
                     id: format!("gap:{gaps}"),
                     at_ms: out.last().map_or(0, Item::at_ms),
-                    text: format!("{dropped} events from the session were lost on the way"),
+                    text: format!("{dropped} events lost"),
                 });
                 continue;
             }
@@ -682,7 +682,7 @@ fn user_items(row: &Row, out: &mut Vec<Item>, queued: &mut HashSet<String>, cx: 
         out.push(Item::Notice {
             id,
             at_ms: row.at_ms,
-            text: "Conversation compacted: it went on from a summary".into(),
+            text: "Compacted".into(),
         });
     } else if trimmed.starts_with("[Request interrupted") {
         out.push(Item::Notice {

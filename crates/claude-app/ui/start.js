@@ -24,12 +24,12 @@ const NewSession = (() => {
   };
   const START_WHY = {
     ...LISTING_WHY,
-    off: "Starting sessions is off on that machine: its hub has no roots in its config.",
+    off: "No roots in the hub's config",
     unknown_model: "The hub doesn't offer that model.",
     unknown_agent: "That agent isn't defined for this folder.",
     bad_start: "The hub turned the request down as malformed.",
     tmux_failed: "tmux couldn't open a window for it.",
-    no_hello: "The session hasn't reported to the hub in time. It still opens here if it comes up.",
+    no_hello: "No word from the session yet",
   };
 
   const options = new Map(); // hub id -> { roots, models, default_model }
@@ -151,7 +151,7 @@ const NewSession = (() => {
     }
     if (mine !== token) return;
     if (!opts.roots.length) {
-      return body(problem(`Starting sessions is off on ${hub ? hub.machine : "that machine"}: its hub has no roots in its config.`));
+      return body(problem(`No roots in ${hub ? hub.machine : "the machine"}'s hub config`));
     }
     if (opts.roots.length === 1) return replace(folderHash(r.hub, 0, ""));
     body(h("section", { class: "card" },
@@ -312,7 +312,7 @@ const NewSession = (() => {
     const hub = hubOf(r.hub);
     const root = $("st-body");
     if (!s) {
-      root.replaceChildren(problem("This start isn't known any more (the app restarted). If it came up, it is on the board."));
+      root.replaceChildren(problem("Start unknown: the app restarted"));
       return;
     }
     if (s.on_board) return openSession(s);
@@ -336,7 +336,7 @@ const NewSession = (() => {
       step("Opened a tmux window", s.tmux_pane ? "done" : failed ? "todo" : after("starting"), s.tmux_pane),
       step(untrusted ? "Claude asks whether to trust the folder" : "Waiting for Claude to start",
         s.state === "ready" ? "done" : (s.state === "launched" || untrusted || waiting) ? "now" : "todo",
-        untrusted ? "answer it in the terminal" : s.trusted ? "the hub trusted the folder" : null),
+        untrusted ? "answer in the terminal" : s.trusted ? "trusted" : null),
       step("Opening the transcript", s.state === "ready" ? "now" : "todo"),
     ];
     if (s.state === "lost") steps.splice(1);
@@ -348,7 +348,7 @@ const NewSession = (() => {
     ];
     if (failed || waiting || s.state === "lost") {
       const why = s.state === "lost"
-        ? "The hub restarted before the session came up. If it started, it shows on the board."
+        ? "The hub restarted"
         : START_WHY[s.reason] || `Failed: ${s.reason}`;
       parts.push(h("section", { class: "card" },
         h("p", { class: `status ${waiting ? "" : "error"}` }, why),
@@ -358,7 +358,7 @@ const NewSession = (() => {
       parts.push(h("details", { class: "card st-more" }, h("summary", {}, "What the pane shows"),
         h("pre", { class: "st-output" }, s.output)));
     }
-    if (!online(hub)) parts.push(h("p", { class: "hint" }, `${hub ? hub.machine : "The machine"} is offline; this picks up when it is back.`));
+    if (!online(hub)) parts.push(h("p", { class: "hint" }, `${hub ? hub.machine : "Machine"} offline`));
     root.replaceChildren(...parts);
   }
 

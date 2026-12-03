@@ -571,7 +571,7 @@ const Usage = (() => {
       renderHeader();
       const heard = data.entries.filter((e) => e.role !== "unheard");
       $("u-hero").replaceChildren(el("div", { class: "empty" },
-        heard.length ? "Usage is unavailable: no machine sent figures. Each machine's reason is below." : "No machine has sent usage yet."));
+        heard.length ? "Usage unavailable" : "No machine has sent usage yet."));
       return;
     }
     const prev = V;

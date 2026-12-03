@@ -132,12 +132,10 @@ function renderBoard() {
   if (!board.hubs.length) {
     parts.push(h("div", { class: "empty-board" },
       h("p", { class: "lead" }, "No machine paired yet."),
-      h("p", { class: "empty" }, "Pair a machine's hub to see its sessions and agents here."),
       h("button", { class: "primary", onclick: () => { location.hash = "#pair"; } }, "Pair a machine")));
   } else if (!running.length && !starting.length) {
     parts.push(h("div", { class: "empty-board" },
       h("p", { class: "lead" }, "Nothing running."),
-      h("p", { class: "empty" }, "Sessions started with the hub's mod show up here."),
       h("button", { class: "primary", onclick: () => NewSession.push("#new") }, "Start a session")));
   } else {
     if (starting.length) parts.push(h("div", { class: "sessions" }, starting.map(startCard)));
@@ -309,7 +307,7 @@ function takeLink(link) {
   const sessionId = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
   if (!sessionId) return;
   pendingLink = { session_id: sessionId, question: url.searchParams.get("q"), until: Date.now() + 30000 };
-  if (!followLink()) toast("Opening the session once its machine is connected…");
+  if (!followLink()) toast("Waiting for its machine…");
 }
 
 // Opens the pending link's session once a hub has it; true when done.
@@ -367,7 +365,7 @@ async function scan() {
   try {
     const perm = await invoke("plugin:barcode-scanner|request_permissions");
     if (perm.camera !== "granted") {
-      setStatus("The camera permission was refused; allow it in the app's settings, or paste the text.", "error");
+      setStatus("Camera permission refused", "error");
       return;
     }
     scanning = true;
