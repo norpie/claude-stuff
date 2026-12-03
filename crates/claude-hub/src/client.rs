@@ -34,6 +34,10 @@ pub const GRACE: Duration = Duration::from_millis(300);
 const FIRST_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
+/// A connected client pings after this long without hearing from the hub...
+pub const PING_AFTER: Duration = Duration::from_secs(10);
+/// ...and counts the connection dead when nothing at all arrives this long after the ping.
+pub const PONG_WAIT: Duration = Duration::from_secs(15);
 
 pub type Ws = WebSocketStream<TlsStream<TcpStream>>;
 
@@ -379,11 +383,17 @@ type SaveFn = Box<dyn FnMut(&Credentials) -> anyhow::Result<()> + Send>;
 
 /// A connection that keeps itself up: it races the addresses, authenticates, saves each new token
 /// and the hub's current addresses before passing anything on, and reconnects with the last event
-/// number it saw.
+/// number it saw. While `next` is being awaited on an open connection it pings a quiet hub and
+/// drops a connection that stays silent; nothing runs between calls or while disconnected.
 pub struct Client {
     credentials: Credentials,
     save: SaveFn,
     ws: Option<Ws>,
+    /// When the last frame of any kind arrived, and when the ping sent since then went out.
+    heard: Instant,
+    pinged: Option<Instant>,
+    ping_after: Duration,
+    pong_wait: Duration,
     run_id: Option<String>,
     seq: Option<u64>,
     queue: VecDeque<Update>,
@@ -404,6 +414,10 @@ impl Client {
             credentials,
             save: Box::new(save),
             ws: None,
+            heard: Instant::now(),
+            pinged: None,
+            ping_after: PING_AFTER,
+            pong_wait: PONG_WAIT,
             run_id: None,
             seq: None,
             queue: VecDeque::new(),
@@ -424,6 +438,7 @@ impl Client {
         let mut client = Client::new(credentials, save);
         client.run_id = Some(connection.hub.run_id);
         client.ws = Some(connection.ws);
+        client.heard = Instant::now();
         client.queue.push_back(Update::Connected {
             address: connection.address,
         });
@@ -432,6 +447,12 @@ impl Client {
 
     pub fn credentials(&self) -> &Credentials {
         &self.credentials
+    }
+
+    /// Replaces [`PING_AFTER`] and [`PONG_WAIT`].
+    pub fn set_keepalive(&mut self, ping_after: Duration, pong_wait: Duration) {
+        self.ping_after = ping_after;
+        self.pong_wait = pong_wait;
     }
 
     /// A sender for messages to the hub, such as `ClientMsg::Answer`. They go out while `next` is
@@ -530,6 +551,8 @@ impl Client {
         self.run_id = Some(hub.run_id.clone());
         self.backoff = BACKOFF_START;
         self.ws = Some(ws);
+        self.heard = Instant::now();
+        self.pinged = None;
         self.queue.push_back(Update::Message(welcome));
         Update::Connected { address }
     }
@@ -547,12 +570,42 @@ impl Client {
             return self.connect().await;
         };
         let received = loop {
-            let message = tokio::select! {
-                received = receive(ws) => break received,
-                Some(message) = self.outgoing.recv() => message,
+            let timer = match self.pinged {
+                Some(at) => at + self.pong_wait,
+                None => self.heard + self.ping_after,
             };
-            if let Err(e) = send(ws, &message).await {
-                return self.lost(format!("{e:#}"));
+            tokio::select! {
+                // First, so frames that arrived while nobody was polling count before the timer.
+                biased;
+                frame = ws.next() => {
+                    self.heard = Instant::now();
+                    self.pinged = None;
+                    match frame {
+                        None => break Ok(None),
+                        Some(Err(e)) => break Err(anyhow::Error::new(e).context("receive")),
+                        Some(Ok(Message::Close(_))) => break Ok(None),
+                        Some(Ok(Message::Text(text))) => {
+                            if let Ok(msg) = serde_json::from_str::<ServerMsg>(text.as_str()) {
+                                break Ok(Some(msg));
+                            }
+                        }
+                        Some(Ok(_)) => {}
+                    }
+                }
+                Some(message) = self.outgoing.recv() => {
+                    if let Err(e) = send(ws, &message).await {
+                        return self.lost(format!("{e:#}"));
+                    }
+                }
+                () = tokio::time::sleep_until(timer) => {
+                    if self.pinged.is_some() {
+                        return self.lost("the hub stopped answering");
+                    }
+                    if let Err(e) = ws.send(Message::Ping(Vec::new().into())).await {
+                        return self.lost(format!("ping: {e:#}"));
+                    }
+                    self.pinged = Some(Instant::now());
+                }
             }
         };
         match received {
@@ -987,31 +1040,53 @@ mod tests {
         );
     }
 
-    /// A fake hub that welcomes each login with `addresses` and then reads until the client leaves.
-    async fn welcoming_hub(hub: &TestCert, addresses: Vec<String>) -> String {
-        serve_ws(hub, move |mut ws| {
+    /// A fake hub that welcomes each login with `addresses`, then either reads (and so answers
+    /// pings) or, for the logins `silent` picks, holds the socket without reading.
+    async fn welcoming_hub(
+        hub: &TestCert,
+        addresses: Vec<String>,
+        silent: impl Fn(usize) -> bool + Send + Sync + 'static,
+    ) -> (String, Arc<Mutex<usize>>) {
+        let logins: Arc<Mutex<usize>> = Arc::default();
+        let count = logins.clone();
+        let silent = Arc::new(silent);
+        let address = serve_ws(hub, move |mut ws| {
+            let count = count.clone();
             let addresses = addresses.clone();
+            let silent = silent.clone();
             async move {
                 let _ = ws.next().await;
+                let n = {
+                    let mut count = count.lock().unwrap();
+                    *count += 1;
+                    *count
+                };
                 let reply = ServerMsg::Welcome {
                     device_id: "d".into(),
-                    token: "t1".into(),
+                    token: format!("t{n}"),
                     hub: hub_info("run-1"),
                     addresses,
                 };
                 let _ = ws
                     .send(Message::text(serde_json::to_string(&reply).unwrap()))
                     .await;
-                tokio::spawn(async move { while ws.next().await.is_some() {} });
+                tokio::spawn(async move {
+                    if silent(n) {
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                    } else {
+                        while ws.next().await.is_some() {}
+                    }
+                });
             }
         })
-        .await
+        .await;
+        (address, logins)
     }
 
     #[tokio::test]
     async fn the_client_saves_the_hubs_addresses_on_login() {
         let hub = cert("localhost");
-        let address = welcoming_hub(&hub, addrs(&["10.9.9.9:47810"])).await;
+        let (address, _) = welcoming_hub(&hub, addrs(&["10.9.9.9:47810"]), |_| false).await;
         let saved: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
         let log = saved.clone();
         let mut creds = credentials();
@@ -1025,5 +1100,43 @@ mod tests {
         let want = vec!["10.9.9.9:47810".to_string(), address];
         assert_eq!(*saved.lock().unwrap(), vec![want.clone()]);
         assert_eq!(client.credentials().addresses, want);
+    }
+
+    #[tokio::test]
+    async fn a_silent_hub_is_dropped_and_reconnected_and_a_live_one_kept() {
+        let hub = cert("localhost");
+        let (address, logins) = welcoming_hub(&hub, Vec::new(), |n| n == 1).await;
+        let mut creds = credentials();
+        creds.addresses = vec![address];
+        creds.fingerprint = fingerprint_of(&hub.der);
+        let mut client = Client::new(creds, |_| Ok(()));
+        client.set_keepalive(Duration::from_millis(100), Duration::from_millis(200));
+
+        assert!(matches!(client.next().await, Update::Connected { .. }));
+        assert!(matches!(
+            client.next().await,
+            Update::Message(ServerMsg::Welcome { .. })
+        ));
+        let start = std::time::Instant::now();
+        let Update::Disconnected { error, .. } = client.next().await else {
+            panic!("expected the silent connection to be dropped");
+        };
+        assert!(error.contains("stopped answering"), "{error}");
+        let waited = start.elapsed();
+        assert!(
+            waited >= Duration::from_millis(300) && waited < Duration::from_secs(2),
+            "{waited:?}"
+        );
+
+        assert!(matches!(client.next().await, Update::Connected { .. }));
+        assert!(matches!(
+            client.next().await,
+            Update::Message(ServerMsg::Welcome { .. })
+        ));
+        assert_eq!(*logins.lock().unwrap(), 2);
+        // The second login reads, so it answers the pings: a second passes with nothing to report.
+        let quiet = tokio::time::timeout(Duration::from_secs(1), client.next()).await;
+        assert!(quiet.is_err(), "the live connection was dropped: {quiet:?}");
+        assert_eq!(*logins.lock().unwrap(), 2);
     }
 }

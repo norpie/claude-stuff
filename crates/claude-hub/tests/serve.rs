@@ -881,6 +881,22 @@ async fn the_welcome_carries_the_addresses_and_the_client_saves_them() {
 }
 
 #[tokio::test]
+async fn the_hub_answers_pings_so_a_quiet_client_stays_connected() {
+    let hub = start(Duration::from_secs(1)).await;
+    let (creds, connection) = pair_device(&hub, "phone").await;
+    let mut client = Client::with_connection(creds, connection, |_| Ok(()));
+    client.set_keepalive(Duration::from_millis(100), Duration::from_millis(200));
+    assert!(matches!(client.next().await, Update::Connected { .. }));
+    assert!(matches!(
+        client.next().await,
+        Update::Message(ServerMsg::Snapshot { .. })
+    ));
+    let quiet = tokio::time::timeout(Duration::from_secs(1), client.next()).await;
+    assert!(quiet.is_err(), "the connection was dropped: {quiet:?}");
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
 async fn stopping_the_hub_closes_open_client_connections() {
     let hub = start(Duration::from_secs(1)).await;
     let mut ws = connect(&hub).await;
