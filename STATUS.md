@@ -1,7 +1,8 @@
-# Status (2026-12-03 21:18)
+# Status (2026-12-03 21:28)
 
 ## Finished
 
+- 12-03 21:28 `hub` stage 7: list and create folders under roots, start `claude` with a model and agent in the hub's tmux session (`briefs/done/hub-s7-start.md`).
 - 12-03 21:18 `app` stage 4's history: transcripts scroll back to their first row, subagents too (`briefs/done/app-s4-history.md`).
 - 12-03 20:54 `hub` stage 6: older transcript pages read from the session files on request (`briefs/done/hub-s6-history.md`).
 - 12-03 20:32 `app` stage 4's actions: prompt, stop and notes to subagents from the phone, with each command's state (`briefs/done/app-s4-actions.md`).
@@ -23,7 +24,7 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- 20:54 Worker: `hub` stage 7, starting sessions from a folder (`briefs/hub-s7-start.md`).
+- Workers: none.
 
 ## Problems
 
@@ -48,7 +49,7 @@
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
-- `hub` session hub: active; stage 4 waits on your switch; stages 5–6 done; 7–8 next (starting sessions, usage) (`plans/hub.md`)
+- `hub` session hub: active; stage 4 waits on your switch; stages 5–7 done; 8 (usage) next (`plans/hub.md`)
 - `app` phone app: active; stages 1–3 done, try it once the hub is switched in; stage 4 after hub stages 5–8 (`plans/app.md`)
 - `tui` orchestrating TUI: draft, needs `hub` (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)

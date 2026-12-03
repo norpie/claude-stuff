@@ -59,15 +59,25 @@
     `Handle::stop` closes client connections; each session's transcript path from its hellos (kept after
     it ends), `serve_with_projects` (`serve` uses `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`). `/mod/poll` answers at once with pending commands
     (woken by `commands_ready`); command changes go out on their own broadcast (`publish_commands`).
+  - `src/server/folders.rs`: folders under the roots: `resolve` (a client's path, each step checked to stay
+    under the root), `list` (subfolders with their git state), `create` (one plain name, never over
+    anything), `git_state`, `agents` (`.claude/agents/*.md` from the folder up to the root, then the user's).
+  - `src/server/start.rs`: starting sessions: `StartConfig` (roots, models, tmux, the `claude` line),
+    `request` and `run` (session id made by the hub, a window in the hub's tmux session, the line typed into
+    the user's shell, then waiting for the hello: `ready`, `untrusted` from the trust dialog, or
+    `no_hello`), `Starts` (the last 64). Under systemd the tmux server is started in a scope of its own
+    (tmux makes panes `PartOf` the server's unit, so stopping the hub would kill them).
   - `src/server/clients.rs`: the TLS listener and the per-connection protocol (pair/auth, `Welcome`, resume or
     snapshot, revocation, `answer`, `command` and `history` messages after the login (history read on a blocking
-    thread, two at a time per connection), recent commands after the catch-up).
+    thread, two at a time per connection), recent commands after the catch-up); `roots`, `folder`, `create_folder` (blocking threads)
+    and `start`, with start changes forwarded to every client.
   - `src/server/admin.rs`: `/admin/pair`, `/admin/clients`, `/admin/revoke` on the local socket;
     `src/server/ctl.rs` the CLI side of `pair` and `clients` (requests, table, QR text).
   - `src/server/devices.rs`: devices, pairing codes and token rotation; `clients.json`.
   - `src/server/tls.rs`: the hub's certificate, key and id in the state dir.
   - `src/server/addresses.rs`: configured or detected addresses (LAN, then Tailscale).
-  - `src/server/config.rs`: `config.toml`, state dir defaults, atomic writes.
+  - `src/server/config.rs`: `config.toml` (also the start keys, `FileConfig::start_config`), state dir
+    defaults, atomic writes. `serve_with(Config, Options)` in `server/mod.rs` takes the start options.
   - `src/history.rs`: older rows on demand: a transcript line as the row the mod sends (`row_from_line`, the
     mod's `convertAppended` in Rust), pages read backwards from the end or from a row (`Anchors` keeps where
     pages' rows are, per file), `find_transcript` under the projects folder, `agent_path` for a subagent's
@@ -75,7 +85,8 @@
   - `src/title.rs`: the session's name from its transcript's `custom-title`/`ai-title` rows, read incrementally.
   - `src/watch.rs`: the test client: pairs from the payload, keeps its token in a file, resumes on reconnect (SIGUSR1 drops the connection), open questions, `answer <id> <answer>[ || ...]` on stdin (option
     numbers stand for labels), `prompt <session> <text>`, `abort <session>`, `note <session> <agent> <text>`,
-    `history <session> [<agent>|main] [<before>|-] [<limit>]`;
+    `history <session> [<agent>|main] [<before>|-] [<limit>]`, `roots`, `ls <root> [<path>]`,
+    `mkdir <root> <path>|- <name>`, `start <root> <path>|- [<model>|-] [<agent>]`;
     `lines()` formats messages.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
@@ -113,7 +124,8 @@
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by
   `wrapGAppsHook3`; `claude-notify.nix`; `claude-hub.nix`, the hub alone), the home-manager modules
   (`home-manager.nix` for `services.claude-usage`, `home-manager-notify.nix` for `services.claude-notify`,
-  `home-manager-hub.nix` for `services.claude-hub`, a user service running `claude-hub serve`, all imported by
+  `home-manager-hub.nix` for `services.claude-hub`, a user service running `claude-hub serve` (options
+  `roots`, `models`, `defaultModel`, `tmuxSession`, `claudeArgs` among others), all imported by
   `homeManagerModules.default`) and `module-checks.nix` (flake checks evaluating the modules against stand-in
   options, and that the app lands on PATH), exported by `flake.nix`.
 - `flake.nix`, `rust-toolchain.toml`, `.envrc`: the dev shell and its toolchain.
