@@ -3,16 +3,28 @@
 
 pub mod board;
 pub mod hubs;
+pub mod transcript;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use claude_hub::protocol::Answers;
 use tauri::{Emitter, Manager, State};
 
-use crate::hubs::{BoardView, Hubs};
+use crate::hubs::{BoardView, Hubs, TranscriptKey};
 
-/// Board updates closer together than this go to the page as one.
+/// Updates closer together than this go to the page as one.
 const EMIT_EVERY: Duration = Duration::from_millis(100);
+
+/// The last link the app was opened with (`claude-app://session/...`), until the page takes it.
+#[derive(Default)]
+struct PendingLink(Mutex<Option<String>>);
+
+impl PendingLink {
+    fn set(&self, link: String) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(link);
+    }
+}
 
 #[tauri::command]
 fn board(hubs: State<'_, Arc<Hubs>>) -> BoardView {
@@ -36,12 +48,49 @@ fn reconnect(hubs: State<'_, Arc<Hubs>>) {
     hubs.reconnect();
 }
 
+/// The page shows this transcript: it comes as `transcript` events, the whole of it first.
+#[tauri::command]
+fn open_transcript(hubs: State<'_, Arc<Hubs>>, key: TranscriptKey) {
+    hubs.open_transcript(key);
+}
+
+#[tauri::command]
+fn close_transcript(hubs: State<'_, Arc<Hubs>>) {
+    hubs.close_transcript();
+}
+
+#[tauri::command]
+fn answer(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    session_id: String,
+    question_id: String,
+    answers: Answers,
+) -> Result<(), String> {
+    hubs.answer(&hub_id, &session_id, &question_id, answers)
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// The hub a session is on, for a link that names only the session.
+#[tauri::command]
+fn hub_of_session(hubs: State<'_, Arc<Hubs>>, session_id: String) -> Option<String> {
+    hubs.hub_of_session(&session_id)
+}
+
+#[tauri::command]
+fn take_link(link: State<'_, PendingLink>) -> Option<String> {
+    link.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    let builder = builder
+        .plugin(tauri_plugin_barcode_scanner::init())
+        .plugin(tauri_plugin_deep_link::init());
     builder
+        .manage(PendingLink::default())
         .setup(|app| {
             // CLAUDE_APP_DATA_DIR keeps a desktop test run away from the real credentials.
             let data_dir = match std::env::var_os("CLAUDE_APP_DATA_DIR") {
@@ -50,6 +99,7 @@ pub fn run() {
             };
             let hubs = Hubs::new(hubs::hubs_dir(&data_dir), hubs::device_name());
             app.manage(Arc::clone(&hubs));
+            listen_for_links(app)?;
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 for error in hubs.start_saved() {
@@ -58,7 +108,12 @@ pub fn run() {
                 loop {
                     hubs.changed().await;
                     tokio::time::sleep(EMIT_EVERY).await;
-                    let _ = handle.emit("board", hubs.view());
+                    if hubs.take_board_change() {
+                        let _ = handle.emit("board", hubs.view());
+                    }
+                    if let Some(delta) = hubs.transcript_delta() {
+                        let _ = handle.emit("transcript", delta);
+                    }
                 }
             });
             Ok(())
@@ -71,7 +126,46 @@ pub fn run() {
             #[cfg(not(mobile))]
             let _ = (window, event);
         })
-        .invoke_handler(tauri::generate_handler![board, pair, remove_hub, reconnect])
+        .invoke_handler(tauri::generate_handler![
+            board,
+            pair,
+            remove_hub,
+            reconnect,
+            open_transcript,
+            close_transcript,
+            answer,
+            hub_of_session,
+            take_link,
+        ])
         .run(tauri::generate_context!())
         .expect("the Tauri app failed to start");
+}
+
+/// Links open the app on Android (a notification's click); on the desktop the first argument
+/// stands in for one. The page takes the link when told, or when it loads.
+fn listen_for_links(app: &tauri::App) -> tauri::Result<()> {
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_deep_link::DeepLinkExt;
+        if let Ok(Some(urls)) = app.deep_link().get_current()
+            && let Some(url) = urls.last()
+        {
+            app.state::<PendingLink>().set(url.to_string());
+        }
+        let handle = app.handle().clone();
+        app.deep_link().on_open_url(move |event| {
+            if let Some(url) = event.urls().last() {
+                handle.state::<PendingLink>().set(url.to_string());
+                let _ = handle.emit("link", ());
+            }
+        });
+    }
+    #[cfg(not(target_os = "android"))]
+    if let Some(link) = std::env::args()
+        .nth(1)
+        .filter(|a| a.starts_with("claude-app://"))
+    {
+        app.state::<PendingLink>().set(link);
+    }
+    Ok(())
 }

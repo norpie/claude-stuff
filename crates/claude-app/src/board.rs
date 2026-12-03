@@ -1,10 +1,12 @@
-//! One hub's sessions as the board shows them, kept up to date from the hub's messages, and the
-//! views the page renders. Transcript rows are not kept: the board doesn't show them.
+//! One hub's sessions kept up to date from the hub's messages: the board, the open questions and
+//! the transcripts' rows, and the views the page renders from them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use claude_hub::protocol::{Agent, Event, ServerMsg, SessionInfo};
+use claude_hub::protocol::{Agent, Answers, Event, OpenQuestion, Row, ServerMsg, SessionInfo};
 use serde::Serialize;
+
+use crate::transcript::{self, Conversation, Item, Sent, Settled};
 
 /// How many finished agents a session keeps on show, besides the running ones.
 const FINISHED_SHOWN: usize = 3;
@@ -15,6 +17,56 @@ struct Session {
     agents: BTreeMap<String, Agent>,
     /// Busy flags of agents (not the main conversation) from `Turn` events.
     agent_busy: BTreeMap<String, bool>,
+    /// Rows by conversation: `None` is the session's own, else an agent's id.
+    conversations: BTreeMap<Option<String>, Conversation>,
+    /// Open questions by id.
+    open: BTreeMap<String, OpenQuestion>,
+    /// How closed questions ended, as far as this app saw.
+    settled: BTreeMap<String, Settled>,
+    /// This app's answers and the hub's replies to them.
+    sent: BTreeMap<String, Sent>,
+}
+
+impl Session {
+    fn new(info: SessionInfo) -> Session {
+        Session {
+            info,
+            agents: BTreeMap::new(),
+            agent_busy: BTreeMap::new(),
+            conversations: BTreeMap::new(),
+            open: BTreeMap::new(),
+            settled: BTreeMap::new(),
+            sent: BTreeMap::new(),
+        }
+    }
+}
+
+/// What a message changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Changed {
+    /// The board or the inbox.
+    pub board: bool,
+    /// A transcript: its rows, questions, agents or the session's state.
+    pub transcript: bool,
+}
+
+impl Changed {
+    pub const NONE: Changed = Changed {
+        board: false,
+        transcript: false,
+    };
+    pub const BOTH: Changed = Changed {
+        board: true,
+        transcript: true,
+    };
+    pub const TRANSCRIPT: Changed = Changed {
+        board: false,
+        transcript: true,
+    };
+
+    fn both_if(yes: bool) -> Changed {
+        if yes { Changed::BOTH } else { Changed::NONE }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -23,55 +75,91 @@ pub struct HubBoard {
 }
 
 impl HubBoard {
-    /// Applies a message from the hub; returns whether anything the board shows changed.
-    pub fn apply(&mut self, msg: &ServerMsg) -> bool {
+    /// Applies a message from the hub and says what it changed.
+    pub fn apply(&mut self, msg: &ServerMsg) -> Changed {
         match msg {
             ServerMsg::Snapshot { sessions, .. } => {
-                self.sessions = sessions
-                    .iter()
-                    .map(|s| {
-                        let session = Session {
-                            info: s.info.clone(),
-                            agents: s
-                                .agents
-                                .iter()
-                                .map(|a| (a.info.id.clone(), a.clone()))
-                                .collect(),
-                            agent_busy: BTreeMap::new(),
-                        };
-                        (s.info.session_id.clone(), session)
-                    })
-                    .collect();
-                true
+                let mut old = std::mem::take(&mut self.sessions);
+                for state in sessions {
+                    let id = state.info.session_id.clone();
+                    let mut session = Session::new(state.info.clone());
+                    session.agents = state
+                        .agents
+                        .iter()
+                        .map(|a| (a.info.id.clone(), a.clone()))
+                        .collect();
+                    session.open = state
+                        .questions
+                        .iter()
+                        .map(|q| (q.question_id.clone(), q.clone()))
+                        .collect();
+                    let mut by_conversation: BTreeMap<Option<String>, Vec<Row>> = BTreeMap::new();
+                    for row in &state.rows {
+                        by_conversation
+                            .entry(row.agent_id.clone())
+                            .or_default()
+                            .push(row.clone());
+                    }
+                    let mut before = old.remove(&id);
+                    for (key, rows) in by_conversation {
+                        let kept = before.as_mut().and_then(|b| b.conversations.remove(&key));
+                        session
+                            .conversations
+                            .insert(key, Conversation::from_snapshot(kept, rows));
+                    }
+                    if let Some(before) = before {
+                        session.settled = before.settled;
+                        session.sent = before.sent;
+                    }
+                    self.sessions.insert(id, session);
+                }
+                Changed::BOTH
             }
             ServerMsg::Event { event, .. } => self.apply_event(event),
-            _ => false,
+            ServerMsg::AnswerResult {
+                session_id,
+                question_id,
+                accepted,
+                reason,
+            } => match self.sessions.get_mut(session_id) {
+                Some(s) => {
+                    let sent = if *accepted {
+                        Sent::Accepted
+                    } else {
+                        Sent::Refused {
+                            reason: reason.clone().unwrap_or_else(|| "refused".into()),
+                        }
+                    };
+                    s.sent.insert(question_id.clone(), sent);
+                    Changed::BOTH
+                }
+                None => Changed::NONE,
+            },
+            _ => Changed::NONE,
         }
     }
 
-    fn apply_event(&mut self, event: &Event) -> bool {
+    fn apply_event(&mut self, event: &Event) -> Changed {
         match event {
             Event::SessionUpdated(info) => {
                 self.sessions
                     .entry(info.session_id.clone())
                     .and_modify(|s| s.info = info.clone())
-                    .or_insert_with(|| Session {
-                        info: info.clone(),
-                        agents: BTreeMap::new(),
-                        agent_busy: BTreeMap::new(),
-                    });
-                true
+                    .or_insert_with(|| Session::new(info.clone()));
+                Changed::BOTH
             }
-            Event::SessionRemoved { session_id } => self.sessions.remove(session_id).is_some(),
+            Event::SessionRemoved { session_id } => {
+                Changed::both_if(self.sessions.remove(session_id).is_some())
+            }
             Event::AgentUpdated { session_id, agent } => match self.sessions.get_mut(session_id) {
                 Some(s) => {
                     if agent.ended_ms.is_some() {
                         s.agent_busy.remove(&agent.info.id);
                     }
                     s.agents.insert(agent.info.id.clone(), agent.clone());
-                    true
+                    Changed::BOTH
                 }
-                None => false,
+                None => Changed::NONE,
             },
             Event::Turn {
                 session_id,
@@ -79,19 +167,240 @@ impl HubBoard {
                 busy,
                 ..
             } => match self.sessions.get_mut(session_id) {
-                Some(s) => match agent_id {
+                Some(s) => Changed::both_if(match agent_id {
                     Some(id) => s.agent_busy.insert(id.clone(), *busy) != Some(*busy),
                     None => std::mem::replace(&mut s.info.busy, *busy) != *busy,
-                },
-                None => false,
+                }),
+                None => Changed::NONE,
             },
-            _ => false,
+            Event::Row { session_id, row } => match self.sessions.get_mut(session_id) {
+                Some(s) => {
+                    let added = s
+                        .conversations
+                        .entry(row.agent_id.clone())
+                        .or_default()
+                        .push(row.clone());
+                    if added {
+                        Changed::TRANSCRIPT
+                    } else {
+                        Changed::NONE
+                    }
+                }
+                None => Changed::NONE,
+            },
+            Event::Gap {
+                session_id,
+                dropped,
+            } => match self.sessions.get_mut(session_id) {
+                Some(s) => {
+                    s.conversations.entry(None).or_default().gap(*dropped);
+                    Changed::TRANSCRIPT
+                }
+                None => Changed::NONE,
+            },
+            Event::QuestionOpened(q) => match self.sessions.get_mut(&q.session_id) {
+                Some(s) => {
+                    s.settled.remove(&q.question_id);
+                    s.open.insert(q.question_id.clone(), q.clone());
+                    Changed::BOTH
+                }
+                None => Changed::NONE,
+            },
+            Event::QuestionClosed {
+                session_id,
+                question_id,
+                outcome,
+                answers,
+                by,
+            } => match self.sessions.get_mut(session_id) {
+                Some(s) => {
+                    s.open.remove(question_id);
+                    s.settled.insert(
+                        question_id.clone(),
+                        Settled {
+                            outcome: *outcome,
+                            answers: answers.clone(),
+                            by: by.clone(),
+                        },
+                    );
+                    Changed::BOTH
+                }
+                None => Changed::NONE,
+            },
         }
     }
 
     pub fn views(&self, hub: &HubKey<'_>) -> Vec<SessionView> {
         self.sessions.values().map(|s| s.view(hub)).collect()
     }
+
+    /// Every open question, oldest first.
+    pub fn inbox(&self, hub: &HubKey<'_>) -> Vec<InboxItem> {
+        let mut out = Vec::new();
+        for s in self.sessions.values() {
+            for q in s.open.values() {
+                let agent = q.agent_id.as_ref().and_then(|id| s.agents.get(id));
+                let first = q.questions.first();
+                out.push(InboxItem {
+                    hub_id: hub.hub_id.to_string(),
+                    session_id: s.info.session_id.clone(),
+                    question_id: q.question_id.clone(),
+                    agent_id: q.agent_id.clone(),
+                    agent: agent.map(|a| AgentLabel {
+                        agent_type: a.info.agent_type.clone(),
+                        description: a.info.description.clone(),
+                    }),
+                    project: project_name(s.info.repo_root.as_deref(), &s.info.cwd),
+                    branch: s.info.branch.clone(),
+                    machine: s.info.machine.clone(),
+                    name: s.info.name.clone(),
+                    header: first.map(|f| f.header.clone()).unwrap_or_default(),
+                    question: first.map(|f| f.question.clone()).unwrap_or_default(),
+                    count: q.questions.len(),
+                    asked_ms: q.asked_ms,
+                    live: hub.connected,
+                    sending: matches!(s.sent.get(&q.question_id), Some(Sent::Sending)),
+                });
+            }
+        }
+        out.sort_by_key(|q| q.asked_ms);
+        out
+    }
+
+    /// A conversation's transcript: the session's own (`agent_id` None) or an agent's.
+    pub fn transcript(
+        &self,
+        hub: &HubKey<'_>,
+        session_id: &str,
+        agent_id: Option<&str>,
+    ) -> Option<TranscriptView> {
+        let s = self.sessions.get(session_id)?;
+        let empty = Conversation::default();
+        let key = agent_id.map(str::to_string);
+        let conversation = s.conversations.get(&key).unwrap_or(&empty);
+        let cx = transcript::Context {
+            cwd: &s.info.cwd,
+            agents: &s.agents,
+            open: &s.open,
+            settled: &s.settled,
+            sent: &s.sent,
+        };
+        let items = transcript::items(conversation, agent_id, &cx);
+        let agent = agent_id.and_then(|id| s.agents.get(id));
+        Some(TranscriptView {
+            head: TranscriptHead {
+                session: s.view(hub),
+                agent: agent.map(|a| AgentHead {
+                    id: a.info.id.clone(),
+                    agent_type: a.info.agent_type.clone(),
+                    description: a.info.description.clone(),
+                    running: a.ended_ms.is_none(),
+                    busy: a.ended_ms.is_none()
+                        && s.agent_busy.get(&a.info.id).copied().unwrap_or(false),
+                    status: a
+                        .report_status
+                        .clone()
+                        .unwrap_or_else(|| a.info.status.clone()),
+                }),
+                cut: conversation.cut(),
+                first_ms: conversation.first_ms(),
+            },
+            items,
+        })
+    }
+
+    /// Notes an answer this app is about to send; the hub's `AnswerResult` replaces the note.
+    pub fn sending(&mut self, session_id: &str, question_id: &str) {
+        if let Some(s) = self.sessions.get_mut(session_id) {
+            s.sent.insert(question_id.to_string(), Sent::Sending);
+        }
+    }
+
+    /// Takes back the note of an answer that couldn't be sent.
+    pub fn not_sent(&mut self, session_id: &str, question_id: &str) {
+        if let Some(s) = self.sessions.get_mut(session_id) {
+            s.sent.remove(question_id);
+        }
+    }
+
+    pub fn has_session(&self, session_id: &str) -> bool {
+        self.sessions.contains_key(session_id)
+    }
+
+    pub fn open_question(&self, session_id: &str, question_id: &str) -> Option<&OpenQuestion> {
+        self.sessions.get(session_id)?.open.get(question_id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AgentLabel {
+    pub agent_type: String,
+    pub description: String,
+}
+
+/// An open question as the home screen's inbox lists it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InboxItem {
+    pub hub_id: String,
+    pub session_id: String,
+    pub question_id: String,
+    pub agent_id: Option<String>,
+    pub agent: Option<AgentLabel>,
+    pub project: String,
+    pub branch: Option<String>,
+    pub machine: String,
+    pub name: Option<String>,
+    /// The first question's header and text.
+    pub header: String,
+    pub question: String,
+    /// How many questions the call asks.
+    pub count: usize,
+    pub asked_ms: u64,
+    pub live: bool,
+    pub sending: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AgentHead {
+    pub id: String,
+    pub agent_type: String,
+    pub description: String,
+    pub running: bool,
+    pub busy: bool,
+    pub status: String,
+}
+
+/// What a transcript's header shows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TranscriptHead {
+    pub session: SessionView,
+    /// The agent whose conversation it is, when the hub lists it.
+    pub agent: Option<AgentHead>,
+    /// The kept rows start after the conversation did.
+    pub cut: bool,
+    pub first_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TranscriptView {
+    pub head: TranscriptHead,
+    pub items: Vec<Item>,
+}
+
+/// Checks answers as the hub will, so a mistake shows before sending.
+pub fn check_answers(open: &OpenQuestion, answers: &Answers) -> Result<(), String> {
+    if answers.is_empty() {
+        return Err("no answer given".into());
+    }
+    for (question, answer) in answers {
+        if !open.questions.iter().any(|q| &q.question == question) {
+            return Err(format!("the question {question:?} isn't asked"));
+        }
+        if answer.trim().is_empty() {
+            return Err(format!("no answer to {question:?}"));
+        }
+    }
+    Ok(())
 }
 
 /// What a session's view needs to know about its hub.
@@ -259,7 +568,8 @@ pub fn project_name(repo_root: Option<&str>, cwd: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use claude_hub::protocol::{AgentInfo, Ended, HubInfo, SessionState};
+    use crate::transcript::QuestionState;
+    use claude_hub::protocol::{AgentInfo, Ended, HubInfo, QuestionOutcome, SessionState};
 
     fn info(id: &str) -> SessionInfo {
         SessionInfo {
@@ -324,10 +634,272 @@ mod tests {
         ServerMsg::Event { seq: 2, event }
     }
 
+    /// Whether the board shows the message's change.
+    fn shown(board: &mut HubBoard, msg: &ServerMsg) -> bool {
+        board.apply(msg).board
+    }
+
     const HUB: HubKey<'static> = HubKey {
         hub_id: "h",
         connected: true,
     };
+
+    fn question(id: &str) -> OpenQuestion {
+        serde_json::from_value(serde_json::json!({
+            "session_id": "s1", "question_id": id, "agent_id": null, "asked_ms": 100,
+            "questions": [{"question": "Which?", "header": "Pick", "multi_select": false,
+                           "options": [{"label": "A"}, {"label": "B"}]}]
+        }))
+        .unwrap()
+    }
+
+    fn closed(id: &str, outcome: QuestionOutcome) -> ServerMsg {
+        event(Event::QuestionClosed {
+            session_id: "s1".into(),
+            question_id: id.into(),
+            outcome,
+            answers: None,
+            by: None,
+        })
+    }
+
+    fn question_state(board: &HubBoard, id: &str) -> QuestionState {
+        let t = board.transcript(&HUB, "s1", None).unwrap();
+        t.items
+            .iter()
+            .find_map(|i| match i {
+                Item::Question { id: qid, state, .. } if qid == id => Some(*state),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn the_inbox_follows_questions_opening_and_closing() {
+        let mut board = HubBoard::default();
+        let mut state = SessionState {
+            info: info("s1"),
+            agents: vec![agent("a1", None, 30, None)],
+            rows: vec![Row {
+                uuid: "r1".into(),
+                agent_id: None,
+                at_ms: 150,
+                role: claude_hub::protocol::Role::Assistant,
+                door: "response".into(),
+                is_meta: false,
+                name: None,
+                blocks: vec![claude_hub::protocol::Block::ToolUse {
+                    id: "q1".into(),
+                    name: "AskUserQuestion".into(),
+                    input: serde_json::json!({"questions": []}),
+                }],
+            }],
+            questions: vec![question("q1")],
+        };
+        state.questions[0].asked_ms = 200;
+        board.apply(&snapshot(vec![state]));
+        let inbox = board.inbox(&HUB);
+        assert_eq!(inbox.len(), 1);
+        assert_eq!(
+            (inbox[0].project.as_str(), inbox[0].header.as_str()),
+            ("claude", "Pick")
+        );
+
+        let mut from_agent = question("q2");
+        from_agent.agent_id = Some("a1".into());
+        assert!(shown(&mut board, &event(Event::QuestionOpened(from_agent))));
+        let inbox = board.inbox(&HUB);
+        // Oldest first.
+        assert_eq!(inbox[0].question_id, "q2");
+        assert_eq!(inbox[0].agent.as_ref().unwrap().description, "agent a1");
+        assert_eq!(question_state(&board, "q1"), QuestionState::Open);
+
+        // Esc closes a question twice (`gone`, then `aborted`): the last one stands.
+        assert!(shown(&mut board, &closed("q1", QuestionOutcome::Gone)));
+        assert_eq!(question_state(&board, "q1"), QuestionState::Gone);
+        board.apply(&closed("q1", QuestionOutcome::Aborted));
+        assert_eq!(question_state(&board, "q1"), QuestionState::Aborted);
+        let inbox = board.inbox(&HUB);
+        assert_eq!(inbox.len(), 1);
+        assert_eq!(inbox[0].question_id, "q2");
+        // A question closed for an unknown session changes nothing.
+        assert_eq!(
+            board.apply(&event(Event::QuestionClosed {
+                session_id: "nope".into(),
+                question_id: "q2".into(),
+                outcome: QuestionOutcome::Gone,
+                answers: None,
+                by: None,
+            })),
+            Changed::NONE
+        );
+    }
+
+    #[test]
+    fn an_answer_is_sending_until_the_hub_replies() {
+        let mut board = HubBoard::default();
+        let state = SessionState {
+            info: info("s1"),
+            agents: Vec::new(),
+            rows: Vec::new(),
+            questions: vec![question("q1")],
+        };
+        board.apply(&snapshot(vec![state]));
+        board.sending("s1", "q1");
+        assert!(board.inbox(&HUB)[0].sending);
+        let sent = |board: &HubBoard| match &board.transcript(&HUB, "s1", None).unwrap().items[0] {
+            Item::Question { sent, .. } => sent.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(sent(&board), Some(Sent::Sending));
+        board.apply(&ServerMsg::AnswerResult {
+            session_id: "s1".into(),
+            question_id: "q1".into(),
+            accepted: false,
+            reason: Some("stale".into()),
+        });
+        assert_eq!(
+            sent(&board),
+            Some(Sent::Refused {
+                reason: "stale".into()
+            })
+        );
+        let open = board.open_question("s1", "q1").unwrap();
+        assert!(check_answers(open, &Answers::from([("Which?".into(), "A".into())])).is_ok());
+        assert!(check_answers(open, &Answers::from([("Which?".into(), " ".into())])).is_err());
+        assert!(check_answers(open, &Answers::from([("Other?".into(), "A".into())])).is_err());
+        assert!(check_answers(open, &Answers::new()).is_err());
+    }
+
+    #[test]
+    fn rows_go_to_their_conversation() {
+        let mut board = HubBoard::default();
+        board.apply(&snapshot(vec![SessionState {
+            info: info("s1"),
+            agents: vec![agent("a1", None, 30, None)],
+            rows: Vec::new(),
+            questions: Vec::new(),
+        }]));
+        let row = |uuid: &str, agent: Option<&str>| Row {
+            uuid: uuid.into(),
+            agent_id: agent.map(str::to_string),
+            at_ms: 5,
+            role: claude_hub::protocol::Role::User,
+            door: "prompt".into(),
+            is_meta: false,
+            name: None,
+            blocks: vec![claude_hub::protocol::Block::Text {
+                text: format!("prompt {uuid}"),
+                truncated: false,
+            }],
+        };
+        let changed = board.apply(&event(Event::Row {
+            session_id: "s1".into(),
+            row: row("r1", None),
+        }));
+        assert_eq!(changed, Changed::TRANSCRIPT);
+        board.apply(&event(Event::Row {
+            session_id: "s1".into(),
+            row: row("r2", Some("a1")),
+        }));
+        // The same row again is no change.
+        assert_eq!(
+            board.apply(&event(Event::Row {
+                session_id: "s1".into(),
+                row: row("r2", Some("a1")),
+            })),
+            Changed::NONE
+        );
+        let main = board.transcript(&HUB, "s1", None).unwrap();
+        assert_eq!(main.items.len(), 1);
+        assert!(!main.head.cut);
+        let sub = board.transcript(&HUB, "s1", Some("a1")).unwrap();
+        assert_eq!(sub.items.len(), 1);
+        assert_eq!(sub.head.agent.unwrap().id, "a1");
+        assert!(board.transcript(&HUB, "nope", None).is_none());
+
+        // A snapshot after a hub restart keeps what the app had when it overlaps.
+        board.apply(&snapshot(vec![SessionState {
+            info: info("s1"),
+            agents: Vec::new(),
+            rows: vec![row("r1", None), row("r3", None)],
+            questions: Vec::new(),
+        }]));
+        assert_eq!(board.transcript(&HUB, "s1", None).unwrap().items.len(), 2);
+    }
+
+    /// A live session's messages as `claude-hub watch --json` printed them (app stage 3's check):
+    /// Bash, Read and a failed Grep, two background agents and their notifications, a question
+    /// with two parts answered in the terminal, and a Markdown reply.
+    #[test]
+    fn a_recorded_session_reads_as_expected() {
+        let mut board = HubBoard::default();
+        for line in include_str!("../tests/fixtures/session.jsonl").lines() {
+            let msg: ServerMsg = serde_json::from_str(line).unwrap();
+            board.apply(&msg);
+        }
+        let views = board.views(&HUB);
+        let sid = views[0].session_id.clone();
+        let main = board.transcript(&HUB, &sid, None).unwrap();
+        let kinds: Vec<String> = main
+            .items
+            .iter()
+            .map(|i| match i {
+                Item::Tool { name, state, .. } => format!("{name}:{state:?}"),
+                Item::Agent {
+                    agent_type,
+                    agent_id,
+                    ..
+                } => format!("agent:{agent_type}:{}", agent_id.is_some()),
+                Item::Report { agent_id, .. } => format!("report:{}", agent_id.is_some()),
+                Item::Question { state, .. } => format!("question:{state:?}"),
+                Item::Prompt { .. } => "prompt".into(),
+                Item::Reply { .. } => "reply".into(),
+                Item::Notice { text, .. } => format!("notice:{text}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "prompt",
+                "Bash:Ok",
+                "Bash:Failed",
+                "Read:Ok",
+                "Grep:Failed",
+                "Bash:Ok",
+                "agent:Explore:true",
+                "agent:general-purpose:true",
+                "report:true",
+                "question:AnsweredInTerminal",
+                "report:true",
+                "reply",
+                "notice:/rename renamed-demo",
+                "notice:Session renamed to: renamed-demo",
+            ]
+        );
+        let Some(Item::Question { answers, .. }) = main.items.get(9) else {
+            panic!()
+        };
+        assert_eq!(
+            answers.as_ref().unwrap()["Which colour do you prefer?"],
+            "Blue"
+        );
+        // Each agent's conversation: its prompt, a call, and its reply.
+        for agent in &views[0].agents {
+            let t = board.transcript(&HUB, &sid, Some(&agent.id)).unwrap();
+            let kinds: Vec<&str> = t
+                .items
+                .iter()
+                .map(|i| match i {
+                    Item::Prompt { .. } => "prompt",
+                    Item::Tool { .. } => "tool",
+                    Item::Reply { .. } => "reply",
+                    _ => "other",
+                })
+                .collect();
+            assert_eq!(kinds, ["prompt", "tool", "reply"], "{}", agent.id);
+        }
+    }
 
     #[test]
     fn project_names() {
@@ -350,7 +922,7 @@ mod tests {
             rows: Vec::new(),
             questions: Vec::new(),
         };
-        assert!(board.apply(&snapshot(vec![state])));
+        assert!(shown(&mut board, &snapshot(vec![state])));
         let v = &board.views(&HUB)[0];
         assert_eq!(v.project, "claude");
         assert_eq!(v.branch.as_deref(), Some("main"));
@@ -358,25 +930,34 @@ mod tests {
         assert_eq!(v.agents.len(), 1);
         assert!(v.agents[0].running);
 
-        assert!(board.apply(&event(Event::Turn {
-            session_id: "s1".into(),
-            agent_id: None,
-            busy: true,
-            reason: None,
-        })));
+        assert!(shown(
+            &mut board,
+            &event(Event::Turn {
+                session_id: "s1".into(),
+                agent_id: None,
+                busy: true,
+                reason: None,
+            })
+        ));
         assert!(board.views(&HUB)[0].busy);
         // The same state again changes nothing.
-        assert!(!board.apply(&event(Event::Turn {
-            session_id: "s1".into(),
-            agent_id: None,
-            busy: true,
-            reason: None,
-        })));
+        assert!(!shown(
+            &mut board,
+            &event(Event::Turn {
+                session_id: "s1".into(),
+                agent_id: None,
+                busy: true,
+                reason: None,
+            })
+        ));
 
-        assert!(board.apply(&event(Event::AgentUpdated {
-            session_id: "s1".into(),
-            agent: agent("a1", None, 30, Some(40)),
-        })));
+        assert!(shown(
+            &mut board,
+            &event(Event::AgentUpdated {
+                session_id: "s1".into(),
+                agent: agent("a1", None, 30, Some(40)),
+            })
+        ));
         let a = &board.views(&HUB)[0].agents[0];
         assert!(!a.running);
         assert_eq!(a.status, "completed");
@@ -387,14 +968,17 @@ mod tests {
             reason: Some("exit".into()),
             at_ms: 50,
         });
-        assert!(board.apply(&event(Event::SessionUpdated(ended))));
+        assert!(shown(&mut board, &event(Event::SessionUpdated(ended))));
         let v = &board.views(&HUB)[0];
         assert!(v.ended && !v.connected);
         assert_eq!(v.last_ms, 50);
 
-        assert!(board.apply(&event(Event::SessionRemoved {
-            session_id: "s1".into()
-        })));
+        assert!(shown(
+            &mut board,
+            &event(Event::SessionRemoved {
+                session_id: "s1".into()
+            })
+        ));
         assert!(board.views(&HUB).is_empty());
     }
 
@@ -402,18 +986,27 @@ mod tests {
     fn rows_and_unknown_sessions_change_nothing() {
         let mut board = HubBoard::default();
         board.apply(&snapshot(vec![]));
-        assert!(!board.apply(&event(Event::AgentUpdated {
-            session_id: "nope".into(),
-            agent: agent("a1", None, 1, None),
-        })));
-        assert!(!board.apply(&event(Event::Gap {
-            session_id: "nope".into(),
-            dropped: 3,
-        })));
-        assert!(!board.apply(&ServerMsg::Resumed {
-            from_seq: 1,
-            seq: 1
-        }));
+        assert!(!shown(
+            &mut board,
+            &event(Event::AgentUpdated {
+                session_id: "nope".into(),
+                agent: agent("a1", None, 1, None),
+            })
+        ));
+        assert!(!shown(
+            &mut board,
+            &event(Event::Gap {
+                session_id: "nope".into(),
+                dropped: 3,
+            })
+        ));
+        assert!(!shown(
+            &mut board,
+            &ServerMsg::Resumed {
+                from_seq: 1,
+                seq: 1
+            }
+        ));
     }
 
     #[test]

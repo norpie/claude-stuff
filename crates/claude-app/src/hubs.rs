@@ -5,15 +5,19 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use anyhow::{Context, bail};
 use claude_hub::client::{self, Client, Credentials, Update};
 use claude_hub::pairing::Pairing;
-use claude_hub::protocol::ServerMsg;
-use serde::Serialize;
+use claude_hub::protocol::{Answers, ClientMsg, ServerMsg};
+use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
-use crate::board::{HubBoard, HubKey, SessionView};
+use crate::board::{self, HubBoard, HubKey, InboxItem, SessionView, TranscriptHead};
+use crate::transcript::{Item, markdown_html};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -38,6 +42,7 @@ struct Hub {
     status: Status,
     board: HubBoard,
     kick: Arc<Notify>,
+    outbox: UnboundedSender<ClientMsg>,
     task: Option<JoinHandle<()>>,
     /// Tells this hub's task from one it replaced, which may still deliver an update.
     generation: u64,
@@ -57,6 +62,59 @@ pub struct BoardView {
     /// Running sessions first (by project, then age), then the ended and disconnected ones,
     /// the latest first.
     pub sessions: Vec<SessionView>,
+    /// Open questions across the hubs, oldest first.
+    pub inbox: Vec<InboxItem>,
+}
+
+/// A conversation: a session's own (`agent_id` None) or one of its agents'.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptKey {
+    pub hub_id: String,
+    pub session_id: String,
+    pub agent_id: Option<String>,
+}
+
+/// An item as the page gets it: Markdown comes rendered.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ItemOut {
+    #[serde(flatten)]
+    pub item: Item,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+}
+
+impl From<&Item> for ItemOut {
+    fn from(item: &Item) -> ItemOut {
+        ItemOut {
+            html: item.markdown().map(markdown_html),
+            item: item.clone(),
+        }
+    }
+}
+
+/// A change to the open transcript: its items from `from` on are replaced by `items`, and it
+/// has `len` items after. `base` is the `rev` it applies to (0: none, it is the whole transcript);
+/// a page that has another `rev` asks for the whole transcript again.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TranscriptDelta {
+    pub key: TranscriptKey,
+    pub rev: u64,
+    pub base: u64,
+    pub from: usize,
+    pub len: usize,
+    pub items: Vec<ItemOut>,
+    /// None when the hub no longer has the session.
+    pub head: Option<TranscriptHead>,
+}
+
+/// The transcript the page shows, and what it was last sent of it.
+struct Watched {
+    key: TranscriptKey,
+    rev: u64,
+    /// Nothing sent yet since it was opened: the next delta is the whole transcript.
+    fresh: bool,
+    items: Vec<Item>,
+    head: Option<TranscriptHead>,
 }
 
 pub struct Hubs {
@@ -65,6 +123,9 @@ pub struct Hubs {
     hubs: Mutex<BTreeMap<String, Hub>>,
     next_generation: Mutex<u64>,
     changed: Notify,
+    board_dirty: AtomicBool,
+    transcript_dirty: AtomicBool,
+    watched: Mutex<Option<Watched>>,
 }
 
 impl Hubs {
@@ -76,7 +137,149 @@ impl Hubs {
             hubs: Mutex::new(BTreeMap::new()),
             next_generation: Mutex::new(0),
             changed: Notify::new(),
+            board_dirty: AtomicBool::new(true),
+            transcript_dirty: AtomicBool::new(false),
+            watched: Mutex::new(None),
         })
+    }
+
+    /// Marks what changed and wakes whoever waits in [`Hubs::changed`].
+    fn touch(&self, changed: board::Changed) {
+        if changed.board {
+            self.board_dirty.store(true, Ordering::Relaxed);
+        }
+        if changed.transcript {
+            self.transcript_dirty.store(true, Ordering::Relaxed);
+        }
+        if changed.board || changed.transcript {
+            self.changed.notify_one();
+        }
+    }
+
+    /// Whether the board changed since the last call.
+    pub fn take_board_change(&self) -> bool {
+        self.board_dirty.swap(false, Ordering::Relaxed)
+    }
+
+    fn watched(&self) -> MutexGuard<'_, Option<Watched>> {
+        self.watched.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Shows `key`'s transcript from now on: the next [`Hubs::transcript_delta`] sends all of it.
+    pub fn open_transcript(&self, key: TranscriptKey) {
+        let mut watched = self.watched();
+        let rev = watched.as_ref().map_or(0, |w| w.rev);
+        *watched = Some(Watched {
+            key,
+            rev,
+            fresh: true,
+            items: Vec::new(),
+            head: None,
+        });
+        drop(watched);
+        self.touch(board::Changed::TRANSCRIPT);
+    }
+
+    pub fn close_transcript(&self) {
+        *self.watched() = None;
+    }
+
+    /// What changed in the open transcript since the last call, if anything.
+    pub fn transcript_delta(&self) -> Option<TranscriptDelta> {
+        let fresh = self.watched().as_ref().is_some_and(|w| w.fresh);
+        if !self.transcript_dirty.swap(false, Ordering::Relaxed) && !fresh {
+            return None;
+        }
+        let key = self.watched().as_ref()?.key.clone();
+        let view = {
+            let hubs = self.lock();
+            hubs.get(&key.hub_id).and_then(|hub| {
+                let hub_key = HubKey {
+                    hub_id: &key.hub_id,
+                    connected: matches!(hub.status, Status::Connected { .. }),
+                };
+                hub.board
+                    .transcript(&hub_key, &key.session_id, key.agent_id.as_deref())
+            })
+        };
+        let (head, items) = match view {
+            Some(view) => (Some(view.head), view.items),
+            None => (None, Vec::new()),
+        };
+        let mut watched = self.watched();
+        // The page may have opened another transcript meanwhile; that one gets its own delta.
+        let w = watched.as_mut().filter(|w| w.key == key)?;
+        let base = if w.fresh { 0 } else { w.rev };
+        let from = if w.fresh {
+            0
+        } else {
+            w.items
+                .iter()
+                .zip(&items)
+                .position(|(a, b)| a != b)
+                .unwrap_or(w.items.len().min(items.len()))
+        };
+        if !w.fresh && from == items.len() && items.len() == w.items.len() && head == w.head {
+            return None;
+        }
+        w.rev += 1;
+        w.fresh = false;
+        let delta = TranscriptDelta {
+            key,
+            rev: w.rev,
+            base,
+            from,
+            len: items.len(),
+            items: items[from..].iter().map(ItemOut::from).collect(),
+            head: head.clone(),
+        };
+        w.items = items;
+        w.head = head;
+        Some(delta)
+    }
+
+    /// Sends an answer to an open question. The hub's reply shows in the transcript.
+    pub fn answer(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+        question_id: &str,
+        answers: Answers,
+    ) -> anyhow::Result<()> {
+        let mut hubs = self.lock();
+        let hub = hubs.get_mut(hub_id).context("that machine isn't paired")?;
+        if !matches!(hub.status, Status::Connected { .. }) {
+            bail!(
+                "{} is offline; the answer can go once it is back",
+                hub.machine
+            );
+        }
+        let open = hub
+            .board
+            .open_question(session_id, question_id)
+            .context("the question is no longer open")?;
+        board::check_answers(open, &answers).map_err(anyhow::Error::msg)?;
+        hub.board.sending(session_id, question_id);
+        let sent = hub.outbox.send(ClientMsg::Answer {
+            session_id: session_id.to_string(),
+            question_id: question_id.to_string(),
+            answers,
+        });
+        if sent.is_err() {
+            hub.board.not_sent(session_id, question_id);
+            bail!("the connection to {} has stopped", hub.machine);
+        }
+        drop(hubs);
+        self.touch(board::Changed::BOTH);
+        Ok(())
+    }
+
+    /// The hub that has the session, for a link that names only the session.
+    pub fn hub_of_session(&self, session_id: &str) -> Option<String> {
+        self.lock()
+            .iter()
+            .find(|(_, hub)| hub.board.has_session(session_id))
+            .map(|(id, _)| id.clone())
     }
 
     fn lock(&self) -> MutexGuard<'_, BTreeMap<String, Hub>> {
@@ -147,6 +350,7 @@ impl Hubs {
             *next
         };
         let kick = Arc::new(Notify::new());
+        let outbox = client.outbox();
         let hub_id = creds.hub_id.clone();
         let mut hubs = self.lock();
         if let Some(old) = hubs.get_mut(&hub_id)
@@ -169,12 +373,13 @@ impl Hubs {
                 status,
                 board: HubBoard::default(),
                 kick,
+                outbox,
                 task: Some(task),
                 generation,
             },
         );
         drop(hubs);
-        self.changed.notify_one();
+        self.touch(board::Changed::BOTH);
     }
 
     /// Forgets a hub: stops its connection and deletes its credentials. The hub still lists the
@@ -190,7 +395,7 @@ impl Hubs {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e).with_context(|| format!("can't delete {}", path.display())),
         }
-        self.changed.notify_one();
+        self.touch(board::Changed::BOTH);
         Ok(removed.is_some())
     }
 
@@ -211,6 +416,7 @@ impl Hubs {
     pub fn view(&self) -> BoardView {
         let hubs = self.lock();
         let mut sessions = Vec::new();
+        let mut inbox = Vec::new();
         let mut views = Vec::new();
         for (id, hub) in hubs.iter() {
             let key = HubKey {
@@ -218,6 +424,7 @@ impl Hubs {
                 connected: matches!(hub.status, Status::Connected { .. }),
             };
             sessions.extend(hub.board.views(&key));
+            inbox.extend(hub.board.inbox(&key));
             views.push(HubView {
                 hub_id: id.clone(),
                 machine: hub.machine.clone(),
@@ -238,9 +445,11 @@ impl Hubs {
                 }
             })
         });
+        inbox.sort_by_key(|q| q.asked_ms);
         BoardView {
             hubs: views,
             sessions,
+            inbox,
         }
     }
 
@@ -252,7 +461,7 @@ impl Hubs {
         let changed = match update {
             Update::Connected { address } => {
                 hub.status = Status::Connected { address };
-                true
+                board::Changed::BOTH
             }
             Update::Message(msg) => {
                 if let ServerMsg::Welcome { hub: info, .. }
@@ -267,17 +476,15 @@ impl Hubs {
                     error,
                     retry_in_s: retry_in.as_secs(),
                 };
-                true
+                board::Changed::BOTH
             }
             Update::Refused { reason } => {
                 hub.status = Status::Refused { reason };
-                true
+                board::Changed::BOTH
             }
         };
         drop(hubs);
-        if changed {
-            self.changed.notify_one();
-        }
+        self.touch(changed);
     }
 }
 

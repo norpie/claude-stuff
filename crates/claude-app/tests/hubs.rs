@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use claude_app_lib::hubs::{BoardView, Hubs, Status};
+use claude_app_lib::hubs::{BoardView, Hubs, ItemOut, Status, TranscriptDelta, TranscriptKey};
 use claude_hub::server::{Config, Handle, serve};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -169,6 +169,136 @@ async fn pair_see_sessions_and_reconnect() {
     assert!(!file.exists());
     assert!(again.view().hubs.is_empty());
     assert!(again.remove("../escape").is_err());
+    hub.handle.stop().await;
+}
+
+/// Waits for a transcript delta that passes `test`, and returns it.
+async fn wait_delta(
+    hubs: &Hubs,
+    what: &str,
+    test: impl Fn(&TranscriptDelta) -> bool,
+) -> TranscriptDelta {
+    let start = Instant::now();
+    loop {
+        if let Some(delta) = hubs.transcript_delta()
+            && test(&delta)
+        {
+            return delta;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "timed out waiting for {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn kind(item: &ItemOut) -> String {
+    serde_json::to_value(item).unwrap()["kind"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transcript_and_an_answer_through_the_hub() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
+    let hubs: Arc<Hubs> = Hubs::new(dir.path().join("app"), "test".into());
+    hubs.pair(&payload(&hub).await).await.unwrap();
+    wait_for(&hubs, "connected", connected).await;
+
+    let question = json!({"question": "Which?", "header": "Pick", "multiSelect": false,
+                          "options": [{"label": "A", "description": "first"}, {"label": "B"}]});
+    post(&hub.socket, "/mod/hello", hello("s1")).await;
+    post(
+        &hub.socket,
+        "/mod/events",
+        json!({"session_id": "s1", "events": [
+            {"type": "row", "uuid": "u1", "role": "user", "door": "prompt",
+             "blocks": [{"type": "text", "text": "Ask me **something**"}]},
+            {"type": "row", "uuid": "u2", "role": "assistant", "door": "response",
+             "blocks": [{"type": "text", "text": "Sure, *asking*."},
+                        {"type": "tool_use", "id": "q1", "name": "AskUserQuestion",
+                         "input": {"questions": [question]}}]},
+        ]}),
+    )
+    .await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+    let hub_id = hub.handle.hub_id.clone();
+    hubs.open_transcript(TranscriptKey {
+        hub_id: hub_id.clone(),
+        session_id: "s1".into(),
+        agent_id: None,
+    });
+    let whole = wait_delta(&hubs, "the whole transcript", |d| d.len == 3).await;
+    assert_eq!((whole.base, whole.from, whole.items.len()), (0, 0, 3));
+    let kinds: Vec<String> = whole.items.iter().map(kind).collect();
+    assert_eq!(kinds, ["prompt", "reply", "question"]);
+    assert_eq!(
+        whole.items[1].html.as_deref(),
+        Some("<p>Sure, <em>asking</em>.</p>\n")
+    );
+    assert!(whole.items[0].html.is_none());
+    assert!(hubs.transcript_delta().is_none(), "nothing changed since");
+
+    // The mod asks the hub, as its `tool.call` hook does, until an answer comes.
+    let socket = hub.socket.clone();
+    let asking = tokio::spawn(async move {
+        loop {
+            let reply = post(
+                &socket,
+                "/mod/ask",
+                json!({"session_id": "s1", "question_id": "q1", "questions": [
+                    {"question": "Which?", "header": "Pick", "multi_select": false,
+                     "options": [{"label": "A", "description": "first"}, {"label": "B"}]}]}),
+            )
+            .await;
+            if reply["status"] != "open" {
+                return reply;
+            }
+        }
+    });
+    let view = wait_for(&hubs, "the question in the inbox", |v| v.inbox.len() == 1).await;
+    assert_eq!(view.inbox[0].question, "Which?");
+    let open = wait_delta(&hubs, "the question open", |d| {
+        d.items
+            .iter()
+            .any(|i| serde_json::to_value(i).unwrap()["state"] == "open")
+    })
+    .await;
+    // Only the question changed.
+    assert_eq!((open.base, open.from, open.len), (whole.rev, 2, 3));
+
+    let answers = |a: &str| claude_hub::protocol::Answers::from([("Which?".into(), a.into())]);
+    assert!(hubs.answer(&hub_id, "s1", "q1", answers(" ")).is_err());
+    assert!(hubs.answer(&hub_id, "s1", "nope", answers("A")).is_err());
+    hubs.answer(&hub_id, "s1", "q1", answers("B, but later"))
+        .unwrap();
+    let reply = asking.await.unwrap();
+    assert_eq!(reply["status"], "answered");
+    assert_eq!(reply["answers"]["Which?"], "B, but later");
+    let done = wait_delta(&hubs, "the answer accepted", |d| {
+        d.items.last().is_some_and(|i| {
+            let v = serde_json::to_value(i).unwrap();
+            v["state"] == "answered" && v["sent"]["state"] == "accepted"
+        })
+    })
+    .await;
+    assert_eq!(done.len, 3);
+    wait_for(&hubs, "the inbox empty", |v| v.inbox.is_empty()).await;
+    // It is closed now: the app refuses to send again.
+    assert!(hubs.answer(&hub_id, "s1", "q1", answers("A")).is_err());
+
+    // Another transcript: the next delta is all of it.
+    hubs.open_transcript(TranscriptKey {
+        hub_id,
+        session_id: "s1".into(),
+        agent_id: Some("a9".into()),
+    });
+    let other = wait_delta(&hubs, "the agent's transcript", |_| true).await;
+    assert_eq!((other.base, other.len), (0, 0));
+    assert!(other.head.unwrap().agent.is_none());
     hub.handle.stop().await;
 }
 
