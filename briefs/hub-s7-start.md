@@ -88,7 +88,8 @@ Worker log, 2026-12-03, from 20:57. Not marked large: the worker writes the code
   (the mod's hello for that session id) or `failed` (reason; after 90 s with no hello, `no_hello` with the
   pane's last lines). A late hello still makes it `ready`.
 - **Under systemd**: a tmux server the hub starts is in the service's cgroup, and stopping the service would
-  kill it and every session in it. The module sets `KillMode=process`.
+  kill it and every session in it. The module sets `KillMode=process`. (Superseded: that wasn't enough;
+  see "Under systemd" below.)
 
 ### Code (21:12)
 
