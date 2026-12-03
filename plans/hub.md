@@ -82,3 +82,4 @@ Proposed by the lead, 2026-12-03; each ends with the lint and tests, and the `ap
 ## Log
 
 - 2026-12-03 Decisions 1–13 taken with the user after the probe (`briefs/done/hub-probe.md`).
+- 2026-12-03 17:35 Stage 1 started (`briefs/hub-s1-read-side.md`), as a large stage.

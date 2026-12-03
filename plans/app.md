@@ -50,3 +50,4 @@ Proposed by the lead, 2026-12-03.
 ## Log
 
 - 2026-12-03 Decisions 1–8 taken with the user.
+- 2026-12-03 17:35 Stage 1 started (`briefs/app-s1-android.md`).

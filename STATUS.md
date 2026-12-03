@@ -1,4 +1,4 @@
-# Status (2026-12-03 16:52)
+# Status (2026-12-03 17:35)
 
 ## Finished
 
@@ -19,7 +19,8 @@
 ## In progress
 
 - Lead: nothing running; `desktop` stage 3 waits on your switch.
-- Workers: none.
+- 17:35 Worker: `hub` stage 1, the mod and the hub's read side (`briefs/hub-s1-read-side.md`).
+- 17:35 Worker: `app` stage 1, a Tauri Android APK from the flake (`briefs/app-s1-android.md`).
 
 ## Problems
 
@@ -42,6 +43,8 @@
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 3 waits on your switch, then stage 4 (polish from use) (`plans/desktop.md`)
-- `hub`, `app`, `tui` session hub, phone app, orchestrating TUI: draft (`plans/PLAN.md`)
+- `hub` session hub: active; stage 1, the read side (`plans/hub.md`)
+- `app` phone app: active; stage 1, the Android build (`plans/app.md`)
+- `tui` orchestrating TUI: draft, needs `hub` (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29

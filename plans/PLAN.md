@@ -34,7 +34,7 @@ the terminal, prompts and aborts sent in. Its protocol is the repo's own, for th
 can also start a new session in a tmux pane from a folder. Design and probe results in
 `investigations/APP_HUB.md`; decisions in `hub.md`.
 
-- State: draft
+- State: active
 - Needs: none
 - Optional: none
 - Exit: on mars and jupiter, installed through nix, a client of the protocol (a test client until the app
@@ -47,8 +47,9 @@ An Android app that connects to every machine's hub and handles multi-agent work
 the sessions and agent trees, transcripts, permissions and questions, prompts, new sessions from a folder, and
 usage figures when the `claude-usage` daemon runs on that machine. Decisions in `app.md`.
 
-- State: draft
-- Needs: `hub` (the protocol carries sessions, transcripts, permissions and questions)
+- State: active
+- Needs: `hub` (the protocol carries sessions, transcripts, permissions and questions), from stage 2 on;
+  stage 1 (the Android build) needs nothing
 - Optional: none
 - Exit: the user runs a multi-agent session on mars from the phone, start to finish, and prefers it to Remote
   Control.
