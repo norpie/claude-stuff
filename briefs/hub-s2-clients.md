@@ -280,4 +280,7 @@ payload with a different fingerprint is refused by the client. Everything stoppe
 
 Worker log, 2026-12-03.
 
-- 18:16 Steps written.
+- 18:16 Steps written (0907d09). Chore started on step 1 in its own worktree (branch
+  `worktree-agent-a0ab4defa81671776`), resumed for each step; each reviewed and fast-forwarded here.
+- Step 1 (184b9be): protocol types, `pairing.rs`, the `server` feature. Parser choices: `m` optional, first
+  occurrence of a single-valued parameter wins, empty `a` skipped, `+` not a space, uppercase `fp` refused.
