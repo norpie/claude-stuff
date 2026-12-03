@@ -326,34 +326,61 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
     }
 }
 
-/// The open questions as the watch has seen them, to resolve `answer` commands against.
+/// Closed questions the watch still lets you answer, so the hub's refusal of a late answer shows.
+const CLOSED_KEPT: usize = 20;
+
+/// The questions as the watch has seen them, to resolve `answer` commands against: the open ones,
+/// and the last few closed.
 #[derive(Debug, Default)]
-pub struct OpenQuestions(Vec<OpenQuestion>);
+pub struct OpenQuestions {
+    open: Vec<OpenQuestion>,
+    closed: Vec<OpenQuestion>,
+}
 
 impl OpenQuestions {
     pub fn note(&mut self, msg: &ServerMsg) {
         match msg {
             ServerMsg::Snapshot { sessions, .. } => {
-                self.0 = sessions
+                self.open = sessions
                     .iter()
                     .flat_map(|s| s.questions.iter().cloned())
                     .collect();
             }
             ServerMsg::Event { event, .. } => match event {
                 Event::QuestionOpened(q) => {
-                    self.0.retain(|o| o.question_id != q.question_id);
-                    self.0.push(q.clone());
+                    self.open.retain(|o| o.question_id != q.question_id);
+                    self.open.push(q.clone());
                 }
                 Event::QuestionClosed { question_id, .. } => {
-                    self.0.retain(|o| &o.question_id != question_id);
+                    if let Some(i) = self.open.iter().position(|o| &o.question_id == question_id) {
+                        self.closed.push(self.open.remove(i));
+                        if self.closed.len() > CLOSED_KEPT {
+                            self.closed.remove(0);
+                        }
+                    }
                 }
                 Event::SessionRemoved { session_id } => {
-                    self.0.retain(|o| &o.session_id != session_id);
+                    self.open.retain(|o| &o.session_id != session_id);
                 }
                 _ => {}
             },
             _ => {}
         }
+    }
+
+    fn find(&self, id: &str) -> Result<&OpenQuestion, String> {
+        let matches = |q: &&OpenQuestion| {
+            q.question_id == id || q.question_id.starts_with(id) || q.question_id.ends_with(id)
+        };
+        for list in [&self.open, &self.closed] {
+            let found: Vec<&OpenQuestion> = list.iter().filter(matches).collect();
+            match found.as_slice() {
+                [one] => return Ok(one),
+                [] => {}
+                _ => return Err(format!("{id} matches several questions")),
+            }
+        }
+        Err(format!("no question matches {id}"))
     }
 
     /// `answer <id, or a unique start or end of it> <answer>[ || <answer to the next question>]`.
@@ -367,18 +394,7 @@ impl OpenQuestions {
             .ok_or(usage)?
             .trim_start();
         let (id, text) = rest.split_once(char::is_whitespace).ok_or(usage)?;
-        let found: Vec<&OpenQuestion> = self
-            .0
-            .iter()
-            .filter(|q| {
-                q.question_id == id || q.question_id.starts_with(id) || q.question_id.ends_with(id)
-            })
-            .collect();
-        let open = match found.as_slice() {
-            [one] => *one,
-            [] => return Err(format!("no open question matches {id}")),
-            _ => return Err(format!("{id} matches several open questions")),
-        };
+        let open = self.find(id)?;
         let parts: Vec<&str> = text.split("||").map(str::trim).collect();
         if parts.len() > open.questions.len() {
             return Err(format!(
@@ -899,7 +915,7 @@ mod tests {
                 event: Event::QuestionOpened(open_question(id)),
             });
         }
-        let answers_of = |line: &str| match open.parse(line) {
+        let answers_of = |open: &OpenQuestions, line: &str| match open.parse(line) {
             Ok(ClientMsg::Answer {
                 question_id,
                 answers,
@@ -907,15 +923,15 @@ mod tests {
             }) => (question_id, answers),
             other => panic!("{other:?}"),
         };
-        let (id, answers) = answers_of("answer xyz 2 || 1, 3");
+        let (id, answers) = answers_of(&open, "answer xyz 2 || 1, 3");
         assert_eq!(id, "toolu_02xyz");
         assert_eq!(answers["Which colour?"], "Blue");
         assert_eq!(answers["Which sizes?"], "S, L");
         // Free text, out-of-range numbers and several numbers for one choice stay as typed.
-        let (_, answers) = answers_of("answer toolu_01 Green please || 4");
+        let (_, answers) = answers_of(&open, "answer toolu_01 Green please || 4");
         assert_eq!(answers["Which colour?"], "Green please");
         assert_eq!(answers["Which sizes?"], "4");
-        let (_, answers) = answers_of("answer abc 1,2");
+        let (_, answers) = answers_of(&open, "answer abc 1,2");
         assert_eq!(answers["Which colour?"], "1,2");
         assert!(!answers.contains_key("Which sizes?"));
 
@@ -927,7 +943,7 @@ mod tests {
         assert!(
             open.parse("answer nope Red")
                 .unwrap_err()
-                .contains("no open")
+                .contains("no question")
         );
         assert!(open.parse("answer abc a || b || c").is_err());
         assert!(open.parse("answerabc Red").is_err());
@@ -943,7 +959,11 @@ mod tests {
                 by: None,
             },
         });
-        assert!(open.parse("answer abc Red").is_err());
-        assert!(open.parse("answer toolu_0 Red").is_ok());
+        // The open one wins a shared prefix; the closed one can still be answered, for the hub to
+        // refuse.
+        let (id, _) = answers_of(&open, "answer toolu_0 Red");
+        assert_eq!(id, "toolu_02xyz");
+        let (id, _) = answers_of(&open, "answer abc Red");
+        assert_eq!(id, "toolu_01abc");
     }
 }
