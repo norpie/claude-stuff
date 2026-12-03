@@ -115,7 +115,8 @@ function hubStatus(hub) {
   switch (st.state) {
     case "connected": return `connected via ${st.address}`;
     case "connecting": return "connecting…";
-    case "disconnected": return `retrying in ${st.retry_in_s} s: ${st.error}`;
+    // rustls appends a documentation URL to some errors.
+    case "disconnected": return `offline, retrying: ${st.error.replace(/:? ?https?:\/\/\S+/g, "")}`;
     case "refused": return `refused (${st.reason}); remove it and pair again`;
     default: return st.state;
   }
@@ -171,13 +172,14 @@ function renderSession() {
     return;
   }
   const [cls, label] = sessionState(s);
-  $("session-head").replaceChildren(
+  $("session-head").replaceChildren(...[
     h("div", { class: "s-top" },
       h("span", { class: "s-branch" }, s.branch || "no branch"),
       h("span", { class: `state ${cls}` }, h("i"), label)),
     s.name ? h("div", { class: "s-name" }, s.name) : null,
     h("div", { class: "s-meta" }, `${s.machine} · ${s.session_id}`),
-    agentList(s.agents, s.finished_hidden));
+    agentList(s.agents, s.finished_hidden),
+  ].filter(Boolean));
 }
 
 function render() {
