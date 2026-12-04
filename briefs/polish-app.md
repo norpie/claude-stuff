@@ -88,7 +88,8 @@ one commit per step (Conventional Commits, scope `app`). Paths are under `crates
      state (as the abort line does) instead of a prompt bubble. `estimate` for `slash`: 34; for a command with
      `slash`: 40. No explanatory prose.
    Check: the unit tests above pass; a `/compact` command placed before and after its row in a test gives one
-   item.
+   item. Done 18:30, `c8f8294` (coder; also `board.rs`'s test match; the plain typed form becomes `Slash`
+   only in the main conversation, so an agent's message starting `/word` stays a prompt).
 2. **A hub that can't be reached shows it (20).** Files: `src/hubs.rs`, `tests/hubs.rs`, `ui/app.js`,
    `ui/agents.js` (only if `sessionState`'s change needs it), `ui/style.css`.
    - `Hub` gains `down_since_ms: Option<u64>`: set to now on `Update::Disconnected`/`Refused` when it is
@@ -114,8 +115,15 @@ one commit per step (Conventional Commits, scope `app`). Paths are under `crates
      collapsed and has no toggle.
    - The board card's `agentList` is unchanged.
    Check: no Rust; `node --check ui/agents.js`; the lint and tests still pass; looked at on the phone in step 5.
-4. **A repeated message shows once (14).** Files: `src/transcript.rs`, and `src/commands.rs` if the probe
-   says so. Filled in after the probe (below, Findings).
+4. **A repeated message shows once (14).** Files: `src/transcript.rs`. Cause in Findings. In `items`/
+   `user_items`, `queued` becomes counts (`HashMap<String, usize>`): a `queue` row adds one to its key and
+   shows; a later row of another door with a count above 0 takes one off and is left out (it is that queue
+   row's delivered copy); otherwise it shows. The same for messages between agents, keyed by (from, body):
+   the bare `<agent-message` queue row counts, the delivered wrapper takes one off. Tests: two queue rows
+   "plum" then two delivered "plum" give two prompts; a queue row "plum", its delivered copy, then a later
+   prompt-door "plum" give two; two idle prompt rows "hi" give two; the existing agent-message tests still
+   pass (one message shown once; the same message sent twice, each queued then delivered, shows twice).
+   Check: those tests.
 5. **On the Note20** (mine): two temp hubs, the four checks from "What a good answer looks like",
    screenshots in `/tmp/polish-app/`.
 
@@ -123,3 +131,21 @@ Built by: a `coder` for steps 1 to 4 (four steps that write code, per my definit
 step 5 stay with me.
 
 ## Findings
+
+### 14: the cause (probe 18:10 to 18:20)
+
+Temp hub `pa-alpha` (`/tmp/polish-app/a`, main's `claude-hub` binary, `127.0.0.1:47961`), `claude-hub watch
+--json` paired (`/tmp/polish-app/a/watch.log`, summarised by `/tmp/polish-app/sum.py`), a haiku session in tmux
+(`/tmp/polish-app/tmux.sock`) with this worktree's mod and `hub@claude-stuff` off.
+
+- Sent through the hub (as the app does), idle or while a turn ran: no `queue` rows. The mod holds the
+  prompt (`queued` command state) and Claude Code files each one as its own `prompt`-door row with its own
+  uuid when the turn ends (seq 36/37: two `pear` rows). `Commands::place` marks each with a different
+  command, so the app shows both.
+- Typed in the terminal while a turn ran: two `queue`-door rows `plum` (seq 48/49), then two `prompt`-door
+  rows `plum` (54/55). `user_items` (`src/transcript.rs`) keeps a set `queued` of queue-row texts: the first
+  queue row goes in and shows, the second finds its text there and is dropped, and both delivered rows are
+  dropped too. One `plum` shows. The set is also never emptied, so once a text has been queued, every later
+  row with that text in the conversation is dropped, however it was sent. Messages between agents have the
+  same set keyed by (from, body).
+- Fix: count queue rows per text and let each delivered row take one off (step 4).
