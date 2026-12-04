@@ -242,12 +242,17 @@
   options, and that the app lands on PATH), exported by `flake.nix`.
 - `flake.nix`, `rust-toolchain.toml`, `.envrc`: the dev shell and its toolchain.
 - `AGENTS.md` (linked as `CLAUDE.md`), `LEAD.md` (the lead's rules), `STATUS.md`, `plans/`, `briefs/`: the working notes.
-- `.claude/agents/`, `.claude/skills/reflect/`: the agent roles and `/reflect`.
-- `workflow/`: the template these notes came from, kept as the reusable copy.
+- `workflow/`: the template these notes came from, kept as the reusable copy; `workflow/tools/` holds the
+  scripts packaged as `workflow-checkin` and `workflow-lock` (`nix/claude-workflow.nix`, enabled by
+  `programs.claude-workflow` in `nix/home-manager-workflow.nix`).
 - `claude-config/settings.json`: the global Claude Code settings, linked from `~/.claude/settings.json`.
 - `claude-config/CLAUDE.md`: the global instructions for every project, linked from `~/.claude/CLAUDE.md`.
 - `claude-config/output-styles/`: the output styles (`plain-engineering.md` is the one `settings.json` selects),
   linked from `~/.claude/output-styles`.
+- `claude-config/agents/`, `claude-config/hooks/`: the workflow's roles and the hook that limits which agents
+  they start, shared by every repo, linked from `~/.claude/agents` and `~/.claude/hooks`.
+- `claude-config/skills/<name>/`: user-level skills (`/reflect`), each linked as `~/.claude/skills/<name>`;
+  `~/.claude/skills` itself stays a real directory, since Claude Code keeps a `.trash` there.
 - `crates/claude-notify/`: notifications to the phone (milestone `notify`), one binary with `send`, `reachable`,
   `hook`, `mcp`, `install` and `uninstall`.
   - `src/config.rs`: `$XDG_CONFIG_HOME/claude-notify/config.toml` (`server`, `topic`, `token_file`, `phone`).

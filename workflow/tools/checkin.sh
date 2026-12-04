@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # The lead's check-in: prints a few lines about what needs a look, and nothing when all is well.
 #
-#   tools/checkin.sh
+#   workflow-checkin    (from anywhere in the repo or one of its worktrees)
 #
 # Checks: files two worktrees both changed; low free disk; and, only when something can be cleared, which
 # worktrees and `worktree-*` branches are already in main. Branches named in .claude/parked-branches.txt (one per
 # line, `#` comments) are skipped there. It only reports.
 set -euo pipefail
-here=$(cd -- "$(dirname -- "$0")/.." && pwd)
-main=$(dirname -- "$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)")
+main=$(dirname -- "$(git rev-parse --path-format=absolute --git-common-dir)")
 out=()
 say() { out+=("$*"); }
 

@@ -80,6 +80,7 @@
         claude-usage = pkgs.callPackage ./nix/claude-usage.nix { };
         claude-notify = pkgs.callPackage ./nix/claude-notify.nix { };
         claude-hub = pkgs.callPackage ./nix/claude-hub.nix { };
+        claude-workflow = pkgs.callPackage ./nix/claude-workflow.nix { };
         default = claude-usage;
       });
 
@@ -87,11 +88,13 @@
         claude-usage = import ./nix/home-manager.nix self;
         claude-notify = import ./nix/home-manager-notify.nix self;
         claude-hub = import ./nix/home-manager-hub.nix self;
+        claude-workflow = import ./nix/home-manager-workflow.nix self;
         default = {
           imports = [
             claude-usage
             claude-notify
             claude-hub
+            claude-workflow
           ];
         };
       };
@@ -103,6 +106,7 @@
             claude-usage
             claude-notify
             claude-hub
+            claude-workflow
             ;
         }
         // import ./nix/module-checks.nix { inherit pkgs self; }

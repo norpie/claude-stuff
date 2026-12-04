@@ -8,7 +8,7 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
 ## Check-ins
 
 - **While agents run**, the lead checks on them on a timer (about every 20 minutes), not only when a notice
-  comes, and acts on what `tools/checkin.sh` flags (it prints nothing when all is well). It also looks, without
+  comes, and acts on what `workflow-checkin` flags (it prints nothing when all is well). It also looks, without
   interrupting anyone, at the files each worktree has changed (`git diff --name-only main...HEAD` and
   `git diff --name-only HEAD` for uncommitted work, run in the worktree), so two never drift onto the same file.
 - **One timer, and it goes when the work does.** List existing ones before making another, and delete it as the
@@ -16,7 +16,7 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   says to check the running agents and names none: a prompt naming agents keeps firing after they finish.
 - **Clearing what finished agents left**: a worktree whose agent is done goes, with its branch when that is in
   `main` (`git cherry` for one merged under other commits); ask about worktrees the user made by hand. A branch
-  parked on purpose is listed in `.claude/parked-branches.txt` (one per line, `#` comments), which `checkin.sh`
+  parked on purpose is listed in `.claude/parked-branches.txt` (one per line, `#` comments), which `workflow-checkin`
   skips; add it when parking, remove it when it is taken up or deleted.
 - **A message to a finished agent resumes it** in its worktree, so don't message one whose branch is about to go.
   A `Waiting:` notice from an agent gets no reply unless it reports something new, and neither does a notice
@@ -59,7 +59,7 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
 ## Delegating, and to which model
 
 The lead delegates without being asked each time; this section is the standing permission. The roles are
-defined in `.claude/agents/` with their model, effort and isolation, so spawning one by name gets them right.
+defined in `~/.claude/agents/` with their model, effort and isolation, so spawning one by name gets them right.
 
 | Work | Role |
 | --- | --- |

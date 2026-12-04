@@ -39,6 +39,7 @@ let
 
   full = eval {
     services.claude-usage.enable = true;
+    programs.claude-workflow.enable = true;
     services.claude-notify = {
       enable = true;
       server = "https://jupiter.example.ts.net:2587";
@@ -121,6 +122,7 @@ assert lib.assertMsg (
     "claude-hub"
     "claude-notify"
     "claude-usage"
+    "claude-workflow"
   ]
 ) "every package on PATH";
 assert lib.assertMsg (full.systemd.user.services ? claude-usage) "claude-usage's daemon kept";

@@ -88,7 +88,7 @@ scripts, config) skips them.
 <Keep this section if there is something two sessions can't use at once: a device, a database, a fixed port,
 an integration environment. Delete it otherwise.>
 
-- Anything that uses `<resource>` goes through `tools/lock.sh`, which waits for the lock, so sessions and
+- Anything that uses `<resource>` goes through `workflow-lock`, which waits for the lock, so sessions and
   worktrees queue instead of colliding. The user's own use doesn't take the lock, so check
   `<pgrep pattern or status command>` first too.
 - Runs are sized to what they have to show and ended once the answer is in.
