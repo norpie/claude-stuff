@@ -15,8 +15,24 @@ let pendingLink = null;
 
 const gone = (s) => s.ended || !s.connected;
 
+function hubOf(s) {
+  return board.hubs.find((x) => x.hub_id === s.hub_id);
+}
+
+// A clock time, with the date when it isn't today.
+function since(ms) {
+  const d = new Date(ms);
+  if (d.toDateString() === new Date().toDateString()) return clock(ms);
+  return `${d.toLocaleDateString([], { day: "numeric", month: "short" })} ${clock(ms)}`;
+}
+
+function unreachable(down) {
+  return down ? `unreachable since ${since(down)}` : "unreachable";
+}
+
 function sessionState(s) {
   if (s.ended) return ["ended", "ended"];
+  if (!s.live) return ["stale", "stale"];
   if (!s.connected) return ["away", "away"];
   if (s.busy) return ["busy", "working"];
   return ["idle", "idle"];
@@ -55,7 +71,7 @@ function sessionCard(s) {
   const [cls, label] = sessionState(s);
   const meta = [s.machine];
   if (gone(s)) meta.push(`${s.ended ? "ended" : "last heard"} ${ago(s.last_ms)}`);
-  if (!s.live) meta.push("hub offline, may be out of date");
+  if (!s.live) meta.push(unreachable((hubOf(s) || {}).down_since_ms));
   const asks = questionsOf(s);
   return h("button", {
     class: `session ${s.live ? "" : "stale"}`,
@@ -157,7 +173,7 @@ function hubStatus(hub) {
     case "connected": return `connected via ${st.address}`;
     case "connecting": return "connecting…";
     // rustls appends a documentation URL to some errors.
-    case "disconnected": return `offline, retrying: ${st.error.replace(/:? ?https?:\/\/\S+/g, "")}`;
+    case "disconnected": return `${unreachable(hub.down_since_ms)} · ${st.error.replace(/:? ?https?:\/\/\S+/g, "")}`;
     case "refused": return `refused (${st.reason}); remove it and pair again`;
     default: return st.state;
   }
@@ -220,7 +236,7 @@ function renderTranscriptHead(head) {
   $("t-title").textContent = s.project;
   const sub = [s.branch || "no branch", s.machine];
   if (s.name) sub.push(s.name);
-  if (!s.live) sub.push("hub offline");
+  if (!s.live) sub.push(unreachable((hubOf(s) || {}).down_since_ms));
   $("t-sub").textContent = sub.join(" · ");
   let state = [cls, label];
   if (key.agent_id) {

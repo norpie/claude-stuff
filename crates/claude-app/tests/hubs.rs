@@ -181,6 +181,67 @@ async fn pair_see_sessions_and_reconnect() {
     hub.handle.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreachable_hub_is_marked_and_its_sessions_go_stale() {
+    let dir = tempfile::tempdir().unwrap();
+    let (dir_a, dir_b) = (dir.path().join("a"), dir.path().join("b"));
+    let hub_a = start_hub(&dir_a, "127.0.0.1:0".parse().unwrap()).await;
+    let hub_b = start_hub(&dir_b, "127.0.0.1:0".parse().unwrap()).await;
+    let hubs = Hubs::new(dir.path().join("app"), "test".into());
+    hubs.pair(&payload(&hub_a).await).await.unwrap();
+    hubs.pair(&payload(&hub_b).await).await.unwrap();
+    post(&hub_a.socket, "/mod/hello", hello("sa")).await;
+    post(&hub_b.socket, "/mod/hello", hello("sb")).await;
+    let id_a = hub_a.handle.hub_id.clone();
+    let id_b = hub_b.handle.hub_id.clone();
+    let state = |v: &BoardView, id: &str| {
+        let hub = v.hubs.iter().find(|h| h.hub_id == id).unwrap();
+        let live: Vec<bool> = v
+            .sessions
+            .iter()
+            .filter(|s| s.hub_id == id)
+            .map(|s| s.live)
+            .collect();
+        (hub.down_since_ms, live)
+    };
+    wait_for(&hubs, "both hubs and their sessions", |v| {
+        v.hubs.len() == 2
+            && v.hubs
+                .iter()
+                .all(|h| matches!(h.status, Status::Connected { .. }))
+            && v.sessions.len() == 2
+    })
+    .await;
+    assert_eq!(state(&hubs.view(), &id_a), (None, vec![true]));
+
+    let addr = hub_a.handle.addr;
+    hub_a.handle.stop().await;
+    hubs.reconnect();
+    let view = wait_for(&hubs, "hub a to be unreachable", |v| {
+        state(v, &id_a).0.is_some() && state(v, &id_a).1 == [false]
+    })
+    .await;
+    let down = state(&view, &id_a).0.unwrap();
+    assert_eq!(state(&view, &id_b), (None, vec![true]));
+
+    // Retries keep the first time.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    hubs.reconnect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(state(&hubs.view(), &id_a).0, Some(down));
+
+    let hub_a = start_hub(&dir_a, addr).await;
+    post(&hub_a.socket, "/mod/hello", hello("sa")).await;
+    hubs.reconnect();
+    let view = wait_for(&hubs, "hub a back", |v| {
+        state(v, &id_a) == (None, vec![true])
+    })
+    .await;
+    assert_eq!(state(&view, &id_b), (None, vec![true]));
+    hub_a.handle.stop().await;
+    hub_b.handle.stop().await;
+}
+
 /// Waits for a transcript delta that passes `test`, and returns it.
 async fn wait_delta(
     hubs: &Hubs,

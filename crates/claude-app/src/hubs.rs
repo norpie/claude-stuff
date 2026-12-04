@@ -52,6 +52,8 @@ struct Hub {
     machine: String,
     addresses: Vec<String>,
     status: Status,
+    /// When the hub was first found unreachable, kept across retries; None while connected.
+    down_since_ms: Option<u64>,
     board: HubBoard,
     starts: Starts,
     waiting: Waiting,
@@ -70,6 +72,7 @@ pub struct HubView {
     pub machine: String,
     pub addresses: Vec<String>,
     pub status: Status,
+    pub down_since_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -671,6 +674,7 @@ impl Hubs {
                 machine: creds.machine,
                 addresses: creds.addresses,
                 status,
+                down_since_ms: None,
                 board: HubBoard::default(),
                 starts,
                 waiting: Waiting::default(),
@@ -737,6 +741,7 @@ impl Hubs {
                 machine: hub.machine.clone(),
                 addresses: hub.addresses.clone(),
                 status: hub.status.clone(),
+                down_since_ms: hub.down_since_ms,
             });
         }
         views.sort_by(|a, b| a.machine.cmp(&b.machine).then(a.hub_id.cmp(&b.hub_id)));
@@ -746,8 +751,9 @@ impl Hubs {
                 if gone(a) {
                     b.last_ms.cmp(&a.last_ms)
                 } else {
-                    a.project
-                        .cmp(&b.project)
+                    b.live
+                        .cmp(&a.live)
+                        .then_with(|| a.project.cmp(&b.project))
                         .then(a.first_seen_ms.cmp(&b.first_seen_ms))
                 }
             })
@@ -770,6 +776,7 @@ impl Hubs {
         let changed = match update {
             Update::Connected { address } => {
                 hub.status = Status::Connected { address };
+                hub.down_since_ms = None;
                 for msg in hub.board.unheard_commands() {
                     let _ = hub.outbox.send(msg);
                 }
@@ -810,6 +817,7 @@ impl Hubs {
                 changed
             }
             Update::Disconnected { error, retry_in } => {
+                hub.down_since_ms.get_or_insert_with(now_ms);
                 hub.status = Status::Disconnected {
                     error,
                     retry_in_s: retry_in.as_secs(),
@@ -819,6 +827,7 @@ impl Hubs {
                 board::Changed::BOTH
             }
             Update::Refused { reason } => {
+                hub.down_since_ms.get_or_insert_with(now_ms);
                 hub.status = Status::Refused { reason };
                 hub.waiting.clear();
                 hub.board.connection_lost();
