@@ -53,21 +53,25 @@ const Agents = (() => {
     return null;
   }
 
+  function timeSpan(start, end) {
+    const attrs = { class: "ag-time", "data-start": start };
+    if (end != null) attrs["data-end"] = end;
+    return h("span", attrs, span((end ?? Date.now()) - start));
+  }
+
   function leadRow(s) {
     const [cls, label] = sessionState(s);
-    const end = s.ended ? s.last_ms : Date.now();
     return h("button", { class: "ag-row ag-lead", onclick: () => { location.hash = Transcript.route(s); } },
       h("div", { class: "ag-top" },
         h("span", { class: "a-type" }, "lead"),
         h("span", { class: "ag-model" }, modelName(s.model)),
         h("span", { class: `state ${cls}` }, h("i"), label),
-        h("span", { class: "ag-time" }, span(end - s.first_seen_ms))),
+        timeSpan(s.first_seen_ms, s.ended ? s.last_ms : null)),
       meter(s.context));
   }
 
   function agentRow(s, a) {
     const failed = !a.running && a.status !== "completed";
-    const end = a.ended_ms ?? Date.now();
     const state = agentState(a);
     const out = a.usage && a.usage.output ? `${kilo(a.usage.output)} out` : "";
     return h("li", { class: `agent ${a.running ? "running" : "done"} ${a.busy ? "busy" : ""} ${failed ? "failed" : ""}` },
@@ -79,7 +83,7 @@ const Agents = (() => {
           h("span", { class: "a-type" }, a.agent_type),
           h("span", { class: "a-desc" }, a.description || ""),
           h("span", { class: "a-state" }, state ? h("i") : null, state),
-          h("span", { class: "ag-time" }, span(end - a.started_ms))),
+          timeSpan(a.started_ms, a.ended_ms)),
         h("div", { class: "ag-sub" },
           h("span", { class: "ag-model" }, modelName(a.model)),
           out ? h("span", { class: "ag-out" }, out) : null,
@@ -109,11 +113,18 @@ const Agents = (() => {
     key = parse(hash);
     $("agents").hidden = !key;
     clearInterval(timer);
-    timer = key ? setInterval(render, 1000) : null;
+    timer = key ? setInterval(tick, 1000) : null;
     render();
   }
 
-  function tick() { render(); }
+  // Only the running times move; the rows stay, so a tap across a tick isn't lost.
+  function tick() {
+    if ($("agents").hidden) return;
+    const now = Date.now();
+    for (const t of $("ag-body").querySelectorAll(".ag-time:not([data-end])")) {
+      t.textContent = span(now - Number(t.dataset.start));
+    }
+  }
 
   return { route, routed, render, tick, meter, find };
 })();
