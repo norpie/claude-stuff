@@ -111,7 +111,7 @@ socket proxy for the fixtures (`/tmp/pa2/proxy.log`, the run of 12:01).
      (an agent defined with `autoCompactWindow: 100000` shows `autocompact_at` 67000, and whether Claude
      Code compacts it there).
 
-3. **App: who is speaking** (item 11, the Rust side). Files: `crates/claude-app/src/transcript.rs`,
+3. **App: who is speaking** (item 11, the Rust side; done, `a3f2e27`, 550 tests pass). Files: `crates/claude-app/src/transcript.rs`,
    `crates/claude-app/src/board.rs` (tests and struct literals only), `crates/claude-app/tests/fixtures/agents.jsonl`
    (new, my recording; a `watch --json` log like `session.jsonl`).
    - A `Speaker { kind: "lead" | "agent", agent_id: Option<String>, agent_type: Option<String>,
