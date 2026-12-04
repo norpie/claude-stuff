@@ -127,6 +127,9 @@
     questions, markdown to HTML); what lies before a conversation's first kept row (`Older`), the request
     for the next older page (`ask_older`, skipping rows no transcript has), the merge of a page by uuid
     (`apply_page`); a session with no file yet (`unknown_session`) is at its start.
+  - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
+    `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
+    the default network, and the logcat lines (tag `claude-app`).
   - `ui/`: the static page (the usage window's palette and fonts, copied); `app.js` home (inbox, board,
     machines), pairing (scan on Android, paste everywhere), routes and links, screens by URL hash for Android's
     back; `transcript.js` the transcript screen (virtual list, question forms, the composer for prompts
@@ -177,4 +180,6 @@
     server.
 - `nix/android-shell.nix`: `nix develop .#android`, the SDK, NDK, JDK and Rust Android targets; the SDK
   versions must match what Gradle asks for. `nix/android-scripts.nix`: `claude-app-apk` (build and sign to
-  `target/claude-app.apk`, key in `~/.local/share/claude-app/`) and `claude-app-install` (adb).
+  `target/claude-app.apk`, key in `~/.local/share/claude-app/`) and `claude-app-install` (adb). `gen/android/.../HubService.kt`: the foreground service (`specialUse`) and its
+  notification channel `connection`; `KeepAlivePlugin.kt`: the plugin's `start`, `stop`, `setNetworkHandler`,
+  and the one-time battery exemption request.

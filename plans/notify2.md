@@ -32,7 +32,7 @@ Claude Code.
 
 ## Stages
 
-1. **Probe: staying connected.** A foreground service in `gen/android` that keeps the app's process, and so
+1. **Probe: staying connected** (done on the Note20; the S24 checks wait on the user). A foreground service in `gen/android` that keeps the app's process, and so
    the Rust client, alive with the screen off; the service type Android 17 accepts for it; the permanent
    notification on a channel the user can hide. Measured on the phone against a test hub: the connection over
    an hour with the screen off, through Doze and a Wi-Fi to mobile-data switch, and the battery used. Exit: an
@@ -53,3 +53,4 @@ Claude Code.
 
 - 2026-12-03 Drafted with the user: the app's own foreground service, as ntfy does (decision 2).
 - 2026-12-04 00:32 Test phone for the night: Galaxy Note20 Ultra (SM-N986B, Android 13, SDK 33), adb serial `R5CN807MWEY`, authorized. Always pass `-s R5CN807MWEY`; the user's S24 is not for tests. Android 13 doesn't enforce foreground-service types (14+ does), so the S24's Android 17 still has the last word on stage 1.
+- 2026-12-04 02:44 Stage 1 landed (`briefs/done/notify2-s1-background.md`): a `specialUse` foreground service while any hub is paired, a reconnect on a change of default network, and a one-time request for the battery exemption (Samsung's Unrestricted). On the Note20 (Android 13): the service alone loses the link in deep idle (no CPU; the hub drops it on its next write); with the Doze allowlist it holds with no wake lock (111 suspends in 5 min, event in ~0.1 s); a 60 s Wi-Fi drop reconnects 215 ms after Wi-Fi returns; the hour 01:42–02:42 (30 min real screen-off on the charger, 30 min forced deep idle, 1620 suspends) had no reconnect and events within a second. Battery: no mAh figure on the charger; the process used 10.2 s CPU in 62 min. Open: the S24's Android 17 checks (service type enforced, the dialog, a night off the charger); a swipe from recents or a kill isn't recovered until the app opens (the service isn't sticky); a hub machine vanishing silently is noticed only on the phone's next wake.

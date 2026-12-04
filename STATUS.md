@@ -2,6 +2,7 @@
 
 ## Finished
 
+- 12-04 02:44 `notify2` stage 1: the app holds its hub links in the background with a foreground service and the battery exemption; an hour screen-off on the Note20 with events within a second (`briefs/done/notify2-s1-background.md`).
 - 12-04 01:41 `polish` items 2, 6: the agent tree screen, every agent's context, tokens and run time, the lead's context against autocompact (`briefs/done/polish-agents.md`). Your sessions pick up mod 0.4.0 from this checkout; the hub service needs the nix update to show the figures.
 - 12-04 01:10 `polish` items 1, 4, 8: hint text out, no scrollbars, queued prompt shown once (`briefs/done/polish-quick.md`).
 - 12-03 23:50 `hub` and `app` closed: you prefer the app to Remote Control (`plans/hub.md`, `plans/app.md`).
@@ -30,7 +31,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `notify2` stage 1 (`briefs/notify2-s1-background.md`, 00:33). All test on the Note20.
+- Workers: none.
 
 ## Problems
 
@@ -44,6 +45,7 @@
 
 ## Waiting on you
 
+- Install the new APK on the S24 (`nix develop .#android -c claude-app-install`) and run the checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24"): allow the battery prompt, no crash on start, a while screen-off. Stage 2 waits on that.
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
@@ -54,7 +56,7 @@
 - `desktop` usage window: active; stages 1–3 done, stage 4 (polish from use) next (`plans/desktop.md`)
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
-- `notify2` notifications through the app: active; stage 1 in progress (`plans/notify2.md`)
+- `notify2` notifications through the app: active; stage 1 done on the Note20, the S24 checks wait on you (`plans/notify2.md`)
 - `polish` the app from use: active; items 1, 2, 4, 6, 8 done; 3, 5, 7 held while usage runs above pace (107% expected at the 12-10 reset) (`plans/polish.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
