@@ -125,9 +125,43 @@ pub enum ModEvent {
         #[serde(default)]
         at_ms: u64,
     },
+    /// The slash commands the session can run from a client, as the mod lists them; each one
+    /// replaces the last list.
+    SlashCommands {
+        commands: Vec<SlashCommand>,
+    },
     /// An event kind a later mod added; ignored.
     #[serde(other)]
     Unknown,
+}
+
+/// A slash command or skill a session can run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlashCommand {
+    /// Without the `/`.
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Where Claude Code says it comes from: `user`, `plugin`, `builtin`, ...
+    #[serde(default)]
+    pub source: String,
+    /// The plugin's name, for a plugin's.
+    #[serde(default)]
+    pub plugin: Option<String>,
+    /// A skill rather than a command.
+    #[serde(default)]
+    pub skill: bool,
+}
+
+/// The slash commands a session can run from a client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlashCommandList {
+    pub session_id: String,
+    pub commands: Vec<SlashCommand>,
+    /// Set when there is no list: `unknown_session`, or `unsupported` (the session's mod never
+    /// sent one).
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// What a client asks of a session.
@@ -501,6 +535,8 @@ pub enum ServerMsg {
     Projects(ProjectList),
     /// Answers `ClientMsg::ProjectSessions`, to the sender alone.
     ProjectSessions(ProjectSessions),
+    /// Answers `ClientMsg::SlashCommands`, to the sender alone.
+    SlashCommands(SlashCommandList),
 }
 
 /// The folders under the roots that have past sessions.
@@ -796,6 +832,9 @@ pub enum ClientMsg {
         #[serde(default)]
         path: String,
     },
+    /// After the login: asks for the slash commands a session can run. The hub answers with
+    /// `ServerMsg::SlashCommands`. Run one by sending a prompt whose text is `/<name>[ args]`.
+    SlashCommands { session_id: String },
     /// After the login: asks for the usage again. The hub answers with `ServerMsg::Usage`.
     Usage,
 }

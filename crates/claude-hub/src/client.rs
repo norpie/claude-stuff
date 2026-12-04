@@ -506,6 +506,7 @@ impl Client {
             | ServerMsg::Start(_)
             | ServerMsg::Projects(_)
             | ServerMsg::ProjectSessions(_)
+            | ServerMsg::SlashCommands(_)
             | ServerMsg::Usage(_) => {}
         }
     }

@@ -15,8 +15,8 @@ use crate::pairing::Pairing;
 use crate::protocol::{
     Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, FolderCreated,
     FolderListing, HistoryPage, HubInfo, OpenQuestion, ProjectList, ProjectSessions, Question,
-    QuestionOutcome, ServerMsg, SessionInfo, SessionState, StartInfo, StartOptions, StartStatus,
-    UsageInfo,
+    QuestionOutcome, ServerMsg, SessionInfo, SessionState, SlashCommandList, StartInfo,
+    StartOptions, StartStatus, UsageInfo,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -419,6 +419,30 @@ fn folder_lines(listing: &FolderListing) -> Vec<String> {
     out
 }
 
+fn slash_lines(list: &SlashCommandList) -> Vec<String> {
+    let session = short(&list.session_id);
+    if let Some(reason) = &list.reason {
+        return vec![format!("slash commands of {session} refused: {reason}")];
+    }
+    let mut out = vec![format!(
+        "slash commands of {session}: {}",
+        list.commands.len()
+    )];
+    out.extend(list.commands.iter().map(|c| {
+        let mut line = format!("  /{} ({}", c.name, c.source);
+        if let Some(plugin) = &c.plugin {
+            line = format!("{line} {plugin}");
+        }
+        if c.skill {
+            line.push_str(", skill");
+        }
+        format!("{line}) {}", one_line(&c.description, 80))
+            .trim_end()
+            .to_string()
+    }));
+    out
+}
+
 fn project_lines(list: &ProjectList, tz: &TimeZone) -> Vec<String> {
     if let Some(reason) = &list.reason {
         return vec![format!("projects refused: {reason}")];
@@ -605,6 +629,7 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
         ServerMsg::FolderCreated(created) => vec![created_line(created)],
         ServerMsg::Start(start) => start_lines(start, tz),
         ServerMsg::Usage(usage) => usage_lines(usage, tz),
+        ServerMsg::SlashCommands(list) => slash_lines(list),
         ServerMsg::Projects(list) => project_lines(list, tz),
         ServerMsg::ProjectSessions(list) => past_session_lines(list, tz),
         ServerMsg::Welcome { .. } | ServerMsg::Resumed { .. } | ServerMsg::Refused { .. } => {
@@ -683,6 +708,16 @@ impl Known {
         let (verb, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         match verb {
             "history" => return Some(self.parse_history(rest)),
+            "slash" => {
+                let session = rest.trim();
+                if session.is_empty() || session.contains(char::is_whitespace) {
+                    return Some(Err("usage: slash <session>".to_string()));
+                }
+                return Some(
+                    resolve(self.sessions.keys(), session, "session")
+                        .map(|session_id| ClientMsg::SlashCommands { session_id }),
+                );
+            }
             "usage" if rest.trim().is_empty() => return Some(Ok(ClientMsg::Usage)),
             "roots" | "ls" | "mkdir" | "start" | "projects" | "sessions" | "resume" => {
                 return Some(self.parse_start(verb, rest, command_id));

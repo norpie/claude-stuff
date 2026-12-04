@@ -18,7 +18,9 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use super::{Shared, now_ms, projects, short, start};
 use crate::history::{self, HistoryError, Page};
-use crate::protocol::{ClientMsg, CommandInfo, CommandStatus, HistoryPage, Resume, ServerMsg};
+use crate::protocol::{
+    ClientMsg, CommandInfo, CommandStatus, HistoryPage, Resume, ServerMsg, SlashCommandList,
+};
 use crate::state::Numbered;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -190,6 +192,7 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
         | ClientMsg::Start { .. }
         | ClientMsg::Projects
         | ClientMsg::ProjectSessions { .. }
+        | ClientMsg::SlashCommands { .. }
         | ClientMsg::Usage => {
             return Err("bad_message");
         }
@@ -345,6 +348,22 @@ fn handle(sh: &Arc<Shared>, text: &str, device_name: &str, later: &Later) -> Opt
                 ServerMsg::ProjectSessions(projects::sessions(sh, root, path))
             });
             None
+        }
+        Ok(ClientMsg::SlashCommands { session_id }) => {
+            let found = sh
+                .state()
+                .slash_commands(&session_id)
+                .map(|c| c.map(<[_]>::to_vec));
+            let (commands, reason) = match found {
+                Ok(Some(commands)) => (commands, None),
+                Ok(None) => (Vec::new(), Some("unsupported")),
+                Err(_) => (Vec::new(), Some("unknown_session")),
+            };
+            Some(ServerMsg::SlashCommands(SlashCommandList {
+                session_id,
+                commands,
+                reason: reason.map(str::to_string),
+            }))
         }
         Ok(ClientMsg::Usage) => Some(ServerMsg::Usage(sh.usage.borrow().clone())),
         _ => None,
@@ -574,6 +593,7 @@ async fn session(
         | ClientMsg::Start { .. }
         | ClientMsg::Projects
         | ClientMsg::ProjectSessions { .. }
+        | ClientMsg::SlashCommands { .. }
         | ClientMsg::Usage => None,
     };
     let paired = matches!(first, ClientMsg::Pair { .. });

@@ -2079,3 +2079,65 @@ async fn a_resume_start_types_resume_and_turns_ready_on_the_hello_with_that_id()
     );
     hub.handle.stop().await;
 }
+
+async fn slash_answer(ws: &mut Ws) -> claude_hub::protocol::SlashCommandList {
+    next_where(ws, |m| match m {
+        ServerMsg::SlashCommands(l) => Some(l),
+        _ => None,
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_clients_request_for_slash_commands_is_answered_from_the_mods_list() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut ws = connect(&hub).await;
+    let ask = |id: &str| ClientMsg::SlashCommands {
+        session_id: id.into(),
+    };
+
+    send(&mut ws, &ask("nobody")).await;
+    assert_eq!(
+        slash_answer(&mut ws).await.reason.as_deref(),
+        Some("unknown_session")
+    );
+    post(&hub.socket, "/mod/hello", hello("sess-1"), true).await;
+    send(&mut ws, &ask("sess-1")).await;
+    assert_eq!(
+        slash_answer(&mut ws).await.reason.as_deref(),
+        Some("unsupported")
+    );
+
+    let list = json!({"session_id": "sess-1", "events": [{"type": "slash_commands", "commands": [
+        {"name": "ping", "description": "Pings", "source": "user"},
+        {"name": "dataviz", "source": "builtin", "skill": true},
+        {"name": "diff", "source": "plugin", "plugin": "diffs"}]}]});
+    let (_, reply) = post(&hub.socket, "/mod/events", list, true).await;
+    assert_eq!(reply["known"], json!(true));
+    send(&mut ws, &ask("sess-1")).await;
+    let got = slash_answer(&mut ws).await;
+    assert_eq!(got.reason, None);
+    let names: Vec<(&str, bool, Option<&str>)> = got
+        .commands
+        .iter()
+        .map(|c| (c.name.as_str(), c.skill, c.plugin.as_deref()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("ping", false, None),
+            ("dataviz", true, None),
+            ("diff", false, Some("diffs"))
+        ]
+    );
+    assert_eq!(got.commands[0].description, "Pings");
+
+    let end = json!({"session_id": "sess-1", "events": [{"type": "end"}]});
+    post(&hub.socket, "/mod/events", end, true).await;
+    send(&mut ws, &ask("sess-1")).await;
+    assert_eq!(
+        slash_answer(&mut ws).await.reason.as_deref(),
+        Some("unsupported")
+    );
+    hub.handle.stop().await;
+}

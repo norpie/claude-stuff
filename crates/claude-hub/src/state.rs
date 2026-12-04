@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use crate::protocol::{
     Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, CommandInfo, CommandStatus, Ended,
     Event, EventBatch, Hello, HubInfo, ModCommand, ModEvent, OpenQuestion, QuestionOutcome,
-    QuestionSide, Row, ServerMsg, SessionInfo, SessionState,
+    QuestionSide, Row, ServerMsg, SessionInfo, SessionState, SlashCommand,
 };
 
 pub const ROWS_PER_CONVERSATION: usize = 200;
@@ -75,6 +75,8 @@ struct Session {
     commands: VecDeque<CommandInfo>,
     /// The mod said it runs commands.
     runs_commands: bool,
+    /// The last slash command list the mod sent; dropped when the session ends.
+    slash: Option<Vec<SlashCommand>>,
 }
 
 #[derive(Debug)]
@@ -360,7 +362,9 @@ fn apply_event(
                 set_command(changes, c, status, reason.as_deref(), now);
             }
         }
+        ModEvent::SlashCommands { commands } => s.slash = Some(commands),
         ModEvent::End { reason, at_ms } => {
+            s.slash = None;
             abandon_questions(s, log, out);
             settle_commands(s, changes, CommandStatus::Refused, "session_ended", now);
             let before = s.info.clone();
@@ -524,6 +528,7 @@ impl State {
                 settled: VecDeque::new(),
                 commands: VecDeque::new(),
                 runs_commands: false,
+                slash: None,
             });
         let new_mod = s.mod_started_ms != hello.started_ms;
         s.mod_started_ms = hello.started_ms;
@@ -836,6 +841,13 @@ impl State {
             .map(|s| (s.info.session_id.as_str(), s.info.cwd.as_str()))
     }
 
+    /// The session's slash commands: `Err` for an unknown session, `None` until the mod sent a
+    /// list.
+    pub fn slash_commands(&self, session_id: &str) -> Result<Option<&[SlashCommand]>, Unknown> {
+        let s = self.sessions.get(session_id).ok_or(Unknown)?;
+        Ok(s.slash.as_deref())
+    }
+
     /// Counts as a mod request: `None` when the session is unknown, else the events it made
     /// (a disconnected session turns connected again).
     pub fn touch(&mut self, session_id: &str, now: u64) -> Option<Vec<Numbered>> {
@@ -1060,6 +1072,37 @@ mod tests {
             dropped: 0,
             context: None,
         }
+    }
+
+    #[test]
+    fn slash_commands_are_stored_replaced_and_dropped_at_the_end() {
+        let cmd = |name: &str| SlashCommand {
+            name: name.into(),
+            description: String::new(),
+            source: "user".into(),
+            plugin: None,
+            skill: false,
+        };
+        let mut st = state();
+        assert!(st.slash_commands("s1").is_err());
+        st.hello(hello("s1"), 0);
+        assert_eq!(st.slash_commands("s1"), Ok(None));
+        let list = |names: &[&str]| ModEvent::SlashCommands {
+            commands: names.iter().map(|n| cmd(n)).collect(),
+        };
+        st.apply(batch("s1", vec![list(&["a", "b"])]), 1).unwrap();
+        assert_eq!(st.slash_commands("s1").unwrap().unwrap().len(), 2);
+        st.apply(batch("s1", vec![list(&["c"])]), 2).unwrap();
+        assert_eq!(st.slash_commands("s1").unwrap().unwrap(), [cmd("c")]);
+        // A new copy of the mod's hello keeps it until the mod sends its own.
+        st.hello(hello("s1"), 3);
+        assert!(st.slash_commands("s1").unwrap().is_some());
+        let end = ModEvent::End {
+            reason: None,
+            at_ms: 5,
+        };
+        st.apply(batch("s1", vec![end]), 5).unwrap();
+        assert_eq!(st.slash_commands("s1"), Ok(None));
     }
 
     #[test]

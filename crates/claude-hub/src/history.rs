@@ -345,9 +345,13 @@ fn typed_command(text: &str) -> Option<String> {
         let end = rest.find(&close)?;
         Some((&rest[..end], &rest[end + close.len()..]))
     }
-    let (name, rest) = tag(text, "command-name")?;
-    let (_, rest) = tag(rest, "command-message")?;
-    let (args, rest) = tag(rest, "command-args")?;
+    // The name first (a command the user typed) or the message first (one a plugin ran); the
+    // arguments may be left out.
+    let (name, rest) = match tag(text, "command-name") {
+        Some((name, rest)) => (name, tag(rest, "command-message")?.1),
+        None => tag(tag(text, "command-message")?.1, "command-name")?,
+    };
+    let (args, rest) = tag(rest, "command-args").unwrap_or(("", rest));
     if !rest.trim().is_empty() || !name.starts_with('/') {
         return None;
     }
@@ -764,6 +768,15 @@ mod tests {
             typed("x</command-args> and more"),
             "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args>x</command-args> and more</command-args>"
         );
+
+        let plugin_run = json!({"type": "user", "uuid": "c2", "message": {"role": "user", "content":
+            "<command-message>ping</command-message>\n<command-name>/ping</command-name>\n<command-args>viaRun</command-args>"}});
+        let row = row_from_line(plugin_run.to_string().as_bytes(), None).unwrap();
+        assert!(matches!(&row.blocks[0], Block::Text { text, .. } if text == "/ping viaRun"));
+        let no_args = json!({"type": "user", "uuid": "c3", "message": {"role": "user", "content":
+            "<command-message>ping</command-message>\n<command-name>/ping</command-name>"}});
+        let row = row_from_line(no_args.to_string().as_bytes(), None).unwrap();
+        assert!(matches!(&row.blocks[0], Block::Text { text, .. } if text == "/ping"));
 
         let meta = json!({"type": "user", "uuid": "m1", "isMeta": true,
                           "message": {"role": "user", "content": []}});
