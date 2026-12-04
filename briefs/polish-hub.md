@@ -259,7 +259,7 @@ and `~/.claude/projects/-tmp-polish-hub-root-probe-a` deleted.
 
 ### For `docs/code.md` (the lead adds these)
 
-- `crates/claude-hub/src/images.rs`: `load` reads a stored prompt image for `ClientMsg::Image`, refusing
+- `crates/claude-hub/src/server/images.rs`: `load` reads a stored prompt image for `ClientMsg::Image`, refusing
   any path outside the session's image folder (`bad_path`).
 - `crates/claude-hub/src/protocol.rs`: `Agent.busy`, `HubInfo.features`, `Hello`/`SessionInfo`
   `cleared_from`, `ClientMsg::Image` → `ServerMsg::Image(ImageData)`, `Action::Stop`.
