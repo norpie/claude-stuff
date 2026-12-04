@@ -283,6 +283,8 @@ const S = {
   bashTasks: new Map<string, Set<string>>(),
   // Resolvers of aborts waiting for their turn's end.
   turnEnds: new Map<string, () => void>(),
+  // Agents the session a /clear replaced had: `$.agent.list()` still names them, but they aren't the new one's.
+  clearedAgents: new Set<string>(),
   // Agents with an open turn.
   agentTurns: new Set<string>(),
   // Prompts submitted for the hub whose turn hasn't started yet.
@@ -437,6 +439,7 @@ async function pollOnce($: EngineInterface) {
 async function agentSweep($: EngineInterface) {
   const list = await attempt(() => $.agent.list())
   for (const a of list ?? []) {
+    if (S.clearedAgents.has(a.id)) continue
     const defWindow = await definitionWindow($, a)
     const key = JSON.stringify([
       a.status,
@@ -520,6 +523,7 @@ async function backfill($: EngineInterface) {
     if (row) enqueue($, row)
   }
   for (const a of (await attempt(() => $.agent.list())) ?? []) {
+    if (S.clearedAgents.has(a.id)) continue
     const rows = await attempt(() => $.session.messages({ agentId: a.id, last: BACKFILL_ROWS }) as Promise<Any>)
     for (const m of Array.isArray(rows) ? rows : []) {
       const row = convertBackfill(m, a.id)
@@ -932,6 +936,9 @@ export const register: Register = on => {
   })
 
   on('session.end', async ($, e, next) => {
+    if ((e as Any).reason === 'clear') {
+      for (const a of (await attempt(() => $.agent.list())) ?? []) S.clearedAgents.add(a.id)
+    }
     guarded(() => {
       touch($)
       const ev = e as Any
