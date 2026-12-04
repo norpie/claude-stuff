@@ -48,4 +48,95 @@ choices made where the decisions are silent, lines for `docs/code.md`, what stag
 
 ## Steps
 
+Written 19:30 from the code at `a6ab52c`. The design, where the decisions are silent:
+
+- **Numbered events.** A notification and its withdrawal are `Event`s in the numbered buffer, so a client
+  that resumes gets exactly the ones it missed (nothing twice), and a client that gets a snapshot finds the
+  standing ones in `SessionState.notifications` (state, not news: it tells shown from new by id). Older apps
+  skip an `Event` or `ServerMsg` they can't parse and ignore unknown fields, so they keep working.
+- **Ids** `<run_id>-n<counter>`: unique across hub restarts (a restart loses the standing ones anyway).
+- **Targets.** A notification has `devices`: empty for every device, else the device ids it is for. Only
+  the turn kind is targeted (the devices that prompted the turn or watch the session). The hub filters per
+  connection (live, replay, snapshot); withdrawals go to everyone.
+- **Turn rule.** A main-conversation turn end (`busy` to false, `agent_id` none), reason not `aborted`, in a
+  session some device prompted since the last main turn end or watches. A prompt command accepted from a
+  device marks it "prompted" for that session until the next main turn end. A new turn notification in a
+  session replaces the standing one (withdrawn `replaced`). Title: the session's name, else the cwd's last
+  part; text: the last main-conversation assistant text, cut to 300 chars, else `Turn ended (<reason>)`.
+- **Question rule.** Each `QuestionOpened` makes one (all devices), title the session's title, text the first
+  question's text (with ` (+N more)` for several); `question: {question_id, options (labels), multi_select}`,
+  options only when there is exactly one question. Every `QuestionClosed` (any outcome) withdraws it
+  (`settled`); a reopened question gets a new id.
+- **Notify rule.** `POST /mod/notify {session_id, title, text}` makes one (all devices); title cut to 200
+  chars, text to 4000. Reply `{known, notification_id, devices}`, `devices` the paired devices connected now.
+- **Opened.** `ClientMsg::Opened {session_id}` withdraws the session's turn and notify ones (`opened`), not
+  questions. Standing per session capped at 32 (oldest withdrawn `dropped`). A removed session's
+  notifications go with its `SessionRemoved` (no withdrawals sent); its watches and prompts are dropped.
+- **Watch.** `ClientMsg::Watch {session_id, watch}`; the hub keeps a set of session ids per device id, in
+  memory only, and answers `ServerMsg::Watching {session_ids}` to the sender after each change and after the
+  login's catch-up. An unknown session is ignored (the list sent back as it is).
+- `HubInfo.features` gains `notifications`. Mod version 0.8.0.
+
+1. **Protocol.** In `protocol.rs`: `Notification {id, session_id, kind, title, text, at_ms, question:
+   Option<NotificationQuestion>, devices: Vec<String>}` (`question` and `devices` skipped when empty),
+   `Notification::is_for(&self, device_id) -> bool`, `NotificationKind {Question, Turn, Notify, #[serde(other)]
+   Other}` (snake_case), `NotificationQuestion {question_id, options: Vec<String>, multi_select}`,
+   `Event::Notification(Notification)`, `Event::NotificationWithdrawn {session_id, notification_id, reason:
+   String}`, `SessionState.notifications` (`serde(default)`, skipped when empty), `ClientMsg::Watch
+   {session_id, watch: bool}`, `ClientMsg::Opened {session_id}`, `ServerMsg::Watching {session_ids}`,
+   `NotifyRequest {session_id, title, text}`, `NotifyReply {known, notification_id: Option<String>, devices:
+   usize}`. Only what compiling forces elsewhere: exhaustive matches in `server/clients.rs`, `watch.rs`
+   (print nothing new yet), `crates/claude-app/src/board.rs` (the new events ignored; the app's
+   notifications are stage 3), empty `notifications` in test literals. Tests in `protocol.rs`: round trips of
+   each new type; a `SessionState` without `notifications` parses; an unknown kind reads as `Other`.
+   Files: `crates/claude-hub/src/protocol.rs`, and only as forced `crates/claude-hub/src/{state.rs,watch.rs,
+   server/clients.rs}`, `crates/claude-app/src/*.rs`. Check: lint, all tests.
+2. **State rules.** In `state.rs`, the rules above: notifications per session, `prompted` per session,
+   watches per device and the id counter in `State`; a question opened (`ask`) and closed (`close_question`
+   and the abandon paths), the main turn end in `turn` (it needs the watchers and must clear `prompted`), and
+   `pub fn prompted(&mut self, session_id, device_id)`, `pub fn notify(&mut self, session_id, title, text,
+   now) -> Result<(String, Vec<Numbered>), Unknown>`, `pub fn opened(&mut self, session_id, now) ->
+   Result<Vec<Numbered>, Unknown>`, `pub fn watch(&mut self, device_id, session_id, on) -> Vec<String>`,
+   `pub fn watching(&self, device_id) -> Vec<String>`, `pub fn snapshot_for(&self, device_id) -> ServerMsg`
+   (`snapshot` stays, unfiltered), the removal in `sweep`. Tests in `state.rs`'s style, one per rule: a
+   question opened then answered in the terminal (notification, then withdrawn `settled`), answered by a
+   client, abandoned; a turn end in an unwatched session (none), a watched one (targeted to the watcher), a
+   prompted one (targeted to the prompter, once: the next turn end makes none), an `aborted` one (none), a
+   second turn end replacing the first; `notify` (all devices, cut lengths, unknown session); `opened`
+   withdrawing turn and notify but not a question; `snapshot_for` listing standing ones for that device only;
+   a removed session dropping its watches; the cap. Files: `crates/claude-hub/src/state.rs` (and
+   `protocol.rs` if a helper belongs there). Check: lint, all tests.
+3. **Server.** `server/clients.rs`: pass the device id to `handle`; `Watch` (answers `Watching`) and
+   `Opened` (publishes its events); `state.prompted` when a prompt command is accepted, on both command paths
+   (with and without images); `Watching` after the catch-up; `snapshot_for(device_id)` for the catch-up and
+   after a lag; `Event::Notification` not `is_for` this device skipped live and in a replay (the `last` seq
+   still advances). `server/mod.rs`: `/mod/notify` (unknown session: `known: false`), `devices` from the
+   connected map, features + `notifications`. `tests/serve.rs`: one or two tests over the wire: a device that
+   watches a session gets the turn notification after a `turn_start`/`turn_end` batch and a second device
+   doesn't; `/mod/notify` reaches both; `Opened` withdraws; a reconnect with resume gets no notification
+   again, one with no resume gets the standing ones in its snapshot. Files: `crates/claude-hub/src/server/
+   {clients.rs,mod.rs}`, `crates/claude-hub/tests/serve.rs`. Check: lint, all tests.
+4. **`watch` client.** Stdin `watch <session> [off]` and `opened <session>`; `lines()` prints
+   `notification <id> <kind> <session> "<title>": <text>` (with ` [a | b | c]` for options and ` for <n>
+   devices` when targeted), `withdrawn <id> <reason>`, `watching <ids>`, and a snapshot's standing ones as
+   `standing <id> <kind> <session> "<title>"`. Tests in `watch.rs`'s style for the lines and the parsing.
+   Files: `crates/claude-hub/src/watch.rs`. Check: lint, all tests.
+5. **Mod `notify` tool.** `register.ts`: on `session.start`, `$.tool.register({name: 'notify', ...,
+   isDeferred: false})` with `title` and `text` (both required strings); description: sends a notification
+   to the user's paired phone through the claude-hub on this machine, for something the user should know
+   while away (a result, a blocker), and says whether a phone is connected now. `tool.run` for
+   `mcp__hub__notify` posts `/mod/notify` with the current session id; result `Sent; <n> device(s)
+   connected.` or `Sent; no device is connected now, it will see it when it connects.`; an error result when
+   there is no hub socket or the hub answers 404 (an older hub) or `known: false`. `MOD_VERSION` 0.8.0.
+   Files: `plugins/hub/hooks/register.ts`. Check: `tsc`-free; a live run (step 6).
+6. **Live (me).** Temp hub `/tmp/notify2-s2` (own socket, port, state dir), `watch` paired, a haiku session
+   with the worktree's mod (user's mod off): a question opened and answered in the terminal, and one answered
+   from `watch`; a turn end unwatched (nothing), watched and prompted from `watch` (arrives, then `opened`
+   withdraws it); a `notify` tool call (arrives, `opened` withdraws); `watch` killed and restarted (snapshot
+   lists the standing ones), SIGUSR1 reconnect (resume: nothing twice). Older peers: `main`'s `watch` binary
+   and a session with `main`'s mod (0.7.0) against the new hub.
+
+Builders: steps 1 to 5 write code, so a `coder` builds them, resumed per step in one worktree; step 6 stays
+with me (runs).
+
 ## Findings
