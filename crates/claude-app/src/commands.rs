@@ -77,7 +77,7 @@ impl Command {
 
     fn item(&self) -> Item {
         let (action, text) = match &self.info.action {
-            Action::Prompt { text } => ("prompt", Some(text.clone())),
+            Action::Prompt { text, .. } => ("prompt", Some(text.clone())),
             Action::Abort => ("abort", None),
             Action::Note { text, .. } => ("note", Some(text.clone())),
         };
@@ -213,7 +213,7 @@ impl Commands {
             } else {
                 items.len()
             };
-            if let Action::Prompt { text } = &c.info.action
+            if let Action::Prompt { text, .. } = &c.info.action
                 && c.heard
                 && c.info.status != CommandStatus::Refused
                 && let Some(Item::Prompt { via, .. }) = items[at..].iter_mut().find(|i| {
@@ -312,7 +312,10 @@ mod tests {
     }
 
     fn prompt(text: &str) -> Action {
-        Action::Prompt { text: text.into() }
+        Action::Prompt {
+            text: text.into(),
+            images: Vec::new(),
+        }
     }
 
     fn waiting(c: &Commands) -> usize {

@@ -1012,6 +1012,7 @@ async fn a_command_wakes_the_held_poll_and_every_client_follows_it() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     let prompt = Action::Prompt {
         text: "go on".into(),
+        images: Vec::new(),
     };
     send(&mut phone, &command_msg("sess-1", "c1", prompt.clone())).await;
 
@@ -1081,7 +1082,10 @@ async fn refusals_and_repeats_answer_the_sender_alone() {
         status_of(&c),
         ("c1", CommandStatus::Refused, Some("unknown_session"))
     );
-    let empty = Action::Prompt { text: " ".into() };
+    let empty = Action::Prompt {
+        text: " ".into(),
+        images: Vec::new(),
+    };
     send(&mut phone, &command_msg("sess-1", "c2", empty)).await;
     let c = next_command(&mut phone).await;
     assert_eq!(
@@ -1421,6 +1425,7 @@ async fn start_hub_with(auto_trust: bool, hello_timeout: Duration) -> StartHub {
             projects_dir: Some(dir.path().join("projects")),
             start,
             usage: Default::default(),
+            images_dir: None,
         },
     )
     .await
@@ -1811,6 +1816,7 @@ async fn usage_reaches_clients_on_login_and_on_each_change_of_state_json() {
         Options {
             projects_dir: None,
             start: Default::default(),
+            images_dir: None,
             usage: UsageConfig {
                 dir: Some(usage.clone()),
                 quiet: Duration::from_millis(50),
@@ -2138,6 +2144,81 @@ async fn a_clients_request_for_slash_commands_is_answered_from_the_mods_list() {
     assert_eq!(
         slash_answer(&mut ws).await.reason.as_deref(),
         Some("unsupported")
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_prompt_with_an_image_is_stored_privately_and_reaches_the_mod_as_a_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let hub = start(Duration::from_secs(2)).await;
+    let mut phone = connect(&hub).await;
+    let mut tablet = connect(&hub).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        hello_runs_commands("sess-1"),
+        true,
+    )
+    .await;
+
+    let image = |media: &str, data: &str| claude_hub::protocol::PromptImage {
+        media_type: media.into(),
+        data: Some(data.into()),
+        path: Some("/etc/passwd".into()),
+    };
+    let prompt = |text: &str, images| Action::Prompt {
+        text: text.into(),
+        images,
+    };
+    // Refused before anything is stored: a type that isn't allowed, bytes that aren't base64.
+    for (id, bad, reason) in [
+        ("b1", image("image/svg+xml", "aGk="), "bad_image"),
+        ("b2", image("image/png", "not base64!"), "bad_image"),
+    ] {
+        send(
+            &mut phone,
+            &command_msg("sess-1", id, prompt("x", vec![bad])),
+        )
+        .await;
+        let refused = next_command(&mut phone).await;
+        assert_eq!(refused.status, CommandStatus::Refused);
+        assert_eq!(refused.reason.as_deref(), Some(reason));
+    }
+    assert!(!hub.state_dir.join("images").exists());
+
+    // "aGk=" is "hi".
+    let sent = prompt("what is this", vec![image("image/png", "aGk=")]);
+    send(&mut phone, &command_msg("sess-1", "c1", sent)).await;
+    let seen = next_command(&mut tablet).await;
+    assert_eq!(seen.status, CommandStatus::Pending);
+    let Action::Prompt { text, images } = &seen.action else {
+        panic!("not a prompt");
+    };
+    assert_eq!(text, "what is this");
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].data, None);
+    let path = images[0].path.clone().unwrap();
+    assert_eq!(
+        path,
+        hub.state_dir.join("images/c1-1.png").display().to_string()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"hi");
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(Path::new(&path)), 0o600);
+    assert_eq!(mode(&hub.state_dir.join("images")), 0o700);
+
+    let (_, reply) = post(
+        &hub.socket,
+        "/mod/poll",
+        json!({"session_id": "sess-1"}),
+        true,
+    )
+    .await;
+    assert_eq!(
+        reply["commands"],
+        json!([{"command_id": "c1", "type": "prompt",
+                "text": format!("what is this\n[Image: {path}]"), "images": [path]}])
     );
     hub.handle.stop().await;
 }

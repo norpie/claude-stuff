@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use jiff::Timestamp;
@@ -14,8 +14,8 @@ use crate::client::{self, Client, Credentials, Update};
 use crate::pairing::Pairing;
 use crate::protocol::{
     Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, FolderCreated,
-    FolderListing, HistoryPage, HubInfo, OpenQuestion, ProjectList, ProjectSessions, Question,
-    QuestionOutcome, ServerMsg, SessionInfo, SessionState, SlashCommandList, StartInfo,
+    FolderListing, HistoryPage, HubInfo, OpenQuestion, ProjectList, ProjectSessions, PromptImage,
+    Question, QuestionOutcome, ServerMsg, SessionInfo, SessionState, SlashCommandList, StartInfo,
     StartOptions, StartStatus, UsageInfo,
 };
 
@@ -324,7 +324,14 @@ fn event_line(event: &Event, now_ms: u64, tz: &TimeZone) -> String {
 
 fn command_line(c: &CommandInfo, tz: &TimeZone) -> String {
     let (agent, what) = match &c.action {
-        Action::Prompt { text } => (None, format!("prompt \"{}\"", one_line(text, 60))),
+        Action::Prompt { text, images } => {
+            let with = if images.is_empty() {
+                String::new()
+            } else {
+                format!(" +{} images", images.len())
+            };
+            (None, format!("prompt \"{}\"{with}", one_line(text, 60)))
+        }
         Action::Abort => (None, "abort".to_string()),
         Action::Note { agent_id, text } => (
             Some(agent_id.as_str()),
@@ -708,6 +715,7 @@ impl Known {
         let (verb, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         match verb {
             "history" => return Some(self.parse_history(rest)),
+            "image" => return Some(self.parse_image(rest, command_id)),
             "slash" => {
                 let session = rest.trim();
                 if session.is_empty() || session.contains(char::is_whitespace) {
@@ -796,6 +804,36 @@ impl Known {
         }
     }
 
+    /// `image <session> <file> [<text>]`: a prompt with one image read from `file`.
+    fn parse_image(&self, rest: &str, command_id: &str) -> Result<ClientMsg, String> {
+        const USAGE: &str = "usage: image <session> <file> [<text>]";
+        let mut words = rest.trim().splitn(3, char::is_whitespace);
+        let (Some(session), Some(file)) = (words.next(), words.next()) else {
+            return Err(USAGE.to_string());
+        };
+        let session_id = resolve(self.sessions.keys(), session, "session")?;
+        let media_type = match Path::new(file).extension().and_then(|e| e.to_str()) {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            Some("gif") => "image/gif",
+            _ => return Err("an image is a .png, .jpg, .webp or .gif file".to_string()),
+        };
+        let bytes = std::fs::read(file).map_err(|e| format!("can't read {file}: {e}"))?;
+        Ok(ClientMsg::Command {
+            session_id,
+            command_id: command_id.to_string(),
+            action: Action::Prompt {
+                text: words.next().unwrap_or("").trim().to_string(),
+                images: vec![PromptImage {
+                    media_type: media_type.to_string(),
+                    data: Some(crate::server::images::encode_base64(&bytes)),
+                    path: None,
+                }],
+            },
+        })
+    }
+
     fn parse_history(&self, rest: &str) -> Result<ClientMsg, String> {
         const USAGE: &str = "usage: history <session> [<agent>|main] [<before>|-] [<limit>]";
         let words: Vec<&str> = rest.split_whitespace().collect();
@@ -849,6 +887,7 @@ impl Known {
         let action = match verb {
             "prompt" if !rest.is_empty() => Action::Prompt {
                 text: rest.to_string(),
+                images: Vec::new(),
             },
             "abort" if rest.is_empty() => Action::Abort,
             "note" => {
@@ -1574,6 +1613,7 @@ mod tests {
             command_id: "w1-1".into(),
             action: Action::Prompt {
                 text: "carry on\nplease".into(),
+                images: Vec::new(),
             },
             status: CommandStatus::Queued,
             reason: None,
@@ -1632,7 +1672,8 @@ mod tests {
                 session_id: "0123456789abcdef".into(),
                 command_id: "c1".into(),
                 action: Action::Prompt {
-                    text: "go on, then stop".into()
+                    text: "go on, then stop".into(),
+                    images: Vec::new(),
                 }
             })
         );

@@ -30,6 +30,7 @@ pub mod config;
 pub mod ctl;
 pub mod devices;
 pub mod folders;
+pub mod images;
 pub mod projects;
 pub mod start;
 pub mod tls;
@@ -158,6 +159,8 @@ struct Shared {
     transcripts: Mutex<HashMap<String, PathBuf>>,
     /// Where Claude Code keeps transcripts, one folder per project.
     projects_dir: Option<PathBuf>,
+    /// Where prompts' images are written.
+    images_dir: PathBuf,
     anchors: Mutex<Anchors>,
     /// Past sessions read from `projects_dir`.
     projects: Mutex<projects::Cache>,
@@ -320,12 +323,14 @@ pub async fn serve_with_projects(
     config: Config,
     projects_dir: Option<PathBuf>,
 ) -> anyhow::Result<Handle> {
+    let images_dir = Some(config.state_dir.join("images"));
     serve_with(
         config,
         Options {
             projects_dir,
             start: StartConfig::default(),
             usage: UsageConfig::default(),
+            images_dir,
         },
     )
     .await
@@ -339,6 +344,8 @@ pub struct Options {
     pub start: StartConfig,
     /// Where the `claude-usage` daemon's figures are read; no directory: usage is off.
     pub usage: UsageConfig,
+    /// Where a prompt's images are written; none: [`images::default_dir`].
+    pub images_dir: Option<PathBuf>,
 }
 
 /// [`serve`] with the options a plain [`Config`] doesn't carry.
@@ -347,7 +354,10 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         projects_dir,
         start,
         usage,
+        images_dir,
     } = options;
+    let images_dir = images_dir.unwrap_or_else(|| images::default_dir(&config.state_dir));
+    images::cleanup(&images_dir, std::time::SystemTime::now(), images::KEEP);
     let keys = HubKeys::load_or_create(&config.state_dir, &config.machine)?;
     let tls = keys.server_config()?;
     let devices_path = config.state_dir.join("clients.json");
@@ -390,6 +400,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         commands_ready: Notify::new(),
         transcripts: Mutex::new(HashMap::new()),
         projects_dir,
+        images_dir,
         anchors: Mutex::new(Anchors::default()),
         projects: Mutex::new(projects::Cache::default()),
         start,
@@ -697,10 +708,17 @@ async fn sweep_loop(sh: Arc<Shared>) {
     let mut tick = tokio::time::interval(SWEEP_EVERY);
     loop {
         tick.tick().await;
-        let mut state = sh.state();
-        let out = state.sweep(now_ms());
-        sh.publish(out);
-        sh.publish_commands(&mut state);
+        {
+            let mut state = sh.state();
+            let out = state.sweep(now_ms());
+            sh.publish(out);
+            sh.publish_commands(&mut state);
+        }
+        let dir = sh.images_dir.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            images::cleanup(&dir, std::time::SystemTime::now(), images::KEEP);
+        })
+        .await;
     }
 }
 

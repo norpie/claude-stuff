@@ -176,10 +176,43 @@ fn valid_command(command_id: &str, action: &Action) -> bool {
     !command_id.is_empty()
         && command_id.len() <= COMMAND_ID_MAX
         && match action {
-            Action::Prompt { text } => text_ok(text),
+            Action::Prompt { text, images } => {
+                if images.is_empty() {
+                    text_ok(text)
+                } else {
+                    text.len() <= COMMAND_TEXT_MAX
+                }
+            }
             Action::Abort => true,
             Action::Note { agent_id, text } => !agent_id.is_empty() && text_ok(text),
         }
+}
+
+/// The command as the mod gets it: a prompt's images become `[Image: <path>]` lines after its text.
+fn mod_command(c: &CommandInfo) -> ModCommand {
+    let Action::Prompt { text, images } = &c.action else {
+        return ModCommand {
+            command_id: c.command_id.clone(),
+            action: c.action.clone(),
+            images: Vec::new(),
+        };
+    };
+    let paths: Vec<String> = images.iter().filter_map(|i| i.path.clone()).collect();
+    let mut text = text.trim_end().to_string();
+    for path in &paths {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&format!("[Image: {path}]"));
+    }
+    ModCommand {
+        command_id: c.command_id.clone(),
+        action: Action::Prompt {
+            text,
+            images: Vec::new(),
+        },
+        images: paths,
+    }
 }
 
 fn is_final(status: &str) -> bool {
@@ -634,10 +667,7 @@ impl State {
             .iter_mut()
             .filter(|c| c.status == CommandStatus::Pending)
         {
-            taken.push(ModCommand {
-                command_id: c.command_id.clone(),
-                action: c.action.clone(),
-            });
+            taken.push(mod_command(c));
             set_command(
                 &mut self.command_changes,
                 c,
@@ -1003,7 +1033,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{Block, ContextInfo, Role, TokenUsage};
+    use crate::protocol::{Block, ContextInfo, PromptImage, Role, TokenUsage};
 
     fn state() -> State {
         State::new(HubInfo {
@@ -1103,6 +1133,51 @@ mod tests {
         };
         st.apply(batch("s1", vec![end]), 5).unwrap();
         assert_eq!(st.slash_commands("s1"), Ok(None));
+    }
+
+    #[test]
+    fn a_prompts_images_reach_the_mod_as_lines_and_paths() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let image = |path: &str| PromptImage {
+            media_type: "image/png".into(),
+            data: None,
+            path: Some(path.into()),
+        };
+        let with = |text: &str| Action::Prompt {
+            text: text.into(),
+            images: vec![image("/run/a-1.png"), image("/run/a-2.png")],
+        };
+        // An image alone is a prompt; no text and no image is not.
+        st.command("s1", "c1", with(""), "d", 1).unwrap();
+        st.command("s1", "c2", with("look \n"), "d", 1).unwrap();
+        assert_eq!(
+            st.command("s1", "c3", prompt(" "), "d", 1),
+            Err(CommandError::BadCommand)
+        );
+        let taken = st.take_commands("s1", 2);
+        let sent: Vec<(&Action, &Vec<String>)> =
+            taken.iter().map(|c| (&c.action, &c.images)).collect();
+        let lines = |text: &str| Action::Prompt {
+            text: text.into(),
+            images: Vec::new(),
+        };
+        let paths = vec!["/run/a-1.png".to_string(), "/run/a-2.png".to_string()];
+        assert_eq!(
+            sent,
+            [
+                (
+                    &lines("[Image: /run/a-1.png]\n[Image: /run/a-2.png]"),
+                    &paths
+                ),
+                (
+                    &lines("look\n[Image: /run/a-1.png]\n[Image: /run/a-2.png]"),
+                    &paths
+                )
+            ]
+        );
+        // Clients see the images as paths, as stored.
+        assert_eq!(st.recent_commands(3)[1].action, with("look \n"));
     }
 
     #[test]
@@ -1768,7 +1843,10 @@ mod tests {
     }
 
     fn prompt(text: &str) -> Action {
-        Action::Prompt { text: text.into() }
+        Action::Prompt {
+            text: text.into(),
+            images: Vec::new(),
+        }
     }
 
     fn result(id: &str, status: CommandStatus, reason: Option<&str>) -> ModEvent {
@@ -1815,7 +1893,8 @@ mod tests {
             taken,
             vec![ModCommand {
                 command_id: "c1".into(),
-                action: prompt("hi")
+                action: prompt("hi"),
+                images: Vec::new(),
             }]
         );
         assert_eq!(

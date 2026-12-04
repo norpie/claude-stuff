@@ -16,10 +16,10 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
-use super::{Shared, now_ms, projects, short, start};
+use super::{Shared, images, now_ms, projects, short, start};
 use crate::history::{self, HistoryError, Page};
 use crate::protocol::{
-    ClientMsg, CommandInfo, CommandStatus, HistoryPage, Resume, ServerMsg, SlashCommandList,
+    Action, ClientMsg, CommandInfo, CommandStatus, HistoryPage, Resume, ServerMsg, SlashCommandList,
 };
 use crate::state::Numbered;
 
@@ -307,7 +307,14 @@ fn handle(sh: &Arc<Shared>, text: &str, device_name: &str, later: &Later) -> Opt
             session_id,
             command_id,
             action,
-        }) => command(sh, session_id, command_id, action, device_name),
+        }) => {
+            if matches!(&action, Action::Prompt { images, .. } if !images.is_empty()) {
+                later.command_with_images(sh, session_id, command_id, action, device_name);
+                None
+            } else {
+                command(sh, session_id, command_id, action, device_name)
+            }
+        }
         Ok(ClientMsg::Roots) => Some(ServerMsg::Roots(sh.start.options())),
         Ok(ClientMsg::Folder { root, path }) => {
             later.blocking(sh, move |sh| {
@@ -371,6 +378,64 @@ fn handle(sh: &Arc<Shared>, text: &str, device_name: &str, later: &Later) -> Opt
 }
 
 impl Later {
+    /// A prompt with images: they are checked and written on a blocking thread, then the command
+    /// goes on as any other. A refused image answers the sender as a refused command, without the
+    /// image data.
+    fn command_with_images(
+        &self,
+        sh: &Arc<Shared>,
+        session_id: String,
+        command_id: String,
+        action: Action,
+        device_name: &str,
+    ) {
+        let sh = sh.clone();
+        let replies = self.replies.clone();
+        let reads = self.reads.clone();
+        let device_name = device_name.to_string();
+        tokio::spawn(async move {
+            let Ok(_permit) = reads.acquire_owned().await else {
+                return;
+            };
+            let Action::Prompt { text, images } = action else {
+                return;
+            };
+            let dir = sh.images_dir.clone();
+            let id = command_id.clone();
+            let stored = tokio::task::spawn_blocking(move || {
+                images::store(&dir, &id, &images).map(|stored| (stored, images.len()))
+            })
+            .await
+            .unwrap_or(Err("bad_image"));
+            let reply = match stored {
+                Ok((images, _)) => {
+                    let action = Action::Prompt { text, images };
+                    command(&sh, session_id, command_id, action, &device_name)
+                }
+                Err(reason) => {
+                    eprintln!("command {command_id} from {device_name} refused: {reason}");
+                    let now = now_ms();
+                    Some(ServerMsg::Command(CommandInfo {
+                        session_id,
+                        command_id,
+                        action: Action::Prompt {
+                            text,
+                            images: Vec::new(),
+                        },
+                        status: CommandStatus::Refused,
+                        reason: Some(reason.to_string()),
+                        by: Some(device_name),
+                        sent_ms: now,
+                        updated_ms: now,
+                    }))
+                }
+            };
+            if let Some(msg) = reply {
+                let _ = replies.send(msg).await;
+            }
+        });
+    }
+
     /// Runs `answer` on a blocking thread, as one of the connection's reads, and sends its result.
     fn blocking(
         &self,

@@ -198,6 +198,7 @@ async fn main() -> anyhow::Result<()> {
                     projects_dir: default_projects_dir(),
                     start,
                     usage,
+                    images_dir: None,
                 },
             )
             .await?;

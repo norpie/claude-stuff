@@ -168,12 +168,31 @@ pub struct SlashCommandList {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {
-    /// Submitted as if typed; it waits for the running turn to end.
-    Prompt { text: String },
+    /// Submitted as if typed; it waits for the running turn to end. With `images` the text may be
+    /// empty.
+    Prompt {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<PromptImage>,
+    },
     /// Stops the main conversation's running turn, as Esc does.
     Abort,
     /// Text a running subagent reads at its next request.
     Note { agent_id: String, text: String },
+}
+
+/// An image attached to a prompt. A client sends `media_type` and `data`; the hub writes the file
+/// and keeps `path` only: `data` never leaves the hub, and a `path` from a client is ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptImage {
+    /// `image/png`, `image/jpeg`, `image/webp` or `image/gif`.
+    pub media_type: String,
+    /// Base64, at most 5 MB decoded; at most 4 images in a prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    /// Where the hub keeps the file, set by the hub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,7 +228,7 @@ pub struct CommandInfo {
     pub command_id: String,
     pub action: Action,
     pub status: CommandStatus,
-    /// Why it was refused or lost: `unknown_session`, `bad_command`, `unsupported` (the session's mod
+    /// Why it was refused or lost: `unknown_session`, `bad_command`, `bad_image`, `image_too_big`, `unsupported` (the session's mod
     /// is too old), `session_ended`, `agent_gone`, `not_busy` (nothing to abort), `not_delivered`
     /// (the mod didn't take it in time), `no_result`, `reload`, or the session's own words.
     #[serde(default)]
@@ -225,8 +244,12 @@ pub struct CommandInfo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModCommand {
     pub command_id: String,
+    /// A prompt's text already ends with a line `[Image: <path>]` per image.
     #[serde(flatten)]
     pub action: Action,
+    /// The files of the prompt's images, which the mod lets Claude read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1368,7 +1391,11 @@ mod tests {
             known: true,
             commands: vec![ModCommand {
                 command_id: "c1".into(),
-                action: Action::Prompt { text: "hi".into() },
+                action: Action::Prompt {
+                    text: "hi".into(),
+                    images: Vec::new(),
+                },
+                images: Vec::new(),
             }],
         };
         let wire = serde_json::to_value(&reply).unwrap();

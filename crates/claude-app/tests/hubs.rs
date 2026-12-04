@@ -401,7 +401,10 @@ async fn commands_through_the_hub_and_after_a_reconnect() {
     wait_delta(&hubs, "the transcript", |_| true).await;
 
     // Refused here before anything is sent.
-    let prompt = |t: &str| Action::Prompt { text: t.into() };
+    let prompt = |t: &str| Action::Prompt {
+        text: t.into(),
+        images: Vec::new(),
+    };
     assert!(hubs.command(&hub_id, "s1", prompt("  ")).is_err());
     assert!(hubs.command(&hub_id, "nope", prompt("hi")).is_err());
     let note = |agent: &str| Action::Note {
@@ -641,6 +644,7 @@ async fn start_hub_with_root(dir: &Path) -> (Hub, PathBuf, PathBuf) {
             projects_dir: Some(dir.join("projects")),
             start,
             usage: Default::default(),
+            images_dir: None,
         },
     )
     .await
@@ -806,6 +810,7 @@ async fn usage_is_kept_per_hub_and_the_reading_is_shown_once() {
         Options {
             projects_dir: None,
             start: Default::default(),
+            images_dir: None,
             usage: UsageConfig {
                 dir: Some(usage_dir.clone()),
                 quiet: Duration::from_millis(50),
