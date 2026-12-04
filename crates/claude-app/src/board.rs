@@ -644,6 +644,8 @@ fn finished(agent: &Agent) -> bool {
 pub struct HubKey<'a> {
     pub hub_id: &'a str,
     pub connected: bool,
+    /// The sessions this device watches on the hub.
+    pub watching: &'a [String],
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -673,6 +675,8 @@ pub struct SessionView {
     pub tree: Vec<AgentView>,
     /// The session on the same hub that replaced this one by `/clear`.
     pub cleared_to: Option<String>,
+    /// This device watches the session, so its turn ends notify it.
+    pub watched: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -719,6 +723,7 @@ impl Session {
             context: info.context.clone(),
             tree,
             cleared_to: None,
+            watched: hub.watching.contains(&info.session_id),
         }
     }
 
@@ -905,6 +910,7 @@ mod tests {
     const HUB: HubKey<'static> = HubKey {
         hub_id: "h",
         connected: true,
+        watching: &[],
     };
 
     fn question(id: &str) -> OpenQuestion {

@@ -20,6 +20,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
 use crate::board::{self, HubBoard, HubKey, InboxItem, OlderAsk, SessionView, TranscriptHead};
+use crate::notifications::{Change, Shown};
 use crate::starts::{StartView, Starts, Waiting, Want};
 use crate::transcript::{Item, markdown_html};
 use crate::usage::{self, HubUsage, Reading, UsageView};
@@ -64,6 +65,19 @@ struct Hub {
     task: Option<JoinHandle<()>>,
     /// Tells this hub's task from one it replaced, which may still deliver an update.
     generation: u64,
+    /// The hub's run, to tell a restart (which forgets the watches) from a reconnect.
+    run_id: Option<String>,
+    /// The sessions the hub says this device watches.
+    watching: Vec<String>,
+}
+
+/// How a notification's question is answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    /// One of the question's option labels.
+    Label(String),
+    /// Free text, for "Other".
+    Text(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -151,6 +165,10 @@ pub struct Hubs {
     transcript_dirty: AtomicBool,
     usage_dirty: AtomicBool,
     watched: Mutex<Option<Watched>>,
+    shown: Mutex<Shown>,
+    notification_changes: Mutex<Vec<Change>>,
+    /// Whether the app is in the foreground; true until the platform says otherwise.
+    foreground: AtomicBool,
     /// Makes this app's command ids unique within a millisecond.
     command_counter: AtomicU64,
 }
@@ -158,6 +176,7 @@ pub struct Hubs {
 impl Hubs {
     /// `dir` holds one credentials file per hub, `<hub id>.json`.
     pub fn new(dir: PathBuf, device_name: String) -> Arc<Hubs> {
+        let shown = Shown::load(&dir.with_file_name("notifications.json"));
         Arc::new(Hubs {
             dir,
             device_name,
@@ -168,6 +187,9 @@ impl Hubs {
             transcript_dirty: AtomicBool::new(false),
             usage_dirty: AtomicBool::new(true),
             watched: Mutex::new(None),
+            shown: Mutex::new(shown),
+            notification_changes: Mutex::new(Vec::new()),
+            foreground: AtomicBool::new(true),
             command_counter: AtomicU64::new(0),
         })
     }
@@ -226,6 +248,7 @@ impl Hubs {
         if let Some(old) = watched.as_ref().filter(|w| w.key != key) {
             self.trim(&old.key);
         }
+        let opened = (key.hub_id.clone(), key.session_id.clone());
         *watched = Some(Watched {
             key,
             rev,
@@ -234,7 +257,121 @@ impl Hubs {
             head: None,
         });
         drop(watched);
+        self.send_opened(&opened.0, &opened.1);
         self.touch(board::Changed::TRANSCRIPT);
+    }
+
+    /// Tells the hub the user is looking at the session, which withdraws its turn and notify
+    /// notifications. An older hub ignores the message.
+    fn send_opened(&self, hub_id: &str, session_id: &str) {
+        if let Some(hub) = self.lock().get(hub_id) {
+            let _ = hub.outbox.send(ClientMsg::Opened {
+                session_id: session_id.to_string(),
+            });
+        }
+    }
+
+    /// The app came to the foreground or left it. Coming back with a transcript open tells the hub
+    /// the session is being looked at.
+    pub fn set_foreground(&self, on: bool) {
+        self.foreground.store(on, Ordering::Relaxed);
+        if on {
+            let key = self.watched().as_ref().map(|w| w.key.clone());
+            if let Some(key) = key {
+                self.send_opened(&key.hub_id, &key.session_id);
+            }
+        }
+    }
+
+    /// The notifications to post or cancel since the last call.
+    pub fn take_notification_changes(&self) -> Vec<Change> {
+        std::mem::take(
+            &mut *self
+                .notification_changes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
+    }
+
+    fn queue_changes(&self, changes: Vec<Change>) {
+        if changes.is_empty() {
+            return;
+        }
+        self.notification_changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(changes);
+        self.changed.notify_one();
+    }
+
+    fn shown(&self) -> MutexGuard<'_, Shown> {
+        self.shown.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Queues the notification again with `error` on it, after an answer from it failed.
+    pub fn repost(&self, tag: &str, error: &str) {
+        let change = self.shown().repost(tag, error);
+        self.queue_changes(change.into_iter().collect());
+    }
+
+    /// Answers the single question a notification stands for.
+    pub fn answer_choice(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+        question_id: &str,
+        choice: Choice,
+    ) -> anyhow::Result<()> {
+        let text = {
+            let hubs = self.lock();
+            let hub = hubs.get(hub_id).context("that machine isn't paired")?;
+            let open = hub
+                .board
+                .open_question(session_id, question_id)
+                .context("the question is no longer open")?;
+            let [question] = open.questions.as_slice() else {
+                bail!("the question has several parts; answer it in the app");
+            };
+            question.question.clone()
+        };
+        let (Choice::Label(answer) | Choice::Text(answer)) = choice;
+        self.answer(
+            hub_id,
+            session_id,
+            question_id,
+            Answers::from([(text, answer)]),
+        )
+    }
+
+    /// Starts or stops watching a session: its turn ends notify this device while watched.
+    pub fn watch(&self, hub_id: &str, session_id: &str, on: bool) -> anyhow::Result<()> {
+        let hubs = self.lock();
+        let hub = hubs.get(hub_id).context("that machine isn't paired")?;
+        if !matches!(hub.status, Status::Connected { .. }) {
+            bail!("{} is offline", hub.machine);
+        }
+        if !hub.board.features().iter().any(|f| f == "notifications") {
+            bail!("{}'s hub doesn't send notifications", hub.machine);
+        }
+        let sent = hub.outbox.send(ClientMsg::Watch {
+            session_id: session_id.to_string(),
+            watch: on,
+        });
+        if sent.is_err() {
+            bail!("the connection to {} has stopped", hub.machine);
+        }
+        Ok(())
+    }
+
+    /// The session in view with the app in the foreground, if it is on `hub_id`.
+    fn looking_on(&self, hub_id: &str) -> Option<String> {
+        if !self.foreground.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.watched()
+            .as_ref()
+            .filter(|w| w.key.hub_id == hub_id)
+            .map(|w| w.key.session_id.clone())
     }
 
     pub fn close_transcript(&self) {
@@ -305,6 +442,7 @@ impl Hubs {
                 let hub_key = HubKey {
                     hub_id: &key.hub_id,
                     connected: matches!(hub.status, Status::Connected { .. }),
+                    watching: &hub.watching,
                 };
                 hub.board
                     .transcript(&hub_key, &key.session_id, key.agent_id.as_deref())
@@ -711,6 +849,8 @@ impl Hubs {
                 outbox,
                 task: Some(task),
                 generation,
+                run_id,
+                watching: Vec::new(),
             },
         );
         drop(hubs);
@@ -723,6 +863,8 @@ impl Hubs {
     pub fn remove(&self, hub_id: &str) -> anyhow::Result<bool> {
         let path = self.path_of(hub_id)?;
         let removed = self.lock().remove(hub_id);
+        let cancels = self.shown().forget_hub(hub_id);
+        self.queue_changes(cancels);
         if let Some(task) = removed.as_ref().and_then(|h| h.task.as_ref()) {
             task.abort();
         }
@@ -761,6 +903,7 @@ impl Hubs {
             let key = HubKey {
                 hub_id: id,
                 connected: matches!(hub.status, Status::Connected { .. }),
+                watching: &hub.watching,
             };
             sessions.extend(hub.board.views(&key));
             inbox.extend(hub.board.inbox(&key));
@@ -798,6 +941,8 @@ impl Hubs {
     }
 
     fn on_update(self: &Arc<Self>, hub_id: &str, generation: u64, update: Update) {
+        // Before the hubs lock: `open_transcript` takes the two in the other order.
+        let looking = self.looking_on(hub_id);
         let mut hubs = self.lock();
         let Some(hub) = hubs.get_mut(hub_id).filter(|h| h.generation == generation) else {
             return;
@@ -821,6 +966,33 @@ impl Hubs {
                     for again in hub.starts.logged_in(&info.run_id) {
                         let _ = hub.outbox.send(again);
                     }
+                }
+                if let ServerMsg::Welcome { hub: info, .. } = &msg
+                    && hub.run_id.as_deref() != Some(info.run_id.as_str())
+                {
+                    if hub.run_id.is_some() {
+                        // The hub restarted and forgot its watches.
+                        for session_id in &hub.watching {
+                            let _ = hub.outbox.send(ClientMsg::Watch {
+                                session_id: session_id.clone(),
+                                watch: true,
+                            });
+                        }
+                    }
+                    hub.run_id = Some(info.run_id.clone());
+                }
+                let applied = self
+                    .shown()
+                    .apply(hub_id, &hub.machine, &msg, looking.as_deref());
+                for session_id in applied.opened {
+                    let _ = hub.outbox.send(ClientMsg::Opened { session_id });
+                }
+                self.queue_changes(applied.changes);
+                if let ServerMsg::Watching { session_ids } = &msg {
+                    hub.watching.clone_from(session_ids);
+                    drop(hubs);
+                    self.touch(board::Changed::BOTH);
+                    return;
                 }
                 if hub.waiting.answer(&msg) {
                     return;

@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use claude_app_lib::hubs::{BoardView, Hubs, ItemOut, Status, TranscriptDelta, TranscriptKey};
+use claude_app_lib::hubs::{
+    BoardView, Choice, Hubs, ItemOut, Status, TranscriptDelta, TranscriptKey,
+};
+use claude_app_lib::notifications::{Change, Post};
 use claude_app_lib::usage::{Role, UsageView};
 use claude_hub::server::{Config, Handle, serve_with_projects};
 use serde_json::{Value, json};
@@ -1085,4 +1088,172 @@ async fn usage_is_kept_per_hub_and_the_reading_is_shown_once() {
     assert!(view.shown.is_empty());
     assert_eq!(view.entries.len(), 1);
     off.stop().await;
+}
+
+/// Collects the queued notification changes until `done` is satisfied by what came so far.
+async fn wait_changes(hubs: &Hubs, what: &str, done: impl Fn(&[Change]) -> bool) -> Vec<Change> {
+    let start = Instant::now();
+    let mut all = Vec::new();
+    loop {
+        all.extend(hubs.take_notification_changes());
+        if done(&all) {
+            return all;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "timed out waiting for {what}: {all:#?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn posts(changes: &[Change]) -> Vec<&Post> {
+    changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::Post(p) => Some(p),
+            Change::Cancel { .. } => None,
+        })
+        .collect()
+}
+
+fn cancels(changes: &[Change]) -> Vec<&str> {
+    changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::Cancel { tag } => Some(tag.as_str()),
+            Change::Post(_) => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_notify_is_posted_and_opening_the_session_cancels_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
+    let hubs = Hubs::new(dir.path().join("app"), "test".into());
+    hubs.pair(&payload(&hub).await).await.unwrap();
+    wait_for(&hubs, "connected", connected).await;
+    post(&hub.socket, "/mod/hello", hello("s1")).await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+
+    let reply = post(
+        &hub.socket,
+        "/mod/notify",
+        json!({"session_id": "s1", "title": "Done", "text": "all of it"}),
+    )
+    .await;
+    let id = reply["notification_id"].as_str().unwrap().to_string();
+    let tag = format!("{}/{id}", hub.handle.hub_id);
+    let changes = wait_changes(&hubs, "the post", |c| !posts(c).is_empty()).await;
+    let p = posts(&changes)[0];
+    assert_eq!(
+        (p.tag.as_str(), p.kind.as_str(), p.title.as_str()),
+        (tag.as_str(), "notify", "Done")
+    );
+    assert_eq!(p.sub_text, "testbox");
+    assert_eq!(p.link, "claude-app://session/s1");
+
+    // Opening the session tells the hub, which withdraws the notification.
+    hubs.open_transcript(TranscriptKey {
+        hub_id: hub.handle.hub_id.clone(),
+        session_id: "s1".into(),
+        agent_id: None,
+    });
+    let changes = wait_changes(&hubs, "the cancel", |c| !cancels(c).is_empty()).await;
+    assert_eq!(cancels(&changes), [tag.as_str()]);
+
+    // With the transcript open and the app in front, a new one isn't posted.
+    post(
+        &hub.socket,
+        "/mod/notify",
+        json!({"session_id": "s1", "title": "Again", "text": "x"}),
+    )
+    .await;
+    let changes = wait_changes(&hubs, "the cancel of the unposted one", |c| {
+        !cancels(c).is_empty()
+    })
+    .await;
+    assert!(posts(&changes).is_empty(), "{changes:#?}");
+    // Backgrounded, it is posted.
+    hubs.set_foreground(false);
+    post(
+        &hub.socket,
+        "/mod/notify",
+        json!({"session_id": "s1", "title": "Third", "text": "x"}),
+    )
+    .await;
+    let changes = wait_changes(&hubs, "the post", |c| !posts(c).is_empty()).await;
+    assert_eq!(posts(&changes)[0].title, "Third");
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watching_a_session_shows_in_its_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
+    let hubs = Hubs::new(dir.path().join("app"), "test".into());
+    hubs.pair(&payload(&hub).await).await.unwrap();
+    let id = hub.handle.hub_id.clone();
+    wait_for(&hubs, "connected", connected).await;
+    post(&hub.socket, "/mod/hello", hello("s1")).await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+    assert!(!hubs.view().sessions[0].watched);
+    assert!(hubs.watch("nope", "s1", true).is_err());
+
+    hubs.watch(&id, "s1", true).unwrap();
+    wait_for(&hubs, "watched", |v| v.sessions[0].watched).await;
+    hubs.watch(&id, "s1", false).unwrap();
+    wait_for(&hubs, "not watched", |v| !v.sessions[0].watched).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_is_posted_with_buttons_and_answered_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
+    let hubs = Hubs::new(dir.path().join("app"), "test".into());
+    hubs.pair(&payload(&hub).await).await.unwrap();
+    let hub_id = hub.handle.hub_id.clone();
+    wait_for(&hubs, "connected", connected).await;
+    post(&hub.socket, "/mod/hello", hello("s1")).await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+
+    let socket = hub.socket.clone();
+    let asking = tokio::spawn(async move {
+        loop {
+            let reply = post(
+                &socket,
+                "/mod/ask",
+                json!({"session_id": "s1", "question_id": "q1", "questions": [
+                    {"question": "Which?", "header": "Pick", "multi_select": false,
+                     "options": [{"label": "A"}, {"label": "B"}]}]}),
+            )
+            .await;
+            if reply["status"] != "open" {
+                return reply;
+            }
+        }
+    });
+    let changes = wait_changes(&hubs, "the question's post", |c| !posts(c).is_empty()).await;
+    let p = posts(&changes)[0];
+    assert_eq!(p.kind, "question");
+    assert_eq!(p.buttons, ["A", "B"]);
+    assert!(p.reply);
+    assert_eq!(p.link, "claude-app://session/s1?q=q1");
+    assert_eq!(p.question_id.as_deref(), Some("q1"));
+    let tag = p.tag.clone();
+
+    assert!(
+        hubs.answer_choice(&hub_id, "s1", "nope", Choice::Label("A".into()))
+            .is_err()
+    );
+    hubs.answer_choice(&hub_id, "s1", "q1", Choice::Text("something else".into()))
+        .unwrap();
+    let reply = asking.await.unwrap();
+    assert_eq!(reply["status"], "answered");
+    assert_eq!(reply["answers"]["Which?"], "something else");
+    let changes = wait_changes(&hubs, "the cancel", |c| !cancels(c).is_empty()).await;
+    assert_eq!(cancels(&changes), [tag.as_str()]);
+    hub.handle.stop().await;
 }

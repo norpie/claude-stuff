@@ -244,7 +244,7 @@ impl Shown {
     /// new one.
     fn save(&self) {
         if let Err(e) = self.write() {
-            eprintln!("claude-app: saving {}: {e}", self.path.display());
+            crate::keepalive::log(&format!("saving {}: {e}", self.path.display()));
         }
     }
 
