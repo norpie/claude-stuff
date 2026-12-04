@@ -286,7 +286,7 @@ function countRunning(list) {
 // The board without the figures the home screen doesn't show: they change every couple of
 // seconds while agents run, and would redraw it for nothing.
 let drawnKey = "";
-const withoutFigures = (k, v) => (k === "tree" || k === "context" || k === "usage" ? undefined : v);
+const withoutFigures = (k, v) => (k === "tree" || k === "context" || k === "usage" || k === "spend" ? undefined : v);
 
 function render() {
   const key = JSON.stringify(board, withoutFigures);

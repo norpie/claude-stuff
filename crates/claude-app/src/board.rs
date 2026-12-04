@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::protocol::{
     Action, Agent, Answers, ClientMsg, ContextInfo, Event, HistoryPage, OpenQuestion, Row,
-    ServerMsg, SessionInfo, TokenUsage,
+    ServerMsg, SessionInfo, SpendInfo, TokenUsage,
 };
 use serde::Serialize;
 
@@ -677,6 +677,7 @@ pub struct SessionView {
     pub cleared_to: Option<String>,
     /// This device watches the session, so its turn ends notify it.
     pub watched: bool,
+    pub spend: Option<SpendInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -693,6 +694,7 @@ pub struct AgentView {
     pub ended_ms: Option<u64>,
     pub context: Option<ContextInfo>,
     pub usage: Option<TokenUsage>,
+    pub spend: Option<SpendInfo>,
     pub children: Vec<AgentView>,
 }
 
@@ -724,6 +726,7 @@ impl Session {
             tree,
             cleared_to: None,
             watched: hub.watching.contains(&info.session_id),
+            spend: info.spend.clone(),
         }
     }
 
@@ -807,6 +810,7 @@ impl Session {
             ended_ms: if running { None } else { agent.ended_ms },
             context: info.context.clone(),
             usage: info.usage.clone(),
+            spend: agent.spend.clone(),
             children: kids,
         }
     }
@@ -831,6 +835,7 @@ pub fn project_name(repo_root: Option<&str>, cwd: &str) -> String {
 mod tests {
     use super::*;
     use crate::transcript::{QuestionState, Speaker, SpeakerKind};
+    use claude_hub::protocol::Spend;
     use claude_hub::protocol::{AgentInfo, Ended, HubInfo, QuestionOutcome, SessionState};
 
     fn info(id: &str) -> SessionInfo {
@@ -1438,6 +1443,40 @@ mod tests {
         // The card keeps the three latest-ended finished agents (deep, c, old3) and the running p.
         assert_eq!(ids(&v.agents), ["old3", "p"]);
         assert_eq!(v.agents[1].children[0].children[0].id, "deep");
+    }
+
+    #[test]
+    fn spend_reaches_the_session_and_its_agents() {
+        let spend = |all: f64| SpendInfo {
+            own: Spend {
+                all,
+                scoped: Vec::new(),
+            },
+            total: Spend {
+                all: all * 2.0,
+                scoped: Vec::new(),
+            },
+        };
+        let mut board = HubBoard::default();
+        let mut session = info("s1");
+        session.spend = Some(spend(1.5));
+        let mut child = agent("c", Some("p"), 11, None);
+        child.spend = Some(spend(0.25));
+        let state = SessionState {
+            info: session,
+            agents: vec![agent("p", None, 10, None), child],
+            rows: Vec::new(),
+            questions: Vec::new(),
+            notifications: Vec::new(),
+        };
+        board.apply(&snapshot(vec![state]));
+        let v = &board.views(&HUB)[0];
+        assert_eq!(v.spend, Some(spend(1.5)));
+        for list in [&v.tree, &v.agents] {
+            let p = &list[0];
+            assert_eq!(p.spend, None);
+            assert_eq!(p.children[0].spend, Some(spend(0.25)));
+        }
     }
 
     #[test]
