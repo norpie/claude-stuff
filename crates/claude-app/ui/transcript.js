@@ -82,7 +82,7 @@ const Transcript = (() => {
   function estimate(item) {
     const lines = (text, per) => Math.ceil(((text || "").length + 1) / per);
     switch (item.kind) {
-      case "tool": return 38;
+      case "tool": return 38 + (item.images && hubHas("tool_image") ? 112 : 0);
       case "notice": return 34;
       case "slash": return 34;
       case "prompt": {
@@ -423,10 +423,10 @@ const Transcript = (() => {
     return !!(head && head.features && head.features.includes(feature));
   }
 
-  function imageNode(path) {
-    const chip = () => h("span", { class: "img-chip" }, h("i", { class: "img-glyph" }), path.split("/").pop());
-    if (!key || !hubHas("image")) return chip();
-    const id = `${key.hub_id}\n${path}`;
+  // A thumbnail button that fills in when `fetch()` answers, and becomes a chip when it fails.
+  // `id` is the cache key.
+  function thumbNode(id, label, fetch) {
+    const chip = () => h("span", { class: "img-chip" }, h("i", { class: "img-glyph" }), label);
     const box = h("button", { class: "img-thumb", "aria-label": "Open image" });
     const show = (url) => {
       box.replaceChildren(h("img", { src: url, alt: "" }));
@@ -436,12 +436,28 @@ const Transcript = (() => {
     if (typeof known === "string") { show(known); return box; }
     let asked = known;
     if (!asked) {
-      asked = invoke("prompt_image", { hubId: key.hub_id, path });
+      asked = fetch();
       thumbs.set(id, asked);
       asked.then((url) => thumbs.set(id, url), () => thumbs.delete(id));
     }
     asked.then(show, () => { box.replaceWith(chip()); schedule(false); });
     return box;
+  }
+
+  function imageNode(path) {
+    const name = path.split("/").pop();
+    if (!key || !hubHas("image")) return h("span", { class: "img-chip" }, h("i", { class: "img-glyph" }), name);
+    return thumbNode(`${key.hub_id}\n${path}`, name,
+      () => invoke("prompt_image", { hubId: key.hub_id, path }));
+  }
+
+  // The images of a tool call, as thumbnails under its line; nothing where the hub can't send them.
+  function toolImages(it) {
+    if (!key || !it.images || !hubHas("tool_image")) return null;
+    const { hub_id, session_id, agent_id } = key;
+    return h("div", { class: "img-chips tool-imgs" }, it.images.map((img) =>
+      thumbNode(`tool\n${hub_id}\n${session_id}\n${agent_id || ""}\n${it.id}\n${img.index}`, img.label,
+        () => invoke("tool_image", { hubId: hub_id, sessionId: session_id, agentId: agent_id || null, toolUseId: it.id, index: img.index }))));
   }
 
   function imageChips(text) {
@@ -507,7 +523,8 @@ const Transcript = (() => {
           h("span", { class: "tool-name" }, it.name),
           h("span", { class: "tool-target" }, it.target),
           label ? h("span", { class: `tool-state ${it.state}` }, label) : null,
-          h("span", { class: "chev" }, "›")));
+          h("span", { class: "chev" }, "›")),
+        toolImages(it));
       if (open) {
         if (it.input) node.append(h("div", { class: "io-label" }, "Input"), h("pre", { class: "io" }, it.input));
         node.append(h("div", { class: "io-label" }, "Output"),
