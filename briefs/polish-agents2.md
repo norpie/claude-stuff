@@ -140,7 +140,7 @@ socket proxy for the fixtures (`/tmp/pa2/proxy.log`, the run of 12:01).
      the coordinator form and an unknown `from`.
    - Check: lint and tests pass.
 
-4. **App: the page** (items 9, 11's look, the images, 12, and the state word). Files:
+4. **App: the page** (items 9, 11's look, the images, 12, and the state word; done, `dca4ce6`). Files:
    `crates/claude-app/ui/agents.js`, `app.js`, `transcript.js`, `style.css`. Not `gen/`. No hint prose
    (polish decision 2); existing palette variables only.
    - 9: `agents.js` `render` passes `null` to `replaceChildren` when the tree is empty, which prints `null`;
