@@ -18,7 +18,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `notify2` stage 2, hub notifications (`briefs/notify2-s2-hub.md`), from 19:19.
+- Workers: `notify2` stage 2, hub notifications (`briefs/notify2-s2-hub.md`), from 19:19; `polish` item 23, images Claude reads (`briefs/polish-images.md`), from 19:32.
 
 ## Problems
 
@@ -46,7 +46,7 @@
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
 - `notify2` notifications through the app: active; stage 1 done (S24 checks wait on you), stage 2 in progress (`plans/notify2.md`)
-- `polish` the app from use: active; items 1–22 done; open bits in its log; waits on you to call it done or add more (`plans/polish.md`)
+- `polish` the app from use: active; items 1–22 done, 23 in progress (`plans/polish.md`)
 - `spend` expected usage and per-session cost: draft, after `notify2` stage 2 (`plans/PLAN.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
