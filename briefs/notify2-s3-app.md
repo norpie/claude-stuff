@@ -155,7 +155,7 @@ with me (runs on the phone).
 
 ## Findings
 
-### Step 1 (coder), 20:08
+### Step 1 (coder)
 
 `a4c60c8`: `notifications.rs` as specified, 12 tests, 607 pass, lint clean (coder's run). Reviewed. Its
 choices: the store is a JSON array of whole posts; a corrupt file loads empty; cap drops without
@@ -163,7 +163,7 @@ cancelling; `looking` applies to snapshot posts too; kind `other` posts as `noti
 percent-encoded (uuids and `toolu_` ids need none). A save error goes to `eprintln!`, which goes nowhere
 on Android: step 2 routes it to `keepalive::log`.
 
-### Step 2 (coder), 20:17
+### Step 2 (coder)
 
 `529a4dc`: `Hubs::{set_foreground, take_notification_changes, repost, answer_choice, watch}`, `Choice`,
 `HubKey.watching`, `SessionView.watched`, the store's errors to logcat; 3 wire tests in `tests/hubs.rs`
@@ -172,3 +172,14 @@ answered by `answer_choice` and cancelled). 610 pass, lint clean (coder's run). 
 `watched` changes only on the hub's `Watching` reply; `looking` read before the hubs lock (lock order with
 `open_transcript`); a hub loaded from saved credentials gets its `run_id` at its first `Welcome`, without a
 resend. Not tested: `repost`, the re-watch after a hub restart (checked live in step 5).
+
+### Step 3 (coder), landed by 20:09
+
+`7c4dc3f`: `Notices.kt` (channels, drawing, `restate` through `recoverBuilder` of the active
+notification, so it works in a bare process), `NotifierPlugin.kt` (handler, `post`, `cancel`,
+foreground on `onResume`/`onPause`), `AnswerReceiver.kt`, `MainActivity` asks `POST_NOTIFICATIONS` once
+with the local-network one, manifest and strings; `src/notifier.rs` (plugin glue, answer to
+`answer_choice`, `repost` on error; the desktop logs), `lib.rs` drains the changes each pass and has
+`watch`. 611 pass, lint clean, APK built (coder's run). Reviewed. Its choices: an error replaces the sub
+text; request codes `tag.hashCode()*4 + index` (broadcast and activity intents don't collide); small icon
+`stat_notify_chat`; a foreground event before the handler is set is lost (Rust starts with foreground on).
