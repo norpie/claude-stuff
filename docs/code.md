@@ -41,6 +41,8 @@
   Mod 0.5.0 also sends the session's slash commands (non-built-ins, skills by the usage breakdown, an allow
   list of built-ins) when they change, runs `/name args` prompts through `$.command.run`, and allows `Read` of
   exactly the image paths the hub handed it (a day) in a `tool.check`.
+  Mod 0.6.0: an agent's compaction point also takes its definition's `autoCompactWindow` (frontmatter of
+  `.claude/agents/<type>.md` from the agent's cwd up to the repo root, then the config dir's).
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
@@ -55,7 +57,9 @@
     the last settled ones (`ask`, `ask_status`, `ask_ended`, `answer`, `AnswerError`); a question is abandoned
     on a dropped ask, a new mod copy's hello, the session's end, or 10 s with no ask. Also each session's
     last 64 commands (`command`, `take_commands`, `take_command_changes`, `recent_commands`); `sweep` refuses
-    ones not taken in 30 s and loses ones taken with no word in 60 s. Each session's last slash command list; `live_sessions`.
+    ones not taken in 30 s and loses ones taken with no word in 60 s. Each session's last slash command list; `live_sessions`. A turn start reopens an agent that had ended (a resume: `ended_ms` and
+    `report_status` cleared, status `running`); a note is refused `agent_gone` only for a final status; a
+    session's end marks its open agents `ended`.
   - The library's `server` feature (default) gates the daemon, `watch` and the binary; without it the library
     is `protocol`, `pairing` and `client`, and builds for Android.
   - `src/pairing.rs`: the pairing payload (`claude-hub://pair?...`), `Pairing::parse`/`to_uri`, `Fingerprint`.
@@ -112,7 +116,8 @@
     `resume <root> <path>|- <id> [<model>]`, `slash <session>`, `image <session> <file> [<text>]`.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
-  window of the same page. `icons/icon.png` the source of the icons.
+  window of the same page. `icons/icon.png` the source of the icons. `tests/fixtures/resumed-agent.jsonl` the mod's hello and batches from a
+    session whose sub-subagent is resumed.
   - `src/lib.rs`: the entry point (`run`, also the desktop binary's); the Tauri commands; the `board`
     (coalesced, 100 ms), `transcript`, `link` and `usage` events; deep links `claude-app://session/<id>[?q=<question>]`;
     the barcode-scanner plugin on Android.
@@ -140,7 +145,9 @@
   - `src/transcript.rs`: rows per conversation and the page's transcript items (tool pairing, agent reports,
     questions, markdown to HTML); what lies before a conversation's first kept row (`Older`), the request
     for the next older page (`ask_older`, skipping rows no transcript has), the merge of a page by uuid
-    (`apply_page`); a session with no file yet (`unknown_session`) is at its start.
+    (`apply_page`); a session with no file yet (`unknown_session`) is at its start. `Speaker` and `from` on `Item::Prompt`/`Item::Report`: a subagent's
+    prompts are its supervisor's; messages between agents are prompts from their sender, shown once; a
+    sub-subagent's notice copied into the main queue is left out.
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
     the default network, and the logcat lines (tag `claude-app`).
@@ -154,8 +161,11 @@
     (`#usage`: the desktop window's hero, chart, pace and projects copied from
     `crates/claude-usage-app/ui/app.js`, one tab per account, what each machine sent); `agents.js` the agent
     tree (`#agents/<hub>/<session>`: the lead's context against its compaction point, every agent nested with
-    state, run time, model, tokens and context), opened from the transcript header. Each screen scrolls inside
+    state, run time, model, tokens and context), opened from the transcript header. `go(hash)` in `app.js` keeps one chain, session → tree → agent (push
+    deeper, back to one below, replace across); `transcript.js` speaker tags and image chips for
+    `[Image: <path>]` lines. Each screen scrolls inside
     its own element, since the WebView draws a scrollbar for page scrolling.
+  - `tests/fixtures/agents.jsonl`: a recorded supervisor-and-sub session for the speaker tests.
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
     recorded session's events for the transcript tests; also browsing, a folder and a start against a hub with
     a stand-in tmux.

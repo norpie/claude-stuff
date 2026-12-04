@@ -36,15 +36,15 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - [x] 8. **Queued prompt shown twice.** A prompt queued during a turn stays in the transcript as "queued" after
   it has been sent, so it shows twice: User (queued) "hi", Claude's tool calls, User "hi". The queued row
   should give way to the sent one. App, maybe the hub's command state.
-- [ ] 9. **"null" on an empty agent tree.** A session with no subagents shows `null` under the lead's card.
-- [ ] 10. **Agents shown done while they work.** A sub-subagent building and running commands shows `done`
+- [x] 9. **"null" on an empty agent tree.** A session with no subagents shows `null` under the lead's card.
+- [x] 10. **Agents shown done while they work.** A sub-subagent building and running commands shows `done`
   while its supervisor shows `waiting` on it.
-- [ ] 11. **Who is speaking.** A subagent's transcript doesn't mark its supervisor's messages, and the lead's
+- [x] 11. **Who is speaking.** A subagent's transcript doesn't mark its supervisor's messages, and the lead's
   doesn't mark the notices and results from its agents.
-- [ ] 12. **No endless back stack.** Session, agent tree and an agent's transcript link to each other, and each
+- [x] 12. **No endless back stack.** Session, agent tree and an agent's transcript link to each other, and each
   hop pushes a screen, so Back walks through a loop. Always session → tree → one agent; going up returns to
   the screen already there.
-- [ ] 13. **An agent's own compaction point.** The tree shows a worker at `/ 467k`, the opus lead's point,
+- [x] 13. **An agent's own compaction point.** The tree shows a worker at `/ 467k`, the opus lead's point,
   though `worker.md` sets `autoCompactWindow: 350000`; the mod's estimate reads only the model and the
   user's settings, never the agent's definition.
 
@@ -58,3 +58,4 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-04 01:41 Items 2 and 6 landed (`briefs/done/polish-agents.md`): the hub carries each agent's context and tokens and the lead's context with its compaction point (mod 0.4.0; older hubs still take its batches); the app has an agent tree screen from the transcript header, the lead's context bar against the compaction point, nesting checked live two levels deep. The compaction point: the user's settings cap it at 350k (500k for opus) less a 33k buffer, so a haiku lead shows 317k; an agent's is estimated. Open: a running agent the app hasn't seen busy shows no state word; a note to a waiting agent is refused `agent_gone` (the hub ends it at its report); an agent still waiting when its session ends stays `waiting`.
 - 2026-12-04 11:41 Items 3, 5, 7 landed (`briefs/done/polish-sessions.md`), checked on the Note20 against a temp hub: a Projects card and a project screen with Continue and past sessions (resume keeps the session id; a live session opens its transcript instead); images picked on the phone reach Claude as files it may `Read` (scaled to 1568 px, 4 per prompt, 5 MB); a `/` menu of the session's commands and skills from the mod (0.5.0), a picked command runs. The worker specced it and a Sonnet coder built steps 2–6. Open: a prompt's bubble shows `[Image: <path>]` as text; terminal-only plugin commands (`/diff`) are offered; `/clear` isn't; the first projects listing reads every transcript once (not timed); image paste not tried on the phone.
 - 2026-12-04 11:55 Items 9–11 from the user, with screenshots; started with the image bubble from 3/5/7's open list (`briefs/polish-agents2.md`).
+- 2026-12-04 12:21 Items 9–13 landed (`briefs/done/polish-agents2.md`), checked on the Note20 against a temp hub. Cause of 10: the hub kept an agent's first `ended_ms` and report after a `SendMessage` resume, so the app counted it finished; a turn start now reopens it. Also: notes to `waiting` agents go through, a session's end closes its agents, an unseen running agent says `running`. Speaker tags on supervisor and agent messages; image chips; one navigation chain; mod 0.6.0 reads an agent definition's `autoCompactWindow` (checked live: Claude Code honours it). Open: thumbnails (no image fetch from the hub), busy state after a reconnect waits for the next turn, a repeated identical message shows once, plugin agents' definitions aren't read, a note to a `waiting` agent not tried live.
