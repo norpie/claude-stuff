@@ -44,6 +44,9 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - [ ] 12. **No endless back stack.** Session, agent tree and an agent's transcript link to each other, and each
   hop pushes a screen, so Back walks through a loop. Always session → tree → one agent; going up returns to
   the screen already there.
+- [ ] 13. **An agent's own compaction point.** The tree shows a worker at `/ 467k`, the opus lead's point,
+  though `worker.md` sets `autoCompactWindow: 350000`; the mod's estimate reads only the model and the
+  user's settings, never the agent's definition.
 
 ## Left open
 
