@@ -68,7 +68,7 @@ defined in `.claude/agents/` with their model, effort and isolation, so spawning
 | A worker's spec, built step by step in one worktree and build | `coder` (started by the worker, not the lead) |
 | A planned stage: implementation with its tests in a worktree | `worker` |
 | Something that isn't going well (the signs are in `AGENTS.md`), or a design question with no clear answer | `investigator`; `investigator-fallback` once the investigator's model has run out of usage |
-| What to do next, from the state and history, with no runs: a choice between directions, a milestone's end, or several merged items that haven't moved whatever the plan measures progress by | `strategist` (read-only) |
+| What to do next, from the state and history, with no runs: a choice between directions, a milestone's end, or several merged items that haven't moved whatever the plan measures progress by | `strategist` (read-only); `strategist-fallback` once the strategist's model has run out of usage |
 
 - **Work goes to a role by its kind**, not by which model has usage left: spending the strongest model on
   scoped work leaves none for the hard faults later.

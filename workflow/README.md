@@ -15,8 +15,8 @@ Problems that stay stuck go to an investigator on a stronger model.
 | `plans/PLAN.md` | `plans/` | The milestones by id, each with its needs, optional needs, exit, state and what was done |
 | `plans/TEMPLATE.md` | `plans/` | The shape of a milestone's file, `plans/<id>.md`: its stages, the user's decisions, what it left open, and a timed log |
 | `briefs/TEMPLATE.md` | `briefs/` | The shape of a brief handed to an agent; finished ones move to `briefs/done/` |
-| `.claude/agents/*.md` | `.claude/agents/` | The roles: `triage`, `chore`, `coder`, `worker`, `investigator`, `investigator-fallback`, `strategist` (read-only; ranks what to do next) |
-| `.claude/hooks/spawn-helpers-only.sh` | `.claude/hooks/` | Set as a PreToolUse hook in the worker, investigator and strategist definitions: they may start only `coder`, `chore` and `triage`. Frontmatter hooks run only once the folder is trusted, and not in `claude -p` |
+| `.claude/agents/*.md` | `.claude/agents/` | The roles: `triage`, `chore`, `coder`, `worker`, `investigator`, `strategist` (read-only; ranks what to do next), and a `-fallback` of each of those two on a second model |
+| `.claude/hooks/spawn-helpers-only.sh` | `.claude/hooks/` | Set as a PreToolUse hook in the worker, investigator and strategist definitions and their fallbacks: they may start only `coder`, `chore` and `triage`. Frontmatter hooks run only once the folder is trusted, and not in `claude -p` |
 | `.claude/skills/reflect/` | `.claude/skills/reflect/` | `/reflect`: reviews a past session from its logs and proposes rule changes |
 | `tools/seed-build.sh` | `tools/` (optional) | Copies the main checkout's build output into a new worktree by reflink |
 | `tools/checkin.sh` | `tools/` (optional) | The lead's check-in: files two worktrees both changed, worktrees and `worktree-*` branches already in `main`, free disk; prints nothing when all is well |
@@ -29,7 +29,7 @@ Problems that stay stuck go to an investigator on a stronger model.
 2. Start with `triage` and `worker`. Add `coder`, `chore`, the investigator and the worktree cleanup rules once more than
    one agent runs at a time.
 3. Edit the models in `.claude/agents/` to what the account has. The investigator gets the strongest model at
-   high effort; the fallback is for when that model's usage runs out.
+   high effort; the fallbacks are for when that model's usage runs out.
 4. Keep `tools/lock.sh` and the run-queue section of `AGENTS.md` only if the repo has a resource two sessions
    can't use at once. `tools/seed-build.sh` only pays when a full build is slow or large and the file system
    supports reflinks (Btrfs, XFS).
