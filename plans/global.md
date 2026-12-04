@@ -34,7 +34,7 @@ learned.
 
 ## Stages
 
-1. **Shared roles at user level** (done but for the deploy). Exit: a session in a repo with no `.claude/agents` lists the roles, and a
+1. **Shared roles at user level** (done). Exit: a session in a repo with no `.claude/agents` lists the roles, and a
    worker's Agent call for anything but `coder`, `chore` or `triage` is refused.
    - [x] `strategist-fallback` here and in the template; the strategist in the template (`77a335b`)
    - [x] one copy of the agents, this repo's (the newer); the template's removed
@@ -43,7 +43,7 @@ learned.
      `~/.claude/skills/reflect` (the old `agents`, `agents2` deleted, user 12-05)
    - [x] `checkin.sh`, `lock.sh` packaged as `workflow-checkin`, `workflow-lock`; `programs.claude-workflow`
      in the home-manager module
-   - [ ] `programs.claude-workflow.enable = true;` in `~/repos/nix` and a deploy (the user's)
+   - [x] `programs.claude-workflow.enable = true;` in `~/repos/nix` and a deploy (the user's; on PATH by 12-05 00:30)
    - [x] this repo's copies removed
 2. **Shared rules by import** (done). Exit: a fresh session here shows the import in `/memory` and quotes a shared
    rule it no longer has in `AGENTS.md`.
@@ -51,7 +51,7 @@ learned.
    - [x] `~/.claude/workflow` linked (the whole `workflow/`, so `/install-workflow` finds the templates there)
    - [x] this repo's `AGENTS.md` and `LEAD.md` cut to the project part
    - [x] the agents and `/reflect` point at the shared rules
-3. **`/install-workflow`.** A user-level skill. In a fresh repo: the project's `AGENTS.md` with the import, the
+3. **`/install-workflow`** (done). A user-level skill. In a fresh repo: the project's `AGENTS.md` with the import, the
    `CLAUDE.md` link, `STATUS.md`, `plans/`, `briefs/`, `.claude/worktrees/` in `.gitignore`; commands found from
    the build files (Cargo, flake, package.json, Makefile) and asked for when they can't be; shared resources
    asked for; the user settings' env checked. In a repo with a copy: the project part kept, each local rule
@@ -83,3 +83,14 @@ learned.
   lead is told to read both. A fresh session asks once to allow the import from outside the repo; once allowed,
   it quoted the lock rule, which is only in `RULES.md` now. STATUS.md not updated: the user expects it to be
   replaced by the queue plan.
+- 2026-12-05 00:38 Stage 3. `claude-config/skills/install-workflow/`: `SKILL.md` (fresh install, converting a copy,
+  re-run) and `check.py`, which prints what is missing or has drifted and nothing when all is in sync, so a
+  re-run's "nothing to report" doesn't rest on the model's judgement. Against the other repos it reports
+  keyboard's template placeholders never filled in, both repos' copied shared sections, `LEAD.md` sections,
+  old tool scripts and five or seven differing project agents, and tandem's missing plan and brief templates.
+  Scratch Cargo repo, Sonnet session from tmux: one `AskUserQuestion` call of four (project paragraph,
+  commands, code map, shared resources), recommended answers taken, one commit, `check.py` empty; a second run
+  in a fresh session changed nothing. It had left the template's example entries in `STATUS.md` and `PLAN.md`
+  and claimed no known skips without running the tests; the skill now says otherwise for both. Sessions started
+  from tmux need `--verbose --dangerously-skip-permissions` spelled out: the user's `claude` alias is in fish's
+  interactive config, which `fish -c` doesn't load.
