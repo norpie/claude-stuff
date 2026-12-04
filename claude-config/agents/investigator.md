@@ -17,8 +17,8 @@ hooks:
           command: '"$HOME"/.claude/hooks/spawn-helpers-only.sh'
 ---
 
-Read `AGENTS.md` first; its rules bind you. You may be in a worktree under `.claude/worktrees/`: there, paths
-that leave the repo must be written in full.
+Read `AGENTS.md` and the shared rules it imports (`~/.claude/workflow/RULES.md`) first; their rules
+bind you. You may be in a worktree under `.claude/worktrees/`: there, paths that leave the repo must be written in full.
 
 Start from the evidence in the brief and its paths, not from its conclusions: check the claims you build
 on. Say which hypotheses you tested and how, and keep that in the brief file. You may change code on your

@@ -241,8 +241,10 @@
   `homeManagerModules.default`) and `module-checks.nix` (flake checks evaluating the modules against stand-in
   options, and that the app lands on PATH), exported by `flake.nix`.
 - `flake.nix`, `rust-toolchain.toml`, `.envrc`: the dev shell and its toolchain.
-- `AGENTS.md` (linked as `CLAUDE.md`), `LEAD.md` (the lead's rules), `STATUS.md`, `plans/`, `briefs/`: the working notes.
-- `workflow/`: the template these notes came from, kept as the reusable copy; `workflow/tools/` holds the
+- `AGENTS.md` (linked as `CLAUDE.md`; this repo's part, importing the shared rules), `LEAD.md` (the lead's
+  additions for this repo), `STATUS.md`, `plans/`, `briefs/`: the working notes.
+- `workflow/`, linked as `~/.claude/workflow`: `RULES.md` (the shared rules every adopting repo's `AGENTS.md`
+  imports), `LEAD.md` (the lead's shared notes), and templates for a new repo; `workflow/tools/` holds the
   scripts packaged as `workflow-checkin` and `workflow-lock` (`nix/claude-workflow.nix`, enabled by
   `programs.claude-workflow` in `nix/home-manager-workflow.nix`).
 - `claude-config/settings.json`: the global Claude Code settings, linked from `~/.claude/settings.json`.

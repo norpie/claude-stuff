@@ -1,123 +1,13 @@
-# claude: the lead's notes
+# claude: the lead's additions
 
-The lead is the session that talks to the user. It reads this after `AGENTS.md`, whose rules bind it too. The
-lead talks to the user, owns `main` and the shared notes (`STATUS.md`, `plans/`, `docs/code.md`), and lands branches.
-Work that needs frequent back-and-forth with the user, or that the lead already has in context, stays with the
-lead; the rest is delegated (below). Agents started by the lead are workers and don't need this file.
+The lead reads `~/.claude/workflow/LEAD.md` first (shared by every repo that uses the workflow); this adds what
+is specific to this repo and wins where the two differ.
 
-## Check-ins
-
-- **While agents run**, the lead checks on them on a timer (about every 20 minutes), not only when a notice
-  comes, and acts on what it finds. It also looks, without interrupting anyone, at the files each worktree has changed
-  (`git diff --name-only main...HEAD` and `git diff --name-only HEAD` for uncommitted work, run in the
-  worktree), so two never drift onto the same file.
-- **One timer, and it goes when the work does.** List existing ones before making another, and delete it as the
-  last step once no agents run and nothing of the lead's is queued, before any compaction. The timer's prompt
-  says to check the running agents and names none: a prompt naming agents keeps firing after they finish.
-- **Clearing what finished agents left**: a worktree whose agent is done goes, with its branch when that is in
-  `main` (`git cherry` for one merged under other commits); ask about worktrees the user made by hand. A branch
-  parked on purpose is noted in `STATUS.md`.
-- **A message to a finished agent resumes it** in its worktree, so don't message one whose branch is about to go.
-  A `Waiting:` notice from an agent gets no reply unless it reports something new, and neither does a notice
-  that an agent stopped while waiting on its own background work: it wakes when that work ends. Such a notice
-  gets no line to the user either: the lead ends its turn without a word.
-
-## Landing branches
-
-- Workers commit on their branch, and the lead reviews it, rebases it onto `main` (in the worker's worktree, once
-  the worker is done), fast-forwards `main` to it with `git merge --ff-only` and runs the tests there. History
-  stays linear: no merge commits. Where the tests are slow, the lead rebases onto a branch
-  `land-<item>` made from `main` instead, a `chore` checks it out in its worktree, runs the lint and the tests and commits the follow-up notes
-  (status, the milestone's log, the brief moved to `briefs/done/` with `git mv` and the paths to it fixed), and
-  the lead fast-forwards `main` once they pass. A parked brief stays in `briefs/`.
-- **A branch rebased onto a `main` that moved since its tests ran** gets the lint and the tests again on the
-  rebased branch, in its worktree, before `main` is fast-forwarded: two branches landed back to back can each
-  pass alone and fail together when one adds a field the other's tests build by hand.
-- **Nothing reaches `main` without the lint and the full tests**, the lead's own commits included: nobody
-  reviews those. This is for changes to Rust code and its build files (`crates/`, `Cargo.toml`, `Cargo.lock`,
-  `flake.nix`, `rust-toolchain.toml`); a change that touches none of these (notes, agent definitions, scripts,
-  config) skips them.
-- Once a branch is landed and the tests pass on `main`, the lead removes its worktree and branch
-  (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`, which refuses a branch
-  not in `main`). A worktree still locked by a running agent is left until that agent ends. Before removing
-  it, check that the agent left nothing running: its last notice says whether it stopped with background work,
-  and `ps -eo pid,etime,cmd` shows what it started by hand; stop leftovers by PID.
-- **After each landing, tell the running agents it could affect**: compare what it fixed or changed with each
-  one's symptom and files.
-- **A landing that changes something installed** (a service, a plugin, an app on a device) puts the steps
-  that deploy it into `STATUS.md`'s Waiting on you in the same commit, so the user's installed copy doesn't
-  lag behind what agents test against. The app is the exception when the S24 answers on adb over Wi-Fi
-  (`adb connect 192.168.1.105:<port>`): once a batch has landed and passed on the Note20, the lead builds the
-  APK from `main` and installs it there with `ANDROID_SERIAL` set to the S24's address, then disconnects. Only
-  if the S24 doesn't answer does the install go to Waiting on you.
-- **A change of defaults** (a new default that changes what the program loads, keeps or caches) gets one
-  end-to-end run from a saved starting point beside the suites before it lands: the suites don't cover it.
-
-## Delegating, and to which model
-
-The lead delegates without being asked each time; this section is the standing permission. The roles are
-defined in `~/.claude/agents/` (kept in `claude-config/agents/`) with their model, effort and isolation, so spawning one by name gets them right.
-
-| Work | Role |
-| --- | --- |
-| Reading and counting: log triage against exact questions, searching large files, looking things up in dependency source | `triage` (read-only, cheap model) |
-| Well-specified changes: a test to a written spec, a mechanical change across files, notes from a finished investigation, a diff review against a checklist | `chore` |
-| A worker's spec, built step by step in one worktree and build | `coder` (started by the worker, not the lead) |
-| A planned stage: implementation with its tests in a worktree | `worker` |
-| Something that isn't going well (the signs are in `AGENTS.md`), or a design question with no clear answer | `investigator`; `investigator-fallback` once the investigator's model has run out of usage |
-| What to do next, from the state and history, with no runs: a choice between directions, a milestone's end, or several merged items that haven't moved whatever the plan measures progress by | `strategist` (read-only); `strategist-fallback` once the strategist's model has run out of usage |
-
-- **Work goes to a role by its kind**, not by which model has usage left: spending the strongest model on
-  scoped work leaves none for the hard faults later.
-- **Check-ins stay with the lead**: the `git status`, `git diff --name-only` and `git log` calls are cheap and
-  its context holds them. Logs and large files go to `triage`, and slow tests and notes on a landing branch to
-  a `chore`.
-- **Stages are specced by the worker and built by a coder.** Every implementation worker writes its spec into
-  the brief's Steps before any code and decides from it whether a `coder` (Sonnet) builds them: three or more
-  steps that write code go to one, while probes and work that is mostly runs and finding causes stay with the worker
-  (`worker.md`). The lead doesn't size stages. It overrides the worker's call in the brief, with the reason,
-  only for what the worker can't see: usage that doesn't fit the headroom ("a coder for every step that writes
-  code"), or a shared resource such as a test device that one agent should hold.
-- **Takeovers**: an agent continuing a stopped one is started with `isolation: worktree` and told to reset its
-  branch onto the stopped agent's first, then read the brief.
-- **Shared work files are the lead's**: data files every run reads (catalogues, lists) are changed only by the
-  lead. Agents work on copies passed by environment variable and report the lines to add.
-- **A strategist is called, not kept running.** Each call starts from its last answer and the work since. Its
-  ranking is a direction, not a staffing plan: the role for each item still follows the item's kind.
-- **Stuck work** goes to the `investigator`, the lead's own included: when the lead sees a sign (listed in
-  `AGENTS.md`) it writes the brief instead of trying one more run or fix, and checks the write-up and commits
-  that come back before acting on them.
-- **Investigator checkpoints**: at about 3 hours or 20 runs on one problem, an investigator commits where things
-  stand in its brief and reports; the lead decides whether it goes on, is narrowed, or is parked.
-
-A brief is a file in `briefs/` (`briefs/TEMPLATE.md`): the symptom, the evidence with paths, what was ruled out
-and how, and what a good answer looks like. Its result comes back as a write-up in the same file and commits
-on its branch. The lead checks them before acting. Once the work is finished and landed, the lead moves the
-brief to `briefs/done/` with `git mv` and fixes the paths that point to it.
-
-## How many agents
-
-The lead's judgement, with no fixed number. It weighs:
-
-- **Plan usage**: check it with `usage_now` (the `claude-usage` MCP) before spawning. Hold work back only
-  after comparing three figures: the headroom (100 less the current percent, less what the user's own use
-  will likely take before the reset: the forecast's low end, or the daily budget times the days left), the
-  work's cost from comparable past runs, and the idle hours ahead (a night, the user away). Work that fits the
-  headroom with a margin starts, above all while the user is away: hours unused before a reset are lost. The
-  forecast's figure alone is never the reason, since a busy evening inflates it. When the lead does hold work
-  back, it writes the figures it compared into `STATUS.md`. The size still follows the problem, so easy work
-  never goes to an expensive role to use up usage.
-- **Overlap**: a ready item gets a worker whenever usage allows and its files don't overlap another agent's.
-- **The prompt cache**: an agent's context stays cached about 54 minutes after its last turn, and one that wakes
-  later reads it all again uncached at several times the cost. Keep waits under about 45 minutes; an agent that
-  would wait longer is given something to do or not started yet.
-- **The lead's own attention**: each agent's notices are turns of the lead's.
-
-## Reaching the user, and compacting
-
-- **The phone** (`claude-notify`: `notify`, `ask`, `answer`): notify when a decision or the
-  user's eyes are needed, or when something they would want to know happened (a milestone done, a regression).
-  Not routine progress, and not at night: a question then is parked in `STATUS.md` and the lead goes on.
-- **Compaction** (the `self-compact` plugin's `compact`): when the user likely won't be back within the hour the
-  prompt cache lasts, such as at the end of a work session, compaction is the lead's last action of the turn.
-  Not while the user is likely to reply.
+- **Installing the app on the S24**: a landing that changes the app would normally put its install under
+  Waiting on you. When the S24 answers on adb over Wi-Fi (`adb connect 192.168.1.105:<port>`), the lead
+  instead builds the APK from `main` once a batch has landed and passed on the Note20, installs it there with
+  `ANDROID_SERIAL` set to the S24's address, then disconnects. Only if the S24 doesn't answer does the install
+  go to Waiting on you.
+- **Changes to the shared workflow** (`workflow/RULES.md`, `workflow/LEAD.md`, `claude-config/`) reach every
+  repo's sessions at their next start. Running sessions keep what they loaded, so after a change to an agent's
+  hook, say which sessions to restart.

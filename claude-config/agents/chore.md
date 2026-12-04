@@ -11,8 +11,8 @@ isolation: worktree
 disallowedTools: Agent
 ---
 
-Read `AGENTS.md` first; its rules bind you. You may be in a worktree under `.claude/worktrees/`: there, paths
-that leave the repo must be written in full.
+Read `AGENTS.md` and the shared rules it imports (`~/.claude/workflow/RULES.md`) first; their rules
+bind you. You may be in a worktree under `.claude/worktrees/`: there, paths that leave the repo must be written in full.
 
 Do exactly what the brief asks. If the brief turns out to need a design decision, stop and report the
 question instead of deciding it. Run the lint and the tests the brief names, commit on your branch, and report

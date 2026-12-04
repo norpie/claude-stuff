@@ -5,7 +5,8 @@ disable-model-invocation: true
 argument-hint: "[time window or session, e.g. 'last night 23:00-10:00']"
 ---
 
-Reflect on how the workflow in `AGENTS.md` worked during a past session: what the lead delegated, how the
+Reflect on how the workflow in `AGENTS.md`, the shared rules it imports (`~/.claude/workflow/RULES.md`) and the
+lead's notes (`~/.claude/workflow/LEAD.md`, and the repo's `LEAD.md` if it has one) worked during a past session: what the lead delegated, how the
 agents did, where time and the lead's context went, and which rules should change. The user names the window
 in `$ARGUMENTS`; if they don't, take the most recent long session other than this one and say which one you
 took.
@@ -41,7 +42,8 @@ Back each point with times, run names or commits.
 
 Give the reflection in the conversation, in the user's writing style (`~/.claude/CLAUDE.md`): a short verdict,
 a table of the agents, what worked, what didn't, and proposed changes. Changes to `AGENTS.md`, the agents or
-this skill are proposals until the user says to make them. The agents and this skill are shared by every repo
-and live in `/home/norpie/repos/claude/claude-config/`, linked from `~/.claude/`. Make changes in a worktree of
+this skill are proposals until the user says to make them. The shared rules, the lead's shared notes, the agents
+and this skill are shared by every repo and live in `/home/norpie/repos/claude/` (`workflow/` and
+`claude-config/`), linked from `~/.claude/`. Make changes in a worktree of
 the repo that holds the file (`git worktree add -b worktree-<name> .claude/worktrees/<name> main`) so the lead's
 `main` is left alone, commit there, and tell the user the branch to have that repo's lead merge.

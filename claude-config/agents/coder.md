@@ -10,8 +10,8 @@ isolation: worktree
 disallowedTools: Agent
 ---
 
-Read `AGENTS.md` first; its rules bind you. You are in a worktree under `.claude/worktrees/`: paths that leave
-the repo must be written in full.
+Read `AGENTS.md` and the shared rules it imports (`~/.claude/workflow/RULES.md`) first; their rules
+bind you. You are in a worktree under `.claude/worktrees/`: paths that leave the repo must be written in full.
 
 A worker starts you with its brief's path, its branch and a step number. The brief's Steps section is your
 spec: each step names the files it may touch and the check that ends it.

@@ -1,7 +1,10 @@
-# <project>: the lead's notes
+# Lead and workers: the lead's notes
 
-The lead is the session that talks to the user. It reads this after `AGENTS.md`, whose rules bind it too. The
-lead talks to the user, owns `main` and the shared notes (`STATUS.md`, `plans/`, `<docs/code.md>`), and lands branches.
+The lead is the session that talks to the user. It reads this after `AGENTS.md` and the shared rules it imports,
+which bind it too, and then the repo's own `LEAD.md` if there is one, which adds to this and wins where they
+differ. This file is shared by every repo that uses the workflow: it lives in
+`/home/norpie/repos/claude/workflow/LEAD.md`, linked as `~/.claude/workflow/LEAD.md`. The lead talks to the
+user, owns `main` and the shared notes (`STATUS.md`, `plans/`, the code map `AGENTS.md` names), and lands branches.
 Work that needs frequent back-and-forth with the user, or that the lead already has in context, stays with the
 lead; the rest is delegated (below). Agents started by the lead are workers and don't need this file.
 
@@ -37,24 +40,24 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   pass alone and fail together when one adds a field the other's tests build by hand.
 - **Nothing reaches `main` without the lint and the full tests**, the lead's own commits included: nobody
   reviews those. This is for changes to the code and its build files (the list is in `AGENTS.md`); a change
-  that touches none of these (notes, agent definitions, scripts, config) skips them. <Incident: code commits
-  made straight to `main`, two of them fixing the first.>
+  that touches none of these (notes, agent definitions, scripts, config) skips them. In tandem, code commits
+  made straight to `main` needed two more commits to fix the first.
 - Once a branch is landed and the tests pass on `main`, the lead removes its worktree and branch
   (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`, which refuses a branch
   not in `main`). A worktree still locked by a running agent is left until that agent ends. Before removing
   it, check that the agent left nothing running: its last notice says whether it stopped with background work,
   and `ps -eo pid,etime,cmd` shows what it started by hand; stop leftovers by PID.
 - **After each landing, tell the running agents it could affect**: compare what it fixed or changed with each
-  one's symptom and files. <Incident: an agent wasn't told that a merge held its fix and found the same bug
-  half an hour later.>
+  one's symptom and files. An agent that wasn't told a merge held its fix found the same bug again half an
+  hour later.
 - **A landing that changes something installed** (a service, a plugin, an app on a device) puts the steps
   that deploy it into `STATUS.md`'s Waiting on you in the same commit, so the user's installed copy doesn't
   lag behind what agents test against.
 - **A change of defaults** (a new default that changes what the program loads, keeps or caches) gets one
   end-to-end run from a saved starting point beside the suites before it lands: the suites don't cover it.
 - **Before asking the user to look at or try something**, build it in the main checkout and check the build's
-  time against the landing. <Incident: a user checked a fix on a build older than the fix and saw the bug still
-  there.>
+  time against the landing. The user once checked a fix on a build older than the fix and saw the bug still
+  there.
 
 ## Delegating, and to which model
 

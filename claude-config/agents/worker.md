@@ -15,8 +15,8 @@ hooks:
           command: '"$HOME"/.claude/hooks/spawn-helpers-only.sh'
 ---
 
-Read `AGENTS.md` first; its rules bind you. You may be in a worktree under `.claude/worktrees/`: there, paths
-that leave the repo must be written in full.
+Read `AGENTS.md` and the shared rules it imports (`~/.claude/workflow/RULES.md`) first; their rules
+bind you. You may be in a worktree under `.claude/worktrees/`: there, paths that leave the repo must be written in full.
 
 Work from the brief file you are given; keep your findings, decisions and results in it as you go, so that someone
 else can pick the work up from it and a context compaction loses nothing you would have to re-run. Before reporting, stop every process you started (daemons and servers from live runs), by PID. Commit in logical pieces on your branch. Lint before each commit. Message the lead
@@ -28,7 +28,7 @@ out, a fix that didn't hold in the next run, three runs in a row with nothing ne
 had to take back. Before reporting, write the problem up in your brief file as an investigator's brief (the
 symptom, the evidence with paths, what was ruled out and how, what a good answer looks like) and commit it.
 Don't start an investigator or another worker yourself; the lead decides who takes it on. A `coder`, a
-`chore` or a `triage` you may start, as `AGENTS.md` describes under delegating from a worker.
+`chore` or a `triage` you may start, as the shared rules describe under delegating from a worker.
 
 Before any code, write the spec into the brief's Steps (numbered steps, the files each may touch, the check
 that ends each) and commit it. Then decide who builds the steps, and write that and why as the Steps' last line:

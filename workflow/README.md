@@ -9,8 +9,10 @@ Problems that stay stuck go to an investigator on a stronger model.
 
 | File | Goes to | What it is |
 | --- | --- | --- |
-| `AGENTS.md` | repo root, with `ln -s AGENTS.md CLAUDE.md` | The working notes every session and agent reads first |
-| `LEAD.md` | repo root | The lead's own rules: check-ins, merging, delegating, how many agents, the phone and compaction. `AGENTS.md` tells the lead to read it |
+| `RULES.md` | `~/.claude/workflow/RULES.md` (linked) | The shared rules: plans and status, commits, processes, shared resources, working in parallel, stuck work, settings. Each repo's `AGENTS.md` imports it with `@~/.claude/workflow/RULES.md` |
+| `LEAD.md` | `~/.claude/workflow/LEAD.md` (linked) | The lead's shared notes: check-ins, merging, delegating, how many agents, the phone and compaction. `RULES.md` tells the lead to read it |
+| `AGENTS.md` | repo root, with `ln -s AGENTS.md CLAUDE.md` | The template for the repo's own part: what the project is, the read-first files, commands, project rules, shared resources; it starts with the import |
+| a repo's own `LEAD.md` | repo root (optional) | What the lead does differently in that repo; it adds to the shared `LEAD.md` and wins where they differ |
 | `STATUS.md` | repo root | What the user reads on coming back, one screen at most: finished, in progress, problems, next, waiting on them, milestones |
 | `plans/PLAN.md` | `plans/` | The milestones by id, each with its needs, optional needs, exit, state and what was done |
 | `plans/TEMPLATE.md` | `plans/` | The shape of a milestone's file, `plans/<id>.md`: its stages, the user's decisions, what it left open, and a timed log |
@@ -24,11 +26,13 @@ Problems that stay stuck go to an investigator on a stronger model.
 
 ## Adopting it
 
-1. Copy the repo files in, link `CLAUDE.md` to `AGENTS.md`, and fill in every `<...>` placeholder. The command
-   table and the "read first" order matter most; agents run whatever the table says.
+1. Copy `AGENTS.md`, `STATUS.md`, `plans/` and `briefs/` in, link `CLAUDE.md` to `AGENTS.md`, and fill in every
+   `<...>` placeholder. The command table and the "read first" order matter most; agents run whatever the table
+   says. Keep the import line: it is how the repo gets the shared rules and later changes to them. The first
+   session after adding it asks once to allow the import from outside the repo.
 2. Start with `triage` and `worker`. Add `coder`, `chore`, the investigator and the worktree cleanup rules once more than
    one agent runs at a time.
-3. The roles, hook and `/reflect` are linked into `~/.claude` once per machine (paths in the table), and
+3. `workflow/`, the roles, hook and `/reflect` are linked into `~/.claude` once per machine (paths in the table), and
    `workflow-checkin` and `workflow-lock` come from `programs.claude-workflow.enable` in this flake's
    home-manager module. A repo that needs a role on another model puts its own copy under the same name in
    its `.claude/agents/`, which overrides the shared one.
