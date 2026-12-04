@@ -6,7 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 type Any = any
 
-const MOD_VERSION = '0.8.0'
+const MOD_VERSION = '0.9.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -55,6 +55,19 @@ function resultText(content: Any): string {
     .join('\n')
 }
 
+// A result's base64 images by media type and decoded size; the hub serves the bytes from the transcript.
+function resultImages(content: Any): Array<{ media_type: string; bytes: number }> {
+  if (!Array.isArray(content)) return []
+  const out: Array<{ media_type: string; bytes: number }> = []
+  for (const b of content) {
+    if (b?.type !== 'image' || b.source?.type !== 'base64' || typeof b.source.data !== 'string') continue
+    const data = b.source.data.trimEnd()
+    const padding = /=*$/.exec(data)![0].length
+    out.push({ media_type: String(b.source.media_type ?? ''), bytes: Math.max(0, Math.floor(data.length / 4) * 3 - padding) })
+  }
+  return out
+}
+
 function convertBlock(b: Any): Any {
   switch (b?.type) {
     case 'text':
@@ -64,13 +77,16 @@ function convertBlock(b: Any): Any {
       return { type: 'thinking' }
     case 'tool_use':
       return { type: 'tool_use', id: String(b.id), name: String(b.name), input: cutStrings(b.input) }
-    case 'tool_result':
+    case 'tool_result': {
+      const images = resultImages(b.content)
       return {
         type: 'tool_result',
         tool_use_id: String(b.tool_use_id),
         is_error: !!b.is_error,
         ...cut(resultText(b.content), TEXT_MAX),
+        ...(images.length ? { images } : {}),
       }
+    }
     default:
       return { type: 'other', kind: String(b?.type ?? 'unknown') }
   }
