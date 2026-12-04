@@ -137,10 +137,11 @@ const Agents = (() => {
     const { own, total } = a.spend;
     const kids = a.children.length > 0;
     const fab = fable(total);
-    const text = !kids ? fmtShare(own.all)
-      : folded ? `${fmtShare(total.all)} with agents`
-      : `${fmtShare(own.all)} own · ${fmtShare(total.all)} with agents`;
-    return h("span", { class: "ag-share" }, text,
+    const fig = (v) => h("b", {}, fmtShare(v));
+    const text = !kids ? [fig(own.all)]
+      : folded ? [fig(total.all), " with agents"]
+      : [fig(own.all), " own · ", fig(total.all), " with agents"];
+    return h("span", { class: "ag-share" }, ...text,
       fab != null ? h("span", { class: "half-fable" }, ` · F ${fmtShare(fab)}`) : null);
   }
 

@@ -591,9 +591,10 @@ html.scanning .screen { display: none; }
   display: flex; align-items: center; justify-content: center; padding: 0; }
 .ag-fold.open .chev { transform: rotate(90deg); }
 .ag-more { flex: none; color: var(--ink-3); font-size: 12px; }
-.ag-sub { font-size: 12px; color: var(--ink-3); }
-.ag-share { flex: none; margin-left: auto; color: var(--accent); white-space: nowrap; }
-.ag-sub .ctx { flex: 1 1 0; }
+.ag-sub { font-size: 12px; color: var(--ink-3); flex-wrap: wrap; row-gap: 2px; }
+.ag-share { flex: none; margin-left: auto; color: var(--ink-3); white-space: nowrap; }
+.ag-share b { color: var(--accent); font-weight: 500; }
+.ag-sub .ctx { flex: 1 1 0; min-width: fit-content; }
 .ag-sub .ctx-bar { flex: 1 1 0; min-width: 12px; }
 .ag-model { color: var(--ink-3); font-size: 12px; flex: none; }
 .ag-time { flex: none; color: var(--ink-3); font-size: 12px; min-width: 3.4em; text-align: right; }
