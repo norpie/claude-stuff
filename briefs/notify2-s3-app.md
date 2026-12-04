@@ -243,3 +243,57 @@ PATH. Screenshots in `/tmp/notify2-s3/shots/`. Taps by `adb shell input` at coor
   watch again.
 - A claim taken back: at 20:21 I "stopped the hub" with the PID file's number, which was a subshell's;
   the hub kept running, so that tap answered normally ("Oak"). Redone at 20:22 with the listener's PID.
+- **Clean-up** (20:24): unpaired in the app (Remove; logcat `hubs []`, `service: stop`), DND set back
+  to priority (`zen_mode` 1), logcat, the session's tmux server and the hub stopped by PID,
+  `~/.claude/projects/-tmp-notify2-s3-root-proj` deleted. The APK of `6332360` stays installed on the
+  Note20; the stay-awake setting was left on, as stage 1 left it.
+
+### Summary
+
+Exit met on the Note20: with the screen off when the question arrived, a question answered from its
+notification's button (20:14) and from its reply field (20:15) reached the session within a second.
+Every point of "what a good answer looks like" was seen: each kind on its channel, terminal answers
+withdraw, a tap opens the session or the question, turn ends only when watched or phone-prompted and gone
+when the session opens, nothing twice after a restart. Taps were driven with `adb shell input tap` at
+coordinates read from `uiautomator dump`.
+
+**For `docs/code.md`** (app section):
+- `src/notifications.rs`: what the app shows as Android notifications: `Post` (tag `<hub>/<id>`, kind,
+  link, `buttons` for one to three options of a single-select question, `reply` when under three),
+  `Change`, `Shown` (the shown ones in `<data>/notifications.json`, 200 kept; `apply` per hub message:
+  new, withdrawn, session removed, a snapshot's standing set; `looking`, the session on screen, isn't
+  posted and its turn and notify ones get `Opened`), `forget_hub`, `repost` (with an error).
+- `src/hubs.rs`: + the queued notification changes (`take_notification_changes`), `Opened` on
+  `open_transcript` and on coming to the foreground with a transcript open (`set_foreground`),
+  `answer_choice` (`Choice`: a label or typed text, for a one-question ask), `repost`, `watch` and each
+  hub's `watching` (`SessionView.watched`), sent again after a hub restart (new `run_id`).
+- `src/notifier.rs`: the `notifier` plugin (Android: `NotifierPlugin`): posts and cancels (logged as
+  `notification post|cancel <tag>`), and its events: foreground, answers (an error reposts).
+- `lib.rs`: + the `watch` command; the loop hands the changes to `notifier::show`.
+- `ui/`: the bell in the transcript header (`#t-watch`, `transcript.js` `renderSessionControls`).
+- `gen/android/`: `Notices.kt` (channels `questions`, `turns`, `notify`; drawing; `restate` of a shown
+  one), `NotifierPlugin.kt`, `AnswerReceiver.kt` (a button or reply: "Sending…", then to Rust; with no
+  Rust side in the process, "Open the app to answer"), `MainActivity` asks `POST_NOTIFICATIONS` once;
+  the manifest's permission and receiver.
+
+**For stage 4**: the app side needs nothing more for questions, turn ends and `notify`. The hub's
+`notify` tool asks permission in manual mode (the user's sessions run in bypass mode). For the day of
+decision 1, the S24 needs this APK (lead), `POST_NOTIFICATIONS` allowed at its first start, and Do Not
+Disturb in mind: with DND on, Android drops these from the shade unless the app or its `questions`
+channel is let through (the Note20 showed nothing until DND was off).
+
+**Open**:
+- Android groups the app's notifications (and the service's) once four stand; a tap on the collapsed
+  group opens the app's home, not a session. An explicit group per kind, or the service's notification
+  kept out of it, would be a small follow-up if the user minds.
+- A secure lock screen wasn't tried (the Note20 has none); Android may ask to unlock before a reply or a
+  button's broadcast is sent.
+- The bare-process path ("Open the app to answer" when the receiver starts a process with no Rust side)
+  wasn't reached: `am stop-app` takes the buttons' process away but a button press then needs the
+  activity; not tried.
+- An answer refused by the hub after sending (`AnswerResult` with an error) isn't reposted; the hub
+  withdraws the question when it closes anyway.
+- The turn text is the turn's last assistant text, so a turn ending in a tool call's "done" shows
+  "done"; hub-side, unchanged.
+- Watches live in the hub's memory and the app's (resent on a hub restart); an app restart and a hub
+  restart together lose them.
