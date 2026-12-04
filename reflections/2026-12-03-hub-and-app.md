@@ -46,7 +46,6 @@ The lead: 376 turns, 204 shell calls, 19 Agent calls, 15 SendMessages, 3 compact
   built from `main` with its time checked (19:06, 19:43, 20:33, 21:19, 22:13, 02:45).
 - **Workers corrected.** At 00:44 the `notify2` worker blamed the firewall. The lead found the phone's
   192.168.0.x network couldn't route to jupiter, and had the worker fix its Findings.
-- **Usage pace.** At 01:41, with the week forecast at 107%, the lead held polish items 3, 5 and 7.
 - **The night.** Pausing all three workers, moving the phone and resuming took a minute (00:43–00:44). The hour
   run had a written plan and started only after the other worker was done with the phone.
 
@@ -71,6 +70,34 @@ The lead: 376 turns, 204 shell calls, 19 Agent calls, 15 SendMessages, 3 compact
 - **Rules against practice.** LEAD.md sends check-ins and routine to `triage` and `chore`. The lead did them
   itself (about 95 git status, diff and log calls), they were cheap, and its context held up. `triage`,
   `investigator` and `strategist` went unused, which fits a session where nothing got stuck.
+
+## Holding work back on the usage forecast
+
+At 01:41 `usage_now` forecast the weekly limit at about 107% by the reset on 12-10 00:00, and the lead held
+polish items 3, 5 and 7 under LEAD.md's rule: "above [the pace], start nothing new". It looked at that one
+figure, at that moment, and didn't consider what would happen next.
+
+- **The forecast scales the week's profile by recent intensity.** The evening's twenty agents pushed that up, and
+  the forecast assumed the burn would carry on. It didn't: the lead was finishing, the user was asleep until at
+  least 08:00, and nothing else would run for six hours or more. By 10:51 the same forecast said 88% (range
+  52–124%).
+- **The night cost almost nothing.** The weekly limit read 20% at 23:00 and 21% from 00:46 to 10:51. Three
+  workers, a coder (then a chore) and the hour run on the phone took about one point of the week, and the reset
+  was more than six days away with 79 points left.
+- **The idle hours were the real cost.** Items 3, 5 and 7 (resume sessions, images in prompts, slash command
+  completion) would have cost a few points and been done by 08:00. Instead the user has to start them by hand
+  the next day, in hours they could use for something else.
+
+The forecast answers "where does the week end if things go on like this?". The lead's question was different:
+"does this work fit in what's left, given what happens next?" Answering that takes three figures the lead had
+or could get:
+- the headroom: 100 minus the current percent, minus what the user's own use until the reset will likely take
+  (the forecast's low end, or the daily budget times the days left);
+- the planned work's cost, taken from comparable past work (this night's three workers took about one point);
+- the hours ahead with no other use: a night, or the user away.
+
+Unused hours before a reset are lost. Work that fits the headroom with a margin should run while the user is
+away, not wait for them.
 
 ## Why so few stages used a Sonnet chore
 
@@ -150,7 +177,7 @@ The hub s1 and s2 workers did; the lead's 17:31 rule told them to.
 
 1–3 are drafted on this branch (`coder.md`, `worker.md`, `chore.md`, LEAD.md, AGENTS.md, the brief template,
 and the hook renamed to `spawn-helpers-only.sh` so workers may start a coder), in this repo and `workflow/`.
-4–10 need the user's go-ahead.
+4–11 need the user's go-ahead.
 
 1. **The worker decides, after writing the spec.** Every implementation worker writes its brief's Steps before
    any code. Three or more steps that write code go to a coder; fewer, probes, and work that is mostly runs and
@@ -173,3 +200,10 @@ and the hook renamed to `spawn-helpers-only.sh` so workers may start a coder), i
    logs and large files.
 10. **Deploys:** after a landing that changes an installed service (hub, mod), the deploy steps go into
     Waiting on you at once.
+11. **Usage, looking ahead.** Replace "above the pace, start nothing new" with a check of the work against the
+    headroom. Before holding work back, the lead compares the work's cost, from comparable past runs, with what's
+    left before the reset after the user's likely own use, and counts the idle hours ahead (night, the user
+    away). If it fits with a margin, it starts. The forecast's figure alone is never the reason, since a busy
+    evening inflates it. When the lead does hold work back, it writes the figures it compared into `STATUS.md`.
+    A separate item for the `claude-usage` milestone: a forecast that knows when the user is away, or that damps
+    short bursts, so the figure misleads less in the first place.
