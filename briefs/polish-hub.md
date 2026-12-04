@@ -207,3 +207,20 @@ tests, lint clean (coder's runs). Live, temp hub from 7518828, `watch`, a haiku 
   session `ended (clear)`, the new one `connected` with `cleared_from` the old id; `slash` on the new one
   lists `/clear` and not `/diff`. But the old session's finished agent was sent under the new session
   (`$.agent.list()` still lists it after the clear). Step 2b.
+
+### Steps 2b, 5 and 8 (coder), and live checks 18:56 to 19:02
+
+`91f5367` (cleared agents stay behind), `032d1b3` (`Action::Stop`, `watch stop`, the mod's `runStop`),
+`105fdc5` (compaction row and context). 564 tests, lint clean (coder's run). Live, temp hub from
+032d1b3, sessions started by hand in tmux (not by the hub):
+
+- **Abort (4).** `abort` mid `timeout 61 tail -f /dev/null` from `watch`: the turn ended `aborted`, the
+  command `done`, no `tail` left, no turn in the next 20 s.
+- **Compaction (8).** `/compact` typed in the terminal: the hub got the `This session is being
+  continued...` row 7 s after `/compact` and the context went 17.6k → 3.2k, and stayed there.
+- **`/clear` after an agent (2b).** The new session got no agent rows.
+- **Image fetch (3).** `image <s> test.png` stored `w1796407073320-2-1.png` (0600, folder 0700) and
+  Claude read it; `image-get` of it gave the same bytes (`cmp`); `/etc/passwd` and `images/../test.png`
+  refused `bad_path`.
+- **Stop (5).** Mid-turn (a running `tail`): `stop` → turn `aborted`, `ended (prompt_input_exit)`,
+  command `done`, no `tail`, the claude process and its tmux window gone. Idle: the same, within a second.
