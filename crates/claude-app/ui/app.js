@@ -23,7 +23,7 @@ function sessionState(s) {
 }
 
 function agentState(a) {
-  if (a.running) return a.busy ? "working" : a.status === "running" ? "" : a.status;
+  if (a.running) return a.busy ? "working" : a.status;
   return a.status === "completed" ? "done" : a.status;
 }
 
@@ -234,7 +234,7 @@ function renderTranscriptHead(head) {
   // Which conversation: the session's, or one of its agents'.
   const openAgent = (id) => {
     const next = Transcript.route({ hub_id: key.hub_id, session_id: key.session_id, agent_id: id });
-    if (key.agent_id) location.replace(next); else location.hash = next;
+    go(next);
   };
   const parts = [];
   if (key.agent_id) {
@@ -243,15 +243,15 @@ function renderTranscriptHead(head) {
       h("span", { class: "a-desc" }, agent ? agent.description : key.agent_id),
       h("button", {
         class: "text-btn",
-        onclick: () => { location.hash = Transcript.route({ hub_id: key.hub_id, session_id: key.session_id }); },
+        onclick: () => go(Transcript.route({ hub_id: key.hub_id, session_id: key.session_id })),
       }, "Session ›"),
-      h("button", { class: "text-btn", onclick: () => { location.hash = Agents.route(s); } }, "Tree ›")));
+      h("button", { class: "text-btn", onclick: () => go(Agents.route(s)) }, "Tree ›")));
     const full = Agents.find(s.tree, key.agent_id);
     if (full && full.context) parts.push(h("div", { class: "t-ctx" }, Agents.meter(full.context)));
   } else {
     const total = countAgents(s.tree);
     const running = countRunning(s.tree);
-    parts.push(h("button", { class: "t-treebtn", onclick: () => { location.hash = Agents.route(s); } },
+    parts.push(h("button", { class: "t-treebtn", onclick: () => go(Agents.route(s)) },
       Agents.meter(s.context),
       h("span", { class: "t-count" }, total ? `${total} agents${running ? ` · ${running} running` : ""}` : ""),
       h("span", { class: "chev" }, "›")));
@@ -288,6 +288,35 @@ function render() {
 }
 
 // ---- routes ----
+
+// Session transcript (0), its agent tree (1) and one agent's transcript (2) stay one chain: a move
+// deeper pushes an entry that remembers the hashes below it, a move to one of those goes back to
+// it, and a move across at the same depth, or to a level not below, replaces the entry.
+const baseHash = (hash) => hash.replace(/\/q\/[^/]+$/, "");
+
+function levelOf(hash) {
+  if (/^#agents\//.test(hash)) return 1;
+  const t = Transcript.parse(hash);
+  return t ? (t.key.agent_id ? 2 : 0) : -1;
+}
+
+function go(target) {
+  const here = location.hash;
+  const from = levelOf(here);
+  const to = levelOf(target);
+  if (from < 0 || to < 0) { location.hash = target; return; }
+  const chain = (history.state && history.state.chain) || [];
+  if (to > from) {
+    history.pushState({ chain: [...chain, here] }, "", target);
+  } else if (to < from) {
+    const at = chain.map(baseHash).lastIndexOf(baseHash(target));
+    if (at >= 0) { history.go(at - chain.length); return; }
+    history.replaceState({ chain }, "", target);
+  } else {
+    history.replaceState({ chain }, "", target);
+  }
+  route();
+}
 
 // Screens by the URL's hash, so Android's back gesture goes back a screen.
 function route() {

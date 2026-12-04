@@ -114,7 +114,7 @@ const NewSession = (() => {
 
   function sub(text) { $("n-sub").textContent = text; }
 
-  function body(...parts) { $("n-body").replaceChildren(...parts); }
+  function body(...parts) { $("n-body").replaceChildren(...parts.filter(Boolean)); }
 
   function problem(text, retry) {
     return h("section", { class: "card" },

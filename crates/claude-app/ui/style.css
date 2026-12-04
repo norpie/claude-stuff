@@ -320,6 +320,18 @@ html.scanning .screen { display: none; }
 
 /* Commands: prompts, aborts and notes sent from a client */
 .t-command { padding-top: 8px; padding-bottom: 8px; }
+.who-from { display: flex; align-items: baseline; gap: 7px; min-width: 0; max-width: 100%; background: none; border: 0;
+  padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.who-from .at { flex: none; margin-left: 0; }
+.t-prompt .bubble.from-agent { border-left: 2px solid var(--accent); border-radius: 4px 12px 12px 4px; }
+.report-line .who-from { flex: none; max-width: 45%; }
+.img-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.img-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; font-size: 12px; color: var(--ink-2);
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 7px; padding: 2px 8px 2px 6px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.img-glyph { flex: none; width: 11px; height: 9px; border: 1.5px solid var(--ink-3); border-radius: 2px; position: relative; }
+.img-glyph::after { content: ""; position: absolute; left: 1px; bottom: 0; width: 5px; height: 4px; background: var(--ink-3);
+  clip-path: polygon(0 100%, 50% 0, 100% 100%); }
 .cmd .bubble { background: transparent; border: 1.5px dashed var(--rule); border-radius: 12px; padding: 9px 12px;
   white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14.5px; color: var(--ink-2); }
 .cmd.note .bubble { border-color: var(--accent-soft); }

@@ -64,7 +64,7 @@ const Agents = (() => {
 
   function leadRow(s) {
     const [cls, label] = sessionState(s);
-    return h("button", { class: "ag-row ag-lead", onclick: () => { location.hash = Transcript.route(s); } },
+    return h("button", { class: "ag-row ag-lead", onclick: () => go(Transcript.route(s)) },
       h("div", { class: "ag-top" },
         h("span", { class: "a-type" }, "lead"),
         h("span", { class: "ag-model" }, modelName(s.model)),
@@ -80,7 +80,7 @@ const Agents = (() => {
     return h("li", { class: `agent ${a.running ? "running" : "done"} ${a.busy ? "busy" : ""} ${failed ? "failed" : ""}` },
       h("button", {
         class: "ag-row",
-        onclick: () => { location.hash = Transcript.route({ hub_id: s.hub_id, session_id: s.session_id, agent_id: a.id }); },
+        onclick: () => go(Transcript.route({ hub_id: s.hub_id, session_id: s.session_id, agent_id: a.id })),
       },
         h("div", { class: "ag-top" },
           h("span", { class: "a-type" }, a.agent_type),
@@ -109,8 +109,9 @@ const Agents = (() => {
     $("ag-title").textContent = s.project;
     $("ag-state").className = `state ${cls}`;
     $("ag-state").replaceChildren(h("i"), label);
-    $("ag-body").replaceChildren(leadRow(s),
-      s.tree.length ? h("ul", { class: "agents ag-tree" }, s.tree.map((a) => agentRow(s, a))) : null);
+    const parts = [leadRow(s)];
+    if (s.tree.length) parts.push(h("ul", { class: "agents ag-tree" }, s.tree.map((a) => agentRow(s, a))));
+    $("ag-body").replaceChildren(...parts);
   }
 
   function routed(hash) {

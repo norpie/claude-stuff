@@ -395,16 +395,44 @@ const Transcript = (() => {
 
   function openAgent(agentId) {
     if (!agentId || !key) return;
-    location.hash = route({ hub_id: key.hub_id, session_id: key.session_id, agent_id: agentId });
+    go(route({ hub_id: key.hub_id, session_id: key.session_id, agent_id: agentId }));
+  }
+
+  function openSpeaker(from) {
+    if (from.kind === "agent" && from.agent_id) openAgent(from.agent_id);
+    else if (key) go(route({ hub_id: key.hub_id, session_id: key.session_id }));
+  }
+
+  function speakerTag(from) {
+    return [
+      h("span", { class: "a-type" }, from.kind === "lead" ? "lead" : from.agent_type || "agent"),
+      from.description ? h("span", { class: "a-desc" }, from.description) : null,
+    ];
+  }
+
+  // `[Image: <path>]` lines of a prompt, as chips under its text.
+  function imageChips(text) {
+    const names = [];
+    const rest = text.replace(/^\[Image: (.+)\]\s*$/gm, (_, path) => {
+      names.push(path.split("/").pop());
+      return "";
+    }).trim();
+    return { rest, chips: names.length ? h("div", { class: "img-chips" }, names.map((n) =>
+      h("span", { class: "img-chip" }, h("i", { class: "img-glyph" }), n))) : null };
   }
 
   const builders = {
     prompt(it) {
       const label = key && key.agent_id ? "Task" : "You";
       const via = it.via ? ` · from ${it.via.mine ? "this phone" : it.via.by || "another device"}` : "";
+      const { rest, chips } = imageChips(it.text);
+      const from = it.via ? null : it.from;
+      const when = h("span", { class: "at" }, clock(it.at_ms));
       return h("div", {},
-        h("div", { class: "who" }, label + via, h("span", { class: "at" }, clock(it.at_ms))),
-        h("div", { class: "bubble" }, it.text));
+        from
+          ? h("button", { class: "who who-from", onclick: () => openSpeaker(from) }, speakerTag(from), when)
+          : h("div", { class: "who" }, label + via, when),
+        h("div", { class: `bubble ${from && from.kind === "agent" ? "from-agent" : ""}` }, rest, chips));
     },
 
     reply(it) {
@@ -456,6 +484,7 @@ const Transcript = (() => {
     report(it) {
       return h("div", {},
         h("div", { class: "report-line" },
+          it.from ? h("button", { class: "who-from", onclick: () => openSpeaker(it.from) }, speakerTag(it.from)) : null,
           stateDot(it.status === "completed" ? "ok" : it.status === "failed" || it.status === "killed" ? "failed" : "running"),
           h("span", { class: "report-summary" }, it.summary)),
         it.html ? h("div", { class: "md report", html: it.html }) : null,
@@ -477,9 +506,10 @@ const Transcript = (() => {
         return h("div", { class: "cmd-line" }, `Stop requested from ${from} ·`, state);
       }
       const label = it.action === "note" ? `Note from ${from}` : `Prompt from ${from}`;
+      const { rest, chips } = imageChips(it.text || "");
       return h("div", { class: `cmd ${it.action}` },
         h("div", { class: "who" }, label, h("span", { class: "at" }, clock(it.at_ms))),
-        h("div", { class: "bubble" }, it.text || ""),
+        h("div", { class: "bubble" }, rest, chips),
         state);
     },
   };
