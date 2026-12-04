@@ -224,3 +224,49 @@ tests, lint clean (coder's runs). Live, temp hub from 7518828, `watch`, a haiku 
   refused `bad_path`.
 - **Stop (5).** Mid-turn (a running `tail`): `stop` → turn `aborted`, `ended (prompt_input_exit)`,
   command `done`, no `tail`, the claude process and its tmux window gone. Idle: the same, within a second.
+
+### Step 7 (coder) and the phone, 19:03 to 19:14
+
+`f431c7c` (app: thumbnails and the viewer, the stop control and its confirm, End and its confirm, the
+`/` menu from the hub's list, the cleared tag). Two fixes of mine: `8ed3665` (the transcript head now
+carries `cleared_to`, so the cleared tag shows; a test asserts it) and `1541978` (a sent stop shows as
+"End requested … Ended" rather than an empty prompt bubble that said "Delivered"). 565 tests, lint
+clean. On the Note20, paired with the temp hub only (screenshots in `/tmp/polish-hub/`):
+
+- **Thumbnails (17).** A prompt with an image shows its thumbnail (p04); a tap opens it full screen (p05);
+  Back closes it (p06).
+- **The `/` menu (16).** Lists `/clear` (p07); `/clear` sent from the phone cleared the session, and the
+  item reads "Cleared the conversation … Started" (p11).
+- **Busy (15).** An agent "working" before and after the hub restarted and the app reconnected (p12, p13).
+- **Abort (18).** Stop button, then "Stop turn" (p15) during `timeout 61 tail -f /dev/null`: "Stop
+  requested from this phone · Stopped", the session idle, no `tail` left, no new turn (p17).
+- **End (19).** End, then "End session" (p17) on a session started by hand in tmux: the session reads
+  ended, the transcript ends "Ended the session · See ya!" (p18), the tmux server gone. (p18 shows the
+  stop as an empty prompt bubble; fixed by `1541978`, APK built 19:12.)
+- **Cleared tag (2).** The cleared session's head shows "cleared" beside "ended" (p20); a tap opens the
+  new session, which starts with "Cleared the conversation" (p21).
+
+The phone was unpaired at the end (p28); the temp hub, `watch` and the fifo writer were stopped by PID,
+and `~/.claude/projects/-tmp-polish-hub-root-probe-a` deleted.
+
+### Open
+
+- **A queue the terminal's Esc clears** stays counted in the app: the mod gets no event for it (above).
+- **Background agents of an aborted turn** keep running; the abort stops only its Bash tasks.
+- **Terminal-only commands** are a name list in the mod (`TERMINAL_ONLY`, now `diff`); `CommandInfo`
+  has no flag for it, so new terminal-only commands need adding by hand.
+- **A mod reload mid-turn** still leaves `mainTurn` unknown (open before this brief).
+
+### For `docs/code.md` (the lead adds these)
+
+- `crates/claude-hub/src/images.rs`: `load` reads a stored prompt image for `ClientMsg::Image`, refusing
+  any path outside the session's image folder (`bad_path`).
+- `crates/claude-hub/src/protocol.rs`: `Agent.busy`, `HubInfo.features`, `Hello`/`SessionInfo`
+  `cleared_from`, `ClientMsg::Image` → `ServerMsg::Image(ImageData)`, `Action::Stop`.
+- `plugins/hub/hooks/register.ts` (mod 0.7.0): re-sends open turns after a hello; `/clear` reports done at
+  `session.end`; `abortTurn` stops the turn's background Bash with `TaskStop`; `runStop` runs `/exit`; the
+  `session.compact` hook sends the summary row and new context; `TERMINAL_ONLY` hides terminal commands.
+- `crates/claude-hub` `watch`: `image-get <session> <path>` and `stop <session>`.
+- `crates/claude-app/src/board.rs`: `SessionView.cleared_to` (via `view_of`), `HubView.features`;
+  `src/commands.rs`: `prompt_image` (a data URL) and `Action::Stop`; `ui/transcript.js`: thumbnails, the
+  viewer, the stop and End confirms, the cleared tag.
