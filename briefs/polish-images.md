@@ -123,3 +123,8 @@ Steps 1 to 5 write code: a `coder` builds them, one step at a time; step 6 is ru
   whichever of this and notify2 lands second takes the next free version). Parsed with
   `node --experimental-strip-types --check`; no test compares the mod's TS output with `history.rs`, so the
   live check (step 6) is what shows they agree.
+- Step 3 (coder), `d7b83d0` (cherry-picked onto my notes): `history::tool_image` (backward scan for the
+  quoted id, `message.content` only; a result without images is passed over so a `SendUserFile` call is
+  found at its `tool_use`; the file is fstat-checked, at most 10 MB, sniffed for png/jpeg/gif/webp),
+  `conversation_file` shared with `read_history`, `ClientMsg::ToolImage` on a blocking thread with a log line,
+  feature `tool_image`, `watch tool-image`. 570 tests, lint clean (coder's run). Reviewed.
