@@ -87,9 +87,11 @@ socket proxy for the fixtures (`/tmp/pa2/proxy.log`, the run of 12:01).
      holding a background task) takes one. The mod still answers `agent_gone` itself if the append fails.
    - `End`: every agent of the session whose status isn't final gets `ended_ms` (the end's time, when none)
      and status `"ended"`; emit each changed one. (An agent still `waiting` at the end stayed `waiting`.)
-   - Tests: replay `resumed-agent.jsonl` (one `EventBatch` per line, the mod's posts in order, session id as
-     recorded, after a hello made from the file's first line) through `State::apply` with each batch's
-     time, and check: the sub-subagent shows `ended_ms` set after its first report; after the turn start of
+   - Tests: replay `resumed-agent.jsonl` (its first line is the mod's `Hello`, every other line an
+     `EventBatch`, in the order the mod posted them; slash commands taken out) through `State::hello` and
+     `State::apply`, each with `now` the largest `at_ms` among its events (else the last `now`), and check
+     for the sub-subagent `a589bfd2d982cbcf8` (supervisor `aa111b188da5e33a9`, resumed by `SendMessage`; the
+     supervisor is itself resumed by the lead at the end): the sub-subagent shows `ended_ms` set after its first report; after the turn start of
      its resume, `ended_ms` and `report_status` are `None` and status `running`; at the end of the replay
      it is `completed` with `ended_ms` set again. Unit tests: a note to a `waiting` agent is pending, to a
      `completed` one `agent_gone`; an `End` with a `waiting` agent sets it `ended`.
@@ -118,12 +120,15 @@ socket proxy for the fixtures (`/tmp/pa2/proxy.log`, the run of 12:01).
    - `Item::Prompt` gains `from: Option<Speaker>` (`skip_serializing_if` none). In an agent's conversation, a
      plain prompt is from its supervisor: the parent agent when `parent_id` names a known agent, else the
      lead. In the main conversation it stays `None` (the user).
-   - Messages between agents, now dropped as meta rows: a user row (meta or not) whose text starts
+   - Messages between agents, now dropped as meta rows (fixture `agents.jsonl`, the 12:01 run): a user row (meta or not) whose text starts
      `Another Claude session sent a message` and holds `<agent-message from="ID">BODY</agent-message>` is a
      `Prompt` with text BODY (trimmed) and `from` the agent ID (`main` is the lead); one that starts `The
      coordinator sent a message` is from the lead, with the text after the first line, less a last line
      `Address this before completing your current task.`. Checked before the `is_meta` skip; other meta rows
-     stay skipped.
+     stay skipped. A message to the lead comes twice: first a queue row (door `queue`, not meta) holding the
+     bare `<agent-message from="ID">BODY</agent-message>`, then the delivered meta row with the wrapper; a
+     text that starts with `<agent-message` is the same message, and the queue dedupe (`queued`) keys
+     messages by (from, body) so only one shows.
    - `Item::Report` gains `from: Option<Speaker>` (its agent, when `agent_id` is known).
    - A `<task-notification>` row with door `queue` in the main conversation whose task is an agent with a
      known parent agent is left out: Claude Code puts a copy of a sub-subagent's notice in the main queue
@@ -209,3 +214,19 @@ The mod API's types (`plugins/hub/.claude-plugin/types/claude-code/index.d.ts`, 
 "Token count, at least 100000, at which the agent compacts its own conversation as a subagent. It only
 lowers the window the agent would otherwise get.") say a definition's window applies. `$.agent.list()`
 doesn't give it, and there is no call listing definitions, so the mod reads the file (step 2).
+
+### The recorded run for the fixtures (12:01 to 12:04)
+
+Same temp hub, with `socat -v` between the mod and the hub's socket (`/tmp/pa2/proxy.log`; parsed by
+`/tmp/pa2/scripts/batches.py` into `/tmp/pa2/posts.jsonl`, 43 posts). The lead started a background
+supervisor `aa111b` that started sub `a589bf`, resumed it with `SendMessage`, sent `sub ran twice` to `main`,
+and finished; the lead then resumed the supervisor with `SendMessage` (`bye`). Kept as
+`crates/claude-hub/tests/fixtures/resumed-agent.jsonl` (hello, then the batches) and
+`crates/claude-app/tests/fixtures/agents.jsonl` (the `watch --json` log of that session).
+
+- The same fault at depth 1: the supervisor resumed by the lead (seq 179) was `running` with its first
+  `ended_ms` until it finished again, so the app showed it `done` while it worked.
+- The mod sent `agent_report` at each end (twice for each agent).
+- The lead's own copy of a message from an agent: a queue row with the bare `<agent-message>` (seq 156), then
+  the meta row with the wrapper (159). A message from the lead into an agent arrives once, as `The
+  coordinator sent a message while you were working:` (180).
