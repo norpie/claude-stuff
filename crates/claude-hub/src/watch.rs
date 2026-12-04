@@ -247,6 +247,7 @@ fn row_summary(row: &crate::protocol::Row) -> String {
 
 fn event_line(event: &Event, now_ms: u64, tz: &TimeZone) -> String {
     let (session_id, agent, kind, summary) = match event {
+        Event::Notification(_) | Event::NotificationWithdrawn { .. } => return String::new(),
         Event::SessionUpdated(info) => (
             info.session_id.as_str(),
             None,
@@ -610,6 +611,11 @@ fn history_lines(page: &HistoryPage, tz: &TimeZone) -> Vec<String> {
 pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
     match msg {
         ServerMsg::Snapshot { hub, seq, sessions } => board(hub, *seq, sessions, tz),
+        ServerMsg::Event {
+            event: Event::Notification(_) | Event::NotificationWithdrawn { .. },
+            ..
+        }
+        | ServerMsg::Watching { .. } => Vec::new(),
         ServerMsg::Event { event, .. } => {
             let mut out = vec![event_line(event, now_ms, tz)];
             if let Event::QuestionOpened(q) = event {
@@ -1311,6 +1317,7 @@ mod tests {
                 ],
                 rows: vec![row(vec![], None), row(vec![], None)],
                 questions: vec![],
+                notifications: vec![],
             }],
         };
         assert_eq!(
@@ -1692,6 +1699,7 @@ mod tests {
             agents: vec![agent("a1b2c3d4e5", None, "running", None)],
             rows: Vec::new(),
             questions: Vec::new(),
+            notifications: Vec::new(),
         };
         let mut other = state.clone();
         other.info.session_id = "0123ffff".into();

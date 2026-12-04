@@ -195,6 +195,8 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
         | ClientMsg::ProjectSessions { .. }
         | ClientMsg::SlashCommands { .. }
         | ClientMsg::Image { .. }
+        | ClientMsg::Watch { .. }
+        | ClientMsg::Opened { .. }
         | ClientMsg::Usage => {
             return Err("bad_message");
         }
@@ -681,6 +683,8 @@ async fn session(
         | ClientMsg::ProjectSessions { .. }
         | ClientMsg::SlashCommands { .. }
         | ClientMsg::Image { .. }
+        | ClientMsg::Watch { .. }
+        | ClientMsg::Opened { .. }
         | ClientMsg::Usage => None,
     };
     let paired = matches!(first, ClientMsg::Pair { .. });

@@ -290,6 +290,7 @@ impl HubBoard {
                 }
                 None => Changed::NONE,
             },
+            Event::Notification(_) | Event::NotificationWithdrawn { .. } => Changed::NONE,
         }
     }
 
@@ -957,6 +958,7 @@ mod tests {
                 }],
             }],
             questions: vec![question("q1")],
+            notifications: Vec::new(),
         };
         state.questions[0].asked_ms = 200;
         board.apply(&snapshot(vec![state]));
@@ -1005,6 +1007,7 @@ mod tests {
             agents: Vec::new(),
             rows: Vec::new(),
             questions: vec![question("q1")],
+            notifications: Vec::new(),
         };
         board.apply(&snapshot(vec![state]));
         board.sending("s1", "q1");
@@ -1041,6 +1044,7 @@ mod tests {
             agents: vec![agent("a1", None, 30, None)],
             rows: Vec::new(),
             questions: Vec::new(),
+            notifications: Vec::new(),
         }]));
         let row = |uuid: &str, agent: Option<&str>| Row {
             uuid: uuid.into(),
@@ -1086,6 +1090,7 @@ mod tests {
             agents: Vec::new(),
             rows: vec![row("r1", None), row("r3", None)],
             questions: Vec::new(),
+            notifications: Vec::new(),
         }]));
         assert_eq!(board.transcript(&HUB, "s1", None).unwrap().items.len(), 2);
     }
@@ -1237,6 +1242,7 @@ mod tests {
             agents: vec![agent("a1", None, 30, None)],
             rows: Vec::new(),
             questions: Vec::new(),
+            notifications: Vec::new(),
         };
         assert!(shown(&mut board, &snapshot(vec![state])));
         let v = &board.views(&HUB)[0];
@@ -1341,6 +1347,7 @@ mod tests {
             ],
             rows: Vec::new(),
             questions: Vec::new(),
+            notifications: Vec::new(),
         };
         board.apply(&snapshot(vec![state]));
         let v = &board.views(&HUB)[0];
@@ -1399,6 +1406,7 @@ mod tests {
             ],
             rows: Vec::new(),
             questions: Vec::new(),
+            notifications: Vec::new(),
         };
         board.apply(&snapshot(vec![state]));
         let v = &board.views(&HUB)[0];
@@ -1441,6 +1449,7 @@ mod tests {
             ],
             rows: Vec::new(),
             questions: Vec::new(),
+            notifications: Vec::new(),
         };
         board.apply(&snapshot(vec![state]));
         board.apply(&event(Event::Turn {
@@ -1494,6 +1503,7 @@ mod tests {
             agents: Vec::new(),
             rows: Vec::new(),
             questions: Vec::new(),
+            notifications: Vec::new(),
         };
         board.apply(&snapshot(vec![state(info("s1")), state(new)]));
         let v = board.views(&HUB);
@@ -1520,6 +1530,7 @@ mod tests {
             agents: vec![busy, agent("idle", None, 10, None)],
             rows: Vec::new(),
             questions: Vec::new(),
+            notifications: Vec::new(),
         };
         board.apply(&snapshot(vec![state]));
         let v = &board.views(&HUB)[0];
@@ -1553,6 +1564,7 @@ mod tests {
             ],
             rows: Vec::new(),
             questions: Vec::new(),
+            notifications: Vec::new(),
         };
         board.apply(&snapshot(vec![state]));
         // Both have a parent on show, so neither is a root; they still show, once each.

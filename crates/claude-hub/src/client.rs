@@ -508,6 +508,7 @@ impl Client {
             | ServerMsg::ProjectSessions(_)
             | ServerMsg::SlashCommands(_)
             | ServerMsg::Image(_)
+            | ServerMsg::Watching { .. }
             | ServerMsg::Usage(_) => {}
         }
     }

@@ -484,6 +484,71 @@ pub struct SessionInfo {
     pub cleared_from: Option<String>,
 }
 
+/// What a notification is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationKind {
+    /// An open question.
+    Question,
+    /// A main-conversation turn ended.
+    Turn,
+    /// Sent by the session through `POST /mod/notify`.
+    Notify,
+    #[serde(other)]
+    Other,
+}
+
+/// The question a `Question` notification stands for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationQuestion {
+    pub question_id: String,
+    /// The option labels; only when the question set holds exactly one question.
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub multi_select: bool,
+}
+
+/// Something a device may show the user. Standing until withdrawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Notification {
+    pub id: String,
+    pub session_id: String,
+    pub kind: NotificationKind,
+    pub title: String,
+    pub text: String,
+    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<NotificationQuestion>,
+    /// The device ids it is for; empty for every device.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+}
+
+impl Notification {
+    pub fn is_for(&self, device_id: &str) -> bool {
+        self.devices.is_empty() || self.devices.iter().any(|d| d == device_id)
+    }
+}
+
+/// `POST /mod/notify`: a notification from the session itself, for every device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotifyRequest {
+    pub session_id: String,
+    pub title: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotifyReply {
+    pub known: bool,
+    #[serde(default)]
+    pub notification_id: Option<String>,
+    /// The paired devices connected now.
+    #[serde(default)]
+    pub devices: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionState {
     pub info: SessionInfo,
@@ -492,6 +557,9 @@ pub struct SessionState {
     /// Open questions, oldest first.
     #[serde(default)]
     pub questions: Vec<OpenQuestion>,
+    /// Standing notifications, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notifications: Vec<Notification>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -576,6 +644,10 @@ pub enum ServerMsg {
     SlashCommands(SlashCommandList),
     /// Answers `ClientMsg::Image`, to the sender alone.
     Image(ImageData),
+    /// The sessions this device watches: answers `ClientMsg::Watch` and follows the login's catch-up.
+    Watching {
+        session_ids: Vec<String>,
+    },
 }
 
 /// A stored prompt image, or why there is none.
@@ -894,6 +966,11 @@ pub enum ClientMsg {
     Image { path: String },
     /// After the login: asks for the usage again. The hub answers with `ServerMsg::Usage`.
     Usage,
+    /// After the login: starts or stops watching a session, so its turn ends notify this device.
+    /// The hub answers with `ServerMsg::Watching`.
+    Watch { session_id: String, watch: bool },
+    /// After the login: the user opened the session; its turn and notify notifications are withdrawn.
+    Opened { session_id: String },
 }
 
 /// The last event a client saw, and the hub run it saw it in.
@@ -937,6 +1014,13 @@ pub enum Event {
         answers: Option<Answers>,
         /// The name of the device that answered.
         by: Option<String>,
+    },
+    Notification(Notification),
+    NotificationWithdrawn {
+        session_id: String,
+        notification_id: String,
+        /// `settled`, `replaced`, `opened` or `dropped`.
+        reason: String,
     },
 }
 
@@ -1259,6 +1343,7 @@ mod tests {
                     agents: vec![agent()],
                     rows: vec![row()],
                     questions: vec![open_question()],
+                    notifications: vec![],
                 }],
             },
             ServerMsg::Event {
@@ -1533,5 +1618,131 @@ mod tests {
         )
         .unwrap();
         assert!(!hello.commands);
+    }
+
+    #[test]
+    fn notification_round_trips() {
+        let n = Notification {
+            id: "r-n1".into(),
+            session_id: "s1".into(),
+            kind: NotificationKind::Question,
+            title: "t".into(),
+            text: "x".into(),
+            at_ms: 5,
+            question: Some(NotificationQuestion {
+                question_id: "q1".into(),
+                options: vec!["a".into(), "b".into()],
+                multi_select: true,
+            }),
+            devices: vec!["d1".into()],
+        };
+        let v = serde_json::to_value(Event::Notification(n.clone())).unwrap();
+        assert_eq!(v["type"], "notification");
+        assert_eq!(v["kind"], "question");
+        assert_eq!(
+            serde_json::from_value::<Event>(v).unwrap(),
+            Event::Notification(n)
+        );
+
+        let plain = Notification {
+            kind: NotificationKind::Turn,
+            question: None,
+            devices: vec![],
+            ..serde_json::from_value(json!({
+                "id": "i", "session_id": "s", "kind": "turn", "title": "", "text": "", "at_ms": 0
+            }))
+            .unwrap()
+        };
+        let v = serde_json::to_value(&plain).unwrap();
+        assert!(v.get("question").is_none() && v.get("devices").is_none());
+    }
+
+    #[test]
+    fn notification_targets() {
+        let mut n: Notification = serde_json::from_value(json!({
+            "id": "i", "session_id": "s", "kind": "notify", "title": "", "text": "", "at_ms": 0
+        }))
+        .unwrap();
+        assert!(n.is_for("any"));
+        n.devices = vec!["d1".into()];
+        assert!(n.is_for("d1"));
+        assert!(!n.is_for("d2"));
+    }
+
+    #[test]
+    fn unknown_notification_kind_reads_as_other() {
+        let n: Notification = serde_json::from_value(json!({
+            "id": "i", "session_id": "s", "kind": "banner", "title": "", "text": "", "at_ms": 0
+        }))
+        .unwrap();
+        assert_eq!(n.kind, NotificationKind::Other);
+    }
+
+    #[test]
+    fn withdrawal_and_new_messages_round_trip() {
+        let e = Event::NotificationWithdrawn {
+            session_id: "s".into(),
+            notification_id: "n".into(),
+            reason: "settled".into(),
+        };
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["type"], "notification_withdrawn");
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), e);
+
+        let w = ClientMsg::Watch {
+            session_id: "s".into(),
+            watch: true,
+        };
+        let v = serde_json::to_value(&w).unwrap();
+        assert_eq!(
+            v,
+            json!({"type": "watch", "session_id": "s", "watch": true})
+        );
+        assert_eq!(serde_json::from_value::<ClientMsg>(v).unwrap(), w);
+
+        let o = ClientMsg::Opened {
+            session_id: "s".into(),
+        };
+        let v = serde_json::to_value(&o).unwrap();
+        assert_eq!(v, json!({"type": "opened", "session_id": "s"}));
+        assert_eq!(serde_json::from_value::<ClientMsg>(v).unwrap(), o);
+
+        let m = ServerMsg::Watching {
+            session_ids: vec!["s".into()],
+        };
+        let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(v, json!({"type": "watching", "session_ids": ["s"]}));
+        assert_eq!(serde_json::from_value::<ServerMsg>(v).unwrap(), m);
+
+        let req = NotifyRequest {
+            session_id: "s".into(),
+            title: "t".into(),
+            text: "x".into(),
+        };
+        let v = serde_json::to_value(&req).unwrap();
+        assert_eq!(serde_json::from_value::<NotifyRequest>(v).unwrap(), req);
+        let rep = NotifyReply {
+            known: true,
+            notification_id: Some("n".into()),
+            devices: 2,
+        };
+        let v = serde_json::to_value(&rep).unwrap();
+        assert_eq!(serde_json::from_value::<NotifyReply>(v).unwrap(), rep);
+    }
+
+    #[test]
+    fn session_state_without_notifications_parses() {
+        let s = SessionState {
+            info: info(),
+            agents: vec![],
+            rows: vec![],
+            questions: vec![],
+            notifications: vec![],
+        };
+        let mut v = serde_json::to_value(&s).unwrap();
+        assert!(v.get("notifications").is_none());
+        v.as_object_mut().unwrap().remove("questions");
+        let back: SessionState = serde_json::from_value(v).unwrap();
+        assert!(back.notifications.is_empty());
     }
 }

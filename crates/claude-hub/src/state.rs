@@ -1047,6 +1047,7 @@ impl State {
                     agents: s.agents.values().cloned().collect(),
                     rows,
                     questions,
+                    notifications: Vec::new(),
                 }
             })
             .collect();
