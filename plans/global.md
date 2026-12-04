@@ -45,11 +45,12 @@ learned.
      in the home-manager module
    - [ ] `programs.claude-workflow.enable = true;` in `~/repos/nix` and a deploy (the user's)
    - [x] this repo's copies removed
-2. **Shared rules by import.** Exit: a fresh session here shows the import in `/memory` and quotes a shared
+2. **Shared rules by import** (done). Exit: a fresh session here shows the import in `/memory` and quotes a shared
    rule it no longer has in `AGENTS.md`.
-   - [ ] `workflow/RULES.md` and the generic `LEAD.md` split out, with their incidents
-   - [ ] `~/.claude/workflow` linked
-   - [ ] this repo's `AGENTS.md` and `LEAD.md` cut to the project part
+   - [x] `workflow/RULES.md` and the generic `LEAD.md` split out, with their incidents
+   - [x] `~/.claude/workflow` linked (the whole `workflow/`, so `/install-workflow` finds the templates there)
+   - [x] this repo's `AGENTS.md` and `LEAD.md` cut to the project part
+   - [x] the agents and `/reflect` point at the shared rules
 3. **`/install-workflow`.** A user-level skill. In a fresh repo: the project's `AGENTS.md` with the import, the
    `CLAUDE.md` link, `STATUS.md`, `plans/`, `briefs/`, `.claude/worktrees/` in `.gitignore`; commands found from
    the build files (Cargo, flake, package.json, Makefile) and asked for when they can't be; shared resources
@@ -75,3 +76,10 @@ learned.
   block, so in such a session workers can start any agent until it restarts. A session in an empty directory
   lists all eight roles. `workflow-checkin` and `workflow-lock` built (shellcheck clean), the module checks pass,
   and both work from a worktree.
+- 2026-12-05 00:28 Stage 2. `workflow/RULES.md` holds the shared part of `AGENTS.md` (145 lines); this repo's
+  `AGENTS.md` is down to 50 lines and its `LEAD.md` to the S24 install and a note on shared-workflow changes.
+  `workflow/LEAD.md` is now the lead's shared notes, its incident placeholders written out. A repo's own
+  `LEAD.md` adds to the shared one and wins where they differ; the Read tool doesn't follow `@` imports, so the
+  lead is told to read both. A fresh session asks once to allow the import from outside the repo; once allowed,
+  it quoted the lock rule, which is only in `RULES.md` now. STATUS.md not updated: the user expects it to be
+  replaced by the queue plan.
