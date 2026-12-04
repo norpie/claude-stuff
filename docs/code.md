@@ -47,7 +47,8 @@
   hello carries `cleared_from`; `abortTurn` stops the turn's background Bash with `TaskStop`; `runStop` runs
   `/exit`; the `session.compact` hook sends the summary row and the new context; `TERMINAL_ONLY` hides
   terminal-only commands from the slash list.
-  Mod 0.8.0: the `notify` tool (`mcp__hub__notify`), posting to `/mod/notify`.
+  Mod 0.8.0: the `notify` tool (`mcp__hub__notify`), posting to `/mod/notify`. Mod 0.9.0: a tool result's
+  `images` (media type and size) in its rows.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
@@ -59,7 +60,9 @@
     `ModEvent::SlashCommands`), `Action::Prompt.images` (`PromptImage`), `ModCommand.images`. `Agent.busy`, `HubInfo.features`,
     `Hello`/`SessionInfo` `cleared_from`, `ClientMsg::Image` → `ServerMsg::Image(ImageData)`, `Action::Stop`. Notifications: `Notification`, `NotificationKind`,
     `NotificationQuestion`, `Event::Notification`/`NotificationWithdrawn`, `SessionState.notifications`,
-    `ClientMsg::Watch`/`Opened`, `ServerMsg::Watching`, `NotifyRequest`/`NotifyReply`.
+    `ClientMsg::Watch`/`Opened`, `ServerMsg::Watching`, `NotifyRequest`/`NotifyReply`. Tool images: `Block::ToolResult.images`
+    (`ResultImage`: media type, decoded bytes), `ToolImageRef`, `ClientMsg::ToolImage` answered by
+    `ServerMsg::Image` with `ImageData.tool`; feature `tool_image`.
   - `src/state.rs`: sessions, agents, rows (200 per conversation, deduplicated by uuid), the numbered event
     buffer (2000), liveness sweep; no I/O, every call takes `now_ms`. Each session's standing notifications (`notify`, `opened`;
     raised on a question opened and on a main turn end for devices that `prompted` or `watch`; withdrawn on the
@@ -105,7 +108,8 @@
   - `src/server/clients.rs`: the TLS listener and the per-connection protocol (pair/auth, `Welcome`, resume or
     snapshot, revocation, `answer`, `command` and `history` messages after the login (history read on a blocking
     thread, two at a time per connection), recent commands after the catch-up; `Watch`, `Opened`, prompts mark the device,
-    notifications filtered per device, `Watching` after the catch-up); `roots`, `folder`, `create_folder` (blocking threads)
+    notifications filtered per device, `Watching` after the catch-up; `conversation_file` (a session's or agent's transcript, for history and
+    tool images), `ToolImage` on a blocking thread); `roots`, `folder`, `create_folder` (blocking threads)
     and `start`, with start changes forwarded to every client; the usage after the catch-up and on each change, and
     `usage` answered.
   - `src/server/admin.rs`: `/admin/pair`, `/admin/clients`, `/admin/revoke` on the local socket;
@@ -115,7 +119,9 @@
   - `src/server/addresses.rs`: configured or detected addresses (LAN, then Tailscale).
   - `src/server/config.rs`: `config.toml` (also the start keys, `FileConfig::start_config`, and `auto_trust`, `usage_dir`, `usage_windows`), state dir
     defaults, atomic writes. `serve_with(Config, Options)` in `server/mod.rs` takes the start options.
-  - `src/history.rs`: older rows on demand: a transcript line as the row the mod sends (`row_from_line`, the
+  - `src/history.rs`: `result_images` (a result's images counted, not carried); `tool_image` (a call's image
+    from the transcript, read backwards: the result's, or a `SendUserFile` file from disk, sniffed, 10 MB cap).
+    Older rows on demand: a transcript line as the row the mod sends (`row_from_line`, the
     mod's `convertAppended` in Rust), pages read backwards from the end or from a row (`Anchors` keeps where
     pages' rows are, per file), `find_transcript` under the projects folder, `agent_path` for a subagent's
     file. `tests/fixtures/history/` a recorded session's files and its live rows. `typed_command` takes a command record's tags in either order; a
@@ -127,7 +133,7 @@
     `mkdir <root> <path>|- <name>`, `start <root> <path>|- [<model>|-] [<agent>]`;
     `lines()` formats messages. Also `projects`, `sessions <root> <path>|-`,
     `resume <root> <path>|- <id> [<model>]`, `slash <session>`, `image <session> <file> [<text>]`, `image-get <session> <path>`, `stop <session>`, `watch <session> [off]`,
-    `opened <session>`; it prints notification, withdrawn and standing lines.
+    `opened <session>`, `tool-image <session> <tool_use_id> [<index>] [<agent>]`; it prints notification, withdrawn and standing lines.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `icons/icon.png` the source of the icons. `tests/fixtures/resumed-agent.jsonl` the mod's hello and batches from a
@@ -165,7 +171,8 @@
     for the next older page (`ask_older`, skipping rows no transcript has), the merge of a page by uuid
     (`apply_page`); a session with no file yet (`unknown_session`) is at its start. `Speaker` and `from` on `Item::Prompt`/`Item::Report`: a subagent's
     prompts are its supervisor's; messages between agents are prompts from their sender, shown once; a
-    sub-subagent's notice copied into the main queue is left out. `Item::Slash`: a command row or a typed
+    sub-subagent's notice copied into the main queue is left out. `Item::Tool.images` (`ToolImage`: index, label), fetched with the
+    `tool_image` command (`hubs.rs`, `starts.rs` `Want::ToolImage`). `Item::Slash`: a command row or a typed
     `/name args` line in the main conversation, with `via` once a sent command marks it. Queue rows are counted
     per text and each delivered copy takes one off (`shows`), so a real repeat shows; a `<task-notification>`
     repeat is always dropped.
@@ -186,7 +193,8 @@
     state, run time, model, tokens and context), opened from the transcript header; finished first-level agents fold to one line (`expanded` holds the
     ones opened). `go(hash)` in `app.js` keeps one chain, session → tree → agent (push
     deeper, back to one below, replace across); `transcript.js` speaker tags, and thumbnails (chips on a hub without
-    `image`) for `[Image: <path>]` lines with a full-screen viewer; the stop and End confirms; the cleared tag. Each screen scrolls inside
+    `image`) for `[Image: <path>]` lines with a full-screen viewer; the stop and End confirms; the cleared tag;
+    `thumbNode`, `toolImages` (thumbnails under a tool's line, opening the viewer). Each screen scrolls inside
     its own element, since the WebView draws a scrollbar for page scrolling.
   - `tests/fixtures/agents.jsonl`: a recorded supervisor-and-sub session for the speaker tests.
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
