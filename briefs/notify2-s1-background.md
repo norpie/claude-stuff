@@ -95,12 +95,37 @@ Worker log, 2026-12-04, from 00:34.
   plugin registers and its commands run.
 - Pairing by paste: Samsung's keyboard puts a space after the `?` of the payload when it is typed with
   `adb shell input text`; deleting it (ctrl+home, 18 x right, forward-delete) fixed the text.
-- **Blocked**: pairing with a temp hub on port 47830 timed out. This machine's firewall opens only 47810
-  (`~/repos/nix/hosts/common/optional/claude-hub.nix`), which the user's own `claude-hub` service holds, and
-  the phone has no Tailscale. Options for the lead: open a test port in the firewall (the user's call), stop
-  the user's hub for the test (not allowed by the brief), or `adb reverse tcp:47830 tcp:47830` with the
-  address `127.0.0.1:47830`, which works but sends the hub's traffic through adbd over the same Wi-Fi, so it
-  says less about Doze and suspend (adbd's own traffic and wakeups mix in).
+- Pairing with the temp hub on port 47830 timed out. **Correction (lead, 00:45):** the firewall wasn't the
+  cause (it is inactive on jupiter, INPUT policy ACCEPT); the phone's old network (192.168.0.x) couldn't route
+  to 192.168.1.94 at all. The phone was moved to jupiter's LAN (`192.168.1.19:5555`).
 - Paused at the user's request at 00:43: lock released, temp hub (port 47830, `/tmp/n2s1/`) stopped, nothing
   paired on the phone; my build is left installed. Helper: `/tmp/n2s1/bin/ev hello|start|end|pair` drives the
   temp hub through its mod socket.
+
+### Second phone session, 00:49 to 01:07 (Note20 at 192.168.1.19, temp hub on 47830)
+
+- Paired by paste at 00:50:25; logcat `service: start`, `dumpsys activity services` shows `HubService`
+  `isForeground=true`, notification on channel `connection`.
+- **Background, screen on, 60 s** (HOME at 00:50:34): the hub's `turn_start` sent at 00:51:34.030 was
+  logged by the app at 00:51:34.244 (214 ms), no drop; process state 4 (foreground service, was 20 cached
+  without the service in `app-s2`'s run).
+- **First Doze try was spoiled by the fake unplug**: `dumpsys battery unplug` at 22% battery turned on the
+  Note20's maximum power saving (`low_power=1`, `mpsm_partial_state=1`, the emergency launcher), whose
+  `MPSMPackageManager kill Recent Task ... local.claude.app` killed the app with its service at 00:51:46.
+  `dumpsys battery reset` turned it off again. Not a fault of the service; later runs don't fake the unplug
+  (the phone stays on its charger, Doze forced with `force-idle`).
+- **Forced Doze, screen off, on the charger** (00:58:18 and 01:04:33): the connection breaks. Timed in the
+  second run: the phone suspended; at 01:06:24 a usage update from the hub woke it (`resumed from suspend`,
+  01:06:24.096) and 0.5 s later the hub's read failed (`client gone` 01:06:24.669). The app logged nothing
+  until Doze was lifted (`deviceidle unforce` at 01:04:13 in the first run: `retry in 1s` at 01:04:13.237,
+  connected again with `resumed from 8` 2 s later). So in deep idle the Rust side gets no CPU time, even with
+  the service in the foreground (net policy for the uid: `blocked=DOZE, allowed=FOREGROUND, effective=NONE`,
+  so the network itself isn't blocked). The phone's Samsung freezer (`FreecessController`) didn't touch the
+  app.
+- A claim taken back: I read the phone's socket table with the wrong port in hex (`BAF6`; 47830 is `BAD6`) and
+  said the socket was gone; it was there (ESTABLISHED) after `force-idle` at 01:04:58.
+- Where the reset comes from is not known (the phone's TCP stack or the hub; no packet capture here without
+  root). Next: a partial wake lock held by the service (ntfy does the same), to see whether the link then
+  survives forced Doze, and what it costs in the hour run.
+- 01:07: phone restored (`deviceidle unforce`, `svc power stayon true`, setting back to 7 as noted, battery
+  reset), app data cleared with `pm clear` (removes the pairing), lock released.
