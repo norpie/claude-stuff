@@ -401,10 +401,23 @@ fn apply_event(
             abandon_questions(s, log, out);
             settle_commands(s, changes, CommandStatus::Refused, "session_ended", now);
             let before = s.info.clone();
+            let ended_ms = if at_ms > 0 { at_ms } else { now };
             s.info.ended = Some(Ended {
                 reason,
-                at_ms: if at_ms > 0 { at_ms } else { now },
+                at_ms: ended_ms,
             });
+            let open: Vec<String> = s
+                .agents
+                .iter()
+                .filter(|(_, a)| !is_final(&a.info.status) && a.info.status != "ended")
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in open {
+                let agent = s.agents.get_mut(&id).expect("listed above");
+                agent.ended_ms.get_or_insert(ended_ms);
+                agent.info.status = "ended".into();
+                emit_agent(s, log, out, &id);
+            }
             s.info.connected = false;
             s.info.busy = false;
             s.inactive_since_ms.get_or_insert(now);
@@ -486,7 +499,20 @@ fn turn(
     now: u64,
 ) {
     match &agent_id {
-        Some(id) => ensure_agent(s, log, out, id, now),
+        Some(id) => {
+            ensure_agent(s, log, out, id, now);
+            if busy && s.agents[id].ended_ms.is_some() {
+                // A turn start is the signal that a finished agent was resumed: the list keeps saying
+                // `running` between an agent's report and `completed`, so its status can't be.
+                let agent = s.agents.get_mut(id).expect("ensured above");
+                agent.ended_ms = None;
+                agent.report_status = None;
+                if is_final(&agent.info.status) || agent.info.status == "waiting" {
+                    agent.info.status = "running".into();
+                }
+                emit_agent(s, log, out, id);
+            }
+        }
         None => {
             if s.info.busy == busy {
                 return;
@@ -624,7 +650,9 @@ impl State {
         } else if !s.runs_commands {
             Some("unsupported")
         } else if let Action::Note { agent_id, .. } = &action
-            && s.agents.get(agent_id).is_some_and(|a| a.ended_ms.is_some())
+            && s.agents
+                .get(agent_id)
+                .is_some_and(|a| is_final(&a.info.status))
         {
             Some("agent_gone")
         } else {
@@ -2002,6 +2030,13 @@ mod tests {
         );
         let (c, _) = st.command("s1", "n2", note("a9"), "p", 2).unwrap();
         assert_eq!(c.status, CommandStatus::Pending);
+        st.apply(
+            batch("s1", vec![ModEvent::Agent(agent("a3", "waiting"))]),
+            3,
+        )
+        .unwrap();
+        let (c, _) = st.command("s1", "n3", note("a3"), "p", 4).unwrap();
+        assert_eq!(c.status, CommandStatus::Pending);
 
         let mut old = hello("s2");
         old.commands = false;
@@ -2163,6 +2198,112 @@ mod tests {
                 .commands
                 .iter()
                 .all(|c| c.command_id != "old")
+        );
+    }
+
+    #[test]
+    fn a_turn_start_reopens_a_finished_agent() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let start = ModEvent::TurnStart {
+            agent_id: Some("a1".into()),
+            at_ms: 0,
+        };
+        let report = ModEvent::AgentReport {
+            agent_id: "a1".into(),
+            status: "completed".into(),
+            at_ms: 10,
+        };
+        st.apply(
+            batch("s1", vec![ModEvent::Agent(agent("a1", "running")), report]),
+            10,
+        )
+        .unwrap();
+        let a1 = |st: &State| st.sessions["s1"].agents["a1"].clone();
+        assert_eq!(a1(&st).ended_ms, Some(10));
+
+        let out = st.apply(batch("s1", vec![start]), 20).unwrap();
+        assert!(matches!(&out[0].1, Event::AgentUpdated { .. }));
+        assert!(matches!(&out[1].1, Event::Turn { .. }));
+        let a = a1(&st);
+        assert_eq!((a.ended_ms, a.report_status), (None, None));
+        assert_eq!(a.info.status, "running");
+    }
+
+    #[test]
+    fn an_end_closes_the_agents_still_open() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let infos = ["running", "waiting", "completed"]
+            .iter()
+            .enumerate()
+            .map(|(n, status)| ModEvent::Agent(agent(&format!("a{n}"), status)))
+            .collect();
+        st.apply(batch("s1", infos), 5).unwrap();
+        let out = st
+            .apply(
+                batch(
+                    "s1",
+                    vec![ModEvent::End {
+                        reason: None,
+                        at_ms: 50,
+                    }],
+                ),
+                60,
+            )
+            .unwrap();
+        let agents = &st.sessions["s1"].agents;
+        assert_eq!(agents["a0"].info.status, "ended");
+        assert_eq!(agents["a1"].info.status, "ended");
+        assert_eq!(agents["a1"].ended_ms, Some(50));
+        assert_eq!(agents["a2"].info.status, "completed");
+        assert_eq!(agents["a2"].ended_ms, Some(5));
+        assert_eq!(out.len(), 3);
+    }
+
+    #[test]
+    fn a_resumed_sub_subagent_runs_again_in_a_recorded_session() {
+        const SUB: &str = "a589bfd2d982cbcf8";
+        let text = include_str!("../tests/fixtures/resumed-agent.jsonl");
+        let mut lines = text.lines();
+        let mut st = state();
+        let hello: Hello = serde_json::from_str(lines.next().unwrap()).unwrap();
+        let id = hello.session_id.clone();
+        st.hello(hello, 0);
+        let mut now = 0;
+        let mut seen = Vec::new();
+        for line in lines {
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            let at = value["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|e| e["at_ms"].as_u64())
+                .max();
+            now = at.unwrap_or(now);
+            let b: EventBatch = serde_json::from_value(value).unwrap();
+            st.apply(b, now).unwrap();
+            if let Some(a) = st.sessions[&id].agents.get(SUB) {
+                seen.push((a.info.status.clone(), a.ended_ms, a.report_status.clone()));
+            }
+        }
+        let first_report = seen
+            .iter()
+            .position(|(_, ended, report)| ended.is_some() && report.is_some())
+            .expect("the first report ends the agent");
+        let resumed = seen[first_report..]
+            .iter()
+            .position(|(_, ended, _)| ended.is_none())
+            .expect("the resume reopens it");
+        let reopened = &seen[first_report + resumed];
+        assert_eq!(reopened.0, "running");
+        assert_eq!(reopened.2, None);
+        let last = seen.last().unwrap();
+        assert_eq!(last.0, "completed");
+        assert!(last.1.is_some());
+        assert_eq!(
+            st.sessions[&id].agents[SUB].info.parent_id.as_deref(),
+            Some("aa111b188da5e33a9")
         );
     }
 }
