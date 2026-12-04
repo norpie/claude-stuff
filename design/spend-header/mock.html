@@ -1,0 +1,67 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="../../crates/claude-app/ui/fonts.css"><link rel="stylesheet" href="../../crates/claude-app/ui/style.css">
+<style>
+body{background:#0c0c0b;margin:0;padding:24px;display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start;font-family:var(--sans)}
+.phone{width:412px;background:var(--surface);border-radius:18px;overflow:hidden;position:relative}
+.cap{color:#ddd;font:600 15px var(--sans);margin:0 0 8px 4px}
+.cap small{display:block;font-weight:400;color:#999;font-size:12.5px;margin-top:2px;max-width:412px}
+.transcript{position:static}
+.body{padding:14px 16px;color:var(--ink-3);font-size:13px;height:90px}
+.body p{margin:0 0 8px}
+/* mock additions */
+.mrow{display:flex;align-items:center;gap:10px;padding:5px 0;font-size:12.5px;color:var(--ink-2)}
+.mlab{width:54px;flex:none;color:var(--ink-3);font-size:11.5px;letter-spacing:.02em;text-transform:uppercase}
+.mbar{flex:1;height:5px;border-radius:3px;background:var(--rule);position:relative;overflow:visible}
+.mbar i{position:absolute;top:0;bottom:0;border-radius:3px}
+.mbar .week{left:0;background:var(--ink-3);opacity:.45}
+.mbar .ses{background:var(--accent)}
+.mbar .ctxf{left:0;background:var(--ink-2)}
+.mbar .exp{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink);opacity:.8;border-radius:1px}
+.mfig{flex:none;min-width:92px;text-align:right;color:var(--ink-3);font-size:12px}
+.mfig b{color:var(--ink);font-weight:500}
+.fab{color:var(--m-fable)}
+.nav{border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);padding:4px 0}
+.navline{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2);padding:4px 0}
+.navline .chev{margin-left:auto;color:var(--ink-3)}
+.chip{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:2px 8px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:500}
+.chip.f{background:rgba(91,149,216,.16);color:var(--m-fable)}
+.half{display:flex;gap:14px}
+.half>div{flex:1;min-width:0}
+.hl{font-size:11px;color:var(--ink-3);text-transform:uppercase;letter-spacing:.02em;display:flex;justify-content:space-between;margin-bottom:4px}
+.hl b{color:var(--ink-2);font-weight:500;text-transform:none;letter-spacing:0;font-size:12px}
+.share{color:var(--ink-3);font-size:12px}
+.share b{color:var(--accent);font-weight:500}
+</style></head><body>
+<script>
+const header = (nav) => `<div class="transcript"><header class="t-bar"><button class="back">&#8249;</button>
+<div class="t-title"><h1>claude</h1><div class="t-sub">main · jupiter · polish</div></div>
+<button class="t-end-btn">End</button><span class="state busy"><i></i>working</span></header>
+<nav class="t-agents">${nav}</nav>
+<div class="body"><p>Claude</p><p style="color:var(--ink)">Items 15–19 are on main and checked on the Note20…</p></div></div>`;
+const panels = [
+ ["Now", "Today's header, for reference: the lead's context and the agent count.",
+  `<button class="t-treebtn"><span class="ctx"><span class="ctx-bar"><i style="width:31%"></i></span><span class="ctx-fig">143k / 467k</span></span><span class="t-count">6 agents · 2 running</span><span class="chev">›</span></button>`],
+ ["A · two labelled rows", "Context as now. Plan: the week's bar, grey for all use so far, orange for this session's part with its agents, the tick where even pace is now. Fable figure only when the session used Fable.",
+  `<div class="nav"><div class="mrow"><span class="mlab">Context</span><span class="mbar"><i class="ctxf" style="width:31%"></i></span><span class="mfig"><b>143k</b> / 467k</span></div>
+   <div class="mrow"><span class="mlab">Plan</span><span class="mbar"><i class="week" style="width:27%"></i><i class="ses" style="left:21%;width:6%"></i><span class="exp" style="left:26%"></span></span><span class="mfig"><b>6.0%</b> · <span class="fab">0.4%</span></span></div>
+   <div class="navline">6 agents · 2 running<span class="chev">›</span></div></div>`],
+ ["B · side by side", "Both meters on one line, labels above. Takes the same height as today plus a label line.",
+  `<div class="nav" style="padding:8px 0 6px"><div class="half"><div><div class="hl">Context <b>143k / 467k</b></div><span class="mbar" style="display:block"><i class="ctxf" style="width:31%"></i></span></div>
+   <div><div class="hl">Plan <b>6.0% <span class="fab">· F 0.4%</span></b></div><span class="mbar" style="display:block"><i class="week" style="width:27%"></i><i class="ses" style="left:21%;width:6%"></i><span class="exp" style="left:26%"></span></span></div></div>
+   <div class="navline" style="padding-top:8px">6 agents · 2 running<span class="chev">›</span></div></div>`],
+ ["C · chips", "Context bar as now; the plan share as a chip on the agents line, Fable as a second chip when used. No plan bar.",
+  `<div class="nav"><div class="mrow" style="padding-top:6px"><span class="ctx" style="flex:1;justify-content:flex-start"><span class="ctx-bar" style="max-width:none"><i style="width:31%"></i></span><span class="ctx-fig">143k / 467k</span></span></div>
+   <div class="navline"><span class="chip">6.0% of week</span><span class="chip f">Fable 0.4%</span><span style="margin-left:auto">6 agents · 2 running</span><span class="chev" style="margin-left:4px">›</span></div></div>`],
+];
+const tree = `<div class="transcript"><header class="t-bar"><button class="back">&#8249;</button><div class="t-title"><h1>Agents</h1><div class="t-sub">claude · jupiter</div></div></header>
+<div style="padding:0 16px 16px">
+<div style="border-bottom:1px solid var(--rule);padding:8px 0"><div class="ag-top" style="display:flex;gap:8px;align-items:center;font-size:13px"><span class="a-type">lead</span><span style="color:var(--ink-3)">Opus 5.5</span><span class="state busy" style="margin-left:auto"><i></i>working</span></div>
+<div class="mrow"><span class="mlab">Context</span><span class="mbar"><i class="ctxf" style="width:31%"></i></span><span class="mfig"><b>143k</b> / 467k</span></div>
+<div class="mrow"><span class="mlab">Plan</span><span class="mbar"><i class="week" style="width:27%"></i><i class="ses" style="left:21%;width:6%"></i><span class="exp" style="left:26%"></span></span><span class="mfig"><b>6.0%</b> · <span class="fab">0.4%</span></span></div></div>
+${[["worker","polish-hub items 15–19","done","1.1%","2.9%",""],["coder","step 7: thumbnails, End","done","1.8%","","  "],["worker","notify2 stage 2","working","0.7%","1.0%",""],["coder","step 1: protocol","working","0.3%","","  "]].map(([t,d,st,own,all,ind])=>`
+<div style="padding:8px 0 8px ${ind?18:0}px;border-bottom:1px solid var(--rule)"><div style="display:flex;gap:8px;font-size:13px;align-items:baseline"><span class="a-type">${t}</span><span style="color:var(--ink-2);flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${d}</span><span style="color:${st=='working'?'var(--accent)':'var(--ink-3)'};font-size:12.5px">${st}</span></div>
+<div style="display:flex;gap:10px;margin-top:3px;font-size:12px;color:var(--ink-3)"><span>Sonnet 5.5</span><span>48k / 317k</span><span class="share" style="margin-left:auto"><b>${own}</b>${all?` own · ${all} with agents`:''}</span></div></div>`).join('')}
+</div></div>`;
+document.body.innerHTML = panels.map(([t,s,nav])=>`<div><p class="cap">${t}<small>${s}</small></p><div class="phone">${header(nav)}</div></div>`).join('') +
+ `<div><p class="cap">Agent tree with A<small>Each agent's own share, and with its subagents where it has any.</small></p><div class="phone">${tree}</div></div>`;
+</script></body></html>

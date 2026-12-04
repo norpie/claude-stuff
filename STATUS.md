@@ -1,7 +1,8 @@
-# Status (2026-12-04 20:27)
+# Status (2026-12-04 20:28)
 
 ## Finished
 
+- 12-04 20:28 `spend` stage 1: the hub sends each session's and agent's share of the weekly limits (own and with everything under it); the usage window's weekly bars have an even-pace mark (`briefs/done/spend-s1-data.md`).
 - 12-04 20:27 `notify2` stage 3: Android notifications for questions (answer buttons and a reply field), turn ends and `notify`, with the screen off on the Note20; a bell in the session header watches it (`briefs/done/notify2-s3-app.md`).
 - 12-04 19:52 `polish` item 23: images Claude reads or sends show as thumbnails in the app (`briefs/done/polish-images.md`).
 - 12-04 19:43 `notify2` stage 2: the hub sends notifications (questions, turn ends in watched or phone-prompted sessions, Claude's `notify`) and withdraws them when settled (`briefs/done/notify2-s2-hub.md`).
@@ -21,7 +22,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `spend` stage 1, per-session usage and the window's mark (`briefs/spend-s1-data.md`), from 20:05.
+- Workers: `spend` stage 2, the app (`briefs/spend-s2-app.md`), from 20:31.
 
 ## Problems
 
@@ -31,14 +32,13 @@
 ## Next
 
 - `notify2` stage 4, switching over from `claude-notify`, once you've had the notifications on the S24 a while.
-- `spend` stage 2, the app (header B, the tree, the mark), after stage 1.
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
 
 ## Waiting on you
 
-- Deploy the hub again for polish 9–23 and notify2 stage 2 (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service runs 3, 5 and 7. Sessions pick up mod 0.9.0 from this checkout when they start or reload plugins. Until then the app's new parts (thumbnails, End, busy after reconnect) aren't offered by your hubs.
-- The APK from `main` at 19:52 is on your S24 (installed over Wi-Fi). Check: the polish items, and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off).
+- Deploy the hub again for polish 9–23, notify2 stage 2 and spend stage 1 (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service runs 3, 5 and 7. Sessions pick up mod 0.9.0 from this checkout when they start or reload plugins. Until then the app's new parts (thumbnails, End, busy after reconnect, notifications) aren't offered by your hubs, and the usage window has no even-pace mark.
+- The APK from `main` at 20:28 (notifications) is on your S24 (installed over Wi-Fi). Check: the polish items, notification permission and Do Not Disturb (DND hid them on the Note20), and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off).
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
@@ -51,7 +51,7 @@
 - `app` phone app: closed 12-03 (`plans/app.md`)
 - `notify2` notifications through the app: active; stages 1–3 done (S24 checks wait on you), stage 4 next (`plans/notify2.md`)
 - `polish` the app from use: active; items 1–23 done; open bits in its log; waits on you to call it done or add more (`plans/polish.md`)
-- `spend` expected usage and per-session cost: active; stage 1 in progress, header B chosen (`plans/PLAN.md`)
+- `spend` expected usage and per-session cost: active; stage 1 done, stage 2 (the app) in progress (`plans/PLAN.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29

@@ -7,6 +7,11 @@
   - `src/api.rs`: the usage endpoint client and the token (read-only).
   - `src/jsonl.rs`: incremental, deduplicated reading of Claude Code's JSONL logs into per-minute buckets,
     also per project (`project_of`: the git root of the line's `cwd`, worktrees mapped to their repo).
+    `parse_line` and `Seen::absorb`, shared by `Ingester` and `spend::Tally`.
+  - `src/spend.rs`: a session's share of the weekly limits with the daemon's rules: `Rates::from_state`
+    (weights with factors, each weekly limit's scale and window start, early resets), `Tally` (incremental
+    reading of several files with one dedup map, per-file buckets), `Rates::spend`. Fixtures in
+    `tests/fixtures/spend/`, tests in `tests/spend.rs`.
   - `src/store.rs`: SQLite with numbered migrations: readings, scoped shares, buckets by host and project,
     ingest state, the shared-dir offsets and outbox; `Store::open_read_only` for readers.
   - `src/shared.rs`: the exchange of buckets and readings with other hosts through a synced dir.
@@ -23,6 +28,7 @@
   - `ui/`: the page, embedded in the binary: `index.html`, `style.css`, `app.js` (draws from `receive()`,
     fed by the `view` command and `view` events), `fonts.css` and `fonts/` (Inter and Source Serif 4, OFL).
     The design study in `design/usage-window/` loads these same files.
+    Both weekly meters carry an even-pace mark (`.meter-pace`, `evenPace`) beside the expected-at-reset tick.
   - `src/main.rs`: the window (560 × 750, no decorations, app id `claude-usage`), the `view` command, the
     GTK DPI fallback WebKit needs on Hyprland.
   - `src/data.rs`: `claude_usage::view::load` into the page's payload, or an error the window shows.
@@ -98,6 +104,10 @@
   - `src/server/usage.rs`: the `claude-usage` daemon's figures for clients: `UsageConfig`, `load`
     (`claude_usage::view::load` into JSON, or `no_daemon`/`read_failed`), `run` (watches the dir for
     `state.json`, and its parent while it's missing; debounced, plus a 60 s tick; sends only a changed reading).
+  - `src/server/spend.rs`: every 10 s (`UsageConfig.spend_every`) each session's and agent's spend from its
+    transcripts (`Spender`), sent through `State::set_spend` (`spend_targets` lists the files);
+    `protocol.rs` `Spend`, `ScopedSpend`, `SpendInfo` (`own`, `total` with everything under it),
+    `SessionInfo.spend`, `Agent.spend`; `watch` prints `spend <total>% (own <own>%)`.
   - `src/server/projects.rs`: known projects and past sessions from the projects folder: `Cache` (per file by
     length and mtime, read incrementally: cwd from the head, first prompt, titles), `list` (sessions grouped by
     a cwd under a root with no hidden part, newest first, with live counts), `sessions` (a project's last 50),

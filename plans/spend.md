@@ -19,7 +19,7 @@ plan each session and each agent under it has used, in the app's session header 
    figures agree with the daemon's per-project figures for the same window.
 2. **The expected mark (user, 12-04).** Even pace: the share of the limit's window that has passed, so a
    bar left of the mark is under budget. On the all-models and the Fable bar alike.
-3. **The header (user, 12-04).** Option B of the mockups (`/tmp/spend-mock/header.png`, `mock.html`):
+3. **The header (user, 12-04).** Option B of the mockups (`design/spend-header/header.png`, `mock.html`):
    Context and Plan side by side with small labels above, the Plan bar the whole week with all use so far in
    grey, this session's part (with its agents) in the accent colour and the expected tick; the Fable share
    beside the figure only when the session used Fable. The agent tree's lead card the same; each agent row
@@ -29,7 +29,7 @@ plan each session and each agent under it has used, in the app's session header 
 
 ## Stages
 
-1. **Data and the window's mark.** Each session's and agent's weighted usage in the current window, as
+1. **Data and the window's mark** (done 12-04). Each session's and agent's weighted usage in the current window, as
    percent of the weekly limits (all models, Fable), with the daemon's weights; the hub sends it with the
    session and its agents, at any depth, own and with subagents. The desktop window's bars get the expected
    mark. No app UI, so it runs beside `notify2` stage 3. Exit: a live session's figures from `watch` match
@@ -39,8 +39,12 @@ plan each session and each agent under it has used, in the app's session header 
 
 ## Left open
 
+- From stage 1 (`briefs/done/spend-s1-data.md`): figures under 0.001% show as 0; an ended session is read once after its end; `usage_by_project`'s default `from` misses the window's first minute.
+
 ## Log
 
 - 2026-12-04 Drafted from the user's request with a screenshot of the window; decisions 2 and 3 from the
   user the same evening.
-- 2026-12-04 20:05 Stage 1 started (`briefs/spend-s1-data.md`).
+- 2026-12-04 20:05 Stage 1 started (`briefs/done/spend-s1-data.md`).
+- 2026-12-04 20:28 Stage 1 landed (`briefs/done/spend-s1-data.md`). The hub computes each session's and agent's share with the daemon's rules (moved into `claude_usage::spend`), every 10 s on new bytes only: the user's 16.5 MB lead session with 37 agents took 322 ms the first time, 0.13 ms after. Exit met on a temp hub: 75,438 tokens, the same as `usage_by_project`; 0.002% against the daemon's 0.003% (0.0025% at two scales). The user's lead session read once: 6.54% of the weekly limit, the project 6.60%. The window's even-pace mark seen in the design study only, not the live window. 625 tests pass on `main`.
+- 2026-12-04 20:31 Stage 2 started (`briefs/spend-s2-app.md`); the mockups moved to `design/spend-header/`.
