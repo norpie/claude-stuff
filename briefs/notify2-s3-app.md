@@ -56,4 +56,101 @@ stage 4 needs, what is left open.
 
 ## Steps
 
+Written 19:58 from the code at `c0cc720`. The design, where the brief is silent:
+
+- **Rust decides, Kotlin draws.** A pure module (`notifications.rs`) turns the hub's messages into posts and
+  cancels and keeps what it has shown; `hubs.rs` queues them; a small glue module hands them to a Kotlin
+  plugin that builds the Android notifications. On the desktop the glue only logs them.
+- **Tags.** An Android notification's tag is `<hub_id>/<notification_id>` (int id fixed), so nothing maps
+  strings to ints and a cancel needs only the tag. Notifications posted by a previous process stay in the
+  shade, and the shown store (`<data>/notifications.json`, beside `hubs/`) carries the ids over, so a
+  snapshot after a restart posts nothing twice and cancels what went while the app was away.
+- **Reconcile.** `Event::Notification`: post if not shown. `NotificationWithdrawn`: cancel if shown.
+  `SessionRemoved`: cancel the session's. `Snapshot`: the standing set is the union of its sessions'
+  `notifications`: post the unshown, cancel this hub's shown ones not listed. Unpairing a hub cancels its
+  ones. The store keeps each shown notification whole (to repost it on a failed answer), capped at 200.
+- **Looking at it already.** While the app is in the foreground with a conversation of session S open, a
+  new notification for S isn't posted (marked shown); for turn and notify kinds the app sends `Opened`. The
+  foreground state comes from the Kotlin plugin's `onResume`/`onPause`. Coming to the foreground with a
+  transcript open sends `Opened` too, and so does opening a transcript (any conversation of the session).
+- **Buttons.** Android shows three actions at most. A question notification with `question.options` of one
+  or two labels and `multi_select` false gets a button per option plus a reply action ("Other"); with
+  three, the three buttons and no reply; multi-select, four or more, or none (several questions): no
+  actions, the tap opens the question. Answers go through `Hubs::answer` as `{<the open question's text>:
+  <label or typed text>}`, the question looked up on the board (it must have exactly one question).
+- **Answer round trip.** Kotlin's `AnswerReceiver` (a manifest broadcast receiver) updates the notification
+  at once to a quiet "sending" state (no actions; Android requires an update after a reply) and passes the
+  answer to Rust through the plugin's event channel. Rust answers; on an error it reposts the original with
+  the error as its sub text. Success needs nothing more: the hub's `settled` withdrawal cancels it. With no
+  Rust side in the process (killed, receiver started a bare process), the receiver reposts it with "open
+  the app" and the tap opens the question.
+- **Tap.** The content intent is the deep link (`claude-app://session/<id>`, plus `?q=<question_id>` for a
+  question) as an `ACTION_VIEW` activity intent; auto-cancel on tap.
+- **Channels.** `questions` (high importance), `turns` (default), `notify` (default; also kind `other`).
+  Sub text: the hub's machine name. `POST_NOTIFICATIONS` in the manifest, asked for once in
+  `MainActivity.onCreate` on Android 13+ (with the local network one on 37+, in one request).
+- **Watch.** Each hub keeps the last `ServerMsg::Watching` list; `SessionView.watched`. The page toggles it
+  with `watch` (only when the hub has the `notifications` feature). Watches are memory only on the hub, so
+  on a `Welcome` with a new `run_id` the app sends `Watch` again for each session it had watched.
+
+1. **The logic.** New `src/notifications.rs`, no Tauri: `Post {tag, hub_id, session_id, notification_id,
+   kind ("question"|"turn"|"notify"), title, text, sub_text, at_ms, link, question_id: Option, buttons:
+   Vec<String>, reply: bool, error: Option<String>}` (Serialize, the plugin's argument); `Change {Post(Post),
+   Cancel {tag}}`; `Shown` (load from a path, missing file = empty, atomic save on change; holds the shown
+   notifications by tag, capped at 200 oldest first); `Shown::apply(&mut self, hub_id, machine, msg:
+   &ServerMsg, looking: Option<&str> /* the session in view */) -> Applied {changes, opened: Vec<String> /*
+   sessions to send Opened for */}`; `Shown::forget_hub(hub_id) -> Vec<Change>`; `Shown::repost(tag,
+   error) -> Option<Change>`; `fn post_of(hub_id, machine, &Notification) -> Post` with the button rules.
+   Tests: new posts once (same id again: nothing); withdrawn cancels, unknown withdrawn nothing; session
+   removed cancels only its; snapshot posts unshown and cancels missing for that hub only; reload from disk
+   then the same snapshot posts nothing; `looking` suppresses and asks `opened` for turn/notify, not for a
+   question; the button rules (1, 2, 3, 4 options, multi-select, none); the link with and without `q`; the
+   cap; `forget_hub`; `repost`. Files: `crates/claude-app/src/notifications.rs`, `src/lib.rs` (the `mod`
+   line only). Check: lint, all tests.
+2. **The hubs.** `src/hubs.rs`: a `Shown` at `dir.with_file_name("notifications.json")`; in `on_update`'s
+   `Message` arm, `apply` before the board (with `looking` = the open transcript's session when this hub's
+   and the app is in the foreground), its changes queued (`take_notification_changes() -> Vec<Change>`,
+   waking `changed`), its `opened` sent as `ClientMsg::Opened`; `set_foreground(bool)` (on: `Opened` for the
+   open transcript's session); `open_transcript` sends `Opened` for the key's session; `remove` queues
+   `forget_hub`; `answer_choice(hub_id, session_id, question_id, Choice::Label|Text)` building the answers
+   from the open question; `repost(tag, error)`. Each hub's `watching: Vec<String>` from
+   `ServerMsg::Watching`, `run_id` from `Welcome` (and resend `Watch` on a new run when the list was
+   non-empty), `watch(hub_id, session_id, on)` (refused when offline or without the `notifications`
+   feature), `SessionView.watched` (`src/board.rs`: through `HubKey` or a parameter of `views`). Tests in
+   `tests/hubs.rs` against a real hub: `/mod/notify` for a live session yields a queued post with the
+   right tag, `open_transcript` sends `Opened` and the withdrawal queues the cancel; `watch` makes the
+   session's view `watched` and off again; a question opened yields a post with buttons, and
+   `answer_choice` answers it (the hub's question closes, the cancel is queued). Files:
+   `crates/claude-app/src/{hubs.rs,board.rs}`, `crates/claude-app/tests/hubs.rs`. Check: lint, all tests.
+3. **Android.** Kotlin in `gen/android/app/src/main/java/local/claude/app/`: `NotifierPlugin.kt`
+   (`@TauriPlugin`; commands `setEventHandler {handler: Channel}`, `post` (a `Post`), `cancel {tag}`;
+   `onResume`/`onPause` send `{event: "foreground", on}`; creates the three channels; builds the
+   notification: BigTextStyle, sub text, `setWhen(at_ms)`, content intent the link, actions as broadcast
+   `PendingIntent`s to `AnswerReceiver` (immutable for buttons, mutable for the `RemoteInput` reply; request
+   codes unique per tag and action), small icon as `HubService`'s); `AnswerReceiver.kt` (reads the extras
+   and the `RemoteInput`, updates the notification to "sending", sends `{event: "answer", tag, hub_id,
+   session_id, question_id, label | text}` through the plugin's static handler, or reposts with "open the
+   app" when there is none); `MainActivity.kt` asks `POST_NOTIFICATIONS` once (prefs flag) on 33+, merged
+   with the local-network request; manifest: the permission and the receiver (`exported=false`); strings
+   for the channel names, "Other", "Sending…", "Open the app to answer". Rust: `src/notifier.rs` (as
+   `keepalive.rs`: registers the plugin on Android, its event channel calling `Hubs::set_foreground` and
+   `answer_choice`, reposting on an error; `show(changes)` posting and cancelling, on the desktop logging
+   them with `keepalive::log`), `src/lib.rs` (the plugin, the loop draining `take_notification_changes`,
+   the `watch` command). Files: those, `gen/android/app/src/main/AndroidManifest.xml`,
+   `gen/android/app/src/main/res/values/strings.xml`. Check: lint, all tests, and the APK builds
+   (`nix develop .#android -c claude-app-apk` from the coder's worktree).
+4. **The watch toggle.** In the transcript header (`ui/index.html` `t-bar`, `ui/app.js`
+   `renderTranscriptHead`, `ui/style.css`): a bell button before the state, outline when off, filled when
+   on (inline SVG, no text; `aria-label` only), hidden unless the session is live and its hub has
+   `notifications`; a click calls `watch` and the board's next `watched` redraws it; a failure toasts.
+   Files: `crates/claude-app/ui/{index.html,app.js,style.css}`. Check: lint, all tests; the desktop build
+   shows it against a temp hub (screenshot not needed; the phone run covers it).
+5. **On the phone (me).** Temp hub `/tmp/notify2-s3`, Note20 paired, haiku sessions with the worktree's
+   mod (user's mod off): each kind on its channel; a question answered by a button and by the reply field
+   with the screen off; a terminal answer withdraws; a tap opens the right screen; a turn end only when
+   watched or phone-prompted, gone when the session opens; `am force-stop` and relaunch: nothing twice.
+
+Builders: steps 1 to 4 write code, so a `coder` builds them, resumed per step in one worktree; step 5 stays
+with me (runs on the phone).
+
 ## Findings
