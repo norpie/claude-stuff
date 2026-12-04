@@ -9,6 +9,7 @@ const Usage = (() => {
   const NS = "http://www.w3.org/2000/svg";
   // After this long without a reading the dot turns amber: the daemon polls every 5 minutes.
   const STALE_MS = 15 * 60000;
+  const WEEK_MS = 7 * 24 * 3600000;
   const WHY = {
     off: "its hub reads no usage",
     no_daemon: "no usage daemon",
@@ -19,6 +20,7 @@ const Usage = (() => {
   let account = 0; // the index in data.shown on screen
   let picked = null; // the hub whose account was picked, kept when the order of accounts changes
   let visible = false;
+  let changed = () => {};
 
   // The reading drawn now; set by use(). NOW is when the hub read it: the series end there.
   let V, H, S, NOW, STEP, FROM, MODELS = [];
@@ -76,6 +78,34 @@ const Usage = (() => {
     return { s, all, f: s.forecasts?.weekly_all };
   }
 
+  // Where a weekly limit would be now if its window were used evenly: the share of the window passed.
+  function evenPace(l, f, now) {
+    if (l.kind !== "weekly_all" && l.kind !== "weekly_scoped") return null;
+    const resets = f?.resets_at ?? f?.until ?? l.resets_at;
+    if (!resets) return null;
+    const left = new Date(resets) - now;
+    return Math.max(0, Math.min(100, 100 * (1 - left / WEEK_MS)));
+  }
+
+  // The reading of one hub's account: the weekly all-models limit's figure and even pace, and the
+  // Fable weekly limit's when it has one; null without a reading.
+  function week(hubId) {
+    const entry = data.entries.find((e) => e.hub_id === hubId);
+    const view = entry?.shown == null ? null : data.shown[entry.shown]?.view;
+    if (!view) return null;
+    const limits = view.state.snapshot?.limits ?? [];
+    const figure = (l, f) => ({
+      percent: f?.state === "projected" ? f.current : l.percent,
+      pace: evenPace(l, f, Date.now()),
+    });
+    const all = limits.find((l) => l.kind === "weekly_all");
+    if (!all) return null;
+    const out = figure(all, view.state.forecasts?.weekly_all);
+    const fable = limits.find((l) => l.kind === "weekly_scoped" && /fable/i.test(l.model ?? ""));
+    if (fable) out.fable = figure(fable, view.state.forecasts?.[`weekly_scoped:${fable.model}`]);
+    return out;
+  }
+
   function homeRow(shown, named) {
     const { s, all, f } = weekly(shown.view);
     const row = el("div", { class: "uh-row" });
@@ -106,6 +136,12 @@ const Usage = (() => {
       const tick = el("b");
       tick.style.left = `calc(${Math.max(0, Math.min(100, f.expected_at_reset))}% - 1px)`;
       meter.append(tick);
+    }
+    const pace = evenPace(all, f, Date.now());
+    if (pace != null) {
+      const mark = el("b", { class: "meter-pace", title: `Even pace: ${fmtPct(pace)}` });
+      mark.style.left = `calc(${Math.max(0, Math.min(100, pace))}% - 1px)`;
+      meter.append(mark);
     }
     row.append(label, num, side, meter);
     return row;
@@ -212,8 +248,9 @@ const Usage = (() => {
     } else if (f?.state === "blocked") {
       num.append(el("span", { class: "proj" }, `blocked until ${timeFmt.format(new Date(f.until))}`));
     }
+    const pace = evenPace(l, f, NOW);
     const meter = el("div", { class: "meter", role: "img",
-      "aria-label": `${Math.round(current)}% used, ${f?.expected_at_reset ? Math.round(f.expected_at_reset) + "% expected at reset" : ""}` });
+      "aria-label": `${Math.round(current)}% used, ${f?.expected_at_reset ? Math.round(f.expected_at_reset) + "% expected at reset" : ""}${pace == null ? "" : `, ${Math.round(pace)}% at an even pace`}` });
     const clamp = (v) => Math.max(0, Math.min(100, v));
     const fill = el("div", { class: "meter-fill" });
     fill.style.width = `${clamp(current)}%`;
@@ -225,6 +262,11 @@ const Usage = (() => {
       const tick = el("div", { class: "meter-tick" });
       tick.style.left = `calc(${clamp(f.expected_at_reset)}% - 1px)`;
       meter.append(p, tick);
+    }
+    if (pace != null) {
+      const mark = el("div", { class: "meter-pace", title: `Even pace: ${fmtPct(pace)}` });
+      mark.style.left = `calc(${clamp(pace)}% - 1px)`;
+      meter.append(mark);
     }
     return [label, num, meter];
   }
@@ -588,6 +630,7 @@ const Usage = (() => {
     data = view;
     renderHome();
     renderScreen();
+    changed();
   }
 
   function routed(hash) {
@@ -625,5 +668,5 @@ const Usage = (() => {
     if (visible && V) { renderHeader(); renderHero(); renderSources(); }
   }
 
-  return { receive, routed, tick };
+  return { receive, routed, tick, week, onChange: (fn) => { changed = fn; } };
 })();

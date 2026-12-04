@@ -479,6 +479,10 @@ setInterval(() => {
 }, 30000);
 
 Transcript.onHead(renderTranscriptHead);
+Usage.onChange(() => {
+  if (Transcript.current()) renderTranscriptHead(Transcript.head());
+  Agents.render();
+});
 listen("board", (e) => { board = e.payload; render(); });
 listen("transcript", (e) => Transcript.apply(e.payload));
 listen("link", () => checkLink());
