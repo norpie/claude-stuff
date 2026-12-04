@@ -18,7 +18,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: none.
+- Workers: `notify2` stage 2, hub notifications (`briefs/notify2-s2-hub.md`), from 19:19.
 
 ## Problems
 
@@ -27,7 +27,7 @@
 
 ## Next
 
-- `notify2` stage 2 (hub notifications), after `polish-hub` lands: both change the protocol and the mod.
+- `notify2` stage 3, the app's notifications, after stage 2.
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
 
@@ -45,7 +45,7 @@
 - `desktop` usage window: active; stages 1–3 done, stage 4 (polish from use) next (`plans/desktop.md`)
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
-- `notify2` notifications through the app: active; stage 1 done on the Note20, the S24 checks wait on you (`plans/notify2.md`)
+- `notify2` notifications through the app: active; stage 1 done (S24 checks wait on you), stage 2 in progress (`plans/notify2.md`)
 - `polish` the app from use: active; items 1–22 done; open bits in its log; waits on you to call it done or add more (`plans/polish.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
