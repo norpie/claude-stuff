@@ -267,11 +267,20 @@ function countRunning(list) {
   return list.reduce((n, a) => n + (a.running ? 1 : 0) + countRunning(a.children), 0);
 }
 
+// The board without its figures: they change every couple of seconds while agents run, and
+// redrawing the home screen that often would reset a half-done tap (the machines' `Remove?`).
+let drawnKey = "";
+const withoutFigures = (k, v) => (k === "tree" || k === "context" || k === "usage" ? undefined : v);
+
 function render() {
-  renderLive();
-  renderInbox();
-  renderBoard();
-  renderMachines();
+  const key = JSON.stringify(board, withoutFigures);
+  if (key !== drawnKey) {
+    drawnKey = key;
+    renderLive();
+    renderInbox();
+    renderBoard();
+    renderMachines();
+  }
   NewSession.onBoard();
   Usage.tick();
   Agents.render();
