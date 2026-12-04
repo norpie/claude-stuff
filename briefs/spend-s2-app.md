@@ -115,3 +115,21 @@ Who builds: steps 1–4 write code, so a `coder` builds them, one step at a time
 runs and checks and stays with me.
 
 ## Findings
+
+### Step 1 (coder)
+
+`aa2176c`: `SessionView.spend`, `AgentView.spend` (from `SessionInfo.spend` and `Agent.spend`), test
+`spend_reaches_the_session_and_its_agents`, `withoutFigures` drops `spend`. Lint clean, 89 claude-app
+tests pass (coder's run). Reviewed.
+
+### The live setup (me, 20:32)
+
+Temp hub `/tmp/spend-s2` (debug build of this branch, `0.0.0.0:47993`, address `192.168.1.94`, own
+socket `mod.sock`, state `state/`, `config.toml`, `usage/` a copy of the daemon's `state.json` and a
+read-only SQLite backup of `usage.db`; PID in `hub.pid`, log `hub.log`). `watch` paired
+(`watch.log`; PIDs in `watch.pids`: subshell, `sleep`, watch). Session in tmux
+(`/tmp/spend-s2/tmux-me.sock`, session `s2`) in `/tmp/spend-s2/root/proj`, `bin/claude-s2` (worktree's
+`plugins/hub`, `hub@claude-stuff` off, a no-op `claude-notify` first on PATH). No temp hub from stage 1
+was still running at 20:31 (its PID files' processes were gone; the only `claude-hub serve` was the
+user's service).
+
