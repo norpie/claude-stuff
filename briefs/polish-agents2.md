@@ -97,7 +97,7 @@ socket proxy for the fixtures (`/tmp/pa2/proxy.log`, the run of 12:01).
      `completed` one `agent_gone`; an `End` with a `waiting` agent sets it `ended`.
    - Check: lint and `nix develop -c cargo nextest run --workspace` pass.
 
-2. **Mod: an agent's own compaction window** (item 13). File: `plugins/hub/hooks/register.ts` only.
+2. **Mod: an agent's own compaction window** (item 13; done, `dda0d87`; live 12:20: `tiny` showed `autocompact_at` 67000). File: `plugins/hub/hooks/register.ts` only.
    `MOD_VERSION` to `0.6.0`.
    - An agent definition's `autoCompactWindow` (frontmatter, a number) for `a.type`: read with `$.fs.read`
      from `<dir>/.claude/agents/<type>.md` for each dir from the agent's `a.cwd` (else the session's cwd) up
