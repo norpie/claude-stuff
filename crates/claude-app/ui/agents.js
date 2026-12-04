@@ -129,6 +129,20 @@ const Agents = (() => {
   const running = (a) => a.running || a.children.some(running);
   const count = (a) => a.children.reduce((n, c) => n + 1 + count(c), 0);
 
+  // An agent's share of the week: its own, and with its agents when it has any; folded rows show
+  // the total only.
+  function share(a, folded) {
+    if (!a.spend) return null;
+    const { own, total } = a.spend;
+    const kids = a.children.length > 0;
+    const fable = (total.scoped.find((x) => x.model === "Fable") || {}).percent;
+    const text = !kids ? fmtShare(own.all)
+      : folded ? `${fmtShare(total.all)} with agents`
+      : `${fmtShare(own.all)} own · ${fmtShare(total.all)} with agents`;
+    return h("span", { class: "ag-share" }, text,
+      fable != null ? h("span", { class: "half-fable" }, ` · F ${fmtShare(fable)}`) : null);
+  }
+
   function agentRow(s, a, top) {
     const foldable = top && !running(a);
     const folded = foldable && !expanded.has(a.id);
@@ -136,6 +150,7 @@ const Agents = (() => {
     const state = agentState(a);
     const out = a.usage && a.usage.output ? `${kilo(a.usage.output)} out` : "";
     const hidden = folded ? count(a) : 0;
+    const sh = share(a, folded);
     return h("li", { class: `agent ${a.running ? "running" : "done"} ${a.busy ? "busy" : ""} ${failed ? "failed" : ""} ${foldable ? "foldable" : ""}` },
       foldable ? h("button", {
         class: `ag-fold ${folded ? "" : "open"}`,
@@ -155,10 +170,11 @@ const Agents = (() => {
           h("span", { class: "a-state" }, state ? h("i") : null, state),
           hidden ? h("span", { class: "ag-more" }, `+${hidden}`) : null,
           timeSpan(a.started_ms, a.ended_ms)),
-        folded ? null : h("div", { class: "ag-sub" },
-          h("span", { class: "ag-model" }, modelName(a.model)),
-          out ? h("span", { class: "ag-out" }, out) : null,
-          meter(a.context))),
+        folded && !sh ? null : h("div", { class: "ag-sub" },
+          folded ? null : h("span", { class: "ag-model" }, modelName(a.model)),
+          folded || !out ? null : h("span", { class: "ag-out" }, out),
+          folded ? null : meter(a.context),
+          sh)),
       a.children.length && !folded ? h("ul", { class: "agents" }, a.children.map((c) => agentRow(s, c))) : null);
   }
 
