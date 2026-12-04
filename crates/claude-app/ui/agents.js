@@ -6,6 +6,9 @@
 const Agents = (() => {
   let key = null; // { hub_id, session_id } while the screen shows
   let timer = null;
+  // A render that arrives under a finger waits for it to lift, so the tap's row is still there.
+  let pressing = false;
+  let pending = false;
 
   function route(s) {
     return `#agents/${encodeURIComponent(s.hub_id)}/${encodeURIComponent(s.session_id)}`;
@@ -94,6 +97,7 @@ const Agents = (() => {
   function render() {
     const screen = $("agents");
     if (screen.hidden || !key) return;
+    if (pressing) { pending = true; return; }
     const s = board.sessions.find((x) => x.hub_id === key.hub_id && x.session_id === key.session_id);
     if (!s) {
       $("ag-title").textContent = "";
@@ -125,6 +129,15 @@ const Agents = (() => {
       t.textContent = span(now - Number(t.dataset.start));
     }
   }
+
+  $("agents").addEventListener("pointerdown", () => { pressing = true; });
+  const lifted = () => {
+    if (!pressing) return;
+    pressing = false;
+    if (pending) { pending = false; setTimeout(render, 0); }
+  };
+  document.addEventListener("pointerup", lifted);
+  document.addEventListener("pointercancel", lifted);
 
   return { route, routed, render, tick, meter, find };
 })();
