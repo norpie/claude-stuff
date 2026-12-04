@@ -22,13 +22,13 @@ const ASK_BACKOFF_MAX_MS = 5000
 const DESCRIPTION_MAX = 300
 const IMAGE_ALLOW_MS = 24 * 60 * 60 * 1000
 const ABORT_WAIT_MS = 3000
-// Built-in commands that run to the end from a phone; the other built-ins open panels or dialogs
-// in the terminal, or end the session. Bundled skills are `builtin` too and are let through by name.
 const NOTIFY_TOOL = 'mcp__hub__notify'
 const NOTIFY_DESCRIPTION =
   "Sends a notification to the user's paired phone through the claude-hub on this machine. Use it " +
   'for something the user should know while away from the terminal (a result, a blocker). The ' +
   'result says whether a phone is connected now.'
+// Built-in commands that run to the end from a phone; the other built-ins open panels or dialogs
+// in the terminal, or end the session. Bundled skills are `builtin` too and are let through by name.
 const PHONE_BUILTINS = new Set(['clear', 'compact', 'context', 'init', 'code-review', 'security-review', 'recap', 'rename'])
 // Commands that run from a phone but do nothing there (they toggle a terminal panel), whatever their source.
 const TERMINAL_ONLY = new Set(['diff'])
@@ -879,7 +879,7 @@ export const register: Register = on => {
     if (typeof title !== 'string' || typeof text !== 'string') return { deny: 'notify needs a title and a text' }
     if (!S.socketPath) return { deny: 'There is no hub on this machine to send through.' }
     try {
-      const id = S.sid ?? (await $.session.id())
+      const id = await $.session.id()
       const reply = await post($, '/mod/notify', { session_id: id, title, text })
       if (!reply.known) return { deny: 'The hub does not know this session yet; try again in a moment.' }
       const n = Number(reply.devices) || 0
