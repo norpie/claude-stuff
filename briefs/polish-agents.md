@@ -117,9 +117,61 @@ says `polish-quick` has landed and the branch is rebased onto `main`.
    agent's context and output tokens, the session's context and autocompact point; the nested agent's final
    figures arrive.
 
-4. to 6. **The app** (to be written): the agent tree as a screen of its own reached from a session, the
-   lead at its root with its context and autocompact distance, each agent's state, run time, tokens, model
-   and type, opening its transcript; `board.rs` views and `ui/` only.
+2b. **Per-model compaction window** (chore). File: `plugins/hub/hooks/register.ts` only. The user's settings
+   set `autoCompactWindow` 350000 and `modelSettings["claude-opus-5-5"].autoCompactWindow` 500000, so an
+   agent on another model than the lead compacts at another point than the lead's window gives.
+   - `readCompact` also keeps `S.compact.source` (`breakdown.autocompactSource`) and reads the settings with
+     `await attempt(() => $.settings.read())`: `autoCompactWindow` and `modelSettings` (keep both in `S`).
+   - `agentCompactAt(window, model)`: `buffer = rawMax - at` as now; the agent's configured window is, when
+     `source === 'env'`, `rawMax`; else `modelSettings[model]?.autoCompactWindow` (model id with any `[...]`
+     suffix dropped), else the top-level `autoCompactWindow`, else none. Result: `min(window, configured ??
+     window) - buffer`; absent when `S.compact` or `window` is unknown.
+   - Callers pass `a.model`; the sweep key uses the new result.
+   - Check: `node --experimental-strip-types --check plugins/hub/hooks/register.ts`.
+
+4. **The app's views** (chore). File: `crates/claude-app/src/board.rs` only.
+   - `AgentView` gains `model: Option<String>`, `started_ms: u64` (`info.started_ms`, else `first_seen_ms`),
+     `ended_ms: Option<u64>`, `context: Option<ContextInfo>`, `usage: Option<TokenUsage>` (the protocol's
+     types; `skip_serializing_if` none for the options is not needed, `null` is fine).
+   - `SessionView` gains `model: Option<String>`, `context: Option<ContextInfo>`, and `tree: Vec<AgentView>`:
+     every agent of the session, not folded (the board card keeps `agents` and `finished_hidden` as now).
+     Make `agent_tree` take the limit (`Option<usize>`: `Some(FINISHED_SHOWN)` for `agents`, `None` for
+     `tree`); the same nesting and ordering rules.
+   - Tests: an agent's figures and times reach its view; `tree` holds all finished agents where `agents`
+     keeps three; a two-level tree nests in both; the session's `context` and `model` reach the view.
+   - Check: lint and `cargo nextest run --workspace` pass.
+
+5. **The tree screen** (chore). Files: `crates/claude-app/ui/agents.js` (new), `index.html`, `app.js`,
+   `style.css`, `transcript.js` only where the header's agent strip is built (it is in `app.js`'s
+   `renderTranscriptHead` now). Not `src/lib.rs` or `gen/`. No explanatory sentences anywhere: states by tag
+   and colour (polish decision 2).
+   - A screen `<main class="screen agents" id="agents" hidden>` scrolling inside itself like the other
+     `.screen`s, route `#agents/<hub>/<session>` (ids URI-encoded); `agents.js` exposes `Agents.route(s)`,
+     `routed(hash)`, `render()` (called from `app.js`'s `render()` with the board) and `tick()` (from the
+     existing 1 s/minute tick; run times of running agents must move each second while the screen shows:
+     give it its own 1 s interval while visible).
+   - Its titlebar: back, the project name, the session's state pill (as on the transcript header).
+   - The first row is the lead: tag `lead`, the session's model (short: `opus`, `sonnet`, `haiku` from the
+     id, else the id), its state, its run time (from `first_seen_ms`, to the end when ended), and its
+     context meter. A tap opens the session's transcript.
+   - Under it, `tree` as nested rows (indent with a thin guide line per level): the type as the existing
+     `.a-type` tag, the description on one line (ellipsis), the state (dot and word as the board's
+     `agentState`: working, waiting, done, failed, killed), the run time (`started_ms` to `ended_ms` or
+     now; `12s`, `3m 12s`, `1h 04m`), the model short, output tokens (`2.1k out`), and the context meter.
+     A tap opens the agent's transcript (`Transcript.route({hub_id, session_id, agent_id})`).
+   - The context meter: a thin bar of `tokens` over `autocompact_at` (else `window`), and the figure
+     `142k / 317k`; when `autocompact_at` is known, the bar turns the warning colour past 80% and the
+     danger colour past 95% (use the palette's existing variables). No meter when `context` is null.
+   - The transcript header: for the main conversation, replace the collapsible `Agents (n)` strip with one
+     row (a button) that opens the tree screen: the lead's context meter and `n agents` / `n running`;
+     shown also when there are no agents (the meter alone). For an agent's transcript, keep `Session ›`,
+     add `Tree ›` and that agent's context meter in its head.
+   - Dark and light both from the existing variables; no new colours.
+   - Check: lint and tests pass (no Rust change expected), and `nix develop -c cargo build -p claude-app`
+     builds. The phone check is step 6.
+
+6. **On the phone** (worker). A temp hub with a live session whose agent starts an agent, the APK from this
+   branch on the Note20, the tree screen and the headers in dark and light, screenshots.
 
 ## Findings
 
@@ -168,3 +220,15 @@ a general-purpose agent start an Explore agent. Both processes stopped after.
   it); that was so before this change.
 - In `-p` the session ends at once after its last turn, so the main context stayed at the first turn's
   14.2k; in an interactive session the 2 s sweep sends the new one.
+
+### The 317.0k compaction point for a haiku session (lead's question, 01:15)
+
+It is right. Claude Code gives `claude-haiku-5-5` a 1,000,000-token window (`context.window` and the agent
+list's `contextWindowSize` both said so), and the user's settings (`claude-config/settings.json`) set
+`"autoCompactWindow": 350000`, with `modelSettings["claude-opus-5-5"].autoCompactWindow` 500000. The
+breakdown reported `rawMaxTokens` 350000 with `autocompactSource: "settings"`, and the threshold is that
+less a 33000 buffer: 317000. An opus lead would show 467000.
+
+That per-model setting broke the agents' estimate as first written (`min(agent window, the lead's
+rawMax) - 33000`): with an opus lead, a haiku agent would show 467k where it compacts at 317k. Step 2b
+reads the settings for the agent's own model.
