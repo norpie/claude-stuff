@@ -230,3 +230,12 @@ and finished; the lead then resumed the supervisor with `SendMessage` (`bye`). K
 - The lead's own copy of a message from an agent: a queue row with the bare `<agent-message>` (seq 156), then
   the meta row with the wrapper (159). A message from the lead into an agent arrives once, as `The
   coordinator sent a message while you were working:` (180).
+
+### Item 13: Claude Code honours a definition's window (12:04 to 12:05)
+
+An agent type `tiny` in `/tmp/pa2/scratch/.claude/agents/tiny.md` (haiku, `autoCompactWindow: 100000`) read
+eight 40–70 KB files one by one. Its transcript has three automatic `compact_boundary` records, `preTokens`
+62610, 65877 and 80204; the API's input before the first was 56986, and the next read would have taken it
+past 67k. With the user's 350k window it would not have compacted at all. So the definition's window
+applies, and the point fits `min(window, 100000) - 33000` = 67000, the same buffer as the lead's. The mod
+from `main` reported `autocompact_at` 317000 for it.
