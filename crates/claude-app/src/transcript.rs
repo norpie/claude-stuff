@@ -564,7 +564,7 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
     let mut calls = HashSet::new();
     let mut claimed: HashSet<String> = task_of_call.values().cloned().collect();
     let mut gaps = 0;
-    let mut queued = HashSet::new();
+    let mut queued = HashMap::new();
     for entry in &conversation.entries {
         let row = match entry {
             Entry::Row(row) => row,
@@ -728,11 +728,28 @@ fn slash_item(id: String, at_ms: u64, name: &str, args: &str) -> Item {
     }
 }
 
+/// A message queued while the model was busy (a prompt, a task's notification) is appended again
+/// when it is delivered, under another uuid. Each queue row is counted and shows; a later row of
+/// another door takes one off and is that queue row's delivered copy, so it is left out.
+fn shows(queued: &mut HashMap<String, usize>, key: String, row: &Row) -> bool {
+    if row.door == "queue" {
+        *queued.entry(key).or_default() += 1;
+        return true;
+    }
+    match queued.get_mut(&key) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            false
+        }
+        _ => true,
+    }
+}
+
 fn user_items(
     row: &Row,
     conversation: Option<&str>,
     out: &mut Vec<Item>,
-    queued: &mut HashSet<String>,
+    queued: &mut HashMap<String, usize>,
     cx: &Context<'_>,
 ) {
     let text: Vec<&str> = row
@@ -754,7 +771,7 @@ fn user_items(
     if is_message(row)
         && let Some((from, body)) = parse_message(trimmed)
     {
-        if body.is_empty() || !queued.insert(format!("message:{from:?}:{body}")) {
+        if body.is_empty() || !shows(queued, format!("message:{from:?}:{body}"), row) {
             return;
         }
         out.push(Item::Prompt {
@@ -769,13 +786,19 @@ fn user_items(
         });
         return;
     }
-    // A message queued while the model was busy (a prompt, a task's notification) is appended
-    // again when it is delivered, under another uuid.
-    if queued.contains(trimmed) {
+    // Claude Code files a task's notification as a queue row again when it delivers it, and no
+    // two notifications are alike, so a repeat is always a copy; typed texts can repeat.
+    let shown = if Notification::parse(trimmed).is_some() {
+        let seen = queued.contains_key(trimmed);
+        if row.door == "queue" {
+            queued.insert(trimmed.to_string(), 1);
+        }
+        !seen
+    } else {
+        shows(queued, trimmed.to_string(), row)
+    };
+    if !shown {
         return;
-    }
-    if row.door == "queue" {
-        queued.insert(trimmed.to_string());
     }
     let id = row.uuid.clone();
     if let Some(n) = Notification::parse(trimmed) {
@@ -1924,6 +1947,62 @@ mod tests {
             panic!()
         };
         assert_eq!(from.kind, SpeakerKind::Lead);
+    }
+
+    fn typed(uuid: &str, door: &str, body: &str) -> Row {
+        let mut r = row(uuid, Role::User, vec![text(body)]);
+        r.door = door.into();
+        r
+    }
+
+    fn prompts(rows: Vec<Row>) -> usize {
+        let f = Fixture::new();
+        items(&conversation(rows), None, &f.cx())
+            .iter()
+            .filter(|i| matches!(i, Item::Prompt { .. }))
+            .count()
+    }
+
+    #[test]
+    fn a_text_queued_twice_shows_twice() {
+        let rows = vec![
+            typed("q1", "queue", "plum"),
+            typed("q2", "queue", "plum"),
+            typed("d1", "prompt", "plum"),
+            typed("d2", "prompt", "plum"),
+        ];
+        assert_eq!(prompts(rows), 2);
+    }
+
+    #[test]
+    fn a_text_sent_again_after_its_queue_row_shows() {
+        let rows = vec![
+            typed("q1", "queue", "plum"),
+            typed("d1", "prompt", "plum"),
+            typed("later", "prompt", "plum"),
+        ];
+        assert_eq!(prompts(rows), 2);
+        assert_eq!(
+            prompts(vec![typed("a", "prompt", "hi"), typed("b", "prompt", "hi")]),
+            2
+        );
+    }
+
+    #[test]
+    fn the_same_agent_message_queued_and_delivered_twice_shows_twice() {
+        let mut f = Fixture::new();
+        f.agents
+            .insert("ag1".into(), agent("ag1", "worker", "Build"));
+        let bare = "<agent-message from=\"ag1\">\nhi\n</agent-message>";
+        let wrapped = "Another Claude session sent a message:\n<agent-message from=\"ag1\">\nhi\n</agent-message>\n\nNote.";
+        let rows = vec![
+            typed("q1", "queue", bare),
+            typed("d1", "prompt", wrapped),
+            typed("q2", "queue", bare),
+            typed("d2", "prompt", wrapped),
+        ];
+        let got = items(&conversation(rows), None, &f.cx());
+        assert_eq!(got.len(), 2);
     }
 
     #[test]
