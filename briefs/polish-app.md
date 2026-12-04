@@ -88,7 +88,7 @@ one commit per step (Conventional Commits, scope `app`). Paths are under `crates
      state (as the abort line does) instead of a prompt bubble. `estimate` for `slash`: 34; for a command with
      `slash`: 40. No explanatory prose.
    Check: the unit tests above pass; a `/compact` command placed before and after its row in a test gives one
-   item. Done 18:30, `c8f8294` (coder; also `board.rs`'s test match; the plain typed form becomes `Slash`
+   item. Done 18:11, `c8f8294` (coder; also `board.rs`'s test match; the plain typed form becomes `Slash`
    only in the main conversation, so an agent's message starting `/word` stays a prompt).
 2. **A hub that can't be reached shows it (20).** Files: `src/hubs.rs`, `tests/hubs.rs`, `ui/app.js`,
    `ui/agents.js` (only if `sessionState`'s change needs it), `ui/style.css`.
@@ -105,7 +105,8 @@ one commit per step (Conventional Commits, scope `app`). Paths are under `crates
    - Test in `tests/hubs.rs` (beside `pair_see_sessions_and_reconnect`): two hubs paired, one stopped: its
      `HubView` has `down_since_ms` set and its sessions `live` false while the other's stay live; it restarts
      on the same address and state dir: `down_since_ms` back to None and its sessions live.
-   Check: that test.
+   Check: that test. Done 18:15, `45f1bee` (coder; `Refused` sets the time too but only `disconnected` shows
+   it; live sessions sort before stale ones in `Hubs::view`).
 3. **Collapse finished agents (22).** Files: `ui/agents.js`, `ui/style.css`.
    - A first-level agent of `s.tree` that isn't running and has no running descendant is collapsible. Shown
      collapsed: its `ag-top` line alone (no `ag-sub`, no children), with a count `+N` of its descendants when
