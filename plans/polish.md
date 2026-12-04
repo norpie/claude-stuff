@@ -41,6 +41,9 @@ The list, numbered as the user gave it. Batches are formed from it as work start
   while its supervisor shows `waiting` on it.
 - [ ] 11. **Who is speaking.** A subagent's transcript doesn't mark its supervisor's messages, and the lead's
   doesn't mark the notices and results from its agents.
+- [ ] 12. **No endless back stack.** Session, agent tree and an agent's transcript link to each other, and each
+  hop pushes a screen, so Back walks through a loop. Always session → tree → one agent; going up returns to
+  the screen already there.
 
 ## Left open
 
