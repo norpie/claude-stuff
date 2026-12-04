@@ -207,3 +207,27 @@ allowing `Read` under `/tmp/ps/img2/`. Claude Code 2.1.332.
   `<local-command-stdout>`.
 - **File input in the WebView**: wry 0.58.2's `RustWebChromeClient.kt` implements `onShowFileChooser`, so
   `<input type=file>` should open the picker on Android (checked on the phone in step 7).
+
+### Steps 2 to 4 (coder), checked live 11:20 to 11:25
+
+Commits: 8c824db (projects, past sessions, resume), a7d78fb (`State::live_sessions`), b2292d8 and a69c759
+(slash commands, hub and mod 0.5.0), ab99f2b and d6f2022 (images, hub and mod). Workspace tests 538 passed,
+lint clean (the coder's runs). Live, on the temp hub `/tmp/ps` built from d6f2022, the real projects folder
+(read-only) and the mod from this worktree:
+
+- `projects` listed only `/tmp/ps/root/proj-a` (1 session); a second ask took 10 ms (cached).
+  `sessions` gave its session, but titled `<command-name>/reload-skills</command-name>`: the fallback is
+  the first user row, here a command record. Fix sent (typed line).
+- `resume 1 proj-a <id>` typed `--resume`, launched, ready a second later; the board entry connected again.
+- `slash` gave 15: the project's `ping` and `fruit` (`user`), bundled skills (`dataviz`, `claude-api`,
+  `ship`, `claude-in-chrome`) found through the usage breakdown, the allow-listed built-ins, two plugin
+  ones. `/diff` (plugin) toggles a terminal panel, so a plugin command can still be terminal-only: left in.
+- `prompt <s> /ping viaHub`: ran (PONG-CMD viaHub), `done`. `/model sonnet`: `refused unknown_command`, no
+  dialog in the terminal.
+- But the command's row reached the hub with its tags: the record is one user row whose content is an
+  array of two text blocks (the record, then the command's expanded body), and the mod only rewrote string
+  content. Fix sent: the typed line alone, live and in `history.rs`.
+- `image <s> test.png ...`: stored 0600 in a 0700 dir, `+1 images done`, Claude's Read ran with no
+  dialog (manual mode), and it described the colours and square correctly. But a temp hub wrote into
+  `$XDG_RUNTIME_DIR/claude-hub/images`, the user's hub's folder (removed by hand). Fix sent: the default
+  is `<mod socket's dir>/images`.
