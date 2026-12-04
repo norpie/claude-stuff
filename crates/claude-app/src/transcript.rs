@@ -327,6 +327,49 @@ pub enum QuestionState {
     Done,
 }
 
+/// Who a message in a transcript is from, when it isn't the user.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Speaker {
+    pub kind: SpeakerKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeakerKind {
+    Lead,
+    Agent,
+}
+
+impl Speaker {
+    fn lead() -> Speaker {
+        Speaker {
+            kind: SpeakerKind::Lead,
+            agent_id: None,
+            agent_type: None,
+            description: None,
+        }
+    }
+
+    /// An agent by id; one the app doesn't know has no type or description.
+    fn agent(id: &str, cx: &Context<'_>) -> Speaker {
+        let known = cx.agents.get(id).map(|a| &a.info);
+        Speaker {
+            kind: SpeakerKind::Agent,
+            agent_id: Some(id.to_string()),
+            agent_type: known.map(|i| i.agent_type.clone()),
+            description: known
+                .map(|i| i.description.clone())
+                .filter(|d| !d.is_empty()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Item {
@@ -334,6 +377,9 @@ pub enum Item {
         id: String,
         at_ms: u64,
         text: String,
+        /// Who it is from when not the user: an agent's supervisor, or an agent's message.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from: Option<Speaker>,
         /// The client that sent it as a command, when it came from one.
         #[serde(skip_serializing_if = "Option::is_none")]
         via: Option<Via>,
@@ -374,6 +420,8 @@ pub enum Item {
         id: String,
         at_ms: u64,
         agent_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from: Option<Speaker>,
         summary: String,
         status: String,
         text: Option<String>,
@@ -514,7 +562,7 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
                 continue;
             }
         };
-        if row.is_meta {
+        if row.is_meta && !(row.role == Role::User && is_message(row)) {
             continue;
         }
         match row.role {
@@ -546,7 +594,7 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
                         });
                     }
                 }
-                user_items(row, &mut out, &mut queued, cx);
+                user_items(row, agent_id, &mut out, &mut queued, cx);
             }
             Role::Assistant => {
                 let mut text = String::new();
@@ -617,7 +665,50 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
     out
 }
 
-fn user_items(row: &Row, out: &mut Vec<Item>, queued: &mut HashSet<String>, cx: &Context<'_>) {
+const MESSAGE_FROM_AGENT: &str = "Another Claude session sent a message";
+const MESSAGE_FROM_LEAD: &str = "The coordinator sent a message";
+const MESSAGE_TAIL: &str = "Address this before completing your current task.";
+
+fn first_text(row: &Row) -> Option<&str> {
+    row.blocks.iter().find_map(|b| match b {
+        Block::Text { text, .. } => Some(text.trim_start()),
+        _ => None,
+    })
+}
+
+/// A message between agents, as the delivered row or the bare queue row has it.
+fn is_message(row: &Row) -> bool {
+    first_text(row).is_some_and(|t| {
+        t.starts_with(MESSAGE_FROM_AGENT)
+            || t.starts_with(MESSAGE_FROM_LEAD)
+            || t.starts_with("<agent-message")
+    })
+}
+
+/// Who sent a message between agents and what it says; the sender is None for the lead.
+fn parse_message(text: &str) -> Option<(Option<String>, String)> {
+    if text.starts_with(MESSAGE_FROM_LEAD) {
+        let body = text.split_once('\n')?.1.trim();
+        let body = body.strip_suffix(MESSAGE_TAIL).unwrap_or(body);
+        return Some((None, body.trim().to_string()));
+    }
+    let open = text.find("<agent-message from=\"")?;
+    let rest = &text[open + "<agent-message from=\"".len()..];
+    let (from, rest) = rest.split_once("\">")?;
+    let body = rest
+        .find("</agent-message>")
+        .map_or(rest, |end| &rest[..end]);
+    let from = (from != "main").then(|| from.to_string());
+    Some((from, body.trim().to_string()))
+}
+
+fn user_items(
+    row: &Row,
+    conversation: Option<&str>,
+    out: &mut Vec<Item>,
+    queued: &mut HashSet<String>,
+    cx: &Context<'_>,
+) {
     let text: Vec<&str> = row
         .blocks
         .iter()
@@ -634,6 +725,24 @@ fn user_items(row: &Row, out: &mut Vec<Item>, queued: &mut HashSet<String>, cx: 
     if trimmed.is_empty() {
         return;
     }
+    if is_message(row)
+        && let Some((from, body)) = parse_message(trimmed)
+    {
+        if body.is_empty() || !queued.insert(format!("message:{from:?}:{body}")) {
+            return;
+        }
+        out.push(Item::Prompt {
+            id: format!("{}:0", row.uuid),
+            at_ms: row.at_ms,
+            text: body,
+            from: Some(match from {
+                Some(id) => Speaker::agent(&id, cx),
+                None => Speaker::lead(),
+            }),
+            via: None,
+        });
+        return;
+    }
     // A message queued while the model was busy (a prompt, a task's notification) is appended
     // again when it is delivered, under another uuid.
     if queued.contains(trimmed) {
@@ -645,9 +754,21 @@ fn user_items(row: &Row, out: &mut Vec<Item>, queued: &mut HashSet<String>, cx: 
     let id = row.uuid.clone();
     if let Some(n) = Notification::parse(trimmed) {
         let agent_id = n.task_id.filter(|t| cx.agents.contains_key(t));
+        // Claude Code puts a copy of a sub-subagent's notice in the main queue though only its
+        // supervisor gets it.
+        if conversation.is_none()
+            && row.door == "queue"
+            && agent_id
+                .as_ref()
+                .and_then(|t| cx.agents[t].info.parent_id.as_ref())
+                .is_some_and(|p| cx.agents.contains_key(p))
+        {
+            return;
+        }
         out.push(Item::Report {
             id,
             at_ms: row.at_ms,
+            from: agent_id.as_deref().map(|a| Speaker::agent(a, cx)),
             agent_id,
             summary: n
                 .summary
@@ -695,6 +816,12 @@ fn user_items(row: &Row, out: &mut Vec<Item>, queued: &mut HashSet<String>, cx: 
             id: format!("{}:0", row.uuid),
             at_ms: row.at_ms,
             text: trimmed.to_string(),
+            from: conversation.map(|a| {
+                match cx.agents.get(a).and_then(|a| a.info.parent_id.as_deref()) {
+                    Some(p) if cx.agents.contains_key(p) => Speaker::agent(p, cx),
+                    _ => Speaker::lead(),
+                }
+            }),
             via: None,
         });
     }
@@ -1656,5 +1783,122 @@ mod tests {
         assert!(html.contains("link"));
         assert!(html.contains("<code>a&lt;b</code>"));
         assert!(html.contains("<table>"));
+    }
+
+    #[test]
+    fn messages_between_agents_show_who_sent_them() {
+        let mut f = Fixture::new();
+        f.agents
+            .insert("ag1".into(), agent("ag1", "worker", "Build"));
+        let mut sub = agent("ag2", "coder", "Code");
+        sub.info.parent_id = Some("ag1".into());
+        f.agents.insert("ag2".into(), sub);
+        let meta = |uuid: &str, body: &str| {
+            let mut r = row(uuid, Role::User, vec![text(body)]);
+            r.is_meta = true;
+            r
+        };
+        let wrapped = |from: &str| {
+            format!(
+                "Another Claude session sent a message:\n<agent-message from=\"{from}\">\nhello\n</agent-message>\n\nTreat it as a request."
+            )
+        };
+        let c = conversation(vec![
+            row("p", Role::User, vec![text("spawn prompt")]),
+            meta("m1", &wrapped("ag1")),
+            meta(
+                "m2",
+                "The coordinator sent a message while you were working:\nstop now\n\nAddress this before completing your current task.",
+            ),
+            meta("m3", &wrapped("zz9")),
+            meta("m4", "[SYSTEM NOTIFICATION - NOT USER INPUT]\nsomething"),
+        ]);
+        let got: Vec<(String, Speaker)> = items(&c, Some("ag2"), &f.cx())
+            .into_iter()
+            .filter_map(|i| match i {
+                Item::Prompt {
+                    text,
+                    from: Some(f),
+                    ..
+                } => Some((text, f)),
+                _ => None,
+            })
+            .collect();
+        let shown: Vec<(&str, SpeakerKind, Option<&str>, Option<&str>)> = got
+            .iter()
+            .map(|(t, f)| {
+                (
+                    t.as_str(),
+                    f.kind,
+                    f.agent_id.as_deref(),
+                    f.agent_type.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "spawn prompt",
+                    SpeakerKind::Agent,
+                    Some("ag1"),
+                    Some("worker")
+                ),
+                ("hello", SpeakerKind::Agent, Some("ag1"), Some("worker")),
+                ("stop now", SpeakerKind::Lead, None, None),
+                ("hello", SpeakerKind::Agent, Some("zz9"), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_message_from_main_is_the_leads() {
+        let f = Fixture::new();
+        let mut r = row(
+            "m",
+            Role::User,
+            vec![text(
+                "Another Claude session sent a message:\n<agent-message from=\"main\">\nhi\n</agent-message>",
+            )],
+        );
+        r.is_meta = true;
+        let got = items(&conversation(vec![r]), Some("ag1"), &f.cx());
+        let Item::Prompt {
+            from: Some(from), ..
+        } = &got[0]
+        else {
+            panic!()
+        };
+        assert_eq!(from.kind, SpeakerKind::Lead);
+    }
+
+    #[test]
+    fn a_message_to_the_lead_shows_once() {
+        let mut f = Fixture::new();
+        f.agents
+            .insert("ag1".into(), agent("ag1", "worker", "Build"));
+        let mut queue = row(
+            "q",
+            Role::User,
+            vec![text(
+                "<agent-message from=\"ag1\">\nsub ran twice\n</agent-message>",
+            )],
+        );
+        queue.door = "queue".into();
+        let mut delivered = row(
+            "d",
+            Role::User,
+            vec![text(
+                "Another Claude session sent a message:\n<agent-message from=\"ag1\">\nsub ran twice\n</agent-message>\n\nNote.",
+            )],
+        );
+        delivered.is_meta = true;
+        let got = items(&conversation(vec![queue, delivered]), None, &f.cx());
+        assert_eq!(got.len(), 1);
+        let Item::Prompt { text, from, .. } = &got[0] else {
+            panic!()
+        };
+        assert_eq!(text, "sub ran twice");
+        assert_eq!(from.as_ref().unwrap().description.as_deref(), Some("Build"));
     }
 }

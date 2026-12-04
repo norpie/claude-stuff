@@ -790,7 +790,7 @@ pub fn project_name(repo_root: Option<&str>, cwd: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transcript::QuestionState;
+    use crate::transcript::{QuestionState, Speaker, SpeakerKind};
     use claude_hub::protocol::{AgentInfo, Ended, HubInfo, QuestionOutcome, SessionState};
 
     fn info(id: &str) -> SessionInfo {
@@ -1125,6 +1125,58 @@ mod tests {
                 .collect();
             assert_eq!(kinds, ["prompt", "tool", "reply"], "{}", agent.id);
         }
+    }
+
+    #[test]
+    fn a_recorded_agent_session_tells_who_spoke() {
+        const SUPERVISOR: &str = "aa111b188da5e33a9";
+        const SUB: &str = "a589bfd2d982cbcf8";
+        let mut board = HubBoard::default();
+        for line in include_str!("../tests/fixtures/agents.jsonl").lines() {
+            let msg: ServerMsg = serde_json::from_str(line).unwrap();
+            board.apply(&msg);
+        }
+        let sid = board.views(&HUB)[0].session_id.clone();
+        let items = |agent: Option<&str>| board.transcript(&HUB, &sid, agent).unwrap().items;
+        let prompts = |agent: Option<&str>| -> Vec<(String, Option<Speaker>)> {
+            items(agent)
+                .into_iter()
+                .filter_map(|i| match i {
+                    Item::Prompt { text, from, .. } => Some((text, from)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let by = |p: &(String, Option<Speaker>)| {
+            let from = p.1.as_ref().unwrap();
+            (from.kind, from.agent_id.clone())
+        };
+        let sub = prompts(Some(SUB));
+        assert_eq!(sub.len(), 2);
+        assert_eq!(by(&sub[0]), (SpeakerKind::Agent, Some(SUPERVISOR.into())));
+        assert!(sub[1].0.starts_with("Run the Bash command: timeout 30"));
+        assert_eq!(by(&sub[1]), (SpeakerKind::Agent, Some(SUPERVISOR.into())));
+
+        let supervisor = prompts(Some(SUPERVISOR));
+        assert_eq!(by(&supervisor[0]), (SpeakerKind::Lead, None));
+        let bye = supervisor
+            .iter()
+            .find(|p| p.0 == "Reply with the word bye.");
+        assert_eq!(by(bye.unwrap()), (SpeakerKind::Lead, None));
+
+        let main = prompts(None);
+        let twice: Vec<_> = main.iter().filter(|p| p.0 == "sub ran twice").collect();
+        assert_eq!(twice.len(), 1);
+        assert_eq!(by(twice[0]), (SpeakerKind::Agent, Some(SUPERVISOR.into())));
+        let reports: Vec<Option<String>> = items(None)
+            .into_iter()
+            .filter_map(|i| match i {
+                Item::Report { from, .. } => Some(from.and_then(|f| f.agent_id)),
+                _ => None,
+            })
+            .collect();
+        assert!(!reports.is_empty());
+        assert!(reports.iter().all(|r| r.as_deref() == Some(SUPERVISOR)));
     }
 
     #[test]

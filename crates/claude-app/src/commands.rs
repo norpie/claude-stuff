@@ -394,6 +394,7 @@ mod tests {
             id: format!("r{at}"),
             at_ms: at,
             text: text.into(),
+            from: None,
             via: None,
         };
         let mut items = vec![
@@ -565,6 +566,7 @@ mod tests {
             id: id.into(),
             at_ms: at,
             text: text.into(),
+            from: None,
             via: None,
         };
         let mut c = Commands::default();
@@ -596,6 +598,7 @@ mod tests {
             id: id.into(),
             at_ms: at,
             text: text.into(),
+            from: None,
             via: None,
         };
         let notice = |id: &str, at: u64| Item::Notice {
