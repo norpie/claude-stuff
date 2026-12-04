@@ -135,3 +135,7 @@ Steps 1 to 5 write code: a `coder` builds them, one step at a time; step 6 is ru
   the PNG, hub log `tool image e4d46ec2 toolu_01[0]: image/png, 115366 bytes in 8 ms` (base64 on the wire,
   about 154 KB). `features` lists `tool_image`. SendUserFile: not in this session's tools (Haiku said so);
   see below.
+- Step 4 (coder), `bda552b`: `Item::Tool.images` (`ToolImage { index, label }`): a result's images labelled
+  with the Read's file name, a `SendUserFile` call's image-extension files by their index in `files`, an
+  "Earlier call" result's as `image N`; `Want::ToolImage`, `Hubs::tool_image`, the `tool_image` command.
+  571 tests, lint clean (coder's run). Reviewed.
