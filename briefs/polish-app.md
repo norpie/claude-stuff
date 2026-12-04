@@ -51,4 +51,75 @@ pass. Findings: the cause of 14, screenshot paths, lines for `docs/code.md`, wha
 
 ## Steps
 
+Written 18:08. Every step: lint and `nix develop -c cargo nextest run -p claude-app` pass before its commit;
+one commit per step (Conventional Commits, scope `app`). Paths are under `crates/claude-app/`.
+
+1. **Sent commands read as what they do (21).** Files: `src/slash.rs` (new), `src/lib.rs` (the `mod`),
+   `src/transcript.rs`, `src/commands.rs`, `ui/transcript.js`, `ui/style.css`.
+   - `slash.rs`: `parse(text) -> Option<(name, args)>` for a typed command line: trimmed text starting with
+     `/`, a name of `[a-z0-9:_-]+` (lowercase first char) ending at whitespace or the text's end, the rest
+     trimmed as args (`/home/x`, `/ x`, `/Tmp` are not commands). `describe(name, args) -> String`, the event
+     text: `compact` "Requested compaction", `clear` "Cleared the conversation", `model` "Changed the model"
+     (with args "Changed the model to <args>"), `resume` "Resumed a session" / "Resumed <args>", `rename`
+     "Renamed the session" / "Renamed the session to <args>", `context` "Showed the context", `cost` and
+     `usage` "Showed the usage", `status` "Showed the status", `help` "Showed the help", `init` "Requested a
+     CLAUDE.md", `review` "Requested a review", `security-review` "Requested a security review", `memory`
+     "Opened the memory files", `config` "Opened the settings", `agents` "Opened the agents", `mcp` "Opened
+     the MCP servers", `hooks` "Opened the hooks", `permissions` "Opened the permissions", `plugin` "Opened
+     the plugins", `reload-plugins` "Reloaded the plugins", `reload-skills` "Reloaded the skills", `export`
+     "Exported the conversation", `rewind` "Rewound the conversation", `add-dir` "Added a directory",
+     `output-style` "Changed the output style", `todos` "Showed the todos", `doctor` "Ran the checks",
+     `exit`/`quit` "Ended the session", `login` "Logged in", `logout` "Logged out". Any other name: "Ran
+     /<name>". Where the entry has no form with args, non-empty args go after ": ". Unit tests for both.
+   - `transcript.rs`: a new `Item::Slash { id, at_ms, line, text, via }` (`line` the typed line `/name args`,
+     `text` from `describe`, `via` as on `Prompt`, skipped when none). A user row with `<command-name>` tags
+     (today a `Notice` with the line) and a user row whose whole trimmed text parses as one command line
+     (the hub's history turns command records into the typed line) both become `Slash`. `at_ms`/`id` as the
+     other arms; `Item::id`/`at_ms` and the rest of the matches extended. A test for each form, from a row as
+     the fixture `tests/fixtures/session.jsonl` has it (door `command`, the tags) and the typed form.
+   - `commands.rs`: `place` lets a heard, unrefused prompt command whose text parses as a command line mark
+     the first `Slash` after its place with the same `line` (as it marks `Prompt` rows today). `Item::Command`
+     gains `slash: Option<String>` (the `describe` text when a prompt's text parses; skipped when none). Test:
+     `/compact keep notes` sent, then its row: one `Slash` with `via`; without the row, a `Command` with
+     `slash` "Requested compaction: keep notes".
+   - `ui/transcript.js`: `slash` items render as an event line (the notice's look, a small `/` glyph or the
+     accent dot, the `text`, the clock, ` · from this phone` / `from <device>` when `via`); the long-press or
+     tap shows nothing extra. A `command` item with `slash` renders as the same event line followed by its
+     state (as the abort line does) instead of a prompt bubble. `estimate` for `slash`: 34; for a command with
+     `slash`: 40. No explanatory prose.
+   Check: the unit tests above pass; a `/compact` command placed before and after its row in a test gives one
+   item.
+2. **A hub that can't be reached shows it (20).** Files: `src/hubs.rs`, `tests/hubs.rs`, `ui/app.js`,
+   `ui/agents.js` (only if `sessionState`'s change needs it), `ui/style.css`.
+   - `Hub` gains `down_since_ms: Option<u64>`: set to now on `Update::Disconnected`/`Refused` when it is
+     None, cleared on `Update::Connected`; a retry doesn't move it. `HubView` gains `down_since_ms`
+     (serialized, null when up). Sessions already carry `live` (the hub is connected).
+   - `ui/app.js`: `sessionState(s)`: a session that hasn't ended and isn't `live` is `["stale", "stale"]`
+     (checked before `connected`), so the board card, the transcript header and the tree all show it. The
+     card's meta drops "hub offline, may be out of date" for `unreachable since <clock>` (the hub's
+     `down_since_ms`, `clock` from `transcript.js`, or a date if not today); the transcript header's sub
+     "hub offline" becomes the same. Stale sessions stay in the running list, after the live ones.
+     `hubStatus` for `disconnected`: `unreachable since <clock> · <error>`; `refused` unchanged. The
+     `.state.stale` badge: grey dot, muted text; the card's `.stale` dimming stays.
+   - Test in `tests/hubs.rs` (beside `pair_see_sessions_and_reconnect`): two hubs paired, one stopped: its
+     `HubView` has `down_since_ms` set and its sessions `live` false while the other's stay live; it restarts
+     on the same address and state dir: `down_since_ms` back to None and its sessions live.
+   Check: that test.
+3. **Collapse finished agents (22).** Files: `ui/agents.js`, `ui/style.css`.
+   - A first-level agent of `s.tree` that isn't running and has no running descendant is collapsible. Shown
+     collapsed: its `ag-top` line alone (no `ag-sub`, no children), with a count `+N` of its descendants when
+     N > 0. A toggle button (a chevron, its own tap target at the row's left, not the row's open-tap) expands
+     and collapses it. Finished ones start collapsed; ids the user expanded are kept in a `Set` for the app's
+     life, so a re-render keeps them open. A running agent, or one with a running descendant, is never
+     collapsed and has no toggle.
+   - The board card's `agentList` is unchanged.
+   Check: no Rust; `node --check ui/agents.js`; the lint and tests still pass; looked at on the phone in step 5.
+4. **A repeated message shows once (14).** Files: `src/transcript.rs`, and `src/commands.rs` if the probe
+   says so. Filled in after the probe (below, Findings).
+5. **On the Note20** (mine): two temp hubs, the four checks from "What a good answer looks like",
+   screenshots in `/tmp/polish-app/`.
+
+Built by: a `coder` for steps 1 to 4 (four steps that write code, per my definition); the probe for 14 and
+step 5 stay with me.
+
 ## Findings
