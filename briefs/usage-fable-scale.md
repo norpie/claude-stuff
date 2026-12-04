@@ -46,4 +46,39 @@ or migration once deployed, and lines for `docs/code.md` if any.
 
 ## Steps
 
+The cause was found before any code (see Findings, 20:50): `fit_stretches` anchors each new flat stretch at
+the reading whose excess raised the level, a reading high by selection, so the rises measured from it come
+out low and the scale-and-level rounds walk the scale down until the level soaks up the local usage.
+
+1. A failing test in `crates/claude-usage/tests/predict_elsewhere.rs`: bursty local usage (busy and idle
+   hours, uneven amounts), readings every 5 minutes floored to whole percents, nothing elsewhere, over two
+   windows; `calibrate` must come within 3% of the true scale and `forecast`'s `elsewhere` stay under 2%.
+   Check: it fails on the current code.
+2. The fix in `crates/claude-usage/src/predict.rs` (`fit_stretches` only): each later stretch gets its own
+   intercept (its readings' percent and usage taken from their means over the stretch) instead of being
+   measured from its first reading; a window's first stretch stays through the origin less its level.
+   Check: the new test and the whole suite pass, lint passes; `forecast_db` on the copy in
+   `/tmp/fable-scale/copy2/` gives a Fable scale near the data's 0.048 and `elsewhere` near 0.
+
+Built by me: two steps, one of them a probe-backed fix to one function, so no coder.
+
 ## Findings
+
+- 20:50 Reproduced on a copy (`/tmp/fable-scale/copy1`, migrated copy in `copy2`) with
+  `cargo run --release --example forecast_db -- /tmp/fable-scale/copy2/usage.db 2026-12-04T19:45:00Z`:
+  Fable scale 0.000376, elsewhere 20.8%, as in `state.json`. Debug prints in `calibrate_elsewhere` (patch kept
+  at `/tmp/fable-scale/debug.patch`, not committed) show the readings are plainly linear in Fable usage
+  (98% at $2053 of factored Fable usage last window, 21% at $437 this one: about 0.048 per $), and the first
+  fit (`fit` with elsewhere at its lower bound) gives 0.0483. The scale-and-level rounds then go
+  0.0483, 0.0456, 0.0433, 0.0360, 0.0285, 0.000376 and stop there.
+- There is no percent-versus-fraction error: the ratio to the brief's 0.0376 being 100 is a coincidence. The
+  0.0376 expectation was itself low, since the all-models scale (0.0188) is pulled down by the same fault:
+  its first fit is 0.0248 and the 50 rounds walk it to 0.0188 without converging. The share data agrees with
+  the first fits: Fable 11 points of weekly on $447 factored Fable usage is 0.0246 per $, the rest 18 points
+  on about $722 is 0.0249, and the Fable limit at 50% allowance is twice that, about 0.049.
+- Cause: `fit_stretches` (`predict.rs`, the `match &anchor` arms) starts a new stretch at the reading where
+  the level rose, and measures later readings' rise from it. That reading is where the percent ran ahead of
+  `scale × usage` by more than the tolerance, so it is high by selection and the rises measured from it are
+  low. A lower scale makes more level rises, each with a high anchor: the rounds feed on themselves.
+  `briefs/done/m1-pace.md` item 6 records an earlier runaway of the same kind; the tests there have even
+  usage, so quantization noise never triggers it.
