@@ -95,7 +95,7 @@ One session is the lead: it talks to the user, owns `main` and the shared notes 
 `docs/code.md`), and lands branches. Other sessions and subagents are workers. **The lead reads `LEAD.md`** before
 starting work: check-ins, merging, delegating, how many agents, the user. Workers don't need it.
 
-- **Workers and chores work in worktrees** under `.claude/worktrees/<name>`, on branch `worktree-<name>` from
+- **Workers, coders and chores work in worktrees** under `.claude/worktrees/<name>`, on branch `worktree-<name>` from
   `main`. Don't share one `target/` between checkouts.
 - **A task is one deliverable** with the files it may touch named. Two workers never edit the same file; when
   they must, the lead sequences them.
@@ -111,10 +111,10 @@ starting work: check-ins, merging, delegating, how many agents, the user. Worker
   line in a log, a file), run an `until` loop on that file, or on a PID you saved, with `run_in_background`. A
   run that would take past 45 minutes is itself a sign it is too big; say so to the lead in a message starting
   `Waiting:`. The prompt cache lapses after about 54 minutes.
-- **Delegating from a worker**: a worker, investigator or strategist may start a `chore` or a `triage` for
-  work that fits them: reading and counting over logs or data, a mechanical change, a test to a written spec. No
-  other agent: a hook in their definitions refuses the rest, and with `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` a
-  chore or triage they start can't start another. A chore's worktree branches from `main`, so one that needs your
+- **Delegating from a worker**: a worker, investigator or strategist may start a `coder`, `chore` or `triage` for
+  work that fits them: the steps of a spec you wrote (`coder`), reading and counting over logs or data, a
+  mechanical change, a test to a written spec. No other agent: a hook in their definitions refuses the rest,
+  and with `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` an agent they start can't start another. A chore's worktree branches from `main`, so one that needs your
   unlanded commits is told to rebase onto your branch first; when it's done, rebase your branch onto
   its branch and fast-forward, then remove its worktree and branch. Its results come back to you, not to the lead.
 - **Read-only analysis** (logs, large files, dependency source) goes to `triage` with exact questions, so the

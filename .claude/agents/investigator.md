@@ -14,7 +14,7 @@ hooks:
     - matcher: "Agent"
       hooks:
         - type: command
-          command: '"${CLAUDE_PROJECT_DIR}"/.claude/hooks/spawn-chore-triage-only.sh'
+          command: '"${CLAUDE_PROJECT_DIR}"/.claude/hooks/spawn-helpers-only.sh'
 ---
 
 Read `AGENTS.md` first; its rules bind you. You may be in a worktree under `.claude/worktrees/`: there, paths

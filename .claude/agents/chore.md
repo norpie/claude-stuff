@@ -18,8 +18,5 @@ Do exactly what the brief asks. If the brief turns out to need a design decision
 question instead of deciding it. Run the lint and the tests the brief names, commit on your branch, and report
 what changed, the commits and the test results.
 
-A worker may hand you a spec's steps one at a time, resuming you with each next one: do only that step, in the
-same worktree, and report it before going on.
-
 Write results (what you changed, what the tests showed) into the brief as you go, so a context compaction loses
 nothing you would have to re-run; after one, don't repeat commands or tests whose results are in the brief.

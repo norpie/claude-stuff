@@ -15,8 +15,8 @@ Problems that stay stuck go to an investigator on a stronger model.
 | `plans/PLAN.md` | `plans/` | The milestones by id, each with its needs, optional needs, exit, state and what was done |
 | `plans/TEMPLATE.md` | `plans/` | The shape of a milestone's file, `plans/<id>.md`: its stages, the user's decisions, what it left open, and a timed log |
 | `briefs/TEMPLATE.md` | `briefs/` | The shape of a brief handed to an agent; finished ones move to `briefs/done/` |
-| `.claude/agents/*.md` | `.claude/agents/` | The roles: `triage`, `chore`, `worker`, `investigator`, `investigator-fallback`, `strategist` (read-only; ranks what to do next) |
-| `.claude/hooks/spawn-chore-triage-only.sh` | `.claude/hooks/` | Set as a PreToolUse hook in the worker, investigator and strategist definitions: they may start only `chore` and `triage`. Frontmatter hooks run only once the folder is trusted, and not in `claude -p` |
+| `.claude/agents/*.md` | `.claude/agents/` | The roles: `triage`, `chore`, `coder`, `worker`, `investigator`, `investigator-fallback`, `strategist` (read-only; ranks what to do next) |
+| `.claude/hooks/spawn-helpers-only.sh` | `.claude/hooks/` | Set as a PreToolUse hook in the worker, investigator and strategist definitions: they may start only `coder`, `chore` and `triage`. Frontmatter hooks run only once the folder is trusted, and not in `claude -p` |
 | `.claude/skills/reflect/` | `.claude/skills/reflect/` | `/reflect`: reviews a past session from its logs and proposes rule changes |
 | `tools/seed-build.sh` | `tools/` (optional) | Copies the main checkout's build output into a new worktree by reflink |
 | `tools/checkin.sh` | `tools/` (optional) | The lead's check-in: files two worktrees both changed, worktrees and `worktree-*` branches already in `main`, free disk; prints nothing when all is well |
@@ -26,7 +26,7 @@ Problems that stay stuck go to an investigator on a stronger model.
 
 1. Copy the files in, link `CLAUDE.md` to `AGENTS.md`, and fill in every `<...>` placeholder. The command
    table and the "read first" order matter most; agents run whatever the table says.
-2. Start with `triage` and `worker`. Add `chore`, the investigator and the worktree cleanup rules once more than
+2. Start with `triage` and `worker`. Add `coder`, `chore`, the investigator and the worktree cleanup rules once more than
    one agent runs at a time.
 3. Edit the models in `.claude/agents/` to what the account has. The investigator gets the strongest model at
    high effort; the fallback is for when that model's usage runs out.
@@ -36,7 +36,7 @@ Problems that stay stuck go to an investigator on a stronger model.
 5. Set `BASH_MAX_TIMEOUT_MS=2700000` and `BASH_DEFAULT_TIMEOUT_MS=120000` in the `env` block of user or project
    `settings.json`: the template has agents wait for runs in one call of up to 45 minutes. Also set
    `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` in the user's `settings.json` (a project file may not be read for it), so
-   the chores and triage that workers start can't start agents of their own.
+   the coders, chores and triage that workers start can't start agents of their own.
 6. Add `.claude/worktrees/` to `.gitignore`.
 
 ## What makes it work

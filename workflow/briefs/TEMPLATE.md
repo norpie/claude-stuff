@@ -22,8 +22,9 @@ show.>
 
 ## Steps
 
-<Only for a large stage split between a worker and a chore; leave out otherwise. Written by the worker before
-any code: numbered steps, each with the files it may touch and the check that ends it.>
+<Written by the worker before any code, for any brief that builds something: numbered steps, each with the
+files it may touch and the check that ends it. The last line says who builds them, a `coder` or the worker,
+and why. Leave out for probes and investigations.>
 
 ## Findings
 

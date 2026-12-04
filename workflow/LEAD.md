@@ -58,6 +58,7 @@ defined in `.claude/agents/` with their model, effort and isolation, so spawning
 | --- | --- |
 | Reading and counting: log triage against exact questions, searching large files, looking things up in dependency source | `triage` (read-only, cheap model) |
 | Well-specified changes: a test to a written spec, a mechanical change across files, notes from a finished investigation, a diff review against a checklist | `chore` |
+| A worker's spec, built step by step in one worktree and build | `coder` (started by the worker, not the lead) |
 | A planned stage: implementation with its tests in a worktree | `worker` |
 | Something that isn't going well (the signs are in `AGENTS.md`), or a design question with no clear answer | `investigator`; `investigator-fallback` once the investigator's model has run out of usage |
 | What to do next, from the state and history, with no runs: a choice between directions, a milestone's end, or several merged items that haven't moved whatever the plan measures progress by | `strategist` (read-only) |
@@ -67,12 +68,12 @@ defined in `.claude/agents/` with their model, effort and isolation, so spawning
 - **Routine goes to `triage` and `chore`**: the lead's check-ins, status polls for the user ("what is each agent
   up to"), log reading, and the tests and notes on a landing branch. A lead that runs hundreds of shell commands
   itself gets its context summarized over and over.
-- **Large stages: spec by the worker, code by a chore.** For a stage of several steps across many files, the lead
-  says so in the spawn prompt, and the `worker` (Opus) first writes a spec into its brief's Steps: numbered steps,
-  the files each may touch, and the check that ends each (a test, a build, a run's figure). It then runs one
-  `chore` (Sonnet) through them, resuming the same chore with each next step so it keeps one worktree and one
-  build, and reviews each step before sending the next. Finding causes stays with the worker: the chore reports
-  what happened, the worker decides why. A smaller stage stays with the worker alone.
+- **Stages are specced by the worker and built by a coder.** Every implementation worker writes its spec into
+  the brief's Steps before any code and decides from it whether a `coder` (Sonnet) builds them: three or more
+  steps that write code go to one, while probes and work that is mostly runs and finding causes stay with the worker
+  (`worker.md`). The lead doesn't size stages. It overrides the worker's call in the brief, with the reason,
+  only for what the worker can't see: usage above pace ("a coder for every step that writes code"), or a shared
+  resource such as a test device that one agent should hold.
 - **Takeovers**: an agent continuing a stopped one is started with `isolation: worktree` and told to reset its
   branch onto the stopped agent's first, then read the brief.
 - **Shared work files are the lead's**: data files every run reads (catalogues, lists) are changed only by the

@@ -109,7 +109,7 @@ One session is the lead: it talks to the user, owns `main` and the shared notes 
 `<docs/code.md>`), and lands branches. Other sessions and subagents are workers. **The lead reads `LEAD.md`** before
 starting work: check-ins, merging, delegating, how many agents, the user. Workers don't need it.
 
-- **Workers and chores work in worktrees** under `.claude/worktrees/<name>`, on branch `worktree-<name>` from
+- **Workers, coders and chores work in worktrees** under `.claude/worktrees/<name>`, on branch `worktree-<name>` from
   `main`. <If builds are large: their first step is `tools/seed-build.sh`. Don't share one build directory
   between checkouts.>
 - **A task is one deliverable** with the files it may touch named. Two workers never edit the same file; when
@@ -119,10 +119,10 @@ starting work: check-ins, merging, delegating, how many agents, the user. Worker
 - **The final report is the message to the lead**, and is brief: what changed, the commits, the tests run and
   their results, and what is still open. Mid-run, message the lead (`SendMessage`) only for something it must
   act on: a blocker, a shared-file conflict, a finding that affects another agent.
-- **Delegating from a worker**: a worker, investigator or strategist may start a `chore` or a `triage` for
-  work that fits them: reading and counting over logs or data, a mechanical change, a test to a written spec. No
-  other agent: a hook in their definitions refuses the rest, and with `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` a
-  chore or triage they start can't start another. A chore's worktree branches from `main`, so one that needs your
+- **Delegating from a worker**: a worker, investigator or strategist may start a `coder`, `chore` or `triage` for
+  work that fits them: the steps of a spec you wrote (`coder`), reading and counting over logs or data, a
+  mechanical change, a test to a written spec. No other agent: a hook in their definitions refuses the rest,
+  and with `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` an agent they start can't start another. A chore's worktree branches from `main`, so one that needs your
   unlanded commits is told to rebase onto your branch first; when it's done, rebase your branch onto
   its branch and fast-forward, then remove its worktree and branch. Its results come back to you, not to the lead.
 - **Read-only analysis** (logs, large files, dependency source) goes to `triage` with exact questions, so the

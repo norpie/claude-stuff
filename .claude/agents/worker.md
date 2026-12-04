@@ -12,7 +12,7 @@ hooks:
     - matcher: "Agent"
       hooks:
         - type: command
-          command: '"${CLAUDE_PROJECT_DIR}"/.claude/hooks/spawn-chore-triage-only.sh'
+          command: '"${CLAUDE_PROJECT_DIR}"/.claude/hooks/spawn-helpers-only.sh'
 ---
 
 Read `AGENTS.md` first; its rules bind you. You may be in a worktree under `.claude/worktrees/`: there, paths
@@ -26,12 +26,17 @@ Stop and report instead of pushing on when the work isn't going well: two hypoth
 out, a fix that didn't hold in the next run, three runs in a row with nothing new, or a claim of yours you've
 had to take back. Before reporting, write the problem up in your brief file as an investigator's brief (the
 symptom, the evidence with paths, what was ruled out and how, what a good answer looks like) and commit it.
-Don't start an investigator or another worker yourself; the lead decides who takes it on. A `chore` or a
-`triage` you may start, as `AGENTS.md` describes under delegating from a worker.
+Don't start an investigator or another worker yourself; the lead decides who takes it on. A `coder`, a
+`chore` or a `triage` you may start, as `AGENTS.md` describes under delegating from a worker.
 
-When the lead marks the stage as large, write the spec into the brief's Steps first (numbered steps, the files
-each may touch, the check that ends each) and commit it. Then hand the steps to one `chore`, one at a time:
-start it with the first step, telling it to rebase onto your branch, and resume the same chore (`SendMessage`)
-with each next step so it keeps its worktree and build. After each step, review its diff and check, then
-fast-forward your branch to the chore's. When a step's result surprises you, find the cause yourself rather than
-asking the chore why. Remove the chore's worktree and branch when the stage is done.
+Before any code, write the spec into the brief's Steps (numbered steps, the files each may touch, the check
+that ends each) and commit it. Then decide who builds the steps, and write that and why as the Steps' last line:
+- three or more steps that write code go to a `coder`, unless the brief says otherwise;
+- fewer, or a probe, or work that is mostly runs and finding causes, stays with you.
+
+With a coder: start one (`subagent_type: coder`) with the brief's path, your branch and step 1, and resume the
+same coder (`SendMessage`) with each next step, so it keeps its worktree and build. After each step, review its
+diff and check, fast-forward your branch to the coder's, and only then commit your notes on the step, since the
+coder rebases onto your branch before the next one. When a result surprises you, find the cause yourself rather
+than asking the coder why, then correct the step in the brief and resend it, or take it over. Remove the coder's
+worktree and branch when the stage is done.
