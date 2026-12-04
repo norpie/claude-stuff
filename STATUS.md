@@ -18,7 +18,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: none. A `triage` is looking at why a session's Fable share reads near 0.
+- Workers: the daemon's Fable-scoped scale, about 100 times too small, so the Fable limit's `elsewhere` reads 99% and a session's Fable share near 0 (`briefs/usage-fable-scale.md`), from 20:49.
 
 ## Problems
 

@@ -316,3 +316,4 @@ Per limit, from the samples and the token history:
   76% ± 26 at reset, borrowed share 0.55, upper bound crossing Wed 22:40 local; weekly 20%, 74% ± 23.
 - 2026-12-02 21:31 User: deployed and in use for a couple of days; the tooltip is fine. Stage 5 and 8 closed.
   Only stage 4's backtest is left (about 12-06). `desktop` starts now, on stage 3.
+- 2026-12-04 20:49 The Fable-scoped scale in `state.json` is 0.000377 where the share data implies about 0.0376 (a factor of 100), so the Fable limit's `elsewhere` was 20.8 of 21% and `spend`'s Fable shares read near 0; found by `spend` stage 2. A worker on it (`briefs/usage-fable-scale.md`).
