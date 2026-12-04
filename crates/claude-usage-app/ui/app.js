@@ -6,6 +6,7 @@
 const NS = "http://www.w3.org/2000/svg";
 // After this long without a reading the dot turns amber: the daemon polls every 5 minutes.
 const STALE_MS = 15 * 60000;
+const WEEK_MS = 7 * 24 * 3600000;
 
 const SKELETON = `
   <header class="titlebar">
@@ -153,8 +154,9 @@ function limitRow(name, l, f) {
     num.append(el("span", { class: "proj" }, `blocked until ${timeFmt.format(new Date(f.until))}`));
   }
 
+  const pace = evenPace(l, f);
   const meter = el("div", { class: "meter", role: "img",
-    "aria-label": `${Math.round(current)}% used, ${f?.expected_at_reset ? Math.round(f.expected_at_reset) + "% expected at reset" : ""}` });
+    "aria-label": `${Math.round(current)}% used, ${f?.expected_at_reset ? Math.round(f.expected_at_reset) + "% expected at reset" : ""}${pace == null ? "" : `, ${Math.round(pace)}% at an even pace`}` });
   const clamp = (v) => Math.max(0, Math.min(100, v));
   const fill = el("div", { class: "meter-fill" });
   fill.style.width = `${clamp(current)}%`;
@@ -167,7 +169,21 @@ function limitRow(name, l, f) {
     tick.style.left = `calc(${clamp(f.expected_at_reset)}% - 1px)`;
     meter.append(p, tick);
   }
+  if (pace != null) {
+    const mark = el("div", { class: "meter-pace", title: `Even pace: ${fmtPct(pace)}` });
+    mark.style.left = `calc(${clamp(pace)}% - 1px)`;
+    meter.append(mark);
+  }
   return [label, num, meter];
+}
+
+// Where a weekly limit would be now if its window were used evenly: the share of the window passed.
+function evenPace(l, f) {
+  if (l.kind !== "weekly_all" && l.kind !== "weekly_scoped") return null;
+  const resets = f?.resets_at ?? f?.until ?? l.resets_at;
+  if (!resets) return null;
+  const left = new Date(resets) - NOW;
+  return Math.max(0, Math.min(100, 100 * (1 - left / WEEK_MS)));
 }
 
 // ---- the window chart

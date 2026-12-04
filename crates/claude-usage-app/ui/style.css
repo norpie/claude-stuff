@@ -101,6 +101,8 @@ button { font: inherit; color: inherit; }
 .meter-proj { position: absolute; top: 0; bottom: 0; border-radius: 0 4px 4px 0;
   background: repeating-linear-gradient(135deg, var(--accent-soft) 0 3px, transparent 3px 6px), var(--accent-soft); }
 .meter-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--ink); }
+.meter-pace { position: absolute; top: -5px; bottom: -5px; width: 2px; border-radius: 1px; background: var(--ink-3);
+  box-shadow: 0 0 0 1.5px var(--surface); }
 .hero-label.next { margin-top: 10px; }
 .hero-num.wide { grid-column: 1 / -1; font-size: 32px; letter-spacing: -.6px; gap: 7px; }
 .hero-num.wide .pct { font-size: 17px; margin-left: -4px; }
