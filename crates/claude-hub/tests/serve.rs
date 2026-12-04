@@ -1418,7 +1418,7 @@ async fn start_hub_with(auto_trust: bool, hello_timeout: Duration) -> StartHub {
     let handle = serve_with(
         config(&socket, &state_dir, Duration::from_secs(1)),
         Options {
-            projects_dir: None,
+            projects_dir: Some(dir.path().join("projects")),
             start,
             usage: Default::default(),
         },
@@ -1469,6 +1469,7 @@ fn start_msg(id: &str, root: &str, path: &str, model: Option<&str>) -> ClientMsg
         path: path.into(),
         model: model.map(Into::into),
         agent: None,
+        resume: None,
     }
 }
 
@@ -1621,6 +1622,7 @@ async fn a_start_types_claude_into_a_new_pane_and_turns_ready_on_its_hello() {
         path: "proj".into(),
         model: None,
         agent: Some("nobody".into()),
+        resume: None,
     };
     send(&mut ws, &agent).await;
     let reason = failed_start(&mut ws, "s5").await.reason;
@@ -1877,5 +1879,203 @@ async fn a_hub_reading_no_usage_says_it_is_off() {
     let off = next_usage(&mut ws).await;
     assert_eq!((off.available, off.reason.as_deref()), (false, Some("off")));
     assert_eq!(off.view, None);
+    hub.handle.stop().await;
+}
+
+/// `<projects>/-p/<id>.jsonl` with the meta rows, a row with `cwd`, `extra` and a first prompt
+/// (none when `prompt` is empty), written `age_secs` ago.
+fn past_session(hub: &Hub, id: &str, cwd: &Path, prompt: &str, extra: &str, age_secs: u64) {
+    let dir = hub._dir.path().join("projects/-p");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut text = format!(
+        "{{\"type\":\"mode\",\"mode\":\"normal\"}}\n{{\"type\":\"attachment\",\"cwd\":{:?}}}\n",
+        cwd.display().to_string()
+    );
+    if !prompt.is_empty() {
+        text.push_str(&format!(
+            "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":{prompt:?}}}}}\n"
+        ));
+    }
+    text.push_str(extra);
+    let path = dir.join(format!("{id}.jsonl"));
+    std::fs::write(&path, text).unwrap();
+    let at = std::time::SystemTime::now() - Duration::from_secs(age_secs);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+}
+
+async fn projects(ws: &mut Ws) -> claude_hub::protocol::ProjectList {
+    send(ws, &ClientMsg::Projects).await;
+    next_where(ws, |m| match m {
+        ServerMsg::Projects(p) => Some(p),
+        _ => None,
+    })
+    .await
+}
+
+async fn past_sessions(
+    ws: &mut Ws,
+    root: &str,
+    path: &str,
+) -> claude_hub::protocol::ProjectSessions {
+    let msg = ClientMsg::ProjectSessions {
+        root: root.into(),
+        path: path.into(),
+    };
+    send(ws, &msg).await;
+    next_where(ws, |m| match m {
+        ServerMsg::ProjectSessions(p) => Some(p),
+        _ => None,
+    })
+    .await
+}
+
+#[tokio::test]
+async fn known_projects_and_past_sessions_come_from_the_transcripts_under_the_roots() {
+    let StartHub { hub, root, .. } = start_hub().await;
+    let given = root.display().to_string();
+    std::fs::create_dir_all(root.join("other/.hidden")).unwrap();
+    let outside = root.parent().unwrap().join("outside");
+    let title = "{\"type\":\"ai-title\",\"aiTitle\":\"Tidy up\"}\n";
+    past_session(
+        &hub,
+        "old-1",
+        &root.join("proj"),
+        "First prompt\nmore",
+        "",
+        300,
+    );
+    past_session(&hub, "new-2", &root.join("proj"), "Second", title, 100);
+    past_session(&hub, "other-1", &root.join("other"), "Elsewhere", "", 50);
+    past_session(&hub, "none-1", &root.join("proj"), "", "", 10);
+    past_session(&hub, "out-1", &outside, "Outside", "", 5);
+    past_session(&hub, "hid-1", &root.join("other/.hidden"), "Hidden", "", 5);
+
+    let mut ws = connect(&hub).await;
+    let list = projects(&mut ws).await;
+    assert_eq!(list.reason, None);
+    let names: Vec<(&str, &str, u32, u32)> = list
+        .projects
+        .iter()
+        .map(|p| (p.name.as_str(), p.path.as_str(), p.sessions, p.live))
+        .collect();
+    assert_eq!(names, [("other", "other", 1, 0), ("proj", "proj", 2, 0)]);
+    assert_eq!(list.projects[0].root, given);
+
+    let past = past_sessions(&mut ws, &given, "proj").await;
+    assert_eq!(past.reason, None);
+    let rows: Vec<(&str, &str, bool)> = past
+        .sessions
+        .iter()
+        .map(|s| (s.session_id.as_str(), s.title.as_str(), s.live))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("new-2", "Tidy up", false),
+            ("old-1", "First prompt", false)
+        ]
+    );
+
+    // A session on the board shows as live, and so does its project.
+    let mut said = hello("old-1");
+    said["cwd"] = json!(root.join("proj").display().to_string());
+    post(&hub.socket, "/mod/hello", said, true).await;
+    let past = past_sessions(&mut ws, &given, "proj").await;
+    assert!(
+        past.sessions
+            .iter()
+            .any(|s| s.session_id == "old-1" && s.live)
+    );
+    assert_eq!(projects(&mut ws).await.projects[1].live, 1);
+
+    let reason = |p: claude_hub::protocol::ProjectSessions| p.reason.unwrap_or_default();
+    assert_eq!(
+        reason(past_sessions(&mut ws, "/", "").await),
+        "unknown_root"
+    );
+    assert_eq!(
+        reason(past_sessions(&mut ws, &given, "..").await),
+        "bad_path"
+    );
+    assert_eq!(
+        reason(past_sessions(&mut ws, &given, "nope").await),
+        "not_found"
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_resume_start_types_resume_and_turns_ready_on_the_hello_with_that_id() {
+    let StartHub { hub, root, tools } = start_hub().await;
+    let mut ws = connect(&hub).await;
+    let given = root.display().to_string();
+    let tmux_log = || std::fs::read_to_string(tools.join("tmux.log")).unwrap_or_default();
+    past_session(&hub, "res-1", &root.join("proj"), "Earlier work", "", 60);
+    past_session(&hub, "else-1", &root, "Root work", "", 60);
+    let resume = |id: &str, start: &str, path: &str, agent: Option<&str>| ClientMsg::Start {
+        start_id: start.into(),
+        root: given.clone(),
+        path: path.into(),
+        model: Some("haiku".into()),
+        agent: agent.map(Into::into),
+        resume: Some(id.into()),
+    };
+
+    send(&mut ws, &resume("res-1", "r1", "proj", None)).await;
+    assert_eq!(
+        next_start(&mut ws, "r1").await.resume.as_deref(),
+        Some("res-1")
+    );
+    let launched = next_where(&mut ws, |m| match m {
+        ServerMsg::Start(s) if s.status == StartStatus::Launched => Some(s),
+        ServerMsg::Start(s) if s.status == StartStatus::Failed => panic!("{s:?}"),
+        _ => None,
+    })
+    .await;
+    assert_eq!(launched.session_id.as_deref(), Some("res-1"));
+    assert!(tmux_log().contains(
+        "send-keys -t %7 -l claude --resume res-1 --model haiku --settings '{\"x\":false}'"
+    ));
+
+    let mut said = hello("res-1");
+    said["cwd"] = json!(root.join("proj").display().to_string());
+    post(&hub.socket, "/mod/hello", said, true).await;
+    let ready = next_where(&mut ws, |m| match m {
+        ServerMsg::Start(s) if s.status == StartStatus::Ready => Some(s),
+        _ => None,
+    })
+    .await;
+    assert_eq!(ready.start_id, "r1");
+
+    // On the board now: the client opens it instead.
+    send(&mut ws, &resume("res-1", "r2", "proj", None)).await;
+    assert_eq!(
+        failed_start(&mut ws, "r2").await.reason.as_deref(),
+        Some("live")
+    );
+    // Not a transcript of this folder, no transcript, not a plain id, an agent as well.
+    for (id, start, path, agent, want) in [
+        ("else-1", "r3", "proj", None, "bad_resume"),
+        ("missing-1", "r4", "proj", None, "bad_resume"),
+        ("../res-1", "r5", "proj", None, "bad_resume"),
+        ("res-1", "r6", "proj", Some("helper"), "bad_start"),
+    ] {
+        send(&mut ws, &resume(id, start, path, agent)).await;
+        assert_eq!(
+            failed_start(&mut ws, start).await.reason.as_deref(),
+            Some(want),
+            "{id}"
+        );
+    }
+    assert_eq!(
+        tmux_log().lines().count(),
+        4,
+        "a refused resume runs no tmux"
+    );
     hub.handle.stop().await;
 }

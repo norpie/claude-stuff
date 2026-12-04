@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::protocol::{FolderCreated, FolderListing, StartInfo, StartOptions, StartStatus};
 
-use super::{Shared, folders, now_ms, short};
+use super::{Shared, folders, now_ms, projects, short};
 
 pub const DEFAULT_MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
 pub const DEFAULT_TMUX_SESSION: &str = "claude-hub";
@@ -189,13 +189,10 @@ impl Starts {
         tmux_pane: Option<&str>,
         now: u64,
     ) -> Option<StartInfo> {
-        let start = self
-            .list
-            .iter_mut()
-            .find(|s| s.session_id.as_deref() == Some(session_id))?;
-        if start.status == StartStatus::Ready {
-            return None;
-        }
+        // A resumed session's id is also in its earlier starts: the newest unfinished one.
+        let start = self.list.iter_mut().rev().find(|s| {
+            s.session_id.as_deref() == Some(session_id) && s.status != StartStatus::Ready
+        })?;
         start.status = StartStatus::Ready;
         start.reason = None;
         start.output = None;
@@ -260,10 +257,12 @@ pub fn shell_word(word: &str) -> Option<String> {
 pub fn claude_line(
     cfg: &StartConfig,
     session_id: &str,
+    resume: bool,
     model: Option<&str>,
     agent: Option<&str>,
 ) -> Option<String> {
-    let mut words = vec![cfg.claude.as_str(), "--session-id", session_id];
+    let id_flag = if resume { "--resume" } else { "--session-id" };
+    let mut words = vec![cfg.claude.as_str(), id_flag, session_id];
     if let Some(model) = model {
         words.extend(["--model", model]);
     }
@@ -407,24 +406,28 @@ impl Tmux<'_> {
     }
 }
 
+/// What a client's `ClientMsg::Start` asked for.
+pub(super) struct Request {
+    pub start_id: String,
+    pub root: String,
+    pub path: String,
+    pub model: Option<String>,
+    pub agent: Option<String>,
+    pub resume: Option<String>,
+}
+
 /// A start request after the login: a repeated id gets the start's state back; a new one is
 /// checked and run in the background, its changes going to every client.
-pub(super) fn request(
-    sh: &Arc<Shared>,
-    start_id: String,
-    root: String,
-    path: String,
-    model: Option<String>,
-    agent: Option<String>,
-    device_name: &str,
-) -> Option<StartInfo> {
+pub(super) fn request(sh: &Arc<Shared>, asked: Request, device_name: &str) -> Option<StartInfo> {
     let now = now_ms();
+    let start_id = asked.start_id;
     let mut start = StartInfo {
         start_id: start_id.clone(),
-        root,
-        path,
-        model,
-        agent,
+        root: asked.root,
+        path: asked.path,
+        model: asked.model,
+        agent: asked.agent,
+        resume: asked.resume,
         status: StartStatus::Starting,
         session_id: None,
         tmux_pane: None,
@@ -471,7 +474,7 @@ async fn run(sh: Arc<Shared>, start: StartInfo) {
     let checked = {
         let sh = sh.clone();
         let start = start.clone();
-        tokio::task::spawn_blocking(move || check(&sh.start, &start))
+        tokio::task::spawn_blocking(move || check(&sh, &start))
             .await
             .unwrap_or(Err("read_failed"))
     };
@@ -479,11 +482,20 @@ async fn run(sh: Arc<Shared>, start: StartInfo) {
         Ok(found) => found,
         Err(reason) => return fail(&sh, &id, reason, None),
     };
-    let session_id = match new_session_id() {
-        Ok(sid) => sid,
-        Err(e) => return fail(&sh, &id, "tmux_failed", Some(e.to_string())),
+    let session_id = match &start.resume {
+        Some(resumed) => resumed.clone(),
+        None => match new_session_id() {
+            Ok(sid) => sid,
+            Err(e) => return fail(&sh, &id, "tmux_failed", Some(e.to_string())),
+        },
     };
-    let Some(line) = claude_line(cfg, &session_id, model.as_deref(), start.agent.as_deref()) else {
+    let Some(line) = claude_line(
+        cfg,
+        &session_id,
+        start.resume.is_some(),
+        model.as_deref(),
+        start.agent.as_deref(),
+    ) else {
         return fail(&sh, &id, "bad_start", None);
     };
     if let Some(s) = sh.starts().update(&id, now_ms(), |s| {
@@ -582,9 +594,13 @@ fn trust_dialog(pane: &str) -> Option<Choice> {
 }
 
 /// On a blocking thread: the folder, and the model the session gets.
-fn check(cfg: &StartConfig, start: &StartInfo) -> Result<(PathBuf, Option<String>), &'static str> {
+fn check(sh: &Shared, start: &StartInfo) -> Result<(PathBuf, Option<String>), &'static str> {
+    let cfg = &sh.start;
     if cfg.roots.is_empty() {
         return Err("off");
+    }
+    if start.resume.is_some() && start.agent.is_some() {
+        return Err("bad_start");
     }
     let (folder, root) = cfg.folder(&start.root, &start.path)?;
     let model = match &start.model {
@@ -597,6 +613,9 @@ fn check(cfg: &StartConfig, start: &StartInfo) -> Result<(PathBuf, Option<String
         if !known.iter().any(|a| &a.name == agent) {
             return Err("unknown_agent");
         }
+    }
+    if let Some(id) = &start.resume {
+        projects::check_resume(sh, &folder, id)?;
     }
     Ok((folder, model))
 }
@@ -631,18 +650,22 @@ mod tests {
             ..StartConfig::default()
         };
         assert_eq!(
-            claude_line(&cfg, "u-1", Some("haiku"), Some("worker")).as_deref(),
+            claude_line(&cfg, "u-1", false, Some("haiku"), Some("worker")).as_deref(),
             Some("claude --session-id u-1 --model haiku --agent worker --settings '{\"a\":1}'")
         );
         assert_eq!(
-            claude_line(&StartConfig::default(), "u-1", None, None).as_deref(),
+            claude_line(&StartConfig::default(), "u-1", false, None, None).as_deref(),
             Some("claude --session-id u-1")
         );
         let bad = StartConfig {
             claude_args: vec!["it's".into()],
             ..StartConfig::default()
         };
-        assert_eq!(claude_line(&bad, "u", None, None), None);
+        assert_eq!(claude_line(&bad, "u", false, None, None), None);
+        assert_eq!(
+            claude_line(&StartConfig::default(), "u-1", true, Some("opus"), None).as_deref(),
+            Some("claude --resume u-1 --model opus")
+        );
     }
 
     #[test]
@@ -665,6 +688,7 @@ mod tests {
             path: String::new(),
             model: None,
             agent: None,
+            resume: None,
             status: StartStatus::Launched,
             session_id: Some(session.into()),
             tmux_pane: None,
@@ -698,6 +722,17 @@ mod tests {
         let late = starts.hello("s2", None, 8).unwrap();
         assert_eq!((late.status, late.reason), (StartStatus::Ready, None));
         assert_eq!(starts.hello("other", None, 9), None);
+    }
+
+    #[test]
+    fn a_resumed_sessions_hello_turns_the_newest_unfinished_start_ready() {
+        let mut starts = Starts::default();
+        let mut first = info("a", "s1");
+        first.status = StartStatus::Ready;
+        starts.insert(first);
+        starts.insert(info("b", "s1"));
+        assert_eq!(starts.hello("s1", None, 5).unwrap().start_id, "b");
+        assert_eq!(starts.hello("s1", None, 6), None);
     }
 
     #[test]

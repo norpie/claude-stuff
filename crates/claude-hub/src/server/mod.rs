@@ -30,6 +30,7 @@ pub mod config;
 pub mod ctl;
 pub mod devices;
 pub mod folders;
+pub mod projects;
 pub mod start;
 pub mod tls;
 pub mod usage;
@@ -158,6 +159,8 @@ struct Shared {
     /// Where Claude Code keeps transcripts, one folder per project.
     projects_dir: Option<PathBuf>,
     anchors: Mutex<Anchors>,
+    /// Past sessions read from `projects_dir`.
+    projects: Mutex<projects::Cache>,
     start: StartConfig,
     starts: Mutex<Starts>,
     /// Start changes, to every client; outside the numbered events.
@@ -195,6 +198,10 @@ impl Shared {
 
     fn anchors(&self) -> MutexGuard<'_, Anchors> {
         self.anchors.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn projects(&self) -> MutexGuard<'_, projects::Cache> {
+        self.projects.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn starts(&self) -> MutexGuard<'_, Starts> {
@@ -384,6 +391,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         transcripts: Mutex::new(HashMap::new()),
         projects_dir,
         anchors: Mutex::new(Anchors::default()),
+        projects: Mutex::new(projects::Cache::default()),
         start,
         starts: Mutex::new(Starts::default()),
         starts_tx: broadcast::channel(BROADCAST_CAPACITY).0,

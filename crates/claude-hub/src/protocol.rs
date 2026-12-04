@@ -497,6 +497,61 @@ pub enum ServerMsg {
     /// The machine's plan usage: after the login's catch-up, to every client when it changes, and
     /// to the sender alone in answer to `ClientMsg::Usage`.
     Usage(UsageInfo),
+    /// Answers `ClientMsg::Projects`, to the sender alone.
+    Projects(ProjectList),
+    /// Answers `ClientMsg::ProjectSessions`, to the sender alone.
+    ProjectSessions(ProjectSessions),
+}
+
+/// The folders under the roots that have past sessions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectList {
+    /// Most recently used first.
+    pub projects: Vec<KnownProject>,
+    /// Set when there is no list: `off` (no roots configured).
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnownProject {
+    /// As `StartOptions::roots` gives it.
+    pub root: String,
+    /// Under the root, `/`-separated; empty for the root itself.
+    pub path: String,
+    /// The folder's own name.
+    pub name: String,
+    /// Past sessions with a user prompt.
+    pub sessions: u32,
+    /// When the newest of their transcripts was written.
+    pub last_ms: u64,
+    /// Sessions in this folder on the board now, ended ones not counted.
+    #[serde(default)]
+    pub live: u32,
+}
+
+/// A project's past sessions, most recent first, at most 50.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectSessions {
+    pub root: String,
+    pub path: String,
+    pub sessions: Vec<PastSession>,
+    /// Set when there is no list: `unknown_root`, `bad_path`, `not_found`, `not_a_folder` or
+    /// `read_failed`.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PastSession {
+    pub session_id: String,
+    /// The custom or AI title, else the first prompt's first line (at most 120 characters).
+    pub title: String,
+    /// When its transcript was last written.
+    pub last_ms: u64,
+    /// On the board and not ended: open it instead of resuming it.
+    #[serde(default)]
+    pub live: bool,
 }
 
 /// The plan usage the local `claude-usage` daemon recorded.
@@ -603,6 +658,9 @@ pub struct StartInfo {
     pub model: Option<String>,
     #[serde(default)]
     pub agent: Option<String>,
+    /// The session this start resumes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<String>,
     pub status: StartStatus,
     /// The id the session will have; set once the start was checked.
     #[serde(default)]
@@ -611,7 +669,9 @@ pub struct StartInfo {
     #[serde(default)]
     pub tmux_pane: Option<String>,
     /// `off` (no roots configured), `unknown_root`, `bad_path`, `not_found`, `not_a_folder`,
-    /// `unknown_model`, `unknown_agent`, `bad_start` (a malformed request), `tmux_failed` (tmux's
+    /// `unknown_model`, `unknown_agent`, `bad_start` (a malformed request, or an agent with a
+    /// resume), `bad_resume` (no such transcript, or not of this folder), `live` (the session to
+    /// resume is on the board: open it), `tmux_failed` (tmux's
     /// error in `output`), `untrusted` (claude asks in its pane whether to trust the folder and
     /// the hub didn't answer it; answered there, the start turns `ready`) or `no_hello` (no hello
     /// in time); for the last two `output` has the pane's last lines.
@@ -721,6 +781,20 @@ pub enum ClientMsg {
         model: Option<String>,
         #[serde(default)]
         agent: Option<String>,
+        /// A past session of this folder to resume (`claude --resume <id>`, the session keeps its
+        /// id). No `agent`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume: Option<String>,
+    },
+    /// After the login: asks for the folders with past sessions. The hub answers with
+    /// `ServerMsg::Projects`.
+    Projects,
+    /// After the login: asks for a folder's past sessions. The hub answers with
+    /// `ServerMsg::ProjectSessions`.
+    ProjectSessions {
+        root: String,
+        #[serde(default)]
+        path: String,
     },
     /// After the login: asks for the usage again. The hub answers with `ServerMsg::Usage`.
     Usage,

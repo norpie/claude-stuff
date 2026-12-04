@@ -14,8 +14,9 @@ use crate::client::{self, Client, Credentials, Update};
 use crate::pairing::Pairing;
 use crate::protocol::{
     Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, FolderCreated,
-    FolderListing, HistoryPage, HubInfo, OpenQuestion, Question, QuestionOutcome, ServerMsg,
-    SessionInfo, SessionState, StartInfo, StartOptions, StartStatus, UsageInfo,
+    FolderListing, HistoryPage, HubInfo, OpenQuestion, ProjectList, ProjectSessions, Question,
+    QuestionOutcome, ServerMsg, SessionInfo, SessionState, StartInfo, StartOptions, StartStatus,
+    UsageInfo,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -418,6 +419,41 @@ fn folder_lines(listing: &FolderListing) -> Vec<String> {
     out
 }
 
+fn project_lines(list: &ProjectList, tz: &TimeZone) -> Vec<String> {
+    if let Some(reason) = &list.reason {
+        return vec![format!("projects refused: {reason}")];
+    }
+    let mut out = vec![format!("projects: {}", list.projects.len())];
+    out.extend(list.projects.iter().map(|p| {
+        format!(
+            "  {} ({} sessions, {} live) {}",
+            folder_name(&p.root, &p.path),
+            p.sessions,
+            p.live,
+            clock(p.last_ms, tz, "%Y-%m-%d %H:%M")
+        )
+    }));
+    out
+}
+
+fn past_session_lines(list: &ProjectSessions, tz: &TimeZone) -> Vec<String> {
+    let name = folder_name(&list.root, &list.path);
+    if let Some(reason) = &list.reason {
+        return vec![format!("sessions of {name} refused: {reason}")];
+    }
+    let mut out = vec![format!("sessions of {name}: {}", list.sessions.len())];
+    out.extend(list.sessions.iter().map(|s| {
+        format!(
+            "  {} {}{} {}",
+            s.session_id,
+            clock(s.last_ms, tz, "%Y-%m-%d %H:%M"),
+            if s.live { " live" } else { "" },
+            s.title
+        )
+    }));
+    out
+}
+
 fn created_line(created: &FolderCreated) -> String {
     let name = folder_name(&folder_name(&created.root, &created.path), &created.name);
     match &created.reason {
@@ -442,6 +478,7 @@ fn start_lines(start: &StartInfo, tz: &TimeZone) -> Vec<String> {
     for (what, value) in [
         ("model", &start.model),
         ("agent", &start.agent),
+        ("resume", &start.resume),
         ("session", &start.session_id),
         ("pane", &start.tmux_pane),
     ] {
@@ -568,6 +605,8 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
         ServerMsg::FolderCreated(created) => vec![created_line(created)],
         ServerMsg::Start(start) => start_lines(start, tz),
         ServerMsg::Usage(usage) => usage_lines(usage, tz),
+        ServerMsg::Projects(list) => project_lines(list, tz),
+        ServerMsg::ProjectSessions(list) => past_session_lines(list, tz),
         ServerMsg::Welcome { .. } | ServerMsg::Resumed { .. } | ServerMsg::Refused { .. } => {
             Vec::new()
         }
@@ -645,7 +684,7 @@ impl Known {
         match verb {
             "history" => return Some(self.parse_history(rest)),
             "usage" if rest.trim().is_empty() => return Some(Ok(ClientMsg::Usage)),
-            "roots" | "ls" | "mkdir" | "start" => {
+            "roots" | "ls" | "mkdir" | "start" | "projects" | "sessions" | "resume" => {
                 return Some(self.parse_start(verb, rest, command_id));
             }
             _ => {}
@@ -669,7 +708,7 @@ impl Known {
             .unwrap_or_else(|| given.to_string())
     }
 
-    /// `roots`, `ls <root> [<path>]`, `mkdir <root> <path>|- <name>` or `start <root> <path>|-
+    /// `projects`, `sessions <root> <path>|-`, `resume <root> <path>|- <id> [<model>]`, `roots`, `ls <root> [<path>]`, `mkdir <root> <path>|- <name>` or `start <root> <path>|-
     /// [<model>|-] [<agent>]`; a root by its number or in full.
     fn parse_start(&self, verb: &str, rest: &str, start_id: &str) -> Result<ClientMsg, String> {
         let words: Vec<&str> = rest.split_whitespace().collect();
@@ -682,6 +721,19 @@ impl Known {
         let given = |i: usize| words.get(i).filter(|w| **w != "-").map(|w| w.to_string());
         match (verb, words.len()) {
             ("roots", 0) => Ok(ClientMsg::Roots),
+            ("projects", 0) => Ok(ClientMsg::Projects),
+            ("sessions", 1..=2) => Ok(ClientMsg::ProjectSessions {
+                root: self.root(words[0]),
+                path: path(1),
+            }),
+            ("resume", 3..=4) => Ok(ClientMsg::Start {
+                start_id: start_id.to_string(),
+                root: self.root(words[0]),
+                path: path(1),
+                model: given(3),
+                agent: None,
+                resume: Some(words[2].to_string()),
+            }),
             ("ls", 1..=2) => Ok(ClientMsg::Folder {
                 root: self.root(words[0]),
                 path: path(1),
@@ -697,8 +749,12 @@ impl Known {
                 path: path(1),
                 model: given(2),
                 agent: given(3),
+                resume: None,
             }),
             ("roots", _) => Err("usage: roots".to_string()),
+            ("projects", _) => Err("usage: projects".to_string()),
+            ("sessions", _) => Err("usage: sessions <root> <path>|-".to_string()),
+            ("resume", _) => Err("usage: resume <root> <path>|- <id> [<model>]".to_string()),
             ("ls", _) => Err("usage: ls <root> [<path>]".to_string()),
             ("mkdir", _) => Err("usage: mkdir <root> <path>|- <name>".to_string()),
             _ => Err("usage: start <root> <path>|- [<model>|-] [<agent>]".to_string()),

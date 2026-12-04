@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
-use super::{Shared, now_ms, short, start};
+use super::{Shared, now_ms, projects, short, start};
 use crate::history::{self, HistoryError, Page};
 use crate::protocol::{ClientMsg, CommandInfo, CommandStatus, HistoryPage, Resume, ServerMsg};
 use crate::state::Numbered;
@@ -188,6 +188,8 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
         | ClientMsg::Folder { .. }
         | ClientMsg::CreateFolder { .. }
         | ClientMsg::Start { .. }
+        | ClientMsg::Projects
+        | ClientMsg::ProjectSessions { .. }
         | ClientMsg::Usage => {
             return Err("bad_message");
         }
@@ -322,8 +324,28 @@ fn handle(sh: &Arc<Shared>, text: &str, device_name: &str, later: &Later) -> Opt
             path,
             model,
             agent,
-        }) => start::request(sh, start_id, root, path, model, agent, device_name)
-            .map(ServerMsg::Start),
+            resume,
+        }) => {
+            let asked = start::Request {
+                start_id,
+                root,
+                path,
+                model,
+                agent,
+                resume,
+            };
+            start::request(sh, asked, device_name).map(ServerMsg::Start)
+        }
+        Ok(ClientMsg::Projects) => {
+            later.blocking(sh, |sh| ServerMsg::Projects(projects::list(sh)));
+            None
+        }
+        Ok(ClientMsg::ProjectSessions { root, path }) => {
+            later.blocking(sh, move |sh| {
+                ServerMsg::ProjectSessions(projects::sessions(sh, root, path))
+            });
+            None
+        }
         Ok(ClientMsg::Usage) => Some(ServerMsg::Usage(sh.usage.borrow().clone())),
         _ => None,
     }
@@ -550,6 +572,8 @@ async fn session(
         | ClientMsg::Folder { .. }
         | ClientMsg::CreateFolder { .. }
         | ClientMsg::Start { .. }
+        | ClientMsg::Projects
+        | ClientMsg::ProjectSessions { .. }
         | ClientMsg::Usage => None,
     };
     let paired = matches!(first, ClientMsg::Pair { .. });

@@ -504,6 +504,8 @@ impl Client {
             | ServerMsg::Folder(_)
             | ServerMsg::FolderCreated(_)
             | ServerMsg::Start(_)
+            | ServerMsg::Projects(_)
+            | ServerMsg::ProjectSessions(_)
             | ServerMsg::Usage(_) => {}
         }
     }

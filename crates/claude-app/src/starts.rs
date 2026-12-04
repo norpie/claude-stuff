@@ -146,6 +146,7 @@ impl OwnStart {
             path: self.path.clone(),
             model: self.model.clone(),
             agent: self.agent.clone(),
+            resume: None,
         }
     }
 }
@@ -298,6 +299,7 @@ mod tests {
             root: "/r".into(),
             path: "p".into(),
             model: Some("haiku".into()),
+            resume: None,
             agent: None,
             status,
             session_id: Some(format!("sess-{id}")),
