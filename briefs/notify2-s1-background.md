@@ -175,3 +175,43 @@ latencies below are within that measurement's ~0.5 s error.
   on Samsung, allowing it is "Unrestricted". Declined, it isn't asked again (the user can set it in the app's
   battery settings). Not yet seen on the phone: the next session checks the dialog.
 - 01:38: restored (unforce, allowlist entry removed, `pm clear`, stay-on 7, battery reset), lock released.
+
+### The hour with the screen off, from 01:42 (final build, rebased on 062b7e0)
+
+- Install, `pm clear`, pair by paste (the polish change moved the buttons: Pair a machine at y 835, the field
+  at 715, Pair at 926 on the 1080x2316 screen). The **battery dialog** came up right after pairing ("Stop
+  optimising battery usage? ... Allow"); Allow put the app on the Doze allowlist (`user,local.claude.app`),
+  as Samsung's Unrestricted does.
+- `batterystats --reset`, stay-on off, HOME, screen off at 01:42:12, on the charger (battery 59%). Schedule
+  (`/tmp/n2s1/bin/hour`, log `/tmp/n2s1/hour.log`): an event at +15 and +30 min with only the real screen-off
+  idle (the charger keeps real Doze away, but the CPU suspends), deep idle forced at +30, events at +45 and
+  +60.
+
+### What the user should check on the S24 (Android 17) in the morning
+
+Android 13 on the Note20 doesn't enforce service types; Android 14+ does, so these are the S24's to settle:
+
+1. Install the build, open the app: the board connects as before. Pairing a hub (or the first start with one
+   already paired, if the exemption isn't there yet) brings up "Stop optimising battery usage?": Allow.
+   Settings > Apps > Claude > Battery should then read Unrestricted.
+2. The service starts without a crash: Android 14+ throws at `startForeground` if the type isn't declared and
+   permitted; a crash on pairing or on opening the app with a hub paired would be that. Settings > Apps >
+   Claude shows it as running in the device care list / "Active apps" in the notification shade's footer.
+3. The notification: no `POST_NOTIFICATIONS` yet (stage 3), so it isn't shown; on Android 14+ a foreground
+   service runs without it. Once stage 3 asks for the permission, the channel "Connection to your machines"
+   can be turned off in the app's notification settings.
+4. Leave the phone with the screen off for a while, then send something from a session (or watch the hub's
+   log: `journalctl --user -u claude-hub` should show no `client gone` for the phone while it sleeps).
+   `adb logcat -s claude-app` shows each board change with its time.
+5. A switch from Wi-Fi to mobile data: logcat shows `default network now ...` and a reconnect within a second.
+6. Swipe the app away from recents: with a foreground service the process should stay (not tried: on the
+   Note20 the swipe wasn't tested); if the hub logs `client gone` on a swipe, that's a gap for stage 3.
+
+### Lines for `docs/code.md`
+
+- `crates/claude-app/src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin
+  (Android: `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a
+  change of the default network, and the logcat lines (tag `claude-app`).
+- `crates/claude-app/gen/android/app/src/main/java/local/claude/app/HubService.kt`: the foreground service
+  (`specialUse`) and its notification channel `connection`. `KeepAlivePlugin.kt`: the plugin's `start`,
+  `stop`, `setNetworkHandler`, and the one-time battery exemption request.
