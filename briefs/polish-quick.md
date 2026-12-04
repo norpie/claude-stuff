@@ -59,8 +59,8 @@ Lint and tests pass. Findings: what you changed, screenshots' paths if useful, w
   ("You · from this phone") only once the hub had marked it `done`. The mod marks a queued prompt `done` at the
   first main `turn.start` with its text (`plugins/hub/hooks/register.ts`, `promptStarted`), or when its submit
   resolves after the turn it waited behind. Until then the command item stayed beside the real row. The user's
-  order (queued item, tool calls, real row) fits the row arriving while the hub still had it `queued`;
-  confirmed live below or not.
+  order (queued item, tool calls, real row) fits the row arriving while the hub still had it `queued`. Not
+  reproduced live (see "On the phone"): in both tries the hub said `done` as the prompt's turn started.
 - Fix (app only): a prompt command the hub has heard of and hasn't refused now marks the first row after its
   place with the same text, whatever its state; a refused one never ran, so a row with its text is someone
   else's. The composer's count of waiting prompts is now taken from the placed items
@@ -69,8 +69,13 @@ Lint and tests pass. Findings: what you changed, screenshots' paths if useful, w
 
 ### #4, scrollbars
 
-`* { scrollbar-width: none }` and `::-webkit-scrollbar { display: none }` in `ui/style.css`: every scroller
-(transcript, lists, usage, pickers, code blocks, textareas) still scrolls, with no bar, in both themes.
+`* { scrollbar-width: none }` and `::-webkit-scrollbar { display: none }` in `ui/style.css` hide the bars of
+element scrollers (the transcript, code blocks, textareas, tabs). That wasn't enough: on the phone the usage
+screen still showed a bar while scrolling, because the home, usage, pair and new-session screens scrolled the
+document itself, and Android's WebView draws the document's scrollbar natively, out of CSS's reach. Now
+`html, body` are fixed at the window's height with `overflow: hidden`, and each `.screen` scrolls inside
+itself (`overflow-y: auto`; its children don't shrink); the two `window.scrollTo(0, 0)` calls on a route
+change (`ui/app.js`, `ui/start.js`) reset the screens' `scrollTop` instead.
 
 ### #1, hint prose: what changed (for the user to review)
 
@@ -132,12 +137,41 @@ Kept: error reasons (folder, start and older-page refusals, the `REASONS` table)
 a few words ("No open questions.", "No reading yet."), "Loading earlier messages", "No result yet."/"No
 output." on a tool.
 
-### Paused (00:43, at the user's request)
+### On the phone (00:44 to 01:08, Note20 over Wi-Fi, 192.168.1.19:5555)
 
-All code is committed and passes lint and the workspace tests (514). The phone check hasn't been done: the
-lock never came free for me, so nothing was installed or paired. Left for the resume: the APK built at 00:41
-from the committed code (`target/claude-app.apk`); a temp hub `pq-test` (PID 2678520, `--mod-socket
-/tmp/pq/mod.sock`, state `/tmp/pq/state`, port 47971, log `/tmp/pq/hub.log`) with one idle haiku session in
-tmux session `pq` (`/tmp/pq/scratch`; `work.sh` prints 20 ticks and is allowed without a prompt). To check #8:
-send a prompt while a turn runs `work.sh` and see that it shows once, as "You · from this phone", whatever
-the hub's word is when its row comes. Then look over the prose and the scrollbars.
+Temp hub `claude-hub serve --mod-socket /tmp/pq/mod.sock --state-dir /tmp/pq/state --listen 0.0.0.0:47971
+--machine pq-test`, one haiku session in tmux from `/tmp/pq/scratch` with `--plugin-dir` this worktree's
+`plugins/hub`, `CLAUDE_HUB_SOCKET`, the `hub@claude-stuff` plugin off, a no-op `claude-notify` on `PATH`.
+Paired by typing the payload with `adb input text`. The Samsung keyboard puts a space after the `?`, which
+makes the app say "unsupported pairing payload version"; deleting that one space fixed it. Two sessions under
+the lock, the temp hub removed in the app before each release. Screenshots in `/tmp/pq/shots/` (not kept).
+
+- **Queued prompt, parallel tool calls:** KIWI sent while the turn ran two `work.sh` calls: "Prompt from this
+  phone", "Queued" tag, "1 queued" under the composer. After the turn: pending, delivered, queued, then done
+  as its turn started. It showed once, as "You · from this phone", with the reply after it.
+- **Queued prompt, sequential tool calls:** MANGO sent during the first of two sequential `work.sh` calls. The
+  terminal showed it waiting from the first call onwards, but it ran as its own turn after DONE2, and the hub
+  said `done` then. It showed once.
+- So both tries took the path the old code already handled (`done` before or with the row). The user's case,
+  a row arriving while the hub still says `queued` (or never says `done`), wasn't reproduced. The unit test
+  covers the fix, but it hasn't been seen live. A queued prompt whose text Claude Code changes (merged with a
+  second queued one, or rewritten by a hook) would still show twice, since the row's text no longer matches.
+- **Scrollbars:** with the first build the usage screen showed a native bar while scrolling. With the
+  screen-scroller change, nothing showed on usage or the new-session folder list while scrolling, in dark and
+  in light (system night mode switched off and back on). A faint mark at the right edge, around a third of the
+  way down, shows in every screenshot, scrolling or not: likely the Samsung Edge panel handle, not the page.
+- **Prose:** seen on the phone: the pair screen (`claude-hub pair`, "Or paste"), the empty board, "Nothing
+  yet", "Queued" and "1 queued", "You · from this phone".
+
+Teardown: the tmux session and the hub (PID 2678520) stopped; nothing from `/tmp/pq` left running.
+
+### What the user should look at
+
+The list of changed strings above (in particular, the stop confirmation no longer warns that a running shell
+command keeps going), and a scroll through each screen. The empty pair screen now shows only the command.
+
+### Open
+
+- #8's original case not reproduced live. If it comes back, note the prompt's text and the hub's log line for
+  the command (`command <id> in <session>: <state>`).
+- A queued prompt whose text changes on the way still shows as a command item beside its row.
