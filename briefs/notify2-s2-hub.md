@@ -140,3 +140,9 @@ Builders: steps 1 to 5 write code, so a `coder` builds them, resumed per step in
 with me (runs).
 
 ## Findings
+
+### Step 1 (coder), 19:40
+
+`2d0bef5`: the types as specified, five protocol tests; forced edits in `clients.rs`, `watch.rs`,
+`state.rs`, `client.rs` (`note()`'s exhaustive `ServerMsg` match) and the app's `board.rs` (new events
+ignored). 570 tests, lint clean (coder's run). Reviewed.
