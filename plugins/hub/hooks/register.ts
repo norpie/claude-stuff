@@ -6,7 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 type Any = any
 
-const MOD_VERSION = '0.4.0'
+const MOD_VERSION = '0.5.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -19,6 +19,10 @@ const TEXT_MAX = 8000
 const INPUT_STRING_MAX = 2000
 const ASK_AGAIN_MS = 100
 const ASK_BACKOFF_MAX_MS = 5000
+const DESCRIPTION_MAX = 300
+// Built-in commands that run to the end from a phone; the other built-ins open panels or dialogs
+// in the terminal, or end the session. Bundled skills are `builtin` too and are let through by name.
+const PHONE_BUILTINS = new Set(['compact', 'context', 'init', 'code-review', 'security-review', 'recap', 'rename'])
 
 function cut(text: string, max: number) {
   return text.length > max ? { text: text.slice(0, max), truncated: true } : { text, truncated: false }
@@ -63,13 +67,26 @@ function convertBlock(b: Any): Any {
   }
 }
 
+// A command a plugin ran is recorded as `<command-message>x</command-message>
+// <command-name>/x</command-name>[ <command-args>a</command-args>]` (a typed one has the name
+// first); the hub shows it as the line the person would have typed.
+const COMMAND_RECORD =
+  /^\s*(?:<command-name>(\/[^<]*)<\/command-name>\s*<command-message>[^<]*<\/command-message>|<command-message>[^<]*<\/command-message>\s*<command-name>(\/[^<]*)<\/command-name>)(?:\s*<command-args>((?:(?!<\/command-args>)[\s\S])*)<\/command-args>)?\s*$/
+
+function typedCommand(text: string): string | undefined {
+  const m = COMMAND_RECORD.exec(text)
+  if (!m) return undefined
+  const args = (m[3] ?? '').trim()
+  return args ? `${m[1] ?? m[2]} ${args}` : (m[1] ?? m[2])
+}
+
 function convertAppended(e: Any): Any | undefined {
   const m = e.message
   if (!e.uuid || !m || m.type === 'attachment') return undefined
   const content = m.content
   const blocks =
     typeof content === 'string'
-      ? [{ type: 'text', ...cut(content, TEXT_MAX) }]
+      ? [{ type: 'text', ...cut((m.role === 'user' && typedCommand(content)) || content, TEXT_MAX) }]
       : Array.isArray(content)
         ? content.map(convertBlock)
         : []
@@ -203,6 +220,9 @@ const S = {
   // Prompts submitted for the hub whose turn hasn't started yet.
   waiting: [] as { commandId: string; text: string }[],
   commandsTaken: new Set<string>(),
+  // The slash commands last sent to the hub (as JSON), and their names: the ones a prompt may run.
+  slashKey: '',
+  slashNames: new Set<string>(),
 }
 
 function enqueue($: EngineInterface, event: Any) {
@@ -269,6 +289,8 @@ async function sendHello($: EngineInterface, id: string) {
   S.lastHelloId = id
   S.agentsSent.clear()
   S.contextOwed = S.mainContext !== undefined
+  S.slashKey = ''
+  $.clock.after(0, () => void slashSweep($))
   await agentSweep($)
 }
 
@@ -379,6 +401,31 @@ async function mainContextSweep($: EngineInterface) {
   S.mainContextKey = key
   S.contextOwed = true
   scheduleFlush($, FLUSH_DELAY_MS)
+}
+
+// The commands a phone may run, as the hub's list: every one that isn't a built-in, the built-ins
+// that are skills, and the few built-ins that run to the end.
+async function slashSweep($: EngineInterface) {
+  if (S.disabled) return
+  const list: Any = await attempt(() => $.command.list() as Promise<Any>)
+  if (!Array.isArray(list)) return
+  const u: Any = await attempt(() => $.session.usage({ breakdown: 'summary' } as Any) as Promise<Any>)
+  const listed = u?.context?.breakdown?.skills?.skillFrontmatter ?? u?.skills?.skillFrontmatter
+  const skills = new Set<string>((Array.isArray(listed) ? listed : []).map((k: Any) => String(k?.name)))
+  const commands = list
+    .filter((c: Any) => c?.name && (c.source !== 'builtin' || skills.has(c.name) || PHONE_BUILTINS.has(c.name)))
+    .map((c: Any) => ({
+      name: String(c.name),
+      description: cut(String(c.description ?? ''), DESCRIPTION_MAX).text,
+      source: String(c.source),
+      plugin: c.plugin ?? null,
+      skill: skills.has(c.name),
+    }))
+  S.slashNames = new Set(commands.map((c: Any) => c.name))
+  const key = JSON.stringify(commands)
+  if (key === S.slashKey) return
+  S.slashKey = key
+  enqueue($, { type: 'slash_commands', commands })
 }
 
 async function backfill($: EngineInterface) {
@@ -505,7 +552,25 @@ function promptStarted($: EngineInterface, text: string) {
   commandResult($, w.commandId, 'done')
 }
 
+// `$.prompt.submit` refuses a text that begins with `/`: a command runs through `$.command.run`,
+// which resolves as its turn starts.
+async function runSlash($: EngineInterface, commandId: string, name: string, args: string) {
+  if (!S.slashNames.has(name)) {
+    commandResult($, commandId, 'refused', 'unknown_command')
+    return
+  }
+  if (S.mainTurn !== undefined) commandResult($, commandId, 'queued')
+  try {
+    await $.command.run({ command: name, args })
+    commandResult($, commandId, 'done')
+  } catch (err) {
+    commandResult($, commandId, 'refused', errorText(err))
+  }
+}
+
 async function runPrompt($: EngineInterface, commandId: string, text: string) {
+  const slash = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim())
+  if (slash) return runSlash($, commandId, slash[1], (slash[2] ?? '').trim())
   const turnAtCall = S.mainTurn
   const entry = { commandId, text }
   S.waiting.push(entry)
@@ -638,6 +703,7 @@ export const register: Register = on => {
       if (!ev.agentId) {
         if (S.mainTurn === ev.turnId) S.mainTurn = undefined
         $.clock.after(0, () => void checkBranch($))
+        $.clock.after(0, () => void slashSweep($))
       }
     })
     // An agent can leave `$.agent.list()` right after its last turn: send its final figures first.
