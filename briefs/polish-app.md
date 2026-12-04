@@ -88,7 +88,7 @@ one commit per step (Conventional Commits, scope `app`). Paths are under `crates
      state (as the abort line does) instead of a prompt bubble. `estimate` for `slash`: 34; for a command with
      `slash`: 40. No explanatory prose.
    Check: the unit tests above pass; a `/compact` command placed before and after its row in a test gives one
-   item. Done 18:11, `c8f8294` (coder; also `board.rs`'s test match; the plain typed form becomes `Slash`
+   item. Done 18:09, `c8f8294` (coder; also `board.rs`'s test match; the plain typed form becomes `Slash`
    only in the main conversation, so an agent's message starting `/word` stays a prompt).
 2. **A hub that can't be reached shows it (20).** Files: `src/hubs.rs`, `tests/hubs.rs`, `ui/app.js`,
    `ui/agents.js` (only if `sessionState`'s change needs it), `ui/style.css`.
@@ -105,7 +105,7 @@ one commit per step (Conventional Commits, scope `app`). Paths are under `crates
    - Test in `tests/hubs.rs` (beside `pair_see_sessions_and_reconnect`): two hubs paired, one stopped: its
      `HubView` has `down_since_ms` set and its sessions `live` false while the other's stay live; it restarts
      on the same address and state dir: `down_since_ms` back to None and its sessions live.
-   Check: that test. Done 18:15, `45f1bee` (coder; `Refused` sets the time too but only `disconnected` shows
+   Check: that test. Done 18:12, `45f1bee` (coder; `Refused` sets the time too but only `disconnected` shows
    it; live sessions sort before stale ones in `Hubs::view`).
 3. **Collapse finished agents (22).** Files: `ui/agents.js`, `ui/style.css`.
    - A first-level agent of `s.tree` that isn't running and has no running descendant is collapsible. Shown
@@ -116,7 +116,7 @@ one commit per step (Conventional Commits, scope `app`). Paths are under `crates
      collapsed and has no toggle.
    - The board card's `agentList` is unchanged.
    Check: no Rust; `node --check ui/agents.js`; the lint and tests still pass; looked at on the phone in step 5.
-   Done 18:19, `5795207` (coder; `+N` counts descendants at every depth).
+   Done 18:14, `5795207` (coder; `+N` counts descendants at every depth).
 4. **A repeated message shows once (14).** Files: `src/transcript.rs`. Cause in Findings. In `items`/
    `user_items`, `queued` becomes counts (`HashMap<String, usize>`): a `queue` row adds one to its key and
    shows; a later row of another door with a count above 0 takes one off and is left out (it is that queue
@@ -125,11 +125,12 @@ one commit per step (Conventional Commits, scope `app`). Paths are under `crates
    "plum" then two delivered "plum" give two prompts; a queue row "plum", its delivered copy, then a later
    prompt-door "plum" give two; two idle prompt rows "hi" give two; the existing agent-message tests still
    pass (one message shown once; the same message sent twice, each queued then delivered, shows twice).
-   Check: those tests. Done 18:25, `b66ffbf` (coder; a `<task-notification>` keeps the old rule, any repeat
+   Check: those tests. Done 18:16, `b66ffbf` (coder; a `<task-notification>` keeps the old rule, any repeat
    dropped: Claude Code files a delivered notification as a second `queue` row (fixture `session.jsonl`, seq
    38/50 and 45/51), and each holds its own task id, so a repeat is always a copy).
 5. **On the Note20** (mine): two temp hubs, the four checks from "What a good answer looks like",
    screenshots in `/tmp/polish-app/`.
+   Done 18:22 (Findings, "On the Note20").
 
 Built by: a `coder` for steps 1 to 4 (four steps that write code, per my definition); the probe for 14 and
 step 5 stay with me.
@@ -153,3 +154,60 @@ Temp hub `pa-alpha` (`/tmp/polish-app/a`, main's `claude-hub` binary, `127.0.0.1
   row with that text in the conversation is dropped, however it was sent. Messages between agents have the
   same set keyed by (from, body).
 - Fix: count queue rows per text and let each delivered row take one off (step 4).
+
+### On the Note20 (18:17 to 18:22)
+
+APK from `2269b9e` (built 18:17), Note20 on USB, temp hubs `pa-alpha` (`127.0.0.1:47961`) and `pa-beta`
+(`127.0.0.1:47962`) through `adb reverse`, each with a haiku session, paired by typing the payload (the
+keyboard's space after `?` deleted with key events). Screenshots in `/tmp/polish-app/` (`-s.png` the scaled
+copies):
+
+- 20: `pa-beta`'s hub stopped: the pill reads "1 of 2 live", `scratch-b` dims with a grey `stale` badge and
+  "pa-beta · unreachable since 18:19", the machine line "unreachable since 18:19 · no address answered ..."
+  (`s09-b-down.png`); `pa-alpha` stays live. Restarted on the same state dir and port, all live again within
+  15 s (`s10-b-back.png`).
+- 14: `pear` twice through the hub while a turn ran, `plum` twice typed in the terminal while a turn ran (the
+  case that showed once), and `hi` twice from the phone: each shows twice (`s13-tr-up.png`, `s14.png`,
+  `s16-hi.png`).
+- 21: `/compact` sent from the phone reads "/ Requested compaction 18:21 · from this phone" as one line, no
+  bubble (`s18-sent.png`); the session compacted.
+- 22: the tree shows the finished `general-purpose` agent folded to one line with `+1` (`s20-tree.png`); the
+  chevron opens it with its finished child (`s21-tree-open.png`). A running agent wasn't seen in the tree in
+  this run (the rule is a one-line check in `agents.js`).
+- Both hubs removed in the app afterwards (`s25.png`), the `adb reverse` ports removed, hubs, sessions and
+  `watch` stopped, `~/.claude/projects/-tmp-polish-app-scratch` deleted.
+
+Tests: lint clean, `cargo nextest run --workspace` 558 passed, 0 skipped (18:17, at `2269b9e`).
+
+### Decisions
+
+- Finished first-level agents start folded: the tree is for seeing what runs now and what each agent cost;
+  finished ones folded keep the running ones near the top, and their figures are one tap away.
+- Stale sessions stay in the running list, after the live ones, instead of moving to "Ended or away": the
+  hub being unreachable says nothing about whether the session still runs.
+- A typed line (`/word args`) in an agent's conversation stays a prompt; only the main conversation turns it
+  into an event, since agents' prompts come from other agents.
+
+### For `docs/code.md` (the lead adds these)
+
+- `src/slash.rs`: typed command lines (`parse`, `line`) and their event text (`describe`, a table of the
+  `/` menu's built-ins, "Ran /<name>" otherwise).
+- `src/transcript.rs`: `Item::Slash` (a command row or a typed `/name args` line in the main conversation,
+  with `via` once a sent command marks it); queue rows counted per text, each delivered copy taking one off
+  (`shows`), a `<task-notification>` repeat always dropped.
+- `src/commands.rs`: `place` also marks a `Slash` row; `Item::Command.slash` the event text of a prompt that
+  is a command line.
+- `src/hubs.rs`: `HubView.down_since_ms` (first failure since the last connection); live sessions sort before
+  stale ones.
+- `ui/app.js`: `sessionState` gives `stale` for a session whose hub is unreachable; `since`, `unreachable`.
+  `ui/agents.js`: finished first-level agents fold to one line (`expanded` holds the ones opened).
+
+### Left open
+
+- After `/compact` the app shows the request but no "Compacted" line and the lead's context meter stayed at
+  21.3k: the live feed had only the `/compact` row (seq 127). Whether the mod sends the compaction's summary
+  row and new context is the hub side's question.
+- A queue row whose delivered copy never comes (the queue cleared by an abort) leaves its count, so the next
+  identical prompt in that conversation is hidden once.
+- The plain typed form `/word` in the main conversation is taken for a command even when someone typed it as
+  text (`/tmp is full` reads "Ran /tmp: is full").
