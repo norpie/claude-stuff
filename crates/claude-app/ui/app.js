@@ -225,7 +225,7 @@ function renderTranscriptHead(head) {
   let state = [cls, label];
   if (key.agent_id) {
     if (!agent) state = ["ended", "agent"];
-    else if (agent.running) state = agent.busy ? ["busy", "working"] : ["idle", "running"];
+    else if (agent.running) state = [agent.busy ? "busy" : "idle", agentState(agent)];
     else state = ["ended", agent.status === "completed" ? "done" : agent.status];
   }
   $("t-state").className = `state ${state[0]}`;
