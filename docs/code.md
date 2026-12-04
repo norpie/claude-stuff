@@ -253,7 +253,7 @@
   linked from `~/.claude/output-styles`.
 - `claude-config/agents/`, `claude-config/hooks/`: the workflow's roles and the hook that limits which agents
   they start, shared by every repo, linked from `~/.claude/agents` and `~/.claude/hooks`.
-- `claude-config/skills/<name>/`: user-level skills (`/reflect`), each linked as `~/.claude/skills/<name>`;
+- `claude-config/skills/<name>/`: user-level skills (`/reflect`, `/install-workflow`), each linked as `~/.claude/skills/<name>`;
   `~/.claude/skills` itself stays a real directory, since Claude Code keeps a `.trash` there.
 - `crates/claude-notify/`: notifications to the phone (milestone `notify`), one binary with `send`, `reachable`,
   `hook`, `mcp`, `install` and `uninstall`.

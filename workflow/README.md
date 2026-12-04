@@ -20,11 +20,14 @@ Problems that stay stuck go to an investigator on a stronger model.
 | `claude-config/agents/*.md` | `~/.claude/agents` (linked) | The roles, shared by every repo: `triage`, `chore`, `coder`, `worker`, `investigator`, `strategist` (read-only; ranks what to do next), and a `-fallback` of each of those two on a second model |
 | `claude-config/hooks/spawn-helpers-only.sh` | `~/.claude/hooks` (linked) | Set as a PreToolUse hook in the worker, investigator and strategist definitions and their fallbacks: they may start only `coder`, `chore` and `triage`. Frontmatter hooks run only once the folder is trusted, and not in `claude -p` |
 | `claude-config/skills/reflect/` | `~/.claude/skills/reflect` (linked) | `/reflect`: reviews a past session from its logs and proposes rule changes |
+| `claude-config/skills/install-workflow/` | `~/.claude/skills/install-workflow` (linked) | `/install-workflow`: installs the workflow in a repo, converts an old copy to the import, or reports drift (`check.py`) |
 | `tools/seed-build.sh` | `tools/` (optional) | Copies the main checkout's build output into a new worktree by reflink |
 | `tools/checkin.sh` | `workflow-checkin` on PATH | The lead's check-in: files two worktrees both changed, worktrees and `worktree-*` branches already in `main`, free disk; prints nothing when all is well |
 | `tools/lock.sh` | `workflow-lock` on PATH | Runs a command holding a lock on a shared resource (a device, a database, a port) |
 
 ## Adopting it
+
+Run `/install-workflow` in the repo; it does the steps below and asks for what it can't find. By hand:
 
 1. Copy `AGENTS.md`, `STATUS.md`, `plans/` and `briefs/` in, link `CLAUDE.md` to `AGENTS.md`, and fill in every
    `<...>` placeholder. The command table and the "read first" order matter most; agents run whatever the table

@@ -1,0 +1,103 @@
+---
+name: install-workflow
+description: Installs the lead-and-workers workflow in the current repo, or converts a repo's old copy of it to import the shared rules, or reports drift in an installed one. Run only when the user asks for it.
+disable-model-invocation: true
+argument-hint: "[repo path; defaults to the current repo]"
+---
+
+Install the lead-and-workers workflow in a repo: the repo in `$ARGUMENTS`, or the current one. The shared parts
+live once in `/home/norpie/repos/claude` and are linked into `~/.claude`: the rules every repo imports
+(`~/.claude/workflow/RULES.md`), the lead's notes (`~/.claude/workflow/LEAD.md`), the roles (`~/.claude/agents`),
+the spawn hook and the skills. A repo gets only its own part: `AGENTS.md` starting with the import, and its
+notes directories. Read `~/.claude/workflow/README.md` and `RULES.md` before starting.
+
+Run it on the main checkout, on `main`, with a clean tree for the files it touches; if it isn't, say so and stop.
+
+## 1. Check
+
+Run `python3 -I ~/.claude/skills/install-workflow/check.py <repo>`. It prints one line per finding and nothing
+when all is installed and in sync. The kinds are explained at the top of the script.
+
+- **No output**: the repo is installed and in sync. Report that, and stop. Change nothing.
+- **`user` lines**: the machine's setup. Fix the links yourself (`ln -s /home/norpie/repos/claude/<path>
+  ~/.claude/<name>`; `~/.claude/skills` stays a real directory, with each skill linked inside it). Settings and
+  the PATH tools belong to the user's nix config and `claude-config/settings.json`: list them for the user,
+  don't edit them from here.
+- **No `AGENTS.md` and no `CLAUDE.md` of its own**: a fresh install, section 2.
+- **`convert` lines**: a copy from before the import, section 3.
+- **Only `missing`, `placeholder`, `override` or `drift` lines** on an installed repo: report them and offer to
+  fix each; `override` is often on purpose (a project's own model for a role), so ask, don't assume.
+
+## 2. Fresh install
+
+Copy from `~/.claude/workflow/` what the repo doesn't have: `AGENTS.md`, `STATUS.md`, `plans/PLAN.md`,
+`plans/TEMPLATE.md`, `briefs/TEMPLATE.md`, and an empty `briefs/done/` (with a `.gitkeep`). Link `CLAUDE.md` to
+`AGENTS.md` (`ln -s AGENTS.md CLAUDE.md`). Add `/.claude/worktrees/` to `.gitignore`. Never overwrite a file
+that exists. `STATUS.md` gets the time from `date '+%Y-%m-%d %H:%M'` and its sections empty, and `plans/PLAN.md`
+keeps its introduction with no milestone entries: the template's examples are for the shape only.
+
+Then fill `AGENTS.md`'s placeholders. Find what you can and ask only for the rest:
+
+- **What the project is**: one paragraph from the README and the build files. Show it to the user with the
+  questions below so they can correct it.
+- **Commands**: from the build files. Cargo (`Cargo.toml`): `cargo fmt --all --check && cargo clippy
+  --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace` if nextest is in the dev shell or
+  installed, else `cargo test --workspace`, `cargo build --workspace`, `cargo run -p <crate>`. A `flake.nix`
+  with a dev shell wraps them in `nix develop -c`. `package.json`: its `lint`, `test`, `build`, `dev` or `start`
+  scripts through the lock file's package manager. A `Makefile` or `justfile`: its targets of those names.
+  `pyproject.toml`: the tools it configures (ruff, pytest). Run each found command once, if it is quick, to
+  see it works; put a command you couldn't find or that failed to the user.
+- **What the lint and tests are for**: the source directories and build files you found.
+- **Known skips**: from a test run; if the tests couldn't run, say so in that line instead of claiming none.
+- **The code map**: `docs/code.md` if the repo has one; otherwise ask whether to start one or name another file.
+- **Shared resources**: ask whether anything can't be used by two sessions at once (a device, a database, a
+  fixed port, an integration environment). If so, its name, its lock (`workflow-lock` unless it has its own)
+  and the command that shows the user is using it. If not, delete the section.
+- **Project rules**: leave the section with the line "None yet." The rules come from incidents.
+
+Put the questions in one `AskUserQuestion` call where they fit (up to four), with what you found as the first
+option of each. Remove each placeholder once filled, so `check.py` stops reporting it.
+
+## 3. Converting a copy
+
+The repo has the workflow's rules written into its own `AGENTS.md` (and often `LEAD.md`, agents, a hook and
+tool scripts), copied before the import existed and changed since. Keep the repo's own part, and sort every
+other rule.
+
+1. Move a stand-alone `CLAUDE.md` to `AGENTS.md` and link it, if that's how it is.
+2. Split the repo's `AGENTS.md` and `LEAD.md` into their rules (a bullet or a paragraph each) and match each to
+   `RULES.md` or the shared `LEAD.md`:
+   - **The same rule**, worded alike or saying the same thing: drop it from the repo without asking.
+   - **Only in the repo, about the repo** (its commands, files, devices, crates, data): keep it, without
+     asking.
+   - **Everything else** (a shared rule the repo changed, or a general rule the repo learned): the user marks
+     it **shared** (it goes into `RULES.md` or the shared `LEAD.md`, replacing the old version if there is one),
+     **project** (it stays in the repo's file) or **drop**. Ask in `AskUserQuestion` calls of up to four
+     questions, each naming the rule, quoting the two versions short, and saying which you'd pick and why; the
+     user's answers are final.
+3. Write the repo's `AGENTS.md` in the template's shape (`~/.claude/workflow/AGENTS.md`): title, import line,
+   project paragraph, read-first, commands, project rules, shared resources. Its `LEAD.md` keeps only what is the
+   repo's own, with a first line saying it adds to `~/.claude/workflow/LEAD.md`; if nothing is left, delete it.
+4. Project agents under `.claude/agents/` that `check.py` reports as `override`: show the user the diff against
+   the shared one (`diff ~/.claude/agents/<name>.md .claude/agents/<name>.md`) and ask per agent: drop it (the
+   shared one is used), keep it as an override (say what it changes), or carry its change into the shared one.
+   Project agents with names of their own stay.
+5. Delete the copies of the hook and of `tools/checkin.sh` and `tools/lock.sh`, and point the notes at
+   `workflow-checkin` and `workflow-lock`. Remove `hooks` entries for the old hook path from the repo's
+   `.claude/settings.json` or agent frontmatter if any remain.
+6. Run `check.py` again; only the `override` lines the user chose to keep may remain.
+
+Changes to the shared files (`RULES.md`, the shared `LEAD.md`, a shared agent) are made in a worktree of
+`/home/norpie/repos/claude` (`git -C /home/norpie/repos/claude worktree add -b worktree-<name>
+.claude/worktrees/<name> main`), committed there, and left for that repo's lead to land: name the branch in the
+report. Keep `RULES.md` free of anything that names one repo's files or devices, apart from the incident a rule
+cites.
+
+## 4. Finish
+
+- Commit the repo's changes with explicit paths, in the repo's commit style (Conventional Commits unless its
+  notes say otherwise), with no attribution lines: one commit for the install or conversion. Don't push.
+- Report: what was installed or converted, the questions and the user's answers in a line each, the commits
+  (and the branch in `/home/norpie/repos/claude` if shared files changed), what `check.py` still reports and
+  why, and that the first session in the repo will ask once to allow the import from outside the repo.
+- A repo whose sessions are running keeps the notes they loaded: say to restart them.
