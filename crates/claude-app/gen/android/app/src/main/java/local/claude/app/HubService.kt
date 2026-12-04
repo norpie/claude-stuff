@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 
@@ -19,24 +18,7 @@ import androidx.core.app.ServiceCompat
  * nothing itself; the Rust side starts it while any hub is paired and stops it when none is.
  */
 class HubService : Service() {
-  private var wakeLock: PowerManager.WakeLock? = null
-
   override fun onBind(intent: Intent?): IBinder? = null
-
-  // Without it the phone suspends in Doze with the client's timers stopped: a packet from the hub
-  // wakes it too briefly for the client to answer, and the hub's connection breaks unnoticed.
-  override fun onCreate() {
-    super.onCreate()
-    wakeLock = getSystemService(PowerManager::class.java)
-      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "claude-app:hubs")
-      .apply { acquire() }
-  }
-
-  override fun onDestroy() {
-    wakeLock?.release()
-    wakeLock = null
-    super.onDestroy()
-  }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0

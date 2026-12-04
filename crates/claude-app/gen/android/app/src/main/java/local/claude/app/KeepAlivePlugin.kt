@@ -1,9 +1,15 @@
 package local.claude.app
 
 import android.app.Activity
+import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import app.tauri.annotation.Command
@@ -28,11 +34,34 @@ class KeepAlivePlugin(private val activity: Activity) : Plugin(activity) {
   fun start(invoke: Invoke) {
     try {
       ContextCompat.startForegroundService(activity, Intent(activity, HubService::class.java))
+      askForUnrestrictedBattery()
       invoke.resolve()
     } catch (e: Exception) {
       // Android 12+ refuses a start from the background; the next start in the foreground does it.
       Log.w(TAG, "could not start the service", e)
       invoke.reject(e.toString())
+    }
+  }
+
+  /**
+   * In Doze the hubs' connections break, foreground service or not, unless the app is exempt from
+   * battery optimization (Samsung's "Unrestricted"). Asked once; the user can change it later in
+   * the app's battery settings.
+   */
+  @SuppressLint("BatteryLife")
+  private fun askForUnrestrictedBattery() {
+    if (Build.VERSION.SDK_INT < 23) return
+    val power = activity.getSystemService(PowerManager::class.java)
+    if (power.isIgnoringBatteryOptimizations(activity.packageName)) return
+    val prefs = activity.getSharedPreferences("keepalive", Context.MODE_PRIVATE)
+    if (prefs.getBoolean(ASKED_BATTERY, false)) return
+    prefs.edit().putBoolean(ASKED_BATTERY, true).apply()
+    try {
+      activity.startActivity(
+        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + activity.packageName))
+      )
+    } catch (e: Exception) {
+      Log.w(TAG, "could not ask for the battery exemption", e)
     }
   }
 
@@ -79,5 +108,6 @@ class KeepAlivePlugin(private val activity: Activity) : Plugin(activity) {
 
   private companion object {
     const val TAG = "claude-app"
+    const val ASKED_BATTERY = "asked_battery"
   }
 }
