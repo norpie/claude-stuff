@@ -125,7 +125,9 @@ one commit per step (Conventional Commits, scope `app`). Paths are under `crates
    "plum" then two delivered "plum" give two prompts; a queue row "plum", its delivered copy, then a later
    prompt-door "plum" give two; two idle prompt rows "hi" give two; the existing agent-message tests still
    pass (one message shown once; the same message sent twice, each queued then delivered, shows twice).
-   Check: those tests.
+   Check: those tests. Done 18:25, `b66ffbf` (coder; a `<task-notification>` keeps the old rule, any repeat
+   dropped: Claude Code files a delivered notification as a second `queue` row (fixture `session.jsonl`, seq
+   38/50 and 45/51), and each holds its own task id, so a repeat is always a copy).
 5. **On the Note20** (mine): two temp hubs, the four checks from "What a good answer looks like",
    screenshots in `/tmp/polish-app/`.
 
