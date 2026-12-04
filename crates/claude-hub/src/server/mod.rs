@@ -32,6 +32,7 @@ pub mod devices;
 pub mod folders;
 pub mod images;
 pub mod projects;
+mod spend;
 pub mod start;
 pub mod tls;
 pub mod usage;
@@ -452,6 +453,11 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     )));
     tasks.push(tokio::spawn(sweep_loop(shared.clone())));
     tasks.push(tokio::spawn(addresses_loop(shared.clone())));
+    tasks.push(tokio::spawn(spend::run(
+        shared.clone(),
+        usage.dir.clone(),
+        usage.spend_every,
+    )));
     tasks.push(tokio::spawn(usage::run(usage, shared.usage.clone())));
     tasks.push(tokio::spawn(titles_loop(shared)));
 

@@ -1154,6 +1154,23 @@ impl State {
         Some(out)
     }
 
+    /// Every session as (id, not ended, its agents as (id, parent id)), for reading transcripts
+    /// without holding the state.
+    #[allow(clippy::type_complexity)]
+    pub fn spend_targets(&self) -> Vec<(String, bool, Vec<(String, Option<String>)>)> {
+        self.sessions
+            .values()
+            .map(|s| {
+                let agents = s
+                    .agents
+                    .values()
+                    .map(|a| (a.info.id.clone(), a.info.parent_id.clone()))
+                    .collect();
+                (s.info.session_id.clone(), s.info.ended.is_none(), agents)
+            })
+            .collect()
+    }
+
     /// Sets the session's and its agents' shares of the weekly limits. An event comes only for
     /// what differs from what is kept; `None` clears one. Agents the hub doesn't know are passed
     /// over, and so is an unknown session.

@@ -27,6 +27,8 @@ pub struct UsageConfig {
     pub quiet: Duration,
     /// ...but no longer than this after the first change.
     pub max_wait: Duration,
+    /// How often the sessions' shares of the weekly limits are read from their transcripts.
+    pub spend_every: Duration,
 }
 
 impl Default for UsageConfig {
@@ -37,6 +39,7 @@ impl Default for UsageConfig {
             tick: Duration::from_secs(60),
             quiet: Duration::from_millis(300),
             max_wait: Duration::from_secs(3),
+            spend_every: super::spend::SPEND_EVERY,
         }
     }
 }

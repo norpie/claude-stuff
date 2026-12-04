@@ -16,7 +16,7 @@ use crate::protocol::{
     Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, FolderCreated,
     FolderListing, HistoryPage, HubInfo, Notification, OpenQuestion, ProjectList, ProjectSessions,
     PromptImage, Question, QuestionOutcome, ServerMsg, SessionInfo, SessionState, SlashCommandList,
-    StartInfo, StartOptions, StartStatus, ToolImageRef, UsageInfo,
+    SpendInfo, StartInfo, StartOptions, StartStatus, ToolImageRef, UsageInfo,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -77,6 +77,9 @@ fn session_summary(info: &SessionInfo) -> String {
             None => format!("ctx {}", tokens(c.tokens)),
         });
     }
+    if let Some(spend) = &info.spend {
+        parts.push(spend_text(spend));
+    }
     parts.push(format!("hellos {}", info.hellos));
     parts.join("  ")
 }
@@ -101,6 +104,24 @@ fn agent_summary(agent: &Agent) -> String {
     }
     if let Some(u) = &info.usage {
         out.push_str(&format!("  out {}", tokens(u.output)));
+    }
+    if let Some(spend) = &agent.spend {
+        out.push_str(&format!("  {}", spend_text(spend)));
+    }
+    out
+}
+
+/// `spend <total>% (own <own>%)`, then each scoped limit's the same way.
+fn spend_text(s: &SpendInfo) -> String {
+    let mut out = format!("spend {}% (own {}%)", s.total.all, s.own.all);
+    for t in &s.total.scoped {
+        let own = s
+            .own
+            .scoped
+            .iter()
+            .find(|o| o.model == t.model)
+            .map_or(0.0, |o| o.percent);
+        out.push_str(&format!(" {} {}% (own {own}%)", t.model, t.percent));
     }
     out
 }
