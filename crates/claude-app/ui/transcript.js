@@ -732,7 +732,162 @@ const Transcript = (() => {
     $("c-error").textContent = "";
     $("c-confirm").hidden = true;
     $("compose").hidden = true;
+    clearImages();
+    slash.delete(slashId(key));
+    renderSlash();
     grow();
+  }
+
+  // ---- images: picked or pasted, scaled on a canvas, sent with the prompt ----
+
+  const IMAGES_MAX = 4;
+  const LONG_SIDE = 1568;
+  const KEEP_PNG_UNDER = 1024 * 1024;
+  const IMAGE_BYTES_MAX = 5 * 1024 * 1024;
+  let images = []; // { id, media_type, data, url }
+  let imageId = 0;
+  let preparing = 0;
+
+  function clearImages() {
+    for (const i of images) URL.revokeObjectURL(i.url);
+    images = [];
+    renderThumbs();
+  }
+
+  function renderThumbs() {
+    const box = $("c-thumbs");
+    box.hidden = !images.length;
+    box.replaceChildren(...images.map((i) => h("div", { class: "c-thumb" },
+      h("img", { src: i.url, alt: "" }),
+      h("button", { "aria-label": "Remove", onclick: () => removeImage(i.id) }, "×"))));
+    refreshSend();
+  }
+
+  function removeImage(id) {
+    const i = images.find((x) => x.id === id);
+    if (i) URL.revokeObjectURL(i.url);
+    images = images.filter((x) => x.id !== id);
+    renderThumbs();
+  }
+
+  function toBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result).split(",")[1] || "");
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(blob);
+    });
+  }
+
+  // At most LONG_SIDE on the long side, as JPEG; a PNG already small is kept as it is.
+  async function prepareImage(file) {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, LONG_SIDE / Math.max(bitmap.width, bitmap.height));
+    let blob = file;
+    if (!(file.type === "image/png" && scale === 1 && file.size < KEEP_PNG_UNDER)) {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+      if (!blob) throw new Error("can't read it");
+    }
+    bitmap.close();
+    if (blob.size > IMAGE_BYTES_MAX) throw new Error("over 5 MB");
+    return { media_type: blob.type, data: await toBase64(blob), url: URL.createObjectURL(blob) };
+  }
+
+  async function addFiles(files) {
+    const k = key;
+    const picked = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    if (!picked.length) return;
+    $("c-error").textContent = "";
+    preparing++;
+    refreshSend();
+    try {
+      for (const f of picked) {
+        if (images.length >= IMAGES_MAX) { $("c-error").textContent = `At most ${IMAGES_MAX} images`; break; }
+        try {
+          const img = await prepareImage(f);
+          if (key !== k) { URL.revokeObjectURL(img.url); return; }
+          images.push({ id: ++imageId, ...img });
+          renderThumbs();
+        } catch (e) {
+          $("c-error").textContent = `${f.name || "Image"}: ${e.message || e}`;
+        }
+      }
+    } finally {
+      preparing--;
+      refreshSend();
+    }
+  }
+
+  // ---- the slash menu: the session's commands while the text is `/` and a name ----
+
+  const SLASH_ROWS = 8;
+  const SLASH_RETRY_MS = 30000;
+  const slash = new Map(); // hub/session -> { list, at, loading }
+
+  function slashId(k) { return k ? `${k.hub_id}/${k.session_id}` : ""; }
+
+  async function loadSlash(k) {
+    const id = slashId(k);
+    const have = slash.get(id);
+    if (have && (have.loading || have.list || Date.now() - have.at < SLASH_RETRY_MS)) return;
+    slash.set(id, { list: null, at: Date.now(), loading: true });
+    let entry = { list: null, at: Date.now() };
+    try {
+      const res = await invoke("slash_commands", { hubId: k.hub_id, sessionId: k.session_id });
+      if (!res.reason) entry = { list: res.commands, at: Date.now() };
+    } catch {}
+    slash.set(id, entry);
+    if (key && slashId(key) === id) renderSlash();
+  }
+
+  function slashMatches(list, query) {
+    const q = query.toLowerCase();
+    const rank = (c) => {
+      const name = c.name.toLowerCase();
+      if (!q || name.startsWith(q)) return 0;
+      if (name.includes(q)) return 1;
+      return (c.description || "").toLowerCase().includes(q) ? 2 : 3;
+    };
+    return list
+      .map((c, i) => ({ c, i, r: rank(c) }))
+      .filter((x) => x.r < 3)
+      .sort((a, b) => a.r - b.r || a.i - b.i)
+      .slice(0, SLASH_ROWS)
+      .map((x) => x.c);
+  }
+
+  function renderSlash() {
+    const box = $("c-slash");
+    const typing = key && !key.agent_id && !text.disabled && !$("compose").hidden && /^\/\S*$/.test(text.value);
+    if (!typing) { box.hidden = true; return; }
+    loadSlash(key);
+    const have = slash.get(slashId(key));
+    const rows = have && have.list ? slashMatches(have.list, text.value.slice(1)) : [];
+    box.hidden = !rows.length;
+    box.replaceChildren(...rows.map((c) => {
+      const row = h("button", { class: "c-slash-row" },
+        h("span", { class: "c-slash-name" }, `/${c.name}`),
+        h("span", { class: "c-slash-note" }, c.description || ""),
+        c.skill ? h("span", { class: "c-slash-tag" }, "skill") : c.plugin ? h("span", { class: "c-slash-tag" }, c.plugin) : null);
+      // Pressing the row must not take the focus from the text, or the keyboard closes.
+      row.addEventListener("pointerdown", (e) => e.preventDefault());
+      row.addEventListener("click", () => {
+        text.value = `/${c.name} `;
+        text.focus();
+        text.setSelectionRange(text.value.length, text.value.length);
+        grow();
+        refreshSend();
+        renderSlash();
+      });
+      return row;
+    }));
   }
 
   function grow() {
@@ -772,16 +927,20 @@ const Transcript = (() => {
     el.hidden = false;
     text.placeholder = m.off || (m.note ? "Note to this agent" : m.busy ? "Queue a prompt" : "Message the session");
     text.disabled = !!m.off;
+    $("c-attach").hidden = !!m.note;
+    $("c-attach").disabled = !!m.off;
     $("c-hint").textContent = m.off ? "" : m.hint;
     $("c-hint").classList.toggle("busy", !!m.busy);
     $("c-stop").hidden = !m.stop;
     if (!m.stop) $("c-confirm").hidden = true;
     refreshSend();
+    renderSlash();
     if (wasHidden && stick) schedule();
   }
 
   function refreshSend() {
-    $("c-send").disabled = sendingNow || text.disabled || !text.value.trim();
+    const something = text.value.trim() || (images.length > 0 && !(key && key.agent_id));
+    $("c-send").disabled = sendingNow || preparing > 0 || text.disabled || !something;
   }
 
   async function send(action) {
@@ -802,18 +961,33 @@ const Transcript = (() => {
     }
   }
 
-  text.addEventListener("input", () => { grow(); refreshSend(); });
+  text.addEventListener("input", () => { grow(); refreshSend(); renderSlash(); });
+  text.addEventListener("paste", (e) => {
+    const files = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((f) => f.type.startsWith("image/"));
+    if (!files.length || (key && key.agent_id)) return;
+    e.preventDefault();
+    addFiles(files);
+  });
+  $("c-attach").addEventListener("click", () => $("c-file").click());
+  $("c-file").addEventListener("change", () => {
+    addFiles($("c-file").files);
+    $("c-file").value = "";
+  });
   text.addEventListener("focus", () => { if (stick) setTimeout(() => schedule(), 300); });
   $("c-send").addEventListener("click", async () => {
     const body = text.value;
-    if (!body.trim() || !key) return;
+    if (!key || (!body.trim() && (key.agent_id || !images.length))) return;
     const action = key.agent_id
       ? { type: "note", agent_id: key.agent_id, text: body }
-      : { type: "prompt", text: body };
+      : {
+          type: "prompt",
+          text: body,
+          images: images.map((i) => ({ media_type: i.media_type, data: i.data })),
+        };
     const sentFrom = draftKey();
     if (await send(action)) {
       drafts.delete(sentFrom);
-      if (draftKey() === sentFrom) { text.value = ""; grow(); refreshSend(); }
+      if (draftKey() === sentFrom) { text.value = ""; clearImages(); grow(); refreshSend(); renderSlash(); }
       stick = true;
       schedule();
     }

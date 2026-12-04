@@ -161,8 +161,12 @@
         <button class="c-stop-go" id="c-stop-go">Stop turn</button>
       </div>
     </div>
+    <div class="c-slash" id="c-slash" hidden></div>
+    <div class="c-thumbs" id="c-thumbs" hidden></div>
     <p class="c-hint" id="c-hint"></p>
     <div class="c-row">
+      <button class="c-attach" id="c-attach" aria-label="Attach an image">+</button>
+      <input type="file" id="c-file" accept="image/*" multiple hidden>
       <button class="c-stop" id="c-stop" aria-label="Stop the turn" hidden><i></i></button>
       <textarea id="c-text" rows="1" spellcheck="true" autocapitalize="sentences"></textarea>
       <button class="c-send" id="c-send" aria-label="Send">&#8593;</button>

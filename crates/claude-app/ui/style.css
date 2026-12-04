@@ -351,6 +351,23 @@ html.scanning .screen { display: none; }
 .c-stop i { width: 13px; height: 13px; border-radius: 3px; background: var(--crit); }
 .c-error { margin: 0 4px; font-size: 12.5px; color: var(--crit); }
 .c-error:empty { display: none; }
+.c-attach { flex: none; width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--rule); background: var(--card);
+  color: var(--ink-2); font-size: 22px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+.c-attach:disabled { opacity: .4; }
+.c-thumbs { display: flex; gap: 8px; overflow-x: auto; padding: 2px 4px; }
+.c-thumb { position: relative; flex: none; width: 56px; height: 56px; border-radius: 9px; background: var(--card); }
+.c-thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 9px; display: block; }
+.c-thumb button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0;
+  background: var(--ink); color: var(--surface); font-size: 14px; line-height: 1; padding: 0; }
+.c-thumb.bad { box-shadow: inset 0 0 0 1.5px var(--crit); }
+.c-slash { display: flex; flex-direction: column; max-height: 264px; overflow-y: auto; background: var(--card);
+  border-radius: 13px; padding: 4px 12px; }
+.c-slash-row { display: flex; align-items: baseline; gap: 10px; width: 100%; border: 0; border-top: 1px solid var(--rule);
+  background: transparent; padding: 9px 0; text-align: left; min-width: 0; font-size: 14px; color: var(--ink); }
+.c-slash-row:first-child { border-top: 0; }
+.c-slash-name { flex: none; font-weight: 500; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-slash-note { flex: 1; min-width: 0; color: var(--ink-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-slash-tag { flex: none; color: var(--ink-3); font-size: 11.5px; }
 .c-confirm { background: var(--card); border-radius: 13px; padding: 12px 14px; box-shadow: inset 0 0 0 1.5px var(--crit); }
 .c-q { margin: 0 0 10px; font: 500 16px/1.3 var(--serif); }
 .c-buttons { display: flex; gap: 8px; }
@@ -377,6 +394,9 @@ html.scanning .screen { display: none; }
 .n-note.mono { font: 12px/1.3 ui-monospace, monospace; }
 .n-branch { flex: 1; }
 .n-row .chev { margin-left: auto; color: var(--ink-3); flex: none; }
+.n-live { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+.n-when { flex: none; color: var(--ink-3); font-size: 12.5px; }
+.n-title-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .n-label { font-size: 12.5px; color: var(--ink-3); margin-bottom: -4px; }
 .n-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .n-chip { border: 1px solid var(--rule); background: var(--surface); border-radius: 999px; padding: 6px 13px;

@@ -3,6 +3,7 @@
 //   #new                          the machines
 //   #new/<hub>                    the hub's roots
 //   #new/<hub>/<root>[/<folder>]  a folder under the root (the root by its index in the hub's list)
+//   #new/<hub>/p/<root>[/<folder>] a known project: continue or resume one of its past sessions
 //   #start/<hub>/<start id>       a start's progress
 // The flow's own screens are pushed with a depth in history.state, so a ready start can go back
 // to where the flow began before it opens the transcript.
@@ -30,6 +31,8 @@ const NewSession = (() => {
     bad_start: "The hub turned the request down as malformed.",
     tmux_failed: "tmux couldn't open a window for it.",
     no_hello: "No word from the session yet",
+    bad_resume: "That session can't be resumed in this folder.",
+    live: "That session is running already.",
   };
 
   const options = new Map(); // hub id -> { roots, models, default_model }
@@ -59,8 +62,19 @@ const NewSession = (() => {
     return r;
   }
 
+  function projectHash(hub, rootIdx, path) {
+    let r = `#new/${enc(hub)}/p/${rootIdx}`;
+    if (path) r += "/" + path.split("/").map(enc).join("/");
+    return r;
+  }
+
   function parse(hash) {
     if (hash === "#new") return { step: "machine" };
+    const p = /^#new\/([^/]+)\/p\/(\d+)((?:\/[^/]+)*)$/.exec(hash);
+    if (p) {
+      const path = (p[3] || "").split("/").filter(Boolean).map(dec).join("/");
+      return { step: "project", hub: dec(p[1]), rootIdx: Number(p[2]), path };
+    }
     let m = /^#start\/([^/]+)\/([^/]+)$/.exec(hash);
     if (m) return { step: "progress", hub: dec(m[1]), id: dec(m[2]) };
     m = /^#new\/([^/]+)(?:\/(\d+)((?:\/[^/]+)*))?$/.exec(hash);
@@ -94,6 +108,7 @@ const NewSession = (() => {
     if (r.step === "machine") machines();
     else if (r.step === "roots") roots(r);
     else if (r.step === "folder") { agent = null; creating = false; folder(r); }
+    else if (r.step === "project") { agent = null; project(r); }
     else progress(r);
   }
 
@@ -161,6 +176,105 @@ const NewSession = (() => {
           h("span", { class: "n-name" }, base(root)),
           h("span", { class: "n-note mono" }, root),
           h("span", { class: "chev" }, "›")))))));
+    addProjects(r.hub, opts, mine);
+  }
+
+  // ---- known projects ----
+
+  // The projects with past sessions, put first in the body once the hub has sent them; nothing
+  // shows when there are none, or the hub is too old to answer.
+  async function addProjects(hub, opts, mine) {
+    let list;
+    try { list = await invoke("projects", { hubId: hub }); } catch { return; }
+    if (mine !== token || list.reason || !list.projects.length) return;
+    const rows = list.projects.map((p) => {
+      const idx = opts.roots.indexOf(p.root);
+      return idx < 0 ? null : h("li", {},
+        h("button", { class: "n-row", onclick: () => push(projectHash(hub, idx, p.path)) },
+          p.live ? h("span", { class: "n-live" }) : null,
+          h("span", { class: "n-name" }, p.name),
+          h("span", { class: "n-note" }, p.path.includes("/") ? p.path : ""),
+          h("span", { class: "n-when" }, ago(p.last_ms)),
+          h("span", { class: "chev" }, "›")));
+    }).filter(Boolean);
+    if (!rows.length) return;
+    $("n-body").prepend(h("section", { class: "card" },
+      h("div", { class: "card-head" }, h("h2", {}, "Projects")),
+      h("ul", { class: "n-list" }, rows)));
+  }
+
+  async function project(r) {
+    const hub = hubOf(r.hub);
+    const mine = token;
+    body(loading("Looking for its sessions…"));
+    let opts, past;
+    try {
+      opts = await optionsOf(r.hub, false);
+      const root = opts.roots[r.rootIdx];
+      if (root == null) throw new Error("That root is no longer in the hub's config.");
+      sub([hub ? hub.machine : "", base(root) + (r.path ? "/" + r.path : "")].join(" · "));
+      past = await invoke("project_sessions", { hubId: r.hub, root, path: r.path });
+    } catch (e) {
+      if (mine === token) body(problem(String(e).replace(/^Error: /, ""), () => project(r)));
+      return;
+    }
+    if (mine !== token) return;
+    if (past.reason) return body(problem(LISTING_WHY[past.reason] || `Refused: ${past.reason}`));
+    const keep = model === null ? opts.default_model == null : opts.models.includes(model);
+    if (model === undefined || !keep) model = opts.default_model ?? null;
+    renderProject(r, opts, past);
+  }
+
+  function renderProject(r, opts, past) {
+    const name = r.path ? base(r.path) : base(past.root);
+    const status = h("p", { class: "status" });
+    const buttons = [];
+    // A live session opens its transcript; a past one starts again in its folder.
+    const take = async (s) => {
+      if (s.live) {
+        location.hash = Transcript.route({ hub_id: r.hub, session_id: s.session_id });
+        return;
+      }
+      buttons.forEach((b) => { b.disabled = true; });
+      status.className = "status";
+      status.textContent = "";
+      try {
+        const id = await invoke("start_session", {
+          hubId: r.hub, root: past.root, path: r.path, model, agent: null, resume: s.session_id,
+        });
+        push(`#start/${enc(r.hub)}/${enc(id)}`);
+      } catch (e) {
+        status.className = "status error";
+        status.textContent = String(e);
+        buttons.forEach((b) => { b.disabled = false; });
+      }
+    };
+    const models = opts.models.map((m) => ({ value: m, label: m, note: m === opts.default_model ? "default" : null }));
+    if (opts.default_model == null) models.unshift({ value: null, label: "Default", note: "claude's own" });
+    const latest = past.sessions[0];
+    const go = latest
+      ? h("button", { class: "primary", onclick: () => take(latest) }, "Continue")
+      : null;
+    if (go) buttons.push(go);
+    const rows = past.sessions.map((s) => {
+      const b = h("button", { class: "n-row", onclick: () => take(s) },
+        s.live ? h("span", { class: "n-live" }) : null,
+        h("span", { class: "n-title-line" }, s.title || s.session_id),
+        h("span", { class: "n-when" }, ago(s.last_ms)),
+        h("span", { class: "chev" }, "›"));
+      buttons.push(b);
+      return h("li", {}, b);
+    });
+    body(
+      h("section", { class: "card n-start" },
+        h("div", { class: "card-head" },
+          h("h2", {}, name),
+          h("button", { class: "text-btn", onclick: () => push(folderHash(r.hub, r.rootIdx, r.path)) }, "New session")),
+        h("div", { class: "n-label" }, "Model"),
+        chips(models, () => model, (v) => { model = v; }),
+        go,
+        status),
+      rows.length ? h("section", { class: "card" }, h("ul", { class: "n-list" }, rows)) : null);
   }
 
   // ---- a folder ----
@@ -247,6 +361,7 @@ const NewSession = (() => {
       rows.length ? h("ul", { class: "n-list" }, rows) : null);
 
     body(startCard(r, opts, listing, name), folders);
+    if (opts.roots.length === 1 && !r.path) addProjects(r.hub, opts, token);
   }
 
   function chips(choices, picked, onPick) {
