@@ -886,6 +886,7 @@ mod tests {
             run_id: run_id.into(),
             started_ms: 0,
             version: "0".into(),
+            features: Vec::new(),
         }
     }
 

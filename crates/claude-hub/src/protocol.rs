@@ -439,6 +439,9 @@ pub struct Agent {
     pub first_seen_ms: u64,
     pub ended_ms: Option<u64>,
     pub report_status: Option<String>,
+    /// The agent has a turn running.
+    #[serde(default)]
+    pub busy: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -492,6 +495,9 @@ pub struct HubInfo {
     pub run_id: String,
     pub started_ms: u64,
     pub version: String,
+    /// What this hub offers beyond the base protocol.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1116,6 +1122,7 @@ mod tests {
             first_seen_ms: 3,
             ended_ms: None,
             report_status: Some("completed".into()),
+            busy: false,
         }
     }
 
@@ -1215,6 +1222,7 @@ mod tests {
                     run_id: "r".into(),
                     started_ms: 1,
                     version: "0.1.0".into(),
+                    features: Vec::new(),
                 },
                 seq: 4,
                 sessions: vec![SessionState {
@@ -1273,6 +1281,7 @@ mod tests {
                     run_id: "r".into(),
                     started_ms: 1,
                     version: "0.1.0".into(),
+                    features: Vec::new(),
                 },
                 addresses: vec!["10.0.0.2:47810".into(), "box.ts.net:47810".into()],
             },

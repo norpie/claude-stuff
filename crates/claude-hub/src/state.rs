@@ -237,6 +237,7 @@ fn unknown_agent(id: &str, now: u64) -> Agent {
         first_seen_ms: now,
         ended_ms: None,
         report_status: None,
+        busy: false,
     }
 }
 
@@ -280,6 +281,9 @@ fn merge_agent(old: &Agent, new: AgentInfo, now: u64) -> Agent {
     agent.info.usage = new.usage.or(agent.info.usage);
     if agent.ended_ms.is_none() && is_final(&agent.info.status) {
         agent.ended_ms = Some(now);
+    }
+    if is_final(&agent.info.status) {
+        agent.busy = false;
     }
     agent
 }
@@ -340,6 +344,7 @@ fn apply_event(
             ensure_agent(s, log, out, &agent_id, now);
             let mut agent = s.agents[&agent_id].clone();
             agent.report_status = Some(status);
+            agent.busy = false;
             if agent.ended_ms.is_none() {
                 agent.ended_ms = Some(if at_ms > 0 { at_ms } else { now });
             }
@@ -412,10 +417,21 @@ fn apply_event(
                 .filter(|(_, a)| !is_final(&a.info.status) && a.info.status != "ended")
                 .map(|(id, _)| id.clone())
                 .collect();
+            let busy_agents: Vec<String> = s
+                .agents
+                .iter()
+                .filter(|(id, a)| a.busy && !open.contains(id))
+                .map(|(id, _)| id.clone())
+                .collect();
             for id in open {
                 let agent = s.agents.get_mut(&id).expect("listed above");
                 agent.ended_ms.get_or_insert(ended_ms);
                 agent.info.status = "ended".into();
+                agent.busy = false;
+                emit_agent(s, log, out, &id);
+            }
+            for id in busy_agents {
+                s.agents.get_mut(&id).expect("listed above").busy = false;
                 emit_agent(s, log, out, &id);
             }
             s.info.connected = false;
@@ -487,8 +503,7 @@ fn valid_answers(open: &OpenQuestion, answers: &Answers) -> bool {
         })
 }
 
-/// A turn of the main conversation flips `busy` and makes an event only when it changed; an agent's
-/// turn is not kept anywhere, so it is always passed on.
+/// A turn flips `busy` (the session's or the agent's) and makes an event only when it changed.
 fn turn(
     s: &mut Session,
     log: &mut Log,
@@ -507,10 +522,17 @@ fn turn(
                 let agent = s.agents.get_mut(id).expect("ensured above");
                 agent.ended_ms = None;
                 agent.report_status = None;
+                agent.busy = true;
                 if is_final(&agent.info.status) || agent.info.status == "waiting" {
                     agent.info.status = "running".into();
                 }
                 emit_agent(s, log, out, id);
+            } else {
+                let agent = s.agents.get_mut(id).expect("ensured above");
+                if agent.busy == busy {
+                    return;
+                }
+                agent.busy = busy;
             }
         }
         None => {
@@ -1070,6 +1092,7 @@ mod tests {
             run_id: "r1".into(),
             started_ms: 0,
             version: "0".into(),
+            features: Vec::new(),
         })
     }
 
@@ -1460,6 +1483,64 @@ mod tests {
         )
         .unwrap();
         assert_eq!(snap(&st)[0].agents.len(), 2);
+    }
+
+    #[test]
+    fn an_agent_turn_is_kept_deduped_and_cleared() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let start = |id: &str| ModEvent::TurnStart {
+            agent_id: Some(id.into()),
+            at_ms: 1,
+        };
+        let end = |id: &str| ModEvent::TurnEnd {
+            agent_id: Some(id.into()),
+            reason: None,
+            at_ms: 2,
+        };
+        let busy = |st: &State, id: &str| st.sessions["s1"].agents[id].busy;
+
+        let out = st.apply(batch("s1", vec![start("a1")]), 1).unwrap();
+        assert!(busy(&st, "a1"));
+        assert!(
+            out.iter()
+                .any(|(_, e)| matches!(e, Event::Turn { busy: true, .. }))
+        );
+        assert!(
+            st.apply(batch("s1", vec![start("a1")]), 2)
+                .unwrap()
+                .is_empty()
+        );
+        let ServerMsg::Snapshot { sessions, .. } = st.snapshot() else {
+            panic!("not a snapshot")
+        };
+        assert!(sessions[0].agents[0].busy);
+
+        let out = st.apply(batch("s1", vec![end("a1")]), 3).unwrap();
+        assert!(!busy(&st, "a1"));
+        assert!(matches!(&out[0].1, Event::Turn { busy: false, .. }));
+        assert!(
+            st.apply(batch("s1", vec![end("a1")]), 4)
+                .unwrap()
+                .is_empty()
+        );
+
+        // The report clears it, and the end of the session clears what is left.
+        st.apply(batch("s1", vec![start("a1"), start("a2")]), 5)
+            .unwrap();
+        let report = ModEvent::AgentReport {
+            agent_id: "a1".into(),
+            status: "completed".into(),
+            at_ms: 6,
+        };
+        st.apply(batch("s1", vec![report]), 6).unwrap();
+        assert!(!busy(&st, "a1") && busy(&st, "a2"));
+        let end_session = ModEvent::End {
+            reason: None,
+            at_ms: 7,
+        };
+        st.apply(batch("s1", vec![end_session]), 7).unwrap();
+        assert!(!busy(&st, "a2"));
     }
 
     #[test]

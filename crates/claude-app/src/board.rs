@@ -121,6 +121,12 @@ impl HubBoard {
                         .iter()
                         .map(|a| (a.info.id.clone(), a.clone()))
                         .collect();
+                    session.agent_busy = state
+                        .agents
+                        .iter()
+                        .filter(|a| a.busy && !finished(a))
+                        .map(|a| (a.info.id.clone(), true))
+                        .collect();
                     session.open = state
                         .questions
                         .iter()
@@ -203,6 +209,8 @@ impl HubBoard {
                 Some(s) => {
                     if finished(agent) {
                         s.agent_busy.remove(&agent.info.id);
+                    } else if agent.busy {
+                        s.agent_busy.insert(agent.info.id.clone(), true);
                     }
                     s.agents.insert(agent.info.id.clone(), agent.clone());
                     Changed::BOTH
@@ -838,6 +846,7 @@ mod tests {
             first_seen_ms: started,
             ended_ms: ended,
             report_status: None,
+            busy: false,
         }
     }
 
@@ -849,6 +858,7 @@ mod tests {
                 run_id: "r".into(),
                 started_ms: 0,
                 version: "0".into(),
+                features: Vec::new(),
             },
             seq: 1,
             sessions,
@@ -1430,6 +1440,38 @@ mod tests {
         let w = v.tree.iter().find(|a| a.id == "w").unwrap();
         assert!(!w.running);
         assert_eq!((w.status.as_str(), w.ended_ms), ("completed", Some(20)));
+    }
+
+    #[test]
+    fn a_snapshot_with_a_busy_agent_shows_it_busy() {
+        let mut board = HubBoard::default();
+        let mut busy = agent("b", None, 10, None);
+        busy.busy = true;
+        let state = SessionState {
+            info: info("s1"),
+            agents: vec![busy, agent("idle", None, 10, None)],
+            rows: Vec::new(),
+            questions: Vec::new(),
+        };
+        board.apply(&snapshot(vec![state]));
+        let v = &board.views(&HUB)[0];
+        let b = v.tree.iter().find(|a| a.id == "b").unwrap();
+        let idle = v.tree.iter().find(|a| a.id == "idle").unwrap();
+        assert!(b.busy && !idle.busy);
+
+        // An update that says busy marks it; one that says not busy leaves the turn events in charge.
+        let mut up = agent("idle", None, 10, None);
+        up.busy = true;
+        board.apply(&event(Event::AgentUpdated {
+            session_id: "s1".into(),
+            agent: up,
+        }));
+        board.apply(&event(Event::AgentUpdated {
+            session_id: "s1".into(),
+            agent: agent("b", None, 10, None),
+        }));
+        let v = &board.views(&HUB)[0];
+        assert!(v.tree.iter().all(|a| a.busy));
     }
 
     #[test]

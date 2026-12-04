@@ -1184,6 +1184,7 @@ mod tests {
             first_seen_ms: T0,
             ended_ms: ended,
             report_status: None,
+            busy: false,
         }
     }
 
@@ -1254,6 +1255,7 @@ mod tests {
                 run_id: "wxyz".into(),
                 started_ms: T0,
                 version: "0.1.0".into(),
+                features: Vec::new(),
             },
             seq: 9,
             sessions: vec![SessionState {
@@ -1293,6 +1295,7 @@ mod tests {
             run_id: "r".into(),
             started_ms: T0,
             version: "1".into(),
+            features: Vec::new(),
         };
         let out = board(&hub, 0, &[], &TimeZone::UTC);
         assert_eq!(out[1], "no sessions");
@@ -1473,6 +1476,7 @@ mod tests {
                 run_id: "r".into(),
                 started_ms: 0,
                 version: "1".into(),
+                features: Vec::new(),
             },
             addresses: Vec::new(),
         };
@@ -1661,6 +1665,7 @@ mod tests {
                 run_id: "r".into(),
                 started_ms: 0,
                 version: "0".into(),
+                features: Vec::new(),
             },
             seq: 0,
             sessions: vec![state, other],

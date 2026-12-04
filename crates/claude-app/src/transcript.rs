@@ -1457,6 +1457,7 @@ mod tests {
             first_seen_ms: 1,
             ended_ms: None,
             report_status: None,
+            busy: false,
         }
     }
 

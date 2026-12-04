@@ -6,7 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 type Any = any
 
-const MOD_VERSION = '0.6.0'
+const MOD_VERSION = '0.7.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -267,6 +267,8 @@ const S = {
   contextOwed: false,
   // The main loop's running turn, from its turn.start to its turn.complete.
   mainTurn: undefined as string | undefined,
+  // Agents with an open turn.
+  agentTurns: new Set<string>(),
   // Prompts submitted for the hub whose turn hasn't started yet.
   waiting: [] as { commandId: string; text: string }[],
   commandsTaken: new Set<string>(),
@@ -344,6 +346,9 @@ async function sendHello($: EngineInterface, id: string) {
   S.slashKey = ''
   $.clock.after(0, () => void slashSweep($))
   await agentSweep($)
+  // A hub that restarted knows nothing of the turns under way.
+  if (S.mainTurn !== undefined) enqueue($, { type: 'turn_start', agent_id: null, at_ms: Date.now() })
+  for (const agentId of S.agentTurns) enqueue($, { type: 'turn_start', agent_id: agentId, at_ms: Date.now() })
 }
 
 async function flush($: EngineInterface) {
@@ -749,6 +754,7 @@ export const register: Register = on => {
       touch($)
       const ev = e as Any
       enqueue($, { type: 'turn_start', agent_id: ev.agentId ?? null, at_ms: Date.now() })
+      if (ev.agentId !== undefined) S.agentTurns.add(ev.agentId)
       if (ev.agentId === undefined) {
         S.mainTurn = ev.turnId
         if (S.waiting.length > 0) promptStarted($, String(ev.text ?? ''))
@@ -762,6 +768,7 @@ export const register: Register = on => {
       touch($)
       const ev = e as Any
       enqueue($, { type: 'turn_end', agent_id: ev.agentId ?? null, reason: ev.reason ?? null, at_ms: Date.now() })
+      if (ev.agentId) S.agentTurns.delete(ev.agentId)
       if (!ev.agentId) {
         if (S.mainTurn === ev.turnId) S.mainTurn = undefined
         $.clock.after(0, () => void checkBranch($))
