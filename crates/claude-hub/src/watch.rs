@@ -16,7 +16,7 @@ use crate::protocol::{
     Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, FolderCreated,
     FolderListing, HistoryPage, HubInfo, Notification, OpenQuestion, ProjectList, ProjectSessions,
     PromptImage, Question, QuestionOutcome, ServerMsg, SessionInfo, SessionState, SlashCommandList,
-    StartInfo, StartOptions, StartStatus, UsageInfo,
+    StartInfo, StartOptions, StartStatus, ToolImageRef, UsageInfo,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -698,9 +698,26 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
         ServerMsg::Start(start) => start_lines(start, tz),
         ServerMsg::Usage(usage) => usage_lines(usage, tz),
         ServerMsg::SlashCommands(list) => slash_lines(list),
-        ServerMsg::Image(image) => vec![match &image.reason {
-            Some(reason) => format!("image {} refused: {reason}", image.path),
-            None => format!(
+        ServerMsg::Image(image) => vec![match (&image.tool, &image.reason) {
+            (Some(t), Some(reason)) => {
+                format!(
+                    "tool image {}[{}] refused: {reason}",
+                    t.tool_use_id, t.index
+                )
+            }
+            (Some(t), None) => format!(
+                "tool image {}[{}]: {}, {} bytes",
+                t.tool_use_id,
+                t.index,
+                image.media_type.as_deref().unwrap_or("-"),
+                image
+                    .data
+                    .as_deref()
+                    .and_then(crate::server::images::decode_base64)
+                    .map_or(0, |b| b.len())
+            ),
+            (None, Some(reason)) => format!("image {} refused: {reason}", image.path),
+            (None, None) => format!(
                 "image {}: {}, {} bytes of base64",
                 image.path,
                 image.media_type.as_deref().unwrap_or("-"),
@@ -823,6 +840,7 @@ impl Known {
                     path: (*path).to_string(),
                 }));
             }
+            "tool-image" => return Some(self.parse_tool_image(rest)),
             "usage" if rest.trim().is_empty() => return Some(Ok(ClientMsg::Usage)),
             "watch" => {
                 let words: Vec<&str> = rest.split_whitespace().collect();
@@ -952,6 +970,32 @@ impl Known {
                 }],
             },
         })
+    }
+
+    fn parse_tool_image(&self, rest: &str) -> Result<ClientMsg, String> {
+        const USAGE: &str = "usage: tool-image <session> <tool_use_id> [<index>] [<agent>]";
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        if words.len() < 2 || words.len() > 4 {
+            return Err(USAGE.to_string());
+        }
+        let session_id = resolve(self.sessions.keys(), words[0], "session")?;
+        let index = match words.get(2) {
+            None => 0,
+            Some(n) => n.parse().map_err(|_| USAGE.to_string())?,
+        };
+        let agent_id = match words.get(3) {
+            None => None,
+            Some(agent) => {
+                let agents = self.sessions.get(&session_id);
+                Some(resolve(agents.into_iter().flatten(), agent, "agent")?)
+            }
+        };
+        Ok(ClientMsg::ToolImage(ToolImageRef {
+            session_id,
+            agent_id,
+            tool_use_id: words[1].to_string(),
+            index,
+        }))
     }
 
     fn parse_history(&self, rest: &str) -> Result<ClientMsg, String> {
@@ -1866,6 +1910,16 @@ mod tests {
         assert!(parse("history zz").unwrap_err().contains("no session"));
         assert!(parse("history").is_err());
         assert!(parse("history cdef - - many").is_err());
+        assert_eq!(
+            parse("tool-image cdef toolu_1 2 a1b2"),
+            Ok(ClientMsg::ToolImage(ToolImageRef {
+                session_id: "0123456789abcdef".into(),
+                agent_id: Some("a1b2c3d4e5".into()),
+                tool_use_id: "toolu_1".into(),
+                index: 2,
+            }))
+        );
+        assert!(parse("tool-image cdef").is_err());
     }
 
     #[test]

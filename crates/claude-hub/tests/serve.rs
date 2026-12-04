@@ -1331,6 +1331,63 @@ async fn history_pages_come_from_the_transcript_files() {
 }
 
 #[tokio::test]
+async fn tool_images_are_fetched_from_the_transcript() {
+    use claude_hub::protocol::{ImageData, ToolImageRef};
+    let hub = start(Duration::from_secs(1)).await;
+    let projects = hub.socket.parent().unwrap().join("projects");
+    let folder = projects.join("-tmp-tool-images");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("delivered.png");
+    std::fs::write(&file, b"\x89PNG\r\n\x1a\nrest").unwrap();
+    let lines = [
+        json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "toolu_send", "name": "SendUserFile",
+             "input": {"files": [file]}},
+            {"type": "tool_use", "id": "toolu_read", "name": "Read", "input": {}}]}}),
+        json!({"type": "user", "message": {"content": [{
+            "type": "tool_result", "tool_use_id": "toolu_read",
+            "content": [{"type": "image", "source": {"type": "base64",
+                         "media_type": "image/png", "data": "aGk="}}]}]}}),
+    ];
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(folder.join("sess-img.jsonl"), text).unwrap();
+    let mut ws = connect(&hub).await;
+    let ServerMsg::Snapshot { hub: info, .. } = next_msg(&mut ws).await else {
+        panic!("not a snapshot");
+    };
+    assert!(info.features.contains(&"tool_image".to_string()));
+
+    async fn fetch(ws: &mut Ws, id: &str, index: u32) -> ImageData {
+        let tool = ToolImageRef {
+            session_id: "sess-img".into(),
+            agent_id: None,
+            tool_use_id: id.into(),
+            index,
+        };
+        send(ws, &ClientMsg::ToolImage(tool.clone())).await;
+        loop {
+            if let ServerMsg::Image(image) = next_msg(ws).await {
+                assert_eq!(image.tool.as_ref(), Some(&tool));
+                assert_eq!(image.path, "");
+                return image;
+            }
+        }
+    }
+    let read = fetch(&mut ws, "toolu_read", 0).await;
+    assert_eq!(read.media_type.as_deref(), Some("image/png"));
+    assert_eq!(read.data.as_deref(), Some("aGk="));
+    let sent = fetch(&mut ws, "toolu_send", 0).await;
+    assert_eq!(sent.media_type.as_deref(), Some("image/png"));
+    assert_eq!(sent.data.as_deref().map(str::len), Some(16));
+    let missing = fetch(&mut ws, "toolu_none", 0).await;
+    assert_eq!(
+        (missing.data, missing.reason.as_deref()),
+        (None, Some("not_found"))
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
 async fn history_before_the_login_is_refused() {
     let hub = start(Duration::from_secs(1)).await;
     let mut ws = client::connect_one(&hub.addr(), hub.fingerprint())

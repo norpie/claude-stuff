@@ -3,6 +3,7 @@
 //! nothing within `Config::first_message_timeout`.
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -423,6 +424,44 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
             });
             None
         }
+        Ok(ClientMsg::ToolImage(tool)) => {
+            later.blocking(sh, move |sh| {
+                let began = std::time::Instant::now();
+                let found = conversation_file(sh, &tool.session_id, tool.agent_id.as_deref())
+                    .and_then(|path| {
+                        history::tool_image(&path, &tool.tool_use_id, tool.index as usize)
+                    });
+                let took = began.elapsed().as_millis();
+                let what = format!(
+                    "tool image {}{} {}[{}]",
+                    short(&tool.session_id),
+                    tool.agent_id
+                        .as_deref()
+                        .map(|a| format!(" agent {}", short(a)))
+                        .unwrap_or_default(),
+                    short(&tool.tool_use_id),
+                    tool.index
+                );
+                let (media_type, data, reason) = match found {
+                    Ok((media_type, bytes)) => {
+                        eprintln!("{what}: {media_type}, {} bytes in {took} ms", bytes.len());
+                        (Some(media_type), Some(images::encode_base64(&bytes)), None)
+                    }
+                    Err(reason) => {
+                        eprintln!("{what}: {reason} in {took} ms");
+                        (None, None, Some(reason.to_string()))
+                    }
+                };
+                ServerMsg::Image(ImageData {
+                    path: String::new(),
+                    media_type,
+                    data,
+                    reason,
+                    tool: Some(tool),
+                })
+            });
+            None
+        }
         Ok(ClientMsg::Usage) => Some(ServerMsg::Usage(sh.usage.borrow().clone())),
         Ok(ClientMsg::Watch { session_id, watch }) => {
             let session_ids = sh.state().watch(device.id, &session_id, watch);
@@ -590,6 +629,24 @@ fn read_history(
     before: Option<&str>,
     limit: usize,
 ) -> Result<Page, &'static str> {
+    let path = conversation_file(sh, session_id, agent_id)?;
+    sh.anchors()
+        .page(&path, agent_id, before, limit)
+        .map_err(|e| match e {
+            HistoryError::UnknownRow => "unknown_row",
+            HistoryError::Io(err) => {
+                eprintln!("can't read {}: {err}", path.display());
+                "read_failed"
+            }
+        })
+}
+
+/// Runs on a blocking thread: the transcript file of a session, or of one of its agents.
+fn conversation_file(
+    sh: &Shared,
+    session_id: &str,
+    agent_id: Option<&str>,
+) -> Result<PathBuf, &'static str> {
     if !history::is_plain_id(session_id) || agent_id.is_some_and(|a| !history::is_plain_id(a)) {
         return Err("bad_request");
     }
@@ -611,21 +668,12 @@ fn read_history(
             found
         }
     };
-    let path = match agent_id {
-        None => main,
+    match agent_id {
+        None => Ok(main),
         Some(agent) => history::agent_path(&main, agent)
             .filter(|p| p.is_file())
-            .ok_or("unknown_agent")?,
-    };
-    sh.anchors()
-        .page(&path, agent_id, before, limit)
-        .map_err(|e| match e {
-            HistoryError::UnknownRow => "unknown_row",
-            HistoryError::Io(err) => {
-                eprintln!("can't read {}: {err}", path.display());
-                "read_failed"
-            }
-        })
+            .ok_or("unknown_agent"),
+    }
 }
 
 fn command(

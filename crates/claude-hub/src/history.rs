@@ -223,6 +223,120 @@ impl<'a> Backward<'a> {
     }
 }
 
+/// The largest file a `SendUserFile` image may be.
+pub const TOOL_IMAGE_MAX: u64 = 10 * 1024 * 1024;
+
+/// An image of the tool call `tool_use_id`, from the transcript at `transcript`: the `index`th image
+/// of the call's `tool_result` (a `Read`), or the file the `index`th entry of a `SendUserFile`
+/// call's `input.files` names, read from disk. `Err` is `not_found`, `not_image`, `too_big` or
+/// `read_failed`.
+pub fn tool_image(
+    transcript: &Path,
+    tool_use_id: &str,
+    index: usize,
+) -> Result<(String, Vec<u8>), &'static str> {
+    let mut file = File::open(transcript).map_err(|_| "read_failed")?;
+    let len = file.metadata().map_err(|_| "read_failed")?.len();
+    let needle = format!("\"{tool_use_id}\"");
+    let mut lines = Backward::new(&mut file, len, false);
+    while let Some((_, line)) = lines.next_line().map_err(|_| "read_failed")? {
+        if !std::str::from_utf8(&line).is_ok_and(|s| s.contains(&needle)) {
+            continue;
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        let Some(Value::Array(blocks)) = value.pointer("/message/content") else {
+            continue;
+        };
+        for b in blocks {
+            let id = |key: &str| b.get(key).and_then(Value::as_str) == Some(tool_use_id);
+            match b.get("type").and_then(Value::as_str) {
+                Some("tool_result") if id("tool_use_id") => {
+                    let images = b
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter(|c| c.get("type").and_then(Value::as_str) == Some("image"))
+                        .filter(|c| {
+                            c.pointer("/source/type").and_then(Value::as_str) == Some("base64")
+                        })
+                        .collect::<Vec<_>>();
+                    if images.is_empty() {
+                        continue;
+                    }
+                    let image = images.get(index).ok_or("not_found")?;
+                    let data = image
+                        .pointer("/source/data")
+                        .and_then(Value::as_str)
+                        .and_then(crate::server::images::decode_base64)
+                        .ok_or("not_image")?;
+                    let media_type = js_string(image.pointer("/source/media_type"));
+                    return Ok((media_type, data));
+                }
+                Some("tool_use")
+                    if id("id")
+                        && b.get("name").and_then(Value::as_str) == Some("SendUserFile") =>
+                {
+                    let path = b
+                        .pointer("/input/files")
+                        .and_then(Value::as_array)
+                        .and_then(|files| files.get(index))
+                        .and_then(Value::as_str)
+                        .ok_or("not_found")?;
+                    return read_image_file(Path::new(path));
+                }
+                _ => {}
+            }
+        }
+    }
+    Err("not_found")
+}
+
+fn read_image_file(path: &Path) -> Result<(String, Vec<u8>), &'static str> {
+    let file = File::open(path).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => "not_found",
+        _ => "read_failed",
+    })?;
+    let meta = file.metadata().map_err(|_| "read_failed")?;
+    if !meta.is_file() {
+        return Err("not_image");
+    }
+    if meta.len() > TOOL_IMAGE_MAX {
+        return Err("too_big");
+    }
+    let mut bytes = Vec::new();
+    file.take(TOOL_IMAGE_MAX + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "read_failed")?;
+    if bytes.len() as u64 > TOOL_IMAGE_MAX {
+        return Err("too_big");
+    }
+    let media_type = match bytes.as_slice() {
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
+        [b'G', b'I', b'F', b'8', ..] => "image/gif",
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => "image/webp",
+        _ => return Err("not_image"),
+    };
+    Ok((media_type.to_string(), bytes))
+}
+
 fn uuid_needle(uuid: &str) -> String {
     format!("\"uuid\":\"{uuid}\"")
 }
@@ -912,6 +1026,54 @@ mod tests {
                 media_type: "image/png".into(),
                 bytes: 5
             }]
+        );
+    }
+
+    #[test]
+    fn tool_images_come_from_a_result_or_a_delivered_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("a.png");
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\nrest").unwrap();
+        let text = dir.path().join("b.png");
+        std::fs::write(&text, b"not an image").unwrap();
+        let big = dir.path().join("c.png");
+        File::create(&big)
+            .unwrap()
+            .set_len(TOOL_IMAGE_MAX + 1)
+            .unwrap();
+        let lines = [
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "toolu_send", "name": "SendUserFile",
+                 "input": {"files": [png, text, big, dir.path().join("none.png")]}},
+                {"type": "tool_use", "id": "toolu_read", "name": "Read", "input": {}}]}}),
+            json!({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "toolu_send", "content": "1 file delivered"}]}}),
+            // "aGk=" is "hi"; the same image sits again outside message.content.
+            json!({"type": "user", "toolUseResult": {"file": {"base64": "aGk="}},
+                   "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_read",
+                "content": [{"type": "text", "text": "x"},
+                            {"type": "image", "source": {"type": "base64",
+                             "media_type": "image/png", "data": "aGk="}}]}]}}),
+        ];
+        let path = dir.path().join("t.jsonl");
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&path, text).unwrap();
+
+        assert_eq!(
+            tool_image(&path, "toolu_read", 0),
+            Ok(("image/png".to_string(), b"hi".to_vec()))
+        );
+        assert_eq!(tool_image(&path, "toolu_read", 1), Err("not_found"));
+        let (media_type, bytes) = tool_image(&path, "toolu_send", 0).unwrap();
+        assert_eq!((media_type.as_str(), bytes.len()), ("image/png", 12));
+        assert_eq!(tool_image(&path, "toolu_send", 1), Err("not_image"));
+        assert_eq!(tool_image(&path, "toolu_send", 2), Err("too_big"));
+        assert_eq!(tool_image(&path, "toolu_send", 3), Err("not_found"));
+        assert_eq!(tool_image(&path, "toolu_send", 4), Err("not_found"));
+        assert_eq!(tool_image(&path, "toolu_none", 0), Err("not_found"));
+        assert_eq!(
+            tool_image(&dir.path().join("gone.jsonl"), "toolu_read", 0),
+            Err("read_failed")
         );
     }
 }

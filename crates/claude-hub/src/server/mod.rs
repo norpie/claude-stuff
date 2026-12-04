@@ -376,9 +376,16 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         run_id: devices::random_hex(8)?,
         started_ms: now_ms(),
         version: env!("CARGO_PKG_VERSION").to_string(),
-        features: ["busy", "image", "stop", "clear", "notifications"]
-            .map(String::from)
-            .to_vec(),
+        features: [
+            "busy",
+            "image",
+            "stop",
+            "clear",
+            "notifications",
+            "tool_image",
+        ]
+        .map(String::from)
+        .to_vec(),
     };
     let found = addresses::detect(&config.addresses, addr.port()).await;
     let first_usage = usage::first(&usage).await;

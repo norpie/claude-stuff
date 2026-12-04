@@ -686,7 +686,8 @@ pub struct ImageData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// For a tool image: the request, echoed (`path` is empty). `reason` is `not_found`,
-    /// `not_image`, `too_big` or `read_failed`.
+    /// `not_image`, `too_big`, `read_failed`, or a session lookup's (`bad_request`,
+    /// `unknown_session`, `unknown_agent`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<ToolImageRef>,
 }
