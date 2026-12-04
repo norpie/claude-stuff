@@ -119,3 +119,7 @@ Steps 1 to 5 write code: a `coder` builds them, one step at a time; step 6 is ru
 - Step 1 (coder), `68a913f`: `Block::ToolResult.images` (`ResultImage`), `ToolImageRef`,
   `ClientMsg::ToolImage`, `ImageData.tool`; `history.rs` counts a result's base64 images (bytes from the
   base64 length less padding; `url` sources skipped). 568 tests, lint clean (coder's run). Reviewed.
+- Step 2 (coder), `327d917`: the mod's `resultImages`, `images` only when non-empty, mod 0.8.0 (the lead:
+  whichever of this and notify2 lands second takes the next free version). Parsed with
+  `node --experimental-strip-types --check`; no test compares the mod's TS output with `history.rs`, so the
+  live check (step 6) is what shows they agree.
