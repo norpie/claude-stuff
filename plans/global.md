@@ -27,22 +27,24 @@ learned.
    to `workflow/RULES.md` here. An `/audit-rules` skill checks each rule against the session logs. `RULES.md`
    has a line budget.
 6. **Tandem's survey role (default).** `investigator-opus` is also tandem's role for surveys and measurements
-   at Opus xhigh. Default: it stays a tandem project agent under a name of its own (`surveyor`), and its
-   stand-in part goes to `investigator-fallback`.
+   at Opus xhigh. It stays a tandem project agent under a name of its own (`surveyor`), and its stand-in
+   part goes to `investigator-fallback` (user, 12-05).
 7. **Other tools (default).** No flat `AGENTS.md` rendered for tools that don't follow `@` imports, until one
    is needed.
 
 ## Stages
 
-1. **Shared roles at user level.** Exit: a session in a repo with no `.claude/agents` lists the roles, and a
+1. **Shared roles at user level** (done but for the deploy). Exit: a session in a repo with no `.claude/agents` lists the roles, and a
    worker's Agent call for anything but `coder`, `chore` or `triage` is refused.
    - [x] `strategist-fallback` here and in the template; the strategist in the template (`77a335b`)
-   - [ ] the template's agents brought up to this repo's; `<project>` wording made generic
-   - [ ] the hook's path in the agents' frontmatter changed from `$CLAUDE_PROJECT_DIR` to `~/.claude/hooks`
-   - [ ] `claude-config/agents`, `hooks`, `skills/reflect` linked into `~/.claude` (look at the old
-     `~/.claude/agents`, `agents2` first: they date from 2025)
-   - [ ] `checkin.sh`, `lock.sh` on PATH through the flake
-   - [ ] this repo's copies removed
+   - [x] one copy of the agents, this repo's (the newer); the template's removed
+   - [x] the hook's path in the agents' frontmatter changed from `$CLAUDE_PROJECT_DIR` to `$HOME/.claude/hooks`
+   - [x] `claude-config/agents`, `hooks` linked as `~/.claude/agents`, `~/.claude/hooks`; `skills/reflect` as
+     `~/.claude/skills/reflect` (the old `agents`, `agents2` deleted, user 12-05)
+   - [x] `checkin.sh`, `lock.sh` packaged as `workflow-checkin`, `workflow-lock`; `programs.claude-workflow`
+     in the home-manager module
+   - [ ] `programs.claude-workflow.enable = true;` in `~/repos/nix` and a deploy (the user's)
+   - [x] this repo's copies removed
 2. **Shared rules by import.** Exit: a fresh session here shows the import in `/memory` and quotes a shared
    rule it no longer has in `AGENTS.md`.
    - [ ] `workflow/RULES.md` and the generic `LEAD.md` split out, with their incidents
@@ -65,3 +67,11 @@ learned.
 
 - 2026-12-05 00:03 Milestone drafted from the user's agreement to the proposal. `strategist-fallback` added
   (`77a335b`).
+- 2026-12-05 00:15 Stage 1. Agents, hook and `/reflect` moved to `claude-config/` and linked into `~/.claude`.
+  `~/.claude/skills` stays a real directory (Claude Code keeps a `.trash` there), so each skill is linked on its
+  own. Checked in a fresh session from tmux (frontmatter hooks don't run under `claude -p`): the user-level
+  `worker` and test agents at both levels were refused an `Explore` agent by the hook. A session already running
+  when the agents moved still holds the old definitions, whose hook path is gone; a hook that can't run doesn't
+  block, so in such a session workers can start any agent until it restarts. A session in an empty directory
+  lists all eight roles. `workflow-checkin` and `workflow-lock` built (shellcheck clean), the module checks pass,
+  and both work from a worktree.

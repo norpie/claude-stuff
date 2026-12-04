@@ -1,7 +1,8 @@
-# Status (2026-12-05 00:03)
+# Status (2026-12-05 00:15)
 
 ## Finished
 
+- 12-05 00:15 `global` stage 1: the roles, the spawn hook and `/reflect` are user-level, linked from `claude-config/`; `strategist-fallback` added; `workflow-checkin` and `workflow-lock` packaged (`plans/global.md`).
 - 12-04 20:56 `usage`: the daemon's elsewhere fit walked its scales down; Fable's had reached 1/100 of the right value, so its limit read 99% "elsewhere" and a session's Fable share near 0. Fixed; your forecasts move after the deploy (Fable at reset 56% → 70%) (`briefs/done/usage-fable-scale.md`).
 - 12-04 20:28–20:43 `spend` stages 1–2: the hub works out each session's and agent's share of the weekly limits; the app's session header shows Context and Plan side by side (B), the tree each agent's share, and the usage bars here and in the window an even-pace mark (`briefs/done/spend-s1-data.md`, `spend-s2-app.md`).
 - 12-04 20:27 `notify2` stage 3: Android notifications for questions (answer buttons and a reply field), turn ends and `notify`, with the screen off on the Note20; a bell in the session header watches it (`briefs/done/notify2-s3-app.md`).
@@ -28,7 +29,7 @@
 
 ## Next
 
-- `global` stage 1: roles, hook and `/reflect` at user level.
+- `global` stage 2: the shared rules split out of `AGENTS.md` and `LEAD.md` and imported.
 - `notify2` stage 4, switching over from `claude-notify`, once you've had the notifications on the S24 a while.
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
@@ -39,7 +40,8 @@
 - The APK from `main` at 20:43 (notifications, header B) is on your S24 (installed over Wi-Fi). Check: the polish items, notification permission and Do Not Disturb (DND hid them on the Note20), and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off).
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
-- `global` decision 6: tandem's `investigator-opus` survey role becomes a tandem agent `surveyor` (default).
+- Restart Claude sessions in this repo that started before 12-05 00:11: they hold the old agent definitions, so their workers aren't limited to coder, chore and triage.
+- `global`: add `programs.claude-workflow.enable = true;` beside `services.claude-usage` in `~/repos/nix/hosts/common/optional/claude-usage.nix`, with the next deploy, to put `workflow-checkin` and `workflow-lock` on PATH.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
 
 ## Milestones
@@ -52,7 +54,7 @@
 - `polish` the app from use: active; items 1–23 done; open bits in its log; waits on you to call it done or add more (`plans/polish.md`)
 - `spend` expected usage and per-session cost: active; stages 1–2 done; its exit is you reading the figures on the phone and in the window after the deploy (`plans/spend.md`)
 - `queue` review queue in the hub and app: draft, decisions and exit agreed; ready to plan (`plans/PLAN.md`)
-- `global` one workflow for every repo: active; stage 1 (shared roles at user level) next (`plans/global.md`)
+- `global` one workflow for every repo: active; stage 1 done but for the deploy, stage 2 (shared rules by import) next (`plans/global.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
