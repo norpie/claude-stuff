@@ -32,7 +32,7 @@ to it, with a protocol of the repo's own for the app now and the TUI later.
    The hub answers `AskUserQuestion` (raced against the terminal dialog, first answer wins, no time limit), and
    never holds a tool call. Plan mode isn't used.
 6. **Actions on a session (user, 2026-12-03).** Send a prompt (queued until idle), abort the turn, send a note
-   to a running subagent. Not ending a session.
+   to a running subagent. Not ending a session (until 12-04: `plans/polish.md` decision 3 adds it).
 7. **History (user, 2026-12-03).** The hub keeps a short event buffer so a reconnecting client catches up, and
    reads older transcript pages on demand from the session (the mod's transcript read) or its files. No full
    copy of every transcript.
