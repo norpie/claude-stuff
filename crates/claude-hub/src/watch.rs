@@ -333,6 +333,7 @@ fn command_line(c: &CommandInfo, tz: &TimeZone) -> String {
             (None, format!("prompt \"{}\"{with}", one_line(text, 60)))
         }
         Action::Abort => (None, "abort".to_string()),
+        Action::Stop => (None, "stop".to_string()),
         Action::Note { agent_id, text } => (
             Some(agent_id.as_str()),
             format!("note \"{}\"", one_line(text, 60)),
@@ -770,6 +771,7 @@ impl Known {
         let usage = match verb {
             "prompt" => "usage: prompt <session> <text>",
             "abort" => "usage: abort <session>",
+            "stop" => "usage: stop <session>",
             "note" => "usage: note <session> <agent> <text>",
             _ => return None,
         };
@@ -925,6 +927,7 @@ impl Known {
                 images: Vec::new(),
             },
             "abort" if rest.is_empty() => Action::Abort,
+            "stop" if rest.is_empty() => Action::Stop,
             "note" => {
                 let (agent, text) = rest.split_once(char::is_whitespace).ok_or(usage)?;
                 let agents = &self.sessions[&session_id];

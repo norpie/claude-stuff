@@ -180,6 +180,8 @@ pub enum Action {
     },
     /// Stops the main conversation's running turn, as Esc does.
     Abort,
+    /// Ends the session as `/exit` does in the terminal.
+    Stop,
     /// Text a running subagent reads at its next request.
     Note { agent_id: String, text: String },
 }
@@ -1470,6 +1472,12 @@ mod tests {
         assert_eq!(wire["status"], "queued");
         assert_eq!(wire["action"], json!({"type": "abort"}));
         assert_eq!(serde_json::from_value::<ServerMsg>(wire).unwrap(), msg);
+        let stop = serde_json::to_value(Action::Stop).unwrap();
+        assert_eq!(stop, json!({"type": "stop"}));
+        assert_eq!(
+            serde_json::from_value::<Action>(stop).unwrap(),
+            Action::Stop
+        );
         assert!(!CommandStatus::Queued.is_final() && CommandStatus::Lost.is_final());
     }
 

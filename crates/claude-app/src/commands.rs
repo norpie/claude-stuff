@@ -77,7 +77,7 @@ impl Command {
     fn conversation(&self) -> Option<&str> {
         match &self.info.action {
             Action::Note { agent_id, .. } => Some(agent_id),
-            Action::Prompt { .. } | Action::Abort => None,
+            Action::Prompt { .. } | Action::Abort | Action::Stop => None,
         }
     }
 
@@ -89,6 +89,7 @@ impl Command {
         let (action, text) = match &self.info.action {
             Action::Prompt { text, images } => ("prompt", Some(prompt_row_text(text, images))),
             Action::Abort => ("abort", None),
+            Action::Stop => ("stop", None),
             Action::Note { text, .. } => ("note", Some(text.clone())),
         };
         Item::Command {

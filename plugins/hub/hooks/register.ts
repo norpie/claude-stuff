@@ -259,6 +259,8 @@ const S = {
   clearedFrom: undefined as string | undefined,
   // A `/clear` run from the hub: its result is reported at `session.end`, before the run resolves.
   clearRun: undefined as { commandId: string } | undefined,
+  // A stop run from the hub: its result is reported at `session.end`, before the run resolves.
+  stopRun: undefined as { commandId: string } | undefined,
   // The session id each hub command was polled for, which its result goes under.
   commandSid: new Map<string, string>(),
   dropped: 0,
@@ -717,6 +719,21 @@ function noteBackgroundTasks(e: Any) {
   }
 }
 
+// Aborts the turn, waits for its end and stops the background tasks it started.
+async function abortTurn($: EngineInterface, turnId: string) {
+  await $.turn.abort({ turnId })
+  if (S.mainTurn === turnId) {
+    await new Promise<void>(resolve => {
+      S.turnEnds.set(turnId, resolve)
+      $.clock.after(ABORT_WAIT_MS, resolve)
+    })
+    S.turnEnds.delete(turnId)
+  }
+  const tasks = [...(S.bashTasks.get(turnId) ?? [])]
+  S.bashTasks.delete(turnId)
+  for (const task_id of tasks) await attempt(() => $.tool.call({ tool: 'TaskStop', task_id } as Any))
+}
+
 async function runAbort($: EngineInterface, commandId: string) {
   const turnId = S.mainTurn
   if (!turnId) {
@@ -724,20 +741,29 @@ async function runAbort($: EngineInterface, commandId: string) {
     return
   }
   try {
-    await $.turn.abort({ turnId })
-    if (S.mainTurn === turnId) {
-      await new Promise<void>(resolve => {
-        S.turnEnds.set(turnId, resolve)
-        $.clock.after(ABORT_WAIT_MS, resolve)
-      })
-      S.turnEnds.delete(turnId)
-    }
-    const tasks = [...(S.bashTasks.get(turnId) ?? [])]
-    S.bashTasks.delete(turnId)
-    for (const task_id of tasks) await attempt(() => $.tool.call({ tool: 'TaskStop', task_id } as Any))
+    await abortTurn($, turnId)
     commandResult($, commandId, 'done')
   } catch (err) {
     commandResult($, commandId, 'refused', S.mainTurn === turnId ? errorText(err) : 'not_busy')
+  }
+}
+
+// Ends the session as `/exit` does; a running turn is aborted first. The run resolves only after the
+// session has ended, so the session.end hook reports `done` before the hub settles the command.
+async function runStop($: EngineInterface, commandId: string) {
+  const turnId = S.mainTurn
+  if (turnId) await attempt(() => abortTurn($, turnId))
+  const mine = { commandId }
+  S.stopRun = mine
+  try {
+    await $.command.run({ command: 'exit' })
+    if (S.stopRun !== mine) return
+    commandResult($, commandId, 'done')
+  } catch (err) {
+    if (S.stopRun !== mine) return
+    commandResult($, commandId, 'refused', errorText(err))
+  } finally {
+    if (S.stopRun === mine) S.stopRun = undefined
   }
 }
 
@@ -773,6 +799,8 @@ async function runCommand($: EngineInterface, command: Any) {
         return await runPrompt($, id, String(command.text ?? ''))
       case 'abort':
         return await runAbort($, id)
+      case 'stop':
+        return await runStop($, id)
       case 'note':
         return await runNote($, id, String(command.agent_id ?? ''), String(command.text ?? ''))
       default:
@@ -946,6 +974,15 @@ export const register: Register = on => {
       if (S.clearRun && ev.reason === 'clear') {
         const { commandId } = S.clearRun
         S.clearRun = undefined
+        enqueue(
+          $,
+          { type: 'command_result', command_id: commandId, status: 'done', reason: null, at_ms: Date.now() },
+          S.commandSid.get(commandId) ?? ended,
+        )
+      }
+      if (S.stopRun) {
+        const { commandId } = S.stopRun
+        S.stopRun = undefined
         enqueue(
           $,
           { type: 'command_result', command_id: commandId, status: 'done', reason: null, at_ms: Date.now() },

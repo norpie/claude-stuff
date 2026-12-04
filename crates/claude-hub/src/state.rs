@@ -183,7 +183,7 @@ fn valid_command(command_id: &str, action: &Action) -> bool {
                     text.len() <= COMMAND_TEXT_MAX
                 }
             }
-            Action::Abort => true,
+            Action::Abort | Action::Stop => true,
             Action::Note { agent_id, text } => !agent_id.is_empty() && text_ok(text),
         }
 }
@@ -2073,6 +2073,36 @@ mod tests {
         );
         assert!(st.take_command_changes().is_empty());
         assert!(st.take_commands("s1", 13).is_empty());
+    }
+
+    #[test]
+    fn a_stop_is_taken_by_a_live_session_and_refused_by_one_that_ended() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let (c, _) = st.command("s1", "c1", Action::Stop, "p", 1).unwrap();
+        assert_eq!(c.status, CommandStatus::Pending);
+        let taken = st.take_commands("s1", 2);
+        assert_eq!(taken[0].action, Action::Stop);
+
+        let mut old = hello("s2");
+        old.commands = false;
+        st.hello(old, 0);
+        let (c, _) = st.command("s2", "c1", Action::Stop, "p", 3).unwrap();
+        assert_eq!(
+            (c.status, c.reason.as_deref()),
+            (CommandStatus::Refused, Some("unsupported"))
+        );
+
+        let end = ModEvent::End {
+            reason: Some("prompt_input_exit".into()),
+            at_ms: 0,
+        };
+        st.apply(batch("s1", vec![end]), 5).unwrap();
+        let (c, _) = st.command("s1", "c2", Action::Stop, "p", 6).unwrap();
+        assert_eq!(
+            (c.status, c.reason.as_deref()),
+            (CommandStatus::Refused, Some("session_ended"))
+        );
     }
 
     #[test]

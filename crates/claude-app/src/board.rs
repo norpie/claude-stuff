@@ -479,7 +479,7 @@ impl HubBoard {
         }
         match action {
             Action::Prompt { text, images } => crate::commands::check_prompt(text, images),
-            Action::Abort => Ok(()),
+            Action::Abort | Action::Stop => Ok(()),
             Action::Note { agent_id, text } => match s.agents.get(agent_id) {
                 Some(a) if !finished(a) => crate::commands::check_text(text),
                 Some(_) => Err("the agent has finished".into()),
