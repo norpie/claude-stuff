@@ -201,7 +201,7 @@ impl HubBoard {
             }
             Event::AgentUpdated { session_id, agent } => match self.sessions.get_mut(session_id) {
                 Some(s) => {
-                    if agent.ended_ms.is_some() {
+                    if finished(agent) {
                         s.agent_busy.remove(&agent.info.id);
                     }
                     s.agents.insert(agent.info.id.clone(), agent.clone());
@@ -417,13 +417,15 @@ impl HubBoard {
                     id: a.info.id.clone(),
                     agent_type: a.info.agent_type.clone(),
                     description: a.info.description.clone(),
-                    running: a.ended_ms.is_none(),
-                    busy: a.ended_ms.is_none()
-                        && s.agent_busy.get(&a.info.id).copied().unwrap_or(false),
-                    status: a
-                        .report_status
-                        .clone()
-                        .unwrap_or_else(|| a.info.status.clone()),
+                    running: !finished(a),
+                    busy: !finished(a) && s.agent_busy.get(&a.info.id).copied().unwrap_or(false),
+                    status: if a.ended_ms.is_some() && !finished(a) {
+                        a.info.status.clone()
+                    } else {
+                        a.report_status
+                            .clone()
+                            .unwrap_or_else(|| a.info.status.clone())
+                    },
                 }),
                 older: OlderView::of(conversation.older()),
                 first_ms: conversation.first_ms(),
@@ -463,7 +465,7 @@ impl HubBoard {
             Action::Prompt { text } => crate::commands::check_text(text),
             Action::Abort => Ok(()),
             Action::Note { agent_id, text } => match s.agents.get(agent_id) {
-                Some(a) if a.ended_ms.is_none() => crate::commands::check_text(text),
+                Some(a) if !finished(a) => crate::commands::check_text(text),
                 Some(_) => Err("the agent has finished".into()),
                 None => Err("the hub doesn't list this agent".into()),
             },
@@ -600,6 +602,12 @@ pub fn check_answers(open: &OpenQuestion, answers: &Answers) -> Result<(), Strin
     Ok(())
 }
 
+/// An agent that reported but is listed as `waiting` still holds a background shell, so it counts
+/// as running.
+fn finished(agent: &Agent) -> bool {
+    agent.ended_ms.is_some() && agent.info.status != "waiting"
+}
+
 /// What a session's view needs to know about its hub.
 pub struct HubKey<'a> {
     pub hub_id: &'a str,
@@ -683,19 +691,15 @@ impl Session {
     /// parent when the parent is on show too. An agent whose parent isn't known or shown sits at
     /// the top.
     fn agent_tree(&self, limit: Option<usize>) -> (Vec<AgentView>, usize) {
-        let mut finished: Vec<&Agent> = self
-            .agents
-            .values()
-            .filter(|a| a.ended_ms.is_some())
-            .collect();
-        finished.sort_by_key(|a| std::cmp::Reverse(a.ended_ms));
+        let mut done: Vec<&Agent> = self.agents.values().filter(|a| finished(a)).collect();
+        done.sort_by_key(|a| std::cmp::Reverse(a.ended_ms));
         let take = limit.unwrap_or(usize::MAX);
-        let hidden = finished.len().saturating_sub(take);
+        let hidden = done.len().saturating_sub(take);
         let mut shown: Vec<&Agent> = self
             .agents
             .values()
-            .filter(|a| a.ended_ms.is_none())
-            .chain(finished.into_iter().take(take))
+            .filter(|a| !finished(a))
+            .chain(done.into_iter().take(take))
             .collect();
         shown.sort_by_key(|a| (a.info.started_ms.unwrap_or(a.first_seen_ms), &a.info.id));
 
@@ -737,7 +741,7 @@ impl Session {
     ) -> AgentView {
         let info = &agent.info;
         seen.insert(info.id.as_str());
-        let running = agent.ended_ms.is_none();
+        let running = !finished(agent);
         let mut kids = Vec::new();
         for child in children.get(&info.id).into_iter().flatten() {
             if !seen.contains(child.info.id.as_str()) {
@@ -760,7 +764,7 @@ impl Session {
             },
             model: info.model.clone(),
             started_ms: info.started_ms.unwrap_or(agent.first_seen_ms),
-            ended_ms: agent.ended_ms,
+            ended_ms: if running { None } else { agent.ended_ms },
             context: info.context.clone(),
             usage: info.usage.clone(),
             children: kids,
@@ -1328,6 +1332,51 @@ mod tests {
         // The card keeps the three latest-ended finished agents (deep, c, old3) and the running p.
         assert_eq!(ids(&v.agents), ["old3", "p"]);
         assert_eq!(v.agents[1].children[0].children[0].id, "deep");
+    }
+
+    #[test]
+    fn an_agent_that_reported_but_waits_on_a_shell_shows_waiting() {
+        let mut board = HubBoard::default();
+        let mut waiting = agent("w", None, 10, Some(20));
+        waiting.info.status = "waiting".into();
+        waiting.report_status = Some("completed".into());
+        let state = SessionState {
+            info: info("s1"),
+            agents: vec![
+                waiting,
+                agent("old1", None, 1, Some(2)),
+                agent("old2", None, 1, Some(3)),
+                agent("old3", None, 1, Some(4)),
+                agent("old4", None, 1, Some(5)),
+            ],
+            rows: Vec::new(),
+            questions: Vec::new(),
+        };
+        board.apply(&snapshot(vec![state]));
+        board.apply(&event(Event::Turn {
+            session_id: "s1".into(),
+            agent_id: Some("w".into()),
+            busy: true,
+            reason: None,
+        }));
+        let v = &board.views(&HUB)[0];
+        let w = v.tree.iter().find(|a| a.id == "w").unwrap();
+        assert!(w.running && w.busy);
+        assert_eq!((w.status.as_str(), w.ended_ms), ("waiting", None));
+        // It isn't counted among the finished agents the card folds.
+        assert_eq!(v.finished_hidden, 1);
+        assert!(v.agents.iter().any(|a| a.id == "w"));
+
+        let mut done = agent("w", None, 10, Some(20));
+        done.report_status = Some("completed".into());
+        board.apply(&event(Event::AgentUpdated {
+            session_id: "s1".into(),
+            agent: done,
+        }));
+        let v = &board.views(&HUB)[0];
+        let w = v.tree.iter().find(|a| a.id == "w").unwrap();
+        assert!(!w.running);
+        assert_eq!((w.status.as_str(), w.ended_ms), ("completed", Some(20)));
     }
 
     #[test]
