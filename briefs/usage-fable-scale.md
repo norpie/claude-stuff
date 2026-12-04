@@ -82,3 +82,27 @@ Built by me: two steps, one of them a probe-backed fix to one function, so no co
   low. A lower scale makes more level rises, each with a high anchor: the rounds feed on themselves.
   `briefs/done/m1-pace.md` item 6 records an earlier runaway of the same kind; the tests there have even
   usage, so quantization noise never triggers it.
+- 20:53 Step 1: `uneven_usage_with_nothing_elsewhere_keeps_the_scale` in `tests/predict_elsewhere.rs`. Even
+  bursty usage alone didn't trigger it (whole-percent floors stay within the 1% tolerance at the true
+  scale); it takes the limit counting some hours faster than the weights do, as cache-heavy and
+  output-heavy sessions do. With each busy hour counted at ±40% (seed 7; the initial fit's rms 0.61, near
+  the real Fable limit's 0.57) the old code gave scale 0.0168 against 0.2 and elsewhere 41 of 45%.
+- 20:54 Step 2, `f312d88`: later stretches in `fit_stretches` are demeaned (own offset) instead of measured
+  from their first reading. The test gives 0.184 for seed 7 (8% low, kept as the test's seed as the worst
+  case) and 0.193-0.200 for seeds 1, 2, 3, 11, 42, elsewhere 0-3.3%. The test allows 10% and 5%. What's
+  left of the bias is the envelope's: hours the limit counts faster than the weights still read as
+  elsewhere, and the stretches left are the slower-counted ones.
+- On the copy at 19:45Z (`forecast_db`), before and after:
+  - Fable: scale 0.000376 to 0.0468, elsewhere 20.8% to 1.4%, at reset 55.7% to 70.0% ± 24.5,
+    1% = $2659 to $21.37.
+  - All models: scale 0.0188 to 0.0229, elsewhere 7.3% to 2.5%, at reset 95.7% to 96.4% ± 35.3,
+    1% = $53.15 to $43.57. This one changes too: it had the same fault (first fit 0.0248, 50 rounds
+    walking down without converging), and the share data put it near 0.0247.
+  - Fable over all models: 2.04, against the 50% allowance's 2.
+- Lint and all 627 workspace tests pass.
+- Deployed daemon: no migration. The scale isn't stored as an input: `daemon.rs` reruns `forecast_limits`
+  over `usage.db` on every poll, so the new binary rewrites `state.json` with the refitted scales on its
+  first poll. The hub's spend shares follow from that file.
+- For `docs/code.md`: nothing new to place; if the claude-usage section describes `fit_stretches`, it should
+  say later stretches are fitted with their own offset. For `briefs/done/m1-pace.md` item 6's history: a
+  third runaway, from anchoring stretches at the reading that raised the level.
