@@ -73,11 +73,27 @@ const Agents = (() => {
       meter(s.context));
   }
 
-  function agentRow(s, a) {
+  const expanded = new Set(); // finished first-level agents the user opened; kept for the app's life
+
+  const running = (a) => a.running || a.children.some(running);
+  const count = (a) => a.children.reduce((n, c) => n + 1 + count(c), 0);
+
+  function agentRow(s, a, top) {
+    const foldable = top && !running(a);
+    const folded = foldable && !expanded.has(a.id);
     const failed = !a.running && a.status !== "completed";
     const state = agentState(a);
     const out = a.usage && a.usage.output ? `${kilo(a.usage.output)} out` : "";
-    return h("li", { class: `agent ${a.running ? "running" : "done"} ${a.busy ? "busy" : ""} ${failed ? "failed" : ""}` },
+    const hidden = folded ? count(a) : 0;
+    return h("li", { class: `agent ${a.running ? "running" : "done"} ${a.busy ? "busy" : ""} ${failed ? "failed" : ""} ${foldable ? "foldable" : ""}` },
+      foldable ? h("button", {
+        class: `ag-fold ${folded ? "" : "open"}`,
+        "aria-label": folded ? "Expand" : "Collapse",
+        onclick: () => {
+          if (folded) expanded.add(a.id); else expanded.delete(a.id);
+          render();
+        },
+      }, h("span", { class: "chev" }, "›")) : null,
       h("button", {
         class: "ag-row",
         onclick: () => go(Transcript.route({ hub_id: s.hub_id, session_id: s.session_id, agent_id: a.id })),
@@ -86,12 +102,13 @@ const Agents = (() => {
           h("span", { class: "a-type" }, a.agent_type),
           h("span", { class: "a-desc" }, a.description || ""),
           h("span", { class: "a-state" }, state ? h("i") : null, state),
+          hidden ? h("span", { class: "ag-more" }, `+${hidden}`) : null,
           timeSpan(a.started_ms, a.ended_ms)),
-        h("div", { class: "ag-sub" },
+        folded ? null : h("div", { class: "ag-sub" },
           h("span", { class: "ag-model" }, modelName(a.model)),
           out ? h("span", { class: "ag-out" }, out) : null,
           meter(a.context))),
-      a.children.length ? h("ul", { class: "agents" }, a.children.map((c) => agentRow(s, c))) : null);
+      a.children.length && !folded ? h("ul", { class: "agents" }, a.children.map((c) => agentRow(s, c))) : null);
   }
 
   function render() {
@@ -110,7 +127,7 @@ const Agents = (() => {
     $("ag-state").className = `state ${cls}`;
     $("ag-state").replaceChildren(h("i"), label);
     const parts = [leadRow(s)];
-    if (s.tree.length) parts.push(h("ul", { class: "agents ag-tree" }, s.tree.map((a) => agentRow(s, a))));
+    if (s.tree.length) parts.push(h("ul", { class: "agents ag-tree" }, s.tree.map((a) => agentRow(s, a, true))));
     $("ag-body").replaceChildren(...parts);
   }
 
