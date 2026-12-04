@@ -73,7 +73,7 @@ Probe first (mine, done 12:00, see Findings): the cause of 10 is the hub's `ende
 which stay set from an agent's first report when it is resumed. The probe's mod batches are recorded by a
 socket proxy for the fixtures (`/tmp/pa2/proxy.log`, the run of 12:01).
 
-1. **Hub: a resumed agent runs again** (items 10 and its open list). Files: `crates/claude-hub/src/state.rs`,
+1. **Hub: a resumed agent runs again** (items 10 and its open list; done, `ec936d0`, 546 tests pass). Files: `crates/claude-hub/src/state.rs`,
    `crates/claude-hub/tests/fixtures/resumed-agent.jsonl` (new; I put it there before the step), and
    `crates/claude-hub/tests/serve.rs` only if a test fits better there.
    - In `turn()`, a `TurnStart` for an agent whose `ended_ms` is set reopens it: `ended_ms = None`,
