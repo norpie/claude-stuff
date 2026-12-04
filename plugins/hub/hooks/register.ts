@@ -20,6 +20,7 @@ const INPUT_STRING_MAX = 2000
 const ASK_AGAIN_MS = 100
 const ASK_BACKOFF_MAX_MS = 5000
 const DESCRIPTION_MAX = 300
+const IMAGE_ALLOW_MS = 24 * 60 * 60 * 1000
 // Built-in commands that run to the end from a phone; the other built-ins open panels or dialogs
 // in the terminal, or end the session. Bundled skills are `builtin` too and are let through by name.
 const PHONE_BUILTINS = new Set(['compact', 'context', 'init', 'code-review', 'security-review', 'recap', 'rename'])
@@ -223,6 +224,8 @@ const S = {
   // The slash commands last sent to the hub (as JSON), and their names: the ones a prompt may run.
   slashKey: '',
   slashNames: new Set<string>(),
+  // Files of the images the hub stored for prompts, and when each stops being readable without asking.
+  imageFiles: new Map<string, number>(),
 }
 
 function enqueue($: EngineInterface, event: Any) {
@@ -630,11 +633,20 @@ async function runNote($: EngineInterface, commandId: string, agentId: string, t
   }
 }
 
+function allowImages(paths: Any) {
+  const now = Date.now()
+  for (const [path, until] of S.imageFiles) if (until <= now) S.imageFiles.delete(path)
+  for (const path of Array.isArray(paths) ? paths : []) {
+    if (typeof path === 'string' && path) S.imageFiles.set(path, now + IMAGE_ALLOW_MS)
+  }
+}
+
 async function runCommand($: EngineInterface, command: Any) {
   const id = String(command.command_id)
   try {
     switch (command.type) {
       case 'prompt':
+        allowImages(command.images)
         return await runPrompt($, id, String(command.text ?? ''))
       case 'abort':
         return await runAbort($, id)
@@ -777,6 +789,20 @@ export const register: Register = on => {
     }
     if (first.by === 'error') throw first.err
     return first.r
+  })
+
+  // The prompt's images are files the hub wrote outside the session's folder: Claude's Read of one
+  // would stop at a permission dialog the phone can't answer. Exactly those paths are let through.
+  on('tool.check', async ($, e, next) => {
+    const ev = e as Any
+    if (ev.tool === 'Read') {
+      const path = String(ev.input?.file_path ?? '')
+      const until = S.imageFiles.get(path)
+      if (until !== undefined && until > Date.now()) {
+        return { decision: 'allow', reason: 'an image attached to a prompt from the hub' } as Any
+      }
+    }
+    return next(e)
   })
 
   on('session.end', async ($, e, next) => {
