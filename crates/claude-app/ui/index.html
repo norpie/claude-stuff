@@ -142,8 +142,17 @@
       <h1 id="t-title"></h1>
       <div class="t-sub" id="t-sub"></div>
     </div>
+    <button class="t-cleared" id="t-cleared" hidden>cleared</button>
+    <button class="t-end-btn" id="t-end-btn" hidden>End</button>
     <span class="state" id="t-state"></span>
   </header>
+  <div class="c-confirm t-end-confirm" id="t-end-confirm" hidden>
+    <p class="c-q">End this session?</p>
+    <div class="c-buttons">
+      <button class="c-cancel" id="t-end-keep">Keep</button>
+      <button class="c-stop-go" id="t-end-go">End session</button>
+    </div>
+  </div>
   <nav class="t-agents" id="t-agents"></nav>
   <div class="t-body">
     <div class="t-scroll" id="t-scroll">
@@ -174,6 +183,8 @@
     <p class="c-error" id="c-error"></p>
   </footer>
 </main>
+
+<div class="img-view" id="img-view" hidden><img alt=""></div>
 
 <div class="toast" id="toast" hidden></div>
 

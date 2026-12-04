@@ -85,7 +85,11 @@ const Transcript = (() => {
       case "tool": return 38;
       case "notice": return 34;
       case "slash": return 34;
-      case "prompt": return 56 + 21 * lines(item.text, 40);
+      case "prompt": {
+        const pics = (item.text || "").match(/^\[Image: .+\]\s*$/gm) || [];
+        const text = (item.text || "").replace(/^\[Image: .+\]\s*$/gm, "");
+        return 56 + 21 * lines(text, 40) + (pics.length ? (hubHas("image") ? 104 : 34) : 0);
+      }
       case "reply": return 24 + 22 * lines(item.text, 44);
       case "agent": return 70 + (item.report ? 22 * lines(item.report, 44) : 0);
       case "report": return 64 + (item.text ? 22 * lines(item.text, 44) : 0);
@@ -411,16 +415,55 @@ const Transcript = (() => {
     ];
   }
 
-  // `[Image: <path>]` lines of a prompt, as chips under its text.
+  // `[Image: <path>]` lines of a prompt, as thumbnails (chips where the hub can't send the image)
+  // under its text.
+  const thumbs = new Map(); // hub id + path -> the image's data URL, or the request for it
+
+  function hubHas(feature) {
+    return !!(head && head.features && head.features.includes(feature));
+  }
+
+  function imageNode(path) {
+    const chip = () => h("span", { class: "img-chip" }, h("i", { class: "img-glyph" }), path.split("/").pop());
+    if (!key || !hubHas("image")) return chip();
+    const id = `${key.hub_id}\n${path}`;
+    const box = h("button", { class: "img-thumb", "aria-label": "Open image" });
+    const show = (url) => {
+      box.replaceChildren(h("img", { src: url, alt: "" }));
+      box.onclick = () => openViewer(url);
+    };
+    const known = thumbs.get(id);
+    if (typeof known === "string") { show(known); return box; }
+    let asked = known;
+    if (!asked) {
+      asked = invoke("prompt_image", { hubId: key.hub_id, path });
+      thumbs.set(id, asked);
+      asked.then((url) => thumbs.set(id, url), () => thumbs.delete(id));
+    }
+    asked.then(show, () => { box.replaceWith(chip()); schedule(false); });
+    return box;
+  }
+
   function imageChips(text) {
-    const names = [];
+    const paths = [];
     const rest = text.replace(/^\[Image: (.+)\]\s*$/gm, (_, path) => {
-      names.push(path.split("/").pop());
+      paths.push(path);
       return "";
     }).trim();
-    return { rest, chips: names.length ? h("div", { class: "img-chips" }, names.map((n) =>
-      h("span", { class: "img-chip" }, h("i", { class: "img-glyph" }), n))) : null };
+    return { rest, chips: paths.length ? h("div", { class: "img-chips" }, paths.map(imageNode)) : null };
   }
+
+  // The full image over the screen; a tap or Back closes it (Back is a history step).
+  const viewer = $("img-view");
+  function openViewer(url) {
+    viewer.firstElementChild.src = url;
+    viewer.hidden = false;
+    history.pushState({ ...(history.state || {}), img: true }, "");
+  }
+  viewer.addEventListener("click", () => {
+    if (history.state && history.state.img) history.back(); else viewer.hidden = true;
+  });
+  window.addEventListener("popstate", () => { viewer.hidden = true; });
 
   function slashLine(it) {
     const via = it.via ? ` · from ${it.via.mine ? "this phone" : it.via.by || "another device"}` : "";
@@ -775,6 +818,9 @@ const Transcript = (() => {
     text.value = drafts.get(draftKey()) || "";
     $("c-error").textContent = "";
     $("c-confirm").hidden = true;
+    $("t-end-confirm").hidden = true;
+    $("t-end-btn").hidden = true;
+    $("t-cleared").hidden = true;
     $("compose").hidden = true;
     clearImages();
     slash.delete(slashId(key));
@@ -965,7 +1011,18 @@ const Transcript = (() => {
     return "";
   }
 
+  // The header's End control and the tag of a session a /clear replaced.
+  function renderSessionControls() {
+    const s = head && head.session;
+    const main = !!key && !key.agent_id;
+    const live = !!s && main && s.live && s.connected && !s.ended && hubHas("stop");
+    $("t-end-btn").hidden = !live;
+    if (!live) $("t-end-confirm").hidden = true;
+    $("t-cleared").hidden = !(s && main && s.ended && s.cleared_to);
+  }
+
   function renderCompose() {
+    renderSessionControls();
     const m = composeMode();
     const el = $("compose");
     if (m.hidden) {
@@ -1042,6 +1099,16 @@ const Transcript = (() => {
   });
   $("c-stop").addEventListener("click", () => { $("c-confirm").hidden = !$("c-confirm").hidden; });
   $("c-cancel").addEventListener("click", () => { $("c-confirm").hidden = true; });
+  $("t-end-btn").addEventListener("click", () => { $("t-end-confirm").hidden = !$("t-end-confirm").hidden; });
+  $("t-end-keep").addEventListener("click", () => { $("t-end-confirm").hidden = true; });
+  $("t-end-go").addEventListener("click", async () => {
+    $("t-end-confirm").hidden = true;
+    await send({ type: "stop" });
+  });
+  $("t-cleared").addEventListener("click", () => {
+    const to = head && head.session.cleared_to;
+    if (to && key) go(route({ hub_id: key.hub_id, session_id: to }));
+  });
   $("c-stop-go").addEventListener("click", async () => {
     $("c-confirm").hidden = true;
     if (await send({ type: "abort" })) { stick = true; schedule(); }

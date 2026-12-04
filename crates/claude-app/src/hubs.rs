@@ -73,6 +73,8 @@ pub struct HubView {
     pub addresses: Vec<String>,
     pub status: Status,
     pub down_since_ms: Option<u64>,
+    /// What the hub offers beyond the base protocol (`busy`, `image`, `stop`, `clear`).
+    pub features: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -759,6 +761,7 @@ impl Hubs {
                 addresses: hub.addresses.clone(),
                 status: hub.status.clone(),
                 down_since_ms: hub.down_since_ms,
+                features: hub.board.features().to_vec(),
             });
         }
         views.sort_by(|a, b| a.machine.cmp(&b.machine).then(a.hub_id.cmp(&b.hub_id)));

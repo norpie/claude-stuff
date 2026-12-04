@@ -80,6 +80,8 @@ pub struct HubBoard {
     sessions: BTreeMap<String, Session>,
     /// The hub run the sessions came from: a new one means the hub restarted.
     run_id: Option<String>,
+    /// What the hub offers beyond the base protocol, from its last snapshot.
+    features: Vec<String>,
     /// Requests for older rows to send, made while applying the hub's messages.
     asks: Vec<OlderAsk>,
 }
@@ -106,12 +108,17 @@ impl OlderAsk {
 }
 
 impl HubBoard {
+    pub fn features(&self) -> &[String] {
+        &self.features
+    }
+
     /// Applies a message from the hub and says what it changed.
     pub fn apply(&mut self, msg: &ServerMsg) -> Changed {
         match msg {
             ServerMsg::Snapshot { hub, sessions, .. } => {
                 let restarted = self.run_id.as_ref().is_some_and(|r| *r != hub.run_id);
                 self.run_id = Some(hub.run_id.clone());
+                self.features = hub.features.clone();
                 let mut old = std::mem::take(&mut self.sessions);
                 for state in sessions {
                     let id = state.info.session_id.clone();
@@ -446,6 +453,7 @@ impl HubBoard {
                 older: OlderView::of(conversation.older()),
                 first_ms: conversation.first_ms(),
                 waiting_prompts: crate::commands::waiting_prompts(&items),
+                features: self.features.clone(),
             },
             items,
         })
@@ -573,6 +581,8 @@ pub struct TranscriptHead {
     pub first_ms: Option<u64>,
     /// The session's prompts not yet started.
     pub waiting_prompts: usize,
+    /// What the session's hub offers beyond the base protocol.
+    pub features: Vec<String>,
 }
 
 /// Whether older rows can be loaded: `more`, `loading`, `start` (the first row is here) or
@@ -1452,6 +1462,21 @@ mod tests {
         let w = v.tree.iter().find(|a| a.id == "w").unwrap();
         assert!(!w.running);
         assert_eq!((w.status.as_str(), w.ended_ms), ("completed", Some(20)));
+    }
+
+    #[test]
+    fn the_hubs_features_come_with_its_snapshot() {
+        let mut board = HubBoard::default();
+        assert!(board.features().is_empty());
+        let ServerMsg::Snapshot { hub, seq, sessions } = snapshot(Vec::new()) else {
+            unreachable!()
+        };
+        let hub = HubInfo {
+            features: vec!["stop".into()],
+            ..hub
+        };
+        board.apply(&ServerMsg::Snapshot { hub, seq, sessions });
+        assert_eq!(board.features(), ["stop"]);
     }
 
     #[test]
