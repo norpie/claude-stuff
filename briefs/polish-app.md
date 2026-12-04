@@ -116,6 +116,7 @@ one commit per step (Conventional Commits, scope `app`). Paths are under `crates
      collapsed and has no toggle.
    - The board card's `agentList` is unchanged.
    Check: no Rust; `node --check ui/agents.js`; the lint and tests still pass; looked at on the phone in step 5.
+   Done 18:19, `5795207` (coder; `+N` counts descendants at every depth).
 4. **A repeated message shows once (14).** Files: `src/transcript.rs`. Cause in Findings. In `items`/
    `user_items`, `queued` becomes counts (`HashMap<String, usize>`): a `queue` row adds one to its key and
    shows; a later row of another door with a count above 0 takes one off and is left out (it is that queue
