@@ -52,4 +52,72 @@ Findings: where it's computed and why, the cost, the protocol fields for stage 2
 
 ## Steps
 
+Written 20:30. Design (reasons in Findings): the hub computes the figures from the transcripts it
+already knows, with the daemon's weights, factors, scales and windows read from its `state.json`; the
+reading and weighing code lives in `claude-usage` so the rules are the daemon's own.
+
+1. **`claude-usage`: one parser and the tally.** Files: `crates/claude-usage/src/jsonl.rs`,
+   `src/spend.rs` (new), `src/lib.rs`, `src/mcp.rs` (only to share `Pricing`'s weights), fixtures under
+   `crates/claude-usage/tests/fixtures/spend/`.
+   - `jsonl.rs`: take the line → response parsing (key `"<message.id> <requestId>"`, the minute, counts
+     per model from `iterations` or the top level, `<synthetic>` skipped) and the max-per-model dedup out
+     of `Ingester::count` into `pub` items that `Ingester` and the tally both call. No change in what the
+     ingester counts.
+   - `spend.rs`: `Rates::from_state(&State) -> Option<Rates>`: weights as `Pricing::from_state`
+     (default weights, `state.factors` as `Scope::Model`), and for each weekly limit of the snapshot
+     (`weekly_all`, `weekly_scoped`) whose forecast is `Projected` with a `scale`: its key, scope, model
+     name, scale, and window start = `resets_at - WEEK`, moved to the latest `state.resets[key]` entry of
+     kind `weekly` inside it (as `view.rs` does). `None` without a `weekly_all` scale.
+     `Tally`: incremental reading of several files with one dedup map (one session's files): `read(path)
+     -> io::Result<bool>` (whether anything was counted) reads only the bytes after its offset, a last
+     line without newline waits, lines without `"assistant"` skipped before parsing; per file a
+     `BTreeMap<(minute, model), Counts>` of the deltas it counted. A file that got shorter is read again
+     from 0 with its own buckets and its own keys dropped first. `buckets(path)`.
+     `Rates::spend(buckets) -> Spend { all: f64, scoped: Vec<(String, f64)> }`: percent of each limit
+     over buckets with minute >= that limit's window start; a scoped entry only when that limit's models
+     had tokens in its window.
+   - Tests: a fixture session (main, an agent, a sub-agent; streamed lines repeating one response, a
+     response before the window start, a Fable response, an `iterations` response): the tally's totals
+     equal `Ingester` + `Pricing` over the same files; window boundary; append and partial line; a
+     shorter file. Check: `cargo nextest run -p claude-usage` and the lint pass.
+2. **`claude-hub` protocol and state.** Files: `crates/claude-hub/src/protocol.rs`, `src/state.rs`,
+   and in `crates/claude-app/src/` and `crates/claude-hub/tests/` only struct literals the new fields
+   break.
+   - `protocol.rs`: `Spend { all: f64, scoped: Vec<ScopedSpend> }` (`scoped` default, skipped when
+     empty), `ScopedSpend { model: String, percent: f64 }`, `SpendInfo { own: Spend, total: Spend }`;
+     `SessionInfo.spend: Option<SpendInfo>` (own: the main conversation; total: with every agent) and
+     `Agent.spend: Option<SpendInfo>` (own: its file; total: with everything under it), both
+     `#[serde(default, skip_serializing_if = "Option::is_none")]`. Percent, as the daemon's.
+   - `state.rs`: `set_spend(session_id, session: Option<SpendInfo>, agents: Vec<(String,
+     Option<SpendInfo>)>) -> Vec<Numbered>`: a `SessionUpdated` / `AgentUpdated` only for what changed;
+     a hello and the mod's agent updates keep the spend that was there.
+   - Tests in `state.rs`: changes only publish once, hello and agent updates keep it; a protocol test
+     that an older client's JSON without the fields reads. Check: `cargo nextest run --workspace`, lint.
+3. **`claude-hub` server: the loop.** Files: `crates/claude-hub/src/server/spend.rs` (new),
+   `src/server/mod.rs`, `src/server/usage.rs` (only if a helper is shared), `src/watch.rs`.
+   - Per live session (not ended, plus ended ones still held, read once more): its transcript from
+     `transcripts` (else `history::find_transcript`), one `Tally` per session over the main file first,
+     then every `*.jsonl` under `<dir>/<stem>/` (recursively, sorted). Agent own = its
+     `subagents/agent-<id>.jsonl`; agent total = own + its descendants by `parent_id` (any depth, guarded
+     against cycles); session own = the main file; session total = every file of the session (so agents
+     the hub never heard of still count). Rates from the usage dir's `state.json`
+     (`daemon::read_state`), read again when its mtime changes; no usage dir or no rates: spend `None`.
+   - A loop every 10 s on a blocking thread (like `titles_loop`); figures rounded to 0.01 before
+     `set_spend`, so only changes go out. A session's tally dropped when it is removed.
+   - `watch.rs`: session and agent lines show `spend <total>% (own <own>%)` and the scoped ones.
+   - Tests: the hub's computation on the step 1 fixture laid out as a projects dir with agents in the
+     state (tree sums, an unknown agent's file counted in the session total). Check: all tests, lint.
+4. **The desktop window's even-pace mark** (me). Files: `crates/claude-usage-app/ui/app.js`,
+   `style.css`. On each weekly meter, a mark at the share of the limit's window passed
+   (`(now - (resets_at - 7 d)) / 7 d`), told apart from the expected-at-reset tick (which is ink);
+   label in the meter's aria text and a title. Check: a screenshot of the window from this worktree's
+   build on the user's data (read-only).
+5. **Live run** (me). A temp hub (own socket, port, state dir, `usage_dir` the user's daemon dir read
+   only), a test session under `/tmp` with the mod pointed at it and the user's mod off, with an agent
+   and a sub-agent; `watch` figures against `usage_by_project` for that project in the window; the
+   user's own sessions read once read-only for a sanity check. Check: the figures match to rounding.
+
+Steps 1–3 go to a `coder` (three code steps, as the definition says); 4 and 5 stay with me, since 4 is a
+small page change checked by eye and 5 is runs.
+
 ## Findings
