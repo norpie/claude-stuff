@@ -21,6 +21,7 @@ const ASK_AGAIN_MS = 100
 const ASK_BACKOFF_MAX_MS = 5000
 const DESCRIPTION_MAX = 300
 const IMAGE_ALLOW_MS = 24 * 60 * 60 * 1000
+const ABORT_WAIT_MS = 3000
 // Built-in commands that run to the end from a phone; the other built-ins open panels or dialogs
 // in the terminal, or end the session. Bundled skills are `builtin` too and are let through by name.
 const PHONE_BUILTINS = new Set(['clear', 'compact', 'context', 'init', 'code-review', 'security-review', 'recap', 'rename'])
@@ -278,6 +279,10 @@ const S = {
   contextOwed: false,
   // The main loop's running turn, from its turn.start to its turn.complete.
   mainTurn: undefined as string | undefined,
+  // Background task ids the main turns' tool results named (a Bash an abort moved to the background).
+  bashTasks: new Map<string, Set<string>>(),
+  // Resolvers of aborts waiting for their turn's end.
+  turnEnds: new Map<string, () => void>(),
   // Agents with an open turn.
   agentTurns: new Set<string>(),
   // Prompts submitted for the hub whose turn hasn't started yet.
@@ -693,6 +698,21 @@ async function runPrompt($: EngineInterface, commandId: string, text: string) {
   }
 }
 
+// A Bash running when the turn is aborted moves to the background and keeps going.
+function noteBackgroundTasks(e: Any) {
+  const turnId = S.mainTurn
+  const content = e.message?.content
+  if (e.agentId !== undefined || turnId === undefined || !Array.isArray(content)) return
+  for (const b of content) {
+    if (b?.type !== 'tool_result') continue
+    const id = /Command running in background with ID: (\w+)/.exec(resultText(b.content))?.[1]
+    if (!id) continue
+    const ids = S.bashTasks.get(turnId) ?? new Set<string>()
+    ids.add(id)
+    S.bashTasks.set(turnId, ids)
+  }
+}
+
 async function runAbort($: EngineInterface, commandId: string) {
   const turnId = S.mainTurn
   if (!turnId) {
@@ -701,6 +721,16 @@ async function runAbort($: EngineInterface, commandId: string) {
   }
   try {
     await $.turn.abort({ turnId })
+    if (S.mainTurn === turnId) {
+      await new Promise<void>(resolve => {
+        S.turnEnds.set(turnId, resolve)
+        $.clock.after(ABORT_WAIT_MS, resolve)
+      })
+      S.turnEnds.delete(turnId)
+    }
+    const tasks = [...(S.bashTasks.get(turnId) ?? [])]
+    S.bashTasks.delete(turnId)
+    for (const task_id of tasks) await attempt(() => $.tool.call({ tool: 'TaskStop', task_id } as Any))
     commandResult($, commandId, 'done')
   } catch (err) {
     commandResult($, commandId, 'refused', S.mainTurn === turnId ? errorText(err) : 'not_busy')
@@ -779,6 +809,7 @@ export const register: Register = on => {
   on('session.append', async ($, e, next) => {
     guarded(() => {
       touch($)
+      noteBackgroundTasks(e as Any)
       const row = convertAppended(e as Any)
       if (row) enqueue($, row)
     })
@@ -792,6 +823,7 @@ export const register: Register = on => {
       enqueue($, { type: 'turn_start', agent_id: ev.agentId ?? null, at_ms: Date.now() })
       if (ev.agentId !== undefined) S.agentTurns.add(ev.agentId)
       if (ev.agentId === undefined) {
+        S.bashTasks.clear()
         S.mainTurn = ev.turnId
         if (S.waiting.length > 0) promptStarted($, String(ev.text ?? ''))
       }
@@ -807,6 +839,7 @@ export const register: Register = on => {
       if (ev.agentId) S.agentTurns.delete(ev.agentId)
       if (!ev.agentId) {
         if (S.mainTurn === ev.turnId) S.mainTurn = undefined
+        S.turnEnds.get(ev.turnId)?.()
         $.clock.after(0, () => void checkBranch($))
         $.clock.after(0, () => void slashSweep($))
       }
@@ -917,6 +950,7 @@ export const register: Register = on => {
       S.sid = undefined
       S.clearedFrom = ev.reason === 'clear' && ended ? ended : undefined
       S.mainTurn = undefined
+      S.bashTasks.clear()
       S.waiting = []
       S.mainContext = undefined
       S.mainContextKey = ''
