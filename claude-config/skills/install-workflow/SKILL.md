@@ -98,6 +98,6 @@ cites.
 - Commit the repo's changes with explicit paths, in the repo's commit style (Conventional Commits unless its
   notes say otherwise), with no attribution lines: one commit for the install or conversion. Don't push.
 - Report: what was installed or converted, the questions and the user's answers in a line each, the commits
-  (and the branch in `/home/norpie/repos/claude` if shared files changed), what `check.py` still reports and
-  why, and that the first session in the repo will ask once to allow the import from outside the repo.
+  (and the branch in `/home/norpie/repos/claude` if shared files changed), and what `check.py` still reports and
+  why.
 - A repo whose sessions are running keeps the notes they loaded: say to restart them.
