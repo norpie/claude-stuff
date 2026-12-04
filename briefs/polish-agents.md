@@ -170,7 +170,7 @@ says `polish-quick` has landed and the branch is rebased onto `main`.
    - Check: lint and tests pass (no Rust change expected), and `nix develop -c cargo build -p claude-app`
      builds. The phone check is step 6.
 
-6. **On the phone** (worker). A temp hub with a live session whose agent starts an agent, the APK from this
+6. **On the phone** (worker; first session 01:28 to 01:32, see Findings). A temp hub with a live session whose agent starts an agent, the APK from this
    branch on the Note20, the tree screen and the headers in dark and light, screenshots.
 
 ## Findings
@@ -232,3 +232,23 @@ less a 33000 buffer: 317000. An opus lead would show 467000.
 That per-model setting broke the agents' estimate as first written (`min(agent window, the lead's
 rawMax) - 33000`): with an opus lead, a haiku agent would show 467k where it compacts at 317k. Step 2b
 reads the settings for the agent's own model.
+
+### Step 6: on the Note20, first session (01:28 to 01:32)
+
+Temp hub from this branch (`--listen 0.0.0.0:47892 --address 192.168.1.94:47892`, state in
+`/tmp/agents-phone/`), one interactive haiku session in tmux (`agents-test`) from `/tmp/agents-probe/scratch`
+with this worktree's `plugins/hub`, the APK from `ff63e57`. Four runs of a general-purpose agent starting an
+Explore agent. Paired by `adb input text` (the space after `?` deleted), the hub removed in the app before the
+lock was released, the phone left in dark mode as found. Screenshots in `/tmp/agents-phone/shots/` (not kept).
+
+- Tree screen, dark and light: the lead card (`lead`, `haiku`, state, run time, `22.1k / 317k` bar), then
+  every agent nested under its parent with a guide line, type tag, description, state dot and word, run
+  time, `haiku`, `439 out`, `12.1k / 317k` bar. Live: `waiting 27s` / `working 26s` ticking, then `done`.
+- Session header: one row with the lead's meter and `6 agents ›`, opening the tree. Agent header:
+  `Session ›`, `Tree ›` and the agent's figure.
+- Faults found (sent back as fixes): the agent header's bar had no width; an Explore agent that reported but
+  still held a background shell (hub status `waiting`, `report_status` `completed`) showed `done`; with
+  figures updating every 2 s the home screen redrew that often and reset the two-tap `Remove?` (it took two
+  quick taps).
+- The user's settings hook blocks a bare `sleep N` in Bash, so test agents that should run a while need
+  something else (`timeout 75 tail -f /dev/null` worked).
