@@ -136,3 +136,7 @@ small page change checked by eye and 5 is runs.
   the minute as `view.rs` does; `usage_by_project`'s default `from` is not rounded (`mcp.rs`
   `window_start`), so it leaves out the first minute of the window: the live check passes `from`
   explicitly.
+- 20:23 Step 2 from the coder, `d4f408b`: `protocol::{Spend, ScopedSpend, SpendInfo}`,
+  `SessionInfo.spend` and `Agent.spend` (serde default, skipped when none), `State::set_spend`
+  (events only for changed values; hello and agent updates keep it). Compile fixes: `spend: None` in test
+  literals of `claude-app/src/board.rs`, `transcript.rs`, `claude-hub/src/watch.rs`. 605 tests pass.
