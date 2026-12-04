@@ -141,8 +141,17 @@ with me (runs).
 
 ## Findings
 
-### Step 1 (coder), 19:40
+### Step 1 (coder), 19:26
 
 `2d0bef5`: the types as specified, five protocol tests; forced edits in `clients.rs`, `watch.rs`,
 `state.rs`, `client.rs` (`note()`'s exhaustive `ServerMsg` match) and the app's `board.rs` (new events
 ignored). 570 tests, lint clean (coder's run). Reviewed.
+
+### Step 2 (coder), 19:29
+
+`e38c09f`: the rules in `state.rs`, 14 new tests, 584 pass, lint clean (coder's run). Reviewed. Its
+choices: `turn()` returns whether it made an event, so a repeated `busy=false` makes no second
+notification; subagent turn ends never notify; the turn text is the last non-meta main assistant row's
+text blocks joined; the title falls back to the session id; question withdrawals come from
+`close_question`, so every close path is covered; an aborted turn leaves an older turn notification
+standing. To check live: whether the turn's last assistant row reaches the hub before its `turn_end`.
