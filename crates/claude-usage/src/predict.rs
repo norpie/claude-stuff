@@ -596,46 +596,60 @@ fn fit(points: &[Point], elsewhere: &[f64]) -> Option<Calibration> {
 }
 
 /// The scale from the stretches of each window where `levels` stays the same: the first from the
-/// window start (its percent less the level against its usage), later ones from their first
-/// reading (the rise in percent against the rise in usage). A reset ends a stretch; one that gave
-/// back everything starts the next like a window start.
+/// window start (its percent less the level against its usage), later ones with an offset of their
+/// own (each reading's percent and usage less their means over the stretch). A reset ends a stretch;
+/// one that gave back everything starts the next like a window start.
+///
+/// A later stretch starts at a reading whose percent ran ahead of the scaled usage, high by
+/// selection. Measuring the stretch's rises from that reading biased the scale low, which raised
+/// the levels more often, and the rounds of [`calibrate_elsewhere`] walked the scale towards zero.
 fn fit_stretches(points: &[Point], levels: &[f64]) -> Option<Calibration> {
-    struct Anchor {
+    struct Stretch {
         end: i64,
         resets: usize,
         since: i64,
-        percent: f64,
-        usage: f64,
         level: f64,
+        from_start: bool,
+        members: Vec<(f64, f64)>,
     }
-    let mut pairs = Vec::new();
-    let mut anchor: Option<Anchor> = None;
+    let mut stretches: Vec<Stretch> = Vec::new();
     for (p, &level) in points.iter().zip(levels) {
         if p.capped {
             continue;
         }
-        let here = |percent, usage| Anchor {
-            end: p.end,
-            resets: p.resets,
-            since: p.since,
-            percent,
-            usage,
-            level,
-        };
-        match &anchor {
-            Some(a) if a.end == p.end && a.resets == p.resets && a.level == level => {
-                pairs.push((p.percent - a.percent, p.usage - a.usage));
+        match stretches.last_mut() {
+            Some(s) if s.end == p.end && s.resets == p.resets && s.level == level => {
+                s.members.push((p.percent, p.usage));
             }
-            Some(a) if a.end == p.end && a.since == p.since => {
-                anchor = Some(here(p.percent, p.usage));
-            }
-            _ => {
-                anchor = Some(here(level, 0.0));
-                pairs.push((p.percent - level, p.usage));
+            last => {
+                let from_start = !last.is_some_and(|s| s.end == p.end && s.since == p.since);
+                stretches.push(Stretch {
+                    end: p.end,
+                    resets: p.resets,
+                    since: p.since,
+                    level,
+                    from_start,
+                    members: vec![(p.percent, p.usage)],
+                });
             }
         }
     }
-    pairs.retain(|(_, u)| *u > 0.0);
+    let mut pairs = Vec::new();
+    for s in &stretches {
+        if s.from_start {
+            pairs.extend(
+                s.members
+                    .iter()
+                    .filter(|(_, u)| *u > 0.0)
+                    .map(|(p, u)| (p - s.level, *u)),
+            );
+        } else if s.members.len() > 1 {
+            let n = s.members.len() as f64;
+            let percent = s.members.iter().map(|(p, _)| p).sum::<f64>() / n;
+            let usage = s.members.iter().map(|(_, u)| u).sum::<f64>() / n;
+            pairs.extend(s.members.iter().map(|(p, u)| (p - percent, u - usage)));
+        }
+    }
     least_squares(&pairs)
 }
 

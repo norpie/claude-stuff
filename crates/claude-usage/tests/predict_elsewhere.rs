@@ -139,3 +139,72 @@ fn the_pace_and_the_projection_include_usage_elsewhere() {
         remaining(&without)
     );
 }
+
+#[test]
+fn uneven_usage_with_nothing_elsewhere_keeps_the_scale() {
+    // Busy and idle hours with uneven amounts, read every 5 minutes, over two windows. The limit
+    // counts each busy hour at up to `MISMATCH` more or less than the weights do, as it does for
+    // sessions heavy on cache reads or on output, so the readings stray from the scaled usage by
+    // more than the tolerance at times. Before stretches got their own offsets the scale fell below a
+    // tenth of `SCALE` here, with 41 of the last reading's 45% put elsewhere; with this seed it now
+    // settles 8% low, the worst of the seeds tried, since faster-counted hours still read as elsewhere.
+    const MISMATCH: f64 = 0.4;
+    let mut seed: u64 = 7;
+    let mut next = move || {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as f64 / (1u64 << 31) as f64
+    };
+    let to = 2.0 * WEEK_H as f64 - 60.0;
+    let (mut buckets, mut counted) = (Vec::new(), Vec::new());
+    let mut h = -(WEEK_H as f64);
+    while h < to {
+        let busy = next() < 0.6;
+        let mismatch = 1.0 + MISMATCH * (2.0 * next() - 1.0);
+        for m in 0..12 {
+            let amount = if busy { 0.5 * next() } else { 0.0 };
+            if amount > 0.0 {
+                let bucket = |amount: f64| Bucket {
+                    minute: at(h + f64::from(m) / 12.0),
+                    model: "claude-opus-5-5".into(),
+                    counts: Counts {
+                        input: (amount * 250_000.0) as u64,
+                        ..Counts::default()
+                    },
+                };
+                buckets.push(bucket(amount));
+                counted.push(bucket(amount * mismatch));
+            }
+        }
+        h += 1.0;
+    }
+    let weights = Weights::default();
+    let usage = Usage::from_buckets(&buckets, &weights, &Scope::All)
+        .with_coverage_start(at(-(WEEK_H as f64)));
+    let counted = Usage::from_buckets(&counted, &weights, &Scope::All);
+    let mut rs = Vec::new();
+    let mut h = 1.0 / 12.0;
+    while h <= to {
+        let window = (h / WEEK_H as f64).floor();
+        let start = at(window * WEEK_H as f64);
+        let end = at((window + 1.0) * WEEK_H as f64);
+        rs.push(Reading {
+            at: at(h),
+            percent: (SCALE * counted.between(start, at(h))).floor().min(100.0),
+            resets_at: end,
+            unattributed: Some(0.0),
+        });
+        h += 1.0 / 12.0;
+    }
+    let now = at(to);
+    let spec = LimitSpec::default();
+    let cal = calibrate(&rs, &usage, &spec, now).unwrap();
+    let p = projected(forecast(now, &spec, &rs, &usage, &Params::default()));
+    assert!(
+        (cal.scale / SCALE - 1.0).abs() < 0.1,
+        "scale {} against {SCALE}",
+        cal.scale
+    );
+    assert!(p.elsewhere < 5.0, "elsewhere {}", p.elsewhere);
+}
