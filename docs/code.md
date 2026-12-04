@@ -173,7 +173,7 @@
   - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
     settled questions and this app's answers; the session, agent, inbox and transcript views (project name,
     agent tree, finished agents folded; `SessionView.cleared_to` (via `view_of`), `HubView.features`; `SessionView.tree` with every agent, the model and context; an agent
-    that reported but waits on a shell counts as running); routes `ServerMsg::History` to its conversation, `unknown_row`
+    that reported but waits on a shell counts as running; `SessionView.spend`, `AgentView.spend`); routes `ServerMsg::History` to its conversation, `unknown_row`
     retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes.
   - `src/commands.rs`: each session's commands (this app's from sending, every client's from
     `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
@@ -209,10 +209,13 @@
     agent, start and new-folder forms; `#new/<hub>/p/<root>/<path>` a project: Continue, past sessions, a live
     one opens its transcript; `#start/<hub>/<id>` a start's steps); `usage.js` the home screen's usage line and the usage screen
     (`#usage`: the desktop window's hero, chart, pace and projects copied from
-    `crates/claude-usage-app/ui/app.js`, one tab per account, what each machine sent); `agents.js` the agent
+    `crates/claude-usage-app/ui/app.js`, one tab per account, what each machine sent; `evenPace` and the
+    `.meter-pace` mark on the weekly bars and the home line; `Usage.week(hub_id)`, `Usage.onChange`); `agents.js` the agent
     tree (`#agents/<hub>/<session>`: the lead's context against its compaction point, every agent nested with
     state, run time, model, tokens and context), opened from the transcript header; finished first-level agents fold to one line (`expanded` holds the
-    ones opened). `go(hash)` in `app.js` keeps one chain, session → tree → agent (push
+    ones opened); `fmtShare`, `plan(s)` (the week's bar with the session's part and the pace tick),
+    `halves(s)` (Context and Plan side by side) for the transcript header (`.t-treebtn.spend` in `app.js`)
+    and the lead card, each agent row's share (own, with its agents, Fable). `go(hash)` in `app.js` keeps one chain, session → tree → agent (push
     deeper, back to one below, replace across); `transcript.js` speaker tags, and thumbnails (chips on a hub without
     `image`) for `[Image: <path>]` lines with a full-screen viewer; the stop and End confirms; the cleared tag;
     `thumbNode`, `toolImages` (thumbnails under a tool's line, opening the viewer); the bell (`#t-watch`,
