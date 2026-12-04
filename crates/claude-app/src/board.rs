@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::protocol::{
-    Action, Agent, Answers, ClientMsg, Event, HistoryPage, OpenQuestion, Row, ServerMsg,
-    SessionInfo,
+    Action, Agent, Answers, ClientMsg, ContextInfo, Event, HistoryPage, OpenQuestion, Row,
+    ServerMsg, SessionInfo, TokenUsage,
 };
 use serde::Serialize;
 
@@ -626,6 +626,11 @@ pub struct SessionView {
     pub agents: Vec<AgentView>,
     /// Finished agents not on show.
     pub finished_hidden: usize,
+    pub model: Option<String>,
+    /// The main conversation's context.
+    pub context: Option<ContextInfo>,
+    /// Every agent of the session, finished ones included, nested like `agents`.
+    pub tree: Vec<AgentView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -637,13 +642,19 @@ pub struct AgentView {
     pub busy: bool,
     /// The final status (`completed`, `failed`, `killed`) or the report's, once it ended.
     pub status: String,
+    pub model: Option<String>,
+    pub started_ms: u64,
+    pub ended_ms: Option<u64>,
+    pub context: Option<ContextInfo>,
+    pub usage: Option<TokenUsage>,
     pub children: Vec<AgentView>,
 }
 
 impl Session {
     fn view(&self, hub: &HubKey<'_>) -> SessionView {
         let info = &self.info;
-        let (agents, finished_hidden) = self.agent_tree();
+        let (agents, finished_hidden) = self.agent_tree(Some(FINISHED_SHOWN));
+        let (tree, _) = self.agent_tree(None);
         SessionView {
             hub_id: hub.hub_id.to_string(),
             session_id: info.session_id.clone(),
@@ -662,24 +673,29 @@ impl Session {
                 .map_or(info.last_hello_ms, |e| e.at_ms.max(info.last_hello_ms)),
             agents,
             finished_hidden,
+            model: info.model.clone(),
+            context: info.context.clone(),
+            tree,
         }
     }
 
-    /// Running agents and the last few finished, each under its parent when the parent is on
-    /// show too. An agent whose parent isn't known or shown sits at the top.
-    fn agent_tree(&self) -> (Vec<AgentView>, usize) {
+    /// Running agents and the last `limit` finished (all of them for `None`), each under its
+    /// parent when the parent is on show too. An agent whose parent isn't known or shown sits at
+    /// the top.
+    fn agent_tree(&self, limit: Option<usize>) -> (Vec<AgentView>, usize) {
         let mut finished: Vec<&Agent> = self
             .agents
             .values()
             .filter(|a| a.ended_ms.is_some())
             .collect();
         finished.sort_by_key(|a| std::cmp::Reverse(a.ended_ms));
-        let hidden = finished.len().saturating_sub(FINISHED_SHOWN);
+        let take = limit.unwrap_or(usize::MAX);
+        let hidden = finished.len().saturating_sub(take);
         let mut shown: Vec<&Agent> = self
             .agents
             .values()
             .filter(|a| a.ended_ms.is_none())
-            .chain(finished.into_iter().take(FINISHED_SHOWN))
+            .chain(finished.into_iter().take(take))
             .collect();
         shown.sort_by_key(|a| (a.info.started_ms.unwrap_or(a.first_seen_ms), &a.info.id));
 
@@ -742,6 +758,11 @@ impl Session {
                     .clone()
                     .unwrap_or_else(|| info.status.clone())
             },
+            model: info.model.clone(),
+            started_ms: info.started_ms.unwrap_or(agent.first_seen_ms),
+            ended_ms: agent.ended_ms,
+            context: info.context.clone(),
+            usage: info.usage.clone(),
             children: kids,
         }
     }
@@ -1246,6 +1267,67 @@ mod tests {
         let v = &board.views(&HUB)[0];
         let p = v.agents.iter().find(|a| a.id == "p").unwrap();
         assert!(p.children[0].busy);
+    }
+
+    #[test]
+    fn the_full_tree_keeps_every_agent_and_their_figures() {
+        let mut board = HubBoard::default();
+        let mut deep = agent("deep", Some("c"), 12, Some(30));
+        deep.info.model = Some("haiku".into());
+        deep.info.context = Some(ContextInfo {
+            tokens: 5000,
+            window: Some(200_000),
+            autocompact_at: None,
+        });
+        deep.info.usage = Some(TokenUsage {
+            output: 77,
+            ..Default::default()
+        });
+        let mut no_start = agent("c", Some("p"), 11, Some(25));
+        no_start.info.started_ms = None;
+        no_start.first_seen_ms = 9;
+        let mut session = info("s1");
+        session.model = Some("opus".into());
+        session.context = Some(ContextInfo {
+            tokens: 90_000,
+            window: None,
+            autocompact_at: Some(167_000),
+        });
+        let state = SessionState {
+            info: session,
+            agents: vec![
+                agent("p", None, 10, None),
+                no_start,
+                deep,
+                agent("old1", None, 1, Some(2)),
+                agent("old2", None, 1, Some(3)),
+                agent("old3", None, 1, Some(4)),
+            ],
+            rows: Vec::new(),
+            questions: Vec::new(),
+        };
+        board.apply(&snapshot(vec![state]));
+        let v = &board.views(&HUB)[0];
+        assert_eq!(v.model.as_deref(), Some("opus"));
+        assert_eq!(v.context.as_ref().unwrap().tokens, 90_000);
+
+        let ids = |list: &[AgentView]| list.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        assert_eq!(v.finished_hidden, 2);
+        assert_eq!(ids(&v.tree), ["old1", "old2", "old3", "p"]);
+        let p = v.tree.iter().find(|a| a.id == "p").unwrap();
+        assert_eq!(ids(&p.children), ["c"]);
+        let c = &p.children[0];
+        assert_eq!((c.started_ms, c.ended_ms), (9, Some(25)));
+        let deep = &c.children[0];
+        assert_eq!(deep.id, "deep");
+        assert_eq!(deep.model.as_deref(), Some("haiku"));
+        assert_eq!(deep.context.as_ref().unwrap().tokens, 5000);
+        assert_eq!(deep.usage.as_ref().unwrap().output, 77);
+        assert_eq!((deep.started_ms, deep.ended_ms), (12, Some(30)));
+
+        // The card keeps the three latest-ended finished agents (deep, c, old3) and the running p.
+        assert_eq!(ids(&v.agents), ["old3", "p"]);
+        assert_eq!(v.agents[1].children[0].children[0].id, "deep");
     }
 
     #[test]
