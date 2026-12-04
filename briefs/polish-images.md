@@ -52,4 +52,66 @@ image was lost, sizes, lines for `docs/code.md`, what is left open.
 
 ## Steps
 
+Design. A tool result's images stay out of the rows: the row's `tool_result` block gains `images`, one
+`{media_type, bytes}` per image (bytes decoded), and the app fetches an image on demand by the tool call's
+id. The hub finds it in the conversation's transcript: the `tool_result` line's image (a `Read`), or for a
+`SendUserFile` call the file its input's `files[index]` names, read from disk (an image by its first bytes,
+at most 10 MB). The reply is the existing `ServerMsg::Image(ImageData)` with a new `tool` field echoing the
+request, so an older app never sees anything new. A hub that offers this says `tool_image` in
+`HubInfo.features`; an older hub gets no request. Old JSON without `images` parses (serde default).
+
+1. **Protocol and history rows.** `crates/claude-hub/src/protocol.rs`: `Block::ToolResult.images:
+   Vec<ResultImage>` (`#[serde(default, skip_serializing_if = "Vec::is_empty")]`), `ResultImage { media_type:
+   String, bytes: u64 }`; `ToolImageRef { session_id, agent_id: Option, tool_use_id, index: u32 }`;
+   `ClientMsg::ToolImage(ToolImageRef)` (or struct variant with the same fields); `ImageData.tool:
+   Option<ToolImageRef>` (default, skipped when none; `path` empty for a tool image).
+   `crates/claude-hub/src/history.rs`: `convert_block` fills `images` from a `tool_result`'s `content` array's
+   `{"type":"image","source":{"type":"base64","media_type","data"}}` blocks (bytes = decoded length from the
+   base64 length and padding). Every other place that builds or matches `Block::ToolResult` compiles (add
+   `images: vec![]` or `..`). Tests: an old `tool_result` without `images` parses; one with images round-trips;
+   `row_from_line` on a line with an image result gives the text and one image with its size. Check:
+   `nix develop -c cargo nextest run -p claude-hub` and the workspace builds.
+2. **The mod.** `plugins/hub/hooks/register.ts`: `convertBlock`'s `tool_result` adds `images` the same way
+   (only when there are any); `convertBackfill` unchanged. `MOD_VERSION` 0.8.0. Check: the history test that
+   compares pages with the mod's live rows still passes; the file parses (`bun build --no-bundle` or
+   `node --check` after stripping types if no TS tool is at hand; say which).
+3. **The hub's fetch.** A new `crates/claude-hub/src/server/tool_images.rs` (or in `history.rs`):
+   `find(transcript: &Path, tool_use_id, index) -> Result<(media_type, Vec<u8>), &'static str>`: scan lines
+   from the end for the id (substring first, then parse); a `tool_result` of that id with images gives image
+   `index` (decoded base64); the `tool_use` of that id named `SendUserFile` gives `input.files[index]` read from
+   disk if its first bytes are png/jpeg/gif/webp and it is at most 10 MB; reasons `not_found`, `not_image`,
+   `too_big`, `read_failed`. `crates/claude-hub/src/server/clients.rs`: handle `ClientMsg::ToolImage` on a
+   blocking thread (`later.blocking`), resolving the session's (or agent's) transcript as `read_history` does,
+   answering `ServerMsg::Image(ImageData { path: "", tool: Some(ref), .. })`; log one line with the size and
+   time. `crates/claude-hub/src/server/mod.rs`: add `"tool_image"` to the features. `crates/claude-hub/src/watch.rs`:
+   `tool-image <session> <tool_use_id> [<index>] [<agent>]` printing media type and size. Tests: unit tests on a
+   temp transcript (a Read result's image, a SendUserFile png, a non-image file refused, an unknown id); one in
+   `tests/serve.rs` over the WebSocket. Check: hub tests pass.
+4. **The app's side.** `crates/claude-app/src/transcript.rs`: `Item::Tool.images: Vec<ToolImage { index:
+   u32, label: String }>` (skipped when empty): from the result's `images` (label the target's file name), or for
+   a `SendUserFile` call each `input.files` entry with an image extension (label the file name), also for an
+   "Earlier call" result. `crates/claude-app/src/starts.rs`: `Want::ToolImage(ToolImageRef)` matched on
+   `ImageData.tool`. `crates/claude-app/src/hubs.rs`: `tool_image(hub_id, ref) -> data URL` like
+   `prompt_image`. `crates/claude-app/src/lib.rs`: the `tool_image` command. Tests: the items for a Read with an
+   image result and for a SendUserFile call; `tests/hubs.rs` fetches a tool image from a real hub. Check: app
+   tests pass.
+5. **The page.** `crates/claude-app/ui/transcript.js`: a tool item with `images` on a hub with `tool_image`
+   shows thumbnails under the tool line whether expanded or not (the same `img-thumb` button and cache as
+   prompt images, keyed by hub, session, agent, tool id and index), a tap opens `openViewer`; a failed fetch
+   becomes a chip with the label; `estimate` counts the thumbnail strip; the expanded output says nothing new.
+   `crates/claude-app/ui/style.css` only if the strip needs spacing. Check: lint and all tests; the desktop
+   build loads the page without errors.
+6. **Live check (worker).** Temp hub, test session with the repo's mod (`--plugin-dir`), the Note20: a Read of a
+   PNG shows live, after reopening (history), opens full; a SendUserFile png shows. Screenshots in
+   `/tmp/polish-images/`. Findings: sizes of rows and fetches.
+
+Steps 1 to 5 write code: a `coder` builds them, one step at a time; step 6 is runs, so it stays with me.
+
 ## Findings
+
+- 19:40 Where the image is lost: the mod's `convertBlock` keeps only a tool result's text blocks
+  (`resultText`, `plugins/hub/hooks/register.ts`), and the hub's `history.rs` `result_text` mirrors it, so
+  both live rows and history pages carry an empty `text`; the app shows `(empty)`. The image is in the
+  transcript twice per line (`message.content` and `toolUseResult.file.base64`), 24 KB to 190 KB of base64
+  in the lead's session. A `SendUserFile` result is text only (`1 file delivered to user.\n  <path> →
+  file_uuid: ...`); its input is `{"files": [...], "caption", "status", "display"}`, so its image is only on disk.
