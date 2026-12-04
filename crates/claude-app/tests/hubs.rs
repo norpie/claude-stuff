@@ -910,6 +910,30 @@ async fn projects_resume_slash_commands_and_images_go_through_the_app() {
     );
     let refusal = hubs.prompt_image(&hub_id, "/etc/passwd").await.unwrap_err();
     assert!(format!("{refusal:#}").contains("bad_path"), "{refusal:#}");
+    // A tool call's image comes from the session's transcript, by the call's id.
+    let line = json!({"type": "user", "message": {"content": [{
+        "type": "tool_result", "tool_use_id": "toolu_img",
+        "content": [{"type": "image", "source": {"type": "base64",
+                     "media_type": "image/png", "data": "aGk="}}]}]}});
+    let transcript = projects_dir.join("res-1.jsonl");
+    let mut text = std::fs::read_to_string(&transcript).unwrap();
+    text.push_str(&format!("{line}\n"));
+    std::fs::write(&transcript, text).unwrap();
+    let tool = |id: &str| claude_hub::protocol::ToolImageRef {
+        session_id: "res-1".into(),
+        agent_id: None,
+        tool_use_id: id.into(),
+        index: 0,
+    };
+    assert_eq!(
+        hubs.tool_image(&hub_id, tool("toolu_img")).await.unwrap(),
+        "data:image/png;base64,aGk="
+    );
+    let gone = hubs
+        .tool_image(&hub_id, tool("toolu_none"))
+        .await
+        .unwrap_err();
+    assert!(format!("{gone:#}").contains("not_found"), "{gone:#}");
     // One too large is refused by the app before it is sent.
     let big = Action::Prompt {
         text: String::new(),

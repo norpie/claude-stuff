@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use claude_hub::protocol::{
     Action, Answers, FolderCreated, FolderListing, ProjectList, ProjectSessions, SlashCommandList,
-    StartOptions,
+    StartOptions, ToolImageRef,
 };
 use tauri::{Emitter, Manager, State};
 
@@ -188,6 +188,27 @@ async fn prompt_image(
         .map_err(|e| format!("{e:#}"))
 }
 
+/// An image of a tool call as a `data:` URL.
+#[tauri::command]
+async fn tool_image(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    session_id: String,
+    agent_id: Option<String>,
+    tool_use_id: String,
+    index: u32,
+) -> Result<String, String> {
+    let tool = ToolImageRef {
+        session_id,
+        agent_id,
+        tool_use_id,
+        index,
+    };
+    hubs.tool_image(&hub_id, tool)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
 /// The hub a session is on, for a link that names only the session.
 #[tauri::command]
 fn hub_of_session(hubs: State<'_, Arc<Hubs>>, session_id: String) -> Option<String> {
@@ -293,6 +314,7 @@ pub fn run() {
             project_sessions,
             slash_commands,
             prompt_image,
+            tool_image,
             hub_of_session,
             usage,
             take_link,

@@ -2,7 +2,7 @@
 //! folder's listing, a new folder), matched to their replies, and this app's own starts as the hub
 //! reports them.
 
-use claude_hub::protocol::{ClientMsg, ServerMsg, StartInfo, StartStatus};
+use claude_hub::protocol::{ClientMsg, ServerMsg, StartInfo, StartStatus, ToolImageRef};
 use serde::Serialize;
 use tokio::sync::oneshot;
 
@@ -34,6 +34,7 @@ pub enum Want {
     Image {
         path: String,
     },
+    ToolImage(ToolImageRef),
 }
 
 impl Want {
@@ -46,6 +47,7 @@ impl Want {
             Want::ProjectSessions { root, path } => ClientMsg::ProjectSessions { root, path },
             Want::SlashCommands { session_id } => ClientMsg::SlashCommands { session_id },
             Want::Image { path } => ClientMsg::Image { path },
+            Want::ToolImage(tool) => ClientMsg::ToolImage(tool),
         }
     }
 
@@ -65,7 +67,8 @@ impl Want {
             (Want::SlashCommands { session_id }, ServerMsg::SlashCommands(l)) => {
                 l.session_id == *session_id
             }
-            (Want::Image { path }, ServerMsg::Image(i)) => i.path == *path,
+            (Want::Image { path }, ServerMsg::Image(i)) => i.tool.is_none() && i.path == *path,
+            (Want::ToolImage(tool), ServerMsg::Image(i)) => i.tool.as_ref() == Some(tool),
             _ => false,
         }
     }

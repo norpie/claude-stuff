@@ -12,7 +12,7 @@ use claude_hub::client::{self, Client, Credentials, Update};
 use claude_hub::pairing::Pairing;
 use claude_hub::protocol::{
     Action, Answers, ClientMsg, FolderCreated, FolderListing, ProjectList, ProjectSessions,
-    ServerMsg, SlashCommandList, StartOptions,
+    ServerMsg, SlashCommandList, StartOptions, ToolImageRef,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
@@ -542,6 +542,15 @@ impl Hubs {
         let want = Want::Image {
             path: path.to_string(),
         };
+        self.image_url(hub_id, want).await
+    }
+
+    /// An image of a tool call as a `data:` URL; a refusal is an error naming the reason.
+    pub async fn tool_image(&self, hub_id: &str, tool: ToolImageRef) -> anyhow::Result<String> {
+        self.image_url(hub_id, Want::ToolImage(tool)).await
+    }
+
+    async fn image_url(&self, hub_id: &str, want: Want) -> anyhow::Result<String> {
         match self.request(hub_id, want).await? {
             ServerMsg::Image(image) => match (image.reason, image.media_type, image.data) {
                 (Some(reason), _, _) => bail!("the hub refused the image: {reason}"),

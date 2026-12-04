@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use claude_hub::protocol::{
     Agent, Answers, Block, HistoryPage, OpenQuestion, Question, QuestionOption, QuestionOutcome,
-    Role, Row,
+    ResultImage, Role, Row,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -371,6 +371,14 @@ impl Speaker {
     }
 }
 
+/// An image of a tool call the hub can send: the `index`th of the call's result, or the `index`th
+/// of a `SendUserFile` call's files.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ToolImage {
+    pub index: u32,
+    pub label: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Item {
@@ -403,6 +411,9 @@ pub enum Item {
         state: ToolState,
         /// The output was cut by the mod.
         truncated: bool,
+        /// Images the page can ask the hub for, by `index` (see `ToolImage`).
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ToolImage>,
     },
     /// A call of the Agent tool: the agent it started, and the report when it ran in the
     /// foreground.
@@ -536,6 +547,7 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
         .collect();
     // Results by call, and the agent each background Agent call started (from its notification).
     let mut results: HashMap<&str, (&str, bool, bool)> = HashMap::new();
+    let mut result_images: HashMap<&str, &[ResultImage]> = HashMap::new();
     let mut task_of_call: HashMap<String, String> = HashMap::new();
     for row in &rows {
         for block in &row.blocks {
@@ -545,9 +557,12 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
                     is_error,
                     text,
                     truncated,
-                    ..
+                    images,
                 } => {
                     results.insert(tool_use_id, (text, *is_error, *truncated));
+                    if !images.is_empty() {
+                        result_images.insert(tool_use_id, images);
+                    }
                 }
                 Block::Text { text, .. } if row.role == Role::User => {
                     if let Some(n) = Notification::parse(text)
@@ -592,7 +607,7 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
                         is_error,
                         text,
                         truncated,
-                        ..
+                        images,
                     } = block
                         && !calls.contains(tool_use_id.as_str())
                     {
@@ -609,6 +624,7 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
                                 ToolState::Ok
                             },
                             truncated: *truncated,
+                            images: result_image_labels(images, None),
                         });
                     }
                 }
@@ -654,6 +670,7 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
                                 name,
                                 input,
                                 result,
+                                result_images.get(id.as_str()).copied().unwrap_or_default(),
                                 task_of_call.get(id).cloned(),
                                 &mut claimed,
                                 cx,
@@ -890,6 +907,7 @@ fn call_item(
     name: &str,
     input: &Value,
     result: Option<(&str, bool, bool)>,
+    result_images: &[ResultImage],
     notified_task: Option<String>,
     claimed: &mut HashSet<String>,
     cx: &Context<'_>,
@@ -958,8 +976,49 @@ fn call_item(
             output: result.map(|(text, _, _)| text.to_string()),
             state,
             truncated: result.is_some_and(|(_, _, t)| t),
+            images: if name == "SendUserFile" {
+                sent_image_labels(input)
+            } else {
+                let file = str_field(input, "file_path");
+                result_image_labels(result_images, file.as_deref())
+            },
         },
     }
+}
+
+/// One label per image of a result: the file's name when the call named one.
+fn result_image_labels(images: &[ResultImage], file: Option<&str>) -> Vec<ToolImage> {
+    let name = file
+        .and_then(|f| f.rsplit('/').next())
+        .filter(|n| !n.is_empty());
+    (0..images.len())
+        .map(|i| ToolImage {
+            index: i as u32,
+            label: name.map_or_else(|| format!("image {}", i + 1), str::to_string),
+        })
+        .collect()
+}
+
+/// The files of a `SendUserFile` call that have an image's extension, by their place in `files`.
+fn sent_image_labels(input: &Value) -> Vec<ToolImage> {
+    let files = input.get("files").and_then(Value::as_array);
+    files
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            let path = f.as_str()?;
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let (_, ext) = name.rsplit_once('.')?;
+            ["png", "jpg", "jpeg", "gif", "webp"]
+                .iter()
+                .any(|e| ext.eq_ignore_ascii_case(e))
+                .then(|| ToolImage {
+                    index: i as u32,
+                    label: name.to_string(),
+                })
+        })
+        .collect()
 }
 
 fn question_item(
@@ -1290,6 +1349,57 @@ mod tests {
             c.push(r);
         }
         c
+    }
+
+    #[test]
+    fn tool_images_come_from_a_result_or_from_delivered_files() {
+        let image_result = |id: &str| Block::ToolResult {
+            tool_use_id: id.into(),
+            is_error: false,
+            text: String::new(),
+            truncated: false,
+            images: vec![ResultImage {
+                media_type: "image/png".into(),
+                bytes: 9,
+            }],
+        };
+        let c = conversation(vec![
+            row(
+                "a1",
+                Role::Assistant,
+                vec![
+                    call("t1", "Read", json!({"file_path": "/w/shots/a.png"})),
+                    call(
+                        "t2",
+                        "SendUserFile",
+                        json!({"files": ["/tmp/x/one.PNG", "/tmp/x/notes.txt", "/tmp/x/two.webp"]}),
+                    ),
+                ],
+            ),
+            row("r1", Role::User, vec![image_result("t1")]),
+            row(
+                "r2",
+                Role::User,
+                vec![result("t2", "2 files delivered", false)],
+            ),
+            row("r3", Role::User, vec![image_result("old")]),
+            row("r4", Role::User, vec![result("t3", "x", false)]),
+        ]);
+        let f = Fixture::new();
+        let items = items(&c, None, &f.cx());
+        let labels = |i: usize| -> Vec<(u32, String)> {
+            let Item::Tool { images, .. } = &items[i] else {
+                panic!("not a tool");
+            };
+            images.iter().map(|t| (t.index, t.label.clone())).collect()
+        };
+        assert_eq!(labels(0), [(0, "a.png".to_string())]);
+        assert_eq!(
+            labels(1),
+            [(0, "one.PNG".to_string()), (2, "two.webp".to_string())]
+        );
+        assert_eq!(labels(2), [(0, "image 1".to_string())]);
+        assert!(labels(3).is_empty());
     }
 
     #[test]
