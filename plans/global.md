@@ -1,0 +1,67 @@
+# Plan: `global`, one workflow for every repo (2026-12-05)
+
+PLAN.md's `global`: the lead-and-workers workflow kept in one place and imported by each repo that uses it,
+with a way to install it and a process that keeps its rules current.
+
+## Where it starts
+
+Three repos use the workflow by copying `workflow/`: this one, `~/repos/keyboard` and `~/repos/Leonida/tandem`.
+The copies have drifted. Tandem's agents differ from this repo's in five of six shared roles, and tandem has
+`investigator-opus` and `strategist-opus` where this repo has `-fallback` agents. The template's agents lack
+this repo's later lines (`autoCompactWindow`, writing results as you go). Most of this repo's `CLAUDE.md` is the
+template with its placeholders filled. Rules learned through `/reflect` stay in the repo where they were
+learned.
+
+## Decisions
+
+1. **Shared parts at user level (user, 12-05).** Roles, the spawn hook and `/reflect` move to `~/.claude`,
+   linked from this repo's `claude-config/`. A project agent with the same name overrides one.
+2. **Rules by import (user, 12-05).** Generic rules go in `workflow/RULES.md` and a generic `LEAD.md`, linked
+   at `~/.claude/workflow/`. Each repo's `AGENTS.md` keeps only its own part and starts with
+   `@~/.claude/workflow/RULES.md`. Not in `~/.claude/CLAUDE.md`, so repos without the workflow don't load it.
+3. **Fallbacks are named `-fallback` (user, 12-05).** `investigator-fallback` and `strategist-fallback`, on
+   Opus at xhigh.
+4. **`/install-workflow` (user, 12-05).** One skill installs the workflow in a repo, fresh or converting a copy,
+   including the project-specific part.
+5. **Rule upkeep (user, 12-05).** `/reflect` labels each proposed rule shared or project and sends shared ones
+   to `workflow/RULES.md` here. An `/audit-rules` skill checks each rule against the session logs. `RULES.md`
+   has a line budget.
+6. **Tandem's survey role (default).** `investigator-opus` is also tandem's role for surveys and measurements
+   at Opus xhigh. Default: it stays a tandem project agent under a name of its own (`surveyor`), and its
+   stand-in part goes to `investigator-fallback`.
+7. **Other tools (default).** No flat `AGENTS.md` rendered for tools that don't follow `@` imports, until one
+   is needed.
+
+## Stages
+
+1. **Shared roles at user level.** Exit: a session in a repo with no `.claude/agents` lists the roles, and a
+   worker's Agent call for anything but `coder`, `chore` or `triage` is refused.
+   - [x] `strategist-fallback` here and in the template; the strategist in the template (`77a335b`)
+   - [ ] the template's agents brought up to this repo's; `<project>` wording made generic
+   - [ ] the hook's path in the agents' frontmatter changed from `$CLAUDE_PROJECT_DIR` to `~/.claude/hooks`
+   - [ ] `claude-config/agents`, `hooks`, `skills/reflect` linked into `~/.claude` (look at the old
+     `~/.claude/agents`, `agents2` first: they date from 2025)
+   - [ ] `checkin.sh`, `lock.sh` on PATH through the flake
+   - [ ] this repo's copies removed
+2. **Shared rules by import.** Exit: a fresh session here shows the import in `/memory` and quotes a shared
+   rule it no longer has in `AGENTS.md`.
+   - [ ] `workflow/RULES.md` and the generic `LEAD.md` split out, with their incidents
+   - [ ] `~/.claude/workflow` linked
+   - [ ] this repo's `AGENTS.md` and `LEAD.md` cut to the project part
+3. **`/install-workflow`.** A user-level skill. In a fresh repo: the project's `AGENTS.md` with the import, the
+   `CLAUDE.md` link, `STATUS.md`, `plans/`, `briefs/`, `.claude/worktrees/` in `.gitignore`; commands found from
+   the build files (Cargo, flake, package.json, Makefile) and asked for when they can't be; shared resources
+   asked for; the user settings' env checked. In a repo with a copy: the project part kept, each local rule
+   and project agent that differs from the shared one listed for the user to mark shared, project or drop.
+   Run again, it changes nothing and reports drift. Exit: a scratch repo set up with no hand edits beyond its
+   questions, and a second run reporting nothing.
+4. **Tandem and keyboard converted** with `/install-workflow`, their local rules gone through with the user.
+5. **Upkeep.** `/reflect` labels rules shared or project; `/audit-rules` (has a rule's incident come back,
+   does another rule contradict it, does a newer model still need it); the line budget for `RULES.md`.
+
+## Left open
+
+## Log
+
+- 2026-12-05 00:03 Milestone drafted from the user's agreement to the proposal. `strategist-fallback` added
+  (`77a335b`).

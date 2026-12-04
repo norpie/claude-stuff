@@ -1,4 +1,4 @@
-# Status (2026-12-04 20:56)
+# Status (2026-12-05 00:03)
 
 ## Finished
 
@@ -28,6 +28,7 @@
 
 ## Next
 
+- `global` stage 1: roles, hook and `/reflect` at user level.
 - `notify2` stage 4, switching over from `claude-notify`, once you've had the notifications on the S24 a while.
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
@@ -38,6 +39,7 @@
 - The APK from `main` at 20:43 (notifications, header B) is on your S24 (installed over Wi-Fi). Check: the polish items, notification permission and Do Not Disturb (DND hid them on the Note20), and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off).
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
+- `global` decision 6: tandem's `investigator-opus` survey role becomes a tandem agent `surveyor` (default).
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
 
 ## Milestones
@@ -50,6 +52,7 @@
 - `polish` the app from use: active; items 1–23 done; open bits in its log; waits on you to call it done or add more (`plans/polish.md`)
 - `spend` expected usage and per-session cost: active; stages 1–2 done; its exit is you reading the figures on the phone and in the window after the deploy (`plans/spend.md`)
 - `queue` review queue in the hub and app: draft, decisions and exit agreed; ready to plan (`plans/PLAN.md`)
+- `global` one workflow for every repo: active; stage 1 (shared roles at user level) next (`plans/global.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29

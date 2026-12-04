@@ -131,6 +131,18 @@ User's decisions (12-04):
 - Exit: after a night of work the user clears the queue on the phone, and the next morning's lead knows from
   it what they've seen and answered without asking again.
 
+## `global`: one workflow for every repo
+
+The lead-and-workers workflow kept here once and imported by every repo that uses it: roles, hook and skills at
+user level, generic rules imported into each repo's `AGENTS.md`, `/install-workflow` to set a repo up or convert
+a copy, and upkeep through `/reflect` and `/audit-rules`. Stages in `global.md`.
+
+- State: active
+- Needs: none
+- Optional: none
+- Exit: this repo, tandem and keyboard carry no copied shared rules or agents; a change to `RULES.md` shows in a
+  session in each; `/install-workflow` sets up a new repo with no hand edits beyond its questions.
+
 ## `tui`: one TUI for every session
 
 Every Claude Code session lives in a hidden tmux pane, and one TUI built on tuidom-ui (`~/repos/tuidom`)
