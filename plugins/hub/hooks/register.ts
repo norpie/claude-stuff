@@ -132,16 +132,20 @@ function agentUsage(a: Any): Any {
 
 // Where an agent compacts: the main loop's threshold, moved by how far the agent's window is below the
 // raw maximum the threshold was measured against.
-function agentCompactAt(window: number | undefined): number | undefined {
+function agentCompactAt(window: number | undefined, model: unknown): number | undefined {
   if (!S.compact || window === undefined) return undefined
-  return Math.min(window, S.compact.rawMax) - (S.compact.rawMax - S.compact.at)
+  const { at, rawMax, source } = S.compact
+  const id = typeof model === 'string' ? model.replace(/\[.*\]$/, '') : undefined
+  const configured =
+    source === 'env' ? rawMax : (num(S.modelWindows?.[id ?? '']?.autoCompactWindow) ?? S.autoCompactWindow)
+  return Math.min(window, configured ?? window) - (rawMax - at)
 }
 
 function agentContext(a: Any): Any {
   const tokens = num(a.tokenCount)
   if (!tokens) return undefined
   const window = num(a.contextWindowSize)
-  return { tokens, window: window ?? null, autocompact_at: agentCompactAt(window) ?? null }
+  return { tokens, window: window ?? null, autocompact_at: agentCompactAt(window, a.model) ?? null }
 }
 
 function convertAgent(a: Any): Any {
@@ -188,7 +192,9 @@ const S = {
   backoffMs: 0,
   pollBackoffMs: 0,
   agentsSent: new Map<string, string>(),
-  compact: undefined as { at: number; rawMax: number } | undefined,
+  compact: undefined as { at: number; rawMax: number; source: unknown } | undefined,
+  autoCompactWindow: undefined as number | undefined,
+  modelWindows: undefined as Any,
   mainContext: undefined as Any,
   mainContextKey: '',
   contextOwed: false,
@@ -334,7 +340,7 @@ async function agentSweep($: EngineInterface) {
       a.tokenCount,
       a.contextWindowSize,
       agentUsage(a),
-      agentCompactAt(num(a.contextWindowSize)),
+      agentCompactAt(num(a.contextWindowSize), a.model),
     ])
     if (S.agentsSent.get(a.id) === key) continue
     S.agentsSent.set(a.id, key)
@@ -351,7 +357,15 @@ async function readCompact($: EngineInterface) {
   const enabled = b?.isAutoCompactEnabled ?? u?.context?.isAutoCompactEnabled
   const at = num(b?.autoCompactThreshold)
   const rawMax = num(b?.rawMaxTokens)
-  if (u) S.compact = enabled && at !== undefined && rawMax !== undefined ? { at, rawMax } : undefined
+  if (u) {
+    const known = enabled && at !== undefined && rawMax !== undefined
+    S.compact = known ? { at, rawMax, source: b?.autocompactSource } : undefined
+  }
+  const settings: Any = await attempt(() => $.settings.read() as Promise<Any>)
+  if (settings) {
+    S.autoCompactWindow = num(settings.autoCompactWindow)
+    S.modelWindows = settings.modelSettings
+  }
 }
 
 async function mainContextSweep($: EngineInterface) {
