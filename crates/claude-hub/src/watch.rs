@@ -14,9 +14,9 @@ use crate::client::{self, Client, Credentials, Update};
 use crate::pairing::Pairing;
 use crate::protocol::{
     Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, FolderCreated,
-    FolderListing, HistoryPage, HubInfo, OpenQuestion, ProjectList, ProjectSessions, PromptImage,
-    Question, QuestionOutcome, ServerMsg, SessionInfo, SessionState, SlashCommandList, StartInfo,
-    StartOptions, StartStatus, UsageInfo,
+    FolderListing, HistoryPage, HubInfo, Notification, OpenQuestion, ProjectList, ProjectSessions,
+    PromptImage, Question, QuestionOutcome, ServerMsg, SessionInfo, SessionState, SlashCommandList,
+    StartInfo, StartOptions, StartStatus, UsageInfo,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -164,6 +164,15 @@ fn board(hub: &HubInfo, seq: u64, sessions: &[SessionState], tz: &TimeZone) -> V
         ));
         agent_tree(&s.agents, tz, &mut out);
         out.push(format!("  rows kept: {}", s.rows.len()));
+        for n in &s.notifications {
+            out.push(format!(
+                "  standing {} {} {} \"{}\"",
+                n.id,
+                kind_name(n),
+                short(&n.session_id),
+                one_line(&n.title, ROW_TEXT_CHARS)
+            ));
+        }
         for q in &s.questions {
             out.push(format!(
                 "  {} {}",
@@ -174,6 +183,31 @@ fn board(hub: &HubInfo, seq: u64, sessions: &[SessionState], tz: &TimeZone) -> V
         }
     }
     out
+}
+
+fn kind_name(n: &Notification) -> String {
+    serde_json::to_value(n.kind)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+fn notification_line(n: &Notification) -> String {
+    let mut line = format!(
+        "notification {} {} {} \"{}\": {}",
+        n.id,
+        kind_name(n),
+        short(&n.session_id),
+        one_line(&n.title, ROW_TEXT_CHARS),
+        one_line(&n.text, ROW_TEXT_CHARS)
+    );
+    if let Some(q) = n.question.as_ref().filter(|q| !q.options.is_empty()) {
+        line.push_str(&format!(" [{}]", q.options.join(" | ")));
+    }
+    if !n.devices.is_empty() {
+        line.push_str(&format!(" for {} devices", n.devices.len()));
+    }
+    line
 }
 
 fn question_head(q: &OpenQuestion) -> String {
@@ -612,10 +646,30 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
     match msg {
         ServerMsg::Snapshot { hub, seq, sessions } => board(hub, *seq, sessions, tz),
         ServerMsg::Event {
-            event: Event::Notification(_) | Event::NotificationWithdrawn { .. },
+            event: Event::Notification(n),
             ..
-        }
-        | ServerMsg::Watching { .. } => Vec::new(),
+        } => vec![notification_line(n)],
+        ServerMsg::Event {
+            event:
+                Event::NotificationWithdrawn {
+                    notification_id,
+                    reason,
+                    ..
+                },
+            ..
+        } => vec![format!("withdrawn {notification_id} {reason}")],
+        ServerMsg::Watching { session_ids } => vec![format!(
+            "watching {}",
+            if session_ids.is_empty() {
+                "-".to_string()
+            } else {
+                session_ids
+                    .iter()
+                    .map(|id| short(id))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            }
+        )],
         ServerMsg::Event { event, .. } => {
             let mut out = vec![event_line(event, now_ms, tz)];
             if let Event::QuestionOpened(q) = event {
@@ -737,7 +791,8 @@ impl Known {
     }
 
     /// `prompt <session> <text>`, `abort <session>`, `note <session> <agent> <text>` or `history
-    /// <session> [<agent>|main] [<before>|-] [<limit>]`, `usage`, ids as a unique start or end (`history`
+    /// <session> [<agent>|main] [<before>|-] [<limit>]`, `usage`, `watch <session> [off]`, `opened
+    /// <session>`, ids as a unique start or end (`history`
     /// also takes a full id the watch hasn't seen), or one of `parse_start`'s; `None` when the line
     /// is none of these. `command_id` is also a start's id.
     pub fn parse(&self, line: &str, command_id: &str) -> Option<Result<ClientMsg, String>> {
@@ -769,6 +824,28 @@ impl Known {
                 }));
             }
             "usage" if rest.trim().is_empty() => return Some(Ok(ClientMsg::Usage)),
+            "watch" => {
+                let words: Vec<&str> = rest.split_whitespace().collect();
+                let (session, watch) = match words.as_slice() {
+                    [session] => (*session, true),
+                    [session, "off"] => (*session, false),
+                    _ => return Some(Err("usage: watch <session> [off]".to_string())),
+                };
+                return Some(
+                    resolve(self.sessions.keys(), session, "session")
+                        .map(|session_id| ClientMsg::Watch { session_id, watch }),
+                );
+            }
+            "opened" => {
+                let session = rest.trim();
+                if session.is_empty() || session.contains(char::is_whitespace) {
+                    return Some(Err("usage: opened <session>".to_string()));
+                }
+                return Some(
+                    resolve(self.sessions.keys(), session, "session")
+                        .map(|session_id| ClientMsg::Opened { session_id }),
+                );
+            }
             "roots" | "ls" | "mkdir" | "start" | "projects" | "sessions" | "resume" => {
                 return Some(self.parse_start(verb, rest, command_id));
             }
@@ -1825,5 +1902,138 @@ mod tests {
             lines(&ServerMsg::History(refused), T0, &tz),
             ["history 01234567 main before u-123456: refused: unknown_row"]
         );
+    }
+
+    fn notification(kind: &str) -> Notification {
+        serde_json::from_value(serde_json::json!({
+            "id": "r1-n3", "session_id": "0123456789abcdef", "kind": kind,
+            "title": "Fix bug", "text": "All\ndone.", "at_ms": T0
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn notification_lines() {
+        let line = |n: Notification| {
+            lines(
+                &ServerMsg::Event {
+                    seq: 1,
+                    event: Event::Notification(n),
+                },
+                T0,
+                &TimeZone::UTC,
+            )
+        };
+        assert_eq!(
+            line(notification("turn")),
+            vec![r#"notification r1-n3 turn 01234567 "Fix bug": All done."#]
+        );
+        let mut n = notification("question");
+        n.text = "Which colour?".into();
+        n.question = Some(crate::protocol::NotificationQuestion {
+            question_id: "q1".into(),
+            options: vec!["Red".into(), "Blue".into(), "Green".into()],
+            multi_select: false,
+        });
+        n.devices = vec!["d1".into(), "d2".into()];
+        assert_eq!(
+            line(n),
+            vec![
+                r#"notification r1-n3 question 01234567 "Fix bug": Which colour? [Red | Blue | Green] for 2 devices"#
+            ]
+        );
+        let withdrawn = ServerMsg::Event {
+            seq: 2,
+            event: Event::NotificationWithdrawn {
+                session_id: "0123456789abcdef".into(),
+                notification_id: "r1-n3".into(),
+                reason: "opened".into(),
+            },
+        };
+        assert_eq!(
+            lines(&withdrawn, T0, &TimeZone::UTC),
+            vec!["withdrawn r1-n3 opened"]
+        );
+        let watching = |ids: &[&str]| ServerMsg::Watching {
+            session_ids: ids.iter().map(|s| s.to_string()).collect(),
+        };
+        assert_eq!(
+            lines(
+                &watching(&["0123456789abcdef", "ffffffff00"]),
+                T0,
+                &TimeZone::UTC
+            ),
+            vec!["watching 01234567 ffffffff"]
+        );
+        assert_eq!(
+            lines(&watching(&[]), T0, &TimeZone::UTC),
+            vec!["watching -"]
+        );
+    }
+
+    #[test]
+    fn a_snapshot_lists_the_standing_notifications() {
+        let msg = ServerMsg::Snapshot {
+            hub: HubInfo {
+                machine: "box".into(),
+                hub_id: "h".into(),
+                run_id: "r".into(),
+                started_ms: T0,
+                version: "1".into(),
+                features: Vec::new(),
+            },
+            seq: 3,
+            sessions: vec![SessionState {
+                info: info(),
+                agents: vec![],
+                rows: vec![],
+                questions: vec![],
+                notifications: vec![notification("notify")],
+            }],
+        };
+        let out = lines(&msg, T0, &TimeZone::UTC);
+        assert_eq!(
+            out.last().unwrap(),
+            r#"  standing r1-n3 notify 01234567 "Fix bug""#
+        );
+    }
+
+    #[test]
+    fn watch_and_opened_resolve_sessions() {
+        let mut known = Known::default();
+        for id in ["0123456789abcdef", "0123ffffffffffff"] {
+            let mut i = info();
+            i.session_id = id.into();
+            known.note(&ServerMsg::Event {
+                seq: 1,
+                event: Event::SessionUpdated(i),
+            });
+        }
+        let parse = |line: &str| known.parse(line, "c1").unwrap();
+        assert_eq!(
+            parse("watch cdef"),
+            Ok(ClientMsg::Watch {
+                session_id: "0123456789abcdef".into(),
+                watch: true
+            })
+        );
+        assert_eq!(
+            parse("watch 0123456 off"),
+            Ok(ClientMsg::Watch {
+                session_id: "0123456789abcdef".into(),
+                watch: false
+            })
+        );
+        assert_eq!(
+            parse("opened ffff"),
+            Ok(ClientMsg::Opened {
+                session_id: "0123ffffffffffff".into()
+            })
+        );
+        assert!(parse("watch 0123").unwrap_err().contains("several"));
+        assert!(parse("watch").unwrap_err().contains("usage"));
+        assert!(parse("watch cdef on").unwrap_err().contains("usage"));
+        assert!(parse("opened").unwrap_err().contains("usage"));
+        assert!(parse("opened zz").unwrap_err().contains("no session"));
     }
 }
