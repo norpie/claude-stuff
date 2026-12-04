@@ -20,7 +20,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: none.
+- Workers: `notify2` stage 3, Android notifications (`briefs/notify2-s3-app.md`), from 19:53.
 
 ## Problems
 
@@ -29,8 +29,8 @@
 
 ## Next
 
-- `notify2` stage 3, the app's notifications: next, after item 23 lands (both change the app's transcript side).
-- `spend`, after item 23: waits on your pick of the header mockups (`/tmp/spend-mock/header.png`).
+- `notify2` stage 4, switching over from `claude-notify`, after stage 3.
+- `spend`: waits on your pick of the header mockups (`/tmp/spend-mock/header.png`).
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
 
@@ -48,9 +48,9 @@
 - `desktop` usage window: active; stages 1–3 done, stage 4 (polish from use) next (`plans/desktop.md`)
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
-- `notify2` notifications through the app: active; stages 1–2 done (S24 checks wait on you), stage 3 next (`plans/notify2.md`)
+- `notify2` notifications through the app: active; stages 1–2 done (S24 checks wait on you), stage 3 in progress (`plans/notify2.md`)
 - `polish` the app from use: active; items 1–23 done; open bits in its log; waits on you to call it done or add more (`plans/polish.md`)
-- `spend` expected usage and per-session cost: draft, after `polish` item 23; mockups wait on you (`plans/PLAN.md`)
+- `spend` expected usage and per-session cost: draft; the header mockups wait on you (`plans/PLAN.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
