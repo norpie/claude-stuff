@@ -346,6 +346,13 @@ html.scanning .screen { display: none; }
 .t-end-btn, .t-cleared { flex: none; border: 1.5px solid var(--rule); border-radius: 8px; background: transparent;
   color: var(--ink-2); font-size: 12.5px; padding: 3px 9px; }
 .t-end-btn { border-color: var(--crit); color: var(--crit); }
+.t-watch { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0;
+  background: transparent; color: var(--ink-3); }
+.t-watch[hidden] { display: none; }
+.t-watch svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round;
+  stroke-linejoin: round; }
+.t-watch.on { color: var(--accent); }
+.t-watch.on svg { fill: currentColor; }
 .t-end-confirm { margin: 0 16px 8px; }
 .t-end-confirm[hidden] { display: none; }
 .img-glyph { flex: none; width: 11px; height: 9px; border: 1.5px solid var(--ink-3); border-radius: 2px; position: relative; }

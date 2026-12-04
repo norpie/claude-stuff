@@ -842,6 +842,7 @@ const Transcript = (() => {
     $("t-end-confirm").hidden = true;
     $("t-end-btn").hidden = true;
     $("t-cleared").hidden = true;
+    $("t-watch").hidden = true;
     $("compose").hidden = true;
     clearImages();
     slash.delete(slashId(key));
@@ -1040,6 +1041,10 @@ const Transcript = (() => {
     $("t-end-btn").hidden = !live;
     if (!live) $("t-end-confirm").hidden = true;
     $("t-cleared").hidden = !(s && main && s.ended && s.cleared_to);
+    const watch = $("t-watch");
+    watch.hidden = !(s && main && s.live && hubHas("notifications"));
+    watch.classList.toggle("on", !!(s && s.watched));
+    watch.setAttribute("aria-pressed", String(!!(s && s.watched)));
   }
 
   function renderCompose() {
@@ -1125,6 +1130,14 @@ const Transcript = (() => {
   $("t-end-go").addEventListener("click", async () => {
     $("t-end-confirm").hidden = true;
     await send({ type: "stop" });
+  });
+  $("t-watch").addEventListener("click", async () => {
+    if (!key || !head) return;
+    try {
+      await invoke("watch", { hubId: key.hub_id, sessionId: key.session_id, on: !head.session.watched });
+    } catch (e) {
+      toast(String(e));
+    }
   });
   $("t-cleared").addEventListener("click", () => {
     const to = head && head.session.cleared_to;

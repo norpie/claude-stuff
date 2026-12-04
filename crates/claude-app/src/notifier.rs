@@ -20,19 +20,17 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
-/// Posts and cancels the Android notifications; the desktop logs them.
+/// Posts and cancels the Android notifications; the desktop only logs them.
 pub async fn show<R: Runtime>(app: &AppHandle<R>, changes: Vec<Change>) {
     for change in changes {
+        log(&match &change {
+            Change::Post(p) => format!("notification post {}: {}", p.tag, p.title),
+            Change::Cancel { tag } => format!("notification cancel {tag}"),
+        });
         #[cfg(target_os = "android")]
         android::show(app, &change).await;
         #[cfg(not(target_os = "android"))]
-        {
-            let _ = app;
-            match &change {
-                Change::Post(p) => log(&format!("notification post {}: {}", p.tag, p.title)),
-                Change::Cancel { tag } => log(&format!("notification cancel {tag}")),
-            }
-        }
+        let _ = app;
     }
 }
 
