@@ -12,7 +12,10 @@ pub mod usage;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use claude_hub::protocol::{Action, Answers, FolderCreated, FolderListing, StartOptions};
+use claude_hub::protocol::{
+    Action, Answers, FolderCreated, FolderListing, ProjectList, ProjectSessions, SlashCommandList,
+    StartOptions,
+};
 use tauri::{Emitter, Manager, State};
 
 use crate::hubs::{BoardView, Hubs, TranscriptKey};
@@ -135,8 +138,40 @@ fn start_session(
     path: String,
     model: Option<String>,
     agent: Option<String>,
+    resume: Option<String>,
 ) -> Result<String, String> {
-    hubs.start_session(&hub_id, &root, &path, model, agent)
+    hubs.start_session(&hub_id, &root, &path, model, agent, resume)
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// The folders with past sessions under the hub's roots.
+#[tauri::command]
+async fn projects(hubs: State<'_, Arc<Hubs>>, hub_id: String) -> Result<ProjectList, String> {
+    hubs.projects(&hub_id).await.map_err(|e| format!("{e:#}"))
+}
+
+/// A project's past sessions.
+#[tauri::command]
+async fn project_sessions(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    root: String,
+    path: String,
+) -> Result<ProjectSessions, String> {
+    hubs.project_sessions(&hub_id, &root, &path)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// The slash commands a session can run.
+#[tauri::command]
+async fn slash_commands(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    session_id: String,
+) -> Result<SlashCommandList, String> {
+    hubs.slash_commands(&hub_id, &session_id)
+        .await
         .map_err(|e| format!("{e:#}"))
 }
 
@@ -241,6 +276,9 @@ pub fn run() {
             list_folder,
             create_folder,
             start_session,
+            projects,
+            project_sessions,
+            slash_commands,
             hub_of_session,
             usage,
             take_link,

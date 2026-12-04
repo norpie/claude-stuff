@@ -11,7 +11,8 @@ use anyhow::{Context, bail};
 use claude_hub::client::{self, Client, Credentials, Update};
 use claude_hub::pairing::Pairing;
 use claude_hub::protocol::{
-    Action, Answers, ClientMsg, FolderCreated, FolderListing, ServerMsg, StartOptions,
+    Action, Answers, ClientMsg, FolderCreated, FolderListing, ProjectList, ProjectSessions,
+    ServerMsg, SlashCommandList, StartOptions,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
@@ -442,7 +443,7 @@ impl Hubs {
             Ok(Ok(msg)) => Ok(msg),
             Ok(Err(_)) => bail!("the connection to {machine} dropped; try again"),
             Err(_) => {
-                bail!("{machine}'s hub didn't answer; it may be older than starting sessions")
+                bail!("{machine}'s hub didn't answer; it may be an older version")
             }
         }
     }
@@ -491,8 +492,48 @@ impl Hubs {
         }
     }
 
-    /// Asks the hub to start a session in a folder. Returns the start's id; how it goes shows in
-    /// the board's `starts`.
+    /// The folders under the hub's roots that have past sessions, most recent first.
+    pub async fn projects(&self, hub_id: &str) -> anyhow::Result<ProjectList> {
+        match self.request(hub_id, Want::Projects).await? {
+            ServerMsg::Projects(list) => Ok(list),
+            other => bail!("unexpected answer {other:?}"),
+        }
+    }
+
+    /// A project's past sessions, most recent first; a refusal is in the answer's `reason`.
+    pub async fn project_sessions(
+        &self,
+        hub_id: &str,
+        root: &str,
+        path: &str,
+    ) -> anyhow::Result<ProjectSessions> {
+        let want = Want::ProjectSessions {
+            root: root.to_string(),
+            path: path.to_string(),
+        };
+        match self.request(hub_id, want).await? {
+            ServerMsg::ProjectSessions(list) => Ok(list),
+            other => bail!("unexpected answer {other:?}"),
+        }
+    }
+
+    /// The slash commands a session can run; `reason` says why when there is no list.
+    pub async fn slash_commands(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+    ) -> anyhow::Result<SlashCommandList> {
+        let want = Want::SlashCommands {
+            session_id: session_id.to_string(),
+        };
+        match self.request(hub_id, want).await? {
+            ServerMsg::SlashCommands(list) => Ok(list),
+            other => bail!("unexpected answer {other:?}"),
+        }
+    }
+
+    /// Asks the hub to start a session in a folder, or to resume a past one of it (`resume`, no
+    /// agent). Returns the start's id; how it goes shows in the board's `starts`.
     pub fn start_session(
         &self,
         hub_id: &str,
@@ -500,6 +541,7 @@ impl Hubs {
         path: &str,
         model: Option<String>,
         agent: Option<String>,
+        resume: Option<String>,
     ) -> anyhow::Result<String> {
         let mut hubs = self.lock();
         let hub = hubs.get_mut(hub_id).context("that machine isn't paired")?;
@@ -509,7 +551,9 @@ impl Hubs {
         let now = now_ms();
         let n = self.command_counter.fetch_add(1, Ordering::Relaxed);
         let start_id = format!("app-start-{now}-{n}");
-        let msg = hub.starts.sending(&start_id, root, path, model, agent, now);
+        let msg = hub
+            .starts
+            .sending(&start_id, root, path, model, agent, resume, now);
         if hub.outbox.send(msg).is_err() {
             hub.starts.not_sent(&start_id);
             bail!("the connection to {} has stopped", hub.machine);

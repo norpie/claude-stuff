@@ -707,6 +707,7 @@ async fn browse_create_and_start_a_session() {
             "proj",
             Some("opus".into()),
             Some("helper".into()),
+            None,
         )
         .unwrap();
     let view = wait_for(&hubs, "the start to launch", |v| {
@@ -737,13 +738,120 @@ async fn browse_create_and_start_a_session() {
     assert!(view.sessions.iter().any(|s| s.session_id == session_id));
 
     // A refused start says why and starts nothing.
-    hubs.start_session(&hub_id, &given, "proj", Some("sonnet".into()), None)
+    hubs.start_session(&hub_id, &given, "proj", Some("sonnet".into()), None, None)
         .unwrap();
     let view = wait_for(&hubs, "the refusal", |v| {
         v.starts.len() == 2 && v.starts[1].state == StartState::Failed
     })
     .await;
     assert_eq!(view.starts[1].reason.as_deref(), Some("unknown_model"));
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn projects_resume_slash_commands_and_images_go_through_the_app() {
+    use claude_app_lib::starts::StartState;
+    use claude_hub::protocol::{Action, PromptImage};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, root, tools) = start_hub_with_root(dir.path()).await;
+    let hubs = Hubs::new(dir.path().join("app"), "test".into());
+    hubs.pair(&payload(&hub).await).await.unwrap();
+    let hub_id = hub.handle.hub_id.clone();
+    let given = root.display().to_string();
+
+    let projects_dir = dir.path().join("projects/-p");
+    std::fs::create_dir_all(&projects_dir).unwrap();
+    let cwd = root.join("proj").display().to_string();
+    std::fs::write(
+        projects_dir.join("res-1.jsonl"),
+        format!(
+            "{{\"type\":\"mode\"}}\n{{\"type\":\"attachment\",\"cwd\":{cwd:?}}}\n{{\"type\":\"user\",\"message\":{{\"content\":\"Earlier work\"}}}}\n"
+        ),
+    )
+    .unwrap();
+
+    // Two requests out at once each get their own answer.
+    let (list, past) = tokio::join!(
+        hubs.projects(&hub_id),
+        hubs.project_sessions(&hub_id, &given, "proj"),
+    );
+    let (list, past) = (list.unwrap(), past.unwrap());
+    assert_eq!(list.projects.len(), 1);
+    assert_eq!(
+        (list.projects[0].path.as_str(), list.projects[0].sessions),
+        ("proj", 1)
+    );
+    assert_eq!(past.sessions[0].session_id, "res-1");
+    assert_eq!(past.sessions[0].title, "Earlier work");
+
+    // A resume start types `--resume` and turns ready on the hello with that id.
+    hubs.start_session(&hub_id, &given, "proj", None, None, Some("res-1".into()))
+        .unwrap();
+    let view = wait_for(&hubs, "the resume to launch", |v| {
+        v.starts.len() == 1 && v.starts[0].state == StartState::Launched
+    })
+    .await;
+    assert_eq!(view.starts[0].resume.as_deref(), Some("res-1"));
+    assert_eq!(view.starts[0].session_id.as_deref(), Some("res-1"));
+    let calls = std::fs::read_to_string(tools.join("tmux.log")).unwrap();
+    assert!(
+        calls.contains("claude --resume res-1 --model haiku"),
+        "{calls}"
+    );
+    let mut said = hello("res-1");
+    said["cwd"] = json!(cwd);
+    said["commands"] = json!(true);
+    post(&hub.socket, "/mod/hello", said).await;
+    wait_for(&hubs, "the resume to be ready", |v| {
+        v.starts[0].state == StartState::Ready && v.starts[0].on_board
+    })
+    .await;
+
+    // The slash list the mod sent.
+    let unsupported = hubs.slash_commands(&hub_id, "res-1").await.unwrap();
+    assert_eq!(unsupported.reason.as_deref(), Some("unsupported"));
+    post(
+        &hub.socket,
+        "/mod/events",
+        json!({"session_id": "res-1", "events": [{"type": "slash_commands", "commands": [
+            {"name": "ping", "description": "Pings", "source": "user"}]}]}),
+    )
+    .await;
+    let slash = hubs.slash_commands(&hub_id, "res-1").await.unwrap();
+    assert_eq!(slash.reason, None);
+    assert_eq!(slash.commands[0].name, "ping");
+
+    // A prompt with an image reaches the mod's poll with the stored path.
+    let sent = Action::Prompt {
+        text: "look".into(),
+        images: vec![PromptImage {
+            media_type: "image/png".into(),
+            data: Some("aGk=".into()),
+            path: None,
+        }],
+    };
+    hubs.command(&hub_id, "res-1", sent).unwrap();
+    let reply = post(&hub.socket, "/mod/poll", json!({"session_id": "res-1"})).await;
+    let path = reply["commands"][0]["images"][0]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(std::fs::read(&path).unwrap(), b"hi");
+    assert_eq!(
+        reply["commands"][0]["text"],
+        json!(format!("look\n[Image: {path}]"))
+    );
+    // One too large is refused by the app before it is sent.
+    let big = Action::Prompt {
+        text: String::new(),
+        images: vec![PromptImage {
+            media_type: "image/svg+xml".into(),
+            data: Some("aGk=".into()),
+            path: None,
+        }],
+    };
+    assert!(hubs.command(&hub_id, "res-1", big).is_err());
     hub.handle.stop().await;
 }
 

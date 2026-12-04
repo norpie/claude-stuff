@@ -462,7 +462,7 @@ impl HubBoard {
             return Err("the session isn't connected to its hub".into());
         }
         match action {
-            Action::Prompt { text, .. } => crate::commands::check_text(text),
+            Action::Prompt { text, images } => crate::commands::check_prompt(text, images),
             Action::Abort => Ok(()),
             Action::Note { agent_id, text } => match s.agents.get(agent_id) {
                 Some(a) if !finished(a) => crate::commands::check_text(text),

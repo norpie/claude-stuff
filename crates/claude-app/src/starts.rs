@@ -23,6 +23,14 @@ pub enum Want {
         path: String,
         name: String,
     },
+    Projects,
+    ProjectSessions {
+        root: String,
+        path: String,
+    },
+    SlashCommands {
+        session_id: String,
+    },
 }
 
 impl Want {
@@ -31,6 +39,9 @@ impl Want {
             Want::Roots => ClientMsg::Roots,
             Want::Folder { root, path } => ClientMsg::Folder { root, path },
             Want::Created { root, path, name } => ClientMsg::CreateFolder { root, path, name },
+            Want::Projects => ClientMsg::Projects,
+            Want::ProjectSessions { root, path } => ClientMsg::ProjectSessions { root, path },
+            Want::SlashCommands { session_id } => ClientMsg::SlashCommands { session_id },
         }
     }
 
@@ -42,6 +53,13 @@ impl Want {
             }
             (Want::Created { root, path, name }, ServerMsg::FolderCreated(c)) => {
                 c.root == *root && c.path == *path && c.name == *name
+            }
+            (Want::Projects, ServerMsg::Projects(_)) => true,
+            (Want::ProjectSessions { root, path }, ServerMsg::ProjectSessions(p)) => {
+                p.root == *root && p.path == *path
+            }
+            (Want::SlashCommands { session_id }, ServerMsg::SlashCommands(l)) => {
+                l.session_id == *session_id
             }
             _ => false,
         }
@@ -104,6 +122,8 @@ struct OwnStart {
     path: String,
     model: Option<String>,
     agent: Option<String>,
+    /// The past session it resumes.
+    resume: Option<String>,
     sent_ms: u64,
     /// The hub run it was sent to; None when not known.
     run_id: Option<String>,
@@ -146,7 +166,7 @@ impl OwnStart {
             path: self.path.clone(),
             model: self.model.clone(),
             agent: self.agent.clone(),
-            resume: None,
+            resume: self.resume.clone(),
         }
     }
 }
@@ -160,6 +180,7 @@ pub struct StartView {
     pub path: String,
     pub model: Option<String>,
     pub agent: Option<String>,
+    pub resume: Option<String>,
     pub state: StartState,
     pub session_id: Option<String>,
     pub tmux_pane: Option<String>,
@@ -182,6 +203,7 @@ pub struct Starts {
 
 impl Starts {
     /// Notes a start about to be sent and returns its message.
+    #[allow(clippy::too_many_arguments)]
     pub fn sending(
         &mut self,
         start_id: &str,
@@ -189,6 +211,7 @@ impl Starts {
         path: &str,
         model: Option<String>,
         agent: Option<String>,
+        resume: Option<String>,
         now_ms: u64,
     ) -> ClientMsg {
         let start = OwnStart {
@@ -197,6 +220,7 @@ impl Starts {
             path: path.to_string(),
             model,
             agent,
+            resume,
             sent_ms: now_ms,
             run_id: self.run_id.clone(),
             info: None,
@@ -274,6 +298,7 @@ impl Starts {
                     path: s.path.clone(),
                     model: s.model.clone(),
                     agent: s.agent.clone(),
+                    resume: s.resume.clone(),
                     state: s.state(),
                     on_board: session_id.as_deref().is_some_and(&on_board),
                     session_id,
@@ -402,7 +427,7 @@ mod tests {
     fn a_start_follows_the_hubs_word() {
         let mut starts = Starts::default();
         starts.set_run("run1");
-        let msg = starts.sending("s1", "/r", "p", Some("haiku".into()), None, 5);
+        let msg = starts.sending("s1", "/r", "p", Some("haiku".into()), None, None, 5);
         assert!(matches!(msg, ClientMsg::Start { ref start_id, .. } if start_id == "s1"));
         assert_eq!(states(&starts), [StartState::Sending]);
 
@@ -435,11 +460,11 @@ mod tests {
     fn unsettled_starts_are_sent_again_to_the_same_run_and_lost_after_a_restart() {
         let mut starts = Starts::default();
         starts.set_run("run1");
-        starts.sending("ready", "/r", "", None, None, 1);
-        starts.sending("refused", "/r", "", None, None, 1);
-        starts.sending("untrusted", "/r", "", None, None, 1);
-        starts.sending("launched", "/r", "", None, None, 1);
-        starts.sending("unheard", "/r", "", None, None, 1);
+        starts.sending("ready", "/r", "", None, None, None, 1);
+        starts.sending("refused", "/r", "", None, None, None, 1);
+        starts.sending("untrusted", "/r", "", None, None, None, 1);
+        starts.sending("launched", "/r", "", None, None, None, 1);
+        starts.sending("unheard", "/r", "", None, None, None, 1);
         starts.apply(&info("ready", StartStatus::Ready, 2));
         starts.apply(&failed("refused", "unknown_model", 2));
         starts.apply(&failed("untrusted", "untrusted", 2));
@@ -473,21 +498,21 @@ mod tests {
         assert!(starts.logged_in("run2").is_empty(), "lost stays lost");
 
         // One sent to the new run is sent again to it.
-        starts.sending("new", "/r", "", None, None, 3);
+        starts.sending("new", "/r", "", None, None, None, 3);
         assert_eq!(ids(starts.logged_in("run2")), ["new"]);
     }
 
     #[test]
     fn a_start_not_handed_over_is_forgotten_and_old_settled_ones_go_first() {
         let mut starts = Starts::default();
-        starts.sending("gone", "/r", "", None, None, 1);
+        starts.sending("gone", "/r", "", None, None, None, 1);
         starts.not_sent("gone");
         assert!(starts.views("h", |_| false).is_empty());
 
-        starts.sending("open", "/r", "", None, None, 1);
+        starts.sending("open", "/r", "", None, None, None, 1);
         for n in 0..KEPT {
             let id = format!("done{n}");
-            starts.sending(&id, "/r", "", None, None, 2);
+            starts.sending(&id, "/r", "", None, None, None, 2);
             starts.apply(&info(&id, StartStatus::Ready, 3));
         }
         let views = starts.views("h", |_| false);

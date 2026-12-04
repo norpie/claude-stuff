@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use claude_hub::protocol::{Action, ClientMsg, CommandInfo, CommandStatus};
+use claude_hub::protocol::{Action, ClientMsg, CommandInfo, CommandStatus, PromptImage};
 use serde::Serialize;
 
 use crate::transcript::{Item, Via};
@@ -13,6 +13,11 @@ use crate::transcript::{Item, Via};
 /// The longest text the hub takes (`claude_hub::state::COMMAND_TEXT_MAX`, behind the library's
 /// `server` feature).
 pub const TEXT_MAX: usize = 100_000;
+/// Images in one prompt, and the most one may be once decoded: the hub's limits
+/// (`claude_hub::server::images`, behind the library's `server` feature).
+pub const IMAGES_MAX: usize = 4;
+pub const IMAGE_BYTES_MAX: usize = 5 * 1024 * 1024;
+const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 /// Commands kept per session; the oldest settled ones go first.
 const KEPT: usize = 64;
 
@@ -77,7 +82,7 @@ impl Command {
 
     fn item(&self) -> Item {
         let (action, text) = match &self.info.action {
-            Action::Prompt { text, .. } => ("prompt", Some(text.clone())),
+            Action::Prompt { text, images } => ("prompt", Some(prompt_row_text(text, images))),
             Action::Abort => ("abort", None),
             Action::Note { text, .. } => ("note", Some(text.clone())),
         };
@@ -213,11 +218,12 @@ impl Commands {
             } else {
                 items.len()
             };
-            if let Action::Prompt { text, .. } = &c.info.action
+            if let Action::Prompt { text, images } = &c.info.action
                 && c.heard
                 && c.info.status != CommandStatus::Refused
+                && let want = prompt_row_text(text, images)
                 && let Some(Item::Prompt { via, .. }) = items[at..].iter_mut().find(|i| {
-                    matches!(i, Item::Prompt { text: t, via: None, .. } if t.trim() == text.trim())
+                    matches!(i, Item::Prompt { text: t, via: None, .. } if t.trim() == want.trim())
                 })
             {
                 *via = Some(Via {
@@ -274,6 +280,52 @@ pub fn waiting_prompts(items: &[Item]) -> usize {
         .count()
 }
 
+/// The text of the row a prompt becomes in the transcript: the prompt, then a line
+/// `[Image: <path>]` per image the hub stored (as the hub hands it to the session). A typed
+/// command (`/x a`) is its own row text.
+pub fn prompt_row_text(text: &str, images: &[PromptImage]) -> String {
+    let mut out = text.trim_end().to_string();
+    for path in images.iter().filter_map(|i| i.path.as_deref()) {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&format!("[Image: {path}]"));
+    }
+    out
+}
+
+/// Checks a prompt as the hub will: a text, or images alone; at most [`IMAGES_MAX`] of the allowed
+/// types, each at most [`IMAGE_BYTES_MAX`] decoded.
+pub fn check_prompt(text: &str, images: &[PromptImage]) -> Result<(), String> {
+    if images.is_empty() {
+        return check_text(text);
+    }
+    if text.len() > TEXT_MAX {
+        return check_text(text);
+    }
+    if images.len() > IMAGES_MAX {
+        return Err(format!("at most {IMAGES_MAX} images"));
+    }
+    for image in images {
+        if !IMAGE_TYPES.contains(&image.media_type.as_str()) {
+            return Err(format!(
+                "{} isn't an image type the hub takes",
+                image.media_type
+            ));
+        }
+        let data = image.data.as_deref().ok_or("an image has no data")?;
+        let padding = data.bytes().rev().take_while(|b| *b == b'=').count();
+        let decoded = (data.len() / 4 * 3).saturating_sub(padding);
+        if decoded == 0 {
+            return Err("an image is empty".into());
+        }
+        if decoded > IMAGE_BYTES_MAX {
+            return Err(format!("an image is over {} MB", IMAGE_BYTES_MAX >> 20));
+        }
+    }
+    Ok(())
+}
+
 /// Checks a command's text as the hub will.
 pub fn check_text(text: &str) -> Result<(), String> {
     if text.trim().is_empty() {
@@ -316,6 +368,71 @@ mod tests {
             text: text.into(),
             images: Vec::new(),
         }
+    }
+
+    fn image(path: Option<&str>, data: Option<&str>) -> PromptImage {
+        PromptImage {
+            media_type: "image/png".into(),
+            data: data.map(Into::into),
+            path: path.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn a_prompt_with_images_gives_way_to_its_row_with_the_image_lines() {
+        let with = Action::Prompt {
+            text: "what is this\n".into(),
+            images: vec![
+                image(Some("/run/a-1.png"), None),
+                image(Some("/run/a-2.png"), None),
+            ],
+        };
+        let mut c = Commands::default();
+        c.apply(&info("c1", with, CommandStatus::Done, 5, 6));
+        c.apply(&info("c2", prompt("/ping a b"), CommandStatus::Done, 7, 8));
+        let row = |text: &str, at: u64| Item::Prompt {
+            id: format!("r{at}"),
+            at_ms: at,
+            text: text.into(),
+            via: None,
+        };
+        let mut items = vec![
+            row(
+                "what is this\n[Image: /run/a-1.png]\n[Image: /run/a-2.png]",
+                6,
+            ),
+            row("/ping a b", 8),
+        ];
+        c.place(&mut items, None);
+        assert_eq!(items.len(), 2, "both gave way to their rows: {items:?}");
+        assert!(
+            items
+                .iter()
+                .all(|i| matches!(i, Item::Prompt { via: Some(_), .. }))
+        );
+        // Without its row, the command shows with the same text.
+        let mut none = Vec::new();
+        c.place(&mut none, None);
+        assert!(matches!(&none[0], Item::Command { text: Some(t), .. }
+            if t == "what is this\n[Image: /run/a-1.png]\n[Image: /run/a-2.png]"));
+    }
+
+    #[test]
+    fn a_prompt_is_checked_for_images_as_the_hub_will() {
+        let ok = image(None, Some("aGk="));
+        assert_eq!(check_prompt("", std::slice::from_ref(&ok)), Ok(()));
+        assert!(check_prompt(" ", &[]).is_err());
+        assert!(check_prompt("x", &vec![ok.clone(); 5]).is_err());
+        let svg = PromptImage {
+            media_type: "image/svg+xml".into(),
+            ..ok.clone()
+        };
+        assert!(check_prompt("x", &[svg]).is_err());
+        assert!(check_prompt("x", &[image(None, None)]).is_err());
+        let big = "A".repeat((IMAGE_BYTES_MAX + 3) / 3 * 4 + 4);
+        assert!(check_prompt("x", &[image(None, Some(&big))]).is_err());
+        let edge = "A".repeat(IMAGE_BYTES_MAX / 3 * 4);
+        assert_eq!(check_prompt("x", &[image(None, Some(&edge))]), Ok(()));
     }
 
     fn waiting(c: &Commands) -> usize {
