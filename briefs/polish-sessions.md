@@ -60,6 +60,101 @@ hubs and apps still talk to each other (additions only, as before). Findings lis
 
 ## Steps
 
-<Yours, before any code.>
+Written 11:20. Protocol rule throughout: additions only (new `ClientMsg`/`ServerMsg` variants, new fields
+with `#[serde(default)]`, skipped when empty), so an older app or hub keeps working; the app treats a reply
+that never comes as "the hub is too old" the way `start_options` does (20 s).
+
+1. **Probe (me, no code).** In a live session against a temp hub from this branch, with the mod switched off
+   and this worktree's `plugins/hub` loaded: (a) does `claude --resume <id>` keep the id (hello with the same
+   `session_id`, same file appended)? and `--continue`? (b) a prompt submitted through the mod that holds an
+   image's path (bare, and `@path`): does Claude read the image (Read tool) and describe it, and does that
+   Read ask for permission in default mode? (c) `$.command.list()` in this build: what it returns (skills?
+   sources?), and does `$.prompt.submit({text: "/foo"})` run `/foo` or send the text to the model; does
+   `$.command.run` run a user command, a skill, a built-in (`/compact`, `/clear`, `/model`)? Ends with the
+   answers in Findings and the design below corrected where they disagree.
+2. **Hub: known projects, past sessions, resume.** Files: `src/protocol.rs`, new `src/server/projects.rs`,
+   `src/server/start.rs`, `src/server/clients.rs`, `src/server/mod.rs`, `src/watch.rs`, `tests/serve.rs`.
+   - `ClientMsg::Projects` → `ServerMsg::Projects(ProjectList { projects: [KnownProject { root, path, name,
+     sessions, last_ms, live }], reason })`: every top-level `*.jsonl` under the projects folder whose
+     session `cwd` (first line that has one) is a folder under a configured root, resolves (`folders::resolve`)
+     and has no hidden component; grouped by cwd, most recent (file mtime) first; `root` as `StartOptions`
+     gives it, `path` under it; `live` = sessions of it on the board now. Sessions with no user prompt left
+     out. `reason`: `off` (no roots).
+   - `ClientMsg::ProjectSessions { root, path }` → `ServerMsg::ProjectSessions(ProjectSessions { root, path,
+     sessions: [PastSession { session_id, title, last_ms, live }], reason })`, most recent first, at most 50;
+     `title` = custom/ai title (`title.rs`), else the first prompt's first line (≤ 120 chars); `live` = on the
+     board and not ended. Reasons as the folder listing's.
+   - The reading is cached per file by (len, mtime), incremental like `TitleReader`, on a blocking thread;
+     the first full read of a big projects folder must not block other clients.
+   - `ClientMsg::Start` gains `resume: Option<String>` (a session id). The hub checks it is a plain id with a
+     transcript whose cwd is that folder (`bad_resume` otherwise) and not live (`live`: the client opens
+     the transcript instead), then types `claude --resume <id>` (model allowed, agent refused with
+     `bad_start`) and waits for the hello with that id (or what step 1 found). `StartInfo` gains `resume`.
+     "Continue" is the app sending the latest session's id; no `--continue`.
+   - `watch`: `projects`, `sessions <root> <path>|-`, `resume <root> <path>|- <id> [<model>]`.
+   - Check: unit tests for the cwd/title/prompt reading and grouping (fixtures of small jsonl files: hidden
+     cwd, outside the roots, no prompt, custom title wins, cache picks up an append); `tests/serve.rs`: list
+     projects and sessions over the WebSocket, a resume start that types `--resume <id>` with the stand-in
+     tmux and turns ready on the hello, refused `live`, `bad_resume`. Lint and `-p claude-hub` tests pass.
+3. **Hub and mod: slash commands.** Files: `src/protocol.rs`, `src/state.rs`, `src/server/mod.rs`,
+   `src/server/clients.rs`, `src/watch.rs`, `tests/serve.rs`, `plugins/hub/hooks/register.ts`.
+   - Mod: after its hello and after each main `turn.complete`, `$.command.list()`; when it changed, a
+     `ModEvent::SlashCommands { commands: [SlashCommand { name, description, source, plugin }] }` in its
+     batch (an older hub keeps the batch: `ModEvent::Unknown`). A prompt whose text is `/<name>[ args]` with
+     `<name>` in that list runs through `$.command.run({ command, args })` and reports `done` when it
+     resolves (or per step 1's findings); other text as now. `MOD_VERSION` 0.5.0.
+   - Hub: the last list per session in `state.rs`; `ClientMsg::SlashCommands { session_id }` →
+     `ServerMsg::SlashCommands(SlashCommandList { session_id, commands, reason })` (`unknown_session`,
+     `unsupported` when the mod never sent one). Leave out of the list what step 1 found doesn't run from
+     the mod.
+   - `watch`: `slash <session>`.
+   - Check: state unit test (stored, replaced, dropped at end); `tests/serve.rs` a batch with the list, then
+     a client's request answered; `unsupported` before. Lint and tests pass.
+4. **Hub and mod: images in a prompt.** Files: `src/protocol.rs`, `src/state.rs`, new `src/server/images.rs`,
+   `src/server/mod.rs`, `src/server/clients.rs`, `src/server/config.rs` (only if a key is needed),
+   `src/watch.rs`, `tests/serve.rs`, `plugins/hub/hooks/register.ts`.
+   - `Action::Prompt` gains `images: Vec<PromptImage>` (`#[serde(default, skip_serializing_if =
+     "Vec::is_empty")]`); `PromptImage { media_type, data: Option<String> (base64, client → hub only), path:
+     Option<String> (set by the hub) }`. At most 4 per prompt; `image/png`, `image/jpeg`, `image/webp`,
+     `image/gif`; at most 5 MB each decoded: otherwise the command is refused `bad_image` / `image_too_big`
+     before anything is stored.
+   - The hub writes each to `$XDG_RUNTIME_DIR/claude-hub/images/` (fallback `<state dir>/images`), dir
+     0700, file 0600, name `<command id>-<n>.<ext>` (sanitised), and drops `data` before the command is
+     kept or broadcast: `CommandInfo` carries paths only. Files older than 24 h are removed at start and on
+     the sweep.
+   - The text handed to the mod: the prompt, then a line per image with its path, in the form step 1 found
+     Claude reads (e.g. `[Image: <path>]`); `ModCommand` also carries `images` (paths) so the mod lets the
+     Read of exactly those paths through in a `tool.check` hook (if step 1 showed the Read asks).
+   - `watch`: `image <session> <file> [<text>]`.
+   - Check: unit tests for decoding, limits, names, modes, cleanup by age; `tests/serve.rs` a prompt with an
+     image: file on disk 0600, `CommandInfo` without the bytes, the mod's poll text with the path; refusals.
+5. **App, Rust side.** Files: `crates/claude-app/src/{hubs.rs,starts.rs,commands.rs,lib.rs,board.rs}`,
+   `tests/hubs.rs`.
+   - `Hubs::projects(hub)`, `project_sessions(hub, root, path)`, `slash_commands(hub, session)` (async, 20 s,
+     matched by echo through `Waiting` like `list_folder`); `start_session` takes `resume`; `command` takes
+     images (`{media_type, data}`) for a prompt, checked against the same limits; the Tauri commands for each.
+   - `commands.rs`: a prompt with images still gives way to its row (the row's text is the prompt plus the
+     path lines); a `/command` prompt gives way to whatever row the run makes (per step 1).
+   - Check: unit tests for the matching; `tests/hubs.rs`: projects and sessions from a real hub over a temp
+     projects folder, a resume start, the slash list after a mod batch, a prompt with an image reaching the
+     poll. Lint and the workspace tests pass.
+6. **App, page.** Files: `crates/claude-app/ui/{start.js,transcript.js,index.html,style.css,app.js}`.
+   - New session: under the machine's roots, its known projects (name, last activity, a live mark) as a
+     list beside "Browse folders"; a project opens its screen: Continue (resumes the latest; opens the
+     transcript when that one is live), the model chips, the past sessions (title, last activity, live
+     mark), each tap a resume (or the transcript when live), then the usual start in that folder. States by
+     look (decision 2): no explanatory sentences.
+   - Composer: an attach button (`<input type=file accept=image/*>`, several), thumbnails with remove;
+     paste of an image into the composer where the WebView gives one; each image scaled on a canvas to at
+     most 1568 px on the long side, JPEG 0.85 (PNG kept when small), refused above 5 MB with a short tag.
+   - Composer: while the text starts with `/` and has no space yet, a menu above it of the session's
+     commands (asked once per open transcript, again on a miss), filtered by prefix then substring, name and
+     description, a tap fills `/<name> `.
+   - Check: the APK builds; the page loads on desktop (`cargo run -p claude-app`) with no console errors.
+7. **On the Note20 (me).** Temp hub with a projects folder of test sessions; screenshots in Findings:
+   a past session resumed and Continue; an image picked and described; the `/` menu and a command run.
+
+Steps 2 to 6 write code (five steps): a `coder` builds them, one step at a time, in its own worktree; I do
+1 and 7, review each step's diff and fast-forward.
 
 ## Findings
