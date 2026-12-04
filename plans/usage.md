@@ -107,6 +107,9 @@ Per limit, from the samples and the token history:
    - [x] A scoped limit without past windows forecasts from the weekly profile (deployed on jupiter)
    - [ ] The backtest beats the linear pace on the recorded API samples (waits on a week of readings, about
      2026-12-06)
+   - [ ] A forecast a burst doesn't inflate: intensity damped over short bursts, or aware of hours the user is
+     away, so one busy evening doesn't read as the week's pace (12-04 01:41 said 107%, 10:51 said 88% with
+     one point used between; `reflections/2026-12-03-hub-and-app.md`). Judged by the backtest.
 5. **Waybar module** (done). `claude-usage waybar` prints the module JSON from the state file, per decision 7; add
    `custom/claude` to `~/.config/waybar/config.jsonc` and its styles. Exit: the module shows in the bar
    with the tooltip, including the blocked and stale cases.
