@@ -2,6 +2,7 @@
 
 ## Finished
 
+- 12-04 19:43 `notify2` stage 2: the hub sends notifications (questions, turn ends in watched or phone-prompted sessions, Claude's `notify`) and withdraws them when settled (`briefs/done/notify2-s2-hub.md`).
 - 12-04 18:23–19:15 `polish` items 14–22: repeats show, unreachable hubs, sent commands as events, finished agents fold, busy after a reconnect, `/clear`, thumbnails, abort stops its Bash, End a session; `/compact`'s summary (`briefs/done/polish-app.md`, `polish-hub.md`).
 - 12-04 12:21 `polish` items 9–13: no `null`, resumed agents show running, who each message is from, one back chain, an agent's own compaction point; image chips (`briefs/done/polish-agents2.md`).
 - 12-04 01:10–11:41 `polish` items 1–8: hint text out, no scrollbars, the queued prompt once, the agent tree with context and tokens, the lead's context, projects and resume, images in a prompt, the `/` menu (`briefs/done/polish-quick.md`, `polish-agents.md`, `polish-sessions.md`).
@@ -18,7 +19,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `notify2` stage 2, hub notifications (`briefs/notify2-s2-hub.md`), from 19:19; `polish` item 23, images Claude reads (`briefs/polish-images.md`), from 19:32.
+- Workers: `polish` item 23, images Claude reads (`briefs/polish-images.md`), from 19:32.
 
 ## Problems
 
@@ -27,13 +28,14 @@
 
 ## Next
 
-- `notify2` stage 3, the app's notifications, after stage 2.
+- `notify2` stage 3, the app's notifications: next, after item 23 lands (both change the app's transcript side).
+- `spend`, after item 23: waits on your pick of the header mockups (`/tmp/spend-mock/header.png`).
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
 
 ## Waiting on you
 
-- Deploy the hub again for items 9–22 (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service runs 3, 5 and 7. Sessions pick up mod 0.7.0 from this checkout when they start or reload plugins. Until then the app's new parts (thumbnails, End, busy after reconnect) aren't offered by your hubs.
+- Deploy the hub again for items 9–22 (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service runs 3, 5 and 7. Sessions pick up mod 0.8.0 from this checkout when they start or reload plugins. Until then the app's new parts (thumbnails, End, busy after reconnect) aren't offered by your hubs.
 - The APK from `main` at 19:16 is on your S24 (installed over Wi-Fi). Check: the polish items, and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off).
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
@@ -45,9 +47,9 @@
 - `desktop` usage window: active; stages 1–3 done, stage 4 (polish from use) next (`plans/desktop.md`)
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
-- `notify2` notifications through the app: active; stage 1 done (S24 checks wait on you), stage 2 in progress (`plans/notify2.md`)
+- `notify2` notifications through the app: active; stages 1–2 done (S24 checks wait on you), stage 3 next (`plans/notify2.md`)
 - `polish` the app from use: active; items 1–22 done, 23 in progress (`plans/polish.md`)
-- `spend` expected usage and per-session cost: draft, after `notify2` stage 2 (`plans/PLAN.md`)
+- `spend` expected usage and per-session cost: draft, after `polish` item 23; mockups wait on you (`plans/PLAN.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29

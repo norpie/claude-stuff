@@ -47,6 +47,7 @@
   hello carries `cleared_from`; `abortTurn` stops the turn's background Bash with `TaskStop`; `runStop` runs
   `/exit`; the `session.compact` hook sends the summary row and the new context; `TERMINAL_ONLY` hides
   terminal-only commands from the slash list.
+  Mod 0.8.0: the `notify` tool (`mcp__hub__notify`), posting to `/mod/notify`.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
@@ -56,9 +57,14 @@
     `ModEvent::Unknown` keeps a later mod's batches readable. Also `Projects`/`ProjectSessions` (`ProjectList`, `KnownProject`,
     `PastSession`), `Start.resume`/`StartInfo.resume`, `SlashCommands` (`SlashCommandList`, `SlashCommand`,
     `ModEvent::SlashCommands`), `Action::Prompt.images` (`PromptImage`), `ModCommand.images`. `Agent.busy`, `HubInfo.features`,
-    `Hello`/`SessionInfo` `cleared_from`, `ClientMsg::Image` → `ServerMsg::Image(ImageData)`, `Action::Stop`.
+    `Hello`/`SessionInfo` `cleared_from`, `ClientMsg::Image` → `ServerMsg::Image(ImageData)`, `Action::Stop`. Notifications: `Notification`, `NotificationKind`,
+    `NotificationQuestion`, `Event::Notification`/`NotificationWithdrawn`, `SessionState.notifications`,
+    `ClientMsg::Watch`/`Opened`, `ServerMsg::Watching`, `NotifyRequest`/`NotifyReply`.
   - `src/state.rs`: sessions, agents, rows (200 per conversation, deduplicated by uuid), the numbered event
-    buffer (2000), liveness sweep; no I/O, every call takes `now_ms`. Also each session's open questions and
+    buffer (2000), liveness sweep; no I/O, every call takes `now_ms`. Each session's standing notifications (`notify`, `opened`;
+    raised on a question opened and on a main turn end for devices that `prompted` or `watch`; withdrawn on the
+    question's close, `opened`, a replacing turn, a cap of 32), `watch`/`watching` per device (memory only),
+    `snapshot_for(device)`. Also each session's open questions and
     the last settled ones (`ask`, `ask_status`, `ask_ended`, `answer`, `AnswerError`); a question is abandoned
     on a dropped ask, a new mod copy's hello, the session's end, or 10 s with no ask. Also each session's
     last 64 commands (`command`, `take_commands`, `take_command_changes`, `recent_commands`); `sweep` refuses
@@ -72,7 +78,7 @@
     `Credentials`, and `Client` (token rotation, reconnect, resume; `outbox()` for messages to the hub); `updated_addresses` (the hub's list from
     `Welcome` replaces the saved one); keepalive in `next` (ping after 10 s of silence, dropped after 15 s more).
   - `src/server/mod.rs`: `serve(Config)`: the mod's HTTP router on a Unix socket (`/mod/hello`, `/mod/events`,
-    `/mod/poll` held 25 s, `/mod/ask` held up to the same and woken by any closed question), the client
+    `/mod/poll` held 25 s, `/mod/ask` held up to the same and woken by any closed question, `/mod/notify`), the client
     listener, sweep and title timers; the address list refreshed every 60 s and sent in `Welcome`;
     `Handle::stop` closes client connections; each session's transcript path from its hellos (kept after
     it ends), `serve_with_projects` (`serve` uses `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`). `/mod/poll` answers at once with pending commands
@@ -98,7 +104,8 @@
     refusing any path outside the session's image folder (`bad_path`).
   - `src/server/clients.rs`: the TLS listener and the per-connection protocol (pair/auth, `Welcome`, resume or
     snapshot, revocation, `answer`, `command` and `history` messages after the login (history read on a blocking
-    thread, two at a time per connection), recent commands after the catch-up); `roots`, `folder`, `create_folder` (blocking threads)
+    thread, two at a time per connection), recent commands after the catch-up; `Watch`, `Opened`, prompts mark the device,
+    notifications filtered per device, `Watching` after the catch-up); `roots`, `folder`, `create_folder` (blocking threads)
     and `start`, with start changes forwarded to every client; the usage after the catch-up and on each change, and
     `usage` answered.
   - `src/server/admin.rs`: `/admin/pair`, `/admin/clients`, `/admin/revoke` on the local socket;
@@ -119,7 +126,8 @@
     `history <session> [<agent>|main] [<before>|-] [<limit>]`, `roots`, `ls <root> [<path>]`,
     `mkdir <root> <path>|- <name>`, `start <root> <path>|- [<model>|-] [<agent>]`;
     `lines()` formats messages. Also `projects`, `sessions <root> <path>|-`,
-    `resume <root> <path>|- <id> [<model>]`, `slash <session>`, `image <session> <file> [<text>]`, `image-get <session> <path>`, `stop <session>`.
+    `resume <root> <path>|- <id> [<model>]`, `slash <session>`, `image <session> <file> [<text>]`, `image-get <session> <path>`, `stop <session>`, `watch <session> [off]`,
+    `opened <session>`; it prints notification, withdrawn and standing lines.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `icons/icon.png` the source of the icons. `tests/fixtures/resumed-agent.jsonl` the mod's hello and batches from a
