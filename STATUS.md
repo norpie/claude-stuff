@@ -1,7 +1,8 @@
-# Status (2026-12-04 18:08)
+# Status (2026-12-04 18:23)
 
 ## Finished
 
+- 12-04 18:23 `polish` items 14, 20–22: repeated messages show, unreachable hubs show, sent commands read as events, finished agents fold (`briefs/done/polish-app.md`).
 - 12-04 12:21 `polish` items 9–13: no `null`, resumed agents show running, who each message is from, one back chain, an agent's own compaction point; image chips (`briefs/done/polish-agents2.md`).
 - 12-04 01:10–11:41 `polish` items 1–8: hint text out, no scrollbars, the queued prompt once, the agent tree with context and tokens, the lead's context, projects and resume, images in a prompt, the `/` menu (`briefs/done/polish-quick.md`, `polish-agents.md`, `polish-sessions.md`).
 - 12-04 11:01 Reflection on the hub and app session landed with its rules: workers spec stages and hand three or more coding steps to a Sonnet `coder`; usage is held back only against the headroom, not the forecast alone (`reflections/2026-12-03-hub-and-app.md`).
@@ -17,7 +18,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `polish-hub` items 15–19 (`briefs/polish-hub.md`), `polish-app` items 14, 20–22 (`briefs/polish-app.md`), both from 18:08.
+- Workers: `polish-hub` items 15–19 (`briefs/polish-hub.md`), from 18:08.
 
 ## Problems
 
@@ -45,7 +46,7 @@
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
 - `notify2` notifications through the app: active; stage 1 done on the Note20, the S24 checks wait on you (`plans/notify2.md`)
-- `polish` the app from use: active; items 1–13 done, 14–22 in progress (stopping sessions now allowed, decision 3) (`plans/polish.md`)
+- `polish` the app from use: active; items 1–14, 20–22 done, 15–19 in progress (stopping sessions now allowed, decision 3) (`plans/polish.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29

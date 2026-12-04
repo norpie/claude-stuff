@@ -127,7 +127,8 @@
     transcript and its deltas, `answer` and `command` (prompt, abort, note) through the client's outbox, `load_older`
     (`ClientMsg::History`, refused as `no_answer` after 20 s), deltas that keep the items at the end (`tail`); `start_options`, `list_folder`, `create_folder`,
     `start_session`, and `BoardView.starts`; each hub's last usage (`Hubs::usage`, `take_usage_change`). Also `projects`, `project_sessions`, `slash_commands`, resume in
-    `start_session`.
+    `start_session`. `HubView.down_since_ms` (the first failure since the last connection); live sessions sort
+    before stale ones.
   - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
     settled questions and this app's answers; the session, agent, inbox and transcript views (project name,
     agent tree, finished agents folded; `SessionView.tree` with every agent, the model and context; an agent
@@ -135,7 +136,10 @@
     retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes.
   - `src/commands.rs`: each session's commands (this app's from sending, every client's from
     `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
-    reconnect. `check_prompt` (image limits) and `prompt_row_text`.
+    reconnect. `check_prompt` (image limits) and `prompt_row_text`. `place` also marks a `Slash` row;
+    `Item::Command.slash` is the event text of a prompt that is a command line.
+  - `src/slash.rs`: typed command lines (`parse`, `line`) and their event text (`describe`: the `/` menu's
+    built-ins, "Ran /<name>" otherwise). Only the main conversation turns a typed `/word` into an event.
   - `src/starts.rs`: starting sessions: `Waiting` (requests the hub answers to this app alone, matched to
     replies by what they echo), `Starts` (this app's starts on one hub, sent again on a login to the same hub
     run, `lost` after a restart), `StartView` (with `on_board`).
@@ -147,13 +151,17 @@
     for the next older page (`ask_older`, skipping rows no transcript has), the merge of a page by uuid
     (`apply_page`); a session with no file yet (`unknown_session`) is at its start. `Speaker` and `from` on `Item::Prompt`/`Item::Report`: a subagent's
     prompts are its supervisor's; messages between agents are prompts from their sender, shown once; a
-    sub-subagent's notice copied into the main queue is left out.
+    sub-subagent's notice copied into the main queue is left out. `Item::Slash`: a command row or a typed
+    `/name args` line in the main conversation, with `via` once a sent command marks it. Queue rows are counted
+    per text and each delivered copy takes one off (`shows`), so a real repeat shows; a `<task-notification>`
+    repeat is always dropped.
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
     the default network, and the logcat lines (tag `claude-app`).
   - `ui/`: the static page (the usage window's palette and fonts, copied); `app.js` home (inbox, board,
     machines), pairing (scan on Android, paste everywhere), routes and links, screens by URL hash for Android's
-    back; `transcript.js` the transcript screen (virtual list, question forms, the composer for prompts
+    back; `sessionState` gives `stale` for a session whose hub is unreachable (`since`, `unreachable`);
+    `transcript.js` the transcript screen (virtual list, question forms, the composer for prompts
     and notes with images (picker, paste, scaled to 1568 px, JPEG 0.85) and the slash menu, abort with its confirmation, command items, older pages asked for near the top with the view held
     still as they land); `start.js` the new-session screens (`#new` machines, roots with a Projects card, a folder with the model,
     agent, start and new-folder forms; `#new/<hub>/p/<root>/<path>` a project: Continue, past sessions, a live
@@ -161,7 +169,8 @@
     (`#usage`: the desktop window's hero, chart, pace and projects copied from
     `crates/claude-usage-app/ui/app.js`, one tab per account, what each machine sent); `agents.js` the agent
     tree (`#agents/<hub>/<session>`: the lead's context against its compaction point, every agent nested with
-    state, run time, model, tokens and context), opened from the transcript header. `go(hash)` in `app.js` keeps one chain, session → tree → agent (push
+    state, run time, model, tokens and context), opened from the transcript header; finished first-level agents fold to one line (`expanded` holds the
+    ones opened). `go(hash)` in `app.js` keeps one chain, session → tree → agent (push
     deeper, back to one below, replace across); `transcript.js` speaker tags and image chips for
     `[Image: <path>]` lines. Each screen scrolls inside
     its own element, since the WebView draws a scrollbar for page scrolling.

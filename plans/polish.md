@@ -49,7 +49,7 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - [x] 13. **An agent's own compaction point.** The tree shows a worker at `/ 467k`, the opus lead's point,
   though `worker.md` sets `autoCompactWindow: 350000`; the mod's estimate reads only the model and the
   user's settings, never the agent's definition.
-- [ ] 14. **A repeated message shows once.** Sending the same text twice in a row shows one prompt. App.
+- [x] 14. **A repeated message shows once.** Sending the same text twice in a row shows one prompt. App.
 - [ ] 15. **Busy state after a reconnect.** A busy lead or agent shows idle or `running` until its next turn
   starts. Hub and app.
 - [ ] 16. **The `/` menu.** It offers commands that only work in the terminal, and `/clear` is missing. Hub and
@@ -59,11 +59,11 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - [ ] 18. **Abort stops the running Bash.** An abort ends the turn, but the Bash it ran keeps going and its
   result starts a new turn. Hub and mod.
 - [ ] 19. **Stop a session** (decision 3). Hub, mod and app.
-- [ ] 20. **A hub that can't be reached shows it.** The board goes stale with no sign today (decision 2: by
+- [x] 20. **A hub that can't be reached shows it.** The board goes stale with no sign today (decision 2: by
   look, not prose). App.
-- [ ] 21. **Sent commands read as what they do.** A sent `/compact` shows as a request to compact, not the
+- [x] 21. **Sent commands read as what they do.** A sent `/compact` shows as a request to compact, not the
   raw command text; the same for other commands. App.
-- [ ] 22. **Collapse finished agents.** A first-level subagent that is done, with all its own subagents done,
+- [x] 22. **Collapse finished agents.** A first-level subagent that is done, with all its own subagents done,
   can be collapsed away in the tree. App.
 
 ## Left open
@@ -78,3 +78,4 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-04 11:55 Items 9–11 from the user, with screenshots; started with the image bubble from 3/5/7's open list (`briefs/polish-agents2.md`).
 - 2026-12-04 12:21 Items 9–13 landed (`briefs/done/polish-agents2.md`), checked on the Note20 against a temp hub. Cause of 10: the hub kept an agent's first `ended_ms` and report after a `SendMessage` resume, so the app counted it finished; a turn start now reopens it. Also: notes to `waiting` agents go through, a session's end closes its agents, an unseen running agent says `running`. Speaker tags on supervisor and agent messages; image chips; one navigation chain; mod 0.6.0 reads an agent definition's `autoCompactWindow` (checked live: Claude Code honours it). Open: thumbnails (no image fetch from the hub), busy state after a reconnect waits for the next turn, a repeated identical message shows once, plugin agents' definitions aren't read, a note to a `waiting` agent not tried live.
 - 2026-12-04 18:07 Items 14–22 from the user and the parked lists; decision 3 (stopping sessions). Two workers: hub-side 15–19 (`briefs/polish-hub.md`), app-side 14, 20–22 (`briefs/polish-app.md`); `notify2` stage 2 after the hub side lands, since both change the protocol and the mod.
+- 2026-12-04 18:23 Items 14, 20–22 landed (`briefs/done/polish-app.md`), checked on the Note20 against two temp hubs. Cause of 14: the app's set of queued texts never emptied, so any later row with a once-queued text was dropped; queue rows now pair with their delivered copies. Finished first-level agents start folded; stale sessions stay in the running list. Open: no compaction row or context change after `/compact` (passed to `polish-hub`), a queue row an abort clears hides the next identical prompt once, a typed `/tmp is full` reads as a command.
