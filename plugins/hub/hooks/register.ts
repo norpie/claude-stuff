@@ -6,7 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 type Any = any
 
-const MOD_VERSION = '0.7.0'
+const MOD_VERSION = '0.8.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -24,6 +24,11 @@ const IMAGE_ALLOW_MS = 24 * 60 * 60 * 1000
 const ABORT_WAIT_MS = 3000
 // Built-in commands that run to the end from a phone; the other built-ins open panels or dialogs
 // in the terminal, or end the session. Bundled skills are `builtin` too and are let through by name.
+const NOTIFY_TOOL = 'mcp__hub__notify'
+const NOTIFY_DESCRIPTION =
+  "Sends a notification to the user's paired phone through the claude-hub on this machine. Use it " +
+  'for something the user should know while away from the terminal (a result, a blocker). The ' +
+  'result says whether a phone is connected now.'
 const PHONE_BUILTINS = new Set(['clear', 'compact', 'context', 'init', 'code-review', 'security-review', 'recap', 'rename'])
 // Commands that run from a phone but do nothing there (they toggle a terminal panel), whatever their source.
 const TERMINAL_ONLY = new Set(['diff'])
@@ -842,6 +847,21 @@ function guarded(fn: () => void) {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
+    await attempt(() =>
+      $.tool.register({
+        name: 'notify',
+        description: NOTIFY_DESCRIPTION,
+        isDeferred: false,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'A short title.' },
+            text: { type: 'string', description: 'What the user should know.' },
+          },
+          required: ['title', 'text'],
+        },
+      }),
+    )
     const id = await attempt(() => $.session.id())
     if (id) S.sid = id
     guarded(() => {
@@ -852,6 +872,27 @@ export const register: Register = on => {
       else if (!S.disabled) $.clock.after(0, () => void announce($))
     })
     return result
+  })
+
+  on('tool.run', { tool: NOTIFY_TOOL }, async ($, e) => {
+    const { title, text } = e as { title?: unknown; text?: unknown }
+    if (typeof title !== 'string' || typeof text !== 'string') return { deny: 'notify needs a title and a text' }
+    if (!S.socketPath) return { deny: 'There is no hub on this machine to send through.' }
+    try {
+      const id = S.sid ?? (await $.session.id())
+      const reply = await post($, '/mod/notify', { session_id: id, title, text })
+      if (!reply.known) return { deny: 'The hub does not know this session yet; try again in a moment.' }
+      const n = Number(reply.devices) || 0
+      return {
+        result:
+          n > 0
+            ? `Sent; ${n} device(s) connected.`
+            : 'Sent; no device is connected now, it will see it when it connects.',
+      }
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err)
+      return { deny: `The notification was not sent: ${why}` }
+    }
   })
 
   on('session.append', async ($, e, next) => {
