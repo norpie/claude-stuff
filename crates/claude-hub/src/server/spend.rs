@@ -193,8 +193,9 @@ fn info(rates: &Rates, own: Vec<&Buckets>, total: Vec<&Buckets>) -> SpendInfo {
     }
 }
 
+/// To 0.001 %: a small agent's share is often under 0.01 %.
 fn round(x: f64) -> f64 {
-    (x * 100.0).round() / 100.0
+    (x * 1000.0).round() / 1000.0
 }
 
 fn convert(f: Figures) -> Spend {
