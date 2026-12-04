@@ -128,3 +128,10 @@ Steps 1 to 5 write code: a `coder` builds them, one step at a time; step 6 is ru
   found at its `tool_use`; the file is fstat-checked, at most 10 MB, sniffed for png/jpeg/gif/webp),
   `conversation_file` shared with `read_history`, `ClientMsg::ToolImage` on a blocking thread with a log line,
   feature `tool_image`, `watch tool-image`. 570 tests, lint clean (coder's run). Reviewed.
+- 19:41 Hub live check (temp hub `/tmp/polish-images`, build of `2c0aac2`, port 47951, `watch --json`; a haiku
+  session in `/tmp/polish-images/root/proj` with the worktree's mod 0.8.0): `Read grad.png` (a 400x240 PNG
+  I made): the live row's result is `"text":"","images":[{"media_type":"image/png","bytes":115366}]` (the
+  field adds about 50 bytes to the row); a history page has the same block; `tool-image <s> <id> 0` gave
+  the PNG, hub log `tool image e4d46ec2 toolu_01[0]: image/png, 115366 bytes in 8 ms` (base64 on the wire,
+  about 154 KB). `features` lists `tool_image`. SendUserFile: not in this session's tools (Haiku said so);
+  see below.
