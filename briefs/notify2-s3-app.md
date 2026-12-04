@@ -154,3 +154,11 @@ Builders: steps 1 to 4 write code, so a `coder` builds them, resumed per step in
 with me (runs on the phone).
 
 ## Findings
+
+### Step 1 (coder), 20:08
+
+`a4c60c8`: `notifications.rs` as specified, 12 tests, 607 pass, lint clean (coder's run). Reviewed. Its
+choices: the store is a JSON array of whole posts; a corrupt file loads empty; cap drops without
+cancelling; `looking` applies to snapshot posts too; kind `other` posts as `notify`; ids in the link not
+percent-encoded (uuids and `toolu_` ids need none). A save error goes to `eprintln!`, which goes nowhere
+on Android: step 2 routes it to `keepalive::log`.
