@@ -1081,6 +1081,7 @@ mod tests {
                 Item::Prompt { .. } => "prompt".into(),
                 Item::Reply { .. } => "reply".into(),
                 Item::Notice { text, .. } => format!("notice:{text}"),
+                Item::Slash { text, .. } => format!("slash:{text}"),
                 Item::Command { action, .. } => format!("command:{action}"),
             })
             .collect();
@@ -1099,7 +1100,7 @@ mod tests {
                 "question:AnsweredInTerminal",
                 "report:true",
                 "reply",
-                "notice:/rename renamed-demo",
+                "slash:Renamed the session to renamed-demo",
                 "notice:Session renamed to: renamed-demo",
             ]
         );

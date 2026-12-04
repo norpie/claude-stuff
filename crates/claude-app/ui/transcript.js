@@ -84,11 +84,12 @@ const Transcript = (() => {
     switch (item.kind) {
       case "tool": return 38;
       case "notice": return 34;
+      case "slash": return 34;
       case "prompt": return 56 + 21 * lines(item.text, 40);
       case "reply": return 24 + 22 * lines(item.text, 44);
       case "agent": return 70 + (item.report ? 22 * lines(item.report, 44) : 0);
       case "report": return 64 + (item.text ? 22 * lines(item.text, 44) : 0);
-      case "command": return item.action === "abort" ? 40 : 76 + 21 * lines(item.text, 40);
+      case "command": return item.action === "abort" || item.slash ? 40 : 76 + 21 * lines(item.text, 40);
       case "question": return item.state === "open"
         ? 140 + item.questions.reduce((n, q) => n + 70 + 52 * (q.options.length + 1), 0)
         : 110 + 30 * item.questions.length;
@@ -421,6 +422,12 @@ const Transcript = (() => {
       h("span", { class: "img-chip" }, h("i", { class: "img-glyph" }), n))) : null };
   }
 
+  function slashLine(it) {
+    const via = it.via ? ` · from ${it.via.mine ? "this phone" : it.via.by || "another device"}` : "";
+    return h("p", { class: "slash-line" }, h("i", { class: "slash-glyph" }, "/"), it.text,
+      h("span", { class: "at" }, clock(it.at_ms) + via));
+  }
+
   const builders = {
     prompt(it) {
       const label = key && key.agent_id ? "Task" : "You";
@@ -495,6 +502,10 @@ const Transcript = (() => {
       return h("div", {}, h("p", {}, it.text || ""));
     },
 
+    slash(it) {
+      return h("div", {}, slashLine(it));
+    },
+
     question(it) {
       return h("div", {}, questionNode(it));
     },
@@ -502,6 +513,9 @@ const Transcript = (() => {
     command(it) {
       const from = it.mine ? "this phone" : it.by || "another device";
       const state = h("p", { class: `cmd-state ${it.state}` }, stateDot(it.state), commandStatus(it));
+      if (it.slash) {
+        return h("div", { class: "cmd-line" }, slashLine({ text: it.slash, at_ms: it.at_ms, via: { mine: it.mine, by: it.by } }), state);
+      }
       if (it.action === "abort") {
         return h("div", { class: "cmd-line" }, `Stop requested from ${from} ·`, state);
       }

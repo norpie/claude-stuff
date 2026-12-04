@@ -5,6 +5,7 @@ pub mod board;
 pub mod commands;
 pub mod hubs;
 pub mod keepalive;
+pub mod slash;
 pub mod starts;
 pub mod transcript;
 pub mod usage;

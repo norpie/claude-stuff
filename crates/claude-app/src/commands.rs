@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::slash;
 use claude_hub::protocol::{Action, ClientMsg, CommandInfo, CommandStatus, PromptImage};
 use serde::Serialize;
 
@@ -81,6 +82,10 @@ impl Command {
     }
 
     fn item(&self) -> Item {
+        let slash = match &self.info.action {
+            Action::Prompt { text, .. } => slash::parse(text).map(|(n, a)| slash::describe(n, a)),
+            _ => None,
+        };
         let (action, text) = match &self.info.action {
             Action::Prompt { text, images } => ("prompt", Some(prompt_row_text(text, images))),
             Action::Abort => ("abort", None),
@@ -91,6 +96,7 @@ impl Command {
             at_ms: self.info.sent_ms,
             action,
             text,
+            slash,
             state: self.state(),
             reason: self.info.reason.clone(),
             by: self.info.by.clone(),
@@ -222,8 +228,19 @@ impl Commands {
                 && c.heard
                 && c.info.status != CommandStatus::Refused
                 && let want = prompt_row_text(text, images)
-                && let Some(Item::Prompt { via, .. }) = items[at..].iter_mut().find(|i| {
-                    matches!(i, Item::Prompt { text: t, via: None, .. } if t.trim() == want.trim())
+                && let typed = slash::parse(&want).map(|(n, a)| slash::line(n, a))
+                && let Some(via) = items[at..].iter_mut().find_map(|i| match i {
+                    Item::Prompt {
+                        text: t,
+                        via: v @ None,
+                        ..
+                    } if t.trim() == want.trim() => Some(v),
+                    Item::Slash {
+                        line,
+                        via: v @ None,
+                        ..
+                    } if typed.as_deref() == Some(line.as_str()) => Some(v),
+                    _ => None,
                 })
             {
                 *via = Some(Via {
@@ -416,6 +433,40 @@ mod tests {
         c.place(&mut none, None);
         assert!(matches!(&none[0], Item::Command { text: Some(t), .. }
             if t == "what is this\n[Image: /run/a-1.png]\n[Image: /run/a-2.png]"));
+    }
+
+    #[test]
+    fn a_sent_command_line_marks_its_slash_row_or_shows_as_the_event() {
+        let slash_row = |at: u64| Item::Slash {
+            id: "r1".into(),
+            at_ms: at,
+            line: "/compact keep notes".into(),
+            text: "Requested compaction: keep notes".into(),
+            via: None,
+        };
+        let mut c = Commands::default();
+        c.apply(&info(
+            "c1",
+            prompt("/compact  keep notes "),
+            CommandStatus::Done,
+            10,
+            12,
+        ));
+        let mut items = vec![slash_row(12)];
+        c.place(&mut items, None);
+        assert_eq!(items.len(), 1);
+        assert!(matches!(&items[0], Item::Slash { via: Some(_), .. }));
+        // A row after it was sent is its row; one from before isn't.
+        let mut same = vec![slash_row(11)];
+        c.place(&mut same, None);
+        assert_eq!(same.len(), 1);
+        let mut before = vec![slash_row(5)];
+        c.place(&mut before, None);
+        assert_eq!(before.len(), 2);
+        let mut none = Vec::new();
+        c.place(&mut none, None);
+        assert!(matches!(&none[0], Item::Command { slash: Some(s), .. }
+            if s == "Requested compaction: keep notes"));
     }
 
     #[test]

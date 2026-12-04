@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::commands::CommandState;
+use crate::slash;
 
 /// The rows the app keeps per conversation, besides older pages loaded for the open transcript:
 /// live rows go on past the hub's cap.
@@ -443,12 +444,25 @@ pub enum Item {
         at_ms: u64,
         text: String,
     },
+    /// A command line the user sent (`/compact`), as the event it caused.
+    Slash {
+        id: String,
+        at_ms: u64,
+        /// The typed line, `/name args`.
+        line: String,
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        via: Option<Via>,
+    },
     /// A command to the session (`prompt`, `abort`) or, in an agent's conversation, a note to it.
     Command {
         id: String,
         at_ms: u64,
         action: &'static str,
         text: Option<String>,
+        /// The event text, when a prompt's text is a command line.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        slash: Option<String>,
         state: CommandState,
         reason: Option<String>,
         /// The device that sent it.
@@ -469,6 +483,7 @@ impl Item {
             | Item::Report { id, .. }
             | Item::Question { id, .. }
             | Item::Notice { id, .. }
+            | Item::Slash { id, .. }
             | Item::Command { id, .. } => id,
         }
     }
@@ -482,6 +497,7 @@ impl Item {
             | Item::Report { at_ms, .. }
             | Item::Question { at_ms, .. }
             | Item::Notice { at_ms, .. }
+            | Item::Slash { at_ms, .. }
             | Item::Command { at_ms, .. } => *at_ms,
         }
     }
@@ -702,6 +718,16 @@ fn parse_message(text: &str) -> Option<(Option<String>, String)> {
     Some((from, body.trim().to_string()))
 }
 
+fn slash_item(id: String, at_ms: u64, name: &str, args: &str) -> Item {
+    Item::Slash {
+        id,
+        at_ms,
+        line: slash::line(name, args),
+        text: slash::describe(name, args),
+        via: None,
+    }
+}
+
 fn user_items(
     row: &Row,
     conversation: Option<&str>,
@@ -779,11 +805,14 @@ fn user_items(
     } else if let Some(name) = tag(trimmed, "command-name") {
         let args = tag(trimmed, "command-args").unwrap_or_default();
         let line = format!("{} {}", name.trim(), args.trim());
-        out.push(Item::Notice {
-            id,
-            at_ms: row.at_ms,
-            text: line.trim().to_string(),
-        });
+        match slash::parse(&line) {
+            Some((name, args)) => out.push(slash_item(id, row.at_ms, name, args)),
+            None => out.push(Item::Notice {
+                id,
+                at_ms: row.at_ms,
+                text: line.trim().to_string(),
+            }),
+        }
     } else if let Some(stdout) =
         tag(trimmed, "local-command-stdout").or_else(|| tag(trimmed, "local-command-stderr"))
     {
@@ -811,6 +840,8 @@ fn user_items(
             at_ms: row.at_ms,
             text: "Interrupted by the user".into(),
         });
+    } else if let Some((name, args)) = slash::parse(trimmed).filter(|_| conversation.is_none()) {
+        out.push(slash_item(id, row.at_ms, name, args));
     } else {
         out.push(Item::Prompt {
             id: format!("{}:0", row.uuid),
@@ -1352,14 +1383,37 @@ mod tests {
         let texts: Vec<String> = items(&c, None, &f.cx())
             .into_iter()
             .map(|i| match i {
-                Item::Notice { text, .. } => text,
+                Item::Notice { text, .. } | Item::Slash { text, .. } => text,
                 other => panic!("{other:?}"),
             })
             .collect();
         assert_eq!(
             texts,
-            ["/rename demo", "Renamed", "Interrupted by the user"]
+            [
+                "Renamed the session to demo",
+                "Renamed",
+                "Interrupted by the user"
+            ]
         );
+    }
+
+    #[test]
+    fn command_rows_and_typed_lines_become_slash_items() {
+        let tags = "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>";
+        let c = conversation(vec![
+            row("a", Role::User, vec![text(tags)]),
+            row("b", Role::User, vec![text("  /compact keep notes\n")]),
+            row("c", Role::User, vec![text("/home/x")]),
+        ]);
+        let f = Fixture::new();
+        let got = items(&c, None, &f.cx());
+        assert!(
+            matches!(&got[0], Item::Slash { id, line, text, via: None, .. }
+            if id == "a" && line == "/compact" && text == "Requested compaction")
+        );
+        assert!(matches!(&got[1], Item::Slash { line, text, .. }
+            if line == "/compact keep notes" && text == "Requested compaction: keep notes"));
+        assert!(matches!(&got[2], Item::Prompt { .. }));
     }
 
     fn agent(id: &str, kind: &str, description: &str) -> Agent {
