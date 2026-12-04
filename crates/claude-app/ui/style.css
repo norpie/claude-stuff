@@ -526,3 +526,6 @@ html.scanning .screen { display: none; }
 .ctx-fig { flex: none; font-size: 12px; color: var(--ink-3); }
 .ag-lead .ctx { justify-content: flex-start; }
 .ag-lead .ctx-bar { max-width: none; }
+.t-ctx .ctx { display: flex; width: 100%; justify-content: flex-start; }
+.t-ctx .ctx-bar { max-width: none; }
+.t-ctx .ctx-fig { margin-left: auto; }
