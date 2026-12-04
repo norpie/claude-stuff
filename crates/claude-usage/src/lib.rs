@@ -4,6 +4,7 @@ pub mod jsonl;
 pub mod mcp;
 pub mod predict;
 pub mod shared;
+pub mod spend;
 pub mod store;
 pub mod view;
 pub mod waybar;

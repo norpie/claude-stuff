@@ -1,0 +1,89 @@
+{
+ "version": 2,
+ "status": "ok",
+ "message": null,
+ "fetched_at": "2026-12-04T19:09:11Z",
+ "last_attempt_at": "2026-12-04T19:09:11Z",
+ "next_poll_at": "2026-12-04T19:14:11Z",
+ "snapshot": {
+  "fetched_at": "2026-12-04T19:09:11Z",
+  "limits": [
+   {
+    "kind": "weekly_all",
+    "group": "weekly",
+    "label": "Weekly, all models",
+    "model": null,
+    "percent": 28.0,
+    "resets_at": "2026-12-09T23:00:00.709078Z",
+    "severity": "normal",
+    "active": true
+   },
+   {
+    "kind": "weekly_scoped",
+    "group": "weekly",
+    "label": "Weekly, Fable",
+    "model": "Fable",
+    "percent": 21.0,
+    "resets_at": "2026-12-09T22:59:59.709302Z",
+    "severity": "normal",
+    "active": false
+   }
+  ],
+  "breakdown": null,
+  "scoped_shares": []
+ },
+ "forecasts": {
+  "weekly_all": {
+   "state": "projected",
+   "resets_at": "2026-12-09T23:00:00Z",
+   "current": 21.0,
+   "expected_at_reset": 56.2,
+   "spread": 17.6,
+   "residuals": 0,
+   "crosses_at": null,
+   "upper_crosses_at": null,
+   "daily_budget": 15.3,
+   "method": "profile",
+   "profile_windows": 4,
+   "borrowed_share": null,
+   "intensity": 1.1,
+   "scale": 0.5,
+   "scale_lower_bound": false,
+   "unattributed": 0.0,
+   "elsewhere": 20.8,
+   "excluded": [],
+   "excluded_until": null,
+   "pace_per_hour": 0.0,
+   "pace_crosses_at": null
+  },
+  "weekly_scoped:Fable": {
+   "state": "projected",
+   "resets_at": "2026-12-09T23:00:00Z",
+   "current": 21.0,
+   "expected_at_reset": 56.2,
+   "spread": 17.6,
+   "residuals": 0,
+   "crosses_at": null,
+   "upper_crosses_at": null,
+   "daily_budget": 15.3,
+   "method": "profile",
+   "profile_windows": 4,
+   "borrowed_share": null,
+   "intensity": 1.1,
+   "scale": 0.25,
+   "scale_lower_bound": false,
+   "unattributed": 0.0,
+   "elsewhere": 20.8,
+   "excluded": [],
+   "excluded_until": null,
+   "pace_per_hour": 0.0,
+   "pace_crosses_at": null
+  }
+ },
+ "factors": {
+  "fable": 2.0
+ },
+ "resets": {},
+ "ingest": null,
+ "shared": null
+}

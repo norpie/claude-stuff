@@ -228,8 +228,9 @@ impl Ingester {
                 break;
             }
             offset += n as u64;
-            match serde_json::from_slice::<Line>(&line) {
-                Ok(parsed) => self.count(parsed, pending),
+            match parse_line(&line) {
+                Ok(Some(response)) => self.count(response, pending),
+                Ok(None) => {}
                 Err(_) => batch.malformed_lines += 1,
             }
         }
@@ -237,53 +238,98 @@ impl Ingester {
         Ok(())
     }
 
-    fn count(&mut self, line: Line, pending: &mut Pending) {
-        if line.kind.as_deref() != Some("assistant") {
-            return;
+    fn count(&mut self, response: Response, pending: &mut Pending) {
+        let project = response
+            .cwd
+            .as_deref()
+            .and_then(|cwd| self.projects.get(cwd));
+        let seen = self
+            .seen
+            .entry(response.key)
+            .or_insert_with(|| Seen::new(response.minute));
+        let minute = seen.minute;
+        for (model, delta) in seen.absorb(response.counts) {
+            pending
+                .entry((minute, model, project.clone()))
+                .or_default()
+                .add(&delta);
         }
-        let (Some(timestamp), Some(message)) = (line.timestamp, line.message) else {
-            return;
-        };
-        let (Some(id), Some(model), Some(usage)) = (message.id, message.model, message.usage)
-        else {
-            return;
-        };
-        if model == "<synthetic>" {
-            return;
-        }
+    }
+}
 
-        let mut by_model: BTreeMap<String, Counts> = BTreeMap::new();
-        match usage.iterations.as_deref() {
-            Some(iterations) if !iterations.is_empty() => {
-                for it in iterations {
-                    let m = it.model.clone().unwrap_or_else(|| model.clone());
-                    by_model.entry(m).or_default().add(&it.counts());
-                }
-            }
-            _ => {
-                by_model.insert(model, usage.top.counts());
+/// One assistant response as a transcript line reports it. A response streams as several lines
+/// that repeat its counts, so lines with the same `key` are one response.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    /// `"<message.id> <requestId>"`.
+    pub key: String,
+    /// The minute of the line's timestamp.
+    pub minute: Timestamp,
+    /// Tokens per model, from `iterations` when there are some, else the top level.
+    pub counts: BTreeMap<String, Counts>,
+    pub cwd: Option<String>,
+}
+
+/// The response a line reports; `None` for lines that aren't assistant responses with usage
+/// (and for `<synthetic>` ones), `Err` when the line isn't valid JSON.
+pub fn parse_line(line: &[u8]) -> Result<Option<Response>, serde_json::Error> {
+    Ok(response(serde_json::from_slice::<Line>(line)?))
+}
+
+fn response(line: Line) -> Option<Response> {
+    if line.kind.as_deref() != Some("assistant") {
+        return None;
+    }
+    let (timestamp, message) = (line.timestamp?, line.message?);
+    let (id, model, usage) = (message.id?, message.model?, message.usage?);
+    if model == "<synthetic>" {
+        return None;
+    }
+
+    let mut counts: BTreeMap<String, Counts> = BTreeMap::new();
+    match usage.iterations.as_deref() {
+        Some(iterations) if !iterations.is_empty() => {
+            for it in iterations {
+                let m = it.model.clone().unwrap_or_else(|| model.clone());
+                counts.entry(m).or_default().add(&it.counts());
             }
         }
+        _ => {
+            counts.insert(model, usage.top.counts());
+        }
+    }
+    Some(Response {
+        key: format!("{id} {}", line.request_id.unwrap_or_default()),
+        minute: floor_minute(timestamp),
+        counts,
+        cwd: line.cwd,
+    })
+}
 
-        let project = line.cwd.as_deref().and_then(|cwd| self.projects.get(cwd));
-        let key = format!("{id} {}", line.request_id.unwrap_or_default());
-        let seen = self.seen.entry(key).or_insert_with(|| Seen {
-            minute: floor_minute(timestamp),
+impl Seen {
+    pub fn new(minute: Timestamp) -> Self {
+        Self {
+            minute,
             counts: BTreeMap::new(),
-        });
-        for (model, counts) in by_model {
-            let before = seen.counts.get(&model).copied().unwrap_or_default();
+        }
+    }
+
+    /// Takes a line's counts for this response: per model the largest seen so far (a streamed
+    /// response repeats and grows its counts). Returns what each model gained, leaving out
+    /// models that gained nothing.
+    pub fn absorb(&mut self, counts: BTreeMap<String, Counts>) -> Vec<(String, Counts)> {
+        let mut gained = Vec::new();
+        for (model, counts) in counts {
+            let before = self.counts.get(&model).copied().unwrap_or_default();
             let after = before.max(&counts);
             let delta = after.minus(&before);
             if delta.is_zero() {
                 continue;
             }
-            pending
-                .entry((seen.minute, model.clone(), project.clone()))
-                .or_default()
-                .add(&delta);
-            seen.counts.insert(model, after);
+            self.counts.insert(model.clone(), after);
+            gained.push((model, delta));
         }
+        gained
     }
 }
 
@@ -366,7 +412,7 @@ pub fn totals_by_model<'a>(
     totals
 }
 
-fn floor_minute(t: Timestamp) -> Timestamp {
+pub(crate) fn floor_minute(t: Timestamp) -> Timestamp {
     let s = t.as_second();
     Timestamp::from_second(s - s.rem_euclid(60)).expect("a minute start is in range")
 }
