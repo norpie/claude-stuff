@@ -162,3 +162,13 @@ choices: the store is a JSON array of whole posts; a corrupt file loads empty; c
 cancelling; `looking` applies to snapshot posts too; kind `other` posts as `notify`; ids in the link not
 percent-encoded (uuids and `toolu_` ids need none). A save error goes to `eprintln!`, which goes nowhere
 on Android: step 2 routes it to `keepalive::log`.
+
+### Step 2 (coder), 20:17
+
+`529a4dc`: `Hubs::{set_foreground, take_notification_changes, repost, answer_choice, watch}`, `Choice`,
+`HubKey.watching`, `SessionView.watched`, the store's errors to logcat; 3 wire tests in `tests/hubs.rs`
+(notify then `Opened` cancels, foreground suppression; watch on and off; a question's post with buttons
+answered by `answer_choice` and cancelled). 610 pass, lint clean (coder's run). Reviewed. Its choices:
+`watched` changes only on the hub's `Watching` reply; `looking` read before the hubs lock (lock order with
+`open_transcript`); a hub loaded from saved credentials gets its `run_id` at its first `Welcome`, without a
+resend. Not tested: `repost`, the re-watch after a hub restart (checked live in step 5).
