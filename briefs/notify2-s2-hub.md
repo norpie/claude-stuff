@@ -164,3 +164,77 @@ per-device snapshot and filtering, `/mod/notify` (`devices` counts distinct conn
 `notifications` feature. Two new wire tests; 586 pass, lint clean (coder's run). Reviewed. Note for stage
 3: a client that reads the login's messages in a fixed order meets `Watching` between the catch-up and
 `Usage` (`serve.rs`'s `next_msg` now skips it); the app parses by type, and old apps skip it.
+
+### Steps 4 and 5 (coder), 19:33
+
+`7c0b82f` (`watch`: `watch <s> [off]`, `opened <s>`, the notification, withdrawn, watching and standing
+lines; 3 tests) and `65cc71b` (the mod's `notify` tool, 0.8.0; errors as `{deny}`). I moved the notify
+constants off the built-ins' comment and made the tool name `$.session.id()` rather than `S.sid` (stale
+after a `/clear`): `18b4c3f`. Final: lint clean, 589 tests pass (my run, 19:40).
+
+### Live run, 19:35 to 19:40 (Claude Code in tmux, haiku, manual mode)
+
+Temp hub `/tmp/notify2-s2` (debug build of `18b4c3f`, 127.0.0.1:47961, own socket and state dir), `watch`
+paired as `w1`, a session in `root/proj` with the worktree's mod (0.8.0), user's mod off. Logs:
+`/tmp/notify2-s2/{hub,watch,watch2,watch-old}.log`.
+
+- **Turn.** Unwatched, prompted in the terminal: nothing. `watch` on, terminal prompt: `n1 turn "Apple":
+  banana for 1 devices` (the turn's text arrived before its `turn_end`). Watch off, prompt from `watch`:
+  `n1` withdrawn `replaced`, `n2 ... cherry`. Next terminal prompt (neither): nothing. `opened`: `n2`
+  withdrawn `opened`.
+- **Notify.** Asked Claude to call it: manual mode asked permission once (bypass mode won't), result
+  `Sent; 1 device(s) connected.`, `n3 notify "Build done": All 589 tests pass.`
+- **Question.** `n4 question "Apple": Pick a fruit [Apple | Pear | Plum]`, answered in the terminal: `n4`
+  withdrawn `settled` in the same second. `n5 ... [Red | Blue]` answered from `watch`: withdrawn `settled`.
+- **Reconnect.** SIGUSR1: `resumed from 73 to 73 (0 events)`, nothing again. `watch` killed, `/mod/notify`
+  by curl with no client (`devices: 0`), `watch` restarted: snapshot with `standing n3` and `standing n6`.
+- **Older peers.** `main`'s `watch` (a6ab52c) paired as a second device: board and events as before, the
+  notification events skipped silently, later rows and turns shown. `/mod/notify` then answered `devices:
+  2`. A second session with `main`'s mod (0.7.0): question `n8` arrived and was withdrawn on the answer from
+  `watch`; a prompt from `watch` gave turn `n9`. So the hub-side kinds need no mod change; only `notify` does.
+
+Everything started was stopped by PID (hub, both watches, fifo writer, tmux server on its own socket);
+the two `~/.claude/projects/-tmp-notify2-s2-*` folders deleted.
+
+## Findings
+
+**The protocol as built** (`protocol.rs`): `Notification {id, session_id, kind (question|turn|notify,
+unknown → other), title, text, at_ms, question?: {question_id, options (labels, one-question asks only),
+multi_select}, devices (empty = all)}`; `Event::Notification`, `Event::NotificationWithdrawn {session_id,
+notification_id, reason: settled|replaced|opened|dropped}`; `SessionState.notifications` (standing, for
+that device); `ClientMsg::Watch {session_id, watch}`, `ClientMsg::Opened {session_id}`;
+`ServerMsg::Watching {session_ids}` (after each `Watch`, and after the login's catch-up, before `Usage`);
+`POST /mod/notify {session_id, title, text}` → `{known, notification_id, devices}`; feature
+`notifications`. Ids `<run_id>-n<k>`.
+
+**Choices where the decisions are silent**: numbered events, so resume gives exactly what was missed and a
+snapshot gives the standing set; turn notifications targeted at the devices that prompted since the last
+main turn end or watch the session, filtered per connection by the hub; no turn notification for
+`aborted` or for subagent turns; one standing turn notification per session (the next replaces it);
+`opened` withdraws turn and notify ones, not questions; 32 standing per session; watches in memory only
+(lost on a hub restart; the app can resend from what it shows); a removed session takes its notifications
+(with `SessionRemoved`), watches and prompts. Answering a question from a device does not count as
+prompting: the turn that goes on after it notifies only a watcher. Worth a look by the lead/user.
+
+**For `docs/code.md`**:
+- `protocol.rs`: + `Notification`, `NotificationKind`, `NotificationQuestion`, `Event::Notification`/
+  `NotificationWithdrawn`, `SessionState.notifications`, `ClientMsg::Watch`/`Opened`,
+  `ServerMsg::Watching`, `NotifyRequest`/`NotifyReply`.
+- `state.rs`: + each session's standing notifications (`notify`, `opened`, raised on a question opened and
+  on a main turn end for devices that `prompted` or `watch`; withdrawn on a question's close, `opened`, a
+  replacing turn, the cap of 32), `watch`/`watching` per device, `snapshot_for(device)`.
+- `server/mod.rs`: + `/mod/notify`. `server/clients.rs`: + `Watch`, `Opened`, prompts mark the device,
+  notifications filtered per device, `Watching` after the catch-up.
+- `watch.rs`: + `watch <session> [off]`, `opened <session>`, notification/withdrawn/standing lines.
+- Mod (`plugins/hub`, 0.8.0): the `notify` tool (`mcp__hub__notify`).
+
+**For stage 3**: show `Event::Notification`s that are new; treat a snapshot's `notifications` as the
+standing set (show those not yet shown, keyed by id, and cancel shown ones no longer listed); cancel on
+`NotificationWithdrawn` and on `SessionRemoved`; send `Opened` when a session's screen opens and `Watch`
+from a toggle (state from `Watching`); answer a question through the existing `ClientMsg::Answer` with
+`question.question_id`. The app should persist shown ids across restarts, since a snapshot cannot tell
+it which it has shown.
+
+**Open**: watches aren't persisted; `notify` needs a permission in manual mode (the mod could allow it in
+`tool.check`); polish-images also edits `protocol.rs`, `clients.rs`, `mod.rs`, `watch.rs` and bumps
+`MOD_VERSION` — whichever lands second rebases and takes the next free version (lead's note, 19:3x).
