@@ -95,7 +95,7 @@ The tests pass with no failures; any failure is real. There are no known skips.
 
 - **The test phone** (a Note20, on adb by USB or Wi-Fi) goes through `flock /tmp/note20.lock`, so agents queue
   instead of colliding. Pick it with `ANDROID_SERIAL`. Every app change is checked on it before it lands.
-- **The user's own phone** (an S24, on adb over Wi-Fi at `192.168.1.115` when reachable) is never used for
+- **The user's own phone** (an S24, on adb over Wi-Fi at `192.168.1.105` when reachable) is never used for
   tests. Only the lead installs on it: the APK built from `main` once a batch has landed and passed on the
   Note20, nothing else (no pairing with test hubs, no screenshots, no uninstall). If it can't be reached, the
   install goes under Waiting on you.

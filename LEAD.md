@@ -47,7 +47,7 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
 - **A landing that changes something installed** (a service, a plugin, an app on a device) puts the steps
   that deploy it into `STATUS.md`'s Waiting on you in the same commit, so the user's installed copy doesn't
   lag behind what agents test against. The app is the exception when the S24 answers on adb over Wi-Fi
-  (`adb connect 192.168.1.115:<port>`): once a batch has landed and passed on the Note20, the lead builds the
+  (`adb connect 192.168.1.105:<port>`): once a batch has landed and passed on the Note20, the lead builds the
   APK from `main` and installs it there with `ANDROID_SERIAL` set to the S24's address, then disconnects. Only
   if the S24 doesn't answer does the install go to Waiting on you.
 - **A change of defaults** (a new default that changes what the program loads, keeps or caches) gets one
