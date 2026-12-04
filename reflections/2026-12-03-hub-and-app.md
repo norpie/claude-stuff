@@ -130,27 +130,38 @@ a chore spends roughly half the Opus output and a third of the cache reads. That
 
 **Causes, in short:**
 
-1. The rule has no test. "Several steps across many files" leaves the lead to judge each time, and nothing makes
+1. The call sits with the wrong agent. A brief says what to build and how it is checked; the steps, the files
+   and their number come out of the worker's reading of the code. The lead sized each stage from the brief's
+   wording, before anyone had looked, and the workers had no say.
+2. The rule has no test. "Several steps across many files" left the lead to judge each time, and nothing made
    it judge.
-2. Silence means "not large". The lead had to say "large" to get the split; leaving it out cost nothing and
+3. Silence meant "not large". The lead had to say "large" to get the split; leaving it out cost nothing and
    got no notice.
-3. The worker can't escalate. Even a worker whose own plan has six steps across ten files is told to wait for
-   the lead's mark.
-4. The 17:32 compaction came straight after the rule was written. The lead applied it to the two stages it
+4. Unmarked workers wrote no spec at all, so nobody saw that hub s7 or app s3 had as many steps as hub s1.
+5. The 17:32 compaction came straight after the rule was written. The lead applied it to the two stages it
    started right then. From 18:40 on it was writing briefs from the previous ones, where the Role line no longer
    carried the mark. This part is a guess: the transcript gives no reason.
 
+**The chore role didn't fit either.** `chore` is for any well-specified change, so a worker using it for its
+steps had to spell out the protocol in each call: rebase onto my branch, do only this step, report and wait.
+The hub s1 and s2 workers did; the lead's 17:31 rule told them to.
+
 ## Proposed changes
 
-These need the user's go-ahead before they are made.
+1–3 are drafted on this branch (`coder.md`, `worker.md`, `chore.md`, LEAD.md, AGENTS.md, the brief template,
+and the hook renamed to `spawn-helpers-only.sh` so workers may start a coder), in this repo and `workflow/`.
+4–10 need the user's go-ahead.
 
-1. **Large is the default** for implementation stages, as "every worker stage" offered. A stage goes to one
-   worker alone only when the lead writes why in the brief's Role line ("single worker: one file, about 100
-   lines"). The template's Role line gets a required size field, so a missing one shows.
-2. **A test the lead can apply:** large when the stage touches two or more components (crate, mod, UI, nix) or
-   the brief lists three or more deliverables.
-3. **The worker may escalate:** if its own spec has three or more steps, it runs a chore even when the stage
-   wasn't marked, and says so in the log.
+1. **The worker decides, after writing the spec.** Every implementation worker writes its brief's Steps before
+   any code. Three or more steps that write code go to a coder; fewer, probes, and work that is mostly runs and
+   finding causes stay with the worker. The Steps' last line says which and why.
+2. **The lead doesn't size stages.** It overrides the worker in the brief, with the reason, only for what the
+   worker can't see: usage above pace, or a shared resource such as the test phone.
+3. **A `coder` agent** (Sonnet, own worktree, no Agent tool) built for this. It knows the protocol itself: on
+   each step it rebases onto the worker's branch, does only that step in its files, runs the step's check and the
+   lint, commits, and reports the output without diagnosing it. It stops on a missing file, an unsettled choice,
+   a check still failing after two fixes, or a spec that contradicts the code. The worker's call shrinks to the
+   brief's path, its branch and a step number. `chore` loses its step paragraph and stays for one-off changes.
 4. **Waiting notices:** no reply to the agent and no line to the user; the lead ends the turn.
 5. **The lead's address:** `worker.md` and spawn prompts say to message the lead with `SendMessage` to `main`.
 6. **Landing back-to-back branches** that touch a shared type: run the lint and tests on the rebased second
