@@ -48,6 +48,9 @@ that `AGENTS.md` and wins where the two differ. **The lead** (the session that t
 
 - The lint and tests are the ones in `AGENTS.md`'s command table, run for changes to the code and build files
   it lists. A change that touches none of these (notes, agent definitions, scripts, config) skips them.
+- **A script the workflow runs** (a queue, a lock wrapper, a check-in) is committed on a branch and used once
+  for real before it reaches `main`. In tandem six script commits went straight to `main` on 2026-11-30, two of
+  them fixing the first, and on 2026-12-02 a compression script needed a fix four minutes after landing.
 - From a worktree under `.claude/worktrees/`, relative paths that leave the repo don't reach what they do from
   the main checkout: write them in full.
 

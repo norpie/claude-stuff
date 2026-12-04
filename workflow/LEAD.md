@@ -40,8 +40,9 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   pass alone and fail together when one adds a field the other's tests build by hand.
 - **Nothing reaches `main` without the lint and the full tests**, the lead's own commits included: nobody
   reviews those. This is for changes to the code and its build files (the list is in `AGENTS.md`); a change
-  that touches none of these (notes, agent definitions, scripts, config) skips them. In tandem, code commits
-  made straight to `main` needed two more commits to fix the first.
+  that touches none of these (notes, agent definitions, config) skips them; scripts are used once for real on
+  their branch first (`RULES.md`). In tandem, code commits made straight to `main` needed two more commits to
+  fix the first.
 - Once a branch is landed and the tests pass on `main`, the lead removes its worktree and branch
   (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`, which refuses a branch
   not in `main`). A worktree still locked by a running agent is left until that agent ends. Before removing
@@ -77,7 +78,8 @@ defined in `~/.claude/agents/` with their model, effort and isolation, so spawni
   scoped work leaves none for the hard faults later.
 - **Check-ins stay with the lead**: the `git status`, `git diff --name-only` and `git log` calls are cheap and
   its context holds them. Logs and large files go to `triage`, and slow tests and notes on a landing branch to
-  a `chore`.
+  a `chore`. So does a full poll for the user of what each agent is up to, which reads every worktree and
+  brief.
 - **Stages are specced by the worker and built by a coder.** Every implementation worker writes its spec into
   the brief's Steps before any code and decides from it whether a `coder` (Sonnet) builds them: three or more
   steps that write code go to one, while probes and work that is mostly runs and finding causes stay with the worker
@@ -93,7 +95,9 @@ defined in `~/.claude/agents/` with their model, effort and isolation, so spawni
   inconclusive series (results within each other's spread, or a series spoilt by a build or a hang), is parked
   with its numbers in its brief.
 - **A strategist is called, not kept running.** Each call starts from its last answer and the work since. Its
-  ranking is a direction, not a staffing plan: the role for each item still follows the item's kind.
+  ranking is a direction, not a staffing plan: the role for each item still follows the item's kind. It runs
+  at high effort; max is for when a previous strategy proved wrong. In tandem one at max cost about 7% of the
+  weekly limit.
 - **Stuck work** goes to the `investigator`, the lead's own included: when the lead sees a sign (listed in
   `AGENTS.md`) it writes the brief instead of trying one more run or fix, and checks the write-up and commits
   that come back before acting on them.
@@ -117,6 +121,10 @@ The lead's judgement, with no fixed number. It weighs:
   forecast's figure alone is never the reason, since a busy evening inflates it. When the lead does hold work
   back, it writes the figures it compared into `STATUS.md`. The size still follows the problem, so easy work
   never goes to an expensive role to use up usage.
+- **Fable is a budget of its own**: half of the weekly plan (renewed Thursdays 00:00 UTC), at about 2.3 times
+  Opus's cost a token, so about a fifth of what the plan buys in Opus. Spread it to the renewal by the usage
+  tool's Fable figures: in tandem its half once lasted about 23 agent-hours, spent in one day with several
+  running at once. Once it runs out, the `-fallback` roles take its briefs.
 - **The shared resource's queue**, where there is one: agents whose answers come from runs add nothing once the
   resource is saturated. Add one when it sits idle between runs, hold when the job at the back waits long.
 - **Code-only work** doesn't compete for the resource: a ready item gets a worker whenever usage allows and its
