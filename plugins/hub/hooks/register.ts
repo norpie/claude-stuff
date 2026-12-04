@@ -6,7 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 type Any = any
 
-const MOD_VERSION = '0.5.0'
+const MOD_VERSION = '0.6.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -159,23 +159,62 @@ function agentUsage(a: Any): Any {
 
 // Where an agent compacts: the main loop's threshold, moved by how far the agent's window is below the
 // raw maximum the threshold was measured against.
-function agentCompactAt(window: number | undefined, model: unknown): number | undefined {
+function agentCompactAt(window: number | undefined, model: unknown, defWindow?: number): number | undefined {
   if (!S.compact || window === undefined) return undefined
   const { at, rawMax, source } = S.compact
   const id = typeof model === 'string' ? model.replace(/\[.*\]$/, '') : undefined
   const configured =
     source === 'env' ? rawMax : (num(S.modelWindows?.[id ?? '']?.autoCompactWindow) ?? S.autoCompactWindow)
-  return Math.min(window, configured ?? window) - (rawMax - at)
+  return Math.min(window, configured ?? window, defWindow ?? Infinity) - (rawMax - at)
 }
 
-function agentContext(a: Any): Any {
+// An agent definition's own `autoCompactWindow`, which only lowers the agent's window.
+function frontmatterWindow(text: string): number | undefined {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
+  const w = m && /^autoCompactWindow:\s*(\d+)\s*$/m.exec(m[1])
+  return w ? Number(w[1]) : undefined
+}
+
+async function readDefinitionWindow($: EngineInterface, type: string, agentCwd: string | undefined) {
+  const cwd = agentCwd ?? (await attempt(() => $.session.cwd()))
+  const root = (await attempt(() => $.session.repo()))?.root
+  const dirs: string[] = []
+  for (let dir = cwd; dir; ) {
+    dirs.push(`${dir}/.claude/agents`)
+    const parent = dir.replace(/\/[^/]*$/, '')
+    if (dir === root || parent === dir) break
+    dir = parent
+  }
+  const home = await attempt(() => $.env.get('HOME'))
+  const config = (await attempt(() => $.env.get('CLAUDE_CONFIG_DIR'))) || (home ? `${home}/.claude` : undefined)
+  if (config) dirs.push(`${config}/agents`)
+  for (const dir of dirs) {
+    const text = await attempt(() => $.fs.read(`${dir}/${type}.md`))
+    if (typeof text === 'string') return frontmatterWindow(text)
+  }
+  return undefined
+}
+
+function definitionWindow($: EngineInterface, a: Any): Promise<number | undefined> {
+  const type = String(a.type ?? '')
+  if (!type || type.includes(':') || type.includes('/')) return Promise.resolve(undefined)
+  const key = JSON.stringify([type, a.cwd ?? null])
+  let found = S.definitionWindows.get(key)
+  if (!found) {
+    found = readDefinitionWindow($, type, typeof a.cwd === 'string' ? a.cwd : undefined)
+    S.definitionWindows.set(key, found)
+  }
+  return found
+}
+
+function agentContext(a: Any, defWindow?: number): Any {
   const tokens = num(a.tokenCount)
   if (!tokens) return undefined
   const window = num(a.contextWindowSize)
-  return { tokens, window: window ?? null, autocompact_at: agentCompactAt(window, a.model) ?? null }
+  return { tokens, window: window ?? null, autocompact_at: agentCompactAt(window, a.model, defWindow) ?? null }
 }
 
-function convertAgent(a: Any): Any {
+function convertAgent(a: Any, defWindow?: number): Any {
   return {
     type: 'agent',
     id: a.id,
@@ -187,7 +226,7 @@ function convertAgent(a: Any): Any {
     label: a.label ?? null,
     model: a.model ?? null,
     started_ms: typeof a.startTime === 'number' ? a.startTime : null,
-    context: agentContext(a),
+    context: agentContext(a, defWindow),
     usage: agentUsage(a),
   }
 }
@@ -219,6 +258,7 @@ const S = {
   backoffMs: 0,
   pollBackoffMs: 0,
   agentsSent: new Map<string, string>(),
+  definitionWindows: new Map<string, Promise<number | undefined>>(),
   compact: undefined as { at: number; rawMax: number; source: unknown } | undefined,
   autoCompactWindow: undefined as number | undefined,
   modelWindows: undefined as Any,
@@ -365,6 +405,7 @@ async function pollOnce($: EngineInterface) {
 async function agentSweep($: EngineInterface) {
   const list = await attempt(() => $.agent.list())
   for (const a of list ?? []) {
+    const defWindow = await definitionWindow($, a)
     const key = JSON.stringify([
       a.status,
       a.label,
@@ -374,11 +415,11 @@ async function agentSweep($: EngineInterface) {
       a.tokenCount,
       a.contextWindowSize,
       agentUsage(a),
-      agentCompactAt(num(a.contextWindowSize), a.model),
+      agentCompactAt(num(a.contextWindowSize), a.model, defWindow),
     ])
     if (S.agentsSent.get(a.id) === key) continue
     S.agentsSent.set(a.id, key)
-    enqueue($, convertAgent(a))
+    enqueue($, convertAgent(a, defWindow))
   }
   await mainContextSweep($)
 }
