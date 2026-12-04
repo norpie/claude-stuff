@@ -808,15 +808,20 @@ const Transcript = (() => {
     preparing++;
     refreshSend();
     try {
-      for (const f of picked) {
+      // Every file is read at once, and the picker's input cleared only after: on Android, files
+      // read one at a time while the input was cleared failed with NotReadableError.
+      const read = await Promise.all(picked.map((f) =>
+        f.arrayBuffer().then((b) => new File([b], f.name, { type: f.type }), (e) => e)));
+      for (const [i, f] of read.entries()) {
         if (images.length >= IMAGES_MAX) { $("c-error").textContent = `At most ${IMAGES_MAX} images`; break; }
         try {
+          if (f instanceof Error) throw f;
           const img = await prepareImage(f);
           if (key !== k) { URL.revokeObjectURL(img.url); return; }
           images.push({ id: ++imageId, ...img });
           renderThumbs();
         } catch (e) {
-          $("c-error").textContent = `${f.name || "Image"}: ${e.message || e}`;
+          $("c-error").textContent = `${picked[i].name || "Image"}: ${e.message || e}`;
         }
       }
     } finally {
@@ -970,8 +975,7 @@ const Transcript = (() => {
   });
   $("c-attach").addEventListener("click", () => $("c-file").click());
   $("c-file").addEventListener("change", () => {
-    addFiles($("c-file").files);
-    $("c-file").value = "";
+    addFiles(Array.from($("c-file").files)).finally(() => { $("c-file").value = ""; });
   });
   text.addEventListener("focus", () => { if (stick) setTimeout(() => schedule(), 300); });
   $("c-send").addEventListener("click", async () => {
