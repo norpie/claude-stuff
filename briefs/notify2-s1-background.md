@@ -129,3 +129,29 @@ Worker log, 2026-12-04, from 00:34.
   survives forced Doze, and what it costs in the hour run.
 - 01:07: phone restored (`deviceidle unforce`, `svc power stayon true`, setting back to 7 as noted, battery
   reset), app data cleared with `pm clear` (removes the pairing), lock released.
+
+### Third phone session, 01:08 to 01:28: wake lock and the Doze allowlist
+
+Commit `fix(app): hold a partial wake lock while the hub service runs`: `HubService` takes a
+`PARTIAL_WAKE_LOCK` (`claude-app:hubs`) in `onCreate`, releases it in `onDestroy`; `WAKE_LOCK` in the
+manifest. Clocks: the phone runs 0.39 s behind jupiter (`adb shell date` against the host's, 01:20), so the
+latencies below are within that measurement's ~0.5 s error.
+
+- **Wake lock, not allowlisted**, forced deep idle from 01:09:32, screen off, on the charger: the hub dropped
+  the app at 01:11:30, again on a usage update. `dumpsys power` showed the lock `DISABLED`: Doze disables the
+  wake locks of apps not on its allowlist, foreground service or not. 102 `resumed from suspend` lines in the
+  5 minutes. Fix didn't hold on its own.
+- **Wake lock and the Doze allowlist** (`dumpsys deviceidle whitelist +local.claude.app`, what Samsung's
+  battery setting "Unrestricted" does), forced deep idle from 01:15:04: the lock stayed held (`ACQ ... LONG`),
+  0 suspends in 5 minutes, a usage update at 01:16:36 went through, and the `turn_start` sent at 01:20:07.248
+  (host) was logged by the app at 01:20:06.836 (phone), i.e. within the clock error.
+- **Wi-Fi drop** (60 s, run on the phone in the background, still in forced idle): the client backed off
+  1 → 30 s while Wi-Fi was off; on its return the network callback logged `default network now 104` at
+  01:21:31.324 and the app was connected (`resumed from 16`) at 01:21:31.539. The hub kept the dead old
+  connection until its next write failed (01:21:44), harmless. The Note20 has no mobile data, so a Wi-Fi to
+  mobile switch wasn't tried; the same callback covers it.
+- **Allowlist without the wake lock**: `cmd appops set local.claude.app WAKE_LOCK ignore` and an app restart
+  did not stop the lock (still held, 0 suspends in 5 min), so that run (event arrived, 01:27:47) says nothing
+  about the wake lock. A build with the `acquire()` taken out is the next check.
+- 01:28: restored (unforce, appops default, allowlist entry removed, `pm clear`, stay-on 7, battery reset),
+  lock released for the polish worker.
