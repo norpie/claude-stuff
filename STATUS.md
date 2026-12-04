@@ -55,7 +55,7 @@
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
 - `notify2` notifications through the app: active; stage 1 in progress (`plans/notify2.md`)
-- `polish` the app from use: active; items 1, 2, 4, 6, 8 done; 3, 5, 7 next (`plans/polish.md`)
+- `polish` the app from use: active; items 1, 2, 4, 6, 8 done; 3, 5, 7 held while usage runs above pace (107% expected at the 12-10 reset) (`plans/polish.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
