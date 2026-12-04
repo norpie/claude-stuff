@@ -155,3 +155,23 @@ latencies below are within that measurement's ~0.5 s error.
   about the wake lock. A build with the `acquire()` taken out is the next check.
 - 01:28: restored (unforce, appops default, allowlist entry removed, `pm clear`, stay-on 7, battery reset),
   lock released for the polish worker.
+
+### Fourth phone session, 01:32 to 01:38: the allowlist without the wake lock
+
+- A build with the `acquire()` taken out (`/tmp/n2s1/nowl.apk`, not committed): no `claude-app:hubs` lock in
+  `dumpsys power`. Allowlisted, forced deep idle from 01:33:02, screen off, on the charger: the phone
+  suspended (111 `resumed from suspend` in 5 min), yet the link held: a usage update went through at
+  01:36:59, and the `turn_start` sent at 01:38:05.403 (host) was logged at 01:38:05.102 (phone, 0.39 s
+  behind), about 0.1 s.
+- So **the Doze allowlist is what keeps the link; the wake lock isn't needed**, and it would keep the CPU from
+  suspending all night. Dropped in `fix(app): ask for the battery exemption instead of holding a wake lock`.
+  The cost: with the phone asleep the client's ping timer doesn't run, so a link that dies silently (the hub's
+  machine dropping off the network without a FIN) is noticed only when the phone next wakes; a change of the
+  phone's own network is caught by the network callback.
+- Why the non-allowlisted link broke on the hub's first write isn't pinned down (the uid's net policy showed
+  the network allowed for the foreground service); allowlisting fixed it in both builds.
+- **Battery exemption**: the app now asks for it (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, permission
+  `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`) once, the first time the service starts with the exemption missing;
+  on Samsung, allowing it is "Unrestricted". Declined, it isn't asked again (the user can set it in the app's
+  battery settings). Not yet seen on the phone: the next session checks the dialog.
+- 01:38: restored (unforce, allowlist entry removed, `pm clear`, stay-on 7, battery reset), lock released.
