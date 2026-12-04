@@ -112,6 +112,16 @@ User's decisions so far (12-04):
 3. **Items live per project** and outlive sessions. A decision can be answered only while a session of its
    project is open; otherwise it shows greyed out with its project.
 4. **History** of cleared items for 48 hours.
+5. **Sending to the back** only changes the order.
+6. **One section** with the open questions on the app's home: real questions always first and attention
+   grabbing; queue items a gentle nudge to review.
+7. **An update to a seen item** makes it unseen again, with the new line marked.
+8. **A session sees when the user last opened the queue**, to tell "hasn't looked" from "looked and left it".
+9. **STATUS.md is cut** to the milestones and what is in progress once the queue exists; Finished, Problems
+   and Waiting on you move to the queue.
+
+Proposed (not yet agreed): an action item swiped seen stays in an Open list until it's marked done or the lead
+closes it; a decision whose session has ended offers a link to start one in its project.
 
 - State: draft
 - Needs: `notify2` (stage 3: the app's notifications)
