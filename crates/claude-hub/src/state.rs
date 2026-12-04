@@ -3,12 +3,13 @@
 //! No I/O and no clock: every method that depends on time takes `now_ms`. Methods return the events
 //! they produced, already numbered and in the buffer, so the server can broadcast exactly those.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::protocol::{
-    Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, CommandInfo, CommandStatus, Ended,
-    Event, EventBatch, Hello, HubInfo, ModCommand, ModEvent, OpenQuestion, QuestionOutcome,
-    QuestionSide, Row, ServerMsg, SessionInfo, SessionState, SlashCommand,
+    Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, Block, CommandInfo, CommandStatus,
+    Ended, Event, EventBatch, Hello, HubInfo, ModCommand, ModEvent, Notification, NotificationKind,
+    NotificationQuestion, OpenQuestion, QuestionOutcome, QuestionSide, Role, Row, ServerMsg,
+    SessionInfo, SessionState, SlashCommand,
 };
 
 pub const ROWS_PER_CONVERSATION: usize = 200;
@@ -32,6 +33,12 @@ pub const DISCONNECT_AFTER_MS: u64 = 40_000;
 /// A session ended or disconnected for this long is removed.
 pub const REMOVE_AFTER_MS: u64 = 60 * 60 * 1000;
 
+/// Notifications standing per session; past it the oldest is withdrawn.
+pub const NOTIFICATIONS_PER_SESSION: usize = 32;
+pub const TURN_TEXT_MAX: usize = 300;
+pub const NOTIFY_TITLE_MAX: usize = 200;
+pub const NOTIFY_TEXT_MAX: usize = 4000;
+
 /// The batch or request named a session the hub doesn't hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unknown;
@@ -42,6 +49,8 @@ pub type Numbered = (u64, Event);
 struct Log {
     buffer: VecDeque<Numbered>,
     next_seq: u64,
+    run_id: String,
+    next_note: u64,
 }
 
 impl Log {
@@ -77,6 +86,10 @@ struct Session {
     runs_commands: bool,
     /// The last slash command list the mod sent; dropped when the session ends.
     slash: Option<Vec<SlashCommand>>,
+    /// Standing notifications, oldest first.
+    notifications: Vec<Notification>,
+    /// Devices that prompted the session since its last main turn end.
+    prompted: BTreeSet<String>,
 }
 
 #[derive(Debug)]
@@ -138,6 +151,152 @@ pub struct State {
     log: Log,
     /// Commands as they changed, for the server to send to clients ([`State::take_command_changes`]).
     command_changes: Vec<CommandInfo>,
+    /// The sessions each device watches, by device id. Memory only.
+    watches: BTreeMap<String, BTreeSet<String>>,
+}
+
+fn cut(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
+/// The session's name, else the last part of its folder.
+fn session_title(info: &SessionInfo) -> String {
+    info.name
+        .as_deref()
+        .filter(|n| !n.trim().is_empty())
+        .or_else(|| info.cwd.rsplit('/').find(|p| !p.is_empty()))
+        .unwrap_or(&info.session_id)
+        .to_string()
+}
+
+/// Takes the notifications `pred` picks off the session and says so.
+fn withdraw(
+    s: &mut Session,
+    log: &mut Log,
+    out: &mut Vec<Numbered>,
+    reason: &str,
+    pred: impl Fn(&Notification) -> bool,
+) {
+    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut s.notifications)
+        .into_iter()
+        .partition(|n| pred(n));
+    s.notifications = kept;
+    for n in gone {
+        log.push(
+            Event::NotificationWithdrawn {
+                session_id: n.session_id,
+                notification_id: n.id,
+                reason: reason.to_string(),
+            },
+            out,
+        );
+    }
+}
+
+fn raise(s: &mut Session, log: &mut Log, out: &mut Vec<Numbered>, mut n: Notification) {
+    n.id = format!("{}-n{}", log.run_id, log.next_note);
+    log.next_note += 1;
+    s.notifications.push(n.clone());
+    log.push(Event::Notification(n), out);
+    while s.notifications.len() > NOTIFICATIONS_PER_SESSION {
+        let oldest = s.notifications[0].id.clone();
+        withdraw(s, log, out, "dropped", |n| n.id == oldest);
+    }
+}
+
+fn new_notification(
+    s: &Session,
+    kind: NotificationKind,
+    title: String,
+    text: String,
+    now: u64,
+) -> Notification {
+    Notification {
+        id: String::new(),
+        session_id: s.info.session_id.clone(),
+        kind,
+        title,
+        text,
+        at_ms: now,
+        question: None,
+        devices: Vec::new(),
+    }
+}
+
+fn question_notification(s: &Session, open: &OpenQuestion, now: u64) -> Notification {
+    let first = open.questions.first();
+    let mut text = first.map(|q| q.question.clone()).unwrap_or_default();
+    if open.questions.len() > 1 {
+        text = format!("{text} (+{} more)", open.questions.len() - 1);
+    }
+    let mut n = new_notification(
+        s,
+        NotificationKind::Question,
+        session_title(&s.info),
+        text,
+        now,
+    );
+    let single = match open.questions.as_slice() {
+        [q] => Some(q),
+        _ => None,
+    };
+    n.question = Some(NotificationQuestion {
+        question_id: open.question_id.clone(),
+        options: single
+            .map(|q| q.options.iter().map(|o| o.label.clone()).collect())
+            .unwrap_or_default(),
+        multi_select: single.is_some_and(|q| q.multi_select),
+    });
+    n
+}
+
+/// A main-conversation turn ended: tells the devices that prompted the session since the last end
+/// or that watch it, unless the turn was aborted.
+fn main_turn_ended(
+    s: &mut Session,
+    log: &mut Log,
+    out: &mut Vec<Numbered>,
+    reason: Option<&str>,
+    watchers: &[String],
+    now: u64,
+) {
+    let mut devices = std::mem::take(&mut s.prompted);
+    if reason == Some("aborted") {
+        return;
+    }
+    devices.extend(watchers.iter().cloned());
+    if devices.is_empty() {
+        return;
+    }
+    let last_text = s.rings.get(&None).and_then(|ring| {
+        ring.iter().rev().find_map(|r| {
+            if r.role != Role::Assistant || r.is_meta {
+                return None;
+            }
+            let text: Vec<&str> = r
+                .blocks
+                .iter()
+                .filter_map(|b| match b {
+                    Block::Text { text, .. } if !text.trim().is_empty() => Some(text.trim()),
+                    _ => None,
+                })
+                .collect();
+            (!text.is_empty()).then(|| text.join("\n"))
+        })
+    });
+    let text = match last_text {
+        Some(t) => cut(&t, TURN_TEXT_MAX),
+        None => match reason {
+            Some(r) => format!("Turn ended ({r})"),
+            None => "Turn ended".to_string(),
+        },
+    };
+    withdraw(s, log, out, "replaced", |n| {
+        n.kind == NotificationKind::Turn
+    });
+    let mut n = new_notification(s, NotificationKind::Turn, session_title(&s.info), text, now);
+    n.devices = devices.into_iter().collect();
+    raise(s, log, out, n);
 }
 
 fn set_command(
@@ -303,6 +462,7 @@ fn apply_event(
     log: &mut Log,
     out: &mut Vec<Numbered>,
     changes: &mut Vec<CommandInfo>,
+    watchers: &[String],
     ev: ModEvent,
     now: u64,
 ) {
@@ -353,10 +513,17 @@ fn apply_event(
                 emit_agent(s, log, out, &agent_id);
             }
         }
-        ModEvent::TurnStart { agent_id, .. } => turn(s, log, out, agent_id, true, None, now),
+        ModEvent::TurnStart { agent_id, .. } => {
+            turn(s, log, out, agent_id, true, None, now);
+        }
         ModEvent::TurnEnd {
             agent_id, reason, ..
-        } => turn(s, log, out, agent_id, false, reason, now),
+        } => {
+            let main = agent_id.is_none();
+            if turn(s, log, out, agent_id, false, reason.clone(), now) && main {
+                main_turn_ended(s, log, out, reason.as_deref(), watchers, now);
+            }
+        }
         ModEvent::QuestionDone {
             question_id,
             by,
@@ -486,6 +653,11 @@ fn close_question(
         },
         out,
     );
+    withdraw(s, log, out, "settled", |n| {
+        n.question
+            .as_ref()
+            .is_some_and(|q| q.question_id == question_id)
+    });
 }
 
 fn abandon_questions(s: &mut Session, log: &mut Log, out: &mut Vec<Numbered>) {
@@ -512,7 +684,7 @@ fn turn(
     busy: bool,
     reason: Option<String>,
     now: u64,
-) {
+) -> bool {
     match &agent_id {
         Some(id) => {
             ensure_agent(s, log, out, id, now);
@@ -530,14 +702,14 @@ fn turn(
             } else {
                 let agent = s.agents.get_mut(id).expect("ensured above");
                 if agent.busy == busy {
-                    return;
+                    return false;
                 }
                 agent.busy = busy;
             }
         }
         None => {
             if s.info.busy == busy {
-                return;
+                return false;
             }
             s.info.busy = busy;
         }
@@ -551,18 +723,23 @@ fn turn(
         },
         out,
     );
+    true
 }
 
 impl State {
     pub fn new(hub: HubInfo) -> Self {
+        let run_id = hub.run_id.clone();
         Self {
             hub,
             sessions: BTreeMap::new(),
             log: Log {
                 buffer: VecDeque::new(),
                 next_seq: 1,
+                run_id,
+                next_note: 1,
             },
             command_changes: Vec::new(),
+            watches: BTreeMap::new(),
         }
     }
 
@@ -611,6 +788,8 @@ impl State {
                 commands: VecDeque::new(),
                 runs_commands: false,
                 slash: None,
+                notifications: Vec::new(),
+                prompted: BTreeSet::new(),
             });
         let new_mod = s.mod_started_ms != hello.started_ms;
         s.mod_started_ms = hello.started_ms;
@@ -793,7 +972,9 @@ impl State {
                 last_ask_ms: now,
             },
         );
-        self.log.push(Event::QuestionOpened(open), &mut out);
+        self.log.push(Event::QuestionOpened(open.clone()), &mut out);
+        let n = question_notification(s, &open, now);
+        raise(s, &mut self.log, &mut out, n);
         Ok((AskStatus::Open, None, out))
     }
 
@@ -884,6 +1065,12 @@ impl State {
 
     pub fn apply(&mut self, batch: EventBatch, now: u64) -> Result<Vec<Numbered>, Unknown> {
         let s = self.sessions.get_mut(&batch.session_id).ok_or(Unknown)?;
+        let watchers: Vec<String> = self
+            .watches
+            .iter()
+            .filter(|(_, sessions)| sessions.contains(&batch.session_id))
+            .map(|(device, _)| device.clone())
+            .collect();
         let mut out = Vec::new();
         touch_session(s, &mut self.log, &mut out, now);
         if batch.dropped > 0 {
@@ -901,6 +1088,7 @@ impl State {
                 &mut self.log,
                 &mut out,
                 &mut self.command_changes,
+                &watchers,
                 ev,
                 now,
             );
@@ -1020,14 +1208,97 @@ impl State {
         }
         for id in remove {
             self.sessions.remove(&id);
+            self.watches.retain(|_, sessions| {
+                sessions.remove(&id);
+                !sessions.is_empty()
+            });
             self.log
                 .push(Event::SessionRemoved { session_id: id }, &mut out);
         }
         out
     }
 
+    /// A device sent a prompt to the session: its next main turn end notifies that device.
+    pub fn prompted(&mut self, session_id: &str, device_id: &str) {
+        if let Some(s) = self.sessions.get_mut(session_id) {
+            s.prompted.insert(device_id.to_string());
+        }
+    }
+
+    /// A notification from the session itself, for every device. Returns its id.
+    pub fn notify(
+        &mut self,
+        session_id: &str,
+        title: &str,
+        text: &str,
+        now: u64,
+    ) -> Result<(String, Vec<Numbered>), Unknown> {
+        let s = self.sessions.get_mut(session_id).ok_or(Unknown)?;
+        let mut out = Vec::new();
+        let n = new_notification(
+            s,
+            NotificationKind::Notify,
+            cut(title, NOTIFY_TITLE_MAX),
+            cut(text, NOTIFY_TEXT_MAX),
+            now,
+        );
+        raise(s, &mut self.log, &mut out, n);
+        let id = s
+            .notifications
+            .last()
+            .map(|n| n.id.clone())
+            .unwrap_or_default();
+        Ok((id, out))
+    }
+
+    /// The user opened the session: its turn and notify notifications are withdrawn, its questions'
+    /// stay until answered.
+    pub fn opened(&mut self, session_id: &str, _now: u64) -> Result<Vec<Numbered>, Unknown> {
+        let s = self.sessions.get_mut(session_id).ok_or(Unknown)?;
+        let mut out = Vec::new();
+        withdraw(s, &mut self.log, &mut out, "opened", |n| {
+            n.kind != NotificationKind::Question
+        });
+        Ok(out)
+    }
+
+    /// Starts or stops a device watching a session; an unknown session is ignored. Returns the
+    /// sessions the device watches now.
+    pub fn watch(&mut self, device_id: &str, session_id: &str, on: bool) -> Vec<String> {
+        if on {
+            if self.sessions.contains_key(session_id) {
+                self.watches
+                    .entry(device_id.to_string())
+                    .or_default()
+                    .insert(session_id.to_string());
+            }
+        } else if let Some(sessions) = self.watches.get_mut(device_id) {
+            sessions.remove(session_id);
+            if sessions.is_empty() {
+                self.watches.remove(device_id);
+            }
+        }
+        self.watching(device_id)
+    }
+
+    pub fn watching(&self, device_id: &str) -> Vec<String> {
+        self.watches
+            .get(device_id)
+            .map(|s| s.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
     /// Rows of every conversation of a session come in `at_ms` order, ties kept as stored.
     pub fn snapshot(&self) -> ServerMsg {
+        self.snapshot_of(None)
+    }
+
+    /// The snapshot as one device gets it: only the standing notifications that are for it.
+    pub fn snapshot_for(&self, device_id: &str) -> ServerMsg {
+        self.snapshot_of(Some(device_id))
+    }
+
+    fn snapshot_of(&self, device_id: Option<&str>) -> ServerMsg {
         let sessions = self
             .sessions
             .values()
@@ -1047,7 +1318,12 @@ impl State {
                     agents: s.agents.values().cloned().collect(),
                     rows,
                     questions,
-                    notifications: Vec::new(),
+                    notifications: s
+                        .notifications
+                        .iter()
+                        .filter(|n| device_id.is_none_or(|d| n.is_for(d)))
+                        .cloned()
+                        .collect(),
                 }
             })
             .collect();
@@ -2433,5 +2709,304 @@ mod tests {
             st.sessions[&id].agents[SUB].info.parent_id.as_deref(),
             Some("aa111b188da5e33a9")
         );
+    }
+
+    fn notes(out: &[Numbered]) -> Vec<&Notification> {
+        out.iter()
+            .filter_map(|(_, e)| match e {
+                Event::Notification(n) => Some(n),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// (notification id, reason) of every withdrawal in `out`.
+    fn withdrawn(out: &[Numbered]) -> Vec<(&str, &str)> {
+        out.iter()
+            .filter_map(|(_, e)| match e {
+                Event::NotificationWithdrawn {
+                    notification_id,
+                    reason,
+                    ..
+                } => Some((notification_id.as_str(), reason.as_str())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn turn_start() -> ModEvent {
+        ModEvent::TurnStart {
+            agent_id: None,
+            at_ms: 1,
+        }
+    }
+
+    fn turn_end(reason: &str) -> ModEvent {
+        ModEvent::TurnEnd {
+            agent_id: None,
+            reason: Some(reason.into()),
+            at_ms: 2,
+        }
+    }
+
+    /// A main turn that says `text` and ends with `reason`; returns the events of its end.
+    fn run_turn(st: &mut State, id: &str, text: &str, reason: &str, now: u64) -> Vec<Numbered> {
+        let mut say = row(&format!("u{now}"), None, now);
+        if let ModEvent::Row(r) = &mut say {
+            r.blocks = vec![Block::Text {
+                text: text.into(),
+                truncated: false,
+            }];
+        }
+        st.apply(batch(id, vec![turn_start(), say]), now).unwrap();
+        st.apply(batch(id, vec![turn_end(reason)]), now).unwrap()
+    }
+
+    #[test]
+    fn a_question_notifies_everyone_and_is_withdrawn_when_answered_in_the_terminal() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let (_, _, out) = st.ask(ask_req("s1", "q1"), 1).unwrap();
+        let [n] = notes(&out)[..] else {
+            panic!("one notification")
+        };
+        assert_eq!(n.id, "r1-n1");
+        assert_eq!(n.kind, NotificationKind::Question);
+        assert_eq!(n.title, "w");
+        assert_eq!(n.text, "Which colour?");
+        assert!(n.devices.is_empty());
+        let q = n.question.as_ref().unwrap();
+        assert_eq!(q.question_id, "q1");
+        assert_eq!(q.options, ["Red", "Blue"]);
+        assert!(!q.multi_select);
+
+        let out = st
+            .apply(
+                batch("s1", vec![done("q1", QuestionSide::Terminal, None)]),
+                2,
+            )
+            .unwrap();
+        assert_eq!(withdrawn(&out), [("r1-n1", "settled")]);
+        assert!(st.sessions["s1"].notifications.is_empty());
+    }
+
+    #[test]
+    fn a_question_answered_by_a_client_or_abandoned_is_withdrawn() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.ask(ask_req("s1", "q1"), 1).unwrap();
+        let out = st.answer("s1", "q1", answers("Blue"), "phone").unwrap();
+        assert_eq!(withdrawn(&out), [("r1-n1", "settled")]);
+
+        st.ask(ask_req("s1", "q2"), 2).unwrap();
+        let out = st.ask_ended("s1", "q2", true, 3);
+        assert_eq!(withdrawn(&out), [("r1-n2", "settled")]);
+
+        // Asked again after being abandoned: a new notification with a new id.
+        let (_, _, out) = st.ask(ask_req("s1", "q2"), 4).unwrap();
+        assert_eq!(notes(&out)[0].id, "r1-n3");
+    }
+
+    #[test]
+    fn several_questions_make_one_notification_without_options() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let mut req = ask_req("s1", "q1");
+        req.questions.push(req.questions[0].clone());
+        req.questions.push(req.questions[0].clone());
+        let (_, _, out) = st.ask(req, 1).unwrap();
+        let n = notes(&out)[0];
+        assert_eq!(n.text, "Which colour? (+2 more)");
+        assert!(n.question.as_ref().unwrap().options.is_empty());
+    }
+
+    #[test]
+    fn a_turn_end_in_an_unwatched_unprompted_session_makes_nothing() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let out = run_turn(&mut st, "s1", "done", "stop", 5);
+        assert!(notes(&out).is_empty());
+    }
+
+    #[test]
+    fn a_turn_end_in_a_watched_session_is_for_the_watcher() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        assert_eq!(st.watch("d1", "s1", true), ["s1"]);
+        let out = run_turn(&mut st, "s1", "All done.", "stop", 5);
+        let [n] = notes(&out)[..] else {
+            panic!("one notification")
+        };
+        assert_eq!(n.kind, NotificationKind::Turn);
+        assert_eq!(n.title, "w");
+        assert_eq!(n.text, "All done.");
+        assert_eq!(n.devices, ["d1"]);
+        assert!(n.is_for("d1") && !n.is_for("d2"));
+
+        // A subagent's turn end is not a main one.
+        st.apply(batch("s1", vec![turn_start()]), 6).unwrap();
+        let end = ModEvent::TurnEnd {
+            agent_id: Some("a1".into()),
+            reason: Some("stop".into()),
+            at_ms: 7,
+        };
+        let sub = ModEvent::TurnStart {
+            agent_id: Some("a1".into()),
+            at_ms: 6,
+        };
+        let out = st.apply(batch("s1", vec![sub, end]), 7).unwrap();
+        assert!(notes(&out).is_empty());
+    }
+
+    #[test]
+    fn a_prompted_session_notifies_the_prompter_once() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.command("s1", "c1", prompt("go"), "phone", 1).unwrap();
+        st.prompted("s1", "d1");
+        let out = run_turn(&mut st, "s1", "ok", "stop", 5);
+        let [n] = notes(&out)[..] else {
+            panic!("one notification")
+        };
+        assert_eq!(n.devices, ["d1"]);
+        let out = run_turn(&mut st, "s1", "again", "stop", 10);
+        assert!(notes(&out).is_empty());
+    }
+
+    #[test]
+    fn an_aborted_turn_makes_nothing_and_still_clears_the_prompt() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.prompted("s1", "d1");
+        let out = run_turn(&mut st, "s1", "ok", "aborted", 5);
+        assert!(notes(&out).is_empty());
+        let out = run_turn(&mut st, "s1", "ok", "stop", 10);
+        assert!(notes(&out).is_empty());
+    }
+
+    #[test]
+    fn a_second_turn_end_replaces_the_first_notification() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.set_name("s1", Some("Fix it".into()));
+        st.watch("d1", "s1", true);
+        run_turn(&mut st, "s1", "one", "stop", 5);
+        let out = run_turn(&mut st, "s1", "two", "stop", 10);
+        assert_eq!(withdrawn(&out), [("r1-n1", "replaced")]);
+        let [n] = notes(&out)[..] else {
+            panic!("one notification")
+        };
+        assert_eq!((n.id.as_str(), n.text.as_str()), ("r1-n2", "two"));
+        assert_eq!(n.title, "Fix it");
+        assert_eq!(st.sessions["s1"].notifications.len(), 1);
+    }
+
+    #[test]
+    fn a_turn_text_is_cut_and_falls_back_to_the_reason() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.watch("d1", "s1", true);
+        let out = run_turn(&mut st, "s1", &"x".repeat(500), "stop", 5);
+        assert_eq!(notes(&out)[0].text.chars().count(), TURN_TEXT_MAX);
+
+        st.hello(hello("s2"), 0);
+        st.watch("d1", "s2", true);
+        st.apply(batch("s2", vec![turn_start()]), 6).unwrap();
+        let out = st.apply(batch("s2", vec![turn_end("stop")]), 7).unwrap();
+        assert_eq!(notes(&out)[0].text, "Turn ended (stop)");
+    }
+
+    #[test]
+    fn notify_reaches_every_device_with_cut_lengths() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let (id, out) = st
+            .notify("s1", &"t".repeat(300), &"x".repeat(5000), 3)
+            .unwrap();
+        let [n] = notes(&out)[..] else {
+            panic!("one notification")
+        };
+        assert_eq!(id, "r1-n1");
+        assert_eq!(n.id, id);
+        assert_eq!(n.kind, NotificationKind::Notify);
+        assert_eq!(n.title.chars().count(), NOTIFY_TITLE_MAX);
+        assert_eq!(n.text.chars().count(), NOTIFY_TEXT_MAX);
+        assert!(n.devices.is_empty());
+        assert_eq!(n.at_ms, 3);
+        assert!(st.notify("nope", "t", "x", 3).is_err());
+    }
+
+    #[test]
+    fn opened_withdraws_turn_and_notify_but_not_a_question() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.watch("d1", "s1", true);
+        st.ask(ask_req("s1", "q1"), 1).unwrap();
+        st.notify("s1", "t", "x", 2).unwrap();
+        run_turn(&mut st, "s1", "ok", "stop", 5);
+        assert_eq!(st.sessions["s1"].notifications.len(), 3);
+        let out = st.opened("s1", 6).unwrap();
+        assert_eq!(withdrawn(&out), [("r1-n2", "opened"), ("r1-n3", "opened")]);
+        let left = &st.sessions["s1"].notifications;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].kind, NotificationKind::Question);
+        assert!(st.opened("nope", 7).is_err());
+    }
+
+    #[test]
+    fn a_snapshot_for_a_device_lists_only_its_notifications() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.watch("d1", "s1", true);
+        st.notify("s1", "t", "x", 1).unwrap();
+        run_turn(&mut st, "s1", "ok", "stop", 5);
+        let standing = |msg: ServerMsg| match msg {
+            ServerMsg::Snapshot { sessions, .. } => sessions[0].notifications.len(),
+            _ => panic!("not a snapshot"),
+        };
+        assert_eq!(standing(st.snapshot_for("d1")), 2);
+        assert_eq!(standing(st.snapshot_for("d2")), 1);
+        assert_eq!(standing(st.snapshot()), 2);
+    }
+
+    #[test]
+    fn a_removed_session_drops_its_notifications_and_watches() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.hello(hello("s2"), 0);
+        st.watch("d1", "s1", true);
+        st.watch("d1", "s2", true);
+        st.notify("s1", "t", "x", 1).unwrap();
+        st.apply(
+            batch(
+                "s1",
+                vec![ModEvent::End {
+                    reason: None,
+                    at_ms: 2,
+                }],
+            ),
+            2,
+        )
+        .unwrap();
+        st.sweep(2 + REMOVE_AFTER_MS);
+        assert!(!st.sessions.contains_key("s1"));
+        assert_eq!(st.watching("d1"), ["s2"]);
+        // An unknown session is ignored and the list comes back as it is.
+        assert_eq!(st.watch("d1", "nope", true), ["s2"]);
+        assert!(st.watch("d1", "s2", false).is_empty());
+    }
+
+    #[test]
+    fn at_most_32_notifications_stand_per_session() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        for i in 0..NOTIFICATIONS_PER_SESSION {
+            st.notify("s1", "t", &i.to_string(), 1).unwrap();
+        }
+        let (_, out) = st.notify("s1", "t", "last", 2).unwrap();
+        assert_eq!(withdrawn(&out), [("r1-n1", "dropped")]);
+        let standing = &st.sessions["s1"].notifications;
+        assert_eq!(standing.len(), NOTIFICATIONS_PER_SESSION);
+        assert_eq!(standing[0].id, "r1-n2");
     }
 }
