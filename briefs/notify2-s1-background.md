@@ -215,3 +215,38 @@ Android 13 on the Note20 doesn't enforce service types; Android 14+ does, so the
 - `crates/claude-app/gen/android/app/src/main/java/local/claude/app/HubService.kt`: the foreground service
   (`specialUse`) and its notification channel `connection`. `KeepAlivePlugin.kt`: the plugin's `start`,
   `stop`, `setNetworkHandler`, and the one-time battery exemption request.
+
+### The hour's results (01:42:12 to 02:42:25)
+
+| Event (host time sent) | Idle state | Logged by the app (phone clock, 0.53 s behind) | Latency |
+| --- | --- | --- | --- |
+| `turn_start` 01:57:20.070 | screen off, real idle (charger: deep ACTIVE) | no board change (session already busy) | n/a |
+| `turn_end` 02:12:20.081 | same, 30 min in | 02:12:20.078 | ~0.5 s |
+| `turn_start` 02:27:20.690 | deep idle forced at 02:12:20 | 02:27:20.796 | ~0.6 s |
+| `turn_end` 02:42:20.702 | deep idle (still IDLE at 02:42:25) | 02:42:20.690 | ~0.5 s |
+
+- The ~0.5 s is mostly the clock offset's error (phone 0.53 s behind at 02:43, 0.39 s at 01:20, each read
+  through one adb round trip); "within a second" is what the figures support.
+- **No reconnect all hour**: the hub logged no `client gone` or `client connected`, its 13 usage updates
+  (every ~5 min) went through, and the app logged no state change besides the events.
+- The phone suspended 1620 times in the hour (`resumed from suspend` in logcat), so nothing kept it awake.
+- **Battery, roughly**: batterystats records nothing on the charger (`Computed drain: 0`), and faking the
+  unplug turned on this phone's maximum power saving, so there is no mAh figure. Instead: the app's process
+  used 10.2 s of CPU (utime 6.01 s, stime 4.17 s) over its 62 minutes, launch and pairing included, at most
+  ~0.3% of one core; the WebView's renderer 4.5 s, mostly at launch. Network for the app's uid can't be told
+  apart from the other workers' runs (same package, same uid). On the S24, Settings > Battery after a day.
+- **Stage 1's exit met on the Note20**: an event sent after an hour with the screen off (the last half in
+  forced deep idle) reached the app within a second, on the same connection.
+- 02:43: phone restored (unforce, allowlist entry removed, `pm clear`, stay-on 7, battery reset), lock
+  released, temp hub (port 47830) stopped by PID, the log timestamper stopped. `/tmp/n2s1/` keeps the logs.
+
+### Open
+
+- The S24 checks above (service type enforcement on Android 17, the dialog, a real night off the charger).
+- A swipe from recents, or the process killed: `START_NOT_STICKY`, so after a kill the link is gone until the
+  app is opened (Tauri needs the activity for the Rust side). Not tried.
+- Why the link broke in Doze without the allowlist (the uid's net policy showed the network allowed) is not
+  pinned down; it matters only if the user declines the exemption.
+- A link that dies silently (the hub's machine gone without a FIN) is noticed only when the phone next wakes,
+  since the client's ping timer doesn't run in suspend.
+- The wake lock add and removal are two commits on the branch; squash them at landing if wanted.
