@@ -60,7 +60,7 @@ hubs and apps still talk to each other (additions only, as before). Findings lis
 
 ## Steps
 
-Written 11:20. Protocol rule throughout: additions only (new `ClientMsg`/`ServerMsg` variants, new fields
+Written 11:05. Protocol rule throughout: additions only (new `ClientMsg`/`ServerMsg` variants, new fields
 with `#[serde(default)]`, skipped when empty), so an older app or hub keeps working; the app treats a reply
 that never comes as "the hub is too old" the way `start_options` does (20 s).
 
@@ -98,15 +98,25 @@ that never comes as "the hub is too old" the way `start_options` does (20 s).
      tmux and turns ready on the hello, refused `live`, `bad_resume`. Lint and `-p claude-hub` tests pass.
 3. **Hub and mod: slash commands.** Files: `src/protocol.rs`, `src/state.rs`, `src/server/mod.rs`,
    `src/server/clients.rs`, `src/watch.rs`, `tests/serve.rs`, `plugins/hub/hooks/register.ts`.
-   - Mod: after its hello and after each main `turn.complete`, `$.command.list()`; when it changed, a
-     `ModEvent::SlashCommands { commands: [SlashCommand { name, description, source, plugin }] }` in its
-     batch (an older hub keeps the batch: `ModEvent::Unknown`). A prompt whose text is `/<name>[ args]` with
-     `<name>` in that list runs through `$.command.run({ command, args })` and reports `done` when it
-     resolves (or per step 1's findings); other text as now. `MOD_VERSION` 0.5.0.
+   - Mod: after its hello and after each main `turn.complete` (the list changes, e.g. on
+     `/reload-skills`), `$.command.list()` filtered to what runs from the phone (step 1): every command
+     whose `source` isn't `builtin`; a `builtin` one only if its name is among the skills in
+     `$.session.usage().skills.skillFrontmatter` (bundled skills such as `dataviz` are `builtin`) or in
+     the allow list `compact`, `context`, `init`, `code-review`, `security-review`, `recap`, `rename`
+     (the rest open terminal panels or dialogs, or end the session). When the filtered list changed, a
+     `ModEvent::SlashCommands { commands: [SlashCommand { name, description, source, plugin, skill }] }`
+     in its batch (an older hub keeps the batch: `ModEvent::Unknown`).
+   - Mod: a prompt whose text is `/<name>[ args]` runs through `$.command.run({ command: name, args })`
+     (`$.prompt.submit` refuses a text starting with `/`); reported `queued` first when a main turn runs,
+     as prompts are, and `done` when `command.run` resolves; a rejection is `refused` with its message.
+     `MOD_VERSION` 0.5.0.
+   - Mod: a `session.append` user row of the form `<command-message>x</command-message>
+     <command-name>/x</command-name>[ <command-args>a</command-args>]` (a plugin-run command's record; the
+     tags can come in either order) goes to the hub as the typed line `/x a`, as a typed command already
+     does; `history.rs`'s `typed_command` takes either order too.
    - Hub: the last list per session in `state.rs`; `ClientMsg::SlashCommands { session_id }` →
      `ServerMsg::SlashCommands(SlashCommandList { session_id, commands, reason })` (`unknown_session`,
-     `unsupported` when the mod never sent one). Leave out of the list what step 1 found doesn't run from
-     the mod.
+     `unsupported` when the mod never sent one).
    - `watch`: `slash <session>`.
    - Check: state unit test (stored, replaced, dropped at end); `tests/serve.rs` a batch with the list, then
      a client's request answered; `unsupported` before. Lint and tests pass.
@@ -122,9 +132,11 @@ that never comes as "the hub is too old" the way `start_options` does (20 s).
      0700, file 0600, name `<command id>-<n>.<ext>` (sanitised), and drops `data` before the command is
      kept or broadcast: `CommandInfo` carries paths only. Files older than 24 h are removed at start and on
      the sweep.
-   - The text handed to the mod: the prompt, then a line per image with its path, in the form step 1 found
-     Claude reads (e.g. `[Image: <path>]`); `ModCommand` also carries `images` (paths) so the mod lets the
-     Read of exactly those paths through in a `tool.check` hook (if step 1 showed the Read asks).
+   - The text handed to the mod: the prompt, then a line per image, `[Image: <path>]` (step 1: Claude
+     reads it with Read and describes it). `ModCommand` also carries `images` (paths); the mod keeps them
+     (for a day) and its `tool.check` hook answers `allow` to a `Read` whose `file_path` is exactly one of
+     them, else passes on (step 1: in manual mode that Read otherwise stops at a permission dialog the
+     phone can't answer).
    - `watch`: `image <session> <file> [<text>]`.
    - Check: unit tests for decoding, limits, names, modes, cleanup by age; `tests/serve.rs` a prompt with an
      image: file on disk 0600, `CommandInfo` without the bytes, the mod's poll text with the path; refusals.
@@ -134,7 +146,7 @@ that never comes as "the hub is too old" the way `start_options` does (20 s).
      matched by echo through `Waiting` like `list_folder`); `start_session` takes `resume`; `command` takes
      images (`{media_type, data}`) for a prompt, checked against the same limits; the Tauri commands for each.
    - `commands.rs`: a prompt with images still gives way to its row (the row's text is the prompt plus the
-     path lines); a `/command` prompt gives way to whatever row the run makes (per step 1).
+     `[Image: ...]` lines); a `/command` prompt gives way to its row, the typed line `/x a` (step 3).
    - Check: unit tests for the matching; `tests/hubs.rs`: projects and sessions from a real hub over a temp
      projects folder, a resume start, the slash list after a mod batch, a prompt with an image reaching the
      poll. Lint and the workspace tests pass.
@@ -158,3 +170,40 @@ Steps 2 to 6 write code (five steps): a `coder` builds them, one step at a time,
 1 and 7, review each step's diff and fast-forward.
 
 ## Findings
+
+### Step 1, the probe (11:07 to 11:13)
+
+Temp hub from this branch's debug build (`/tmp/ps/bin/claude-hub-ps serve --mod-socket /tmp/ps/mod.sock
+--state-dir /tmp/ps/state --config /tmp/ps/config.toml`, listen `0.0.0.0:47931`, root `/tmp/ps/root`, tmux
+server `/tmp/ps/tmux.sock`), `watch` paired, a haiku session in `/tmp/ps/root/proj-a` started by hand with
+`--session-id`, `/tmp/ps/bin/claude-ps` (no-op `claude-notify` first on PATH, `--plugin-dir /tmp/ps/hubmod`,
+`enabledPlugins hub@claude-stuff: false`). `/tmp/ps/hubmod` is a copy of `plugins/hub` with probe commands
+(`!list` posts `$.command.list()` as a notice, `!run <cmd> <args>` calls `$.command.run`) and a `tool.check`
+allowing `Read` under `/tmp/ps/img2/`. Claude Code 2.1.332.
+
+- **Resume keeps the id.** `claude --resume <id>` after `/exit`: the mod's hello has the same session id
+  (the hub's third hello for it, the board entry went from ended to connected), and the same transcript
+  file grows; no new file. `--help` agrees (`--fork-session` makes a new id). So a resume start waits for
+  the hello of the id it resumes. Not tried: `--continue` (the app sends the latest id instead).
+- **Images: a path in the prompt works; it isn't an attachment.** The `prompt.submit` docs say `@file`
+  mentions and pasted images aren't expanded for a plugin's prompt. A prompt ending `[Image:
+  /tmp/ps/img/test.png]` (a 240x160 PNG: yellow top, purple bottom, green square) made Claude call Read on
+  it and answer "a yellow top half, a purple bottom half, and a small bright green square centered on the
+  boundary". In manual mode that Read, outside the session's folder, stopped at a permission dialog in the
+  terminal. With the probe mod's `tool.check` answering `allow` for that folder, the next one ran with no
+  dialog ("Green").
+- **Slash commands.** `$.command.list()` gave 117: 115 `builtin` (built-ins and bundled skills alike:
+  `compact`, `config`, `model`, `dataviz`, `claude-api`, `loop`, ...), 2 `plugin` (`stickers`, `diff`, with
+  `plugin` set). A project's `.claude/commands/ping.md` and `.claude/skills/fruit/` made after the start
+  showed only after `/reload-skills`, both as source `user`. `$.prompt.submit({text: "/ping viaSubmit"})`
+  is refused: "a text beginning with / would run a command as the user; run one with
+  $.command.run({ command })". `$.command.run`: `ping viaRun` (a prompt command) ran, PONG-CMD viaRun,
+  and resolved `{}` as its turn started; `fruit` (a skill) ran; `context` resolved with the context table;
+  `reload-skills` with its text. `model sonnet` opened the terminal's "Switch model?" dialog and `config`
+  and `help` opened panels, each holding the session until Esc in the terminal: those can't be run from
+  the phone. Rows: a plugin-run prompt command arrives in `session.append` as `<command-message>ping
+  </command-message> <command-name>/ping</command-name> <command-args>viaRun</command-args>` (message tag
+  first), then the expanded prompt; a local one (`/context`, `/model`) name first, then
+  `<local-command-stdout>`.
+- **File input in the WebView**: wry 0.58.2's `RustWebChromeClient.kt` implements `onShowFileChooser`, so
+  `<input type=file>` should open the picker on Android (checked on the phone in step 7).
