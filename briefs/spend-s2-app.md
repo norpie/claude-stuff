@@ -154,3 +154,16 @@ minimum, `.plan-pace` tick), `Agents.halves(s)` (Context and Plan, uppercase lab
 the right, `· F <share>` in `--m-fable`), the header's `.t-treebtn.spend` (halves, then the agents
 line, `No agents` when none); without `spend` the old button. The lead card already uses `halves` (part
 of step 4). Reviewed.
+
+### Step 4 (coder) and the first phone look (20:37–20:40)
+
+`56e3d34`: `share(a, folded)` on each agent row's `ag-sub` line (own; `own · total with agents` with
+children; total only when folded; `· F` part), the context meter shrinks first. Reviewed.
+
+On the Note20 (APK of `56e3d34`, paired to the temp hub by typing the payload; Samsung's keyboard put a
+space after `?`, removed with ctrl+home, 18 right, forward-delete): home line (`shots/02-home.png`) and
+usage screen (`shots/04-usage.png`) show the even-pace mark at about 27 % (5 d 3 h before the reset)
+on the all-models and the Fable bar. **The session header's strip was empty** (`shots/03-header.png`):
+`Spend.scoped` is skipped in JSON when empty, so `s.spend.total.scoped.find` threw in
+`renderTranscriptHead`. Fixed in `db8f44e` (me): `fable(spend)` reads `scoped || []`. The WebView logged
+nothing to logcat for the throw.
