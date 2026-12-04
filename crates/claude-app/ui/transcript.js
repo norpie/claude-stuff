@@ -93,7 +93,7 @@ const Transcript = (() => {
       case "reply": return 24 + 22 * lines(item.text, 44);
       case "agent": return 70 + (item.report ? 22 * lines(item.report, 44) : 0);
       case "report": return 64 + (item.text ? 22 * lines(item.text, 44) : 0);
-      case "command": return item.action === "abort" || item.slash ? 40 : 76 + 21 * lines(item.text, 40);
+      case "command": return item.action === "abort" || item.action === "stop" || item.slash ? 40 : 76 + 21 * lines(item.text, 40);
       case "question": return item.state === "open"
         ? 140 + item.questions.reduce((n, q) => n + 70 + 52 * (q.options.length + 1), 0)
         : 110 + 30 * item.questions.length;
@@ -562,6 +562,9 @@ const Transcript = (() => {
       if (it.action === "abort") {
         return h("div", { class: "cmd-line" }, `Stop requested from ${from} ·`, state);
       }
+      if (it.action === "stop") {
+        return h("div", { class: "cmd-line" }, `End requested from ${from} ·`, state);
+      }
       const label = it.action === "note" ? `Note from ${from}` : `Prompt from ${from}`;
       const { rest, chips } = imageChips(it.text || "");
       return h("div", { class: `cmd ${it.action}` },
@@ -594,6 +597,7 @@ const Transcript = (() => {
       case "done":
         if (it.action === "prompt") return "Started";
         if (it.action === "abort") return "Stopped";
+        if (it.action === "stop") return "Ended";
         return "Delivered";
       case "refused": return why ? `Refused · ${why}` : "Refused";
       case "lost": return why ? `Lost · ${why}` : "Lost";
