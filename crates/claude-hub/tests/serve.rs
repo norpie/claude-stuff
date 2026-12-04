@@ -164,11 +164,11 @@ async fn connect(hub: &Hub) -> Ws {
     pair_device(hub, "test").await.1.ws
 }
 
-/// The next message other than `Usage`, which every client gets after its login.
+/// The next message other than `Usage` and `Watching`, which every client gets after its login.
 async fn next_msg(ws: &mut Ws) -> ServerMsg {
     loop {
         match next_any(ws).await {
-            ServerMsg::Usage(_) => {}
+            ServerMsg::Usage(_) | ServerMsg::Watching { .. } => {}
             msg => return msg,
         }
     }
@@ -906,6 +906,10 @@ async fn the_hub_answers_pings_so_a_quiet_client_stays_connected() {
     assert!(matches!(
         client.next().await,
         Update::Message(ServerMsg::Snapshot { .. })
+    ));
+    assert!(matches!(
+        client.next().await,
+        Update::Message(ServerMsg::Watching { .. })
     ));
     assert!(matches!(
         client.next().await,
@@ -2245,5 +2249,204 @@ async fn a_prompt_with_an_image_is_stored_privately_and_reaches_the_mod_as_a_pat
         fetch(&mut tablet, &missing).await.reason.as_deref(),
         Some("not_found")
     );
+    hub.handle.stop().await;
+}
+
+/// The next notification event: its seq and the notification.
+async fn next_notification(ws: &mut Ws) -> (u64, claude_hub::protocol::Notification) {
+    next_where(ws, |msg| match msg {
+        ServerMsg::Event {
+            seq,
+            event: Event::Notification(n),
+        } => Some((seq, n)),
+        _ => None,
+    })
+    .await
+}
+
+async fn next_withdrawn(ws: &mut Ws) -> (String, String) {
+    next_where(ws, |msg| match msg {
+        ServerMsg::Event {
+            event:
+                Event::NotificationWithdrawn {
+                    notification_id,
+                    reason,
+                    ..
+                },
+            ..
+        } => Some((notification_id, reason)),
+        _ => None,
+    })
+    .await
+}
+
+async fn watching(ws: &mut Ws) -> Vec<String> {
+    loop {
+        if let ServerMsg::Watching { session_ids } = next_any(ws).await {
+            return session_ids;
+        }
+    }
+}
+
+/// A turn that ends in the session, as the mod reports it.
+async fn turn_ended(hub: &Hub, id: &str) {
+    post(
+        &hub.socket,
+        "/mod/events",
+        json!({"session_id": id, "events": [
+            {"type": "turn_start", "at_ms": 1},
+            {"type": "row", "uuid": "t1", "at_ms": 2, "role": "assistant", "door": "transcript",
+             "blocks": [{"type": "text", "text": "All done."}]},
+            {"type": "turn_end", "reason": "stop", "at_ms": 3}
+        ]}),
+        true,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_watching_device_gets_the_turn_notification_and_another_does_not() {
+    let hub = start(Duration::from_secs(1)).await;
+    post(&hub.socket, "/mod/hello", hello("sess-1"), true).await;
+    let mut watcher = Device::new(&hub).await;
+    let mut other = Device::new(&hub).await;
+    let (mut ws1, _) = watcher.login(&hub, None).await;
+    let (mut ws2, _) = other.login(&hub, None).await;
+    assert!(watching(&mut ws1).await.is_empty());
+    assert!(watching(&mut ws2).await.is_empty());
+
+    send(
+        &mut ws1,
+        &ClientMsg::Watch {
+            session_id: "sess-1".into(),
+            watch: true,
+        },
+    )
+    .await;
+    assert_eq!(watching(&mut ws1).await, ["sess-1"]);
+    // An unknown session is ignored and the list comes back as it is.
+    send(
+        &mut ws1,
+        &ClientMsg::Watch {
+            session_id: "nope".into(),
+            watch: true,
+        },
+    )
+    .await;
+    assert_eq!(watching(&mut ws1).await, ["sess-1"]);
+
+    turn_ended(&hub, "sess-1").await;
+    let (_, turn) = next_notification(&mut ws1).await;
+    assert_eq!(turn.kind, claude_hub::protocol::NotificationKind::Turn);
+    assert_eq!(turn.text, "All done.");
+    assert_eq!(turn.devices, [watcher.id.clone()]);
+
+    // /mod/notify reaches both; the second device's first notification is that one.
+    let (code, reply) = post(
+        &hub.socket,
+        "/mod/notify",
+        json!({"session_id": "sess-1", "title": "Blocked", "text": "need a key"}),
+        true,
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert_eq!(reply["known"], true);
+    assert_eq!(reply["devices"], 2);
+    let id = reply["notification_id"].as_str().unwrap().to_string();
+    let (_, n1) = next_notification(&mut ws1).await;
+    let (_, n2) = next_notification(&mut ws2).await;
+    assert_eq!((n1.id.as_str(), n2.id.as_str()), (id.as_str(), id.as_str()));
+    assert_eq!(n2.kind, claude_hub::protocol::NotificationKind::Notify);
+
+    let (_, reply) = post(
+        &hub.socket,
+        "/mod/notify",
+        json!({"session_id": "nope", "title": "t", "text": "x"}),
+        true,
+    )
+    .await;
+    assert_eq!(reply["known"], false);
+
+    // Opening the session withdraws the turn and notify notifications for everyone.
+    send(
+        &mut ws2,
+        &ClientMsg::Opened {
+            session_id: "sess-1".into(),
+        },
+    )
+    .await;
+    for ws in [&mut ws1, &mut ws2] {
+        let first = next_withdrawn(ws).await;
+        let second = next_withdrawn(ws).await;
+        assert_eq!(first.1, "opened");
+        assert_eq!(second.1, "opened");
+        assert_ne!(first.0, second.0);
+    }
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_resume_gets_no_notification_again_and_a_fresh_login_finds_the_standing_ones() {
+    let hub = start(Duration::from_secs(1)).await;
+    post(&hub.socket, "/mod/hello", hello("sess-1"), true).await;
+    let mut watcher = Device::new(&hub).await;
+    let mut other = Device::new(&hub).await;
+    let (mut ws, answer) = watcher.login(&hub, None).await;
+    let ServerMsg::Welcome { hub: info, .. } = answer else {
+        panic!("no welcome");
+    };
+    watching(&mut ws).await;
+    send(
+        &mut ws,
+        &ClientMsg::Watch {
+            session_id: "sess-1".into(),
+            watch: true,
+        },
+    )
+    .await;
+    watching(&mut ws).await;
+    turn_ended(&hub, "sess-1").await;
+    let (seq, _) = next_notification(&mut ws).await;
+    post(
+        &hub.socket,
+        "/mod/notify",
+        json!({"session_id": "sess-1", "title": "t", "text": "x"}),
+        true,
+    )
+    .await;
+    let (last, _) = next_notification(&mut ws).await;
+    drop(ws);
+
+    // Resuming from the turn notification replays only the notify one.
+    let resume = Resume {
+        run_id: info.run_id.clone(),
+        seq,
+    };
+    let (mut ws, _) = watcher.login(&hub, Some(resume)).await;
+    assert!(matches!(next_msg(&mut ws).await, ServerMsg::Resumed { .. }));
+    let (replayed, n) = next_notification(&mut ws).await;
+    assert_eq!(replayed, last);
+    assert_eq!(n.kind, claude_hub::protocol::NotificationKind::Notify);
+    drop(ws);
+
+    // Resuming from the last one replays nothing; the watch survived the reconnect.
+    let resume = Resume {
+        run_id: info.run_id.clone(),
+        seq: last,
+    };
+    let (mut ws, _) = watcher.login(&hub, Some(resume)).await;
+    assert!(matches!(next_msg(&mut ws).await, ServerMsg::Resumed { .. }));
+    assert_eq!(watching(&mut ws).await, ["sess-1"]);
+    drop(ws);
+
+    // No resume: the standing notifications come in the snapshot, each device's own.
+    let standing = |msg: ServerMsg| match msg {
+        ServerMsg::Snapshot { sessions, .. } => sessions[0].notifications.len(),
+        other => panic!("expected a snapshot, got {other:?}"),
+    };
+    let (mut ws, _) = watcher.login(&hub, None).await;
+    assert_eq!(standing(next_msg(&mut ws).await), 2);
+    let (mut ws, _) = other.login(&hub, None).await;
+    assert_eq!(standing(next_msg(&mut ws).await), 1);
     hub.handle.stop().await;
 }

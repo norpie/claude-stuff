@@ -232,16 +232,23 @@ struct CatchUp {
 /// What a client gets after `Welcome`: a replay when it can have one, else a snapshot, then the
 /// recent commands. Taken under the state lock together with the subscriptions, so no event or
 /// command change is lost or repeated.
-fn catch_up(sh: &Shared, resume: Option<Resume>) -> CatchUp {
+fn catch_up(sh: &Shared, device_id: &str, resume: Option<Resume>) -> CatchUp {
     let state = sh.state();
     let commands = sh.commands_tx.subscribe();
     let recent = state
         .recent_commands(now_ms())
         .into_iter()
         .map(ServerMsg::Command);
-    let (msgs, rx, seq, how) = events_catch_up(sh, &state, resume);
+    let (msgs, rx, seq, how) = events_catch_up(sh, &state, device_id, resume);
+    let watching = ServerMsg::Watching {
+        session_ids: state.watching(device_id),
+    };
     CatchUp {
-        msgs: msgs.into_iter().chain(recent).collect(),
+        msgs: msgs
+            .into_iter()
+            .chain(recent)
+            .chain(std::iter::once(watching))
+            .collect(),
         rx,
         commands,
         seq,
@@ -252,6 +259,7 @@ fn catch_up(sh: &Shared, resume: Option<Resume>) -> CatchUp {
 fn events_catch_up(
     sh: &Shared,
     state: &crate::state::State,
+    device_id: &str,
     resume: Option<Resume>,
 ) -> (Vec<ServerMsg>, broadcast::Receiver<Numbered>, u64, String) {
     let rx = sh.tx.subscribe();
@@ -267,11 +275,28 @@ fn events_catch_up(
         msgs.extend(
             events
                 .into_iter()
+                .filter(|(_, event)| is_for(event, device_id))
                 .map(|(seq, event)| ServerMsg::Event { seq, event }),
         );
         return (msgs, rx, seq, format!("resumed from {}", resume.seq));
     }
-    (vec![state.snapshot()], rx, seq, "snapshot".to_string())
+    (
+        vec![state.snapshot_for(device_id)],
+        rx,
+        seq,
+        "snapshot".to_string(),
+    )
+}
+
+/// Whether a device gets the event: a notification only when it is for that device.
+fn is_for(event: &crate::protocol::Event, device_id: &str) -> bool {
+    !matches!(event, crate::protocol::Event::Notification(n) if !n.is_for(device_id))
+}
+
+/// The device a message came from.
+struct Device<'a> {
+    id: &'a str,
+    name: &'a str,
 }
 
 /// Where a connection's replies that take a while (history pages, folders) come back to it.
@@ -282,7 +307,8 @@ struct Later {
 
 /// A message after the login; what to answer the sender alone. A message it doesn't know is
 /// ignored, so a newer client's messages don't end the connection.
-fn handle(sh: &Arc<Shared>, text: &str, device_name: &str, later: &Later) -> Option<ServerMsg> {
+fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> Option<ServerMsg> {
+    let device_name = device.name;
     match serde_json::from_str(text) {
         Ok(ClientMsg::History {
             session_id,
@@ -313,10 +339,10 @@ fn handle(sh: &Arc<Shared>, text: &str, device_name: &str, later: &Later) -> Opt
             action,
         }) => {
             if matches!(&action, Action::Prompt { images, .. } if !images.is_empty()) {
-                later.command_with_images(sh, session_id, command_id, action, device_name);
+                later.command_with_images(sh, session_id, command_id, action, device);
                 None
             } else {
-                command(sh, session_id, command_id, action, device_name)
+                command(sh, session_id, command_id, action, device)
             }
         }
         Ok(ClientMsg::Roots) => Some(ServerMsg::Roots(sh.start.options())),
@@ -396,6 +422,17 @@ fn handle(sh: &Arc<Shared>, text: &str, device_name: &str, later: &Later) -> Opt
             None
         }
         Ok(ClientMsg::Usage) => Some(ServerMsg::Usage(sh.usage.borrow().clone())),
+        Ok(ClientMsg::Watch { session_id, watch }) => {
+            let session_ids = sh.state().watch(device.id, &session_id, watch);
+            Some(ServerMsg::Watching { session_ids })
+        }
+        Ok(ClientMsg::Opened { session_id }) => {
+            let mut state = sh.state();
+            if let Ok(out) = state.opened(&session_id, now_ms()) {
+                sh.publish(out);
+            }
+            None
+        }
         _ => None,
     }
 }
@@ -410,12 +447,13 @@ impl Later {
         session_id: String,
         command_id: String,
         action: Action,
-        device_name: &str,
+        device: &Device<'_>,
     ) {
         let sh = sh.clone();
         let replies = self.replies.clone();
         let reads = self.reads.clone();
-        let device_name = device_name.to_string();
+        let device_name = device.name.to_string();
+        let device_id = device.id.to_string();
         tokio::spawn(async move {
             let Ok(_permit) = reads.acquire_owned().await else {
                 return;
@@ -433,7 +471,11 @@ impl Later {
             let reply = match stored {
                 Ok((images, _)) => {
                     let action = Action::Prompt { text, images };
-                    command(&sh, session_id, command_id, action, &device_name)
+                    let device = Device {
+                        id: &device_id,
+                        name: &device_name,
+                    };
+                    command(&sh, session_id, command_id, action, &device)
                 }
                 Err(reason) => {
                     eprintln!("command {command_id} from {device_name} refused: {reason}");
@@ -589,12 +631,16 @@ fn command(
     session_id: String,
     command_id: String,
     action: crate::protocol::Action,
-    device_name: &str,
+    device: &Device<'_>,
 ) -> Option<ServerMsg> {
+    let device_name = device.name;
     let now = now_ms();
     let mut state = sh.state();
     match state.command(&session_id, &command_id, action.clone(), device_name, now) {
         Ok((_, true)) => {
+            if matches!(action, Action::Prompt { .. }) {
+                state.prompted(&session_id, device.id);
+            }
             sh.publish_commands(&mut state);
             None
         }
@@ -645,9 +691,16 @@ fn answer(
     }
 }
 
-fn snapshot_and_subscribe(sh: &Shared) -> (ServerMsg, broadcast::Receiver<Numbered>, u64) {
+fn snapshot_and_subscribe(
+    sh: &Shared,
+    device_id: &str,
+) -> (ServerMsg, broadcast::Receiver<Numbered>, u64) {
     let state = sh.state();
-    (state.snapshot(), sh.tx.subscribe(), state.seq())
+    (
+        state.snapshot_for(device_id),
+        sh.tx.subscribe(),
+        state.seq(),
+    )
 }
 
 async fn session(
@@ -718,7 +771,7 @@ async fn session(
         mut commands,
         seq: mut last,
         how,
-    } = catch_up(&sh, resume);
+    } = catch_up(&sh, &device_id, resume);
     let welcome = ServerMsg::Welcome {
         device_id: device_id.clone(),
         token,
@@ -754,7 +807,8 @@ async fn session(
             incoming = ws.next() => match incoming {
                 None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
                 Some(Ok(Message::Text(text))) => {
-                    if let Some(reply) = handle(&sh, text.as_str(), &name, &later)
+                    let device = Device { id: &device_id, name: &name };
+                    if let Some(reply) = handle(&sh, text.as_str(), &device, &later)
                         && !send(&mut ws, &reply).await
                     {
                         break;
@@ -772,13 +826,15 @@ async fn session(
                     // After a lag the receiver may still hold events the new snapshot covers.
                     if seq > last {
                         last = seq;
-                        if !send(&mut ws, &ServerMsg::Event { seq, event }).await {
+                        if is_for(&event, &device_id)
+                            && !send(&mut ws, &ServerMsg::Event { seq, event }).await
+                        {
                             break;
                         }
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let (snapshot, fresh, seq) = snapshot_and_subscribe(&sh);
+                    let (snapshot, fresh, seq) = snapshot_and_subscribe(&sh, &device_id);
                     rx = fresh;
                     last = seq;
                     if !send(&mut ws, &snapshot).await {

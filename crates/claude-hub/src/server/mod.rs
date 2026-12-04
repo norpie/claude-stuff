@@ -42,7 +42,7 @@ use crate::history::Anchors;
 use crate::pairing::Fingerprint;
 use crate::protocol::{
     AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello, HubInfo,
-    ModEvent, ModReply, StartInfo, UsageInfo,
+    ModEvent, ModReply, NotifyReply, NotifyRequest, StartInfo, UsageInfo,
 };
 use crate::state::{Numbered, State};
 use crate::title::TitleReader;
@@ -376,7 +376,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         run_id: devices::random_hex(8)?,
         started_ms: now_ms(),
         version: env!("CARGO_PKG_VERSION").to_string(),
-        features: ["busy", "image", "stop", "clear"]
+        features: ["busy", "image", "stop", "clear", "notifications"]
             .map(String::from)
             .to_vec(),
     };
@@ -424,6 +424,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         .route("/mod/events", post(mod_events))
         .route("/mod/poll", post(mod_poll))
         .route("/mod/ask", post(mod_ask))
+        .route("/mod/notify", post(mod_notify))
         .route("/admin/pair", post(admin::pair))
         .route("/admin/clients", get(admin::clients))
         .route("/admin/revoke", post(admin::revoke))
@@ -706,6 +707,30 @@ async fn mod_ask(
             }
         }
     }
+}
+
+async fn mod_notify(
+    AxumState(sh): AxumState<Arc<Shared>>,
+    body: Bytes,
+) -> Result<Json<NotifyReply>, ApiError> {
+    let req: NotifyRequest = parse(&body)?;
+    let mut state = sh.state();
+    let reply = match state.notify(&req.session_id, &req.title, &req.text, now_ms()) {
+        Ok((id, out)) => {
+            sh.publish(out);
+            NotifyReply {
+                known: true,
+                notification_id: Some(id),
+                devices: sh.connected().len(),
+            }
+        }
+        Err(_) => NotifyReply {
+            known: false,
+            notification_id: None,
+            devices: 0,
+        },
+    };
+    Ok(Json(reply))
 }
 
 async fn sweep_loop(sh: Arc<Shared>) {
