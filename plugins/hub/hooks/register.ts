@@ -23,7 +23,9 @@ const DESCRIPTION_MAX = 300
 const IMAGE_ALLOW_MS = 24 * 60 * 60 * 1000
 // Built-in commands that run to the end from a phone; the other built-ins open panels or dialogs
 // in the terminal, or end the session. Bundled skills are `builtin` too and are let through by name.
-const PHONE_BUILTINS = new Set(['compact', 'context', 'init', 'code-review', 'security-review', 'recap', 'rename'])
+const PHONE_BUILTINS = new Set(['clear', 'compact', 'context', 'init', 'code-review', 'security-review', 'recap', 'rename'])
+// Commands that run from a phone but do nothing there (they toggle a terminal panel), whatever their source.
+const TERMINAL_ONLY = new Set(['diff'])
 
 function cut(text: string, max: number) {
   return text.length > max ? { text: text.slice(0, max), truncated: true } : { text, truncated: false }
@@ -248,7 +250,16 @@ const S = {
   wantPoll: false,
   pollStarted: false,
   disabled: false,
-  queue: [] as Any[],
+  // Each entry is an event with the session id it belongs to (null: whichever is current when it is sent).
+  queue: [] as { sid: string | null; event: Any }[],
+  // The session id events are made under: from the hello, `session.start` and `session.end`.
+  sid: undefined as string | undefined,
+  // The session `/clear` replaced, for the next id's hello.
+  clearedFrom: undefined as string | undefined,
+  // A `/clear` run from the hub: its result is reported at `session.end`, before the run resolves.
+  clearRun: undefined as { commandId: string } | undefined,
+  // The session id each hub command was polled for, which its result goes under.
+  commandSid: new Map<string, string>(),
   dropped: 0,
   helloOwed: true,
   lastHelloId: '',
@@ -279,9 +290,9 @@ const S = {
   imageFiles: new Map<string, number>(),
 }
 
-function enqueue($: EngineInterface, event: Any) {
+function enqueue($: EngineInterface, event: Any, sid: string | null = S.sid ?? null) {
   if (S.disabled) return
-  S.queue.push(event)
+  S.queue.push({ sid, event })
   if (S.queue.length > QUEUE_MAX) {
     S.queue.shift()
     S.dropped++
@@ -332,6 +343,7 @@ async function buildHello($: EngineInterface, id: string) {
     model: await attempt(() => $.session.model()),
     agent_type: info?.agentType,
     mod_version: MOD_VERSION,
+    cleared_from: S.clearedFrom && S.clearedFrom !== id ? S.clearedFrom : undefined,
     started_ms: S.loadedMs,
     commands: true,
   }
@@ -339,6 +351,7 @@ async function buildHello($: EngineInterface, id: string) {
 
 async function sendHello($: EngineInterface, id: string) {
   await post($, '/mod/hello', await buildHello($, id))
+  S.sid = id
   S.helloOwed = false
   S.lastHelloId = id
   S.agentsSent.clear()
@@ -359,20 +372,27 @@ async function flush($: EngineInterface) {
     const id = await $.session.id()
     if (id !== S.lastHelloId) S.helloOwed = true
     if (S.helloOwed) await sendHello($, id)
+    const sidOf = (entry: { sid: string | null }) => entry.sid ?? id
     while (S.queue.length > 0 || S.contextOwed) {
-      const batch = S.queue.slice(0, BATCH_MAX)
-      const lost = S.dropped
-      let context = S.contextOwed ? S.mainContext : undefined
-      const reply = await post($, '/mod/events', { session_id: id, events: batch, dropped: lost, context })
-      if (!reply.known) {
+      // A run of events of one session: the current one is greeted if the hub lost it, an earlier one
+      // (after a /clear) is only told its events and dropped if the hub doesn't know it.
+      const run = sidOf(S.queue[0] ?? { sid: null })
+      let n = 0
+      while (n < S.queue.length && n < BATCH_MAX && sidOf(S.queue[n]) === run) n++
+      const batch = S.queue.slice(0, n).map(entry => entry.event)
+      const current = run === id
+      const lost = current ? S.dropped : 0
+      let context = current && S.contextOwed ? S.mainContext : undefined
+      let reply = await post($, '/mod/events', { session_id: run, events: batch, dropped: lost, context })
+      if (!reply.known && current) {
         await sendHello($, id)
         context = S.mainContext
-        const again = await post($, '/mod/events', { session_id: id, events: batch, dropped: lost, context })
-        if (!again.known) throw new Error('hub does not know the session after a hello')
+        reply = await post($, '/mod/events', { session_id: run, events: batch, dropped: lost, context })
+        if (!reply.known) throw new Error('hub does not know the session after a hello')
       }
-      S.queue = S.queue.slice(batch.length)
+      S.queue = S.queue.slice(n)
       S.dropped -= lost
-      if (S.mainContext === context) S.contextOwed = false
+      if (current && S.mainContext === context) S.contextOwed = false
     }
     S.backoffMs = 0
   } catch {
@@ -389,7 +409,8 @@ async function flush($: EngineInterface) {
 async function pollOnce($: EngineInterface) {
   let waitMs = POLL_AGAIN_MS
   try {
-    const reply = await post($, '/mod/poll', { session_id: await $.session.id() })
+    const polledId = await $.session.id()
+    const reply = await post($, '/mod/poll', { session_id: polledId })
     S.pollBackoffMs = 0
     if (!reply.known) {
       S.helloOwed = true
@@ -398,6 +419,7 @@ async function pollOnce($: EngineInterface) {
     for (const command of Array.isArray(reply.commands) ? reply.commands : []) {
       if (!command?.command_id || S.commandsTaken.has(command.command_id)) continue
       S.commandsTaken.add(command.command_id)
+      S.commandSid.set(String(command.command_id), polledId)
       void runCommand($, command)
     }
   } catch {
@@ -471,7 +493,7 @@ async function slashSweep($: EngineInterface) {
   const listed = u?.context?.breakdown?.skills?.skillFrontmatter ?? u?.skills?.skillFrontmatter
   const skills = new Set<string>((Array.isArray(listed) ? listed : []).map((k: Any) => String(k?.name)))
   const commands = list
-    .filter((c: Any) => c?.name && (c.source !== 'builtin' || skills.has(c.name) || PHONE_BUILTINS.has(c.name)))
+    .filter((c: Any) => c?.name && !TERMINAL_ONLY.has(c.name) && (c.source !== 'builtin' || skills.has(c.name) || PHONE_BUILTINS.has(c.name)))
     .map((c: Any) => ({
       name: String(c.name),
       description: cut(String(c.description ?? ''), DESCRIPTION_MAX).text,
@@ -594,7 +616,11 @@ async function askHub($: EngineInterface, body: Any, race: { over: boolean }, si
 
 function commandResult($: EngineInterface, commandId: string, status: string, reason?: string) {
   guarded(() =>
-    enqueue($, { type: 'command_result', command_id: commandId, status, reason: reason ?? null, at_ms: Date.now() }),
+    enqueue(
+      $,
+      { type: 'command_result', command_id: commandId, status, reason: reason ?? null, at_ms: Date.now() },
+      S.commandSid.get(commandId) ?? S.sid ?? null,
+    ),
   )
 }
 
@@ -618,11 +644,19 @@ async function runSlash($: EngineInterface, commandId: string, name: string, arg
     return
   }
   if (S.mainTurn !== undefined) commandResult($, commandId, 'queued')
+  // `/clear` ends the session before the run resolves, and the hub settles open commands at the end:
+  // the session.end hook reports it done first.
+  const mine = name === 'clear' ? { commandId } : undefined
+  if (mine) S.clearRun = mine
   try {
     await $.command.run({ command: name, args })
+    if (mine && S.clearRun !== mine) return
     commandResult($, commandId, 'done')
   } catch (err) {
+    if (mine && S.clearRun !== mine) return
     commandResult($, commandId, 'refused', errorText(err))
+  } finally {
+    if (mine && S.clearRun === mine) S.clearRun = undefined
   }
 }
 
@@ -730,6 +764,8 @@ function guarded(fn: () => void) {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
+    const id = await attempt(() => $.session.id())
+    if (id) S.sid = id
     guarded(() => {
       S.sawStart = true
       S.wantPoll = (e as Any).isInteractive !== false
@@ -818,7 +854,7 @@ export const register: Register = on => {
       if (race.over) return
       race.over = true
       if (signal.aborted) {
-        S.queue.push(event)
+        S.queue.push({ sid: S.sid ?? null, event })
       } else {
         guarded(() => enqueue($, event))
       }
@@ -865,7 +901,28 @@ export const register: Register = on => {
   on('session.end', async ($, e, next) => {
     guarded(() => {
       touch($)
-      enqueue($, { type: 'end', reason: (e as Any).reason ?? null, at_ms: Date.now() })
+      const ev = e as Any
+      const ended: string | null = typeof ev.sessionId === 'string' ? ev.sessionId : (S.sid ?? null)
+      if (S.clearRun && ev.reason === 'clear') {
+        const { commandId } = S.clearRun
+        S.clearRun = undefined
+        enqueue(
+          $,
+          { type: 'command_result', command_id: commandId, status: 'done', reason: null, at_ms: Date.now() },
+          S.commandSid.get(commandId) ?? ended,
+        )
+      }
+      enqueue($, { type: 'end', reason: ev.reason ?? null, at_ms: Date.now() }, ended)
+      // What the next session id starts from: nothing of this one's turns, context or agents carries over.
+      S.sid = undefined
+      S.clearedFrom = ev.reason === 'clear' && ended ? ended : undefined
+      S.mainTurn = undefined
+      S.waiting = []
+      S.mainContext = undefined
+      S.mainContextKey = ''
+      S.contextOwed = false
+      S.agentsSent.clear()
+      S.agentTurns.clear()
       $.clock.after(0, () => void flush($))
     })
     return next(e)

@@ -1163,6 +1163,7 @@ mod tests {
             busy: true,
             ended: None,
             context: None,
+            cleared_from: None,
         }
     }
 

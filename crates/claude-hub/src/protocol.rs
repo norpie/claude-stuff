@@ -30,6 +30,9 @@ pub struct Hello {
     pub mod_version: String,
     #[serde(default)]
     pub started_ms: u64,
+    /// The session this one replaced by `/clear`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleared_from: Option<String>,
     /// The mod runs the commands `/mod/poll` hands it (mod 0.3.0 on).
     #[serde(default)]
     pub commands: bool,
@@ -474,6 +477,9 @@ pub struct SessionInfo {
     /// The main conversation's context, once the mod has sent it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ContextInfo>,
+    /// The session this one replaced by `/clear`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleared_from: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1101,6 +1107,7 @@ mod tests {
                 at_ms: 7,
             }),
             context: None,
+            cleared_from: None,
         }
     }
 

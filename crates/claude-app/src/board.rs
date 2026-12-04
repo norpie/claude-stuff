@@ -361,7 +361,15 @@ impl HubBoard {
     }
 
     pub fn views(&self, hub: &HubKey<'_>) -> Vec<SessionView> {
-        self.sessions.values().map(|s| s.view(hub)).collect()
+        let mut views: Vec<SessionView> = self.sessions.values().map(|s| s.view(hub)).collect();
+        for s in self.sessions.values() {
+            if let Some(from) = &s.info.cleared_from
+                && let Some(old) = views.iter_mut().find(|v| v.session_id == *from)
+            {
+                old.cleared_to = Some(s.info.session_id.clone());
+            }
+        }
+        views
     }
 
     /// Every open question, oldest first.
@@ -647,6 +655,8 @@ pub struct SessionView {
     pub context: Option<ContextInfo>,
     /// Every agent of the session, finished ones included, nested like `agents`.
     pub tree: Vec<AgentView>,
+    /// The session on the same hub that replaced this one by `/clear`.
+    pub cleared_to: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -692,6 +702,7 @@ impl Session {
             model: info.model.clone(),
             context: info.context.clone(),
             tree,
+            cleared_to: None,
         }
     }
 
@@ -821,6 +832,7 @@ mod tests {
             busy: false,
             ended: None,
             context: None,
+            cleared_from: None,
         }
     }
 
@@ -1440,6 +1452,30 @@ mod tests {
         let w = v.tree.iter().find(|a| a.id == "w").unwrap();
         assert!(!w.running);
         assert_eq!((w.status.as_str(), w.ended_ms), ("completed", Some(20)));
+    }
+
+    #[test]
+    fn a_cleared_session_points_to_its_replacement() {
+        let mut board = HubBoard::default();
+        let mut new = info("s2");
+        new.cleared_from = Some("s1".into());
+        let state = |info| SessionState {
+            info,
+            agents: Vec::new(),
+            rows: Vec::new(),
+            questions: Vec::new(),
+        };
+        board.apply(&snapshot(vec![state(info("s1")), state(new)]));
+        let v = board.views(&HUB);
+        let by = |id: &str| {
+            v.iter()
+                .find(|s| s.session_id == id)
+                .unwrap()
+                .cleared_to
+                .clone()
+        };
+        assert_eq!(by("s1").as_deref(), Some("s2"));
+        assert_eq!(by("s2"), None);
     }
 
     #[test]

@@ -597,6 +597,7 @@ impl State {
                     busy: false,
                     ended: None,
                     context: None,
+                    cleared_from: None,
                 },
                 agents: BTreeMap::new(),
                 rings: HashMap::new(),
@@ -623,6 +624,7 @@ impl State {
         info.tmux = hello.tmux;
         info.model = hello.model.or(info.model.take());
         info.agent_type = hello.agent_type.or(info.agent_type.take());
+        info.cleared_from = hello.cleared_from.or(info.cleared_from.take());
         info.last_hello_ms = now;
         info.hellos += 1;
         info.ended = None;
@@ -1110,6 +1112,7 @@ mod tests {
             agent_type: None,
             mod_version: "0.1".into(),
             started_ms: 0,
+            cleared_from: None,
             commands: true,
         }
     }
@@ -1483,6 +1486,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(snap(&st)[0].agents.len(), 2);
+    }
+
+    #[test]
+    fn cleared_from_is_kept_across_later_hellos() {
+        let mut st = state();
+        let mut first = hello("s2");
+        first.cleared_from = Some("s1".into());
+        st.hello(hello("s1"), 0);
+        st.hello(first, 1);
+        assert_eq!(st.sessions["s2"].info.cleared_from.as_deref(), Some("s1"));
+        st.hello(hello("s2"), 2);
+        assert_eq!(st.sessions["s2"].info.cleared_from.as_deref(), Some("s1"));
+        assert_eq!(st.sessions["s1"].info.cleared_from, None);
     }
 
     #[test]
