@@ -95,6 +95,29 @@ the Fable share beside it or in a clearer redesign of the header's bars; option 
 - Exit: the user reads both on the phone and in the window, and the session figures agree with the daemon's
   per-project figures for the same window.
 
+## `queue`: a review queue in the hub and the app
+
+What STATUS.md was for (user, 12-04): a glanceable list of what happened while the user was elsewhere, that
+knows what they've seen and what they want gone, so the lead needn't repeat it every turn. Items, not a
+document: kinds done, problem, action (only the user can do it), decision (with a default that holds);
+title, a line or two, links (brief, commit, screenshot, APK), source session and machine, a key so a later
+post updates an item instead of adding one. Posted by the lead through a tool beside `notify`; workers
+report to the lead. Decisions and problems notify the phone (not at night); done items don't.
+
+User's decisions so far (12-04):
+1. **Going through it** like mail: a swipe one way marks an item done (seen), the other sends it to the back
+   of the queue.
+2. **One queue for the user** across every project and machine; Claude in a project sees only that
+   project's items.
+3. **Items live per project** and outlive sessions. A decision can be answered only while a session of its
+   project is open; otherwise it shows greyed out with its project.
+4. **History** of cleared items for 48 hours.
+
+- State: draft
+- Needs: `notify2` (stage 3: the app's notifications)
+- Optional: `tui` (a desktop view of the queue)
+- Exit: not yet set.
+
 ## `tui`: one TUI for every session
 
 Every Claude Code session lives in a hidden tmux pane, and one TUI built on tuidom-ui (`~/repos/tuidom`)
