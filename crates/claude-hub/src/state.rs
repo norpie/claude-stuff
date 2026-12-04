@@ -828,6 +828,14 @@ impl State {
         Ok(out)
     }
 
+    /// The sessions that haven't ended: (session id, cwd).
+    pub fn live_sessions(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.sessions
+            .values()
+            .filter(|s| s.info.ended.is_none())
+            .map(|s| (s.info.session_id.as_str(), s.info.cwd.as_str()))
+    }
+
     /// Counts as a mod request: `None` when the session is unknown, else the events it made
     /// (a disconnected session turns connected again).
     pub fn touch(&mut self, session_id: &str, now: u64) -> Option<Vec<Numbered>> {
@@ -1052,6 +1060,19 @@ mod tests {
             dropped: 0,
             context: None,
         }
+    }
+
+    #[test]
+    fn live_sessions_leave_out_the_ended() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.hello(hello("s2"), 0);
+        let end = ModEvent::End {
+            reason: None,
+            at_ms: 5,
+        };
+        st.apply(batch("s2", vec![end]), 5).unwrap();
+        assert_eq!(st.live_sessions().collect::<Vec<_>>(), [("s1", "/w")]);
     }
 
     fn snap(st: &State) -> Vec<SessionState> {

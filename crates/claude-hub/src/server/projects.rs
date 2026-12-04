@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::Shared;
 use super::start::StartConfig;
 use crate::history;
-use crate::protocol::{KnownProject, PastSession, ProjectList, ProjectSessions, ServerMsg};
+use crate::protocol::{KnownProject, PastSession, ProjectList, ProjectSessions};
 
 /// A session's `cwd` is looked for in this much of its file; a file with none by then is left out.
 const HEAD_CAP: u64 = 1 << 20;
@@ -215,14 +215,10 @@ fn canonical_roots(cfg: &StartConfig) -> Vec<PathBuf> {
 
 /// The sessions on the board that haven't ended: (session id, cwd).
 fn board(sh: &Shared) -> Vec<(String, String)> {
-    match sh.state().snapshot() {
-        ServerMsg::Snapshot { sessions, .. } => sessions
-            .into_iter()
-            .filter(|s| s.info.ended.is_none())
-            .map(|s| (s.info.session_id, s.info.cwd))
-            .collect(),
-        _ => Vec::new(),
-    }
+    sh.state()
+        .live_sessions()
+        .map(|(id, cwd)| (id.to_string(), cwd.to_string()))
+        .collect()
 }
 
 fn found(sh: &Shared) -> Vec<Found> {
