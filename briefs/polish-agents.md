@@ -252,3 +252,51 @@ lock was released, the phone left in dark mode as found. Screenshots in `/tmp/ag
   quick taps).
 - The user's settings hook blocks a bare `sleep N` in Bash, so test agents that should run a while need
   something else (`timeout 75 tail -f /dev/null` worked).
+
+### Step 6: second session (01:38 to 01:40), after the fixes (`5b3768c`)
+
+- The agent head's bar now spans the row (`5.9k / 317k`).
+- The Explore agent that had reported but held a shell showed `waiting` until it finished, then `done` with
+  its final figures (515 out became 808 out).
+- **Taken back:** the `Remove?` reset was not the board redraw. `machineRemove` in `app.js` disarms itself
+  after 3 s by design, and my two taps were more than 3 s apart in the first session; in the second session
+  one tap then a wait of 4 s reset it the same way, two taps 0.8 s apart removed the hub. So
+  `5b3768c` (skip the home redraw when only figures changed) is harmless and saves a redraw every 2 s while
+  agents run, but its comment names the wrong reason: the real effect is that cards' buttons aren't
+  replaced under a finger. Not verified on the phone either way.
+- Two running Explore agents paired after their turns started showed no state word in the tree: `busy`
+  comes only from `Turn` events, which a fresh connection didn't see, and `agentState` gives `""` for a
+  running agent that isn't busy.
+
+## Open
+
+- `5b3768c`'s comment gives the wrong reason (above): correct it or drop the commit.
+- The tree shows no state word for a running agent that isn't known to be busy (`agentState`'s `""`, kept
+  for the board card); `running` there would be clearer. The app's snapshot has no per-agent busy flag.
+- An agent shown `waiting` is refused a note by the hub (`agent_gone`: the hub sets `ended_ms` at the
+  report), while the app's own check lets it through.
+- If a session ends while an agent is `waiting`, the agent stays `waiting` (no final status arrives).
+- The agents' autocompact point is an estimate (Claude Code's rule as far as the figures show, per-model
+  settings read); an agent definition's own `autoCompactWindow` isn't visible to the mod.
+
+## What the user should try
+
+Update the hub (the mod reloads from the main checkout; a hub older than the mod still takes its batches),
+install the app, open a session: the row under the header shows the lead's context against its compaction
+point and the agent count; tap it for the tree. Each agent row opens that agent's transcript.
+
+## Lines for `docs/code.md`
+
+- `crates/claude-hub/src/protocol.rs`: add `ContextInfo` (tokens, window, autocompact point) and
+  `TokenUsage` (an agent's requests summed) to the wire types; `AgentInfo.context`/`usage`,
+  `SessionInfo.context`, the main conversation's context on `EventBatch.context`; `ModEvent::Unknown` for a
+  later mod's events.
+- `plugins/hub/`: also sends each agent's context and tokens (`$.agent.list()`), the main conversation's
+  context (`$.session.usage()`) and the compaction point (`summary` breakdown, `session.measure`; an agent's
+  estimated from the settings' per-model `autoCompactWindow`), and sweeps the agents at an agent's
+  `turn.complete`.
+- `crates/claude-app/src/board.rs`: `SessionView.tree` (every agent, unfolded), `model`, `context`;
+  `AgentView` figures and times; an agent that reported but waits on a shell counts as running.
+- `crates/claude-app/ui/agents.js`: the agent tree screen (`#agents/<hub>/<session>`): the lead with its
+  context meter, every agent nested with state, run time, model, output tokens and context meter; opens each
+  transcript. The transcript header's row opens it.
