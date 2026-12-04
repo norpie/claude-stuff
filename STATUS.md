@@ -45,7 +45,7 @@
 
 ## Waiting on you
 
-- Install the new APK on the S24 (`nix develop .#android -c claude-app-install`) and run the checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24"): allow the battery prompt, no crash on start, a while screen-off. Stage 2 waits on that.
+- Install the APK built from `main` at 02:45 on the S24 (`adb disconnect 192.168.1.19:5555` first so the Note20 isn't picked, then `nix develop .#android -c claude-app-install`) and run the checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24"): allow the battery prompt, no crash on start, a while screen-off. Stage 2 waits on that.
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
