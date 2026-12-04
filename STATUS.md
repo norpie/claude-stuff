@@ -1,4 +1,4 @@
-# Status (2026-12-04 11:41)
+# Status (2026-12-04 11:55)
 
 ## Finished
 
@@ -18,7 +18,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: none.
+- Workers: `polish` items 9–11 (empty tree, agents' states, who is speaking), from 11:55 (`briefs/polish-agents2.md`).
 
 ## Problems
 
@@ -45,7 +45,7 @@
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
 - `notify2` notifications through the app: active; stage 1 done on the Note20, the S24 checks wait on you (`plans/notify2.md`)
-- `polish` the app from use: active; all eight items done; open bits in its log; waits on you to call it done or add more (`plans/polish.md`)
+- `polish` the app from use: active; items 1–8 done; 9–11 in progress (`plans/polish.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
