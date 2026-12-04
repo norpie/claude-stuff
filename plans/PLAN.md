@@ -87,9 +87,9 @@ The user's list of changes and additions after using the app, worked in batches.
 Two additions from the user (12-04). The usage bars, in the desktop window and the app, get a mark for where
 usage would be now at an even pace to 100% at the reset (user, 12-04), on both the all-models and the Fable bar. The app's session header shows how much
 of the plan the session has used, with its subagents at any depth, and each agent's own share in the tree;
-the Fable share beside it or in a clearer redesign of the header's bars; the user picks from mockups first (`/tmp/spend-mock/header.png`, 12-04).
+the Fable share beside it or in a clearer redesign of the header's bars; option B of the mockups (user, 12-04). Stages in `spend.md`.
 
-- State: draft
+- State: active
 - Needs: `usage`, `hub`, `notify2` (stage 2: both change the hub's protocol)
 - Optional: none
 - Exit: the user reads both on the phone and in the window, and the session figures agree with the daemon's
