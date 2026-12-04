@@ -368,15 +368,20 @@ impl HubBoard {
     }
 
     pub fn views(&self, hub: &HubKey<'_>) -> Vec<SessionView> {
-        let mut views: Vec<SessionView> = self.sessions.values().map(|s| s.view(hub)).collect();
-        for s in self.sessions.values() {
-            if let Some(from) = &s.info.cleared_from
-                && let Some(old) = views.iter_mut().find(|v| v.session_id == *from)
-            {
-                old.cleared_to = Some(s.info.session_id.clone());
-            }
-        }
-        views
+        self.sessions
+            .values()
+            .map(|s| self.view_of(s, hub))
+            .collect()
+    }
+
+    fn view_of(&self, s: &Session, hub: &HubKey<'_>) -> SessionView {
+        let mut view = s.view(hub);
+        view.cleared_to = self
+            .sessions
+            .values()
+            .find(|n| n.info.cleared_from.as_deref() == Some(s.info.session_id.as_str()))
+            .map(|n| n.info.session_id.clone());
+        view
     }
 
     /// Every open question, oldest first.
@@ -435,7 +440,7 @@ impl HubBoard {
         let agent = agent_id.and_then(|id| s.agents.get(id));
         Some(TranscriptView {
             head: TranscriptHead {
-                session: s.view(hub),
+                session: self.view_of(s, hub),
                 agent: agent.map(|a| AgentHead {
                     id: a.info.id.clone(),
                     agent_type: a.info.agent_type.clone(),
@@ -1501,6 +1506,8 @@ mod tests {
         };
         assert_eq!(by("s1").as_deref(), Some("s2"));
         assert_eq!(by("s2"), None);
+        let head = board.transcript(&HUB, "s1", None).unwrap().head;
+        assert_eq!(head.session.cleared_to.as_deref(), Some("s2"));
     }
 
     #[test]
