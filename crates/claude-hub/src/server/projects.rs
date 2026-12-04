@@ -114,7 +114,10 @@ fn prompt_title(row: &Value) -> Option<String> {
             .find_map(|b| b.get("text").and_then(Value::as_str))?,
         _ => return None,
     };
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let typed = history::typed_command(text);
+    let line = typed
+        .as_deref()
+        .or_else(|| text.lines().map(str::trim).find(|l| !l.is_empty()))?;
     Some(line.chars().take(TITLE_MAX).collect())
 }
 
@@ -404,6 +407,29 @@ mod tests {
         assert_eq!(found[0].session_id, "with");
         assert_eq!(found[0].cwd, "/work/a");
         assert_eq!(found[0].title, "Fix the build");
+    }
+
+    #[test]
+    fn a_command_record_is_titled_with_its_typed_line() {
+        let dir = tempfile::tempdir().unwrap();
+        session(
+            dir.path(),
+            "cmd",
+            "/w",
+            "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"<command-message>ping</command-message>\\n<command-name>/ping</command-name>\\n<command-args>a b</command-args>\\n\"},{\"type\":\"text\",\"text\":\"body\"}]}}\n",
+        );
+        session(
+            dir.path(),
+            "local",
+            "/w",
+            &user(
+                "<command-name>/reload-skills</command-name>\n<command-message>reload-skills</command-message>\n<command-args></command-args>",
+            ),
+        );
+        let mut found = Cache::default().scan(dir.path());
+        found.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        assert_eq!(found[0].title, "/ping a b");
+        assert_eq!(found[1].title, "/reload-skills");
     }
 
     #[test]

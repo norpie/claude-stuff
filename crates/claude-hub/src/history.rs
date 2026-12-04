@@ -315,6 +315,9 @@ pub fn row_from_line(line: &[u8], agent_id: Option<&str>) -> Option<Row> {
             )]
         }
         Some(Value::String(text)) => vec![text_block(text)],
+        Some(Value::Array(blocks)) if kind == "user" && command_record(blocks).is_some() => {
+            vec![text_block(&command_record(blocks).unwrap_or_default())]
+        }
         Some(Value::Array(blocks)) => blocks.iter().map(convert_block).collect(),
         _ => Vec::new(),
     };
@@ -335,9 +338,19 @@ pub fn row_from_line(line: &[u8], agent_id: Option<&str>) -> Option<Row> {
     })
 }
 
+/// The typed line of a command a plugin ran: its row has the record in a first text block and the
+/// command's expanded body in the next.
+pub(crate) fn command_record(blocks: &[Value]) -> Option<String> {
+    let first = blocks.first()?;
+    if first.get("type").and_then(Value::as_str) != Some("text") {
+        return None;
+    }
+    typed_command(first.get("text")?.as_str()?)
+}
+
 /// A slash command the user typed that the model sees (`/compact`) is filed as its
 /// `<command-name>` record, but reaches `session.append` as the typed line.
-fn typed_command(text: &str) -> Option<String> {
+pub(crate) fn typed_command(text: &str) -> Option<String> {
     // Each tag in turn, with only whitespace between them: returns the tag's text and the rest.
     fn tag<'a>(s: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
         let rest = s.trim_start().strip_prefix(&format!("<{name}>"))?;
@@ -777,6 +790,17 @@ mod tests {
             "<command-message>ping</command-message>\n<command-name>/ping</command-name>"}});
         let row = row_from_line(no_args.to_string().as_bytes(), None).unwrap();
         assert!(matches!(&row.blocks[0], Block::Text { text, .. } if text == "/ping"));
+
+        let array = json!({"type": "user", "uuid": "c4", "message": {"role": "user", "content": [
+            {"type": "text", "text": "<command-message>ping</command-message>\n<command-name>/ping</command-name>\n<command-args>viaHub</command-args>\n"},
+            {"type": "text", "text": "Reply with only the word PONG-CMD and the arguments: viaHub\n"}]}});
+        let row = row_from_line(array.to_string().as_bytes(), None).unwrap();
+        assert_eq!(row.blocks.len(), 1);
+        assert!(matches!(&row.blocks[0], Block::Text { text, .. } if text == "/ping viaHub"));
+        let plain = json!({"type": "user", "uuid": "c5", "message": {"role": "user", "content": [
+            {"type": "text", "text": "hello"}, {"type": "text", "text": "there"}]}});
+        let row = row_from_line(plain.to_string().as_bytes(), None).unwrap();
+        assert_eq!(row.blocks.len(), 2);
 
         let meta = json!({"type": "user", "uuid": "m1", "isMeta": true,
                           "message": {"role": "user", "content": []}});

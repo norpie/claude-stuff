@@ -81,6 +81,15 @@ function typedCommand(text: string): string | undefined {
   return args ? `${m[1] ?? m[2]} ${args}` : (m[1] ?? m[2])
 }
 
+// A command a plugin ran is one user row: the record in a first text block, then the command's
+// expanded body in the next. The hub shows only the typed line.
+function commandRecordBlocks(role: unknown, content: Any[]): Any[] | undefined {
+  const first = content[0]
+  if (role !== 'user' || first?.type !== 'text') return undefined
+  const line = typedCommand(String(first.text ?? ''))
+  return line ? [{ type: 'text', ...cut(line, TEXT_MAX) }] : undefined
+}
+
 function convertAppended(e: Any): Any | undefined {
   const m = e.message
   if (!e.uuid || !m || m.type === 'attachment') return undefined
@@ -89,7 +98,7 @@ function convertAppended(e: Any): Any | undefined {
     typeof content === 'string'
       ? [{ type: 'text', ...cut((m.role === 'user' && typedCommand(content)) || content, TEXT_MAX) }]
       : Array.isArray(content)
-        ? content.map(convertBlock)
+        ? commandRecordBlocks(m.role, content) ?? content.map(convertBlock)
         : []
   return {
     type: 'row',
