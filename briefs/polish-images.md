@@ -145,3 +145,62 @@ Steps 1 to 5 write code: a `coder` builds them, one step at a time; step 6 is ru
   Read session's file under a new id plus a `SendUserFile` call of `grad.png`, `notes.txt`, `second.png` and
   its text result), resumed in tmux so the hub knows it: `tool-image` gave index 0 and 2 as PNG and 1
   `not_image`, 0 ms each on a small file.
+- Step 5 (coder), `c700cd6`: `thumbNode` shared by prompt and tool images; `toolImages` puts a strip under
+  the tool line (outside its button, so a tap doesn't toggle the row), cache key `tool\n<hub>\n<session>\n
+  <agent>\n<id>\n<index>`, nothing new where the hub lacks `tool_image`; `estimate` +112 px.
+- 19:46 Rebased onto `main` after notify2 stage 2 (conflicts were enum arms, the features list and an import;
+  both sides kept). The mod is 0.9.0 (notify2 took 0.8.0). One fmt fix folded into the hub commit. Lint
+  clean, 595 tests pass.
+- 19:48 to 19:51 The Note20 (APK built 19:48 from the rebased branch; temp hub restarted on the same build;
+  paired with the temp hub only, unpaired at the end; screenshots in `/tmp/polish-images/`):
+  - History: the Read session opened after the hub restart, so its rows came from history pages; the
+    `Read grad.png` row shows its thumbnail under the line, unexpanded (p08). A tap opens it full screen
+    (p09); Back closes it.
+  - Live: with the transcript open, a new `Read second.png`: the row arrived with its thumbnail (p11).
+  - SendUserFile (the crafted, resumed session): the call `Two gradients` shows `grad.png` and `second.png`
+    and leaves out `notes.txt` (p13).
+  - Each fetch logged about 115 KB in 0 to 8 ms on these small transcripts.
+- Clean-up: tmux server, sessions, `watch`, the fifo writer and the hub stopped by PID; the test project's
+  folder in `~/.claude/projects/` deleted; the coder's worktree and branch removed.
+
+### Sizes
+
+- A row grows by about 50 bytes per image (`{"media_type":"image/png","bytes":115366}`); no image bytes are in
+  rows, deltas or history pages.
+- A fetch is the decoded image as base64 in one `ServerMsg::Image`: 115 KB of PNG is about 154 KB on the
+  wire. A Read image is what Claude Code stored (it scales large images), so 25 KB to 200 KB in the lead's
+  session; a SendUserFile file is capped at 10 MB. Fetched once per image while the app runs (kept in the
+  page's `thumbs` map).
+- The fetch scans the transcript backwards for the quoted tool id, so a recent call is found near the end;
+  an old one in a large file (the lead's is 15 MB) reads most of it. Not timed on a large file.
+
+### Compatibility
+
+- Older app with this hub: `images` and `ImageData.tool` are extra fields it ignores; it never sends
+  `tool_image`. This app with an older hub: no `tool_image` feature, so no strip and no request. An older mod
+  with this hub: live rows have no `images` (no strip until the transcript is reopened from history pages,
+  which this hub fills in).
+
+### For `docs/code.md` (the lead adds these)
+
+- protocol: `Block::ToolResult.images` (`ResultImage`: media type, decoded bytes), `ToolImageRef`,
+  `ClientMsg::ToolImage` answered by `ServerMsg::Image` with `ImageData.tool` echoing it; feature `tool_image`.
+- `history.rs`: `result_images` (a result's base64 images counted, not carried); `tool_image` (an image of a
+  call from the transcript: the result's, or a `SendUserFile` file from disk, sniffed, 10 MB cap).
+- `server/clients.rs`: `conversation_file` (a session's or agent's transcript, shared by history and tool
+  images); `ToolImage` on a blocking thread.
+- `watch.rs`: `tool-image <session> <tool_use_id> [<index>] [<agent>]`.
+- Mod 0.9.0: a tool result's `images` (media type and size) in its rows.
+- app `transcript.rs`: `Item::Tool.images` (`ToolImage`: index, label); `starts.rs` `Want::ToolImage`;
+  `hubs.rs` `tool_image`; the `tool_image` command; `ui/transcript.js` `thumbNode`, `toolImages` (thumbnails
+  under a tool's line, opening the viewer).
+
+### Left open
+
+- A real `SendUserFile` call was not seen live: it needs Remote Control, which would reach the user's own
+  account. The crafted transcript covers the hub and app; the input shape is from the lead's session.
+- The expanded Read row still says `(empty)` under Output when the result is only an image; the thumbnail
+  above it shows the image, so it is left.
+- `SendUserFile` reads the named file from disk when asked, so a file changed or deleted since shows the new
+  content or a chip. Any paired device can already have Claude read files, so this opens nothing new; the
+  read is limited to paths in a `SendUserFile` call in the session's transcript, sniffed as an image.
