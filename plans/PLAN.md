@@ -104,7 +104,7 @@ title, a line or two, links (brief, commit, screenshot, APK), source session and
 post updates an item instead of adding one. Posted by the lead through a tool beside `notify`; workers
 report to the lead. Decisions and problems notify the phone (not at night); done items don't.
 
-User's decisions so far (12-04):
+User's decisions (12-04):
 1. **Going through it** like mail: a swipe one way marks an item done (seen), the other sends it to the back
    of the queue.
 2. **One queue for the user** across every project and machine; Claude in a project sees only that
@@ -120,13 +120,16 @@ User's decisions so far (12-04):
 9. **STATUS.md is cut** to the milestones and what is in progress once the queue exists; Finished, Problems
    and Waiting on you move to the queue.
 
-Proposed (not yet agreed): an action item swiped seen stays in an Open list until it's marked done or the lead
-closes it; a decision whose session has ended offers a link to start one in its project.
+10. **An action item swiped seen** stays in an Open list until it's marked done or the lead closes it.
+11. **A decision whose session has ended** offers a link to start one in its project.
+12. **Order**: the hub (items, the `review` tool beside `notify`, what the user has seen), then the app's
+    home section, then the notes (LEAD.md's rules, STATUS.md cut) once the queue works.
 
 - State: draft
 - Needs: `notify2` (stage 3: the app's notifications)
 - Optional: `tui` (a desktop view of the queue)
-- Exit: not yet set.
+- Exit: after a night of work the user clears the queue on the phone, and the next morning's lead knows from
+  it what they've seen and answered without asking again.
 
 ## `tui`: one TUI for every session
 
