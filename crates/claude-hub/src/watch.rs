@@ -1329,6 +1329,7 @@ mod tests {
             ended: None,
             context: None,
             cleared_from: None,
+            spend: None,
         }
     }
 
@@ -1351,6 +1352,7 @@ mod tests {
             ended_ms: ended,
             report_status: None,
             busy: false,
+            spend: None,
         }
     }
 

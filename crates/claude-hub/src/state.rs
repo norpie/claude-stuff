@@ -9,7 +9,7 @@ use crate::protocol::{
     Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, Block, CommandInfo, CommandStatus,
     Ended, Event, EventBatch, Hello, HubInfo, ModCommand, ModEvent, Notification, NotificationKind,
     NotificationQuestion, OpenQuestion, QuestionOutcome, QuestionSide, Role, Row, ServerMsg,
-    SessionInfo, SessionState, SlashCommand,
+    SessionInfo, SessionState, SlashCommand, SpendInfo,
 };
 
 pub const ROWS_PER_CONVERSATION: usize = 200;
@@ -397,6 +397,7 @@ fn unknown_agent(id: &str, now: u64) -> Agent {
         ended_ms: None,
         report_status: None,
         busy: false,
+        spend: None,
     }
 }
 
@@ -775,6 +776,7 @@ impl State {
                     ended: None,
                     context: None,
                     cleared_from: None,
+                    spend: None,
                 },
                 agents: BTreeMap::new(),
                 rings: HashMap::new(),
@@ -1150,6 +1152,36 @@ impl State {
                 .push(Event::SessionUpdated(s.info.clone()), &mut out);
         }
         Some(out)
+    }
+
+    /// Sets the session's and its agents' shares of the weekly limits. An event comes only for
+    /// what differs from what is kept; `None` clears one. Agents the hub doesn't know are passed
+    /// over, and so is an unknown session.
+    pub fn set_spend(
+        &mut self,
+        session_id: &str,
+        session: Option<SpendInfo>,
+        agents: Vec<(String, Option<SpendInfo>)>,
+    ) -> Vec<Numbered> {
+        let mut out = Vec::new();
+        let Some(s) = self.sessions.get_mut(session_id) else {
+            return out;
+        };
+        if s.info.spend != session {
+            s.info.spend = session;
+            self.log
+                .push(Event::SessionUpdated(s.info.clone()), &mut out);
+        }
+        for (id, spend) in agents {
+            let Some(agent) = s.agents.get_mut(&id) else {
+                continue;
+            };
+            if agent.spend != spend {
+                agent.spend = spend;
+                emit_agent(s, &mut self.log, &mut out, &id);
+            }
+        }
+        out
     }
 
     pub fn sweep(&mut self, now: u64) -> Vec<Numbered> {
@@ -3008,5 +3040,75 @@ mod tests {
         let standing = &st.sessions["s1"].notifications;
         assert_eq!(standing.len(), NOTIFICATIONS_PER_SESSION);
         assert_eq!(standing[0].id, "r1-n2");
+    }
+
+    fn spend(all: f64) -> SpendInfo {
+        let one = |all| crate::protocol::Spend {
+            all,
+            scoped: vec![crate::protocol::ScopedSpend {
+                model: "Fable".into(),
+                percent: all / 2.0,
+            }],
+        };
+        SpendInfo {
+            own: one(all),
+            total: one(all * 2.0),
+        }
+    }
+
+    #[test]
+    fn spend_is_published_once_and_survives_hellos_and_agent_updates() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.apply(
+            batch("s1", vec![ModEvent::Agent(agent("a1", "running"))]),
+            1,
+        )
+        .unwrap();
+
+        let out = st.set_spend(
+            "s1",
+            Some(spend(1.0)),
+            vec![
+                ("a1".into(), Some(spend(0.5))),
+                ("nope".into(), Some(spend(9.0))),
+            ],
+        );
+        assert_eq!(out.len(), 2);
+        assert_eq!(info_of(&out[0]).spend, Some(spend(1.0)));
+        match &out[1].1 {
+            Event::AgentUpdated { agent, .. } => assert_eq!(agent.spend, Some(spend(0.5))),
+            other => panic!("{other:?}"),
+        }
+
+        let same = st.set_spend(
+            "s1",
+            Some(spend(1.0)),
+            vec![("a1".into(), Some(spend(0.5)))],
+        );
+        assert!(same.is_empty());
+
+        st.hello(hello("s1"), 5);
+        st.apply(
+            batch("s1", vec![ModEvent::Agent(agent("a1", "completed"))]),
+            6,
+        )
+        .unwrap();
+        let kept = st.set_spend(
+            "s1",
+            Some(spend(1.0)),
+            vec![("a1".into(), Some(spend(0.5)))],
+        );
+        assert!(kept.is_empty());
+
+        let only_agent = st.set_spend(
+            "s1",
+            Some(spend(1.0)),
+            vec![("a1".into(), Some(spend(0.7)))],
+        );
+        assert_eq!(only_agent.len(), 1);
+        let cleared = st.set_spend("s1", None, vec![("a1".into(), None)]);
+        assert_eq!(cleared.len(), 2);
+        assert!(st.set_spend("nope", None, vec![]).is_empty());
     }
 }

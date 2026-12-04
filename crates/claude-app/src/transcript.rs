@@ -1571,6 +1571,7 @@ mod tests {
             ended_ms: None,
             report_status: None,
             busy: false,
+            spend: None,
         }
     }
 

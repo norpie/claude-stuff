@@ -469,6 +469,32 @@ pub struct Agent {
     /// The agent has a turn running.
     #[serde(default)]
     pub busy: bool,
+    /// Its share of the weekly limits: `own` is its file, `total` adds everything under it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend: Option<SpendInfo>,
+}
+
+/// Percent of each weekly limit, as the usage daemon's weights and scales give it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Spend {
+    /// Of the all-models limit.
+    pub all: f64,
+    /// Of each model-scoped limit whose model was used in the window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scoped: Vec<ScopedSpend>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScopedSpend {
+    /// The limit's model, by display name.
+    pub model: String,
+    pub percent: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpendInfo {
+    pub own: Spend,
+    pub total: Spend,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -504,6 +530,9 @@ pub struct SessionInfo {
     /// The session this one replaced by `/clear`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared_from: Option<String>,
+    /// `own`: the main conversation; `total`: with every agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend: Option<SpendInfo>,
 }
 
 /// What a notification is about.
@@ -1176,6 +1205,30 @@ mod tests {
     }
 
     #[test]
+    fn spend_is_optional_and_round_trips() {
+        let old: Agent = serde_json::from_value(json!({
+            "id": "a1", "agent_type": "Explore", "status": "running",
+            "first_seen_ms": 1, "ended_ms": null, "report_status": null
+        }))
+        .unwrap();
+        assert_eq!(old.spend, None);
+        assert!(serde_json::to_value(&old).unwrap().get("spend").is_none());
+        let mut s = serde_json::to_value(info()).unwrap();
+        assert!(s.get("spend").is_none());
+        s["spend"] = json!({
+            "own": {"all": 1.5},
+            "total": {"all": 2.5, "scoped": [{"model": "Fable", "percent": 1.0}]}
+        });
+        let s: SessionInfo = serde_json::from_value(s).unwrap();
+        let spend = s.spend.clone().unwrap();
+        assert!(spend.own.scoped.is_empty());
+        assert_eq!(spend.total.scoped[0].model, "Fable");
+        let out = serde_json::to_value(&s).unwrap();
+        assert!(out["spend"]["own"].get("scoped").is_none());
+        assert_eq!(serde_json::from_value::<SessionInfo>(out).unwrap(), s);
+    }
+
+    #[test]
     fn figures_are_optional_and_round_trip() {
         let old: AgentInfo = serde_json::from_value(
             json!({"id": "a1", "agent_type": "Explore", "status": "running"}),
@@ -1292,6 +1345,7 @@ mod tests {
             }),
             context: None,
             cleared_from: None,
+            spend: None,
         }
     }
 
@@ -1314,6 +1368,7 @@ mod tests {
             ended_ms: None,
             report_status: Some("completed".into()),
             busy: false,
+            spend: None,
         }
     }
 
