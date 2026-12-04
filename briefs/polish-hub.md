@@ -133,8 +133,17 @@ are checked live by the worker in step 6. Mod version goes to `0.7.0` in step 1 
    the hub has `stop` and the session is live; an ended-by-clear session shows a tag linking to
    `cleared_to`. `ui/style.css` for these. Files: `crates/claude-app/ui/transcript.js`, `ui/style.css`,
    `src/hubs.rs` (`BoardView` hub features, if the page needs them). Check: the Note20 (worker).
+8. **Compaction reaches the hub (from `polish-app`'s open list).** Seen live 18:24: a `/compact` in the
+   terminal gives `session.append` only the `/compact` row; the summary row and the boundary never pass
+   through it, and the main context stays at the old figure (16.6k) until a later request. Mod: a
+   `session.compact` hook for the main loop (`agentId` undefined, `trigger` not `precompute`) that, after
+   `next(e)` resolves with `messages` (not `skip`), reads `$.session.messages({ last: 5 })` and queues as
+   rows (`convertBackfill`) those whose text starts `This session is being continued`, so the uuid is the
+   transcript's and a history page merges with it; and when `tokensAfter` is a number, sets the main
+   context's `tokens` to it (window and compaction point as they were), `contextOwed`, and schedules a
+   flush. Files: `register.ts`. Check: live `/compact` (worker): a `Compacted` row and the context down.
 
-Builders: steps 1–5 and 7 write code, so a `coder` builds them, resumed per step in one worktree; steps 6
+Builders: steps 1–5, 7 and 8 write code, so a `coder` builds them, resumed per step in one worktree; steps 6
 and the phone checks stay with me, since they are runs and finding causes.
 
 ## Findings
@@ -163,3 +172,20 @@ dropped and run a mod call after the delay; every row, turn and session event lo
   (cc-plugin-diff, toggles a terminal panel: terminal-only). `CommandInfo` has no terminal-only flag
   (`CommandSpec.isTerminalOnly` exists only for registering), so the mod keeps a name list. `rename x`
   works (`Session renamed to: x`).
+
+### Step 1 (coder), 18:30
+
+`003c63c`: `Agent.busy` kept by the hub (deduped turn events; cleared by a report, a final status, the
+session's end), `HubInfo.features`, the mod (0.7.0) re-sends open turns after each hello, the app seeds
+`agent_busy` from snapshots and busy updates. 560 tests pass, lint clean (coder's run). Reviewed; live
+check in step 6.
+
+### From `polish-app`'s open list, probed 18:24 to 18:26
+
+- **Compaction.** `/compact` typed in the terminal: the mod's `session.append` saw only the `/compact`
+  row, no summary or boundary, and the hub's context stayed 16.6k. Step 8.
+- **A queue an abort clears.** With the hub's abort (`$.turn.abort`) the queue is not cleared: a prompt
+  typed in the terminal during a running Bash, then the abort, then the queued prompt ran as its own turn
+  (`plumtest`, delivered row 10 s after the queue row). Only the terminal's Esc puts queued prompts back in
+  the box, and the mod sees no event for that, so the app can't be told. Clearing the app's queue counts
+  at an aborted turn's end would show a later delivered copy twice. Left open.
