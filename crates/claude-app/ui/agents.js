@@ -62,7 +62,8 @@ const Agents = (() => {
     return "<0.001%";
   }
 
-  const fableShare = (s) => (s.spend.total.scoped.find((x) => x.model === "Fable") || {}).percent;
+  // `scoped` is left out of the JSON when empty.
+  const fable = (spend) => ((spend.scoped || []).find((x) => x.model === "Fable") || {}).percent;
 
   // The week's bar: grey for all use so far, the session's part with its agents in the accent colour at
   // the end of it, a tick where an even pace would be now.
@@ -90,9 +91,9 @@ const Agents = (() => {
       parts.push(half("Context", [fig], h("span", { class: `ctx ${level}` }, bar)));
     }
     if (s.spend) {
-      const fable = fableShare(s);
+      const fab = fable(s.spend.total);
       const fig = [fmtShare(s.spend.total.all)];
-      if (fable != null) fig.push(h("span", { class: "half-fable" }, ` · F ${fmtShare(fable)}`));
+      if (fab != null) fig.push(h("span", { class: "half-fable" }, ` · F ${fmtShare(fab)}`));
       parts.push(half("Plan", fig, plan(s)));
     }
     return h("div", { class: "halves" }, ...parts);
@@ -135,12 +136,12 @@ const Agents = (() => {
     if (!a.spend) return null;
     const { own, total } = a.spend;
     const kids = a.children.length > 0;
-    const fable = (total.scoped.find((x) => x.model === "Fable") || {}).percent;
+    const fab = fable(total);
     const text = !kids ? fmtShare(own.all)
       : folded ? `${fmtShare(total.all)} with agents`
       : `${fmtShare(own.all)} own · ${fmtShare(total.all)} with agents`;
     return h("span", { class: "ag-share" }, text,
-      fable != null ? h("span", { class: "half-fable" }, ` · F ${fmtShare(fable)}`) : null);
+      fab != null ? h("span", { class: "half-fable" }, ` · F ${fmtShare(fab)}`) : null);
   }
 
   function agentRow(s, a, top) {
