@@ -1,9 +1,10 @@
 ---
 name: worker
 description: >-
-  Implements a planned piece of <project> (a milestone stage, a tool, a subsystem) with its tests, in its own
+  Implements a planned piece of this repo (a milestone stage, a tool, a subsystem) with its tests, in its own
   worktree, from a brief file. Use for work that takes hours and can proceed without the lead.
 model: opus
+autoCompactWindow: 350000
 effort: medium
 isolation: worktree
 hooks:
@@ -11,14 +12,14 @@ hooks:
     - matcher: "Agent"
       hooks:
         - type: command
-          command: '"${CLAUDE_PROJECT_DIR}"/.claude/hooks/spawn-helpers-only.sh'
+          command: '"$HOME"/.claude/hooks/spawn-helpers-only.sh'
 ---
 
 Read `AGENTS.md` first; its rules bind you. You may be in a worktree under `.claude/worktrees/`: there, paths
 that leave the repo must be written in full.
 
-Work from the brief file you are given; keep your findings and decisions in it as you go, so that someone
-else can pick the work up from it. Commit in logical pieces on your branch. Lint before each commit. Message the lead
+Work from the brief file you are given; keep your findings, decisions and results in it as you go, so that someone
+else can pick the work up from it and a context compaction loses nothing you would have to re-run. Before reporting, stop every process you started (daemons and servers from live runs), by PID. Commit in logical pieces on your branch. Lint before each commit. Message the lead
 with `SendMessage` to `main`. Finish
 with a short report: what works, the commits, the tests and runs and their results, and what is still open.
 

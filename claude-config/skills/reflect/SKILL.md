@@ -18,7 +18,7 @@ Session files are in `~/.claude/projects/<this repo's absolute path with / repla
 the lead and `<id>/subagents/agent-*.jsonl` with `.meta.json` (type, model, description, worktree) for each
 agent. Pick the session by its timestamps (UTC in the files). Don't read the jsonl whole: it runs to tens of MB.
 
-1. Run `python3 -I .claude/skills/reflect/timeline.py <session.jsonl> <scratchpad>/reflect --utc-offset <hours>`.
+1. Run `python3 -I ~/.claude/skills/reflect/timeline.py <session.jsonl> <scratchpad>/reflect --utc-offset <hours>`.
    It writes `timeline.txt` and prints each agent's span, turns, output tokens, tool counts and last report.
 2. Read `timeline.txt` in pieces: the user's turns and the goal first, then the lead's text around each Agent
    call, hand-off, merge and notification.
@@ -40,7 +40,8 @@ Back each point with times, run names or commits.
 ## Output
 
 Give the reflection in the conversation, in the user's writing style (`~/.claude/CLAUDE.md`): a short verdict,
-a table of the agents, what worked, what didn't, and proposed changes. Changes to `AGENTS.md`,
-`.claude/agents/` or this skill are proposals until the user says to make them. When they do, make them in a
-worktree of your own (`git worktree add -b worktree-<name> .claude/worktrees/<name> main`) so the lead's
-`main` is left alone, commit there, and tell the user the branch to have the lead merge.
+a table of the agents, what worked, what didn't, and proposed changes. Changes to `AGENTS.md`, the agents or
+this skill are proposals until the user says to make them. The agents and this skill are shared by every repo
+and live in `/home/norpie/repos/claude/claude-config/`, linked from `~/.claude/`. Make changes in a worktree of
+the repo that holds the file (`git worktree add -b worktree-<name> .claude/worktrees/<name> main`) so the lead's
+`main` is left alone, commit there, and tell the user the branch to have that repo's lead merge.

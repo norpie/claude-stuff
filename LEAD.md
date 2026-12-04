@@ -56,7 +56,7 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
 ## Delegating, and to which model
 
 The lead delegates without being asked each time; this section is the standing permission. The roles are
-defined in `.claude/agents/` with their model, effort and isolation, so spawning one by name gets them right.
+defined in `~/.claude/agents/` (kept in `claude-config/agents/`) with their model, effort and isolation, so spawning one by name gets them right.
 
 | Work | Role |
 | --- | --- |
