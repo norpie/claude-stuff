@@ -139,3 +139,9 @@ Steps 1 to 5 write code: a `coder` builds them, one step at a time; step 6 is ru
   with the Read's file name, a `SendUserFile` call's image-extension files by their index in `files`, an
   "Earlier call" result's as `image N`; `Want::ToolImage`, `Hubs::tool_image`, the `tool_image` command.
   571 tests, lint clean (coder's run). Reviewed.
+- 19:55 SendUserFile. Not offered in test sessions: the user's settings have `remoteControlAtStartup: true`
+  and the test sessions turn it off, and SendUserFile delivers through Remote Control, so a real call would
+  reach the user's own account; not tried. Instead a crafted transcript (`/tmp/polish-images/craft.py`: the
+  Read session's file under a new id plus a `SendUserFile` call of `grad.png`, `notes.txt`, `second.png` and
+  its text result), resumed in tmux so the hub knows it: `tool-image` gave index 0 and 2 as PNG and 1
+  `not_image`, 0 ms each on a small file.
