@@ -115,3 +115,7 @@ Steps 1 to 5 write code: a `coder` builds them, one step at a time; step 6 is ru
   transcript twice per line (`message.content` and `toolUseResult.file.base64`), 24 KB to 190 KB of base64
   in the lead's session. A `SendUserFile` result is text only (`1 file delivered to user.\n  <path> →
   file_uuid: ...`); its input is `{"files": [...], "caption", "status", "display"}`, so its image is only on disk.
+
+- Step 1 (coder), `68a913f`: `Block::ToolResult.images` (`ResultImage`), `ToolImageRef`,
+  `ClientMsg::ToolImage`, `ImageData.tool`; `history.rs` counts a result's base64 images (bytes from the
+  base64 length less padding; `url` sources skipped). 568 tests, lint clean (coder's run). Reviewed.
