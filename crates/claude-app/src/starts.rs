@@ -31,6 +31,9 @@ pub enum Want {
     SlashCommands {
         session_id: String,
     },
+    Image {
+        path: String,
+    },
 }
 
 impl Want {
@@ -42,6 +45,7 @@ impl Want {
             Want::Projects => ClientMsg::Projects,
             Want::ProjectSessions { root, path } => ClientMsg::ProjectSessions { root, path },
             Want::SlashCommands { session_id } => ClientMsg::SlashCommands { session_id },
+            Want::Image { path } => ClientMsg::Image { path },
         }
     }
 
@@ -61,6 +65,7 @@ impl Want {
             (Want::SlashCommands { session_id }, ServerMsg::SlashCommands(l)) => {
                 l.session_id == *session_id
             }
+            (Want::Image { path }, ServerMsg::Image(i)) => i.path == *path,
             _ => false,
         }
     }

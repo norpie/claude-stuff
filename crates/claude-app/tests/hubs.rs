@@ -903,6 +903,13 @@ async fn projects_resume_slash_commands_and_images_go_through_the_app() {
         reply["commands"][0]["text"],
         json!(format!("look\n[Image: {path}]"))
     );
+    // The app fetches the stored image back as a data URL; other paths are refused.
+    assert_eq!(
+        hubs.prompt_image(&hub_id, &path).await.unwrap(),
+        "data:image/png;base64,aGk="
+    );
+    let refusal = hubs.prompt_image(&hub_id, "/etc/passwd").await.unwrap_err();
+    assert!(format!("{refusal:#}").contains("bad_path"), "{refusal:#}");
     // One too large is refused by the app before it is sent.
     let big = Action::Prompt {
         text: String::new(),

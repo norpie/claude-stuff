@@ -176,6 +176,18 @@ async fn slash_commands(
         .map_err(|e| format!("{e:#}"))
 }
 
+/// A prompt's stored image as a `data:` URL.
+#[tauri::command]
+async fn prompt_image(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    path: String,
+) -> Result<String, String> {
+    hubs.prompt_image(&hub_id, &path)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
 /// The hub a session is on, for a link that names only the session.
 #[tauri::command]
 fn hub_of_session(hubs: State<'_, Arc<Hubs>>, session_id: String) -> Option<String> {
@@ -280,6 +292,7 @@ pub fn run() {
             projects,
             project_sessions,
             slash_commands,
+            prompt_image,
             hub_of_session,
             usage,
             take_link,

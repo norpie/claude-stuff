@@ -2220,5 +2220,30 @@ async fn a_prompt_with_an_image_is_stored_privately_and_reaches_the_mod_as_a_pat
         json!([{"command_id": "c1", "type": "prompt",
                 "text": format!("what is this\n[Image: {path}]"), "images": [path]}])
     );
+
+    // The stored image can be fetched by its path, and nothing else can.
+    async fn fetch(ws: &mut Ws, path: &str) -> claude_hub::protocol::ImageData {
+        send(ws, &ClientMsg::Image { path: path.into() }).await;
+        loop {
+            if let ServerMsg::Image(image) = next_msg(ws).await {
+                return image;
+            }
+        }
+    }
+    let got = fetch(&mut tablet, &path).await;
+    assert_eq!(got.path, path);
+    assert_eq!(got.media_type.as_deref(), Some("image/png"));
+    assert_eq!(got.data.as_deref(), Some("aGk="));
+    assert_eq!(got.reason, None);
+    let refused = fetch(&mut tablet, "/etc/passwd").await;
+    assert_eq!(
+        (refused.data, refused.reason.as_deref()),
+        (None, Some("bad_path"))
+    );
+    let missing = hub.state_dir.join("images/c2-1.png").display().to_string();
+    assert_eq!(
+        fetch(&mut tablet, &missing).await.reason.as_deref(),
+        Some("not_found")
+    );
     hub.handle.stop().await;
 }

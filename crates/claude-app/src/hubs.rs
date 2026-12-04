@@ -535,6 +535,23 @@ impl Hubs {
         }
     }
 
+    /// A prompt's stored image as a `data:` URL; a refusal is an error naming the reason.
+    pub async fn prompt_image(&self, hub_id: &str, path: &str) -> anyhow::Result<String> {
+        let want = Want::Image {
+            path: path.to_string(),
+        };
+        match self.request(hub_id, want).await? {
+            ServerMsg::Image(image) => match (image.reason, image.media_type, image.data) {
+                (Some(reason), _, _) => bail!("the hub refused the image: {reason}"),
+                (None, Some(media_type), Some(data)) => {
+                    Ok(format!("data:{media_type};base64,{data}"))
+                }
+                _ => bail!("the hub sent no image"),
+            },
+            other => bail!("unexpected answer {other:?}"),
+        }
+    }
+
     /// Asks the hub to start a session in a folder, or to resume a past one of it (`resume`, no
     /// agent). Returns the start's id; how it goes shows in the board's `starts`.
     pub fn start_session(

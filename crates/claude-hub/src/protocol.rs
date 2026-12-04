@@ -572,6 +572,23 @@ pub enum ServerMsg {
     ProjectSessions(ProjectSessions),
     /// Answers `ClientMsg::SlashCommands`, to the sender alone.
     SlashCommands(SlashCommandList),
+    /// Answers `ClientMsg::Image`, to the sender alone.
+    Image(ImageData),
+}
+
+/// A stored prompt image, or why there is none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageData {
+    /// The path asked for.
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    /// Base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    /// `bad_path` or `not_found`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// The folders under the roots that have past sessions.
@@ -870,6 +887,9 @@ pub enum ClientMsg {
     /// After the login: asks for the slash commands a session can run. The hub answers with
     /// `ServerMsg::SlashCommands`. Run one by sending a prompt whose text is `/<name>[ args]`.
     SlashCommands { session_id: String },
+    /// After the login: asks for an image the hub stored for a prompt, by the `path` of its
+    /// `PromptImage`. The hub answers with `ServerMsg::Image`; an older hub doesn't answer.
+    Image { path: String },
     /// After the login: asks for the usage again. The hub answers with `ServerMsg::Usage`.
     Usage,
 }

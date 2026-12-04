@@ -637,6 +637,15 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
         ServerMsg::Start(start) => start_lines(start, tz),
         ServerMsg::Usage(usage) => usage_lines(usage, tz),
         ServerMsg::SlashCommands(list) => slash_lines(list),
+        ServerMsg::Image(image) => vec![match &image.reason {
+            Some(reason) => format!("image {} refused: {reason}", image.path),
+            None => format!(
+                "image {}: {}, {} bytes of base64",
+                image.path,
+                image.media_type.as_deref().unwrap_or("-"),
+                image.data.as_ref().map_or(0, String::len)
+            ),
+        }],
         ServerMsg::Projects(list) => project_lines(list, tz),
         ServerMsg::ProjectSessions(list) => past_session_lines(list, tz),
         ServerMsg::Welcome { .. } | ServerMsg::Resumed { .. } | ServerMsg::Refused { .. } => {
@@ -651,6 +660,8 @@ pub struct Known {
     sessions: BTreeMap<String, BTreeSet<String>>,
     /// From the last `Roots`, for `ls`, `mkdir` and `start` to name a root by its number.
     roots: Vec<String>,
+    /// The file each `image-get` writes its image to, by the stored path asked for.
+    image_out: std::cell::RefCell<BTreeMap<String, String>>,
 }
 
 /// The one id that is `id`, or starts or ends with it.
@@ -678,6 +689,18 @@ impl Known {
     pub fn note(&mut self, msg: &ServerMsg) {
         match msg {
             ServerMsg::Roots(options) => self.roots = options.roots.clone(),
+            ServerMsg::Image(image) => {
+                let out = self.image_out.borrow_mut().remove(&image.path);
+                let bytes = image
+                    .data
+                    .as_deref()
+                    .and_then(crate::server::images::decode_base64);
+                if let (Some(out), Some(bytes)) = (out, bytes)
+                    && let Err(e) = std::fs::write(&out, bytes)
+                {
+                    eprintln!("can't write {out}: {e}");
+                }
+            }
             ServerMsg::Snapshot { sessions, .. } => {
                 self.sessions = sessions
                     .iter()
@@ -725,6 +748,18 @@ impl Known {
                     resolve(self.sessions.keys(), session, "session")
                         .map(|session_id| ClientMsg::SlashCommands { session_id }),
                 );
+            }
+            "image-get" => {
+                let words: Vec<&str> = rest.split_whitespace().collect();
+                let [path, out] = words.as_slice() else {
+                    return Some(Err("usage: image-get <path> <out file>".to_string()));
+                };
+                self.image_out
+                    .borrow_mut()
+                    .insert((*path).to_string(), (*out).to_string());
+                return Some(Ok(ClientMsg::Image {
+                    path: (*path).to_string(),
+                }));
             }
             "usage" if rest.trim().is_empty() => return Some(Ok(ClientMsg::Usage)),
             "roots" | "ls" | "mkdir" | "start" | "projects" | "sessions" | "resume" => {

@@ -19,7 +19,8 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 use super::{Shared, images, now_ms, projects, short, start};
 use crate::history::{self, HistoryError, Page};
 use crate::protocol::{
-    Action, ClientMsg, CommandInfo, CommandStatus, HistoryPage, Resume, ServerMsg, SlashCommandList,
+    Action, ClientMsg, CommandInfo, CommandStatus, HistoryPage, ImageData, Resume, ServerMsg,
+    SlashCommandList,
 };
 use crate::state::Numbered;
 
@@ -193,6 +194,7 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
         | ClientMsg::Projects
         | ClientMsg::ProjectSessions { .. }
         | ClientMsg::SlashCommands { .. }
+        | ClientMsg::Image { .. }
         | ClientMsg::Usage => {
             return Err("bad_message");
         }
@@ -371,6 +373,25 @@ fn handle(sh: &Arc<Shared>, text: &str, device_name: &str, later: &Later) -> Opt
                 commands,
                 reason: reason.map(str::to_string),
             }))
+        }
+        Ok(ClientMsg::Image { path }) => {
+            later.blocking(sh, move |sh| {
+                let (media_type, data, reason) = match images::load(&sh.images_dir, &path) {
+                    Ok((media_type, bytes)) => (
+                        Some(media_type.to_string()),
+                        Some(images::encode_base64(&bytes)),
+                        None,
+                    ),
+                    Err(reason) => (None, None, Some(reason.to_string())),
+                };
+                ServerMsg::Image(ImageData {
+                    path,
+                    media_type,
+                    data,
+                    reason,
+                })
+            });
+            None
         }
         Ok(ClientMsg::Usage) => Some(ServerMsg::Usage(sh.usage.borrow().clone())),
         _ => None,
@@ -659,6 +680,7 @@ async fn session(
         | ClientMsg::Projects
         | ClientMsg::ProjectSessions { .. }
         | ClientMsg::SlashCommands { .. }
+        | ClientMsg::Image { .. }
         | ClientMsg::Usage => None,
     };
     let paired = matches!(first, ClientMsg::Pair { .. });

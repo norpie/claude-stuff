@@ -170,6 +170,42 @@ pub fn store(
     Ok(stored)
 }
 
+/// The media type of a file name `store` makes: `<command id chars>-<n>.<ext>`.
+fn stored_name(name: &str) -> Option<&'static str> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    let media_type = match ext {
+        "png" => "image/png",
+        "jpg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => return None,
+    };
+    let (id, n) = stem.rsplit_once('-')?;
+    let plain = !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    (plain && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(media_type)
+}
+
+/// Reads an image `store` wrote: only a file directly in `dir` with a name `store` makes, not a
+/// symlink and at most `MAX_BYTES`. `Err` is `bad_path` or `not_found`.
+pub fn load(dir: &Path, path: &str) -> Result<(&'static str, Vec<u8>), &'static str> {
+    let path = Path::new(path);
+    let media_type = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(stored_name)
+        .filter(|_| path.parent() == Some(dir))
+        .ok_or("bad_path")?;
+    let meta = std::fs::symlink_metadata(path).map_err(|_| "not_found")?;
+    if !meta.is_file() || meta.len() > MAX_BYTES as u64 {
+        return Err("bad_path");
+    }
+    let bytes = std::fs::read(path).map_err(|_| "not_found")?;
+    Ok((media_type, bytes))
+}
+
 /// Removes the files in `dir` last written more than `max_age` before `now`.
 pub fn cleanup(dir: &Path, now: SystemTime, max_age: Duration) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -284,6 +320,41 @@ mod tests {
         }
         assert_eq!(store(&target, "c", &[edge]).unwrap().len(), 1);
         assert_eq!(store(&target, "c2", &[]), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn only_a_stored_image_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("images");
+        let stored = store(&target, "c1", &[image("image/png", b"png-bytes")]).unwrap();
+        let path = stored[0].path.clone().unwrap();
+        assert_eq!(
+            load(&target, &path),
+            Ok(("image/png", b"png-bytes".to_vec()))
+        );
+
+        let elsewhere = dir.path().join("other");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("c1-1.png"), "x").unwrap();
+        std::fs::write(target.join("notes.txt"), "x").unwrap();
+        std::fs::write(target.join("c1-x.png"), "x").unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("c1-1.png"), target.join("c2-1.png")).unwrap();
+        let here = |name: &str| target.join(name).display().to_string();
+        let dotdot = target.join("..").join("other").join("c1-1.png");
+        for (asked, reason) in [
+            (dotdot.display().to_string(), "bad_path"),
+            (elsewhere.join("c1-1.png").display().to_string(), "bad_path"),
+            (here("notes.txt"), "bad_path"),
+            (here("c1-x.png"), "bad_path"),
+            ("c1-1.png".to_string(), "bad_path"),
+            (here("c2-1.png"), "bad_path"),
+            (here("c9-1.png"), "not_found"),
+        ] {
+            assert_eq!(load(&target, &asked), Err(reason), "{asked}");
+        }
+        let big = target.join("big-1.gif");
+        std::fs::write(&big, vec![0u8; MAX_BYTES + 1]).unwrap();
+        assert_eq!(load(&target, &big.display().to_string()), Err("bad_path"));
     }
 
     #[test]
