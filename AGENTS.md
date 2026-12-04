@@ -84,10 +84,20 @@ The tests pass with no failures; any failure is real. There are no known skips.
 - **Leave nothing running**: before the final report, stop every background task you started (TaskStop) and
   every process you started with `&` (by the PID you saved when starting it). Name in the report anything left
   running on purpose.
+- **No retry loops**: don't wrap a command in a loop that retries it on failure. A failure stops and gets
+  read; a download or build that failed once fails the same way the next hundred times.
 - **Writing**: plain language, sparse comments (only constraints and reasons the code can't show), times from
   `date +%H:%M`.
 - **Rust**: crates live in `crates/<name>`, take `edition.workspace = true` and `[lints] workspace = true`,
   and get shared dependency versions from `[workspace.dependencies]` in the root `Cargo.toml`.
+
+## Shared resources
+
+- **The test phone** (a Note20, on adb by USB or Wi-Fi) goes through `flock /tmp/note20.lock`, so agents queue
+  instead of colliding. Pick it with `ANDROID_SERIAL`; never use the user's own phone (the S24) for tests.
+- **Give the lock back between checks.** Take it for one check and release it while waiting on a timer or
+  reading results; a hold of more than about 10 minutes is agreed with the lead first. On 12-04 one worker held
+  the phone through back-to-back timed checks for half an hour while two others waited with built APKs.
 
 ## Working in parallel
 
@@ -102,7 +112,7 @@ starting work: check-ins, merging, delegating, how many agents, the user. Worker
 - **Findings go into the worker's own brief file** (or the commit messages) as it works, so that someone else
   can pick the work up and a context compaction loses nothing you would have to re-run.
 - **The final report is the message to the lead**, and is brief: what changed, the commits, the tests run and
-  their results, and what is still open. Mid-run, message the lead (`SendMessage`) only for something it must
+  their results, and what is still open. Mid-run, message the lead (`SendMessage` to `main`; there is no `team-lead`) only for something it must
   act on: a blocker, a shared-file conflict, a finding that affects another agent.
 - **Waiting on your own long run** (a build or test run): a Bash command that runs past 3 minutes is moved to
   the background whatever its timeout, and its end wakes you with a notice. End your turn and wait for that

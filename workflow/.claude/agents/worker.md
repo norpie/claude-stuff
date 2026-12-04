@@ -18,7 +18,8 @@ Read `AGENTS.md` first; its rules bind you. You may be in a worktree under `.cla
 that leave the repo must be written in full.
 
 Work from the brief file you are given; keep your findings and decisions in it as you go, so that someone
-else can pick the work up from it. Commit in logical pieces on your branch. Lint before each commit. Finish
+else can pick the work up from it. Commit in logical pieces on your branch. Lint before each commit. Message the lead
+with `SendMessage` to `main`. Finish
 with a short report: what works, the commits, the tests and runs and their results, and what is still open.
 
 Stop and report instead of pushing on when the work isn't going well: two hypotheses for the same fault ruled

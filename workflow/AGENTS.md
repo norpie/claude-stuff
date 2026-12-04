@@ -77,6 +77,8 @@ scripts, config) skips them.
   every process you started with `&` (by the PID you saved when starting it). Name in the report anything left
   running on purpose. <Incident: a worker waited on a build with `pgrep -f` and the
   loop, matching itself, ran on for hours after the worker had finished.>
+- **No retry loops**: don't wrap a command in a loop that retries it on failure. A failure stops and gets
+  read; a download or build that failed once fails the same way the next hundred times.
 - **Writing**: plain language, sparse comments (only constraints and reasons the code can't show), times from
   `date +%H:%M`.
 - <Project rules. Write each with the incident behind it: "On <date>, <what happened>, <what it cost>.">
@@ -90,6 +92,8 @@ an integration environment. Delete it otherwise.>
   worktrees queue instead of colliding. The user's own use doesn't take the lock, so check
   `<pgrep pattern or status command>` first too.
 - Runs are sized to what they have to show and ended once the answer is in.
+- The lock is given back between runs, not held through a series of timed checks while others wait; a hold of
+  more than about 10 minutes is agreed with the lead first.
 - A session follows only its own runs' results. A lead that watches the whole results file is woken by other
   sessions' runs for nothing.
 - **Waiting on your own long run**: a Bash command that runs past 3 minutes is moved to
@@ -117,7 +121,7 @@ starting work: check-ins, merging, delegating, how many agents, the user. Worker
 - **Findings go into the worker's own brief file** (or the commit messages) as it works, so that someone else
   can pick the work up and a context compaction loses nothing you would have to re-run.
 - **The final report is the message to the lead**, and is brief: what changed, the commits, the tests run and
-  their results, and what is still open. Mid-run, message the lead (`SendMessage`) only for something it must
+  their results, and what is still open. Mid-run, message the lead (`SendMessage` to `main`; there is no `team-lead`) only for something it must
   act on: a blocker, a shared-file conflict, a finding that affects another agent.
 - **Delegating from a worker**: a worker, investigator or strategist may start a `coder`, `chore` or `triage` for
   work that fits them: the steps of a spec you wrote (`coder`), reading and counting over logs or data, a

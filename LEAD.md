@@ -19,7 +19,8 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   parked on purpose is noted in `STATUS.md`.
 - **A message to a finished agent resumes it** in its worktree, so don't message one whose branch is about to go.
   A `Waiting:` notice from an agent gets no reply unless it reports something new, and neither does a notice
-  that an agent stopped while waiting on its own background work: it wakes when that work ends.
+  that an agent stopped while waiting on its own background work: it wakes when that work ends. Such a notice
+  gets no line to the user either: the lead ends its turn without a word.
 
 ## Landing branches
 
@@ -29,6 +30,9 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   `land-<item>` made from `main` instead, a `chore` checks it out in its worktree, runs the lint and the tests and commits the follow-up notes
   (status, the milestone's log, the brief moved to `briefs/done/` with `git mv` and the paths to it fixed), and
   the lead fast-forwards `main` once they pass. A parked brief stays in `briefs/`.
+- **A branch rebased onto a `main` that moved since its tests ran** gets the lint and the tests again on the
+  rebased branch, in its worktree, before `main` is fast-forwarded: two branches landed back to back can each
+  pass alone and fail together when one adds a field the other's tests build by hand.
 - **Nothing reaches `main` without the lint and the full tests**, the lead's own commits included: nobody
   reviews those. This is for changes to Rust code and its build files (`crates/`, `Cargo.toml`, `Cargo.lock`,
   `flake.nix`, `rust-toolchain.toml`); a change that touches none of these (notes, agent definitions, scripts,
@@ -40,6 +44,9 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   and `ps -eo pid,etime,cmd` shows what it started by hand; stop leftovers by PID.
 - **After each landing, tell the running agents it could affect**: compare what it fixed or changed with each
   one's symptom and files.
+- **A landing that changes something installed** (a service, a plugin, an app on a device) puts the steps
+  that deploy it into `STATUS.md`'s Waiting on you in the same commit, so the user's installed copy doesn't
+  lag behind what agents test against.
 - **A change of defaults** (a new default that changes what the program loads, keeps or caches) gets one
   end-to-end run from a saved starting point beside the suites before it lands: the suites don't cover it.
 
@@ -59,15 +66,15 @@ defined in `.claude/agents/` with their model, effort and isolation, so spawning
 
 - **Work goes to a role by its kind**, not by which model has usage left: spending the strongest model on
   scoped work leaves none for the hard faults later.
-- **Routine goes to `triage` and `chore`**: the lead's check-ins, status polls for the user ("what is each agent
-  up to"), log reading, and the tests and notes on a landing branch. A lead that runs hundreds of shell commands
-  itself gets its context summarized over and over.
+- **Check-ins stay with the lead**: the `git status`, `git diff --name-only` and `git log` calls are cheap and
+  its context holds them. Logs and large files go to `triage`, and slow tests and notes on a landing branch to
+  a `chore`.
 - **Stages are specced by the worker and built by a coder.** Every implementation worker writes its spec into
   the brief's Steps before any code and decides from it whether a `coder` (Sonnet) builds them: three or more
   steps that write code go to one, while probes and work that is mostly runs and finding causes stay with the worker
   (`worker.md`). The lead doesn't size stages. It overrides the worker's call in the brief, with the reason,
-  only for what the worker can't see: usage above pace ("a coder for every step that writes code"), or a shared
-  resource such as a test device that one agent should hold.
+  only for what the worker can't see: usage that doesn't fit the headroom ("a coder for every step that writes
+  code"), or a shared resource such as a test device that one agent should hold.
 - **Takeovers**: an agent continuing a stopped one is started with `isolation: worktree` and told to reset its
   branch onto the stopped agent's first, then read the brief.
 - **Shared work files are the lead's**: data files every run reads (catalogues, lists) are changed only by the
@@ -89,9 +96,14 @@ brief to `briefs/done/` with `git mv` and fixes the paths that point to it.
 
 The lead's judgement, with no fixed number. It weighs:
 
-- **Plan usage**: check it with `usage_now` (the `claude-usage` MCP) before spawning. Below
-  the pace that lands at 100% at the reset, start the next ready item; above it, start nothing new. The size
-  still follows the problem, so easy work never goes to an expensive role to use up usage.
+- **Plan usage**: check it with `usage_now` (the `claude-usage` MCP) before spawning. Hold work back only
+  after comparing three figures: the headroom (100 less the current percent, less what the user's own use
+  will likely take before the reset: the forecast's low end, or the daily budget times the days left), the
+  work's cost from comparable past runs, and the idle hours ahead (a night, the user away). Work that fits the
+  headroom with a margin starts, above all while the user is away: hours unused before a reset are lost. The
+  forecast's figure alone is never the reason, since a busy evening inflates it. When the lead does hold work
+  back, it writes the figures it compared into `STATUS.md`. The size still follows the problem, so easy work
+  never goes to an expensive role to use up usage.
 - **Overlap**: a ready item gets a worker whenever usage allows and its files don't overlap another agent's.
 - **The prompt cache**: an agent's context stays cached about 54 minutes after its last turn, and one that wakes
   later reads it all again uncached at several times the cost. Keep waits under about 45 minutes; an agent that
