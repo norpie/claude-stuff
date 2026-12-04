@@ -41,13 +41,15 @@ Claude Code.
    question's options), sent to clients by the rules of decision 3 and withdrawn by decision 4; a watch flag a
    client sets on a session; the mod registers a `notify` tool. Exit: a test client receives and sees
    withdrawn each kind.
-3. **App: Android notifications.** `POST_NOTIFICATIONS`, a channel per kind, a tap opening the session or the
+3. **App: Android notifications** (done 12-04 on the Note20). `POST_NOTIFICATIONS`, a channel per kind, a tap opening the session or the
    question, up to three answer buttons and a reply field for "Other", withdrawal. Exit: on the phone, with the
    screen off, a question answered from its notification reaches the session.
 4. **Switching over.** The hub's `notify` tool and a non-blocking `ask` cover what `claude-notify`'s MCP
    tools did; `claude-notify` off in `~/repos/nix` for both machines. Exit: decision 1.
 
 ## Left open
+
+- From stage 3 (`briefs/done/notify2-s3-app.md`): Android groups the app's notifications once four stand and a tap on the group opens the home; a secure lock screen and the bare-process answer path not tried; an answer the hub refuses after sending isn't reposted; watches are lost when the app and hub restart together.
 
 ## Log
 
@@ -56,4 +58,5 @@ Claude Code.
 - 2026-12-04 02:44 Stage 1 landed (`briefs/done/notify2-s1-background.md`): a `specialUse` foreground service while any hub is paired, a reconnect on a change of default network, and a one-time request for the battery exemption (Samsung's Unrestricted). On the Note20 (Android 13): the service alone loses the link in deep idle (no CPU; the hub drops it on its next write); with the Doze allowlist it holds with no wake lock (111 suspends in 5 min, event in ~0.1 s); a 60 s Wi-Fi drop reconnects 215 ms after Wi-Fi returns; the hour 01:42–02:42 (30 min real screen-off on the charger, 30 min forced deep idle, 1620 suspends) had no reconnect and events within a second. Battery: no mAh figure on the charger; the process used 10.2 s CPU in 62 min. Open: the S24's Android 17 checks (service type enforced, the dialog, a night off the charger); a swipe from recents or a kill isn't recovered until the app opens (the service isn't sticky); a hub machine vanishing silently is noticed only on the phone's next wake.
 - 2026-12-04 19:16 Stage 2 started (`briefs/notify2-s2-hub.md`); it doesn't wait on the S24 checks, which bear on stage 1's service.
 - 2026-12-04 19:43 Stage 2 landed (`briefs/done/notify2-s2-hub.md`), exit met on a temp hub with `watch` and haiku sessions: questions, turn ends (watched or prompted from a device; a new one replaces the old, `Opened` withdraws), the mod's `notify` tool (mod 0.8.0); a reconnect shows nothing twice, a snapshot carries the standing ones; older apps and mod 0.7.0 still work. Choices: answering a question isn't prompting; watches are memory only; `notify` asks permission in manual mode. Stage 3 notes are in the brief's Findings.
-- 2026-12-04 19:53 Stage 3 started (`briefs/notify2-s3-app.md`).
+- 2026-12-04 19:53 Stage 3 started (`briefs/done/notify2-s3-app.md`).
+- 2026-12-04 20:27 Stage 3 landed (`briefs/done/notify2-s3-app.md`), exit met on the Note20: with the screen off, a question answered from its notification's button (20:14) and its reply field (20:15) reached the session within a second. Also seen: a channel per kind, terminal answers withdraw, a tap opens the session or the question and `Opened` withdraws, turn ends only when watched or phone-prompted and not while on screen, nothing twice after an app restart, an answer while the hub is down reposts with "offline", a hub restart re-sends the watch. With Do Not Disturb on, Android dropped them from the shade. 611 tests pass on `main`.

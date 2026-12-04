@@ -140,7 +140,8 @@
     session whose sub-subagent is resumed.
   - `src/lib.rs`: the entry point (`run`, also the desktop binary's); the Tauri commands; the `board`
     (coalesced, 100 ms), `transcript`, `link` and `usage` events; deep links `claude-app://session/<id>[?q=<question>]`;
-    the barcode-scanner plugin on Android.
+    the barcode-scanner plugin on Android. The `watch` command; each pass of the loop hands the notification
+    changes to `notifier::show`.
   - `src/hubs.rs`: the paired hubs: credentials per hub in `<app data>/hubs/<hub id>.json`
     (`CLAUDE_APP_DATA_DIR` overrides the data dir on desktop), one `claude_hub::client::Client` task per hub,
     each hub's status, `reconnect` (on resume and `online`), the `BoardView` sent to the page, the watched
@@ -148,7 +149,17 @@
     (`ClientMsg::History`, refused as `no_answer` after 20 s), deltas that keep the items at the end (`tail`); `start_options`, `list_folder`, `create_folder`,
     `start_session`, and `BoardView.starts`; each hub's last usage (`Hubs::usage`, `take_usage_change`). Also `projects`, `project_sessions`, `slash_commands`, resume in
     `start_session`. `HubView.down_since_ms` (the first failure since the last connection); live sessions sort
-    before stale ones.
+    before stale ones. The queued notification changes (`take_notification_changes`), `Opened` on
+    `open_transcript` and on coming to the foreground with a transcript open (`set_foreground`),
+    `answer_choice` (`Choice`: a label or typed text, for a one-question ask), `repost`, `watch` and each hub's
+    `watching` (`SessionView.watched`), sent again after a hub restart (new `run_id`).
+  - `src/notifications.rs`: what the app shows as Android notifications: `Post` (tag `<hub>/<id>`, kind, link,
+    `buttons` for one to three options of a single-select question, `reply` when under three), `Change`,
+    `Shown` (the shown ones in `<data>/notifications.json`, 200 kept; `apply` per hub message: new, withdrawn,
+    session removed, a snapshot's standing set; `looking`, the session on screen, isn't posted and its turn and
+    notify ones get `Opened`), `forget_hub`, `repost` (with an error).
+  - `src/notifier.rs`: the `notifier` plugin (Android: `NotifierPlugin`): posts and cancels (logged as
+    `notification post|cancel <tag>`), and its events: foreground, answers (an error reposts).
   - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
     settled questions and this app's answers; the session, agent, inbox and transcript views (project name,
     agent tree, finished agents folded; `SessionView.cleared_to` (via `view_of`), `HubView.features`; `SessionView.tree` with every agent, the model and context; an agent
@@ -194,7 +205,8 @@
     ones opened). `go(hash)` in `app.js` keeps one chain, session → tree → agent (push
     deeper, back to one below, replace across); `transcript.js` speaker tags, and thumbnails (chips on a hub without
     `image`) for `[Image: <path>]` lines with a full-screen viewer; the stop and End confirms; the cleared tag;
-    `thumbNode`, `toolImages` (thumbnails under a tool's line, opening the viewer). Each screen scrolls inside
+    `thumbNode`, `toolImages` (thumbnails under a tool's line, opening the viewer); the bell (`#t-watch`,
+    `renderSessionControls`) watches a session for turn-end notifications. Each screen scrolls inside
     its own element, since the WebView draws a scrollbar for page scrolling.
   - `tests/fixtures/agents.jsonl`: a recorded supervisor-and-sub session for the speaker tests.
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
@@ -203,7 +215,11 @@
   - `gen/android/`: Tauri's Android project, committed. Changed from the template: `MainActivity.kt` (insets,
     and requesting `ACCESS_LOCAL_NETWORK`, without which Android 17 blocks LAN connections), themes, icons,
     `gradle.properties`, the manifest's permissions, ML Kit keep rules in `app/proguard-rules.pro` (R8 broke
-    the scanner). `capabilities/android.json` grants the scanner on Android only.
+    the scanner). `capabilities/android.json` grants the scanner on Android only. `Notices.kt` (channels
+    `questions`, `turns`, `notify`; drawing; `restate` of a shown one through `recoverBuilder`),
+    `NotifierPlugin.kt`, `AnswerReceiver.kt` (a button or reply: "Sending…", then to Rust; with no Rust side in
+    the process, "Open the app to answer"); `MainActivity` asks `POST_NOTIFICATIONS` once; the manifest's
+    permission and receiver.
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by
   `wrapGAppsHook3`; `claude-notify.nix`; `claude-hub.nix`, the hub alone), the home-manager modules
   (`home-manager.nix` for `services.claude-usage`, `home-manager-notify.nix` for `services.claude-notify`,

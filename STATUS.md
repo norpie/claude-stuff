@@ -1,7 +1,8 @@
-# Status (2026-12-04 19:17)
+# Status (2026-12-04 20:27)
 
 ## Finished
 
+- 12-04 20:27 `notify2` stage 3: Android notifications for questions (answer buttons and a reply field), turn ends and `notify`, with the screen off on the Note20; a bell in the session header watches it (`briefs/done/notify2-s3-app.md`).
 - 12-04 19:52 `polish` item 23: images Claude reads or sends show as thumbnails in the app (`briefs/done/polish-images.md`).
 - 12-04 19:43 `notify2` stage 2: the hub sends notifications (questions, turn ends in watched or phone-prompted sessions, Claude's `notify`) and withdraws them when settled (`briefs/done/notify2-s2-hub.md`).
 - 12-04 18:23–19:15 `polish` items 14–22: repeats show, unreachable hubs, sent commands as events, finished agents fold, busy after a reconnect, `/clear`, thumbnails, abort stops its Bash, End a session; `/compact`'s summary (`briefs/done/polish-app.md`, `polish-hub.md`).
@@ -20,7 +21,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `notify2` stage 3, Android notifications (`briefs/notify2-s3-app.md`); `spend` stage 1, per-session usage and the window's mark (`briefs/spend-s1-data.md`), from 20:05; stage 3 from 19:53.
+- Workers: `spend` stage 1, per-session usage and the window's mark (`briefs/spend-s1-data.md`), from 20:05.
 
 ## Problems
 
@@ -29,8 +30,8 @@
 
 ## Next
 
-- `notify2` stage 4, switching over from `claude-notify`, after stage 3.
-- `spend` stage 2, the app (header B, the tree, the mark), after `notify2` stage 3.
+- `notify2` stage 4, switching over from `claude-notify`, once you've had the notifications on the S24 a while.
+- `spend` stage 2, the app (header B, the tree, the mark), after stage 1.
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
 
@@ -48,7 +49,7 @@
 - `desktop` usage window: active; stages 1–3 done, stage 4 (polish from use) next (`plans/desktop.md`)
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
-- `notify2` notifications through the app: active; stages 1–2 done (S24 checks wait on you), stage 3 in progress (`plans/notify2.md`)
+- `notify2` notifications through the app: active; stages 1–3 done (S24 checks wait on you), stage 4 next (`plans/notify2.md`)
 - `polish` the app from use: active; items 1–23 done; open bits in its log; waits on you to call it done or add more (`plans/polish.md`)
 - `spend` expected usage and per-session cost: active; stage 1 in progress, header B chosen (`plans/PLAN.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
