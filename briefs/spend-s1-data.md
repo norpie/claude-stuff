@@ -140,3 +140,11 @@ small page change checked by eye and 5 is runs.
   `SessionInfo.spend` and `Agent.spend` (serde default, skipped when none), `State::set_spend`
   (events only for changed values; hello and agent updates keep it). Compile fixes: `spend: None` in test
   literals of `claude-app/src/board.rs`, `transcript.rs`, `claude-hub/src/watch.rs`. 605 tests pass.
+- 20:46 Step 3 from the coder, `db903a2`: `server/spend.rs` (`Spender::tick` every `SPEND_EVERY` 10 s,
+  `UsageConfig.spend_every`), `State::spend_targets()` (an accessor in `state.rs`, outside the step's
+  list), `watch` lines `spend <total>% (own <own>%)` and scoped figures. A tick: stat `state.json`
+  (read again on a new mtime), per live session a recursive listing of `<stem>/` and per file an open,
+  a stat and the new bytes; an ended session is read once more then only recomputed from its buckets;
+  an unknown transcript is looked up with `find_transcript` each tick. 609 tests pass.
+  `ef7f567` (me): figures rounded to 0.001 % instead of 0.01 %: the weekly limit is about $5,300 at list
+  price (scale 0.0188 %/$), so 0.01 % is about 50 cents and most agents would show 0.
