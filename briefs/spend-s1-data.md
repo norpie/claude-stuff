@@ -52,7 +52,7 @@ Findings: where it's computed and why, the cost, the protocol fields for stage 2
 
 ## Steps
 
-Written 20:30. Design (reasons in Findings): the hub computes the figures from the transcripts it
+Written 20:08. Design (reasons in Findings): the hub computes the figures from the transcripts it
 already knows, with the daemon's weights, factors, scales and windows read from its `state.json`; the
 reading and weighing code lives in `claude-usage` so the rules are the daemon's own.
 
@@ -121,3 +121,18 @@ Steps 1–3 go to a `coder` (three code steps, as the definition says); 4 and 5 
 small page change checked by eye and 5 is runs.
 
 ## Findings
+
+### Progress
+
+- 20:09 Step 4 (the pace mark) committed `7e31d7e`: a grey 2 px mark, taller than the bar, with a
+  surface-coloured gap, at `(now - (resets_at - 7 d)) / 7 d`; told apart from the ink expected-at-reset
+  tick. Checked in the design study (`design/usage-window/`, which loads the app's `ui/` files) on the
+  user's data, headless Chrome at 2×: `/tmp/spend-s1/pace-mark-light.png` (mark at 26.6 % on both bars,
+  28 % used of all models, 21 % of Fable).
+- 20:14 Step 1 from the coder, `02fdbf7` (cherry-picked; its base was before `7e31d7e`):
+  `jsonl::parse_line`, `Seen::absorb` shared with `Ingester`; `spend::{Rates, LimitRate, Spend, Tally,
+  Buckets}`; 9 tests in `crates/claude-usage/tests/spend.rs` (totals equal `Ingester` + `Pricing`, the
+  window edge, an early reset, append and partial line, a shorter file). Window starts are rounded to
+  the minute as `view.rs` does; `usage_by_project`'s default `from` is not rounded (`mcp.rs`
+  `window_start`), so it leaves out the first minute of the window: the live check passes `from`
+  explicitly.
