@@ -1,7 +1,8 @@
-# Status (2026-12-04 20:45)
+# Status (2026-12-04 20:56)
 
 ## Finished
 
+- 12-04 20:56 `usage`: the daemon's elsewhere fit walked its scales down; Fable's had reached 1/100 of the right value, so its limit read 99% "elsewhere" and a session's Fable share near 0. Fixed; your forecasts move after the deploy (Fable at reset 56% → 70%) (`briefs/done/usage-fable-scale.md`).
 - 12-04 20:28–20:43 `spend` stages 1–2: the hub works out each session's and agent's share of the weekly limits; the app's session header shows Context and Plan side by side (B), the tree each agent's share, and the usage bars here and in the window an even-pace mark (`briefs/done/spend-s1-data.md`, `spend-s2-app.md`).
 - 12-04 20:27 `notify2` stage 3: Android notifications for questions (answer buttons and a reply field), turn ends and `notify`, with the screen off on the Note20; a bell in the session header watches it (`briefs/done/notify2-s3-app.md`).
 - 12-04 19:52 `polish` item 23: images Claude reads or sends show as thumbnails in the app (`briefs/done/polish-images.md`).
@@ -18,7 +19,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: the daemon's Fable-scoped scale, about 100 times too small, so the Fable limit's `elsewhere` reads 99% and a session's Fable share near 0 (`briefs/usage-fable-scale.md`), from 20:49.
+- Workers: none.
 
 ## Problems
 
@@ -33,7 +34,7 @@
 
 ## Waiting on you
 
-- Deploy the hub again for polish 9–23, notify2 stage 2 and spend (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service runs 3, 5 and 7. Sessions pick up mod 0.9.0 from this checkout when they start or reload plugins. Until then the app's new parts (thumbnails, End, busy after reconnect, notifications) aren't offered by your hubs, and the usage window has no even-pace mark.
+- Deploy the hub and the usage daemon again for polish 9–23, notify2 stage 2, spend and the scale fix (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service runs 3, 5 and 7. Sessions pick up mod 0.9.0 from this checkout when they start or reload plugins. Until then the app's new parts (thumbnails, End, busy after reconnect, notifications) aren't offered by your hubs, and the usage window has no even-pace mark.
 - The APK from `main` at 20:43 (notifications, header B) is on your S24 (installed over Wi-Fi). Check: the polish items, notification permission and Do Not Disturb (DND hid them on the Note20), and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off).
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
