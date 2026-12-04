@@ -267,8 +267,8 @@ function countRunning(list) {
   return list.reduce((n, a) => n + (a.running ? 1 : 0) + countRunning(a.children), 0);
 }
 
-// The board without its figures: they change every couple of seconds while agents run, and
-// redrawing the home screen that often would reset a half-done tap (the machines' `Remove?`).
+// The board without the figures the home screen doesn't show: they change every couple of
+// seconds while agents run, and would redraw it for nothing.
 let drawnKey = "";
 const withoutFigures = (k, v) => (k === "tree" || k === "context" || k === "usage" ? undefined : v);
 
