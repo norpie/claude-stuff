@@ -1,0 +1,172 @@
+//! Android notifications for the hubs' notifications. `NotifierPlugin` in `gen/android` draws
+//! what [`show`] hands it and reports the app's foreground state and answers given from a
+//! notification's buttons. On the desktop `show` only logs.
+
+use tauri::plugin::{Builder, TauriPlugin};
+use tauri::{AppHandle, Runtime};
+
+use crate::keepalive::log;
+use crate::notifications::Change;
+
+pub fn init<R: Runtime>() -> TauriPlugin<R> {
+    Builder::new("notifier")
+        .setup(|app, api| {
+            #[cfg(target_os = "android")]
+            android::setup(app, api)?;
+            #[cfg(not(target_os = "android"))]
+            let _ = (app, api);
+            Ok(())
+        })
+        .build()
+}
+
+/// Posts and cancels the Android notifications; the desktop logs them.
+pub async fn show<R: Runtime>(app: &AppHandle<R>, changes: Vec<Change>) {
+    for change in changes {
+        #[cfg(target_os = "android")]
+        android::show(app, &change).await;
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = app;
+            match &change {
+                Change::Post(p) => log(&format!("notification post {}: {}", p.tag, p.title)),
+                Change::Cancel { tag } => log(&format!("notification cancel {tag}")),
+            }
+        }
+    }
+}
+
+/// What the plugin reports.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(Debug, PartialEq, serde::Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+enum Event {
+    Foreground {
+        on: bool,
+    },
+    Answer {
+        tag: String,
+        hub_id: String,
+        session_id: String,
+        question_id: String,
+        label: Option<String>,
+        text: Option<String>,
+    },
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    use std::sync::Arc;
+
+    use serde::Serialize;
+    use tauri::ipc::Channel;
+    use tauri::plugin::{PluginApi, PluginHandle};
+    use tauri::{AppHandle, Manager, Runtime};
+
+    use super::{Event, log};
+    use crate::hubs::{Choice, Hubs};
+    use crate::notifications::Change;
+
+    struct Notifier<R: Runtime>(PluginHandle<R>);
+
+    #[derive(Serialize)]
+    struct EventHandler {
+        handler: Channel<serde_json::Value>,
+    }
+
+    pub fn setup<R: Runtime>(
+        app: &AppHandle<R>,
+        api: PluginApi<R, ()>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let handle = api.register_android_plugin("local.claude.app", "NotifierPlugin")?;
+        let app2 = app.clone();
+        handle.run_mobile_plugin::<()>(
+            "setEventHandler",
+            EventHandler {
+                handler: Channel::new(move |body| {
+                    match body.deserialize::<Event>() {
+                        Ok(event) => on_event(&app2, event),
+                        Err(e) => log(&format!("notifier: unreadable event: {e}")),
+                    }
+                    Ok(())
+                }),
+            },
+        )?;
+        app.manage(Notifier(handle));
+        Ok(())
+    }
+
+    fn on_event<R: Runtime>(app: &AppHandle<R>, event: Event) {
+        let Some(hubs) = app.try_state::<Arc<Hubs>>() else {
+            return;
+        };
+        match event {
+            Event::Foreground { on } => hubs.set_foreground(on),
+            Event::Answer {
+                tag,
+                hub_id,
+                session_id,
+                question_id,
+                label,
+                text,
+            } => {
+                let choice = match (label, text) {
+                    (_, Some(text)) => Choice::Text(text),
+                    (Some(label), None) => Choice::Label(label),
+                    (None, None) => return,
+                };
+                if let Err(e) = hubs.answer_choice(&hub_id, &session_id, &question_id, choice) {
+                    let error = format!("{e:#}");
+                    log(&format!("answer from {tag} failed: {error}"));
+                    hubs.repost(&tag, &error);
+                }
+            }
+        }
+    }
+
+    pub async fn show<R: Runtime>(app: &AppHandle<R>, change: &Change) {
+        let Some(notifier) = app.try_state::<Notifier<R>>() else {
+            return;
+        };
+        let (command, args) = match change {
+            Change::Post(post) => ("post", serde_json::to_value(post)),
+            Change::Cancel { tag } => ("cancel", Ok(serde_json::json!({ "tag": tag }))),
+        };
+        let Ok(args) = args else {
+            return;
+        };
+        if let Err(e) = notifier
+            .0
+            .run_mobile_plugin_async::<()>(command, args)
+            .await
+        {
+            log(&format!("notification {command} failed: {e}"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_from_the_plugin_parse() {
+        let e: Event = serde_json::from_str(r#"{"event":"foreground","on":false}"#).unwrap();
+        assert_eq!(e, Event::Foreground { on: false });
+        let e: Event = serde_json::from_str(
+            r#"{"event":"answer","tag":"h/n","hub_id":"h","session_id":"s","question_id":"q","label":"A"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            e,
+            Event::Answer {
+                tag: "h/n".into(),
+                hub_id: "h".into(),
+                session_id: "s".into(),
+                question_id: "q".into(),
+                label: Some("A".into()),
+                text: None,
+            }
+        );
+    }
+}

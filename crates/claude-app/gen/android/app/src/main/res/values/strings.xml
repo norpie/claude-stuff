@@ -5,4 +5,13 @@
     <string name="connection_channel_about">Shown while the app stays connected in the background. Turn it off to hide it; the connection stays.</string>
     <string name="connection_title">Connected to your machines</string>
     <string name="connection_text">Keeps the link to the hubs while the app is in the background.</string>
+    <string name="questions_channel">Questions</string>
+    <string name="questions_channel_about">A session is waiting for your answer.</string>
+    <string name="turns_channel">Turn ends</string>
+    <string name="turns_channel_about">A session you watch finished its turn.</string>
+    <string name="notify_channel">Messages from Claude</string>
+    <string name="notify_channel_about">Notifications a session sends on purpose.</string>
+    <string name="other">Other</string>
+    <string name="sending">Sending…</string>
+    <string name="open_to_answer">Open the app to answer</string>
 </resources>

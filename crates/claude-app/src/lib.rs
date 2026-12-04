@@ -6,6 +6,7 @@ pub mod commands;
 pub mod hubs;
 pub mod keepalive;
 pub mod notifications;
+pub mod notifier;
 pub mod slash;
 pub mod starts;
 pub mod transcript;
@@ -49,6 +50,17 @@ async fn pair(hubs: State<'_, Arc<Hubs>>, payload: String) -> Result<String, Str
 fn remove_hub(hubs: State<'_, Arc<Hubs>>, hub_id: String) -> Result<(), String> {
     hubs.remove(&hub_id)
         .map(|_| ())
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn watch(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    session_id: String,
+    on: bool,
+) -> Result<(), String> {
+    hubs.watch(&hub_id, &session_id, on)
         .map_err(|e| format!("{e:#}"))
 }
 
@@ -236,6 +248,7 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init());
     builder
         .plugin(keepalive::init())
+        .plugin(notifier::init())
         .manage(PendingLink::default())
         .setup(|app| {
             // CLAUDE_APP_DATA_DIR keeps a desktop test run away from the real credentials.
@@ -258,6 +271,7 @@ pub fn run() {
                 loop {
                     hubs.changed().await;
                     tokio::time::sleep(EMIT_EVERY).await;
+                    notifier::show(&handle, hubs.take_notification_changes()).await;
                     if hubs.take_board_change() {
                         let view = hubs.view();
                         let summary = keepalive::summary(&view);
@@ -302,6 +316,7 @@ pub fn run() {
             pair,
             remove_hub,
             reconnect,
+            watch,
             open_transcript,
             close_transcript,
             load_older,

@@ -25,14 +25,28 @@ class MainActivity : TauriActivity() {
       view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
       WindowInsetsCompat.CONSUMED
     }
-    // Without it, a hub's LAN address can't be reached (only Tailscale's). The dialog's close
-    // resumes the activity, which reconnects the hubs.
+    // Without the local network permission, a hub's LAN address can't be reached (only
+    // Tailscale's). The dialog's close resumes the activity, which reconnects the hubs. The
+    // notification permission is asked once, in the same request.
+    val due = ArrayList<String>()
     if (Build.VERSION.SDK_INT >= 37 && ContextCompat.checkSelfPermission(this, LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
-      ActivityCompat.requestPermissions(this, arrayOf(LOCAL_NETWORK), 1)
+      due.add(LOCAL_NETWORK)
+    }
+    val prefs = getSharedPreferences("notifications", MODE_PRIVATE)
+    if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean(ASKED_NOTIFICATIONS, false) &&
+      ContextCompat.checkSelfPermission(this, NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+      prefs.edit().putBoolean(ASKED_NOTIFICATIONS, true).apply()
+      due.add(NOTIFICATIONS)
+    }
+    if (due.isNotEmpty()) {
+      ActivityCompat.requestPermissions(this, due.toTypedArray(), 1)
     }
   }
 
   private companion object {
     const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+    const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+    const val ASKED_NOTIFICATIONS = "asked_notifications"
   }
 }
