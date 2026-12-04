@@ -294,7 +294,7 @@ function route() {
     renderTranscriptHead(Transcript.head());
   } else {
     Transcript.close();
-    window.scrollTo(0, 0);
+    for (const s of document.querySelectorAll(".screen")) s.scrollTop = 0;
   }
 }
 

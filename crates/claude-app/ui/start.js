@@ -90,7 +90,7 @@ const NewSession = (() => {
       creating = false;
       return;
     }
-    window.scrollTo(0, 0);
+    for (const s of document.querySelectorAll(".screen")) s.scrollTop = 0;
     if (r.step === "machine") machines();
     else if (r.step === "roots") roots(r);
     else if (r.step === "folder") { agent = null; creating = false; folder(r); }
