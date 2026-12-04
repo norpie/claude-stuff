@@ -56,4 +56,110 @@ Findings: what each route was and why, screenshot paths, lines for `docs/code.md
 
 ## Steps
 
+Every step: the hub crate's protocol is shared with the app, so a new field or variant also fixes the app's
+struct literals and exhaustive matches (`crates/claude-app/src`, `tests/`). Each step ends with the
+workspace lint and `nix develop -c cargo nextest run --workspace` passing, and one commit per step
+(Conventional Commits, explicit paths). The mod (`plugins/hub/hooks/register.ts`) has no tests; its changes
+are checked live by the worker in step 6. Mod version goes to `0.7.0` in step 1 and stays there.
+
+1. **Busy state survives a reconnect (15).** `protocol::Agent` gains `busy: bool` (`#[serde(default)]`):
+   the agent has a turn running. `state.rs` `turn()` keeps it for agents and makes an `Event::Turn` only when
+   it changes (the resume reopening stays as it is); a final status, the agent's report and the session's
+   `End` clear it. `HubInfo` gains `features: Vec<String>` (`#[serde(default)]`, skipped when empty), set by
+   the server to `["busy", "image", "stop", "clear"]` (the later steps' features; harmless before they exist
+   since nothing reads them yet). The mod keeps the set of agents with an open turn (`turn.start` /
+   `turn.complete` with `agentId`), and after each hello (`sendHello`) queues a `turn_start` for the main
+   loop when `S.mainTurn` is set and one per open agent turn, so a restarted hub learns what is busy. App:
+   `board.rs` seeds `agent_busy` from the snapshot's agents with `busy` true, and from `AgentUpdated` only
+   when `busy` is true (older hubs send false always). Files: `crates/claude-hub/src/{protocol,state}.rs`,
+   `src/server/mod.rs` (features), `plugins/hub/hooks/register.ts`, `crates/claude-app/src/board.rs` and
+   any literal the new fields break. Tests: state (agent busy kept, deduped, cleared by end/report; snapshot
+   carries it), app board (a snapshot with a busy agent shows it busy).
+2. **`/clear` and the `/` menu (16).** Mod: `PHONE_BUILTINS` gains `clear`; a `TERMINAL_ONLY` set (`diff`,
+   which toggles a terminal panel) is left out of the list whatever its source. `/clear` changes the
+   session id and today the mod sends the old session's `end` under the new id (seen live: the new session
+   showed `ended (clear)`, the old one stayed connected). Fix: each queued event carries the session id it
+   belongs to (`S.sid`, kept from the hello, `session.start` and `session.end`'s `e.sessionId`); `flush`
+   sends runs of one session id at a time, an old id without a hello (dropped if the hub doesn't know it),
+   context only for the current one. `session.end` resets `mainTurn`, `waiting`, `mainContext`,
+   `contextOwed`, `agentsSent` and the open agent turns, and with reason `clear` remembers the old id as
+   `S.clearedFrom`; hellos of the next id carry `cleared_from`. A command's `command_result` goes under
+   the session id it was polled for. A `/clear` run from the hub reports `done` from the `session.end` hook,
+   queued before the `end` (the run resolves after the end, and the hub settles open commands at `End` as
+   refused). Hub: `Hello.cleared_from: Option<String>` and `SessionInfo.cleared_from` (both
+   `#[serde(default)]`, skipped when none; kept across later hellos that lack it). App (Rust only):
+   `SessionView` gains `cleared_to: Option<String>`, the session on the same hub whose `cleared_from` is this
+   one. Files: `register.ts`, `protocol.rs`, `state.rs`, `crates/claude-app/src/board.rs`. Tests: state
+   (cleared_from kept), board (`cleared_to`).
+3. **Fetching a stored prompt image (17).** `ClientMsg::Image { path }` answered by
+   `ServerMsg::Image(ImageData { path, media_type: Option<String>, data: Option<String>, reason:
+   Option<String> })`. `images.rs` gains `load(dir, path) -> Result<(media_type, bytes), &'static str>`:
+   only a path whose parent is exactly the images dir and whose file name is one `store` makes
+   (`[A-Za-z0-9_-]+-<n>.(png|jpg|webp|gif)`), a regular file (no symlink, `symlink_metadata`), at most
+   `MAX_BYTES`; else `bad_path` or `not_found`. `clients.rs` answers on a blocking thread
+   (`later.blocking`); an older hub ignores the message (`_ => None`). `watch`: `image-get <path> <out
+   file>`. App: `Want::Image { path }` in `starts.rs`, `Hubs::prompt_image(hub_id, path) ->
+   Result<String>` (a `data:` URL; a refusal is an error naming the reason) and the Tauri command
+   `prompt_image`. Files: `protocol.rs`, `server/images.rs`, `server/clients.rs`, `watch.rs`,
+   `crates/claude-app/src/{starts,hubs,lib}.rs`. Tests: `images.rs` (stored file loads; `..`, another
+   folder, a symlink, a wrong name refused), `tests/serve.rs` (a prompt with an image, then fetching its
+   path), app `tests/hubs.rs` (fetch through `Hubs`).
+4. **Abort stops what the turn started (18).** Mod only. Seen live (2.1.332): `$.turn.abort` moves a
+   running foreground Bash to the background (its result row, `Command running in background with ID:
+   <id>`, arrives in `session.append` at the abort), and `$.tool.call({ tool: 'TaskStop', task_id })` from
+   the mod stops it with no dialog in manual mode and no new turn after. The mod collects the task ids
+   from the main conversation's `tool_result` rows (agentId undefined) during each main turn (reset at
+   `turn.start`). `runAbort`: abort, wait for that turn's `turn.complete` (at most 3 s), then `TaskStop`
+   each id collected for that turn, ignoring failures (a task already finished), then report `done`.
+   Files: `register.ts`. Check: step 6.
+5. **Stopping a session (19).** `Action::Stop` (ends the session as `/exit` does). Hub: valid with no
+   fields; refused `session_ended` / `unsupported` as other commands; passed to the mod as `{type:
+   "stop"}`. Mod `runStop`: if a main turn runs, abort it as in step 4 (background tasks stopped), then
+   `$.command.run({ command: 'exit' })` (seen live: the session ends with reason `prompt_input_exit` and the
+   process exits). `done` is reported from the `session.end` hook, queued before the `end`, as for
+   `/clear`; a rejected run reports `refused` with its error. `watch`: `stop <session>`. App: whatever
+   exhaustive match the variant breaks (`commands.rs` kind `stop`, `board.rs` check). Files: `protocol.rs`,
+   `state.rs`, `register.ts`, `watch.rs`, `crates/claude-app/src/{commands,board}.rs`. Tests: state (stop
+   accepted, refused on an ended session), serde round trip.
+6. **Live checks (worker).** Temp hub `/tmp/polish-hub`, `watch`, a haiku session with the worktree's
+   mod: hub restart mid-turn with a busy agent; `/clear` from `watch` (old session ended `clear`, new one
+   connected with `cleared_from`, the command `done`); `image-get` of a sent image and of a path outside;
+   abort mid `timeout 61 tail -f /dev/null` (no process left, no new turn); `stop` idle and mid-turn
+   (session ended, process gone). No files.
+7. **The app side (after `polish-app` lands; the lead says when).** `ui/transcript.js`: a prompt's
+   `[Image: <path>]` lines show as thumbnails fetched with `prompt_image` (kept per path in memory; the
+   chip stays when the fetch fails or the hub lacks `image`), a tap opens the full image over the screen,
+   Back or a tap closes it; a Stop control in the session's header menu with a confirm step, shown when
+   the hub has `stop` and the session is live; an ended-by-clear session shows a tag linking to
+   `cleared_to`. `ui/style.css` for these. Files: `crates/claude-app/ui/transcript.js`, `ui/style.css`,
+   `src/hubs.rs` (`BoardView` hub features, if the page needs them). Check: the Note20 (worker).
+
+Builders: steps 1–5 and 7 write code, so a `coder` builds them, resumed per step in one worktree; steps 6
+and the phone checks stay with me, since they are runs and finding causes.
+
 ## Findings
+
+### Probe, 18:09 to 18:13 (Claude Code 2.1.332)
+
+Temp hub `/tmp/polish-hub` (debug build of `main` at 197df03, listen 47941, `watch` paired), a haiku
+session in `/tmp/polish-hub/root/probe-a` on tmux socket `/tmp/polish-hub/tmux.sock`, loaded with the
+worktree's hub mod and a probe mod (`/tmp/polish-hub/probemod`: `qq <cmd> <delay>` typed prompts are
+dropped and run a mod call after the delay; every row, turn and session event logged to
+`/tmp/polish-hub/probe.log`).
+
+- **Abort and Bash.** A foreground `timeout 61 tail -f /dev/null` aborted by `$.turn.abort` after 20 s:
+  the turn completed `aborted`, the tool result row at the abort read `Command running in background with
+  ID: bx78f2obw`, and the `tail` kept running. `$.tool.call({ tool: 'TaskStop', task_id: 'bx78f2obw' })`
+  answered `Successfully stopped task ... task_type local_bash`, the process was gone, no dialog in manual
+  mode, and no turn started in the next 15 s. Route for 18: the mod, no tmux key needed.
+- **`/clear` via `$.command.run({ command: 'clear' })` works**: `session.end` `{reason: 'clear',
+  sessionId: <old>}` fires, then the run resolves `{text: ''}`, then the new id's rows. The hub showed the
+  new session `ended (clear)` and left the old one connected: the mod's queued `end` went out under the new
+  id (flush reads `$.session.id()` at send time). Fixed in step 2.
+- **`/exit` via `$.command.run({ command: 'exit' })` ends the session**: `session.end` reason
+  `prompt_input_exit`, the hub got the end, the claude process exited (the tmux window closed). Route for
+  19: the mod, which every session with the hub mod has, started by hand or not.
+- **The menu.** Non-built-in commands here: `stickers` (cc-plugin-promos, prints text: works) and `diff`
+  (cc-plugin-diff, toggles a terminal panel: terminal-only). `CommandInfo` has no terminal-only flag
+  (`CommandSpec.isTerminalOnly` exists only for registering), so the mod keeps a name list. `rename x`
+  works (`Session renamed to: x`).
