@@ -17,10 +17,12 @@ pub const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
 /// Longest command id kept in a file name.
 const NAME_MAX: usize = 64;
 
-/// `$XDG_RUNTIME_DIR/claude-hub/images`, else `images` under the state dir.
-pub fn default_dir(state_dir: &Path) -> PathBuf {
-    match std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
-        Some(runtime) => PathBuf::from(runtime).join("claude-hub").join("images"),
+/// `images` beside the mod socket, so hubs with sockets of their own keep their files apart (for
+/// the service that is `$XDG_RUNTIME_DIR/claude-hub/images`); under the state dir when the socket
+/// has no folder.
+pub fn default_dir(mod_socket: &Path, state_dir: &Path) -> PathBuf {
+    match mod_socket.parent().filter(|p| !p.as_os_str().is_empty()) {
+        Some(dir) => dir.join("images"),
         None => state_dir.join("images"),
     }
 }
@@ -196,6 +198,19 @@ mod tests {
             data: Some(encode_base64(bytes)),
             path: None,
         }
+    }
+
+    #[test]
+    fn the_default_folder_is_beside_the_mod_socket() {
+        let state = Path::new("/state");
+        assert_eq!(
+            default_dir(Path::new("/run/user/1/claude-hub/mod.sock"), state),
+            Path::new("/run/user/1/claude-hub/images")
+        );
+        assert_eq!(
+            default_dir(Path::new("mod.sock"), state),
+            Path::new("/state/images")
+        );
     }
 
     #[test]

@@ -344,7 +344,7 @@ pub struct Options {
     pub start: StartConfig,
     /// Where the `claude-usage` daemon's figures are read; no directory: usage is off.
     pub usage: UsageConfig,
-    /// Where a prompt's images are written; none: [`images::default_dir`].
+    /// Where a prompt's images are written; none: [`images::default_dir`], beside the mod socket.
     pub images_dir: Option<PathBuf>,
 }
 
@@ -356,7 +356,8 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         usage,
         images_dir,
     } = options;
-    let images_dir = images_dir.unwrap_or_else(|| images::default_dir(&config.state_dir));
+    let images_dir =
+        images_dir.unwrap_or_else(|| images::default_dir(&config.socket, &config.state_dir));
     images::cleanup(&images_dir, std::time::SystemTime::now(), images::KEEP);
     let keys = HubKeys::load_or_create(&config.state_dir, &config.machine)?;
     let tls = keys.server_config()?;
