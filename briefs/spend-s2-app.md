@@ -133,3 +133,16 @@ read-only SQLite backup of `usage.db`; PID in `hub.pid`, log `hub.log`). `watch`
 was still running at 20:31 (its PID files' processes were gone; the only `claude-hub serve` was the
 user's service).
 
+
+### Step 2 (coder)
+
+`3ebf758`: `evenPace(l, f, now)` in `usage.js` (reading's `NOW` on the screen, `Date.now()` on the home
+line and in `week`), `.meter-pace` on every weekly bar of the usage screen and on the home line,
+`Usage.week(hub_id)` (`{percent, pace, fable?}`), `Usage.onChange` re-rendering the transcript head and
+the tree. `node --check`, lint, 89 claude-app tests (coder's run). Reviewed.
+
+### First figures (20:33–20:34, `watch.log`)
+
+Round 1, all haiku (lead, general-purpose, Explore listing two files): `spend 0% (own 0%)` for all
+three, each under 0.001 %. Round 2, sonnet agents each reading a 60 KB file (`root/proj/board.rs`):
+general-purpose `0.004% (own 0.002%)`, its Explore `0.002% (own 0.002%)`, session `0.004% (own 0%)`.
