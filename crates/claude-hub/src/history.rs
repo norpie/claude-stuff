@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::protocol::{Block, Role, Row};
+use crate::protocol::{Block, ResultImage, Role, Row};
 
 /// The door of every row a page holds: the transcript doesn't record the live one.
 pub const DOOR: &str = "history";
@@ -458,6 +458,34 @@ fn result_text(content: Option<&Value>) -> String {
     }
 }
 
+fn result_images(content: Option<&Value>) -> Vec<ResultImage> {
+    let Some(Value::Array(blocks)) = content else {
+        return Vec::new();
+    };
+    blocks
+        .iter()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("image"))
+        .filter_map(|b| {
+            let source = b.get("source")?;
+            if source.get("type").and_then(Value::as_str) != Some("base64") {
+                return None;
+            }
+            let data = source.get("data")?.as_str()?;
+            let len = data.trim_end().len() as u64;
+            let padding = data
+                .trim_end()
+                .bytes()
+                .rev()
+                .take_while(|c| *c == b'=')
+                .count() as u64;
+            Some(ResultImage {
+                media_type: js_string(source.get("media_type")),
+                bytes: (len / 4 * 3).saturating_sub(padding),
+            })
+        })
+        .collect()
+}
+
 fn convert_block(b: &Value) -> Block {
     let kind = b.get("type").and_then(Value::as_str);
     match kind {
@@ -475,6 +503,7 @@ fn convert_block(b: &Value) -> Block {
                 is_error: truthy(b.get("is_error")),
                 text,
                 truncated,
+                images: result_images(b.get("content")),
             }
         }
         _ => Block::Other {
@@ -723,7 +752,8 @@ mod tests {
                 tool_use_id: "t1".into(),
                 is_error: true,
                 text: "one\ntwo".into(),
-                truncated: false
+                truncated: false,
+                images: vec![]
             }
         );
         assert_eq!(
@@ -855,5 +885,33 @@ mod tests {
         );
         assert_eq!(agent_path(&project.join("s-1.jsonl"), "../a"), None);
         assert!(!is_plain_id("") && !is_plain_id("a/b") && is_plain_id("a_B-9"));
+    }
+
+    #[test]
+    fn tool_result_images_are_counted_not_carried() {
+        // 3 bytes -> "AAAA" with no padding, 2 bytes -> "AAA=", 1 byte -> "AA=="
+        let line = json!({
+            "type": "user", "uuid": "u1", "timestamp": "2026-12-04T10:00:00Z",
+            "message": {"role": "user", "content": [{
+                "type": "tool_result", "tool_use_id": "t1",
+                "content": [
+                    {"type": "text", "text": "see"},
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAAAAA="}},
+                    {"type": "image", "source": {"type": "url", "url": "x"}}
+                ]
+            }]}
+        });
+        let row = row_from_line(line.to_string().as_bytes(), None).unwrap();
+        let Block::ToolResult { text, images, .. } = &row.blocks[0] else {
+            panic!("not a tool result");
+        };
+        assert_eq!(text, "see");
+        assert_eq!(
+            images,
+            &vec![ResultImage {
+                media_type: "image/png".into(),
+                bytes: 5
+            }]
+        );
     }
 }

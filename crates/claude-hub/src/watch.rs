@@ -1531,6 +1531,7 @@ mod tests {
             is_error,
             text: "x".into(),
             truncated: false,
+            images: vec![],
         };
         assert!(
             event(Event::Row {

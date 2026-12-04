@@ -545,6 +545,7 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
                     is_error,
                     text,
                     truncated,
+                    ..
                 } => {
                     results.insert(tool_use_id, (text, *is_error, *truncated));
                 }
@@ -591,6 +592,7 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
                         is_error,
                         text,
                         truncated,
+                        ..
                     } = block
                         && !calls.contains(tool_use_id.as_str())
                     {
@@ -1251,6 +1253,7 @@ mod tests {
             is_error,
             text: text.into(),
             truncated: false,
+            images: vec![],
         }
     }
 

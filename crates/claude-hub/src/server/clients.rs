@@ -197,7 +197,8 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
         | ClientMsg::Image { .. }
         | ClientMsg::Watch { .. }
         | ClientMsg::Opened { .. }
-        | ClientMsg::Usage => {
+        | ClientMsg::Usage
+        | ClientMsg::ToolImage(_) => {
             return Err("bad_message");
         }
     }
@@ -417,6 +418,7 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
                     media_type,
                     data,
                     reason,
+                    tool: None,
                 })
             });
             None
@@ -738,7 +740,8 @@ async fn session(
         | ClientMsg::Image { .. }
         | ClientMsg::Watch { .. }
         | ClientMsg::Opened { .. }
-        | ClientMsg::Usage => None,
+        | ClientMsg::Usage
+        | ClientMsg::ToolImage(_) => None,
     };
     let paired = matches!(first, ClientMsg::Pair { .. });
 

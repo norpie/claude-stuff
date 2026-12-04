@@ -404,10 +404,32 @@ pub enum Block {
         text: String,
         #[serde(default)]
         truncated: bool,
+        /// The result's images, without their bytes: fetch one with `ClientMsg::ToolImage`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ResultImage>,
     },
     Other {
         kind: String,
     },
+}
+
+/// An image in a tool result: what it is and how big, not the bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResultImage {
+    pub media_type: String,
+    /// Decoded size.
+    pub bytes: u64,
+}
+
+/// Names an image of a tool call: the `index`th image of the call `tool_use_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolImageRef {
+    pub session_id: String,
+    /// The agent whose transcript holds the call; none for the session's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    pub tool_use_id: String,
+    pub index: u32,
 }
 
 /// An agent as the mod sends it.
@@ -663,6 +685,10 @@ pub struct ImageData {
     /// `bad_path` or `not_found`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// For a tool image: the request, echoed (`path` is empty). `reason` is `not_found`,
+    /// `not_image`, `too_big` or `read_failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<ToolImageRef>,
 }
 
 /// The folders under the roots that have past sessions.
@@ -971,6 +997,10 @@ pub enum ClientMsg {
     Watch { session_id: String, watch: bool },
     /// After the login: the user opened the session; its turn and notify notifications are withdrawn.
     Opened { session_id: String },
+    /// After the login: asks for an image of a tool result, or of a file a `SendUserFile` call
+    /// delivered. The hub answers with `ServerMsg::Image` whose `tool` echoes this; a hub without
+    /// `tool_image` in its features doesn't answer.
+    ToolImage(ToolImageRef),
 }
 
 /// The last event a client saw, and the hub run it saw it in.
@@ -1030,6 +1060,52 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn tool_result_images() {
+        let old: Block =
+            serde_json::from_value(json!({"type": "tool_result", "tool_use_id": "t", "text": "x"}))
+                .unwrap();
+        assert_eq!(
+            old,
+            Block::ToolResult {
+                tool_use_id: "t".into(),
+                is_error: false,
+                text: "x".into(),
+                truncated: false,
+                images: vec![]
+            }
+        );
+        assert!(serde_json::to_value(&old).unwrap().get("images").is_none());
+        let with = Block::ToolResult {
+            tool_use_id: "t".into(),
+            is_error: false,
+            text: String::new(),
+            truncated: false,
+            images: vec![ResultImage {
+                media_type: "image/png".into(),
+                bytes: 68,
+            }],
+        };
+        let value = serde_json::to_value(&with).unwrap();
+        assert_eq!(value["images"][0]["bytes"], 68);
+        assert_eq!(serde_json::from_value::<Block>(value).unwrap(), with);
+    }
+
+    #[test]
+    fn tool_image_messages() {
+        let msg: ClientMsg = serde_json::from_value(json!({
+            "type": "tool_image", "session_id": "s", "tool_use_id": "t", "index": 1
+        }))
+        .unwrap();
+        let ClientMsg::ToolImage(r) = msg else {
+            panic!("not a tool image")
+        };
+        assert_eq!((r.agent_id, r.index), (None, 1));
+        let reply: ImageData =
+            serde_json::from_value(json!({"path": "", "reason": "not_found"})).unwrap();
+        assert_eq!(reply.tool, None);
+    }
+
+    #[test]
     fn hello_full_and_minimal() {
         let full: Hello = serde_json::from_value(json!({
             "session_id": "s1", "cwd": "/w", "repo_root": "/w", "repo_remote": "git@x:y.git",
@@ -1085,7 +1161,8 @@ mod tests {
                 tool_use_id: "t1".into(),
                 is_error: true,
                 text: "x".into(),
-                truncated: false
+                truncated: false,
+                images: vec![]
             }
         );
         assert!(matches!(
