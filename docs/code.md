@@ -38,19 +38,24 @@
   agent's `turn.complete`), the main conversation's context (`$.session.usage()`) and the compaction point
   (exact for the lead; an agent's estimated from the settings' per-model `autoCompactWindow`). Enabled by
   `hub@claude-stuff` in `claude-config/settings.json`, read live from the main checkout.
+  Mod 0.5.0 also sends the session's slash commands (non-built-ins, skills by the usage breakdown, an allow
+  list of built-ins) when they change, runs `/name args` prompts through `$.command.run`, and allows `Read` of
+  exactly the image paths the hub handed it (a day) in a `tool.check`.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
   - `src/protocol.rs`: the wire types (mod side: `Hello`, `EventBatch`, `ModEvent`, `Row`, `AgentInfo`;
     client side: `ServerMsg`, `Event`, `SessionState`), shared with the app. `ContextInfo` (tokens, window,
     compaction point) on `AgentInfo`, `SessionInfo` and `EventBatch.context`; `TokenUsage` per agent;
-    `ModEvent::Unknown` keeps a later mod's batches readable.
+    `ModEvent::Unknown` keeps a later mod's batches readable. Also `Projects`/`ProjectSessions` (`ProjectList`, `KnownProject`,
+    `PastSession`), `Start.resume`/`StartInfo.resume`, `SlashCommands` (`SlashCommandList`, `SlashCommand`,
+    `ModEvent::SlashCommands`), `Action::Prompt.images` (`PromptImage`), `ModCommand.images`.
   - `src/state.rs`: sessions, agents, rows (200 per conversation, deduplicated by uuid), the numbered event
     buffer (2000), liveness sweep; no I/O, every call takes `now_ms`. Also each session's open questions and
     the last settled ones (`ask`, `ask_status`, `ask_ended`, `answer`, `AnswerError`); a question is abandoned
     on a dropped ask, a new mod copy's hello, the session's end, or 10 s with no ask. Also each session's
     last 64 commands (`command`, `take_commands`, `take_command_changes`, `recent_commands`); `sweep` refuses
-    ones not taken in 30 s and loses ones taken with no word in 60 s.
+    ones not taken in 30 s and loses ones taken with no word in 60 s. Each session's last slash command list; `live_sessions`.
   - The library's `server` feature (default) gates the daemon, `watch` and the binary; without it the library
     is `protocol`, `pairing` and `client`, and builds for Android.
   - `src/pairing.rs`: the pairing payload (`claude-hub://pair?...`), `Pairing::parse`/`to_uri`, `Fingerprint`.
@@ -75,6 +80,12 @@
   - `src/server/usage.rs`: the `claude-usage` daemon's figures for clients: `UsageConfig`, `load`
     (`claude_usage::view::load` into JSON, or `no_daemon`/`read_failed`), `run` (watches the dir for
     `state.json`, and its parent while it's missing; debounced, plus a 60 s tick; sends only a changed reading).
+  - `src/server/projects.rs`: known projects and past sessions from the projects folder: `Cache` (per file by
+    length and mtime, read incrementally: cwd from the head, first prompt, titles), `list` (sessions grouped by
+    a cwd under a root with no hidden part, newest first, with live counts), `sessions` (a project's last 50),
+    `check_resume` (a resume names a transcript of that folder, not live).
+  - `src/server/images.rs`: a prompt's images: checks (4, png/jpeg/webp/gif, 5 MB), base64, files 0600 in a
+    0700 `images` folder beside the mod socket, removed after 24 h.
   - `src/server/clients.rs`: the TLS listener and the per-connection protocol (pair/auth, `Welcome`, resume or
     snapshot, revocation, `answer`, `command` and `history` messages after the login (history read on a blocking
     thread, two at a time per connection), recent commands after the catch-up); `roots`, `folder`, `create_folder` (blocking threads)
@@ -90,13 +101,15 @@
   - `src/history.rs`: older rows on demand: a transcript line as the row the mod sends (`row_from_line`, the
     mod's `convertAppended` in Rust), pages read backwards from the end or from a row (`Anchors` keeps where
     pages' rows are, per file), `find_transcript` under the projects folder, `agent_path` for a subagent's
-    file. `tests/fixtures/history/` a recorded session's files and its live rows.
+    file. `tests/fixtures/history/` a recorded session's files and its live rows. `typed_command` takes a command record's tags in either order; a
+    record row is its typed line alone.
   - `src/title.rs`: the session's name from its transcript's `custom-title`/`ai-title` rows, read incrementally.
   - `src/watch.rs`: the test client: pairs from the payload, keeps its token in a file, resumes on reconnect (SIGUSR1 drops the connection), open questions, `answer <id> <answer>[ || ...]` on stdin (option
     numbers stand for labels), `prompt <session> <text>`, `abort <session>`, `note <session> <agent> <text>`,
     `history <session> [<agent>|main] [<before>|-] [<limit>]`, `roots`, `ls <root> [<path>]`,
     `mkdir <root> <path>|- <name>`, `start <root> <path>|- [<model>|-] [<agent>]`;
-    `lines()` formats messages.
+    `lines()` formats messages. Also `projects`, `sessions <root> <path>|-`,
+    `resume <root> <path>|- <id> [<model>]`, `slash <session>`, `image <session> <file> [<text>]`.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `icons/icon.png` the source of the icons.
@@ -108,7 +121,8 @@
     each hub's status, `reconnect` (on resume and `online`), the `BoardView` sent to the page, the watched
     transcript and its deltas, `answer` and `command` (prompt, abort, note) through the client's outbox, `load_older`
     (`ClientMsg::History`, refused as `no_answer` after 20 s), deltas that keep the items at the end (`tail`); `start_options`, `list_folder`, `create_folder`,
-    `start_session`, and `BoardView.starts`; each hub's last usage (`Hubs::usage`, `take_usage_change`).
+    `start_session`, and `BoardView.starts`; each hub's last usage (`Hubs::usage`, `take_usage_change`). Also `projects`, `project_sessions`, `slash_commands`, resume in
+    `start_session`.
   - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
     settled questions and this app's answers; the session, agent, inbox and transcript views (project name,
     agent tree, finished agents folded; `SessionView.tree` with every agent, the model and context; an agent
@@ -116,7 +130,7 @@
     retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes.
   - `src/commands.rs`: each session's commands (this app's from sending, every client's from
     `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
-    reconnect.
+    reconnect. `check_prompt` (image limits) and `prompt_row_text`.
   - `src/starts.rs`: starting sessions: `Waiting` (requests the hub answers to this app alone, matched to
     replies by what they echo), `Starts` (this app's starts on one hub, sent again on a login to the same hub
     run, `lost` after a restart), `StartView` (with `on_board`).
@@ -133,9 +147,10 @@
   - `ui/`: the static page (the usage window's palette and fonts, copied); `app.js` home (inbox, board,
     machines), pairing (scan on Android, paste everywhere), routes and links, screens by URL hash for Android's
     back; `transcript.js` the transcript screen (virtual list, question forms, the composer for prompts
-    and notes, abort with its confirmation, command items, older pages asked for near the top with the view held
-    still as they land); `start.js` the new-session screens (`#new` machines, roots, a folder with the model,
-    agent, start and new-folder forms; `#start/<hub>/<id>` a start's steps); `usage.js` the home screen's usage line and the usage screen
+    and notes with images (picker, paste, scaled to 1568 px, JPEG 0.85) and the slash menu, abort with its confirmation, command items, older pages asked for near the top with the view held
+    still as they land); `start.js` the new-session screens (`#new` machines, roots with a Projects card, a folder with the model,
+    agent, start and new-folder forms; `#new/<hub>/p/<root>/<path>` a project: Continue, past sessions, a live
+    one opens its transcript; `#start/<hub>/<id>` a start's steps); `usage.js` the home screen's usage line and the usage screen
     (`#usage`: the desktop window's hero, chart, pace and projects copied from
     `crates/claude-usage-app/ui/app.js`, one tab per account, what each machine sent); `agents.js` the agent
     tree (`#agents/<hub>/<session>`: the lead's context against its compaction point, every agent nested with

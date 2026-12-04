@@ -1,7 +1,8 @@
-# Status (2026-12-04 11:10)
+# Status (2026-12-04 11:41)
 
 ## Finished
 
+- 12-04 11:41 `polish` items 3, 5, 7: projects and resume on the new-session screen, images in a prompt, the `/` menu; checked on the Note20 (`briefs/done/polish-sessions.md`).
 - 12-04 11:01 Reflection on the hub and app session landed with its rules: workers spec stages and hand three or more coding steps to a Sonnet `coder`; usage is held back only against the headroom, not the forecast alone (`reflections/2026-12-03-hub-and-app.md`).
 - 12-04 02:44 `notify2` stage 1: the app holds its hub links in the background with a foreground service and the battery exemption; an hour screen-off on the Note20 with events within a second (`briefs/done/notify2-s1-background.md`).
 - 12-04 01:41 `polish` items 2, 6: the agent tree screen, every agent's context, tokens and run time, the lead's context against autocompact (`briefs/done/polish-agents.md`). Your sessions pick up mod 0.4.0 from this checkout; the hub service needs the nix update to show the figures.
@@ -17,7 +18,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `polish` items 3, 5, 7 (resume and projects, images, slash commands), from 11:10 (`briefs/polish-sessions.md`).
+- Workers: none.
 
 ## Problems
 
@@ -31,7 +32,8 @@
 
 ## Waiting on you
 
-- Install the APK built from `main` at 02:45 on the S24 (`adb disconnect 192.168.1.19:5555` first so the Note20 isn't picked, then `nix develop .#android -c claude-app-install`) and run the checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24"): allow the battery prompt, no crash on start, a while screen-off. Stage 2 waits on that.
+- Deploy the hub: push this repo, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines. Until then your hub service lacks the context and token figures, projects and resume, images and the `/` list. Sessions pick up mod 0.5.0 from this checkout when they start or reload plugins.
+- Install the APK built from `main` at 11:41 on the S24 (unplug the Note20 first so adb doesn't pick it, then `nix develop .#android -c claude-app-install`). Check: the polish items, and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off). notify2 stage 2 waits on those.
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
@@ -43,7 +45,7 @@
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
 - `notify2` notifications through the app: active; stage 1 done on the Note20, the S24 checks wait on you (`plans/notify2.md`)
-- `polish` the app from use: active; items 1, 2, 4, 6, 8 done; 3, 5, 7 in progress (`plans/polish.md`)
+- `polish` the app from use: active; all eight items done; open bits in its log; waits on you to call it done or add more (`plans/polish.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
