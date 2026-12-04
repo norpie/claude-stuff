@@ -91,6 +91,10 @@ are checked live by the worker in step 6. Mod version goes to `0.7.0` in step 1 
    `SessionView` gains `cleared_to: Option<String>`, the session on the same hub whose `cleared_from` is this
    one. Files: `register.ts`, `protocol.rs`, `state.rs`, `crates/claude-app/src/board.rs`. Tests: state
    (cleared_from kept), board (`cleared_to`).
+2b. **Agents stay with their session across `/clear`.** `$.agent.list()` still lists the old session's
+   agents after a `/clear`, so the mod sent them under the new id. The mod keeps the ids listed at a
+   `session.end` with reason `clear` and leaves them out of `agentSweep` and `backfill` from then on.
+   Files: `register.ts`. Check: live `/clear` after an agent ran (worker).
 3. **Fetching a stored prompt image (17).** `ClientMsg::Image { path }` answered by
    `ServerMsg::Image(ImageData { path, media_type: Option<String>, data: Option<String>, reason:
    Option<String> })`. `images.rs` gains `load(dir, path) -> Result<(media_type, bytes), &'static str>`:
@@ -189,3 +193,17 @@ check in step 6.
   (`plumtest`, delivered row 10 s after the queue row). Only the terminal's Esc puts queued prompts back in
   the box, and the mod sees no event for that, so the app can't be told. Clearing the app's queue counts
   at an aborted turn's end would show a later delivered copy twice. Left open.
+
+### Steps 2 to 4 (coder), and live checks 18:53 to 18:56
+
+`7518828` (`/clear`, the menu, `cleared_from`), `f783834` (image fetch: `images::load`, `ClientMsg::Image`,
+`watch image-get`, the app's `prompt_image`), `7f0014a` (abort stops the turn's background Bash). 563
+tests, lint clean (coder's runs). Live, temp hub from 7518828, `watch`, a haiku session with mod 0.7.0:
+
+- **Step 1.** A subagent running a 90 s `tail` with its turn open; the hub killed and restarted: the mod
+  said hello again and a new client's snapshot had the agent `"busy":true` (`/tmp/polish-hub/snap.json`),
+  and `features` `["busy","image","stop","clear"]`.
+- **Step 2.** `prompt <s> /clear` from `watch`: the command went `delivered`, then `done`; the old
+  session `ended (clear)`, the new one `connected` with `cleared_from` the old id; `slash` on the new one
+  lists `/clear` and not `/diff`. But the old session's finished agent was sent under the new session
+  (`$.agent.list()` still lists it after the clear). Step 2b.
