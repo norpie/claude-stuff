@@ -164,7 +164,7 @@ socket proxy for the fixtures (`/tmp/pa2/proxy.log`, the run of 12:01).
    - Check: `node --check` on each changed file, lint and tests, `nix develop -c cargo build -p claude-app`.
      The phone check is mine.
 
-5. **On the Note20** (mine). Temp hub from this branch, a session with a supervisor that resumes its
+5. **On the Note20** (mine; done 12:14 to 12:18, see Findings). Temp hub from this branch, a session with a supervisor that resumes its
    sub-subagent, the APK from this branch: no `null` (a session with no agents), the resumed agent
    `working`/`running` then `done` with its supervisor `waiting`, the speakers in both transcripts, a prompt
    with an image, Back from a few hops deep. Screenshots.
@@ -239,3 +239,57 @@ eight 40–70 KB files one by one. Its transcript has three automatic `compact_b
 past 67k. With the user's 350k window it would not have compacted at all. So the definition's window
 applies, and the point fits `min(window, 100000) - 33000` = 67000, the same buffer as the lead's. The mod
 from `main` reported `autocompact_at` 317000 for it.
+
+### Step 5: on the Note20 (12:14 to 12:18)
+
+Temp hub from this branch (`ec936d0`'s hub, `/tmp/pa2`, `127.0.0.1:47951` through `adb reverse`), the APK
+from `dca4ce6`, paired by pasting the payload, a haiku session in tmux with this worktree's mod (0.6.0).
+Screenshots in `/tmp/pa2/` (not kept):
+
+- 9: a session with no agents shows the lead's card and nothing under it (`s06.png`).
+- 10: the supervisor resumed its sub with `SendMessage`; the tree showed the sub `working` (orange) and the
+  supervisor `waiting` while the sub's 100 s command ran (`s07.png`; hub events: the report at 37 set
+  `ended_ms`, the reopen at 46 cleared it before the turn at 47), the board card the same (`s13.png`), then
+  both `done` with their figures when they finished (`s16.png`).
+- 11: the sub's transcript shows its spawn prompt and the resume message each under a `general-purpose
+  Supervisor` tag in an accent-ruled bubble, the resume without its wrapper (`s08.png`); the lead's shows
+  `sub ran twice` once under the supervisor's tag, its report with the tag before the summary, and none of
+  the sub's notices (`s14.png`).
+- Images: a prompt with an image (sent by `watch`'s `image`) shows the text and a chip with the file name
+  (`s15.png`); Claude read it ("Orange.").
+- 12: session → tree → sub → `Tree ›` (back to the tree) → supervisor → its `Open its transcript ›` to the
+  sub (replaced) → `Session ›` (back to the session, `s12.png`) → Back: the home screen (`s13.png`).
+- Seen and fixed after (`c1d3544`, not seen on the phone): an agent's transcript head said `running` for a
+  `waiting` agent (`s10.png`) while the tree said `waiting`.
+- Afterwards: the hub removed in the app (`s18.png`) and revoked at the hub, `adb reverse` removed, the
+  session, hub and watch stopped by PID.
+
+Lint clean and `cargo nextest run --workspace` 550 passed after `c1d3544`.
+
+## Lines for `docs/code.md`
+
+- `src/state.rs` (hub): a turn start reopens an agent that had ended (a resume: `ended_ms`,
+  `report_status` cleared, status `running`); a note is refused `agent_gone` only for a final status; a
+  session's end marks its open agents `ended`.
+- `plugins/hub/`: an agent's compaction point also takes its definition's `autoCompactWindow` (frontmatter of
+  `.claude/agents/<type>.md` from the agent's cwd up to the repo root, then the config dir's), mod 0.6.0.
+- `src/transcript.rs` (app): `Speaker` and `from` on `Item::Prompt`/`Item::Report`: a subagent's prompts
+  are its supervisor's; messages between agents (`<agent-message>`, the coordinator's) are prompts from
+  their sender, shown once; a sub-subagent's notice copied into the main queue is left out.
+  `tests/fixtures/agents.jsonl` a recorded supervisor-and-sub session.
+- `crates/claude-hub/tests/fixtures/resumed-agent.jsonl`: the mod's hello and batches from that session.
+- `ui/app.js`: `go(hash)`, the one chain session → tree → agent (push deeper, back to one below, replace
+  across); `ui/transcript.js`: speaker tags, image chips for `[Image: <path>]` lines.
+
+## Open
+
+- Thumbnails for a prompt's images: the app has no way to fetch a stored image from the hub, so they show
+  as chips with the file name.
+- A running agent's busy flag still comes only from `Turn` events, so after a reconnect a running agent
+  shows `running` until its next turn event (it showed no word before).
+- A message with the same sender and text sent twice in one conversation shows once (the dedupe can't tell
+  it from the queue and delivered copies), as queued prompts already did.
+- The definition lookup doesn't cover plugin agents (`plugin:name`) or ones registered with
+  `$.agent.register`; their point stays the settings' estimate.
+- A note to a `waiting` agent is now let through by the hub; whether `$.session.append` reaches such an
+  agent wasn't tried live (the mod still answers `agent_gone` if the append fails).
