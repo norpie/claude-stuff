@@ -215,3 +215,31 @@ PATH. Screenshots in `/tmp/notify2-s3/shots/`. Taps by `adb shell input` at coor
   "Hamster", Send (`11`, `12`); the session got "Pick an animal → Hamster", cancelled 20:15:54.2.
 - The phone has no keyguard, so waking it shows the home screen; with a secure lock, Android may ask to
   unlock before a reply goes (not tested).
+- **Turn ends** (20:16 to 20:20): unwatched, prompted in the terminal: nothing. The bell (`14`: outline;
+  `15`: filled after a tap). Watched, with the session on screen: not posted, and the app's `Opened`
+  withdrew it at once (logcat shows only the cancel of `n4`, for a notification that was never drawn).
+  Watched, app at home: posted on channel `turns` ("damson plum is a fruit", `16`); the next turn
+  replaced it (`n5` cancelled, `n7` posted in the same 4 ms). Unwatched but prompted from the app's
+  composer, app sent home: posted (`n9`).
+- **Notify** (20:17): `mcp__hub__notify` (manual mode asked permission once) posted on channel `notify`.
+- **Restart, nothing twice** (20:17 to 20:18): `am stop-app` (the process ends, the notifications stay;
+  `am crash` isn't allowed from the shell, `force-stop` would clear them); a `/mod/notify` by curl while
+  stopped (`devices: 0`); relaunch: only that one (`n8`) was posted, the standing `n6` and `n7` were not
+  posted again (`17`).
+- **Tap** (20:18, 20:20): Android grouped the app's notifications once there were four ("Claude", with the
+  service's); a tap on the collapsed group opens the app's home (Android's group summary, not ours), a tap
+  on a child opens its session (`20`), and the session's `Opened` withdrew the turn and both notify ones
+  (`n6`, `n7`, `n8` cancelled 1 s after the tap). A question's tap opened the transcript at the open
+  question (`24`); `Opened` withdrew the standing turn (`n9`).
+- **Button rules**: three options gave Small, Medium, Large and no Other (`23`); four options and a
+  multi-select gave none (`25`; haiku asked them as two parallel calls, two notifications); both withdrawn
+  on the terminal answers.
+- **An answer while the hub is down** (20:22): hub stopped with a question standing, app at "retry";
+  Maas tapped: the notification came back with "jupiter is offline; the answer can go once it is back" as
+  its sub text and the buttons (`30`).
+- **Hub restart** (20:22:59): the new run's snapshot had the mod's re-sent question (new id `n1`, posted)
+  and none of the old run's: `n14`, `n15` cancelled. The answer in the terminal withdrew it, and the turn
+  end that followed was posted (`n2`) with no prompt from the phone on the new run: the app had sent its
+  watch again.
+- A claim taken back: at 20:21 I "stopped the hub" with the PID file's number, which was a subshell's;
+  the hub kept running, so that tap answered normally ("Oak"). Redone at 20:22 with the listener's PID.
