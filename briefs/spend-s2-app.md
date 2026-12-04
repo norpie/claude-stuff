@@ -167,3 +167,54 @@ on the all-models and the Fable bar. **The session header's strip was empty** (`
 `Spend.scoped` is skipped in JSON when empty, so `s.spend.total.scoped.find` threw in
 `renderTranscriptHead`. Fixed in `db8f44e` (me): `fable(spend)` reads `scoped || []`. The WebView logged
 nothing to logcat for the throw.
+
+### Phone run, 20:39–20:43 (Note20, APKs of `db8f44e` then `14f1dd7`)
+
+- **Header B** (`shots/05-header.png`, no Fable): `CONTEXT 20.4k / 317k`, `PLAN 0.004%`, the week's
+  grey to 29 %, the session's 2 px accent at its end, the even-pace tick at about 27 %; `4 agents ›`
+  under them. Fits beside End, the bell and the state at the phone's width (the t-bar is unchanged).
+  With Fable (`shots/09-header-fable.png`, after a `model: fable` agent): `PLAN 0.009% · F <0.001%`.
+- **The tree** (`shots/06-tree.png` folded, `shots/10-tree.png` opened): the lead card with the same
+  halves; rows `<0.001% own · <0.001% with agents`, a leaf `0.002%`, folded `0.004% with agents`, the
+  Fable agent `0.005% · F <0.001%`. On `db8f44e` a row with children overlapped its model, output and
+  context figures (`shots/07-tree-open.png`): the context meter shrank to nothing under its figure.
+  Fixed in `14f1dd7` (me): the `ag-sub` line wraps and the meter keeps its figure's width, so the share
+  drops to its own line; the figures in accent, the words grey, as the mockup has them.
+- **Usage screen and home line** (`shots/04-usage.png`, `shots/02-home.png`): the even-pace mark on the
+  all-models and Fable bars and on the home line.
+- **Against `watch`** (`watch.log`, last line per agent): session `0.009% (own 0%)`, Fable `0%`;
+  general-purpose (sonnet) `0.004% (own 0.002%)`, its Explore `0.002%`; general-purpose (haiku) and its
+  Explore `0%`; the Fable agent `0.005%`, Fable `0%`. Every figure on screen is the same.
+- **Clean-up** (20:43): unpaired in the app (Remove, `shots/11-unpaired.png`: no machine paired), the
+  test session's tmux server, `watch` (and its `sleep`) and the hub stopped by PID, none left;
+  `~/.claude/projects/-tmp-spend-s2-root-proj` deleted; the coder's worktree and branch removed. The APK
+  of `14f1dd7` stays installed on the Note20.
+- Checks (my worktree, `14f1dd7`): lint clean, 626 tests pass (`/tmp/spend-s2/check.log`).
+
+### Decisions
+
+- **Tiny figures**: a share is `<0.001%` when the hub sends 0 (anything under 0.001 %, or nothing yet),
+  up to three decimals below 1 % (`0.004%`), one from 1 % (`6.5%`). The session's part on the Plan bar
+  is at least 2 px wide when its share is above 0.
+- A hub without `spend`: the header and lead card as before (unchanged code path; not run against an
+  older hub). No week reading: the Plan bar shows only the session's part from 0, no grey, no tick.
+
+### Open
+
+- **The Fable share looks too low.** The Fable agent (`a3d997d5`, `claude-fable-5-2`, 11.2k context,
+  180 out) is 0.005 % of the all-models limit but 0 % (under 0.001) of the Fable limit, in `watch` as
+  on screen. From the usage screen, Fable 5.2 makes 8.4 points of the all-models 29 % while the Fable
+  limit stands at 21 %, so a Fable token weighs about 2.5 times more on the Fable limit: about 0.012 %
+  would be expected. Stage 1's hub side (`claude_usage::spend`, the scoped limit's window start or
+  scale), not this stage's code; not looked into further.
+- The JS has no tests (the repo has none for `ui/`); the Rust view fields have one.
+
+### For `docs/code.md` (app section)
+
+- `src/board.rs`: `SessionView.spend` and `AgentView.spend` (the hub's `SpendInfo`).
+- `ui/usage.js`: `evenPace` and the `.meter-pace` mark on the weekly bars and the home line;
+  `Usage.week(hub_id)` (that hub's account: the all-models and Fable figure and even pace) and
+  `Usage.onChange`.
+- `ui/agents.js`: `fmtShare`, `plan(s)` (the week's bar with the session's part and the pace tick),
+  `halves(s)` (Context and Plan side by side), used by the transcript header (`.t-treebtn.spend` in
+  `app.js`) and the tree's lead card; each agent row's share (`share`: own, with its agents, Fable).
