@@ -231,3 +231,75 @@ lint clean (the coder's runs). Live, on the temp hub `/tmp/ps` built from d6f202
   dialog (manual mode), and it described the colours and square correctly. But a temp hub wrote into
   `$XDG_RUNTIME_DIR/claude-hub/images`, the user's hub's folder (removed by hand). Fix sent: the default
   is `<mod socket's dir>/images`.
+
+### Steps 5 and 6 (coder), and the fixes
+
+d1e5e0d (a plugin-run command's row is its typed line, live, in history and in titles), 2c8e276 (each
+hub's images beside its own mod socket), e019d65 (app Rust side: `Hubs::projects`, `project_sessions`,
+`slash_commands`, resume starts, prompts with images, `commands::prompt_row_text`), 031fb12 (the page:
+projects card, `#new/<hub>/p/<root>/<path>` with Continue and past sessions, attach button, paste,
+thumbnails, slash menu), 041c5be (mine, from the phone run below). Lint clean; `cargo nextest run
+--workspace` 543 passed after 041c5be.
+
+### Step 7, on the Note20 (11:31 to 11:38)
+
+Temp hub `/tmp/ps` (hub from d1e5e0d..e019d65's tree, unchanged since), APK from 031fb12 then 041c5be,
+paired by pasting the payload (adb `input text` loses the first query parameter after `?`, so a dummy
+`z=0` went first). Screenshots in `/tmp/ps/`:
+
+- **Known projects and resume**: `s05.png` the root's screen with the Projects card (proj-a, 5 min ago);
+  `s06.png` the project: Continue, model chips, its past session titled `/reload-skills`; tapping it
+  resumed it (`--resume`, ready in a second) and opened the transcript, with history pages, `s07.png`.
+  `s25.png` the project while its session runs: a green dot; Continue then opened the transcript and
+  started nothing (`s26.png`, no new start in the hub's log). After `/exit` in the pane, Continue resumed
+  it again (start `app-start-...-2`, `--resume`, ready 11:37:53; `s28.png`).
+- **Images**: the first build's picker opened (Android's photo picker, `s09.png`), but the thumbnail was
+  broken (the page's CSP had no `blob:` for `img-src`) and the second file, or a lone one, failed
+  `NotReadableError` ("could not be read ... permission problems", `s11.png`, `s14.png`). The input was
+  cleared right after `addFiles` started, while the files were read one at a time. 041c5be reads every
+  file's bytes at once and clears the input after, and allows `blob:` images; which of the two reading
+  changes cured it isn't isolated. With it: two thumbnails (`s17.png`), "Describe each image in one
+  sentence each." sent, both Reads ran without a dialog and Claude described the yellow/purple/green
+  image and the "TEST" picture correctly (`s20.png`); the files went to `/tmp/ps/images/` (beside the
+  temp hub's socket). Paste of an image wasn't tried (no image clipboard on the test phone via adb).
+- **Slash menu**: `/` showed the session's commands (`s21.png`), `/p` filtered them with the prefix
+  matches first (`s22.png`); a tap on `/ping` filled `/ping `, "fromPhone" typed, sent: PONG-CMD
+  fromPhone, the row shown once as `/ping fromPhone` (`s24.png`).
+- Afterwards: the hub removed from the app (`s31.png`), the test image deleted from the phone, the temp
+  hub, its tmux server and the tmux-autoreload helper it started stopped by PID.
+
+### For `docs/code.md` (the lead adds them)
+
+- `crates/claude-hub/src/server/projects.rs`: known projects and past sessions from the projects folder:
+  `Cache` (per file by length and mtime, read incrementally: cwd from the head, first prompt, titles),
+  `list` (sessions grouped by a cwd under a root with no hidden part, newest first, with live counts),
+  `sessions` (a project's last 50), `check_resume` (a resume names a transcript of that folder, not live).
+- `crates/claude-hub/src/server/images.rs`: a prompt's images: checks (4, png/jpeg/webp/gif, 5 MB),
+  base64, files 0600 in a 0700 `images` folder beside the mod socket, removed after 24 h.
+- `protocol.rs` also: `Projects`/`ProjectSessions` (`ProjectList`, `KnownProject`, `PastSession`),
+  `Start.resume`/`StartInfo.resume`, `SlashCommands` (`SlashCommandList`, `SlashCommand`,
+  `ModEvent::SlashCommands`), `Action::Prompt.images` (`PromptImage`), `ModCommand.images`.
+- `state.rs` also: each session's last slash command list; `live_sessions`.
+- `history.rs`: `typed_command` takes a command record's tags in either order; a record row is its typed
+  line alone.
+- `watch.rs`: `projects`, `sessions <root> <path>|-`, `resume <root> <path>|- <id> [<model>]`,
+  `slash <session>`, `image <session> <file> [<text>]`.
+- `plugins/hub/` (mod 0.5.0): the slash command list (non-built-ins, skills by the usage breakdown, an
+  allow list of built-ins), sent when it changes; `/name args` prompts through `$.command.run`; a
+  `tool.check` allowing `Read` of exactly the image paths the hub handed it (a day).
+- `crates/claude-app/src/hubs.rs` also: `projects`, `project_sessions`, `slash_commands`, resume in
+  `start_session`; `commands.rs` `check_prompt` (image limits) and `prompt_row_text`.
+- `ui/start.js`: the Projects card and the project screen (`#new/<hub>/p/<root>/<path>`: Continue, past
+  sessions, a live one opens its transcript); `ui/transcript.js`: images in the composer (picker, paste,
+  scaled to 1568 px, JPEG 0.85) and the slash menu.
+
+### Open
+
+- A prompt's bubble shows the `[Image: <path>]` lines as text; a thumbnail or a tag would read better.
+- A plugin command can still be terminal-only (`/diff` toggles a panel); the menu offers it.
+- `/clear` isn't offered (it changes the session's id; not tried how the hub takes it).
+- The first projects listing reads every top-level transcript once (here 2 GB of folder, time not
+  measured; later ones 10 ms).
+- Image paste in the composer not tried on the phone.
+- The probe's test sessions stay in `~/.claude/projects/-tmp-ps-root-proj-a/` and `/tmp/ps/root/proj-a`
+  in Claude's trusted folders.
