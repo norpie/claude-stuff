@@ -146,3 +146,11 @@ the tree. `node --check`, lint, 89 claude-app tests (coder's run). Reviewed.
 Round 1, all haiku (lead, general-purpose, Explore listing two files): `spend 0% (own 0%)` for all
 three, each under 0.001 %. Round 2, sonnet agents each reading a 60 KB file (`root/proj/board.rs`):
 general-purpose `0.004% (own 0.002%)`, its Explore `0.002% (own 0.002%)`, session `0.004% (own 0%)`.
+
+### Step 3 (coder)
+
+`77f3041`: `Agents.fmtShare`, `Agents.plan(s)` (grey week, accent session part at its end with a 2 px
+minimum, `.plan-pace` tick), `Agents.halves(s)` (Context and Plan, uppercase labels with the figure at
+the right, `· F <share>` in `--m-fable`), the header's `.t-treebtn.spend` (halves, then the agents
+line, `No agents` when none); without `spend` the old button. The lead card already uses `halves` (part
+of step 4). Reviewed.
