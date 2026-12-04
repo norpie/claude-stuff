@@ -155,3 +155,12 @@ notification; subagent turn ends never notify; the turn text is the last non-met
 text blocks joined; the title falls back to the session id; question withdrawals come from
 `close_question`, so every close path is covered; an aborted turn leaves an older turn notification
 standing. To check live: whether the turn's last assistant row reaches the hub before its `turn_end`.
+
+### Step 3 (coder), 19:32
+
+`827ec3a`: `Watch`, `Opened`, `prompted` on an accepted prompt (both paths; a kept-but-refused one marks
+it too, harmless), `Watching` sent after the recent commands of the catch-up (before the first `Usage`),
+per-device snapshot and filtering, `/mod/notify` (`devices` counts distinct connected devices),
+`notifications` feature. Two new wire tests; 586 pass, lint clean (coder's run). Reviewed. Note for stage
+3: a client that reads the login's messages in a fixed order meets `Watching` between the catch-up and
+`Usage` (`serve.rs`'s `next_msg` now skips it); the app parses by type, and old apps skip it.
