@@ -36,15 +36,66 @@ const Agents = (() => {
     return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
   }
 
-  // A thin bar of the tokens over the compaction point (else the window), and the figures.
-  function meter(ctx) {
-    if (!ctx) return null;
+  // The bar of the tokens over the compaction point (else the window), and the figures.
+  function ctxParts(ctx) {
     const limit = ctx.autocompact_at || ctx.window || 0;
     const pct = limit ? Math.min(100, (ctx.tokens / limit) * 100) : 0;
     const level = ctx.autocompact_at ? (pct > 95 ? "crit" : pct > 80 ? "warn" : "") : "";
-    const bar = h("span", { class: "ctx-bar" }, h("i", { style: `width:${pct.toFixed(1)}%` }));
-    return h("span", { class: `ctx ${level}` }, limit ? bar : null,
-      h("span", { class: "ctx-fig" }, limit ? `${kilo(ctx.tokens)} / ${kilo(limit)}` : kilo(ctx.tokens)));
+    return {
+      level,
+      bar: limit ? h("span", { class: "ctx-bar" }, h("i", { style: `width:${pct.toFixed(1)}%` })) : null,
+      fig: limit ? `${kilo(ctx.tokens)} / ${kilo(limit)}` : kilo(ctx.tokens),
+    };
+  }
+
+  function meter(ctx) {
+    if (!ctx) return null;
+    const { level, bar, fig } = ctxParts(ctx);
+    return h("span", { class: `ctx ${level}` }, bar, h("span", { class: "ctx-fig" }, fig));
+  }
+
+  // A share of the weekly limit: one decimal from 1%, up to three below it; the hub rounds
+  // anything under 0.001 to 0.
+  function fmtShare(v) {
+    if (v >= 1) return `${v.toFixed(1)}%`;
+    if (v > 0 && v.toFixed(3) !== "0.000") return `${Number(v.toFixed(3))}%`;
+    return "<0.001%";
+  }
+
+  const fableShare = (s) => (s.spend.total.scoped.find((x) => x.model === "Fable") || {}).percent;
+
+  // The week's bar: grey for all use so far, the session's part with its agents in the accent colour at
+  // the end of it, a tick where an even pace would be now.
+  function plan(s) {
+    const week = Usage.week(s.hub_id);
+    const total = s.spend.total.all;
+    const clamp = (v) => Math.max(0, Math.min(100, v));
+    const bar = h("span", { class: "plan-bar" });
+    if (week) bar.append(h("i", { class: "plan-week", style: `width:${clamp(week.percent)}%` }));
+    const width = Math.min(total, week ? week.percent : 100);
+    const mine = h("i", { class: "plan-ses", style: `left:${clamp(week ? week.percent - total : 0)}%;width:${clamp(width)}%` });
+    if (total > 0) mine.style.minWidth = "2px";
+    bar.append(mine);
+    if (week && week.pace != null) bar.append(h("b", { class: "plan-pace", style: `left:calc(${clamp(week.pace)}% - 1px)` }));
+    return bar;
+  }
+
+  // Context and plan side by side, each a label with its figure and a bar under it.
+  function halves(s) {
+    const half = (name, fig, bar) => h("div", { class: "half" },
+      h("div", { class: "half-lab" }, name, h("b", {}, ...fig)), bar);
+    const parts = [];
+    if (s.context) {
+      const { level, bar, fig } = ctxParts(s.context);
+      parts.push(half("Context", [fig], h("span", { class: `ctx ${level}` }, bar)));
+    }
+    if (s.spend) {
+      const fable = fableShare(s);
+      const fig = [fmtShare(s.spend.total.all)];
+      if (fable != null) fig.push(h("span", { class: "half-fable" }, ` · F ${fmtShare(fable)}`));
+      parts.push(half("Plan", fig, plan(s)));
+    }
+    return h("div", { class: "halves" }, ...parts);
   }
 
   function find(list, id) {
@@ -70,7 +121,7 @@ const Agents = (() => {
         h("span", { class: "ag-model" }, modelName(s.model)),
         h("span", { class: `state ${cls}` }, h("i"), label),
         timeSpan(s.first_seen_ms, s.ended ? s.last_ms : null)),
-      meter(s.context));
+      s.spend ? halves(s) : meter(s.context));
   }
 
   const expanded = new Set(); // finished first-level agents the user opened; kept for the app's life
@@ -157,5 +208,5 @@ const Agents = (() => {
   document.addEventListener("pointerup", lifted);
   document.addEventListener("pointercancel", lifted);
 
-  return { route, routed, render, tick, meter, find };
+  return { route, routed, render, tick, meter, find, fmtShare, plan, halves };
 })();

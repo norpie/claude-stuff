@@ -198,6 +198,22 @@ html.scanning .screen { display: none; }
   border-bottom: 1px solid var(--rule); background: transparent; padding: 8px 0; color: var(--ink-2); font-size: 13px; text-align: left; }
 .t-treebtn .t-count { margin-left: auto; }
 .t-treebtn .chev { color: var(--ink-3); flex: none; }
+.t-treebtn.spend { flex-direction: column; align-items: stretch; gap: 8px; }
+.t-line { display: flex; align-items: center; gap: 10px; }
+.t-line .t-count { margin-left: 0; flex: 1; }
+.halves { display: flex; gap: 14px; width: 100%; }
+.half { flex: 1; min-width: 0; }
+.half-lab { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 4px; font-size: 11px; color: var(--ink-3);
+  text-transform: uppercase; letter-spacing: .02em; }
+.half-lab b { font-weight: 500; color: var(--ink-2); text-transform: none; letter-spacing: 0; white-space: nowrap; }
+.half-fable { color: var(--m-fable); }
+.half .ctx { display: flex; }
+.half .ctx-bar { max-width: none; height: 5px; border-radius: 3px; }
+.plan-bar { display: block; position: relative; height: 5px; border-radius: 3px; background: var(--rule); }
+.plan-bar i { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.plan-week { left: 0; background: var(--ink-3); opacity: .45; }
+.plan-ses { background: var(--accent); }
+.plan-pace { position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--ink-2); }
 .t-ctx { padding: 6px 0; border-bottom: 1px solid var(--rule); }
 .t-agent-head { display: flex; align-items: baseline; gap: 8px; border-top: 1px solid var(--rule);
   border-bottom: 1px solid var(--rule); padding: 7px 0; font-size: 13px; min-width: 0; }

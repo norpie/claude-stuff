@@ -267,10 +267,18 @@ function renderTranscriptHead(head) {
   } else {
     const total = countAgents(s.tree);
     const running = countRunning(s.tree);
-    parts.push(h("button", { class: "t-treebtn", onclick: () => go(Agents.route(s)) },
-      Agents.meter(s.context),
-      h("span", { class: "t-count" }, total ? `${total} agents${running ? ` · ${running} running` : ""}` : ""),
-      h("span", { class: "chev" }, "›")));
+    if (s.spend) {
+      parts.push(h("button", { class: "t-treebtn spend", onclick: () => go(Agents.route(s)) },
+        Agents.halves(s),
+        h("span", { class: "t-line" },
+          h("span", { class: "t-count" }, total ? `${total} agents${running ? ` · ${running} running` : ""}` : "No agents"),
+          h("span", { class: "chev" }, "›"))));
+    } else {
+      parts.push(h("button", { class: "t-treebtn", onclick: () => go(Agents.route(s)) },
+        Agents.meter(s.context),
+        h("span", { class: "t-count" }, total ? `${total} agents${running ? ` · ${running} running` : ""}` : ""),
+        h("span", { class: "chev" }, "›")));
+    }
   }
   $("t-agents").replaceChildren(...parts);
 }
