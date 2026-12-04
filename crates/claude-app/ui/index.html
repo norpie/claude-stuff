@@ -9,6 +9,7 @@
 <script src="transcript.js" defer></script>
 <script src="start.js" defer></script>
 <script src="usage.js" defer></script>
+<script src="agents.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -123,6 +124,15 @@
     <h2>Machines</h2>
     <ul class="machines u-sources" id="u-sources"></ul>
   </section>
+</main>
+
+<main class="screen agents-screen" id="agents" hidden>
+  <header class="titlebar">
+    <button class="back" data-back aria-label="Back">&#8249;</button>
+    <h1 id="ag-title"></h1>
+    <span class="state" id="ag-state"></span>
+  </header>
+  <div class="ag-body" id="ag-body"></div>
 </main>
 
 <main class="transcript" id="session" hidden>

@@ -244,20 +244,27 @@ function renderTranscriptHead(head) {
       h("button", {
         class: "text-btn",
         onclick: () => { location.hash = Transcript.route({ hub_id: key.hub_id, session_id: key.session_id }); },
-      }, "Session ›")));
-  } else if (s.agents.length || s.finished_hidden) {
-    const details = h("details", { class: "t-tree", open: renderTranscriptHead.treeOpen },
-      h("summary", {}, `Agents (${countAgents(s.agents)})`),
-      agentList(s.agents, s.finished_hidden, openAgent));
-    details.addEventListener("toggle", () => { renderTranscriptHead.treeOpen = details.open; });
-    parts.push(details);
+      }, "Session ›"),
+      h("button", { class: "text-btn", onclick: () => { location.hash = Agents.route(s); } }, "Tree ›")));
+    const full = Agents.find(s.tree, key.agent_id);
+    if (full && full.context) parts.push(h("div", { class: "t-ctx" }, Agents.meter(full.context)));
+  } else {
+    const total = countAgents(s.tree);
+    const running = countRunning(s.tree);
+    parts.push(h("button", { class: "t-treebtn", onclick: () => { location.hash = Agents.route(s); } },
+      Agents.meter(s.context),
+      h("span", { class: "t-count" }, total ? `${total} agents${running ? ` · ${running} running` : ""}` : ""),
+      h("span", { class: "chev" }, "›")));
   }
   $("t-agents").replaceChildren(...parts);
 }
-renderTranscriptHead.treeOpen = false;
 
 function countAgents(list) {
   return list.reduce((n, a) => n + 1 + countAgents(a.children), 0);
+}
+
+function countRunning(list) {
+  return list.reduce((n, a) => n + (a.running ? 1 : 0) + countRunning(a.children), 0);
 }
 
 function render() {
@@ -267,6 +274,7 @@ function render() {
   renderMachines();
   NewSession.onBoard();
   Usage.tick();
+  Agents.render();
   followLink();
 }
 
@@ -284,6 +292,7 @@ function route() {
   const transcript = Transcript.parse(hash);
   NewSession.routed(hash);
   Usage.routed(hash);
+  Agents.routed(hash);
   $("home").hidden = !(hash === "" || hash === "#");
   $("pair").hidden = !(hash === "#pair" || hash === "#scan");
   $("session").hidden = !transcript;
@@ -412,6 +421,7 @@ document.addEventListener("visibilitychange", () => {
 setInterval(() => {
   if (location.hash === "" || location.hash === "#") { renderInbox(); renderBoard(); }
   Usage.tick();
+  Agents.tick();
 }, 30000);
 
 Transcript.onHead(renderTranscriptHead);

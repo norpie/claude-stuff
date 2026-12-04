@@ -192,13 +192,11 @@ html.scanning .screen { display: none; }
 .t-bar .state { margin-left: 0; }
 .t-agents { padding: 0 16px; }
 .t-agents:empty { display: none; }
-.t-tree { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 2px 0 8px; max-height: 40vh; overflow: auto; }
-.t-tree summary { color: var(--ink-2); font-size: 13px; padding: 6px 0 2px; list-style: none; }
-.t-tree summary::-webkit-details-marker { display: none; }
-.t-tree summary::before { content: "\203A"; display: inline-block; margin-right: 6px; transition: transform .15s; }
-.t-tree[open] summary::before { transform: rotate(90deg); }
-.t-tree button.a-line { width: 100%; border: 0; background: transparent; padding: 4px 0; text-align: left; }
-.t-tree .chev { color: var(--ink-3); flex: none; }
+.t-treebtn { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule); background: transparent; padding: 8px 0; color: var(--ink-2); font-size: 13px; text-align: left; }
+.t-treebtn .t-count { margin-left: auto; }
+.t-treebtn .chev { color: var(--ink-3); flex: none; }
+.t-ctx { padding: 6px 0; border-bottom: 1px solid var(--rule); }
 .t-agent-head { display: flex; align-items: baseline; gap: 8px; border-top: 1px solid var(--rule);
   border-bottom: 1px solid var(--rule); padding: 7px 0; font-size: 13px; min-width: 0; }
 .t-agent-head .a-desc { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
@@ -502,3 +500,29 @@ html.scanning .screen { display: none; }
 .usage .facts dt { color: var(--ink-2); }
 .usage .facts dd { margin: 0; text-align: right; color: var(--ink); }
 .usage .hero .empty { grid-column: 1 / -1; padding: 18px 0 6px; font-size: 14px; }
+
+/* The agent tree screen */
+.ag-body { display: flex; flex-direction: column; gap: 10px; }
+.ag-row { display: flex; flex-direction: column; gap: 4px; width: 100%; border: 0; background: transparent; padding: 6px 0;
+  text-align: left; color: inherit; font: inherit; }
+.ag-lead { background: var(--card); border-radius: 13px; padding: 12px 14px; }
+.ag-top, .ag-sub { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; }
+.ag-sub { font-size: 12px; color: var(--ink-3); }
+.ag-model { color: var(--ink-3); font-size: 12px; flex: none; }
+.ag-time { flex: none; color: var(--ink-3); font-size: 12px; min-width: 3.4em; text-align: right; }
+.ag-lead .state { margin-left: auto; }
+.ag-tree, .ag-tree .agents { margin-top: 0; }
+.ag-tree .agents { margin-left: 4px; }
+.a-state { display: inline-flex; align-items: center; gap: 4px; }
+.a-state i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); }
+.agent.busy > .ag-row .a-state i { background: var(--accent); }
+.agent.done > .ag-row .a-state i { background: var(--good); }
+.agent.failed > .ag-row .a-state i { background: var(--crit); }
+.ctx { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; justify-content: flex-end; }
+.ctx-bar { flex: 1; max-width: 120px; height: 4px; border-radius: 2px; background: var(--rule); overflow: hidden; }
+.ctx-bar i { display: block; height: 100%; background: var(--ink-2); }
+.ctx.warn .ctx-bar i { background: var(--warn); }
+.ctx.crit .ctx-bar i { background: var(--crit); }
+.ctx-fig { flex: none; font-size: 12px; color: var(--ink-3); }
+.ag-lead .ctx { justify-content: flex-start; }
+.ag-lead .ctx-bar { max-width: none; }

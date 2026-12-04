@@ -1,0 +1,119 @@
+// The agent tree of a session (#agents/<hub>/<session>): the lead at the top with its context
+// meter, every agent under it with state, run time, model, output tokens and context. The data is
+// the board's session view (`tree`, `context`, `model`); tapping a row opens that conversation.
+"use strict";
+
+const Agents = (() => {
+  let key = null; // { hub_id, session_id } while the screen shows
+  let timer = null;
+
+  function route(s) {
+    return `#agents/${encodeURIComponent(s.hub_id)}/${encodeURIComponent(s.session_id)}`;
+  }
+
+  function parse(hash) {
+    const m = /^#agents\/([^/]+)\/([^/]+)$/.exec(hash);
+    if (!m) return null;
+    return { hub_id: decodeURIComponent(m[1]), session_id: decodeURIComponent(m[2]) };
+  }
+
+  const kilo = (n) => (n < 1000 ? String(n) : n < 100000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : `${Math.round(n / 1000)}k`);
+
+  function modelName(id) {
+    if (!id) return "";
+    const m = /opus|sonnet|haiku/.exec(id);
+    return m ? m[0] : id;
+  }
+
+  // 12s, 3m 12s, 1h 04m
+  function span(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    if (s < 60) return `${s}s`;
+    if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+    return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+  }
+
+  // A thin bar of the tokens over the compaction point (else the window), and the figures.
+  function meter(ctx) {
+    if (!ctx) return null;
+    const limit = ctx.autocompact_at || ctx.window || 0;
+    const pct = limit ? Math.min(100, (ctx.tokens / limit) * 100) : 0;
+    const level = ctx.autocompact_at ? (pct > 95 ? "crit" : pct > 80 ? "warn" : "") : "";
+    const bar = h("span", { class: "ctx-bar" }, h("i", { style: `width:${pct.toFixed(1)}%` }));
+    return h("span", { class: `ctx ${level}` }, limit ? bar : null,
+      h("span", { class: "ctx-fig" }, limit ? `${kilo(ctx.tokens)} / ${kilo(limit)}` : kilo(ctx.tokens)));
+  }
+
+  function find(list, id) {
+    for (const a of list) {
+      if (a.id === id) return a;
+      const hit = find(a.children, id);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function leadRow(s) {
+    const [cls, label] = sessionState(s);
+    const end = s.ended ? s.last_ms : Date.now();
+    return h("button", { class: "ag-row ag-lead", onclick: () => { location.hash = Transcript.route(s); } },
+      h("div", { class: "ag-top" },
+        h("span", { class: "a-type" }, "lead"),
+        h("span", { class: "ag-model" }, modelName(s.model)),
+        h("span", { class: `state ${cls}` }, h("i"), label),
+        h("span", { class: "ag-time" }, span(end - s.first_seen_ms))),
+      meter(s.context));
+  }
+
+  function agentRow(s, a) {
+    const failed = !a.running && a.status !== "completed";
+    const end = a.ended_ms ?? Date.now();
+    const state = agentState(a);
+    const out = a.usage && a.usage.output ? `${kilo(a.usage.output)} out` : "";
+    return h("li", { class: `agent ${a.running ? "running" : "done"} ${a.busy ? "busy" : ""} ${failed ? "failed" : ""}` },
+      h("button", {
+        class: "ag-row",
+        onclick: () => { location.hash = Transcript.route({ hub_id: s.hub_id, session_id: s.session_id, agent_id: a.id }); },
+      },
+        h("div", { class: "ag-top" },
+          h("span", { class: "a-type" }, a.agent_type),
+          h("span", { class: "a-desc" }, a.description || ""),
+          h("span", { class: "a-state" }, state ? h("i") : null, state),
+          h("span", { class: "ag-time" }, span(end - a.started_ms))),
+        h("div", { class: "ag-sub" },
+          h("span", { class: "ag-model" }, modelName(a.model)),
+          out ? h("span", { class: "ag-out" }, out) : null,
+          meter(a.context))),
+      a.children.length ? h("ul", { class: "agents" }, a.children.map((c) => agentRow(s, c))) : null);
+  }
+
+  function render() {
+    const screen = $("agents");
+    if (screen.hidden || !key) return;
+    const s = board.sessions.find((x) => x.hub_id === key.hub_id && x.session_id === key.session_id);
+    if (!s) {
+      $("ag-title").textContent = "";
+      $("ag-state").replaceChildren();
+      $("ag-body").replaceChildren();
+      return;
+    }
+    const [cls, label] = sessionState(s);
+    $("ag-title").textContent = s.project;
+    $("ag-state").className = `state ${cls}`;
+    $("ag-state").replaceChildren(h("i"), label);
+    $("ag-body").replaceChildren(leadRow(s),
+      s.tree.length ? h("ul", { class: "agents ag-tree" }, s.tree.map((a) => agentRow(s, a))) : null);
+  }
+
+  function routed(hash) {
+    key = parse(hash);
+    $("agents").hidden = !key;
+    clearInterval(timer);
+    timer = key ? setInterval(render, 1000) : null;
+    render();
+  }
+
+  function tick() { render(); }
+
+  return { route, routed, render, tick, meter, find };
+})();
