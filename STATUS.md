@@ -2,6 +2,7 @@
 
 ## Finished
 
+- 12-04 01:41 `polish` items 2, 6: the agent tree screen, every agent's context, tokens and run time, the lead's context against autocompact (`briefs/done/polish-agents.md`). Your sessions pick up mod 0.4.0 from this checkout; the hub service needs the nix update to show the figures.
 - 12-04 01:10 `polish` items 1, 4, 8: hint text out, no scrollbars, queued prompt shown once (`briefs/done/polish-quick.md`).
 - 12-03 23:50 `hub` and `app` closed: you prefer the app to Remote Control (`plans/hub.md`, `plans/app.md`).
 - 12-03 22:13 `app` stage 4 done with the usage screen: the home line and the desktop window's figures and chart on the phone (`briefs/done/app-s4-usage.md`).
@@ -29,7 +30,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `polish-agents` items 2, 6, hub side first (`briefs/polish-agents.md`, 00:33); `notify2` stage 1 (`briefs/notify2-s1-background.md`, 00:33). All test on the Note20.
+- Workers: `notify2` stage 1 (`briefs/notify2-s1-background.md`, 00:33). All test on the Note20.
 
 ## Problems
 
@@ -54,7 +55,7 @@
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
 - `notify2` notifications through the app: active; stage 1 in progress (`plans/notify2.md`)
-- `polish` the app from use: active; 1, 4, 8 done; 2, 6 in progress (`plans/polish.md`)
+- `polish` the app from use: active; items 1, 2, 4, 6, 8 done; 3, 5, 7 next (`plans/polish.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29

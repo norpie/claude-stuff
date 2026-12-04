@@ -21,7 +21,7 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 
 - [x] 1. **Hint prose out.** The orange "Queued: runs when the current turn ends" under the composer, and
   sentences like it elsewhere (decision 2). App only.
-- [ ] 2. **The agent tree.** Not a collapsible strip at the top of the transcript: a view of its own that shows
+- [x] 2. **The agent tree.** Not a collapsible strip at the top of the transcript: a view of its own that shows
   nesting (not yet seen with more than one level), with each agent's run time, tokens used and state. Tokens
   need the hub.
 - [ ] 3. **Resume and known projects.** Resume or continue a past session; offer projects known from earlier
@@ -30,7 +30,7 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - [ ] 5. **Images in a prompt.** Attach from the phone (paste or pick); the hub stores the file (e.g. under
   `/tmp`) and the prompt refers to it so Claude reads it. Whether a path in a submitted prompt attaches like a
   pasted image in the terminal is to be checked. Hub and app.
-- [ ] 6. **The lead's context.** Its context level and how far it is from autocompact, as for agents (2). Hub
+- [x] 6. **The lead's context.** Its context level and how far it is from autocompact, as for agents (2). Hub
   and app.
 - [ ] 7. **Slash command completion.** A menu of commands and skills while typing `/`. The hub lists them.
 - [x] 8. **Queued prompt shown twice.** A prompt queued during a turn stays in the transcript as "queued" after
@@ -44,3 +44,4 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-04 The first eight items from the user.
 - 2026-12-04 00:32 Test phone: Note20 Ultra (Android 13), `adb -s R5CN807MWEY`; package lists need `--user 0` (a Secure Folder is user 150).
 - 2026-12-04 01:10 Items 1, 4, 8 landed (`briefs/done/polish-quick.md`): hint sentences are short tags (full list in the brief; the stop confirmation no longer warns that a running Bash keeps going); no scrollbar anywhere, which needed each screen to scroll inside its own element since the WebView draws its own bar for page scrolling; a queued prompt gives way to its row whatever the hub's state. On the Note20 the queued case showed once each time, but the user's ordering (row before `done`) didn't reproduce, so #8 rests on its unit test; a prompt whose text Claude Code changes (merged or rewritten) would still show twice.
+- 2026-12-04 01:41 Items 2 and 6 landed (`briefs/done/polish-agents.md`): the hub carries each agent's context and tokens and the lead's context with its compaction point (mod 0.4.0; older hubs still take its batches); the app has an agent tree screen from the transcript header, the lead's context bar against the compaction point, nesting checked live two levels deep. The compaction point: the user's settings cap it at 350k (500k for opus) less a 33k buffer, so a haiku lead shows 317k; an agent's is estimated. Open: a running agent the app hasn't seen busy shows no state word; a note to a waiting agent is refused `agent_gone` (the hub ends it at its report); an agent still waiting when its session ends stays `waiting`.

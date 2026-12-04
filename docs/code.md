@@ -34,13 +34,17 @@
 - `contrib/hyprland/`: the window rule for the usage window (float, size, bottom-right above the bar).
 - `plugins/hub/`: the mod that reports a session to the local hub (`hooks/register.ts`), listed in
   `.claude-plugin/marketplace.json`; its `tool.call` races `AskUserQuestion`'s dialog against the hub; it runs the poll's commands
-  (`$.prompt.submit`, `$.turn.abort`, `$.session.append` to a subagent) and reports `command_result`. Enabled by
+  (`$.prompt.submit`, `$.turn.abort`, `$.session.append` to a subagent) and reports `command_result`; it also sends each agent's context and tokens (`$.agent.list()`, swept again at an
+  agent's `turn.complete`), the main conversation's context (`$.session.usage()`) and the compaction point
+  (exact for the lead; an agent's estimated from the settings' per-model `autoCompactWindow`). Enabled by
   `hub@claude-stuff` in `claude-config/settings.json`, read live from the main checkout.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
   - `src/protocol.rs`: the wire types (mod side: `Hello`, `EventBatch`, `ModEvent`, `Row`, `AgentInfo`;
-    client side: `ServerMsg`, `Event`, `SessionState`), shared with the app.
+    client side: `ServerMsg`, `Event`, `SessionState`), shared with the app. `ContextInfo` (tokens, window,
+    compaction point) on `AgentInfo`, `SessionInfo` and `EventBatch.context`; `TokenUsage` per agent;
+    `ModEvent::Unknown` keeps a later mod's batches readable.
   - `src/state.rs`: sessions, agents, rows (200 per conversation, deduplicated by uuid), the numbered event
     buffer (2000), liveness sweep; no I/O, every call takes `now_ms`. Also each session's open questions and
     the last settled ones (`ask`, `ask_status`, `ask_ended`, `answer`, `AnswerError`); a question is abandoned
@@ -107,7 +111,8 @@
     `start_session`, and `BoardView.starts`; each hub's last usage (`Hubs::usage`, `take_usage_change`).
   - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
     settled questions and this app's answers; the session, agent, inbox and transcript views (project name,
-    agent tree, finished agents folded); routes `ServerMsg::History` to its conversation, `unknown_row`
+    agent tree, finished agents folded; `SessionView.tree` with every agent, the model and context; an agent
+    that reported but waits on a shell counts as running); routes `ServerMsg::History` to its conversation, `unknown_row`
     retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes.
   - `src/commands.rs`: each session's commands (this app's from sending, every client's from
     `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
@@ -129,7 +134,10 @@
     still as they land); `start.js` the new-session screens (`#new` machines, roots, a folder with the model,
     agent, start and new-folder forms; `#start/<hub>/<id>` a start's steps); `usage.js` the home screen's usage line and the usage screen
     (`#usage`: the desktop window's hero, chart, pace and projects copied from
-    `crates/claude-usage-app/ui/app.js`, one tab per account, what each machine sent).
+    `crates/claude-usage-app/ui/app.js`, one tab per account, what each machine sent); `agents.js` the agent
+    tree (`#agents/<hub>/<session>`: the lead's context against its compaction point, every agent nested with
+    state, run time, model, tokens and context), opened from the transcript header. Each screen scrolls inside
+    its own element, since the WebView draws a scrollbar for page scrolling.
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
     recorded session's events for the transcript tests; also browsing, a folder and a start against a hub with
     a stand-in tmux.
