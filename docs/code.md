@@ -43,6 +43,10 @@
   exactly the image paths the hub handed it (a day) in a `tool.check`.
   Mod 0.6.0: an agent's compaction point also takes its definition's `autoCompactWindow` (frontmatter of
   `.claude/agents/<type>.md` from the agent's cwd up to the repo root, then the config dir's).
+  Mod 0.7.0: re-sends open turns after a hello; `/clear` reports done at `session.end` and the new session's
+  hello carries `cleared_from`; `abortTurn` stops the turn's background Bash with `TaskStop`; `runStop` runs
+  `/exit`; the `session.compact` hook sends the summary row and the new context; `TERMINAL_ONLY` hides
+  terminal-only commands from the slash list.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
@@ -51,7 +55,8 @@
     compaction point) on `AgentInfo`, `SessionInfo` and `EventBatch.context`; `TokenUsage` per agent;
     `ModEvent::Unknown` keeps a later mod's batches readable. Also `Projects`/`ProjectSessions` (`ProjectList`, `KnownProject`,
     `PastSession`), `Start.resume`/`StartInfo.resume`, `SlashCommands` (`SlashCommandList`, `SlashCommand`,
-    `ModEvent::SlashCommands`), `Action::Prompt.images` (`PromptImage`), `ModCommand.images`.
+    `ModEvent::SlashCommands`), `Action::Prompt.images` (`PromptImage`), `ModCommand.images`. `Agent.busy`, `HubInfo.features`,
+    `Hello`/`SessionInfo` `cleared_from`, `ClientMsg::Image` → `ServerMsg::Image(ImageData)`, `Action::Stop`.
   - `src/state.rs`: sessions, agents, rows (200 per conversation, deduplicated by uuid), the numbered event
     buffer (2000), liveness sweep; no I/O, every call takes `now_ms`. Also each session's open questions and
     the last settled ones (`ask`, `ask_status`, `ask_ended`, `answer`, `AnswerError`); a question is abandoned
@@ -89,7 +94,8 @@
     a cwd under a root with no hidden part, newest first, with live counts), `sessions` (a project's last 50),
     `check_resume` (a resume names a transcript of that folder, not live).
   - `src/server/images.rs`: a prompt's images: checks (4, png/jpeg/webp/gif, 5 MB), base64, files 0600 in a
-    0700 `images` folder beside the mod socket, removed after 24 h.
+    0700 `images` folder beside the mod socket, removed after 24 h. `load` reads a stored image for `ClientMsg::Image`,
+    refusing any path outside the session's image folder (`bad_path`).
   - `src/server/clients.rs`: the TLS listener and the per-connection protocol (pair/auth, `Welcome`, resume or
     snapshot, revocation, `answer`, `command` and `history` messages after the login (history read on a blocking
     thread, two at a time per connection), recent commands after the catch-up); `roots`, `folder`, `create_folder` (blocking threads)
@@ -113,7 +119,7 @@
     `history <session> [<agent>|main] [<before>|-] [<limit>]`, `roots`, `ls <root> [<path>]`,
     `mkdir <root> <path>|- <name>`, `start <root> <path>|- [<model>|-] [<agent>]`;
     `lines()` formats messages. Also `projects`, `sessions <root> <path>|-`,
-    `resume <root> <path>|- <id> [<model>]`, `slash <session>`, `image <session> <file> [<text>]`.
+    `resume <root> <path>|- <id> [<model>]`, `slash <session>`, `image <session> <file> [<text>]`, `image-get <session> <path>`, `stop <session>`.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `icons/icon.png` the source of the icons. `tests/fixtures/resumed-agent.jsonl` the mod's hello and batches from a
@@ -131,12 +137,12 @@
     before stale ones.
   - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
     settled questions and this app's answers; the session, agent, inbox and transcript views (project name,
-    agent tree, finished agents folded; `SessionView.tree` with every agent, the model and context; an agent
+    agent tree, finished agents folded; `SessionView.cleared_to` (via `view_of`), `HubView.features`; `SessionView.tree` with every agent, the model and context; an agent
     that reported but waits on a shell counts as running); routes `ServerMsg::History` to its conversation, `unknown_row`
     retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes.
   - `src/commands.rs`: each session's commands (this app's from sending, every client's from
     `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
-    reconnect. `check_prompt` (image limits) and `prompt_row_text`. `place` also marks a `Slash` row;
+    reconnect. `check_prompt` (image limits) and `prompt_row_text`; `prompt_image` (a data URL) and `Action::Stop`. `place` also marks a `Slash` row;
     `Item::Command.slash` is the event text of a prompt that is a command line.
   - `src/slash.rs`: typed command lines (`parse`, `line`) and their event text (`describe`: the `/` menu's
     built-ins, "Ran /<name>" otherwise). Only the main conversation turns a typed `/word` into an event.
@@ -171,8 +177,8 @@
     tree (`#agents/<hub>/<session>`: the lead's context against its compaction point, every agent nested with
     state, run time, model, tokens and context), opened from the transcript header; finished first-level agents fold to one line (`expanded` holds the
     ones opened). `go(hash)` in `app.js` keeps one chain, session → tree → agent (push
-    deeper, back to one below, replace across); `transcript.js` speaker tags and image chips for
-    `[Image: <path>]` lines. Each screen scrolls inside
+    deeper, back to one below, replace across); `transcript.js` speaker tags, and thumbnails (chips on a hub without
+    `image`) for `[Image: <path>]` lines with a full-screen viewer; the stop and End confirms; the cleared tag. Each screen scrolls inside
     its own element, since the WebView draws a scrollbar for page scrolling.
   - `tests/fixtures/agents.jsonl`: a recorded supervisor-and-sub session for the speaker tests.
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a

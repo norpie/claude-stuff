@@ -50,15 +50,15 @@ The list, numbered as the user gave it. Batches are formed from it as work start
   though `worker.md` sets `autoCompactWindow: 350000`; the mod's estimate reads only the model and the
   user's settings, never the agent's definition.
 - [x] 14. **A repeated message shows once.** Sending the same text twice in a row shows one prompt. App.
-- [ ] 15. **Busy state after a reconnect.** A busy lead or agent shows idle or `running` until its next turn
+- [x] 15. **Busy state after a reconnect.** A busy lead or agent shows idle or `running` until its next turn
   starts. Hub and app.
-- [ ] 16. **The `/` menu.** It offers commands that only work in the terminal, and `/clear` is missing. Hub and
+- [x] 16. **The `/` menu.** It offers commands that only work in the terminal, and `/clear` is missing. Hub and
   mod.
-- [ ] 17. **Thumbnails for sent images.** A prompt's images show as a chip with the file name; the app needs
+- [x] 17. **Thumbnails for sent images.** A prompt's images show as a chip with the file name; the app needs
   to fetch the file from the hub. Hub and app.
-- [ ] 18. **Abort stops the running Bash.** An abort ends the turn, but the Bash it ran keeps going and its
+- [x] 18. **Abort stops the running Bash.** An abort ends the turn, but the Bash it ran keeps going and its
   result starts a new turn. Hub and mod.
-- [ ] 19. **Stop a session** (decision 3). Hub, mod and app.
+- [x] 19. **Stop a session** (decision 3). Hub, mod and app.
 - [x] 20. **A hub that can't be reached shows it.** The board goes stale with no sign today (decision 2: by
   look, not prose). App.
 - [x] 21. **Sent commands read as what they do.** A sent `/compact` shows as a request to compact, not the
@@ -79,3 +79,4 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-04 12:21 Items 9–13 landed (`briefs/done/polish-agents2.md`), checked on the Note20 against a temp hub. Cause of 10: the hub kept an agent's first `ended_ms` and report after a `SendMessage` resume, so the app counted it finished; a turn start now reopens it. Also: notes to `waiting` agents go through, a session's end closes its agents, an unseen running agent says `running`. Speaker tags on supervisor and agent messages; image chips; one navigation chain; mod 0.6.0 reads an agent definition's `autoCompactWindow` (checked live: Claude Code honours it). Open: thumbnails (no image fetch from the hub), busy state after a reconnect waits for the next turn, a repeated identical message shows once, plugin agents' definitions aren't read, a note to a `waiting` agent not tried live.
 - 2026-12-04 18:07 Items 14–22 from the user and the parked lists; decision 3 (stopping sessions). Two workers: hub-side 15–19 (`briefs/polish-hub.md`), app-side 14, 20–22 (`briefs/polish-app.md`); `notify2` stage 2 after the hub side lands, since both change the protocol and the mod.
 - 2026-12-04 18:23 Items 14, 20–22 landed (`briefs/done/polish-app.md`), checked on the Note20 against two temp hubs. Cause of 14: the app's set of queued texts never emptied, so any later row with a once-queued text was dropped; queue rows now pair with their delivered copies. Finished first-level agents start folded; stale sessions stay in the running list. Open: no compaction row or context change after `/compact` (passed to `polish-hub`), a queue row an abort clears hides the next identical prompt once, a typed `/tmp is full` reads as a command.
+- 2026-12-04 19:15 Items 15–19 landed (`briefs/done/polish-hub.md`), checked on the Note20 against a temp hub; mod 0.7.0. Stop and `/clear` run through the mod (`$.command.run`), the abort stops the turn's background Bash with `TaskStop`, images come from the hub only from its own folder, `/compact` now sends its summary and new context. Also fixed: after `/clear` the old session's end went out under the new id. Open: a queued prompt Esc clears in the terminal still hides the next identical one (no event for it; the hub's abort keeps the queue); an aborted turn's background agents keep running; terminal-only commands are a hand list in the mod; a mod reload mid-turn loses the main turn; the "End requested" row checked by lint only. APK from `main` 19:16 installed on the S24 over Wi-Fi.

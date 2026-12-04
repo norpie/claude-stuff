@@ -1,8 +1,8 @@
-# Status (2026-12-04 18:23)
+# Status (2026-12-04 19:17)
 
 ## Finished
 
-- 12-04 18:23 `polish` items 14, 20–22: repeated messages show, unreachable hubs show, sent commands read as events, finished agents fold (`briefs/done/polish-app.md`).
+- 12-04 18:23–19:15 `polish` items 14–22: repeats show, unreachable hubs, sent commands as events, finished agents fold, busy after a reconnect, `/clear`, thumbnails, abort stops its Bash, End a session; `/compact`'s summary (`briefs/done/polish-app.md`, `polish-hub.md`).
 - 12-04 12:21 `polish` items 9–13: no `null`, resumed agents show running, who each message is from, one back chain, an agent's own compaction point; image chips (`briefs/done/polish-agents2.md`).
 - 12-04 01:10–11:41 `polish` items 1–8: hint text out, no scrollbars, the queued prompt once, the agent tree with context and tokens, the lead's context, projects and resume, images in a prompt, the `/` menu (`briefs/done/polish-quick.md`, `polish-agents.md`, `polish-sessions.md`).
 - 12-04 11:01 Reflection on the hub and app session landed with its rules: workers spec stages and hand three or more coding steps to a Sonnet `coder`; usage is held back only against the headroom, not the forecast alone (`reflections/2026-12-03-hub-and-app.md`).
@@ -18,7 +18,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `polish-hub` items 15–19 (`briefs/polish-hub.md`), from 18:08.
+- Workers: none.
 
 ## Problems
 
@@ -33,8 +33,8 @@
 
 ## Waiting on you
 
-- Deploy the hub again for items 9–13 (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service already runs 3, 5 and 7. Sessions pick up mod 0.6.0 from this checkout when they start or reload plugins.
-- Install the APK built from `main` at 12:22 on the S24 (unplug the Note20 first so adb doesn't pick it, then `nix develop .#android -c claude-app-install`). Check: the polish items, and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off). notify2 stage 2 waits on those.
+- Deploy the hub again for items 9–22 (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service runs 3, 5 and 7. Sessions pick up mod 0.7.0 from this checkout when they start or reload plugins. Until then the app's new parts (thumbnails, End, busy after reconnect) aren't offered by your hubs.
+- The APK from `main` at 19:16 is on your S24 (installed over Wi-Fi). Check: the polish items, and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off).
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
@@ -46,7 +46,7 @@
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
 - `notify2` notifications through the app: active; stage 1 done on the Note20, the S24 checks wait on you (`plans/notify2.md`)
-- `polish` the app from use: active; items 1–14, 20–22 done, 15–19 in progress (stopping sessions now allowed, decision 3) (`plans/polish.md`)
+- `polish` the app from use: active; items 1–22 done; open bits in its log; waits on you to call it done or add more (`plans/polish.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
