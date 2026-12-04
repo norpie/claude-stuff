@@ -518,6 +518,22 @@ async function slashSweep($: EngineInterface) {
   enqueue($, { type: 'slash_commands', commands })
 }
 
+// `session.append` doesn't see a compaction's summary row, so it is read from the transcript. It may
+// only be there a little after the compaction ends: one more try after a second.
+async function compactionRows($: EngineInterface, retry = true) {
+  const last = await attempt(() => $.session.messages({ last: 5 }) as Promise<Any>)
+  let found = 0
+  for (const m of Array.isArray(last) ? last : []) {
+    if (!String(m?.text ?? '').startsWith('This session is being continued')) continue
+    const row = convertBackfill(m)
+    if (row) {
+      enqueue($, row)
+      found++
+    }
+  }
+  if (found === 0 && retry) $.clock.after(1000, () => void compactionRows($, false))
+}
+
 async function backfill($: EngineInterface) {
   const main = await attempt(() => $.session.messages({ last: BACKFILL_ROWS }) as Promise<Any>)
   for (const m of Array.isArray(main) ? main : []) {
@@ -879,6 +895,23 @@ export const register: Register = on => {
     // An agent can leave `$.agent.list()` right after its last turn: send its final figures first.
     if ((e as Any).agentId) await attempt(() => agentSweep($))
     return next(e)
+  })
+
+  on('session.compact', async ($, e, next) => {
+    const result: Any = await next(e)
+    guarded(() => {
+      const ev = e as Any
+      if (ev.agentId !== undefined || ev.trigger === 'precompute' || !result || result.skip !== undefined) return
+      touch($)
+      $.clock.after(0, () => void compactionRows($))
+      const tokens = num(result.tokensAfter)
+      if (tokens === undefined) return
+      S.mainContext = { tokens, window: S.mainContext?.window ?? null, autocompact_at: S.compact?.at ?? null }
+      S.mainContextKey = JSON.stringify(S.mainContext)
+      S.contextOwed = true
+      scheduleFlush($, FLUSH_DELAY_MS)
+    })
+    return result
   })
 
   on('session.measure', async ($, e, next) => {
