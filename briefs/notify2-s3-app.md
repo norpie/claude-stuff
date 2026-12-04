@@ -183,3 +183,35 @@ with the local-network one, manifest and strings; `src/notifier.rs` (plugin glue
 `watch`. 611 pass, lint clean, APK built (coder's run). Reviewed. Its choices: an error replaces the sub
 text; request codes `tag.hashCode()*4 + index` (broadcast and activity intents don't collide); small icon
 `stat_notify_chat`; a foreground event before the handler is set is lost (Rust starts with foreground on).
+
+### Step 4 (coder)
+
+`6332360`: the bell in the transcript header (`#t-watch`, outline off, accent fill on, hidden unless a
+live session's own conversation on a hub with `notifications`), logic in `transcript.js`'s
+`renderSessionControls`; `notifier::show` logs each post and cancel on Android too. 611 pass, lint clean,
+APK rebuilt (coder's run). Reviewed; `node --check` clean (mine).
+
+### Phone run, from 20:10 (Note20, APK of `6332360`)
+
+Temp hub `/tmp/notify2-s3` (debug build, `0.0.0.0:47971`, own socket, state dir, config; logs
+`hub.log`, `logcat.log`), a haiku session in tmux (`/tmp/notify2-s3/tmux-me.sock`) in
+`/tmp/notify2-s3/root/proj` with the worktree's mod, the user's mod off, a no-op `claude-notify` first on
+PATH. Screenshots in `/tmp/notify2-s3/shots/`. Taps by `adb shell input` at coordinates read from
+`uiautomator dump`.
+
+- **Permission**: the install's first start asked "Allow Claude to send you notifications?" (`00-start`).
+  Paired by typing the payload (Samsung's keyboard puts a space after `?`; removed with ctrl+home, 18
+  right, forward-delete).
+- **The phone had Do Not Disturb on** (`zen_mode` 1, "until I turn it off"): the first question was
+  posted (`dumpsys notification`: channel `questions`, 3 actions) but SystemUI discarded it from the shade.
+  DND turned off for the run (`cmd notification set_dnd off`); to restore at the end.
+- **Question, terminal answer** (20:12): posted 20:12:03.9, shown with Apple, Pear, Other (`05`, `06`);
+  answered in the terminal, cancelled 20:12:41.4 within a second of the answer.
+- **Exit: button with the screen off** (20:13 to 20:14): screen off (`KEYCODE_SLEEP`, `Dozing`) at
+  20:12:58; the question went out at 20:14:04 and was posted at 20:14:05.25 with the screen still off;
+  woken, shade expanded, Red tapped at 20:14:35.02; the session got "Pick a colour → Red" and the
+  notification was cancelled at 20:14:35.30 (`10`: gone 0.6 s after the tap). Screen off again.
+- **Exit: reply field with the screen off** (20:15): posted 20:15:35.5 while dozing; woken, Other, typed
+  "Hamster", Send (`11`, `12`); the session got "Pick an animal → Hamster", cancelled 20:15:54.2.
+- The phone has no keyguard, so waking it shows the home screen; with a secure lock, Android may ask to
+  unlock before a reply goes (not tested).
