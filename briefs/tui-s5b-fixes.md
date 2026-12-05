@@ -176,4 +176,18 @@ worker reviews each diff and check, files tuidom's gaps, does the runs (6) and k
   - At 80 columns the menu shows no descriptions at all.
   
   Step 3 therefore sizes the hints so the whole list is as wide as the box (the anchor), not the screen.
+- 00:55-01:05 **Before run** (`/tmp/tui-s5b-run/claude-tui-before`, i.e. `main`).
+  - Setup: device `tui-s5b` (`919a5f26`) paired into `/tmp/tui-s5b-run/hubs`, to be revoked after. Private
+    tmux server `-L tui-s5b` at 160x45, `CLAUDE_TUI_LOG=/tmp/tui-s5b-run/before.log`. The user's
+    `tui@jupiter` (`c99a1384`) and their TUI were left alone, and no shared-device setting was changed.
+  - Session: the idle `tandem` session, read only. In the box only `/` was typed, then removed; nothing
+    was sent.
+  - The wheel, sent as SGR wheel-up (`send-keys -l $'\e[<64;80;10M'` ×5), changed nothing: the screen
+    was identical and still `following`. Whether this way of sending the wheel works at all is confirmed by
+    the after run.
+  - `k`: `line 525/560`. `g` paged history in: `line 278/837`.
+  - The `/` menu: right-aligned descriptions running off screen, with `/claude-api` on two rows.
+  - At 80x30 the footer's hints are gone entirely.
+  - Captures: `/tmp/tui-s5b-run/cap/before-{transcript,wheel,box,menu,80}.txt`. The log is empty, and the
+    tmux server was stopped.
 
