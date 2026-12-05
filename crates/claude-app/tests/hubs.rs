@@ -1492,3 +1492,176 @@ async fn review_notifications_post_and_quiet_hours_hold_them() {
     assert_eq!(cancels(&hubs.take_notification_changes()), ["queue/quiet"]);
     hub.handle.stop().await;
 }
+
+fn run_git(dir: &Path, args: &[&str], time: u64) {
+    let date = format!("{} +0000", 1_600_000_000 + time);
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Ann")
+        .env("GIT_AUTHOR_EMAIL", "ann@x")
+        .env("GIT_COMMITTER_NAME", "Cy")
+        .env("GIT_COMMITTER_EMAIL", "cy@x")
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// main: c1, c2 and a merge of `feat` (one commit off c1), tagged v1; then a staged, an
+/// unstaged and an untracked change.
+fn make_repo(repo: &Path) {
+    std::fs::create_dir_all(repo).unwrap();
+    let w = |name: &str, text: &str| std::fs::write(repo.join(name), text).unwrap();
+    run_git(repo, &["init", "-q", "-b", "main"], 0);
+    w("a.txt", "one\ntwo\n");
+    run_git(repo, &["add", "."], 0);
+    run_git(repo, &["commit", "-q", "-m", "c1"], 10);
+    run_git(repo, &["checkout", "-q", "-b", "feat"], 11);
+    w("b.txt", "bee\n");
+    run_git(repo, &["add", "."], 11);
+    run_git(repo, &["commit", "-q", "-m", "f1"], 20);
+    run_git(repo, &["checkout", "-q", "main"], 21);
+    w("a.txt", "one\ntwo\nthree\n");
+    run_git(repo, &["commit", "-q", "-am", "c2"], 30);
+    run_git(
+        repo,
+        &["merge", "-q", "--no-ff", "feat", "-m", "merge feat"],
+        40,
+    );
+    run_git(repo, &["tag", "v1"], 41);
+    w("s.txt", "staged\n");
+    run_git(repo, &["add", "s.txt"], 50);
+    w("a.txt", "one\nTWO\nthree\n");
+    w("u.txt", "new\nfile\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_repo_log_commits_status_and_diffs_go_through_the_app() {
+    use claude_app_lib::git::DiffKind;
+    use claude_hub::protocol::{GitDiffRef, GitDiffSource, GitFile, GitRefKind};
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    make_repo(&repo);
+    let (hub, hubs, hub_id) = paired_with_queue(dir.path()).await;
+    let mut hi = hello("g1");
+    hi["cwd"] = json!(repo.to_str().unwrap());
+    hi["repo_root"] = json!(repo.to_str().unwrap());
+    post(&hub.socket, "/mod/hello", hi).await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+    assert!(hubs.view().hubs[0].features.iter().any(|f| f == "git"));
+
+    // Pages of three: the merge's lanes carry over the page boundary.
+    hubs.set_git_page(3);
+    let first = hubs.git_log(&hub_id, "g1", None, false).await.unwrap();
+    assert_eq!(first.reason, None);
+    assert_eq!(first.machine, "testbox");
+    assert!(first.more && !first.reset);
+    assert_eq!((first.from, first.rows.len()), (0, 3));
+    assert_eq!(first.rows[0].subject, "merge feat");
+    assert_eq!(first.rows[0].parents.len(), 2);
+    assert_eq!(first.rows[0].down.len(), 2, "the merge opens a second lane");
+    assert_eq!(first.head.as_ref().unwrap().branch.as_deref(), Some("main"));
+    let labels = &first.rows[0].refs;
+    assert!(
+        labels
+            .iter()
+            .any(|l| l.name == "main" && l.kind == GitRefKind::Branch && l.current)
+    );
+    assert!(
+        labels
+            .iter()
+            .any(|l| l.name == "v1" && l.kind == GitRefKind::Tag)
+    );
+    let second = hubs.git_log(&hub_id, "g1", None, true).await.unwrap();
+    assert_eq!((second.from, second.rows.len()), (3, 1));
+    assert!(!second.more && !second.reset);
+    assert_eq!(second.rows[0].subject, "c1");
+    let done = hubs.git_log(&hub_id, "g1", None, true).await.unwrap();
+    assert!(done.rows.is_empty() && !done.more);
+    let paged: Vec<_> = first.rows.iter().chain(&second.rows).cloned().collect();
+
+    // The same log in one page has the same rows.
+    hubs.set_git_page(200);
+    let whole = hubs.git_log(&hub_id, "g1", None, false).await.unwrap();
+    assert!(!whole.more);
+    assert_eq!(whole.rows, paged);
+    let subjects: Vec<_> = whole.rows.iter().map(|r| r.subject.as_str()).collect();
+    assert_eq!(subjects.len(), 4);
+    assert_eq!((subjects[0], subjects[3]), ("merge feat", "c1"));
+
+    // A `more` with nothing to continue starts over.
+    hubs.git_log(&hub_id, "nope", None, false).await.unwrap();
+    let again = hubs.git_log(&hub_id, "g1", None, true).await.unwrap();
+    assert!(again.reset);
+    assert_eq!((again.from, again.rows.len()), (0, 4));
+
+    // A commit's files and a file's diff.
+    let f1 = whole.rows.iter().find(|r| r.subject == "f1").unwrap();
+    let commit = hubs.git_commit(&hub_id, "g1", None, &f1.oid).await.unwrap();
+    assert_eq!(commit.reason, None);
+    assert_eq!(commit.message.trim(), "f1");
+    assert_eq!(commit.files.len(), 1);
+    assert_eq!(
+        (
+            commit.files[0].path.as_str(),
+            commit.files[0].status.as_str()
+        ),
+        ("b.txt", "A")
+    );
+    let diff = |source, oid: Option<&str>, path: &str| GitDiffRef {
+        session_id: "g1".into(),
+        agent_id: None,
+        source,
+        oid: oid.map(String::from),
+        path: path.into(),
+        old_path: None,
+    };
+    let view = hubs
+        .git_diff(&hub_id, diff(GitDiffSource::Commit, Some(&f1.oid), "b.txt"))
+        .await
+        .unwrap();
+    assert_eq!(view.reason, None);
+    let added: Vec<_> = view
+        .lines
+        .iter()
+        .filter(|l| l.kind == DiffKind::Add)
+        .map(|l| (l.text.as_str(), l.new))
+        .collect();
+    assert_eq!(added, [("bee", Some(1))]);
+
+    // The uncommitted changes.
+    let status = hubs.git_status(&hub_id, "g1", None).await.unwrap();
+    assert_eq!(status.reason, None);
+    assert_eq!(status.branch.as_deref(), Some("main"));
+    let paths =
+        |files: &[GitFile]| -> Vec<String> { files.iter().map(|f| f.path.clone()).collect() };
+    assert_eq!(paths(&status.staged), ["s.txt"]);
+    assert_eq!(paths(&status.unstaged), ["a.txt"]);
+    assert_eq!(paths(&status.untracked), ["u.txt"]);
+    let untracked = hubs
+        .git_diff(&hub_id, diff(GitDiffSource::Untracked, None, "u.txt"))
+        .await
+        .unwrap();
+    let texts: Vec<_> = untracked
+        .lines
+        .iter()
+        .filter(|l| l.kind == DiffKind::Add)
+        .map(|l| l.text.as_str())
+        .collect();
+    assert_eq!(texts, ["new", "file"]);
+
+    // A refusal comes in `reason`, not as an error.
+    let refused = hubs.git_log(&hub_id, "nope", None, false).await.unwrap();
+    assert_eq!(refused.reason.as_deref(), Some("unknown_session"));
+    assert!(refused.rows.is_empty());
+    let refused = hubs.git_status(&hub_id, "nope", None).await.unwrap();
+    assert_eq!(refused.reason.as_deref(), Some("unknown_session"));
+}

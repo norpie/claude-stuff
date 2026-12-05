@@ -2,7 +2,9 @@
 //! folder's listing, a new folder), matched to their replies, and this app's own starts as the hub
 //! reports them.
 
-use claude_hub::protocol::{ClientMsg, ServerMsg, StartInfo, StartStatus, ToolImageRef};
+use claude_hub::protocol::{
+    ClientMsg, GitDiffRef, ServerMsg, StartInfo, StartStatus, ToolImageRef,
+};
 use serde::Serialize;
 use tokio::sync::oneshot;
 
@@ -35,6 +37,24 @@ pub enum Want {
         path: String,
     },
     ToolImage(ToolImageRef),
+    GitLog {
+        session_id: String,
+        agent_id: Option<String>,
+        skip: u32,
+        /// Empty for a first page.
+        tips: Vec<String>,
+        limit: Option<u32>,
+    },
+    GitCommit {
+        session_id: String,
+        agent_id: Option<String>,
+        oid: String,
+    },
+    GitStatus {
+        session_id: String,
+        agent_id: Option<String>,
+    },
+    GitDiff(GitDiffRef),
 }
 
 impl Want {
@@ -48,6 +68,36 @@ impl Want {
             Want::SlashCommands { session_id } => ClientMsg::SlashCommands { session_id },
             Want::Image { path } => ClientMsg::Image { path },
             Want::ToolImage(tool) => ClientMsg::ToolImage(tool),
+            Want::GitLog {
+                session_id,
+                agent_id,
+                skip,
+                tips,
+                limit,
+            } => ClientMsg::GitLog {
+                session_id,
+                agent_id,
+                skip,
+                tips,
+                limit,
+            },
+            Want::GitCommit {
+                session_id,
+                agent_id,
+                oid,
+            } => ClientMsg::GitCommit {
+                session_id,
+                agent_id,
+                oid,
+            },
+            Want::GitStatus {
+                session_id,
+                agent_id,
+            } => ClientMsg::GitStatus {
+                session_id,
+                agent_id,
+            },
+            Want::GitDiff(diff) => ClientMsg::GitDiff(diff),
         }
     }
 
@@ -69,6 +119,39 @@ impl Want {
             }
             (Want::Image { path }, ServerMsg::Image(i)) => i.tool.is_none() && i.path == *path,
             (Want::ToolImage(tool), ServerMsg::Image(i)) => i.tool.as_ref() == Some(tool),
+            // A first page's reply carries the tips the hub chose, so they are compared only
+            // when the request named them.
+            (
+                Want::GitLog {
+                    session_id,
+                    agent_id,
+                    skip,
+                    tips,
+                    ..
+                },
+                ServerMsg::GitLog(p),
+            ) => {
+                p.session_id == *session_id
+                    && p.agent_id == *agent_id
+                    && p.skip == *skip
+                    && (tips.is_empty() || p.tips == *tips)
+            }
+            (
+                Want::GitCommit {
+                    session_id,
+                    agent_id,
+                    oid,
+                },
+                ServerMsg::GitCommit(c),
+            ) => c.session_id == *session_id && c.agent_id == *agent_id && c.oid == *oid,
+            (
+                Want::GitStatus {
+                    session_id,
+                    agent_id,
+                },
+                ServerMsg::GitStatus(st),
+            ) => st.session_id == *session_id && st.agent_id == *agent_id,
+            (Want::GitDiff(diff), ServerMsg::GitDiff(d)) => d.diff == *diff,
             _ => false,
         }
     }
@@ -324,7 +407,10 @@ impl Starts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use claude_hub::protocol::{FolderCreated, FolderListing, StartOptions};
+    use claude_hub::protocol::{
+        FolderCreated, FolderListing, GitCommitInfo, GitDiffSource, GitDiffText, GitLogPage,
+        GitStatusInfo, StartOptions,
+    };
 
     fn info(id: &str, status: StartStatus, updated_ms: u64) -> StartInfo {
         StartInfo {
@@ -429,6 +515,133 @@ mod tests {
         let gave_up = waiting.add(Want::Roots);
         drop(gave_up);
         assert!(!waiting.answer(&options));
+    }
+
+    fn log_page(agent: Option<&str>, skip: u32, tips: &[&str]) -> ServerMsg {
+        ServerMsg::GitLog(GitLogPage {
+            session_id: "s".into(),
+            agent_id: agent.map(String::from),
+            skip,
+            tips: tips.iter().map(|t| t.to_string()).collect(),
+            folder: None,
+            head: None,
+            commits: Vec::new(),
+            more: false,
+            reason: None,
+        })
+    }
+
+    fn diff_ref(agent: Option<&str>, oid: &str, path: &str) -> GitDiffRef {
+        GitDiffRef {
+            session_id: "s".into(),
+            agent_id: agent.map(String::from),
+            source: GitDiffSource::Commit,
+            oid: Some(oid.into()),
+            path: path.into(),
+            old_path: None,
+        }
+    }
+
+    #[test]
+    fn git_replies_match_on_everything_they_echo() {
+        let mut waiting = Waiting::default();
+        let first = |agent: Option<&str>, skip, tips: &[&str]| Want::GitLog {
+            session_id: "s".into(),
+            agent_id: agent.map(String::from),
+            skip,
+            tips: tips.iter().map(|t| t.to_string()).collect(),
+            limit: Some(3),
+        };
+        let mut a = waiting.add(first(None, 0, &[]));
+        assert!(
+            !waiting.answer(&log_page(Some("ag"), 0, &["t"])),
+            "another agent"
+        );
+        assert!(!waiting.answer(&log_page(None, 3, &["t"])), "another skip");
+        assert!(
+            waiting.answer(&log_page(None, 0, &["t"])),
+            "the hub chose the tips"
+        );
+        assert!(a.try_recv().is_ok());
+
+        let mut next = waiting.add(first(None, 3, &["t"]));
+        assert!(!waiting.answer(&log_page(None, 3, &["u"])), "other tips");
+        assert!(waiting.answer(&log_page(None, 3, &["t"])));
+        assert!(next.try_recv().is_ok());
+
+        let commit = |agent: Option<&str>, oid: &str| {
+            ServerMsg::GitCommit(GitCommitInfo {
+                session_id: "s".into(),
+                agent_id: agent.map(String::from),
+                oid: oid.into(),
+                folder: None,
+                commit: None,
+                committer: None,
+                committer_time_ms: None,
+                message: String::new(),
+                files: Vec::new(),
+                files_cut: false,
+                reason: None,
+            })
+        };
+        let mut c = waiting.add(Want::GitCommit {
+            session_id: "s".into(),
+            agent_id: None,
+            oid: "abc".into(),
+        });
+        assert!(!waiting.answer(&commit(None, "abd")), "another oid");
+        assert!(!waiting.answer(&commit(Some("ag"), "abc")), "another agent");
+        assert!(waiting.answer(&commit(None, "abc")));
+        assert!(c.try_recv().is_ok());
+
+        let status = |agent: Option<&str>| {
+            ServerMsg::GitStatus(GitStatusInfo {
+                session_id: "s".into(),
+                agent_id: agent.map(String::from),
+                folder: None,
+                branch: None,
+                oid: None,
+                upstream: None,
+                ahead: None,
+                behind: None,
+                staged: Vec::new(),
+                unstaged: Vec::new(),
+                untracked: Vec::new(),
+                files_cut: false,
+                reason: None,
+            })
+        };
+        let mut st = waiting.add(Want::GitStatus {
+            session_id: "s".into(),
+            agent_id: Some("ag".into()),
+        });
+        assert!(!waiting.answer(&status(None)));
+        assert!(waiting.answer(&status(Some("ag"))));
+        assert!(st.try_recv().is_ok());
+
+        let text = |diff: GitDiffRef| {
+            ServerMsg::GitDiff(GitDiffText {
+                diff,
+                folder: None,
+                text: String::new(),
+                lines: 0,
+                cut: false,
+                binary: false,
+                reason: None,
+            })
+        };
+        let mut d = waiting.add(Want::GitDiff(diff_ref(None, "abc", "a.rs")));
+        assert!(
+            !waiting.answer(&text(diff_ref(None, "abc", "b.rs"))),
+            "another path"
+        );
+        assert!(
+            !waiting.answer(&text(diff_ref(None, "abd", "a.rs"))),
+            "another oid"
+        );
+        assert!(!waiting.answer(&text(diff_ref(Some("ag"), "abc", "a.rs"))));
+        assert!(waiting.answer(&text(diff_ref(None, "abc", "a.rs"))));
+        assert!(d.try_recv().is_ok());
     }
 
     #[test]

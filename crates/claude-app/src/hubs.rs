@@ -5,14 +5,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use anyhow::{Context, bail};
 use claude_hub::client::{self, Client, Credentials, Update};
 use claude_hub::pairing::Pairing;
 use claude_hub::protocol::{
-    Action, Answers, ClientMsg, FolderCreated, FolderListing, ProjectList, ProjectSessions,
-    QueueMark, ServerMsg, SlashCommandList, StartOptions, ToolImageRef,
+    Action, Answers, ClientMsg, FolderCreated, FolderListing, GitCommitInfo, GitDiffRef,
+    GitStatusInfo, ProjectList, ProjectSessions, QueueMark, ServerMsg, SlashCommandList,
+    StartOptions, ToolImageRef,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
@@ -20,6 +21,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
 use crate::board::{self, HubBoard, HubKey, InboxItem, OlderAsk, SessionView, TranscriptHead};
+use crate::git::{GitDiffView, GitLogView, Graph, parse_diff};
 use crate::notifications::{Change, QUIET_TAG, Shown};
 use crate::queue::{self, HubQueue, QueueSource, QueueView};
 use crate::settings::{Held, Quiet, Settings};
@@ -72,6 +74,20 @@ struct Hub {
     /// The sessions the hub says this device watches.
     watching: Vec<String>,
     queue: HubQueue,
+}
+
+/// The one open git log: which it is, where its pages stop and the lanes there.
+struct OpenLog {
+    hub_id: String,
+    session_id: String,
+    agent_id: Option<String>,
+    /// Tells this log from the one that replaced it, for a reply that comes back late.
+    epoch: u64,
+    /// The first page's tips; empty until that page has come.
+    tips: Vec<String>,
+    held: u32,
+    graph: Graph,
+    more: bool,
 }
 
 /// How a notification's question is answered.
@@ -184,6 +200,10 @@ pub struct Hubs {
     opened_sent_ms: Mutex<Option<u64>>,
     /// The count notification is showing.
     quiet_standing: AtomicBool,
+    git: Mutex<Option<OpenLog>>,
+    git_epoch: AtomicU64,
+    /// Commits asked per log page.
+    git_page: AtomicU32,
 }
 
 /// `QueueOpened` goes out at most this often.
@@ -213,6 +233,9 @@ impl Hubs {
             clock: Mutex::new(None),
             opened_sent_ms: Mutex::new(None),
             quiet_standing: AtomicBool::new(false),
+            git: Mutex::new(None),
+            git_epoch: AtomicU64::new(0),
+            git_page: AtomicU32::new(200),
         })
     }
 
@@ -869,6 +892,210 @@ impl Hubs {
                 }
                 _ => bail!("the hub sent no image"),
             },
+            other => bail!("unexpected answer {other:?}"),
+        }
+    }
+
+    /// How many commits a log page asks for; tests use a small one.
+    pub fn set_git_page(&self, n: u32) {
+        self.git_page.store(n, Ordering::Relaxed);
+    }
+
+    /// Fails unless the hub is paired, connected and can read git; returns its machine.
+    fn git_hub(&self, hub_id: &str) -> anyhow::Result<String> {
+        let hubs = self.lock();
+        let hub = hubs.get(hub_id).context("that machine isn't paired")?;
+        if !matches!(hub.status, Status::Connected { .. }) {
+            bail!("{} is offline", hub.machine);
+        }
+        if !hub.board.features().iter().any(|f| f == "git") {
+            bail!("{}'s hub can't read git; update it", hub.machine);
+        }
+        Ok(hub.machine.clone())
+    }
+
+    /// The first page of a session's (or agent's) repo log, or with `more` the next one of the
+    /// open log. A `more` the open log can't continue starts the log over (`reset`).
+    pub async fn git_log(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+        agent_id: Option<String>,
+        more: bool,
+    ) -> anyhow::Result<GitLogView> {
+        let machine = self.git_hub(hub_id)?;
+        let limit = Some(self.git_page.load(Ordering::Relaxed));
+        let mut reset = more;
+        if more {
+            let next = {
+                let open = self.git.lock().unwrap();
+                match open.as_ref() {
+                    Some(o)
+                        if o.hub_id == hub_id
+                            && o.session_id == session_id
+                            && o.agent_id == agent_id
+                            && !o.tips.is_empty() =>
+                    {
+                        Some((o.epoch, o.held, o.tips.clone(), o.more))
+                    }
+                    _ => None,
+                }
+            };
+            if let Some((epoch, held, tips, has_more)) = next {
+                if !has_more {
+                    return Ok(GitLogView {
+                        hub_id: hub_id.to_string(),
+                        machine,
+                        session_id: session_id.to_string(),
+                        agent_id,
+                        folder: None,
+                        head: None,
+                        rows: Vec::new(),
+                        from: held,
+                        more: false,
+                        reset: false,
+                        reason: None,
+                    });
+                }
+                let want = Want::GitLog {
+                    session_id: session_id.to_string(),
+                    agent_id: agent_id.clone(),
+                    skip: held,
+                    tips,
+                    limit,
+                };
+                let ServerMsg::GitLog(page) = self.request(hub_id, want).await? else {
+                    bail!("unexpected answer");
+                };
+                if page.reason.as_deref() != Some("unknown_commit") {
+                    let mut open = self.git.lock().unwrap();
+                    let Some(o) = open.as_mut().filter(|o| o.epoch == epoch && o.held == held)
+                    else {
+                        bail!("superseded");
+                    };
+                    let rows = if page.reason.is_none() {
+                        o.held += page.commits.len() as u32;
+                        o.more = page.more;
+                        o.graph.add(&page.commits)
+                    } else {
+                        Vec::new()
+                    };
+                    return Ok(GitLogView {
+                        hub_id: hub_id.to_string(),
+                        machine,
+                        session_id: page.session_id,
+                        agent_id: page.agent_id,
+                        folder: page.folder,
+                        head: page.head,
+                        rows,
+                        from: held,
+                        more: o.more && page.reason.is_none(),
+                        reset: false,
+                        reason: page.reason,
+                    });
+                }
+            }
+            reset = true;
+        }
+
+        let epoch = self.git_epoch.fetch_add(1, Ordering::Relaxed) + 1;
+        *self.git.lock().unwrap() = Some(OpenLog {
+            hub_id: hub_id.to_string(),
+            session_id: session_id.to_string(),
+            agent_id: agent_id.clone(),
+            epoch,
+            tips: Vec::new(),
+            held: 0,
+            graph: Graph::default(),
+            more: false,
+        });
+        let want = Want::GitLog {
+            session_id: session_id.to_string(),
+            agent_id: agent_id.clone(),
+            skip: 0,
+            tips: Vec::new(),
+            limit,
+        };
+        let ServerMsg::GitLog(page) = self.request(hub_id, want).await? else {
+            bail!("unexpected answer");
+        };
+        let mut open = self.git.lock().unwrap();
+        let Some(o) = open.as_mut().filter(|o| o.epoch == epoch) else {
+            bail!("superseded");
+        };
+        let rows = if page.reason.is_none() {
+            o.tips = page.tips.clone();
+            o.held = page.commits.len() as u32;
+            o.more = page.more;
+            o.graph.add(&page.commits)
+        } else {
+            Vec::new()
+        };
+        Ok(GitLogView {
+            hub_id: hub_id.to_string(),
+            machine,
+            session_id: page.session_id,
+            agent_id: page.agent_id,
+            folder: page.folder,
+            head: page.head,
+            rows,
+            from: 0,
+            more: page.reason.is_none() && page.more,
+            reset,
+            reason: page.reason,
+        })
+    }
+
+    /// A commit's message and files; a refusal is in the answer's `reason`.
+    pub async fn git_commit(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+        agent_id: Option<String>,
+        oid: &str,
+    ) -> anyhow::Result<GitCommitInfo> {
+        self.git_hub(hub_id)?;
+        let want = Want::GitCommit {
+            session_id: session_id.to_string(),
+            agent_id,
+            oid: oid.to_string(),
+        };
+        match self.request(hub_id, want).await? {
+            ServerMsg::GitCommit(info) => Ok(info),
+            other => bail!("unexpected answer {other:?}"),
+        }
+    }
+
+    /// The uncommitted changes; a refusal is in the answer's `reason`.
+    pub async fn git_status(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+        agent_id: Option<String>,
+    ) -> anyhow::Result<GitStatusInfo> {
+        self.git_hub(hub_id)?;
+        let want = Want::GitStatus {
+            session_id: session_id.to_string(),
+            agent_id,
+        };
+        match self.request(hub_id, want).await? {
+            ServerMsg::GitStatus(info) => Ok(info),
+            other => bail!("unexpected answer {other:?}"),
+        }
+    }
+
+    /// One file's diff split into lines; a refusal is in the answer's `reason`.
+    pub async fn git_diff(&self, hub_id: &str, diff: GitDiffRef) -> anyhow::Result<GitDiffView> {
+        self.git_hub(hub_id)?;
+        match self.request(hub_id, Want::GitDiff(diff)).await? {
+            ServerMsg::GitDiff(d) => Ok(GitDiffView {
+                lines: parse_diff(&d.text),
+                diff: d.diff,
+                total: d.lines,
+                cut: d.cut,
+                binary: d.binary,
+                reason: d.reason,
+            }),
             other => bail!("unexpected answer {other:?}"),
         }
     }

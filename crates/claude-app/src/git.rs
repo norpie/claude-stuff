@@ -1,6 +1,6 @@
 //! The git page's pure parts: the lanes of the log's graph and a diff split into typed lines.
 
-use claude_hub::protocol::{GitCommit, GitRefLabel};
+use claude_hub::protocol::{GitCommit, GitDiffRef, GitHead, GitRefLabel};
 use serde::Serialize;
 
 /// One line of a graph row. For `up`, `from` is a column on the row's top edge and `to` the
@@ -188,6 +188,38 @@ impl Graph {
             width,
         }
     }
+}
+
+/// A page of the open log as the page gets it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GitLogView {
+    pub hub_id: String,
+    /// The hub's machine, to name in a refusal.
+    pub machine: String,
+    pub session_id: String,
+    pub agent_id: Option<String>,
+    pub folder: Option<String>,
+    pub head: Option<GitHead>,
+    /// The new rows; the first is commit number `from` of the log.
+    pub rows: Vec<GraphRow>,
+    pub from: u32,
+    pub more: bool,
+    /// The page's list was started over: drop what it holds and take `rows` as the log.
+    pub reset: bool,
+    /// The hub's refusal (`no_repo`, ...); no rows then.
+    pub reason: Option<String>,
+}
+
+/// A file's diff as the page gets it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GitDiffView {
+    pub diff: GitDiffRef,
+    pub lines: Vec<DiffLine>,
+    /// The diff's full line count when known.
+    pub total: u32,
+    pub cut: bool,
+    pub binary: bool,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

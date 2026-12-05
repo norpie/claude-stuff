@@ -19,8 +19,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use claude_hub::protocol::{
-    Action, Answers, FolderCreated, FolderListing, ProjectList, ProjectSessions, QueueMark,
-    SlashCommandList, StartOptions, ToolImageRef,
+    Action, Answers, FolderCreated, FolderListing, GitCommitInfo, GitDiffRef, GitDiffSource,
+    GitStatusInfo, ProjectList, ProjectSessions, QueueMark, SlashCommandList, StartOptions,
+    ToolImageRef,
 };
 use tauri::{Emitter, Manager, State};
 
@@ -226,6 +227,73 @@ async fn tool_image(
         .map_err(|e| format!("{e:#}"))
 }
 
+/// A page of the session's (or an agent's) repo log; `more` asks the next one of the open log.
+#[tauri::command]
+async fn git_log(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    session_id: String,
+    agent_id: Option<String>,
+    more: bool,
+) -> Result<git::GitLogView, String> {
+    hubs.git_log(&hub_id, &session_id, agent_id, more)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// A commit's message and files.
+#[tauri::command]
+async fn git_commit(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    session_id: String,
+    agent_id: Option<String>,
+    oid: String,
+) -> Result<GitCommitInfo, String> {
+    hubs.git_commit(&hub_id, &session_id, agent_id, &oid)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// The uncommitted changes of the session's (or an agent's) folder.
+#[tauri::command]
+async fn git_status(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    session_id: String,
+    agent_id: Option<String>,
+) -> Result<GitStatusInfo, String> {
+    hubs.git_status(&hub_id, &session_id, agent_id)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// One file's diff as typed lines.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn git_diff(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    session_id: String,
+    agent_id: Option<String>,
+    source: GitDiffSource,
+    oid: Option<String>,
+    path: String,
+    old_path: Option<String>,
+) -> Result<git::GitDiffView, String> {
+    let diff = GitDiffRef {
+        session_id,
+        agent_id,
+        source,
+        oid,
+        path,
+        old_path,
+    };
+    hubs.git_diff(&hub_id, diff)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
 /// The hub a session is on, for a link that names only the session.
 #[tauri::command]
 fn hub_of_session(hubs: State<'_, Arc<Hubs>>, session_id: String) -> Option<String> {
@@ -400,6 +468,10 @@ pub fn run() {
             slash_commands,
             prompt_image,
             tool_image,
+            git_log,
+            git_commit,
+            git_status,
+            git_diff,
             hub_of_session,
             usage,
             queue_mark,
