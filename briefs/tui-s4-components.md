@@ -308,3 +308,16 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
   transcript, `h`/`l`; Right/Left in the tree. Coder's final checks on its branch: lint clean,
   `nextest --workspace` 931/931 three times, `nix build .#claude-tui` built (`nix/cargo-lock.nix` unchanged,
   no dependency changed).
+- 16:42 On this branch (7617256): lint clean, `nextest --workspace` 931/931.
+- 16:42-16:44 **After run** (the branch's debug build, same device, 160x45,
+  `CLAUDE_TUI_LOG=/tmp/tui-s4-run/after.log`): `n`, `N` `tui-s4-scratch2` (toast `Made tui-s4-scratch2`), into
+  it, `s`, Right Right (sonnet), Ctrl-s: the session opened. Same prompt; board, inbox (`Table`), Enter, Enter:
+  the answer modal; Down Down Up picked `Blue`, Tab, Enter: `→ Blue`, `answer.txt` held `Blue`. `/con` showed
+  the popover list; `E` showed the dialog, `n` closed it; `P` the projects `Table`; `h` focused the tree
+  (`Agents (focused)`); `E` `y` ended the session. Captures in `/tmp/tui-s4-run/cap/after-*.txt`. The log had
+  the same one inline-flush warning as before, nothing else. Faults seen, sent to the coder:
+  - the `New folder` modal's `TextInput` is about 8 cells wide (the typed name scrolls in it);
+  - the start form's `Start` button stretches the full screen width;
+  - the agent tree's labels aren't cut at the pane: `general-purpose  Run date and report` runs into the
+    transcript beside it with no gap (the old lines were cut two cells short);
+  - the answer modal shows the first question's header twice (the title and the bold label).
