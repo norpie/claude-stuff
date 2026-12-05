@@ -173,3 +173,12 @@ window only when `inside` flips), `tick(.., Option<usize>)`, `HubQueue::loaded()
 until some hub's queue has arrived; test `a_held_count_survives_an_app_restart_and_waits_for_the_queue` (held
 at 23:00, a new `Hubs` on the same dir, a tick at 09:00 before the reconnect posts nothing, after it "1 item
 to review"). 749 pass, lint clean (coder's run). Reviewed.
+
+### Step 4 (coder)
+
+`b17688a`: `OpenLog.head`, `Hubs::git_log_moved` (a 1-commit first page; tips as a set and HEAD compared),
+the `git_log_moved` command, `refreshOnReturn` in `ui/git.js` (status and the check together; `loadLog()`
+when moved or the check fails); test `the_log_says_whether_the_repo_moved_since_its_first_page`. 750 pass,
+lint clean, `node --check` clean (coder's run). Reviewed. Found by the test: a new branch at a commit that is
+already a tip leaves the tip set as it was, so a ref added (or deleted) without a commit moving doesn't
+reload the log; its label shows after a pull or the refresh button. Noted under Open.
