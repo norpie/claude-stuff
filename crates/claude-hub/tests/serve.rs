@@ -164,11 +164,12 @@ async fn connect(hub: &Hub) -> Ws {
     pair_device(hub, "test").await.1.ws
 }
 
-/// The next message other than `Usage` and `Watching`, which every client gets after its login.
+/// The next message other than `Usage`, `Watching` and `Queue`, which every client gets after its
+/// login.
 async fn next_msg(ws: &mut Ws) -> ServerMsg {
     loop {
         match next_any(ws).await {
-            ServerMsg::Usage(_) | ServerMsg::Watching { .. } => {}
+            ServerMsg::Usage(_) | ServerMsg::Watching { .. } | ServerMsg::Queue(_) => {}
             msg => return msg,
         }
     }
@@ -910,6 +911,10 @@ async fn the_hub_answers_pings_so_a_quiet_client_stays_connected() {
     assert!(matches!(
         client.next().await,
         Update::Message(ServerMsg::Watching { .. })
+    ));
+    assert!(matches!(
+        client.next().await,
+        Update::Message(ServerMsg::Queue(_))
     ));
     assert!(matches!(
         client.next().await,
@@ -2505,5 +2510,484 @@ async fn a_resume_gets_no_notification_again_and_a_fresh_login_finds_the_standin
     assert_eq!(standing(next_msg(&mut ws).await), 2);
     let (mut ws, _) = other.login(&hub, None).await;
     assert_eq!(standing(next_msg(&mut ws).await), 1);
+    hub.handle.stop().await;
+}
+
+fn queue_hello(id: &str, remote: &str) -> Value {
+    let mut hello = hello_runs_commands(id);
+    hello["repo_remote"] = json!(remote);
+    hello
+}
+
+async fn review(hub: &Hub, session: &str, mut body: Value) -> Value {
+    body["session_id"] = json!(session);
+    let (code, reply) = post(&hub.socket, "/mod/review", body, true).await;
+    assert_eq!(code, 200, "{reply}");
+    reply
+}
+
+async fn post_item(hub: &Hub, session: &str, key: &str, kind: &str, text: &str) -> Value {
+    review(
+        hub,
+        session,
+        json!({"action": "post", "key": key, "kind": kind, "title": format!("title {key}"),
+               "text": text}),
+    )
+    .await
+}
+
+/// The next `n` messages other than the ones every login brings.
+async fn take(ws: &mut Ws, n: usize) -> Vec<ServerMsg> {
+    let mut out = Vec::new();
+    for _ in 0..n {
+        out.push(next_msg(ws).await);
+    }
+    out
+}
+
+/// The `QueueChanged` messages among `msgs`, as (item ids, removed, last opened).
+fn changes(msgs: &[ServerMsg]) -> Vec<(Vec<String>, Vec<String>, Option<u64>)> {
+    msgs.iter()
+        .filter_map(|m| match m {
+            ServerMsg::QueueChanged {
+                items,
+                removed,
+                last_opened_ms,
+            } => Some((
+                items.iter().map(|i| i.id.clone()).collect(),
+                removed.clone(),
+                *last_opened_ms,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+fn queue_results(msgs: &[ServerMsg]) -> Vec<(String, bool, Option<String>, Option<String>)> {
+    msgs.iter()
+        .filter_map(|m| match m {
+            ServerMsg::QueueResult {
+                item_id,
+                accepted,
+                reason,
+                session_id,
+            } => Some((
+                item_id.clone(),
+                *accepted,
+                reason.clone(),
+                session_id.clone(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn next_queue_result(ws: &mut Ws) -> (String, bool, Option<String>, Option<String>) {
+    loop {
+        let msg = next_msg(ws).await;
+        if let Some(r) = queue_results(&[msg]).pop() {
+            return r;
+        }
+    }
+}
+
+/// The next `Queue` message, which follows the login's `Watching`.
+async fn next_queue(ws: &mut Ws) -> claude_hub::protocol::QueueList {
+    loop {
+        if let ServerMsg::Queue(list) = next_any(ws).await {
+            return list;
+        }
+    }
+}
+
+fn send_mark(item: &str, mark: claude_hub::protocol::QueueMark) -> ClientMsg {
+    ClientMsg::QueueMark {
+        item_id: item.into(),
+        mark,
+    }
+}
+
+#[tokio::test]
+async fn a_posted_decision_reaches_clients_and_is_withdrawn_when_seen() {
+    use claude_hub::protocol::{NotificationKind, QueueMark};
+    let hub = start(Duration::from_secs(1)).await;
+    let (_, mut phone) = pair_device(&hub, "phone").await;
+    let mut tablet = connect(&hub).await;
+    assert!(phone.hub.features.iter().any(|f| f == "queue"));
+    let queue = next_queue(&mut phone.ws).await;
+    assert!(queue.items.is_empty() && queue.last_opened_ms.is_none());
+
+    post(
+        &hub.socket,
+        "/mod/hello",
+        queue_hello("sess-1", "git@h:u/r.git"),
+        true,
+    )
+    .await;
+    take(&mut phone.ws, 1).await;
+    take(&mut tablet, 2).await;
+    let reply = post_item(&hub, "sess-1", "k", "decision", "one\ntwo").await;
+    assert_eq!(reply["known"], json!(true));
+    assert_eq!(reply["item"]["id"], json!("q1"));
+    assert_eq!(reply["item"]["project"]["id"], json!("h/u/r"));
+    assert_eq!(reply["item"]["updates"], json!(0));
+
+    for ws in [&mut phone.ws, &mut tablet] {
+        let msgs = take(ws, 2).await;
+        let note = msgs
+            .iter()
+            .find_map(|m| match m {
+                ServerMsg::Event {
+                    event: Event::Notification(n),
+                    ..
+                } => Some(n.clone()),
+                _ => None,
+            })
+            .expect("a notification");
+        assert_eq!(note.kind, NotificationKind::Review);
+        assert_eq!(note.item_id.as_deref(), Some("q1"));
+        assert_eq!(note.title, "Decision: title k");
+        assert_eq!(changes(&msgs), [(vec!["q1".to_string()], vec![], None)]);
+    }
+
+    send(&mut phone.ws, &send_mark("q1", QueueMark::Seen)).await;
+    let msgs = take(&mut phone.ws, 3).await;
+    assert_eq!(queue_results(&msgs), [("q1".to_string(), true, None, None)]);
+    assert!(msgs.iter().any(|m| matches!(
+        m,
+        ServerMsg::Event { event: Event::NotificationWithdrawn { reason, .. }, .. }
+            if reason == "seen"
+    )));
+    let changed = msgs
+        .iter()
+        .find_map(|m| match m {
+            ServerMsg::QueueChanged { items, .. } => Some(items.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(changed[0].seen_ms.is_some() && changed[0].cleared_ms.is_some());
+    // The tablet follows without having asked, and gets no result.
+    let msgs = take(&mut tablet, 2).await;
+    assert!(queue_results(&msgs).is_empty());
+    assert_eq!(changes(&msgs).len(), 1);
+
+    let list = review(&hub, "sess-1", json!({"action": "list"})).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    assert!(list["items"][0]["seen_ms"].is_number());
+    assert_eq!(list["last_opened_ms"], Value::Null);
+
+    // A session of another project sees none of it.
+    post(
+        &hub.socket,
+        "/mod/hello",
+        queue_hello("sess-2", "git@h:u/other.git"),
+        true,
+    )
+    .await;
+    let list = review(&hub, "sess-2", json!({"action": "list"})).await;
+    assert_eq!(list["items"], json!([]));
+    let unknown = review(&hub, "nope", json!({"action": "list"})).await;
+    assert_eq!(unknown["known"], json!(false));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn opening_the_queue_and_sending_to_the_back_reach_everyone_and_the_list() {
+    use claude_hub::protocol::QueueMark;
+    let hub = start(Duration::from_secs(1)).await;
+    let mut phone = connect(&hub).await;
+    let mut tablet = connect(&hub).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        queue_hello("sess-1", "git@h:u/r.git"),
+        true,
+    )
+    .await;
+    take(&mut phone, 2).await;
+    take(&mut tablet, 2).await;
+    post_item(&hub, "sess-1", "a", "problem", "x").await;
+    post_item(&hub, "sess-1", "b", "done", "y").await;
+    take(&mut phone, 3).await;
+    take(&mut tablet, 3).await;
+
+    send(&mut phone, &ClientMsg::QueueOpened).await;
+    for ws in [&mut phone, &mut tablet] {
+        let msgs = take(ws, 1).await;
+        let seen = changes(&msgs);
+        assert_eq!(seen.len(), 1);
+        let (items, removed, opened) = &seen[0];
+        assert!(items.is_empty() && removed.is_empty() && opened.is_some());
+    }
+    let list = review(&hub, "sess-1", json!({"action": "list"})).await;
+    assert!(list["last_opened_ms"].is_number());
+    let order: Vec<&str> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(order, ["a", "b"]);
+
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    send(&mut phone, &send_mark("q1", QueueMark::Back)).await;
+    let msgs = take(&mut phone, 2).await;
+    assert_eq!(queue_results(&msgs).len(), 1);
+    let list = review(&hub, "sess-1", json!({"action": "list"})).await;
+    let order: Vec<&str> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(order, ["b", "a"]);
+    assert_eq!(list["items"][1]["seen_ms"], Value::Null);
+
+    // Marks that don't fit are refused to the sender alone.
+    send(&mut phone, &send_mark("q9", QueueMark::Seen)).await;
+    assert_eq!(
+        next_queue_result(&mut phone).await,
+        ("q9".into(), false, Some("unknown_item".into()), None)
+    );
+    send(&mut phone, &send_mark("q1", QueueMark::Done)).await;
+    assert_eq!(
+        next_queue_result(&mut phone).await,
+        ("q1".into(), false, Some("not_action".into()), None)
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn an_answer_goes_to_the_poster_else_another_live_session_else_is_refused() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut phone = connect(&hub).await;
+    for id in ["poster", "other"] {
+        post(
+            &hub.socket,
+            "/mod/hello",
+            queue_hello(id, "git@h:u/r.git"),
+            true,
+        )
+        .await;
+    }
+    post(
+        &hub.socket,
+        "/mod/hello",
+        queue_hello("elsewhere", "git@h:u/else.git"),
+        true,
+    )
+    .await;
+    post_item(&hub, "poster", "d1", "decision", "ship?").await;
+    post_item(&hub, "poster", "d2", "decision", "again?").await;
+    post_item(&hub, "poster", "p", "problem", "oops").await;
+
+    // With the poster live the prompt reaches its poll.
+    let answer = |item: &str, text: &str| ClientMsg::QueueAnswer {
+        item_id: item.into(),
+        text: text.into(),
+    };
+    send(&mut phone, &answer("q1", "  yes  ")).await;
+    assert_eq!(
+        next_queue_result(&mut phone).await,
+        ("q1".into(), true, None, Some("poster".into()))
+    );
+    let (_, reply) = post(
+        &hub.socket,
+        "/mod/poll",
+        json!({"session_id": "poster"}),
+        true,
+    )
+    .await;
+    let commands = reply["commands"].as_array().unwrap();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(
+        commands[0]["text"],
+        json!("The user answered your review item d1 (\"title d1\"): yes")
+    );
+    assert!(
+        commands[0]["command_id"]
+            .as_str()
+            .unwrap()
+            .starts_with("queue-q1-")
+    );
+    let list = review(&hub, "poster", json!({"action": "list"})).await;
+    let item = &list["items"][0];
+    assert_eq!(item["answer"]["text"], json!("yes"));
+    assert_eq!(item["answer"]["by"], json!("test"));
+    assert_eq!(item["answer"]["session_id"], json!("poster"));
+    assert!(item["seen_ms"].is_number());
+    // The other project's session has no commands waiting.
+    let (_, reply) = post(
+        &hub.socket,
+        "/mod/poll",
+        json!({"session_id": "elsewhere"}),
+        true,
+    )
+    .await;
+    assert_eq!(reply["commands"], json!([]));
+
+    // Only decisions take answers, and an empty one is refused.
+    send(&mut phone, &answer("q3", "x")).await;
+    assert_eq!(
+        next_queue_result(&mut phone).await,
+        ("q3".into(), false, Some("not_decision".into()), None)
+    );
+    send(&mut phone, &answer("q2", "  ")).await;
+    assert_eq!(
+        next_queue_result(&mut phone).await,
+        ("q2".into(), false, Some("bad_answer".into()), None)
+    );
+
+    // The poster ends: the project's other live session gets it.
+    let end = json!({"session_id": "poster", "events": [{"type": "end"}]});
+    post(&hub.socket, "/mod/events", end, true).await;
+    send(&mut phone, &answer("q2", "no")).await;
+    assert_eq!(
+        next_queue_result(&mut phone).await,
+        ("q2".into(), true, None, Some("other".into()))
+    );
+    let (_, reply) = post(
+        &hub.socket,
+        "/mod/poll",
+        json!({"session_id": "other"}),
+        true,
+    )
+    .await;
+    assert_eq!(reply["commands"].as_array().unwrap().len(), 1);
+
+    // No live session of the project: refused, and the item stays as it was.
+    let end = json!({"session_id": "other", "events": [{"type": "end"}]});
+    post(&hub.socket, "/mod/events", end, true).await;
+    post_item(&hub, "elsewhere", "d3", "decision", "z").await;
+    let (_, _) = post(
+        &hub.socket,
+        "/mod/hello",
+        queue_hello("gone", "git@h:u/r.git"),
+        true,
+    )
+    .await;
+    let end = json!({"session_id": "gone", "events": [{"type": "end"}]});
+    post(&hub.socket, "/mod/events", end, true).await;
+    post_item(&hub, "gone", "d4", "decision", "w").await;
+    send(&mut phone, &answer("q5", "maybe")).await;
+    assert_eq!(
+        next_queue_result(&mut phone).await,
+        ("q5".into(), false, Some("no_session".into()), None)
+    );
+    let list = review(&hub, "gone", json!({"action": "list"})).await;
+    let d4 = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["key"] == "d4")
+        .unwrap();
+    assert_eq!(d4["answer"], Value::Null);
+    assert_eq!(d4["seen_ms"], Value::Null);
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn the_queue_survives_a_restart_and_follows_the_login() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut device = Device::new(&hub).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        queue_hello("sess-1", "git@h:u/r.git"),
+        true,
+    )
+    .await;
+    post_item(&hub, "sess-1", "k", "problem", "a\nb").await;
+    let (mut ws, _) = device.login(&hub, None).await;
+    let before = next_queue(&mut ws).await;
+    assert_eq!(before.items.len(), 1);
+    send(&mut ws, &ClientMsg::QueueOpened).await;
+    take(&mut ws, 1).await;
+    drop(ws);
+
+    let Hub {
+        handle,
+        state_dir,
+        _dir,
+        ..
+    } = hub;
+    handle.stop().await;
+    assert!(state_dir.join("queue.json").is_file());
+
+    let hub = start_in(_dir, state_dir, Duration::from_secs(1)).await;
+    let (mut ws, _) = device.login(&hub, None).await;
+    let after = next_queue(&mut ws).await;
+    assert_eq!(after.items.len(), 1);
+    assert_eq!(after.items[0].id, "q1");
+    assert_eq!(after.items[0].lines, ["a", "b"]);
+    assert!(after.last_opened_ms.is_some());
+
+    // The counter went on: a new item doesn't reuse the id, and an update of the old key does.
+    post(
+        &hub.socket,
+        "/mod/hello",
+        queue_hello("sess-9", "git@h:u/r.git"),
+        true,
+    )
+    .await;
+    let reply = post_item(&hub, "sess-9", "new", "done", "").await;
+    assert_eq!(reply["item"]["id"], json!("q2"));
+    let reply = post_item(&hub, "sess-9", "k", "problem", "a\nc").await;
+    assert_eq!(reply["item"]["id"], json!("q1"));
+    assert_eq!(reply["item"]["updates"], json!(1));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn an_action_stays_open_until_done_or_closed_and_bad_posts_are_told_why() {
+    use claude_hub::protocol::QueueMark;
+    let hub = start(Duration::from_secs(1)).await;
+    let mut phone = connect(&hub).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        queue_hello("sess-1", "git@h:u/r.git"),
+        true,
+    )
+    .await;
+    take(&mut phone, 2).await;
+    post_item(&hub, "sess-1", "a1", "action", "do it").await;
+    post_item(&hub, "sess-1", "a2", "action", "and this").await;
+    take(&mut phone, 2).await;
+
+    send(&mut phone, &send_mark("q1", QueueMark::Seen)).await;
+    take(&mut phone, 2).await;
+    let list = review(&hub, "sess-1", json!({"action": "list"})).await;
+    assert!(list["items"][0]["seen_ms"].is_number());
+    assert_eq!(list["items"][0]["cleared_ms"], Value::Null);
+    send(&mut phone, &send_mark("q1", QueueMark::Done)).await;
+    take(&mut phone, 2).await;
+    let list = review(&hub, "sess-1", json!({"action": "list"})).await;
+    assert_eq!(list["items"][0]["done_by"], json!("test"));
+
+    let closed = review(&hub, "sess-1", json!({"action": "close", "key": "a2"})).await;
+    assert_eq!(closed["item"]["done_by"], json!("lead"));
+    let msgs = take(&mut phone, 1).await;
+    assert_eq!(changes(&msgs).len(), 1);
+    let again = review(&hub, "sess-1", json!({"action": "close", "key": "zz"})).await;
+    assert_eq!(again["error"], json!("unknown_item"));
+
+    let bad = review(
+        &hub,
+        "sess-1",
+        json!({"action": "post", "key": "", "kind": "done", "title": "t"}),
+    )
+    .await;
+    assert_eq!(
+        (bad["known"].clone(), bad["error"].clone()),
+        (json!(true), json!("bad_request"))
+    );
+    let bad = review(
+        &hub,
+        "sess-1",
+        json!({"action": "post", "key": "k", "kind": "mystery", "title": "t"}),
+    )
+    .await;
+    assert_eq!(bad["error"], json!("unknown_kind"));
     hub.handle.stop().await;
 }

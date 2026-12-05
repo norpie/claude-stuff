@@ -38,13 +38,15 @@ pub mod start;
 pub mod tls;
 pub mod usage;
 
+use self::queue::{Post, Queue};
 use self::start::{StartConfig, Starts};
 use self::usage::UsageConfig;
 use crate::history::Anchors;
 use crate::pairing::Fingerprint;
 use crate::protocol::{
     AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello, HubInfo,
-    ModEvent, ModReply, NotifyReply, NotifyRequest, StartInfo, UsageInfo,
+    ModEvent, ModReply, NotifyReply, NotifyRequest, QueueItem, QueueProject, ReviewAction,
+    ReviewReply, ReviewRequest, ServerMsg, StartInfo, UsageInfo,
 };
 use crate::state::{Numbered, State};
 use crate::title::TitleReader;
@@ -174,11 +176,33 @@ struct Shared {
     launching: tokio::sync::Mutex<()>,
     /// The latest usage reading, to every client.
     usage: watch::Sender<UsageInfo>,
+    /// The review queue. Lock order: `state`, then `queue`.
+    queue: Mutex<Queue>,
+    queue_path: PathBuf,
+    /// `ServerMsg::QueueChanged`, to every client; sent with both locks held.
+    queue_tx: broadcast::Sender<ServerMsg>,
 }
 
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn queue(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Saves the queue and tells every client what changed. Called with the state and queue locks
+    /// held, so `catch_up`, which takes both, misses and repeats nothing. A failed save is logged.
+    fn publish_queue(&self, queue: &Queue, items: Vec<QueueItem>, removed: Vec<String>) {
+        if let Err(e) = queue.save(&self.queue_path) {
+            eprintln!("queue: can't save {}: {e:#}", self.queue_path.display());
+        }
+        let _ = self.queue_tx.send(ServerMsg::QueueChanged {
+            items,
+            removed,
+            last_opened_ms: queue.last_opened_ms(),
+        });
     }
 
     fn devices(&self) -> MutexGuard<'_, Devices> {
@@ -365,6 +389,8 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     let tls = keys.server_config()?;
     let devices_path = config.state_dir.join("clients.json");
     let devices = Devices::load(&devices_path)?;
+    let queue_path = config.state_dir.join("queue.json");
+    let queue = Queue::load(&queue_path, now_ms());
 
     let mod_listener = bind_socket(&config.socket).await?;
     let tcp = TcpListener::bind(config.listen)
@@ -385,6 +411,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
             "clear",
             "notifications",
             "tool_image",
+            "queue",
         ]
         .map(String::from)
         .to_vec(),
@@ -421,6 +448,9 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         starts_tx: broadcast::channel(BROADCAST_CAPACITY).0,
         launching: tokio::sync::Mutex::new(()),
         usage: watch::channel(first_usage).0,
+        queue: Mutex::new(queue),
+        queue_path,
+        queue_tx: broadcast::channel(BROADCAST_CAPACITY).0,
     });
     eprintln!("mod socket {}", config.socket.display());
     eprintln!(
@@ -434,6 +464,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         .route("/mod/poll", post(mod_poll))
         .route("/mod/ask", post(mod_ask))
         .route("/mod/notify", post(mod_notify))
+        .route("/mod/review", post(mod_review))
         .route("/admin/pair", post(admin::pair))
         .route("/admin/clients", get(admin::clients))
         .route("/admin/revoke", post(admin::revoke))
@@ -747,6 +778,97 @@ async fn mod_notify(
     Ok(Json(reply))
 }
 
+/// An item as the log names it.
+fn describe(item: &QueueItem) -> String {
+    format!("{:?} {:?} in {}", item.kind, item.key, item.project.name)
+}
+
+async fn mod_review(
+    AxumState(sh): AxumState<Arc<Shared>>,
+    body: Bytes,
+) -> Result<Json<ReviewReply>, ApiError> {
+    let req: ReviewRequest = parse(&body)?;
+    let now = now_ms();
+    let mut state = sh.state();
+    let Some(info) = state.session_info(&req.session_id) else {
+        return Ok(Json(ReviewReply::default()));
+    };
+    let project = QueueProject::of(info);
+    let machine = info.machine.clone();
+    let mut queue = sh.queue();
+    let mut reply = ReviewReply {
+        known: true,
+        ..Default::default()
+    };
+    match req.action {
+        ReviewAction::Post {
+            key,
+            kind,
+            title,
+            text,
+            links,
+            default,
+            options,
+        } => {
+            let post = Post {
+                key,
+                kind,
+                title,
+                text,
+                links,
+                default,
+                options,
+            };
+            match queue.post(project, &req.session_id, &machine, post, now) {
+                Ok((item, new)) => {
+                    eprintln!(
+                        "queue {} {} {}",
+                        item.id,
+                        if new { "posted" } else { "updated" },
+                        describe(&item)
+                    );
+                    let out = state.review_raise(&item, now);
+                    sh.publish(out);
+                    sh.publish_queue(&queue, vec![item.clone()], Vec::new());
+                    reply.item = Some(item);
+                }
+                Err(e) => reply.error = Some(e.as_str().to_string()),
+            }
+        }
+        ReviewAction::List => {
+            reply.items = queue.list(&project.id);
+            reply.last_opened_ms = queue.last_opened_ms();
+        }
+        ReviewAction::Close { key } => match queue.close(&project.id, &key, now) {
+            Ok(item) => {
+                eprintln!("queue {} closed {}", item.id, describe(&item));
+                let out = state.review_withdraw(&item.id, "seen");
+                sh.publish(out);
+                sh.publish_queue(&queue, vec![item.clone()], Vec::new());
+                reply.item = Some(item);
+            }
+            Err(e) => reply.error = Some(e.as_str().to_string()),
+        },
+    }
+    Ok(Json(reply))
+}
+
+/// Drops the queue's expired history and tells the clients.
+fn expire_queue(sh: &Shared) {
+    let mut state = sh.state();
+    let mut queue = sh.queue();
+    let removed = queue.expire(now_ms());
+    if removed.is_empty() {
+        return;
+    }
+    eprintln!("queue dropped {}", removed.join(" "));
+    for id in &removed {
+        let out = state.review_withdraw(id, "seen");
+        sh.publish(out);
+    }
+    sh.publish_queue(&queue, Vec::new(), removed);
+}
+
 async fn sweep_loop(sh: Arc<Shared>) {
     let mut tick = tokio::time::interval(SWEEP_EVERY);
     loop {
@@ -757,6 +879,7 @@ async fn sweep_loop(sh: Arc<Shared>) {
             sh.publish(out);
             sh.publish_commands(&mut state);
         }
+        expire_queue(&sh);
         let dir = sh.images_dir.clone();
         let _ = tokio::task::spawn_blocking(move || {
             images::cleanup(&dir, std::time::SystemTime::now(), images::KEEP);

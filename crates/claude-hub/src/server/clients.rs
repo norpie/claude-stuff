@@ -20,8 +20,8 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 use super::{Shared, images, now_ms, projects, short, start};
 use crate::history::{self, HistoryError, Page};
 use crate::protocol::{
-    Action, ClientMsg, CommandInfo, CommandStatus, HistoryPage, ImageData, Resume, ServerMsg,
-    SlashCommandList,
+    Action, ClientMsg, CommandInfo, CommandStatus, HistoryPage, ImageData, QueueAnswer, QueueKind,
+    QueueList, QueueMark, Resume, ServerMsg, SlashCommandList,
 };
 use crate::state::Numbered;
 
@@ -230,15 +230,18 @@ struct CatchUp {
     msgs: Vec<ServerMsg>,
     rx: broadcast::Receiver<Numbered>,
     commands: broadcast::Receiver<CommandInfo>,
+    queue: broadcast::Receiver<ServerMsg>,
     seq: u64,
     how: String,
 }
 
 /// What a client gets after `Welcome`: a replay when it can have one, else a snapshot, then the
-/// recent commands. Taken under the state lock together with the subscriptions, so no event or
-/// command change is lost or repeated.
+/// recent commands and the review queue. Taken under the state and queue locks together with the
+/// subscriptions, so no event, command or queue change is lost or repeated.
 fn catch_up(sh: &Shared, device_id: &str, resume: Option<Resume>) -> CatchUp {
     let state = sh.state();
+    let queue = sh.queue();
+    let queue_rx = sh.queue_tx.subscribe();
     let commands = sh.commands_tx.subscribe();
     let recent = state
         .recent_commands(now_ms())
@@ -253,12 +256,21 @@ fn catch_up(sh: &Shared, device_id: &str, resume: Option<Resume>) -> CatchUp {
             .into_iter()
             .chain(recent)
             .chain(std::iter::once(watching))
+            .chain(std::iter::once(queue_list(&queue)))
             .collect(),
         rx,
         commands,
+        queue: queue_rx,
         seq,
         how,
     }
+}
+
+fn queue_list(queue: &super::queue::Queue) -> ServerMsg {
+    ServerMsg::Queue(QueueList {
+        items: queue.items(),
+        last_opened_ms: queue.last_opened_ms(),
+    })
 }
 
 fn events_catch_up(
@@ -477,7 +489,122 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
             }
             None
         }
+        Ok(ClientMsg::QueueMark { item_id, mark }) => {
+            Some(queue_mark(sh, item_id, mark, device_name))
+        }
+        Ok(ClientMsg::QueueOpened) => {
+            let _state = sh.state();
+            let mut queue = sh.queue();
+            queue.opened(now_ms());
+            eprintln!("queue opened by {device_name}");
+            sh.publish_queue(&queue, Vec::new(), Vec::new());
+            None
+        }
+        Ok(ClientMsg::QueueAnswer { item_id, text }) => {
+            Some(queue_answer(sh, item_id, text, device_name))
+        }
         _ => None,
+    }
+}
+
+fn queue_result(item_id: String, refused: Option<&str>, session_id: Option<String>) -> ServerMsg {
+    ServerMsg::QueueResult {
+        item_id,
+        accepted: refused.is_none(),
+        reason: refused.map(str::to_string),
+        session_id,
+    }
+}
+
+fn queue_mark(sh: &Shared, item_id: String, mark: QueueMark, device_name: &str) -> ServerMsg {
+    let now = now_ms();
+    let mut state = sh.state();
+    let mut queue = sh.queue();
+    match queue.mark(&item_id, mark, device_name, now) {
+        Ok(item) => {
+            let what = match mark {
+                QueueMark::Seen => "seen",
+                QueueMark::Back => "back",
+                QueueMark::Done => "done",
+            };
+            eprintln!("queue {} {what} by {device_name}", item.id);
+            if mark != QueueMark::Back {
+                let out = state.review_withdraw(&item.id, "seen");
+                sh.publish(out);
+            }
+            sh.publish_queue(&queue, vec![item], Vec::new());
+            queue_result(item_id, None, None)
+        }
+        Err(e) => {
+            eprintln!(
+                "queue {item_id} mark from {device_name} refused: {}",
+                e.as_str()
+            );
+            queue_result(item_id, Some(e.as_str()), None)
+        }
+    }
+}
+
+/// Sends the answer to a decision to a session of its project as a prompt and keeps it on the item.
+fn queue_answer(sh: &Shared, item_id: String, text: String, device_name: &str) -> ServerMsg {
+    let now = now_ms();
+    let mut state = sh.state();
+    let mut queue = sh.queue();
+    let refuse = |item_id: String, reason: &str| {
+        eprintln!("queue {item_id} answer from {device_name} refused: {reason}");
+        queue_result(item_id, Some(reason), None)
+    };
+    let Some(item) = queue.get(&item_id) else {
+        return refuse(item_id, "unknown_item");
+    };
+    let text = text.trim().to_string();
+    if item.kind != QueueKind::Decision {
+        return refuse(item_id, "not_decision");
+    }
+    if text.is_empty() || text.chars().count() > 4000 {
+        return refuse(item_id, "bad_answer");
+    }
+    let Some(target) = state.answer_target(&item.project.id, &item.session_id) else {
+        return refuse(item_id, "no_session");
+    };
+    let prompt = format!(
+        "The user answered your review item {} ({:?}): {text}",
+        item.key, item.title
+    );
+    let action = Action::Prompt {
+        text: prompt,
+        images: Vec::new(),
+    };
+    let command_id = format!("queue-{item_id}-{now}");
+    match state.command(&target, &command_id, action, device_name, now) {
+        Ok((sent, _)) if sent.status != CommandStatus::Refused => {}
+        Ok((sent, _)) => {
+            let reason = sent.reason.unwrap_or_else(|| "refused".to_string());
+            sh.publish_commands(&mut state);
+            return refuse(item_id, &reason);
+        }
+        Err(e) => return refuse(item_id, e.as_str()),
+    }
+    sh.publish_commands(&mut state);
+    let answer = QueueAnswer {
+        text,
+        by: device_name.to_string(),
+        at_ms: now,
+        session_id: Some(target.clone()),
+    };
+    match queue.set_answer(&item_id, answer, now) {
+        Ok(item) => {
+            eprintln!(
+                "queue {} answered by {device_name} to {}",
+                item.id,
+                short(&target)
+            );
+            let out = state.review_withdraw(&item.id, "seen");
+            sh.publish(out);
+            sh.publish_queue(&queue, vec![item], Vec::new());
+            queue_result(item_id, None, Some(target))
+        }
+        Err(e) => refuse(item_id, e.as_str()),
     }
 }
 
@@ -826,6 +953,7 @@ async fn session(
         msgs: initial,
         mut rx,
         mut commands,
+        queue: mut queue_rx,
         seq: mut last,
         how,
     } = catch_up(&sh, &device_id, resume);
@@ -912,6 +1040,25 @@ async fn session(
                         if !send(&mut ws, &ServerMsg::Command(c)).await {
                             break;
                         }
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+            change = queue_rx.recv() => match change {
+                Ok(msg) => {
+                    if !send(&mut ws, &msg).await {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let fresh = {
+                        let _state = sh.state();
+                        let queue = sh.queue();
+                        queue_rx = sh.queue_tx.subscribe();
+                        queue_list(&queue)
+                    };
+                    if !send(&mut ws, &fresh).await {
+                        break;
                     }
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
