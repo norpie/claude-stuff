@@ -54,4 +54,81 @@ Nothing yet.
 
 ## Steps
 
+Written 2026-12-05 by the worker. The facts each step rests on are in "Findings" below.
+
+1. **Crate, tuidom dependency, nix package.** `crates/claude-tui` (binary `claude-tui`, `edition.workspace`,
+   `[lints] workspace = true`). Root `Cargo.toml` `[workspace.dependencies]` gains `tuidom`, `tuidom-ui` and
+   `tuidom-components` as git dependencies on `https://github.com/norpie/tuidom` at rev
+   `5fdc7e09b41545947da1921943188d488db18683` (origin/main as of 12:30), and `unicode-width`. `claude-tui`
+   depends on `claude-hub` with `default-features = false` (client, pairing, protocol only), `clap`, `anyhow`,
+   `tokio`, `serde_json`, the three tuidom crates; dev-dependencies `claude-hub` with its default (`server`)
+   features, `tuidom-ui` with `features = ["testing"]`, `tempfile`, `serde_json`. `main.rs` parses `claude-tui
+   [--dir <hubs dir>]` and does nothing else yet. `nix/claude-tui.nix` modelled on `nix/claude-notify.nix`
+   with `cargoLock.outputHashes` for the tuidom git crates; `flake.nix` gains `claude-tui` in `packages` and
+   `checks`. Files: `Cargo.toml`, `Cargo.lock`, `crates/claude-tui/**`, `nix/claude-tui.nix`, `flake.nix`.
+   Check: the lint, `cargo build -p claude-tui`, `nix build .#claude-tui`.
+2. **The board model.** `src/board.rs`, pure (no tuidom, no tokio): `Board` holds every hub by hub id
+   (`machine`, `status`: connecting / connected(address) / down { since_ms, error } / refused(reason), its
+   sessions). `Board::apply(hub_id, &Update, now_ms)` folds `claude_hub::client::Update`s in: `Snapshot`
+   replaces that hub's sessions (info, agents, open question ids); `Event::SessionUpdated`,
+   `SessionRemoved`, `AgentUpdated`, `Turn` (agent busy), `QuestionOpened`, `QuestionClosed`; other events and
+   messages change nothing. `Disconnected` and `Refused` mark the hub down/refused (keeping `since_ms` from the
+   first failure) and keep its sessions, flagged stale. `Board::rows()` gives the display rows: one per
+   session not ended, sorted by project, then machine, then first seen; each with project (as
+   `claude-app`'s `board::project_name`: repo folder, a `.claude/worktrees/` path counts as its repo),
+   branch, machine, name, state, and its running agents (no `ended_ms`), each with type, description and
+   busy. State: `stale` when the hub isn't connected, else `ended`, else `away` (not connected), else
+   `waiting` (open questions), else `busy` (main or any agent busy), else `idle`. `Board::ended_count()`.
+   `Board::hubs()` for the hubs strip. Files: `crates/claude-tui/src/board.rs`, `src/main.rs` (mod line).
+   Check: unit tests for each event kind, a snapshot replacing old sessions, a down hub keeping stale rows,
+   a reconnect clearing `down`, the state order, and the project name; the lint.
+3. **Pairing and connections.** `src/hubs.rs`: credentials as one file per hub, `<dir>/<hub_id>.json`
+   (`Credentials::save`/`load`, hub id checked as `claude-app`'s `Hubs::path_of` does); the default dir is
+   `$XDG_DATA_HOME/claude-tui/hubs` (else `~/.local/share/claude-tui/hubs`). `pair(dir, payload, name)`:
+   `Pairing::parse`, `client::pair`, save, return the `Client` built `with_connection`. `load_all(dir)`:
+   a `Client::new` per readable file with a save callback to its own path, plus the files it couldn't read.
+   `connect(board: Signal<Board>, client)` spawns a task that loops on `client.next()` and writes
+   `board.update(|b| b.apply(..))`, ending after `Refused`. `main.rs`: subcommand `claude-tui pair
+   '<payload>' [--name <device name>]` (default `tui@<hostname>`, hostname from
+   `/proc/sys/kernel/hostname`) pairs, saves and prints `paired as <name> with <machine>`; `claude-tui
+   hubs` lists the saved hubs (machine, hub id, addresses). Files: `src/hubs.rs`, `src/main.rs`. Check: a
+   test in `tests/` that starts a temp hub (as `crates/claude-hub/tests/serve.rs` does: `serve_with_projects`,
+   `/admin/pair` over the unix socket), pairs through `hubs::pair` into a temp dir, then `load_all` finds
+   one hub and its client logs in; the lint.
+4. **The TUI.** `src/ui.rs`, tuidom-ui with `tuidom-components` (theme installed): a title line
+   (`claude-tui`, `N sessions`, ended count), a hubs strip (each hub: machine and `connected`, `connecting`,
+   `unreachable since HH:MM (error)` or `refused (reason): pair again`), a column header and the board
+   rows: one line per session (project, branch, machine, state, name, cut to fit with `unicode-width`), one
+   indented line per running agent (type, description, `busy`/`idle`); stale rows dimmed
+   (`--muted-foreground`). Selection over all session and agent lines on a `virtual_list` (List has no vim
+   keys): `j`/`k`/Down/Up, `g`/`G`/Home/End, Ctrl-d/Ctrl-u half a page, kept in view with
+   `virtual_list_ref().scroll_into_view`; Enter does nothing yet. A `StatusBar` with key hints.
+   `CommandPalette` on `:` and Ctrl-P with `Quit` and `Reconnect all`; `q` quits; `?` opens `KeyHelp`. An
+   empty board says `No hub paired: run claude-tui pair '<payload from claude-hub pair>'` or `Nothing
+   running`. `main.rs` with no subcommand: load the hubs, start `App`, connect each. Files: `src/ui.rs`,
+   `src/main.rs`, `tests/board.rs`. Check: headless tests (`Harness`, multi-thread tokio test, waiting on the
+   screen with a deadline) against temp hubs: a session posted through `/mod/hello` before the TUI starts
+   shows from the snapshot; a `/mod/events` batch with an agent shows the agent line; an `end` event takes
+   the row off; two hubs with different machine names both show; stopping one hub shows it unreachable
+   while the other's sessions stay live; `j`/`k` move the selection; the lint and full tests.
+5. **Docs and the real run.** `docs/code.md` gets the crate's entry. The worker (not the coder) pairs with
+   jupiter's own hub as `tui@jupiter` (mars is offline; the lead agreed 12:38) and runs `claude-tui` in a
+   detached tmux session, captures the screen with `tmux capture-pane -p`, and records it in Findings.
+   Check: the capture shows the live sessions; `nix build .#claude-tui`.
+
+Builder: steps 1-4 write code, so a `coder` builds them, step by step, in one worktree; step 5's doc entry
+and the run stay with the worker.
+
 ## Findings
+
+- 12:38 This session runs on jupiter; mars is offline (tailscale last seen 13h ago, ssh times out). The lead
+  agreed: the real run is on jupiter, paired with jupiter's hub as `tui@jupiter`; pairing with mars is left
+  to the lead and the user.
+- The client side needs nothing new from `claude-hub`: `client` (`pair`, `Credentials`, `Client`, `Update`)
+  and `protocol` and `pairing` are public and build without the `server` feature.
+- Ended sessions: the hub removes a session (`SessionRemoved`) only an hour after it goes quiet
+  (`REMOVE_AFTER_MS`), so the board leaves out ended ones itself and counts them; the test for a session's
+  end uses the `end` event, and `SessionRemoved` is unit-tested in the model.
+- tuidom `List` has no vim keys and its selection-scroll is internal, so the board uses `virtual_list`
+  directly. tuidom at `5fdc7e0` is origin/main.
+
