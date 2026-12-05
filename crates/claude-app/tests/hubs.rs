@@ -1257,3 +1257,238 @@ async fn a_question_is_posted_with_buttons_and_answered_from_it() {
     assert_eq!(cancels(&changes), [tag.as_str()]);
     hub.handle.stop().await;
 }
+
+fn queue_hello(id: &str, remote: &str) -> Value {
+    json!({"session_id": id, "cwd": "/work/project", "repo_root": "/work/project",
+           "repo_remote": remote, "branch": "main", "mod_version": "0.1.0", "started_ms": 1,
+           "commands": true})
+}
+
+const REMOTE: &str = "ssh://host/u/proj.git";
+
+/// Posts a review item as the session; returns the item's id.
+async fn post_item(hub: &Hub, session: &str, key: &str, kind: &str) -> String {
+    let reply = post(
+        &hub.socket,
+        "/mod/review",
+        json!({"session_id": session, "action": "post", "key": key, "kind": kind,
+               "title": format!("title {key}"), "text": "some text"}),
+    )
+    .await;
+    reply["item"]["id"].as_str().unwrap().to_string()
+}
+
+async fn paired_with_queue(dir: &Path) -> (Hub, Arc<Hubs>, String) {
+    let hub = start_hub(dir, "127.0.0.1:0".parse().unwrap()).await;
+    let hubs = Hubs::new(dir.join("app"), "test".into());
+    hubs.pair(&payload(&hub).await).await.unwrap();
+    let hub_id = hub.handle.hub_id.clone();
+    wait_for(&hubs, "connected", connected).await;
+    (hub, hubs, hub_id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decision_is_answered_and_greys_out_when_its_session_ends() {
+    use claude_hub::protocol::QueueMark;
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, hubs, hub_id) = paired_with_queue(dir.path()).await;
+    post(&hub.socket, "/mod/hello", queue_hello("s1", REMOTE)).await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+
+    let d1 = post_item(&hub, "s1", "d1", "decision").await;
+    let view = wait_for(&hubs, "the item", |v| v.queue.unseen.len() == 1).await;
+    let item = &view.queue.unseen[0];
+    assert_eq!(item.item.id, d1);
+    assert_eq!(item.project_name, "proj");
+    assert_eq!(item.hub_id, hub_id);
+    assert_eq!(item.hub_machine, "testbox");
+    assert!(item.can_answer);
+
+    assert!(hubs.queue_answer(&hub_id, &d1, "   ").is_err());
+    assert!(hubs.queue_answer(&hub_id, &d1, &"x".repeat(4001)).is_err());
+    assert!(hubs.queue_answer(&hub_id, "nope", "yes").is_err());
+    assert!(hubs.queue_answer("nope", &d1, "yes").is_err());
+    assert!(hubs.queue_mark(&hub_id, "nope", QueueMark::Seen).is_err());
+
+    hubs.queue_answer(&hub_id, &d1, "  yes  ").unwrap();
+    let start = Instant::now();
+    let prompt = loop {
+        let reply = post(&hub.socket, "/mod/poll", json!({"session_id": "s1"})).await;
+        if let Some(c) = reply["commands"].as_array().and_then(|c| c.first()) {
+            break c["text"].as_str().unwrap().to_string();
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "no prompt");
+    };
+    assert_eq!(
+        prompt,
+        "The user answered your review item d1 (\"title d1\"): yes"
+    );
+    let view = wait_for(&hubs, "the answer in history", |v| {
+        v.queue.unseen.is_empty() && v.queue.history.len() == 1
+    })
+    .await;
+    let done = &view.queue.history[0];
+    assert_eq!(done.item.answer.as_ref().unwrap().text, "yes");
+    assert_eq!(done.pending, None);
+
+    // The session ends: the next decision can't be answered, and the hub says so.
+    let d2 = post_item(&hub, "s1", "d2", "decision").await;
+    wait_for(&hubs, "the second item", |v| v.queue.unseen.len() == 1).await;
+    post(
+        &hub.socket,
+        "/mod/events",
+        json!({"session_id": "s1", "events": [{"type": "end"}]}),
+    )
+    .await;
+    let view = wait_for(&hubs, "the grey item", |v| {
+        v.queue.unseen.len() == 1 && !v.queue.unseen[0].can_answer
+    })
+    .await;
+    assert_eq!(view.queue.unseen[0].item.id, d2);
+    hubs.queue_answer(&hub_id, &d2, "maybe").unwrap();
+    let view = wait_for(&hubs, "the refusal", |v| {
+        v.queue.unseen.first().is_some_and(|i| i.refused.is_some())
+    })
+    .await;
+    let refused = &view.queue.unseen[0];
+    assert_eq!(refused.refused.as_deref(), Some("refused: no_session"));
+    assert_eq!(refused.pending, None);
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn marks_move_items_between_the_lists_and_opening_is_throttled() {
+    use claude_hub::protocol::QueueMark;
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, hubs, hub_id) = paired_with_queue(dir.path()).await;
+    post(&hub.socket, "/mod/hello", queue_hello("s1", REMOTE)).await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+    let note = post_item(&hub, "s1", "n", "done").await;
+    let act = post_item(&hub, "s1", "a", "action").await;
+    let other = post_item(&hub, "s1", "o", "done").await;
+    let view = wait_for(&hubs, "three items", |v| v.queue.unseen.len() == 3).await;
+    let ids: Vec<_> = view
+        .queue
+        .unseen
+        .iter()
+        .map(|i| i.item.id.clone())
+        .collect();
+    assert_eq!(ids, [note.clone(), act.clone(), other.clone()]);
+
+    hubs.queue_mark(&hub_id, &note, QueueMark::Seen).unwrap();
+    wait_for(&hubs, "the note in history", |v| {
+        v.queue.history.len() == 1 && v.queue.unseen.len() == 2
+    })
+    .await;
+    hubs.queue_mark(&hub_id, &act, QueueMark::Seen).unwrap();
+    wait_for(&hubs, "the action open", |v| {
+        v.queue.open.len() == 1 && v.queue.open[0].pending.is_none()
+    })
+    .await;
+    hubs.queue_mark(&hub_id, &act, QueueMark::Done).unwrap();
+    let view = wait_for(&hubs, "the action done", |v| {
+        v.queue.open.is_empty()
+            && v.queue.history.len() == 2
+            && v.queue.history[0].pending.is_none()
+    })
+    .await;
+    assert_eq!(view.queue.history[0].item.id, act);
+    hubs.queue_mark(&hub_id, &other, QueueMark::Back).unwrap();
+    wait_for(&hubs, "no pending marks", |v| {
+        v.queue.unseen.len() == 1 && v.queue.unseen[0].pending.is_none()
+    })
+    .await;
+    // A mark the hub refuses shows as a refusal.
+    hubs.queue_mark(&hub_id, &other, QueueMark::Done).unwrap();
+    let view = wait_for(&hubs, "the refusal", |v| {
+        v.queue.unseen.first().is_some_and(|i| i.refused.is_some())
+    })
+    .await;
+    assert_eq!(
+        view.queue.unseen[0].refused.as_deref(),
+        Some("refused: not_action")
+    );
+
+    assert_eq!(hubs.view().queue.last_opened_ms, None);
+    hubs.queue_opened(1_000_000);
+    let first = wait_for(&hubs, "opened", |v| v.queue.last_opened_ms.is_some())
+        .await
+        .queue
+        .last_opened_ms;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    hubs.queue_opened(1_010_000);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(hubs.view().queue.last_opened_ms, first);
+    hubs.queue_opened(1_070_000);
+    wait_for(&hubs, "opened again", |v| v.queue.last_opened_ms != first).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn review_notifications_post_and_quiet_hours_hold_them() {
+    use claude_app_lib::settings::{Quiet, Settings};
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, hubs, hub_id) = paired_with_queue(dir.path()).await;
+    post(&hub.socket, "/mod/hello", queue_hello("s1", REMOTE)).await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+    let at = |h: u32, m: u32| h * 60 + m;
+
+    let bad = Quiet {
+        on: true,
+        start: "25:00".into(),
+        end: "06:00".into(),
+    };
+    assert!(hubs.set_settings(Settings { quiet: bad }).is_err());
+    hubs.set_settings(Settings {
+        quiet: Quiet::new(true, "22:00", "06:00").unwrap(),
+    })
+    .unwrap();
+    assert_eq!(hubs.settings().quiet.start, "22:00");
+    assert!(dir.path().join("settings.json").exists());
+
+    // Outside the window the review notification is posted, opening its item.
+    hubs.set_clock(Some(at(12, 0)));
+    let p1 = post_item(&hub, "s1", "p1", "problem").await;
+    let changes = wait_changes(&hubs, "the review post", |c| !posts(c).is_empty()).await;
+    let p = posts(&changes)[0];
+    assert_eq!(p.kind, "review");
+    assert_eq!(p.link, format!("claude-app://queue/{hub_id}/{p1}"));
+
+    // Inside it isn't posted: the notify after it is, and nothing else.
+    hubs.set_clock(Some(at(23, 0)));
+    post_item(&hub, "s1", "p2", "problem").await;
+    post(
+        &hub.socket,
+        "/mod/notify",
+        json!({"session_id": "s1", "title": "after", "text": "x"}),
+    )
+    .await;
+    let changes = wait_changes(&hubs, "the notify", |c| !posts(c).is_empty()).await;
+    let posted: Vec<_> = posts(&changes)
+        .iter()
+        .map(|p| (p.kind.as_str(), p.title.as_str()))
+        .collect();
+    assert_eq!(posted, [("notify", "after")]);
+    wait_for(&hubs, "two unseen", |v| v.queue.unseen.len() == 2).await;
+
+    // At the end one notification counts what is still unseen, once.
+    hubs.quiet_tick(at(5, 59));
+    assert!(hubs.take_notification_changes().is_empty());
+    hubs.quiet_tick(at(6, 0));
+    let changes = hubs.take_notification_changes();
+    let [Change::Post(count)] = changes.as_slice() else {
+        panic!("{changes:#?}");
+    };
+    assert_eq!(count.tag, "queue/quiet");
+    assert_eq!(count.kind, "review");
+    assert_eq!(count.title, "2 items to review");
+    assert_eq!(count.link, "claude-app://queue");
+    assert!(count.at_ms > 0);
+    hubs.quiet_tick(at(6, 1));
+    assert!(hubs.take_notification_changes().is_empty());
+
+    // Opening the queue takes it down.
+    hubs.queue_opened(5_000_000);
+    assert_eq!(cancels(&hubs.take_notification_changes()), ["queue/quiet"]);
+    hub.handle.stop().await;
+}

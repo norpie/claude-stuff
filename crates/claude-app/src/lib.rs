@@ -18,12 +18,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use claude_hub::protocol::{
-    Action, Answers, FolderCreated, FolderListing, ProjectList, ProjectSessions, SlashCommandList,
-    StartOptions, ToolImageRef,
+    Action, Answers, FolderCreated, FolderListing, ProjectList, ProjectSessions, QueueMark,
+    SlashCommandList, StartOptions, ToolImageRef,
 };
 use tauri::{Emitter, Manager, State};
 
 use crate::hubs::{BoardView, Hubs, TranscriptKey};
+use crate::settings::Settings;
 
 /// Updates closer together than this go to the page as one.
 const EMIT_EVERY: Duration = Duration::from_millis(100);
@@ -236,6 +237,52 @@ fn usage(hubs: State<'_, Arc<Hubs>>) -> usage::UsageView {
     hubs.usage()
 }
 
+/// Marks a review item `seen`, `back` or `done`.
+#[tauri::command]
+fn queue_mark(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    item_id: String,
+    mark: QueueMark,
+) -> Result<(), String> {
+    hubs.queue_mark(&hub_id, &item_id, mark)
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Answers a decision in the review queue.
+#[tauri::command]
+fn queue_answer(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    item_id: String,
+    text: String,
+) -> Result<(), String> {
+    hubs.queue_answer(&hub_id, &item_id, &text)
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// The page shows the review queue.
+#[tauri::command]
+fn queue_opened(hubs: State<'_, Arc<Hubs>>) {
+    hubs.queue_opened(now_ms());
+}
+
+#[tauri::command]
+fn settings(hubs: State<'_, Arc<Hubs>>) -> Settings {
+    hubs.settings()
+}
+
+#[tauri::command]
+fn set_settings(hubs: State<'_, Arc<Hubs>>, settings: Settings) -> Result<(), String> {
+    hubs.set_settings(settings).map_err(|e| format!("{e:#}"))
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 #[tauri::command]
 fn take_link(link: State<'_, PendingLink>) -> Option<String> {
     link.0.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -259,6 +306,10 @@ pub fn run() {
                 None => app.path().app_data_dir()?,
             };
             keepalive::log(&format!("setup, data in {}", data_dir.display()));
+            keepalive::log(&format!(
+                "quiet hours use the zone {}",
+                hubs::local_zone_name()
+            ));
             let hubs = Hubs::new(hubs::hubs_dir(&data_dir), hubs::device_name());
             app.manage(Arc::clone(&hubs));
             listen_for_links(app)?;
@@ -270,9 +321,15 @@ pub fn run() {
                 let mut paired = !hubs.view().hubs.is_empty();
                 keepalive::keep_connected(&handle, paired).await;
                 let mut last = String::new();
+                let mut minute = tokio::time::interval(Duration::from_secs(60));
                 loop {
-                    hubs.changed().await;
-                    tokio::time::sleep(EMIT_EVERY).await;
+                    tokio::select! {
+                        () = hubs.changed() => {
+                            tokio::time::sleep(EMIT_EVERY).await;
+                        }
+                        _ = minute.tick() => {}
+                    }
+                    hubs.quiet_tick_now();
                     notifier::show(&handle, hubs.take_notification_changes()).await;
                     if hubs.take_board_change() {
                         let view = hubs.view();
@@ -335,6 +392,11 @@ pub fn run() {
             tool_image,
             hub_of_session,
             usage,
+            queue_mark,
+            queue_answer,
+            queue_opened,
+            settings,
+            set_settings,
             take_link,
         ])
         .run(tauri::generate_context!())

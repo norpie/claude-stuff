@@ -12,7 +12,7 @@ use claude_hub::client::{self, Client, Credentials, Update};
 use claude_hub::pairing::Pairing;
 use claude_hub::protocol::{
     Action, Answers, ClientMsg, FolderCreated, FolderListing, ProjectList, ProjectSessions,
-    ServerMsg, SlashCommandList, StartOptions, ToolImageRef,
+    QueueMark, ServerMsg, SlashCommandList, StartOptions, ToolImageRef,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
@@ -20,7 +20,9 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
 use crate::board::{self, HubBoard, HubKey, InboxItem, OlderAsk, SessionView, TranscriptHead};
-use crate::notifications::{Change, Shown};
+use crate::notifications::{Change, QUIET_TAG, Shown};
+use crate::queue::{self, HubQueue, QueueSource, QueueView};
+use crate::settings::{Held, Quiet, Settings};
 use crate::starts::{StartView, Starts, Waiting, Want};
 use crate::transcript::{Item, markdown_html};
 use crate::usage::{self, HubUsage, Reading, UsageView};
@@ -69,6 +71,7 @@ struct Hub {
     run_id: Option<String>,
     /// The sessions the hub says this device watches.
     watching: Vec<String>,
+    queue: HubQueue,
 }
 
 /// How a notification's question is answered.
@@ -101,6 +104,8 @@ pub struct BoardView {
     pub inbox: Vec<InboxItem>,
     /// This app's starts on each hub, oldest first.
     pub starts: Vec<StartView>,
+    /// The review queue merged across the hubs.
+    pub queue: QueueView,
 }
 
 /// A conversation: a session's own (`agent_id` None) or one of its agents'.
@@ -171,12 +176,24 @@ pub struct Hubs {
     foreground: AtomicBool,
     /// Makes this app's command ids unique within a millisecond.
     command_counter: AtomicU64,
+    settings: Mutex<Settings>,
+    held: Mutex<Held>,
+    /// A minute of the day standing in for the clock, for tests.
+    clock: Mutex<Option<u32>>,
+    /// When `QueueOpened` was last sent, to send it at most once a minute.
+    opened_sent_ms: Mutex<Option<u64>>,
+    /// The count notification is showing.
+    quiet_standing: AtomicBool,
 }
+
+/// `QueueOpened` goes out at most this often.
+const OPENED_EVERY_MS: u64 = 60_000;
 
 impl Hubs {
     /// `dir` holds one credentials file per hub, `<hub id>.json`.
     pub fn new(dir: PathBuf, device_name: String) -> Arc<Hubs> {
         let shown = Shown::load(&dir.with_file_name("notifications.json"));
+        let settings = Settings::load(&dir.with_file_name("settings.json"));
         Arc::new(Hubs {
             dir,
             device_name,
@@ -191,6 +208,11 @@ impl Hubs {
             notification_changes: Mutex::new(Vec::new()),
             foreground: AtomicBool::new(true),
             command_counter: AtomicU64::new(0),
+            settings: Mutex::new(settings),
+            held: Mutex::new(Held::default()),
+            clock: Mutex::new(None),
+            opened_sent_ms: Mutex::new(None),
+            quiet_standing: AtomicBool::new(false),
         })
     }
 
@@ -302,6 +324,156 @@ impl Hubs {
             .unwrap_or_else(|e| e.into_inner())
             .extend(changes);
         self.changed.notify_one();
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Takes new settings after checking them, and saves them. A save that fails is logged: the
+    /// settings hold until the app restarts.
+    pub fn set_settings(&self, settings: Settings) -> anyhow::Result<()> {
+        Quiet::new(
+            settings.quiet.on,
+            &settings.quiet.start,
+            &settings.quiet.end,
+        )
+        .map_err(anyhow::Error::msg)?;
+        let path = self.dir.with_file_name("settings.json");
+        if let Err(e) = settings.save(&path) {
+            crate::keepalive::log(&format!("saving {}: {e}", path.display()));
+        }
+        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
+        Ok(())
+    }
+
+    /// Makes `minute` (of the day) the time the quiet hours see, instead of the clock; `None`
+    /// goes back to the clock. For tests.
+    pub fn set_clock(&self, minute: Option<u32>) {
+        *self.clock.lock().unwrap_or_else(|e| e.into_inner()) = minute;
+    }
+
+    fn minute(&self) -> u32 {
+        let fixed = *self.clock.lock().unwrap_or_else(|e| e.into_inner());
+        fixed.unwrap_or_else(local_minute)
+    }
+
+    /// The once-a-minute check at `minute`: when the quiet hours have just ended after holding a
+    /// review notification and items are still unseen, queues one notification with their count.
+    pub fn quiet_tick(&self, minute: u32) {
+        let unseen = self.view().queue.unseen.len();
+        let quiet = self.settings().quiet;
+        let post = self
+            .held
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .tick(&quiet, minute, unseen);
+        if let Some(mut post) = post {
+            post.at_ms = now_ms();
+            self.quiet_standing.store(true, Ordering::Relaxed);
+            self.queue_changes(vec![Change::Post(post)]);
+        }
+    }
+
+    /// `quiet_tick` at the time on the clock.
+    pub fn quiet_tick_now(&self) {
+        self.quiet_tick(self.minute());
+    }
+
+    fn queue_hub<'a>(
+        hubs: &'a mut BTreeMap<String, Hub>,
+        hub_id: &str,
+    ) -> anyhow::Result<&'a mut Hub> {
+        let hub = hubs.get_mut(hub_id).context("that machine isn't paired")?;
+        if !matches!(hub.status, Status::Connected { .. }) {
+            bail!("{} is offline", hub.machine);
+        }
+        if !hub.board.features().iter().any(|f| f == "queue") {
+            bail!("{}'s hub has no review queue", hub.machine);
+        }
+        Ok(hub)
+    }
+
+    /// Marks a review item seen, sends it to the back, or marks an action done.
+    pub fn queue_mark(&self, hub_id: &str, item_id: &str, mark: QueueMark) -> anyhow::Result<()> {
+        {
+            let mut hubs = self.lock();
+            let hub = Self::queue_hub(&mut hubs, hub_id)?;
+            if !hub.queue.has_item(item_id) {
+                bail!("that item is gone");
+            }
+            let msg = ClientMsg::QueueMark {
+                item_id: item_id.to_string(),
+                mark,
+            };
+            if hub.outbox.send(msg).is_err() {
+                bail!("the connection to {} has stopped", hub.machine);
+            }
+            hub.queue.sending_mark(item_id, mark, now_ms());
+        }
+        self.touch(board::Changed {
+            board: true,
+            transcript: false,
+        });
+        Ok(())
+    }
+
+    /// Answers a decision. The hub routes it to a live session of the item's project.
+    pub fn queue_answer(&self, hub_id: &str, item_id: &str, text: &str) -> anyhow::Result<()> {
+        let text = text.trim();
+        if text.is_empty() || text.chars().count() > 4000 {
+            bail!("an answer is 1 to 4000 characters");
+        }
+        {
+            let mut hubs = self.lock();
+            let hub = Self::queue_hub(&mut hubs, hub_id)?;
+            if !hub.queue.has_item(item_id) {
+                bail!("that item is gone");
+            }
+            let msg = ClientMsg::QueueAnswer {
+                item_id: item_id.to_string(),
+                text: text.to_string(),
+            };
+            if hub.outbox.send(msg).is_err() {
+                bail!("the connection to {} has stopped", hub.machine);
+            }
+            hub.queue.sending_answer(item_id);
+        }
+        self.touch(board::Changed {
+            board: true,
+            transcript: false,
+        });
+        Ok(())
+    }
+
+    /// The page shows the queue: tells every connected hub with a queue, at most once a minute,
+    /// and takes down the quiet hours' count notification.
+    pub fn queue_opened(&self, now_ms: u64) {
+        if self.quiet_standing.swap(false, Ordering::Relaxed) {
+            self.queue_changes(vec![Change::Cancel {
+                tag: QUIET_TAG.into(),
+            }]);
+        }
+        {
+            let mut sent = self
+                .opened_sent_ms
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if sent.is_some_and(|at| now_ms.saturating_sub(at) < OPENED_EVERY_MS) {
+                return;
+            }
+            *sent = Some(now_ms);
+        }
+        for hub in self.lock().values() {
+            if matches!(hub.status, Status::Connected { .. })
+                && hub.board.features().iter().any(|f| f == "queue")
+            {
+                let _ = hub.outbox.send(ClientMsg::QueueOpened);
+            }
+        }
     }
 
     fn shown(&self) -> MutexGuard<'_, Shown> {
@@ -851,6 +1023,7 @@ impl Hubs {
                 generation,
                 run_id,
                 watching: Vec::new(),
+                queue: HubQueue::default(),
             },
         );
         drop(hubs);
@@ -898,6 +1071,7 @@ impl Hubs {
         let mut inbox = Vec::new();
         let mut views = Vec::new();
         let mut starts = Vec::new();
+        let live: Vec<_> = hubs.values().map(|h| h.board.live_projects()).collect();
         for (id, hub) in hubs.iter() {
             starts.extend(hub.starts.views(id, |s| hub.board.has_session(s)));
             let key = HubKey {
@@ -932,11 +1106,24 @@ impl Hubs {
         });
         inbox.sort_by_key(|q| q.asked_ms);
         starts.sort_by_key(|s| s.sent_ms);
+        let sources: Vec<QueueSource<'_>> = hubs
+            .iter()
+            .zip(&live)
+            .map(|((id, hub), live_projects)| QueueSource {
+                hub_id: id,
+                machine: &hub.machine,
+                connected: matches!(hub.status, Status::Connected { .. }),
+                live_projects,
+                queue: &hub.queue,
+            })
+            .collect();
+        let queue = queue::view(&sources, now_ms());
         BoardView {
             hubs: views,
             sessions,
             inbox,
             starts,
+            queue,
         }
     }
 
@@ -981,10 +1168,16 @@ impl Hubs {
                     }
                     hub.run_id = Some(info.run_id.clone());
                 }
+                let queue_changed = hub.queue.apply(&msg);
+                let minute = self.minute();
+                let quiet = self.settings().quiet;
                 let applied =
                     self.shown()
                         .apply(hub_id, &hub.machine, &msg, looking.as_deref(), &mut |_| {
-                            false
+                            self.held
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .hold(&quiet, minute)
                         });
                 for session_id in applied.opened {
                     let _ = hub.outbox.send(ClientMsg::Opened { session_id });
@@ -994,6 +1187,14 @@ impl Hubs {
                     hub.watching.clone_from(session_ids);
                     drop(hubs);
                     self.touch(board::Changed::BOTH);
+                    return;
+                }
+                if queue_changed {
+                    drop(hubs);
+                    self.touch(board::Changed {
+                        board: true,
+                        transcript: false,
+                    });
                     return;
                 }
                 if hub.waiting.answer(&msg) {
@@ -1027,6 +1228,7 @@ impl Hubs {
                 };
                 hub.waiting.clear();
                 hub.board.connection_lost();
+                hub.queue.connection_lost();
                 board::Changed::BOTH
             }
             Update::Refused { reason } => {
@@ -1034,6 +1236,7 @@ impl Hubs {
                 hub.status = Status::Refused { reason };
                 hub.waiting.clear();
                 hub.board.connection_lost();
+                hub.queue.connection_lost();
                 board::Changed::BOTH
             }
         };
@@ -1107,4 +1310,40 @@ pub fn device_name() -> String {
 /// Where the credentials go under the app's data directory.
 pub fn hubs_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("hubs")
+}
+
+/// The local minute of the day, for the quiet hours.
+pub fn local_minute() -> u32 {
+    let now = jiff::Timestamp::now().to_zoned(system_zone().clone());
+    (now.hour() as u32) * 60 + now.minute() as u32
+}
+
+/// The system's time zone. Android's zone can read as UTC through jiff, so there it is looked up
+/// by the name the system property holds.
+fn system_zone() -> &'static jiff::tz::TimeZone {
+    static ZONE: std::sync::OnceLock<jiff::tz::TimeZone> = std::sync::OnceLock::new();
+    ZONE.get_or_init(|| {
+        let zone = jiff::tz::TimeZone::system();
+        #[cfg(target_os = "android")]
+        if matches!(zone.iana_name(), None | Some("UTC" | "Etc/UTC")) {
+            let name = std::process::Command::new("getprop")
+                .arg("persist.sys.timezone")
+                .output()
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if let Some(found) = name.and_then(|n| jiff::tz::TimeZone::get(&n).ok()) {
+                return found;
+            }
+        }
+        zone
+    })
+}
+
+/// The zone the quiet hours use, for the log.
+pub fn local_zone_name() -> String {
+    system_zone()
+        .iana_name()
+        .map_or_else(|| "unnamed zone".to_string(), str::to_string)
 }
