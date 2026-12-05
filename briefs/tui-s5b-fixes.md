@@ -150,4 +150,8 @@ worker reviews each diff and check, files tuidom's gaps, does the runs (6) and k
   its window; a scroll container doesn't keep its place when content above changes; `Suggestions`
   right-aligns long hints and has no width limit; `StatusBar` content runs past its edge; `TextArea`'s bar
   is only a focus mark. The probe timings are in step 4.
+- 00:58 Lead's answer: all four approved. (1) keyed `each` plus the app-side anchor, kept small and in one
+  place so it comes out cleanly when tuidom gets anchoring; record the wheel timings and a real long
+  session's row count in the run. (2) the `/` menu interim built too (padding and cutting the hints is
+  feeding the component). (3) and (4) as proposed. Coder started on step 1.
 
