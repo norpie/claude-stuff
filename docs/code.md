@@ -315,13 +315,31 @@
   pinned in the root `Cargo.toml`).
   - `src/board.rs`: every paired hub's sessions folded from `client::Update`s (`Board::apply`), and the rows
     the screen shows (`rows`: sessions not ended, with state and running agents; `ended_count`).
+  - `src/main.rs`: `lock_dir` (see `hubs.rs`) is held for the TUI's run and for `pair`; `hubs` doesn't lock.
+    `CLAUDE_TUI_LOG=<file>` installs a `tracing-subscriber` writing there (no ANSI), at the level of
+    `CLAUDE_TUI_LOG_LEVEL` (default `warn`): the screen is the terminal's, so tracing can't go to stderr.
   - `src/hubs.rs`: credentials, one file per hub in `~/.local/share/claude-tui/hubs/<hub id>.json`; `pair`,
-    `load_all`, `connect` (a task per hub writing into the board signal and `SharedSessions`, and sending the
-    store's retry asks; `Link::reconnect`). `SharedSessions`: the sessions store behind a mutex plus a revision
-    signal `set` after each change (no copy of the store per write).
+    `load_all`, `connect` (a task per hub writing into the board signal and `SharedSessions`, and sending
+    `Sessions::take_outgoing` after each update; `Link::reconnect`). `Links`: the running connections,
+    `send(hub_id, msg) -> bool`. `lock_dir(dir) -> DirLock`: `<dir>/.lock` held with `File::try_lock`, so two
+    clients never share a device's credentials (a second one exits with `another claude-tui is using <dir>`).
+    `SharedSessions`: the sessions store behind a mutex plus a revision signal `set` after each change (no
+    copy of the store per write).
   - `src/sessions.rs`: every hub's sessions with agents, conversations (`claude_transcript::Conversation`), open
-    and settled questions, folded from `Update`s; `tree` (the agent tree), `items`, `older`, `head`, `ask_older`
-    and `take_asks` (`OlderAsk::msg` is a `ClientMsg::History`); `Disconnected` frees pending asks.
+    and settled questions, this client's commands and sent answers, folded from `Update`s; `tree`, `items`
+    (with commands placed and `sent` passed in), `older`, `head`, `ask_older` and `take_outgoing(hub, now_ms)`
+    (history retries, unheard commands after `Connected`, starts again after a same-run `Welcome`);
+    `expire(now_ms)` gives up asks and requests out for 20 s; `Disconnected` frees pending asks. Acting:
+    `answering`/`answer_not_sent`, `sending_command`/`command_not_sent`, `can_send`, `waiting_prompts`,
+    `inbox` (`InboxRow`, oldest first), `question_count`, `open_question`, `sent`, `cleared_to`, `ask`/`request`
+    (id-less requests through `Requests`), `start`/`starts`.
+  - `src/requests.rs`: pure; `Requests` per hub over `claude_transcript::starts::Want`: `ask` (deduped while
+    waiting, optionally while fresh), `apply` (by `Want::answered_by`), `expire`, `lost`, `get` ->
+    `Reply::{Waiting, Answered, Failed}`.
+  - `src/answer.rs`: pure; `answer_of` (the app's rule for one question's answer) and `AnswerForm` (the cursor
+    over each question's options, its `Other` and `Send`; `toggle`, `answers`).
+  - `src/inbox_ui.rs`: the inbox screen (`Inbox`: one line per open question across hubs; Enter opens it in
+    its transcript through `Session::show_question`), `age_text`, `questions_text` (the board title's count).
   - `src/render.rs`: pure; an `Item` as styled lines at a width (`item_lines(item, width, expanded, tz)`, no blank
     line before or after) and `markdown_lines(text, width)` (pulldown-cmark: headings, inline styles, code blocks,
     lists, task boxes, quotes, rules, tables, raw HTML as text). Wrapping breaks long words and counts wide glyphs.
@@ -331,7 +349,8 @@
     either `Bottom` (follows) or an anchor (item id, line) so prepended or trimmed rows don't move the view.
     `set_items`, `set_size`, `visible` (2-cell gutter, `▌ ` on the selected item), `down`/`up` (by item, a line
     at a time through an item taller than the view), `first`/`last`, `half_down`/`half_up`, `toggle`,
-    `wants_older`, `total_lines`, `top_line`, `following`.
+    `wants_older`, `total_lines`, `top_line`, `following`. `up` leaves following; `select_id` selects an item
+    and puts it at the top (leaving following); `reveal_selected` brings the selected item on screen.
   - `src/ui.rs`: the screen: title, hub strip, the board on a `virtual_list` with vim keys, the status bar,
     the command palette and key help; line formatting as plain functions. The board's selection is a line key
     (hub, session, agent) with the last index as the fallback; Enter opens the session (or the agent) on the
@@ -341,10 +360,15 @@
     on every store revision, agent switch and resize (a new agent starts a fresh viewport) and asks the hub
     for older rows through the hub's `Link.outbox` when `wants_older()` and `Older::More`. Keys: Tab/h/l focus,
     j/k/g/G (tree: switch agent; transcript: viewport), Ctrl-d/u, Enter or Space to expand, Esc/q/Backspace back.
-    Rule: no signal read or write while the store or viewport mutex is held.
+    Rule: no signal read or write while the store or viewport mutex is held. The answer panel (Enter or `a` on an
+    open question) is drawn under the transcript: one line per option, `Other` and `Send answer`; the form
+    is kept per question while the session is open; it closes itself when the question is no longer open.
+    `Other`'s text is edited by the key handler itself (no `TextInput`).
   - `tests/common/mod.rs`: a temp hub (pairing and mod requests over its socket, the hub's history fixtures
-    placed under it); `tests/hubs.rs`, `tests/board.rs` (headless `Harness` against one and two temp hubs),
-    `tests/session.rs` (opening a session, the tree, live rows, tool lines, thinking, history paging).
+    placed under it, `ask` holding a question open the way the mod does); `tests/hubs.rs`, `tests/board.rs`
+    (headless `Harness` against one and two temp hubs), `tests/session.rs` (opening a session, the tree, live
+    rows, tool lines, thinking, history paging), `tests/lock.rs` (the credentials-dir guard, with the binary),
+    `tests/answers.rs` (the inbox and answering single, multi and `Other`, and a question settled elsewhere).
   - `.config/nextest.toml`: a `claude-tui` test that hangs is killed after two minutes.
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by
   `wrapGAppsHook3`; `claude-notify.nix`; `claude-hub.nix`, the hub alone; `claude-tui.nix`; all four take
