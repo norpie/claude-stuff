@@ -58,4 +58,157 @@ an integration test in `tests/serve.rs` for the client messages and the answer r
 
 ## Steps
 
+Written 02:00 from the code at `f55e9a8`. Branch: `worktree-agent-a09924b61e72ac561` (the harness's name for
+this worktree, standing in for `worktree-queue-s1`). The design, where the decisions are silent:
+
+- **Outside the numbered events.** The queue is the hub's own state, on disk, not a session's, so it travels
+  like usage and commands: `ServerMsg::Queue` (the whole list and the user's last look) after every login's
+  catch-up, resumed or not, and again after a lag; `ServerMsg::QueueChanged` to every client on each change.
+  Older apps skip both (they skip a `ServerMsg` they can't parse). Not a field of `Snapshot`.
+- **Project** (`QueueProject::of(&SessionInfo)`): the session's `repo_remote` (the mod sends `origin`'s URL
+  from `$.session.repo()`, whose `root` is already the main tree's for a worktree) normalised to `host/path`
+  (scheme, `user@`, port, trailing `/` and `.git` dropped; scp form `host:path` read as `host/path`; host
+  lowercased): `id` = that, `name` = its last part. No remote: `id` = `path:<machine>:<repo_root or cwd>`,
+  `name` = the folder's last part. `path` = `repo_root` or `cwd` on the posting machine (the app's start
+  link). The hub needs no git reading of its own.
+- **Ids** `q<n>`, `n` kept in the file, so unique per hub across restarts; the app keys by hub and id. Each
+  hub keeps the items its own sessions posted; the app merges by project id (stage 2).
+- **Lines.** The poster's `text` is split into `lines` (blank ones dropped). When the user marks an item seen
+  the store keeps the lines as they were (`seen_lines`, on disk only); after an update `new_lines` holds the
+  indexes of the lines not among them (empty for an item never seen: all of it is new).
+- **States.** `seen_ms`; `order_ms` (= `updated_ms`, or the time of the last send-to-back: clients sort by it,
+  oldest first); `done_ms` and `done_by` (a device name, or `lead`); `answer`; `cleared_ms`, set when the
+  item is cleared: an action when done (by the user, which also marks it seen, or closed by the lead, seen or
+  not), any other kind when seen. Cleared items are dropped 48 h after `cleared_ms`; uncleared ones never.
+  An update (a post with the key of a kept item in the same project) replaces kind, title, lines, links,
+  default and options, bumps `updated_ms`, `order_ms` and `updates`, and clears `seen_ms`, `done_ms`,
+  `done_by` and `cleared_ms`; the answer is kept. A post on the key of a dropped item makes a new one.
+- **Answers.** Only a decision; text trimmed, 1–4000 chars. The target: the posting session if it is live
+  (not ended, connected, runs commands), else the project's live session with the newest `first_seen_ms`;
+  none: refused `no_session`. Delivered as a prompt command (`state.command`, id `queue-<item>-<now_ms>`, by
+  the device's name) with text `The user answered your review item <key> ("<title>"): <answer>`; a command
+  the state refuses outright (`unsupported`, ...) refuses the answer with that reason. Accepted: kept as
+  `answer {text, by, at_ms, session_id}`, the item marked seen. A second answer replaces the first and is
+  sent again.
+- **Notifications.** A post or update of a decision or problem raises one in the posting session:
+  `NotificationKind::Review`, `item_id` set, title `Decision: <title>` or `Problem: <title>`, text the lines
+  joined by newlines, for every device. Any earlier one of the same item is withdrawn first (`replaced`),
+  wherever it stands. Marked seen, done, answered, closed or dropped: withdrawn `seen`. `opened` leaves them
+  (only questions and these survive it). A posting session already removed: no notification; the item is
+  still kept.
+- **Locks.** A queue change takes the state lock, then the queue lock, writes `queue.json`, publishes the
+  notification events and sends `QueueChanged`, all under both, so `catch_up` (under the same two) misses
+  and repeats nothing.
+- **File** `<state_dir>/queue.json`, `{next_id, last_opened_ms, items: [{item, seen_lines}]}`, written with
+  `config::write_atomic` (0600) after each change. Missing: empty. Unreadable: renamed to `queue.json.bad`,
+  a line on stderr, start empty. Expired items are dropped at load and by the sweep.
+- **Limits.** `key` 1–128 chars, `title` 1–200 (cut), `text` cut to 2000, at most 10 links of at most 1000
+  chars each, `options` at most 6 of 200; `default` cut to 1000. No item count cap (48 h history keeps it
+  small); noted as open.
+- `HubInfo.features` gains `queue`. Mod version 0.10.0.
+
+1. **Protocol.** In `protocol.rs`:
+   `QueueKind {Done, Problem, Action, Decision, #[serde(other)] Other}` (snake_case);
+   `QueueProject {id, name, path}` with `QueueProject::of(&SessionInfo) -> QueueProject` and a pub
+   `normalize_remote(&str) -> Option<String>`;
+   `QueueLink {label: Option<String> (default, skipped when none), target}`;
+   `QueueAnswer {text, by, at_ms, session_id: Option<String>}`;
+   `QueueItem {id, project, key, kind, title, lines: Vec<String>, new_lines: Vec<usize>, links, default:
+   Option<String>, options: Vec<String>, session_id, machine, posted_ms, updated_ms, updates: u32, order_ms,
+   seen_ms: Option<u64>, done_ms: Option<u64>, done_by: Option<String>, answer: Option<QueueAnswer>,
+   cleared_ms: Option<u64>}` (vectors and options `serde(default)` and skipped when empty);
+   `QueueList {items, last_opened_ms: Option<u64>}`;
+   `QueueMark {Seen, Back, Done}` (snake_case);
+   `ClientMsg::QueueMark {item_id, mark}`, `ClientMsg::QueueOpened`, `ClientMsg::QueueAnswer {item_id,
+   text}`;
+   `ServerMsg::Queue(QueueList)`, `ServerMsg::QueueChanged {items: Vec<QueueItem>, removed: Vec<String>,
+   last_opened_ms: Option<u64>}`, `ServerMsg::QueueResult {item_id, accepted, reason: Option<String>,
+   session_id: Option<String>}`;
+   `NotificationKind::Review`, `Notification.item_id: Option<String>` (default, skipped when none);
+   the mod's `ReviewRequest {session_id, #[serde(flatten)] action: ReviewAction}` with `ReviewAction`
+   tagged `action`, snake_case: `Post {key, kind, title, text (default), links (default), default
+   (default), options (default)}`, `List`, `Close {key}`; `ReviewReply {known, error: Option<String>, item:
+   Option<QueueItem>, items: Vec<QueueItem>, last_opened_ms: Option<u64>}` (all but `known` default).
+   Only what compiling forces elsewhere: exhaustive `ClientMsg`/`ServerMsg`/`NotificationKind` matches and
+   `Notification` literals in `state.rs`, `watch.rs`, `client.rs`, `server/clients.rs` (the new client
+   messages ignored for now), and in `crates/claude-app/src/*.rs` (the new messages ignored; `Review`
+   shown as `notify`). Tests in `protocol.rs`: round trips of an item, the three client and three server
+   messages and a review request of each action; `normalize_remote` on `git@github.com:u/r.git`,
+   `https://GitHub.com/u/r/`, `ssh://git@host:22/u/r.git`, `file:///x/r`, and a bare path;
+   `QueueProject::of` with and without a remote; an unknown kind reads as `Other`; a `Notification` without
+   `item_id` parses.
+   Files: `crates/claude-hub/src/protocol.rs`, and as forced `crates/claude-hub/src/{state.rs,watch.rs,
+   client.rs,server/clients.rs}`, `crates/claude-app/src/*.rs`. Check: lint, all tests.
+2. **Store.** New `crates/claude-hub/src/server/queue.rs` (`pub mod queue` in `server/mod.rs`, nothing else
+   there yet): `Queue` with `load(path) -> Queue` (missing/unreadable as above, expiry at `now`), `save`,
+   `post(project, session_id, machine, Post fields, now) -> Result<(QueueItem, bool /*new*/), QueueError>`,
+   `list(project_id) -> Vec<QueueItem>`, `items() -> Vec<QueueItem>` (by `order_ms`), `get(id)`,
+   `close(project_id, key, now)`, `mark(item_id, QueueMark, by, now)`, `opened(now)`, `last_opened_ms()`,
+   `set_answer(item_id, QueueAnswer, now)`, `expire(now) -> Vec<String>`; `QueueError` with `as_str`
+   (`bad_request`, `unknown_kind`, `unknown_item`, `not_action`, `not_decision`, `bad_answer`). `Done` on a
+   non-action: `not_action`. All rules from the design above; no locking, no I/O but `load`/`save`.
+   Tests: a new post; an update by key (same id, fields replaced, `updates` 1); the same key in another
+   project is a new item; an update of a seen item unseen again with `new_lines` right; an action seen stays
+   uncleared until done or closed; back moves `order_ms` only; history dropped after 48 h and kept before;
+   an unseen item never dropped; save then load gives the same items, `next_id` and last look; a corrupt
+   file is moved aside; limits. Files: `crates/claude-hub/src/server/{queue.rs,mod.rs}`. Check: lint, all
+   tests.
+3. **State.** In `state.rs`: `pub fn review_raise(&mut self, item: &QueueItem, now) -> Vec<Numbered>`
+   (withdraws the item's standing one anywhere as `replaced`; raises in `item.session_id` if that session is
+   known and the kind is decision or problem); `pub fn review_withdraw(&mut self, item_id, reason) ->
+   Vec<Numbered>`; `opened` keeps `Review` ones; `pub fn answer_target(&self, project_id, poster) ->
+   Option<String>` and `pub fn session_info(&self, id) -> Option<&SessionInfo>`. Tests in its style: raise
+   for a decision and a problem, none for done or action, a re-raise replacing, withdraw, `opened` keeping
+   it, the cap still applying; `answer_target` choosing the poster, then the newest live one of the project
+   when the poster has ended, skipping another project's and a disconnected one, and `None`. Files:
+   `crates/claude-hub/src/state.rs`. Check: lint, all tests.
+4. **Server.** `server/mod.rs`: `Shared.queue: Mutex<Queue>` loaded from `state_dir/queue.json` in
+   `serve_with`, `queue_tx: broadcast::Sender<ServerMsg>`; a helper that, under both locks, saves, publishes
+   and sends a `QueueChanged`; `POST /mod/review` (`ReviewRequest`: unknown session `known: false`; `post`
+   computes the project from the session's info and raises or withdraws the notification; `list` the
+   session's project's items and the last look; `close`), errors in `ReviewReply.error`; the sweep calls
+   `expire` (withdraw, save, `QueueChanged {removed}` when any). Features + `queue`. `server/clients.rs`:
+   `QueueMark`, `QueueOpened` (no reply; broadcast `QueueChanged` with no items and the new
+   `last_opened_ms`), `QueueAnswer` (routing as above; `prompted` not set), each answered by
+   `QueueResult` to the sender (`QueueOpened` excepted); `ServerMsg::Queue` after `Watching` in the
+   catch-up, the `queue_tx` receiver taken there; its changes forwarded in the loop, a lag answered with a
+   fresh `Queue`. `tests/serve.rs`: a decision posted by `/mod/review` reaches a client as `QueueChanged`
+   and a `review` notification; `QueueMark seen` withdraws it, `list` then shows it seen; `QueueOpened`
+   shows in `list`; `back`; an answer with the poster live reaches its `/mod/poll` as a prompt; with the
+   poster ended it goes to the project's other live session; with none it is refused `no_session`; a hub
+   stopped and started again on the same state dir sends the item in `Queue` after the login. Files:
+   `crates/claude-hub/src/server/{mod.rs,clients.rs,queue.rs}`, `crates/claude-hub/tests/serve.rs`.
+   Check: lint, all tests.
+5. **`watch` client.** `lines()` prints `Queue` as `queue <n> items, last opened <HH:MM|never>` and one
+   line per item: `item <id> <kind> <unseen|seen|open|done|cleared> [<project name>] <key> "<title>":
+   <lines joined by " / ">` plus ` new <i,j>` and ` answer "<text>" by <who> to <session>` when present;
+   `QueueChanged` as the same item lines, `item removed <id>` and `queue opened <HH:MM>`; `QueueResult` as
+   `queue <id> accepted[ to <session>]` or `queue <id> refused <reason>`. Stdin: `seen <id>`, `back <id>`,
+   `done <id>`, `queue-opened`, `decide <id> <text>`. Tests in `watch.rs`'s style for the lines and the
+   parsing. Files: `crates/claude-hub/src/watch.rs`. Check: lint, all tests.
+6. **Mod `review` tool.** `register.ts`: registered beside `notify` on `session.start` (`isDeferred: false`),
+   input `action` (`post`, `list`, `close`), `key`, `kind` (`done`, `problem`, `action`, `decision`),
+   `title`, `text`, `links` (strings: paths or URLs, sent as `{target}`), `default`, `options`; only
+   `action` required, the rest checked per action. Description: the user's review queue for this project,
+   seen on their phone: post or update an item under a key you choose (a later post with the same key
+   updates it and shows it unseen again), list this project's items with what the user has seen, answered
+   or left open and when they last looked, close an action that's done; a decision's answer arrives as a
+   prompt; only the lead posts, workers report to the lead. `tool.run` for `mcp__hub__review` posts
+   `/mod/review` with `$.session.id()`; results: post `Posted <id> (new|updated).`; close `Closed.`; list as
+   text, `The user last opened the queue at <local time>` (or `has not opened the queue`) then per item
+   `- <key> (<kind>, <unseen|seen|open|done|cleared>): <title>` and an indented `answered: "<text>" (<by>,
+   <time>)` when answered. Errors as `{deny}`: no socket, 404 (`this hub has no review queue`), `known:
+   false`, `error`. `MOD_VERSION` 0.10.0. Files: `plugins/hub/hooks/register.ts`. Check: the live run
+   (step 7).
+7. **Live (me).** Temp hub `/tmp/queue-s1` (own socket, port, state dir), `watch` paired, a haiku session in
+   a `/tmp` git repo with a remote, the worktree's mod (user's mod off): the session posts a decision, a
+   problem, a done and an action through `review`; `watch` sees them and the two notifications; `seen`,
+   `back`, `done`, `queue-opened`; `decide` reaches the session as a prompt; the session's `review list`
+   shows seen, open, answered and the last look; an update to a seen item comes back unseen with `new`; the
+   hub stopped and started on the same state dir keeps the items. Older peers: `main`'s `watch` against the
+   new hub, and the new hub with a `main` mod session.
+
+Builders: steps 1 to 6 write code, so a `coder` builds them, resumed per step in one worktree; step 7 stays
+with me (runs).
+
 ## Findings
