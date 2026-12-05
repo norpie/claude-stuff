@@ -135,3 +135,30 @@ and the run stay with the worker.
 - tuidom `List` has no vim keys and its selection-scroll is internal, so the board uses `virtual_list`
   directly. tuidom at `5fdc7e0` is origin/main.
 
+- Steps 1-4 built by a `coder` (commits 4c66fa7, d8a32b8, fdb2095, 67bc285, fc1ab5d). Step 1 first broke
+  the other nix packages (they vendor the same lock; fixed by `nix/cargo-lock.nix`); `nix build .#claude-tui`
+  then failed linking the tests (`-lsqlite3`: the test hub pulls in claude-usage), fixed in 4d2c7de.
+- What `claude-hub` needed made public: nothing. `claude-tui` uses it with `default-features = false`; the
+  tests use the `server` feature as a dev-dependency.
+- 12:41 Real run on jupiter: `claude-tui pair '<payload>' --name tui@jupiter` printed `paired as
+  tui@jupiter with jupiter`; credentials in `~/.local/share/claude-tui/hubs/cc17acf093b37fdd.json`. Run in
+  a private tmux server (`tmux -L tui-s1`, 140x30), `capture-pane`:
+
+  ```
+   claude-tui  4 sessions  1 ended
+   jupiter  connected
+   PROJECT         BRANCH            MACHINE   STATE    NAME
+  > claude          main              jupiter   busy     TUI planning
+        worker         TUI stage 1: board                                 busy
+    claude          main              jupiter   idle
+    ky-asset-manage…main              jupiter   idle     TSE service and paper trading
+    tandem          main              jupiter   idle     tandem-lead
+  ```
+
+  `j` moved the selection, `:` opened the palette (Quit, Reconnect all), Escape closed it. Live: 20 s after
+  resuming the coder, its line (`coder  Coder for tui step 1  busy`) appeared under the lead's session with
+  no restart. Faults seen: a cut cell runs into the next column (`ky-asset-manage…main`) and the header sits
+  one column left of the rows; sent to the coder as a fix to step 4.
+- The selection is an index into the lines, so a line added above it moves it to another session (seen
+  live: the coder's line took the selection). Stage 2, when Enter opens something, should key the
+  selection by session and agent id.
