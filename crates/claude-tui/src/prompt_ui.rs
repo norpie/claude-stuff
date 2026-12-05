@@ -16,6 +16,7 @@ use crate::hubs::{self, Links, SharedSessions};
 use crate::requests::Reply;
 use crate::session_ui::Target;
 use crate::slash_menu::{line, query_of, rank};
+use crate::toasts::Toasts;
 
 /// How long to wait before asking again for a session's commands that failed or weren't there.
 const RETRY_MS: u64 = 30_000;
@@ -52,8 +53,7 @@ pub struct PromptBox {
     pub text: Signal<String>,
     /// The box has the keyboard.
     pub focused: Signal<bool>,
-    /// One line of news for the user: why something wasn't sent, or that nothing runs.
-    pub note: Signal<String>,
+    toasts: Toasts,
     menu_sel: Signal<usize>,
     drafts: Arc<Mutex<BTreeMap<DraftKey, String>>>,
     current: Arc<Mutex<Option<DraftKey>>>,
@@ -64,14 +64,19 @@ pub struct PromptBox {
 }
 
 impl PromptBox {
-    pub fn new(sessions: SharedSessions, links: Links, doc: Option<Document>) -> PromptBox {
+    pub fn new(
+        sessions: SharedSessions,
+        links: Links,
+        doc: Option<Document>,
+        toasts: Toasts,
+    ) -> PromptBox {
         PromptBox {
             sessions,
             links,
             doc,
             text: state(String::new()),
             focused: state(false),
-            note: state(String::new()),
+            toasts,
             menu_sel: state(0),
             drafts: Arc::new(Mutex::new(BTreeMap::new())),
             current: Arc::new(Mutex::new(None)),
@@ -162,7 +167,7 @@ impl PromptBox {
             },
         };
         if let Err(e) = check_text(text) {
-            self.note.set(e);
+            self.toasts.fail("Not sent", &e);
             return;
         }
         if self.act(target, agent, action) {
@@ -171,11 +176,11 @@ impl PromptBox {
     }
 
     /// Sends an action to the session (to an agent's note when `agent` is set). False, with a
-    /// line saying why, when it wasn't handed over.
+    /// toast saying why, when it wasn't handed over.
     pub fn act(&self, target: &Target, agent: Option<&str>, action: Action) -> bool {
         let (hub, session) = (target.hub_id.as_str(), target.session_id.as_str());
         if let Err(reason) = self.sessions.read(|s| s.can_send(hub, session, agent)) {
-            self.note.set(format!("Not sent · {reason}"));
+            self.toasts.fail("Not sent", reason);
             return false;
         }
         let n = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
@@ -197,10 +202,9 @@ impl PromptBox {
                 s.command_not_sent(hub, session, &id);
                 (true, ())
             });
-            self.note.set("Not sent · machine offline".to_string());
+            self.toasts.fail("Not sent", "machine offline");
             return false;
         }
-        self.note.set(String::new());
         true
     }
 

@@ -66,7 +66,8 @@ async fn a_folder_is_made_and_a_session_started_there_opens_when_ready() {
     h.type_text("N");
     h.type_text("bad/name");
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "Couldn't make bad/name (bad_name)", true).await;
+    common::wait_toast(&mut h, "Couldn't make bad/name").await;
+    common::wait_toast(&mut h, "bad_name").await;
     h.type_text("N");
     h.type_text("fresh");
     h.press(KeyCode::Enter);
@@ -104,6 +105,7 @@ async fn a_start_that_never_says_hello_shows_why_it_failed() {
     wait_for(&mut h, "Model", true).await;
     h.press(KeyCode::Enter);
     wait_for(&mut h, "failed: no_hello", true).await;
+    common::wait_toast(&mut h, "Start failed").await;
     wait_for(&mut h, "Unknown command: claude", true).await;
 }
 

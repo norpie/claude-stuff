@@ -87,7 +87,6 @@ pub struct Projects {
     pub open: Signal<bool>,
     past: Signal<Option<Picked>>,
     sel: Signal<usize>,
-    note: Signal<String>,
     size: Signal<(u16, u16)>,
 }
 
@@ -108,7 +107,6 @@ impl Projects {
             open: state(false),
             past: state(None),
             sel: state(0),
-            note: state(String::new()),
             size: state((0, 0)),
         };
         let driven = projects.clone();
@@ -123,7 +121,6 @@ impl Projects {
     pub fn show(&self) {
         self.past.set(None);
         self.sel.set(0);
-        self.note.set(String::new());
         self.open.set(true);
         for (hub, _) in self.hubs() {
             self.ask(&hub, Want::Projects);
@@ -418,10 +415,6 @@ impl Projects {
                     }
                 }
             },
-        }
-        let note = self.note.get();
-        if !note.is_empty() {
-            out.push(vec![Span::new(note, dim)]);
         }
         (out, at)
     }

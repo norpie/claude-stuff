@@ -187,7 +187,7 @@ fn busy() -> Value {
 async fn s_stops_a_running_turn_and_says_when_none_runs() {
     let (hub, _dir, mut h) = open_session(Value::Null).await;
     h.type_text("s");
-    wait_for(&mut h, "Nothing running", true).await;
+    common::wait_toast(&mut h, "Nothing running").await;
     hub.poll_empty("s1").await;
 
     hub.events("s1", busy()).await;
@@ -199,21 +199,30 @@ async fn s_stops_a_running_turn_and_says_when_none_runs() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn clearing_asks_first_and_sends_slash_clear_on_y() {
+async fn clearing_asks_in_a_dialog_and_sends_slash_clear_on_y() {
     let (hub, _dir, mut h) = open_session(Value::Null).await;
     h.type_text("C");
-    wait_for(
-        &mut h,
-        "Clear the conversation? The session ends and a new one starts. y/n",
-        true,
-    )
-    .await;
+    wait_for(&mut h, "Clear the conversation?", true).await;
+    assert!(
+        h.screen()
+            .contains("The session ends and a new one starts."),
+        "{}",
+        h.screen()
+    );
     h.type_text("n");
     wait_for(&mut h, "Clear the conversation?", false).await;
     hub.poll_empty("s1").await;
 
     h.type_text("C");
-    wait_for(&mut h, "y/n", true).await;
+    wait_for(&mut h, "Clear the conversation?", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "Clear the conversation?", false).await;
+    // Esc closed the dialog only: the session is still on screen.
+    assert!(h.screen().contains("Transcript"), "{}", h.screen());
+    hub.poll_empty("s1").await;
+
+    h.type_text("C");
+    wait_for(&mut h, "Clear the conversation?", true).await;
     h.type_text("y");
     let command = only(hub.poll_commands("s1").await);
     eprintln!("poll command: {command}");
@@ -222,14 +231,55 @@ async fn clearing_asks_first_and_sends_slash_clear_on_y() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ending_asks_first_and_sends_a_stop_on_y() {
+async fn ending_starts_on_cancel_and_sends_a_stop_when_confirmed() {
     let (hub, _dir, mut h) = open_session(Value::Null).await;
     h.type_text("E");
-    wait_for(&mut h, "End the session? y/n", true).await;
-    h.type_text("y");
+    wait_for(&mut h, "End the session?", true).await;
+    // Focus starts on the cancel button, so Enter sends nothing.
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "End the session?", false).await;
+    hub.poll_empty("s1").await;
+
+    h.type_text("E");
+    wait_for(&mut h, "End the session?", true).await;
+    h.press(KeyCode::Tab);
+    h.press(KeyCode::Enter);
     let command = only(hub.poll_commands("s1").await);
     eprintln!("poll command: {command}");
     assert_eq!(command["type"], "stop");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_palette_opens_the_same_dialog() {
+    let (_hub, _dir, mut h) = open_session(Value::Null).await;
+    h.press_with(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    wait_for(&mut h, "Type a command", true).await;
+    h.type_text("Clear");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "The session ends and a new one starts.", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn j_and_k_are_typed_in_the_box() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    h.type_text("i");
+    h.type_text("jk");
+    wait_for(&mut h, "jk", true).await;
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    assert_eq!(command["text"], "jk");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_to_a_hub_that_is_down_shows_a_toast() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    hub.handle.stop().await;
+    wait_for(&mut h, "Machine offline", true).await;
+    h.type_text("i");
+    h.type_text("hello?");
+    h.press(KeyCode::Enter);
+    common::wait_toast(&mut h, "Not sent").await;
+    assert!(h.screen().contains("hello?"), "{}", h.screen());
 }
 
 #[tokio::test(flavor = "multi_thread")]

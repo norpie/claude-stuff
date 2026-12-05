@@ -16,6 +16,7 @@ use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
 use crate::requests::Reply;
 use crate::session_ui::Session;
+use crate::toasts::Toasts;
 use crate::ui::{bold, fixed, grow};
 
 /// How far into starting a session the screen is.
@@ -113,6 +114,7 @@ pub struct Starter {
     board: SharedBoard,
     links: Links,
     session: Session,
+    toasts: Toasts,
     pub open: Signal<bool>,
     stage: Signal<Stage>,
     hub: Signal<Option<String>>,
@@ -121,6 +123,7 @@ pub struct Starter {
     sel: Signal<usize>,
     /// The name being typed for a new folder.
     naming: Signal<Option<String>>,
+    /// Progress only (`Making the folder…`); results are toasts.
     note: Signal<String>,
     model_sel: Signal<usize>,
     agent_sel: Signal<usize>,
@@ -128,6 +131,8 @@ pub struct Starter {
     field: Signal<u8>,
     /// Starts sent from here, to open once ready: hub and start id.
     watched: Arc<Mutex<Vec<(String, String)>>>,
+    /// Watched starts whose failure has been shown as a toast.
+    toasted: Arc<Mutex<Vec<String>>>,
     /// A folder being made, waiting for the hub's word.
     creating: Arc<Mutex<Option<Want>>>,
     counter: Arc<AtomicU64>,
@@ -140,12 +145,14 @@ impl Starter {
         board: SharedBoard,
         links: Links,
         session: Session,
+        toasts: Toasts,
     ) -> Starter {
         let starter = Starter {
             sessions,
             board,
             links,
             session,
+            toasts,
             open: state(false),
             stage: state(Stage::Hub),
             hub: state(None),
@@ -158,6 +165,7 @@ impl Starter {
             agent_sel: state(0),
             field: state(0),
             watched: Arc::new(Mutex::new(Vec::new())),
+            toasted: Arc::new(Mutex::new(Vec::new())),
             creating: Arc::new(Mutex::new(None)),
             counter: Arc::new(AtomicU64::new(0)),
             size: state((0, 0)),
@@ -258,14 +266,13 @@ impl Starter {
                 s.start_not_sent(hub, &id);
                 (true, ())
             });
-            self.note.set("Not sent · machine offline".to_string());
+            self.toasts.fail("Not sent", "machine offline");
             return false;
         }
         self.watched
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push((hub.to_string(), id));
-        self.note.set(String::new());
         true
     }
 
@@ -371,20 +378,22 @@ impl Starter {
         let Some(Reply::Answered(msg)) = self.reply(hub, &want) else {
             if matches!(self.reply(hub, &want), Some(Reply::Failed(_))) {
                 *self.creating.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                self.note.set("Couldn't make the folder".to_string());
+                self.note.set(String::new());
+                self.toasts.fail("Couldn't make the folder", "");
             }
             return;
         };
         *self.creating.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.note.set(String::new());
         let ServerMsg::FolderCreated(c) = *msg else {
             return;
         };
         match c.reason {
             Some(reason) => self
-                .note
-                .set(format!("Couldn't make {} ({reason})", c.name)),
+                .toasts
+                .fail(&format!("Couldn't make {}", c.name), &reason),
             None => {
-                self.note.set(format!("Made {}", c.name));
+                self.toasts.info(&format!("Made {}", c.name));
                 self.ask(
                     hub,
                     Want::Folder {
@@ -411,6 +420,23 @@ impl Starter {
         for (h, id) in watched {
             if h != hub {
                 continue;
+            }
+            let failed = starts
+                .iter()
+                .find(|v| v.start_id == id && v.state == StartState::Failed);
+            if let Some(v) = failed {
+                let first = {
+                    let mut toasted = self.toasted.lock().unwrap_or_else(|e| e.into_inner());
+                    let first = !toasted.contains(&id);
+                    if first {
+                        toasted.push(id.clone());
+                    }
+                    first
+                };
+                if first {
+                    self.toasts
+                        .fail("Start failed", v.reason.as_deref().unwrap_or("unknown"));
+                }
             }
             let ready = starts
                 .iter()
@@ -633,7 +659,7 @@ impl Starter {
                     self.field.set(0);
                     self.note.set(String::new());
                 } else {
-                    self.note.set("The folder isn't loaded yet".to_string());
+                    self.toasts.fail("The folder isn't loaded yet", "");
                 }
             }
             KeyCode::Char('r') => self.ask(&hub, Want::Folder { root, path }),

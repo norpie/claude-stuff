@@ -8,7 +8,7 @@ use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom::style::{Color, EdgeInsets, FlexDirection, FlexGap, Length, Overflow, Style};
 use tuidom_components::{
     CommandPalette, CommandPaletteProps, KeyHelp, KeyHelpProps, KeyHint, KeyHintProps, MenuItem,
-    StatusBar, StatusBarProps, Theme, install_theme,
+    StatusBar, StatusBarProps, Theme, Toaster, ToasterProps, install_theme,
 };
 use tuidom_ui::{
     Callback, View, derived, effect, fragment, node_ref, on_cleanup, state, use_document, view,
@@ -22,6 +22,7 @@ use crate::inbox_ui::{Inbox, questions_text};
 use crate::projects_ui::Projects;
 use crate::session_ui::Session;
 use crate::start_ui::Starter;
+use crate::toasts::{Toasts, ToastsFill, ToastsFillProps};
 
 const PROJECT_WIDTH: usize = 16;
 const BRANCH_WIDTH: usize = 18;
@@ -363,8 +364,8 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("(message) Esc", "leave the box, keeping the draft"),
                 ("(message) /", "command menu: Up Down, Tab, Enter"),
                 ("s", "stop the running turn"),
-                ("C", "clear the conversation (asks)"),
-                ("E", "end the session (asks)"),
+                ("C", "clear the conversation (asks: y/n)"),
+                ("E", "end the session (asks: y/n)"),
                 ("o", "open the session a /clear started"),
             ]),
         ),
@@ -423,17 +424,20 @@ pub fn root(dir: PathBuf) -> View {
         }
     });
     let questions = derived(move || questions_text(question_count.get()));
+    let toasts = Toasts::new();
     let session = Session::new(
         sessions.clone(),
         links_for_session.clone(),
         Arc::clone(&tz),
         use_document(),
+        toasts,
     );
     let starter = Starter::new(
         sessions.clone(),
         shared.clone(),
         links_for_session.clone(),
         session.clone(),
+        toasts,
     );
     let projects = Projects::new(
         sessions,
@@ -497,6 +501,15 @@ pub fn root(dir: PathBuf) -> View {
     let list = virtual_list_ref();
 
     let doc = use_document().expect("the root has a document");
+    // In forms and dialogs `j` and `k` move focus like the arrows; lists take them first.
+    let mut focus_keys = doc.focus_keys();
+    focus_keys
+        .down
+        .push((KeyCode::Char('j'), KeyModifiers::empty()));
+    focus_keys
+        .up
+        .push((KeyCode::Char('k'), KeyModifiers::empty()));
+    doc.set_focus_keys(focus_keys);
     let keys_doc = doc.clone();
     let page = move || {
         body.layout()
@@ -511,11 +524,18 @@ pub fn root(dir: PathBuf) -> View {
         if palette.get() || help.get() {
             return;
         }
+        if keyed.is_open() && keyed.dialog_open() {
+            keyed.dialog_key(key);
+            return;
+        }
         if keyed.is_open() && keyed.prompt_key(key) {
             return;
         }
         if key.edits_input() {
             return;
+        }
+        if key.modifiers.is_empty() && matches!(key.code, KeyCode::Char('j' | 'k')) {
+            key.prevent_default();
         }
         if keyed.is_open() {
             keyed.key(key, palette, help);
@@ -695,8 +715,12 @@ pub fn root(dir: PathBuf) -> View {
         }
     };
 
+    let toasts_slot = toasts.slot();
+    // The toaster's children are rebuilt from an `Fn` closure, so the callback is reached through a `Copy` handle.
+    let run_command = state(run_command);
     view! {
-        box {
+        Toaster {
+            box {
             style: column(),
             match screen_kind.get() {
                 0 => { board_view() },
@@ -709,9 +733,11 @@ pub fn root(dir: PathBuf) -> View {
                 open: palette,
                 commands: commands(),
                 placeholder: "Type a command".to_string(),
-                on_select: run_command.clone(),
+                on_select: run_command.get(),
             },
             KeyHelp { open: help, groups: key_groups() },
+            ToastsFill { into: toasts_slot },
+            }
         }
     }
 }

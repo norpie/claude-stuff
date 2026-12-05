@@ -13,7 +13,8 @@ use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::{Color, FlexGap, Length, Overflow, Style};
 use tuidom_components::{
-    KeyHint, KeyHintProps, StatusBar, StatusBarProps, TextArea, TextAreaProps,
+    ConfirmDialog, ConfirmDialogProps, KeyHint, KeyHintProps, StatusBar, StatusBarProps, TextArea,
+    TextAreaProps,
 };
 use tuidom_ui::{Signal, View, derived, dyn_spans, effect, fragment, state, untracked, view};
 
@@ -22,6 +23,7 @@ use crate::hubs::{self, Links, SharedSessions};
 use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
 use crate::sessions::TreeRow;
+use crate::toasts::Toasts;
 use crate::ui::{bold, cell, column, fixed, grow, muted, state_word};
 use crate::viewport::Viewport;
 
@@ -62,7 +64,7 @@ struct Panel {
 /// A question's form is kept per hub, session and question.
 type FormKey = (String, String, String);
 
-/// What a `y` would do, asked on the notice line.
+/// What a `y` would do, asked in the confirmation dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Confirm {
     Clear,
@@ -93,9 +95,10 @@ pub struct Session {
     /// An item to select once the open conversation has it (from the inbox).
     pending_select: Arc<Mutex<Option<String>>>,
     pub prompt: PromptBox,
-    pending: Arc<Mutex<Option<Confirm>>>,
-    /// The question on the notice line while one is pending.
-    confirm_text: Signal<String>,
+    toasts: Toasts,
+    /// What the confirmation dialog asks; it is shown while `confirm_open`.
+    confirm: Signal<Option<Confirm>>,
+    confirm_open: Signal<bool>,
 }
 
 impl Session {
@@ -104,12 +107,14 @@ impl Session {
         links: Links,
         tz: Arc<TimeZone>,
         doc: Option<Document>,
+        toasts: Toasts,
     ) -> Session {
         let session = Session {
             viewport: Arc::new(Mutex::new(Viewport::new((*tz).clone()))),
-            prompt: PromptBox::new(sessions.clone(), links.clone(), doc),
-            pending: Arc::new(Mutex::new(None)),
-            confirm_text: state(String::new()),
+            prompt: PromptBox::new(sessions.clone(), links.clone(), doc, toasts),
+            toasts,
+            confirm: state(None),
+            confirm_open: state(false),
             sessions,
             links,
             tz,
@@ -187,6 +192,7 @@ impl Session {
 
     pub fn back(&self) {
         self.close_panel();
+        self.confirm_open.set(false);
         self.open.set(None);
     }
 
@@ -691,9 +697,6 @@ impl Session {
     pub fn key(&self, key: &mut KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
         // The screen takes every key itself; the default focus movement would walk into the box.
         key.prevent_default();
-        if self.confirm_key(key) {
-            return;
-        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl {
             match key.code {
@@ -768,7 +771,7 @@ impl Session {
             .sessions
             .read(|s| s.main_busy(&t.hub_id, &t.session_id))
         {
-            self.prompt.note.set("Nothing running".to_string());
+            self.toasts.info("Nothing running");
             return;
         }
         self.prompt.act(&t, None, Action::Abort);
@@ -778,16 +781,8 @@ impl Session {
         if untracked(|| self.open.get()).is_none() {
             return;
         }
-        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(what);
-        self.confirm_text.set(
-            match what {
-                Confirm::Clear => {
-                    "Clear the conversation? The session ends and a new one starts. y/n"
-                }
-                Confirm::End => "End the session? y/n",
-            }
-            .to_string(),
-        );
+        self.confirm.set(Some(what));
+        self.confirm_open.set(true);
     }
 
     pub fn ask_clear(&self) {
@@ -798,21 +793,40 @@ impl Session {
         self.ask_confirm(Confirm::End);
     }
 
-    /// While a question is pending on the notice line: y does it, n or Esc drops it, nothing else
-    /// gets through. True when the key was used.
-    fn confirm_key(&self, key: &KeyEvent) -> bool {
-        let Some(what) = *self.pending.lock().unwrap_or_else(|e| e.into_inner()) else {
+    /// The confirmation dialog is showing.
+    pub fn dialog_open(&self) -> bool {
+        untracked(|| self.confirm_open.get())
+    }
+
+    /// While the dialog is open the screen leaves every key to it except `y`, which confirms, and
+    /// `n`, which cancels. True when the key was used.
+    pub fn dialog_key(&self, key: &mut KeyEvent) -> bool {
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
             return false;
-        };
-        match key.code {
-            KeyCode::Char('y') => {}
-            KeyCode::Char('n') | KeyCode::Esc => {
-                self.drop_confirm();
-                return true;
-            }
-            _ => return true,
         }
-        self.drop_confirm();
+        match key.code {
+            KeyCode::Char('y') => {
+                key.prevent_default();
+                self.confirm_open.set(false);
+                self.run_confirmed();
+                true
+            }
+            KeyCode::Char('n') => {
+                key.prevent_default();
+                self.confirm_open.set(false);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn run_confirmed(&self) {
+        let Some(what) = untracked(|| self.confirm.get()) else {
+            return;
+        };
         if let Some(t) = untracked(|| self.open.get()) {
             let action = match what {
                 Confirm::Clear => Action::Prompt {
@@ -823,12 +837,6 @@ impl Session {
             };
             self.prompt.act(&t, None, action);
         }
-        true
-    }
-
-    fn drop_confirm(&self) {
-        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.confirm_text.set(String::new());
     }
 
     /// `o`: opens the session that replaced this one through `/clear`.
@@ -977,17 +985,18 @@ impl Session {
             })
         };
         let menu_rows = derived(move || (0..menu_lines.with(Vec::len)).collect::<Vec<_>>());
-        let notice = {
-            let this = this.clone();
-            derived(move || {
-                let ask = this.confirm_text.get();
-                if ask.is_empty() {
-                    this.prompt.note.get()
-                } else {
-                    ask
-                }
-            })
-        };
+        let confirm = self.confirm;
+        let confirm_open = self.confirm_open;
+        let asked = derived(move || match confirm.get() {
+            Some(Confirm::Clear) => (
+                "Clear the conversation?",
+                "The session ends and a new one starts.",
+                "Clear",
+            ),
+            Some(Confirm::End) => ("End the session?", "claude exits in its pane.", "End"),
+            None => ("", "", "Confirm"),
+        });
+        let confirmed = this.clone();
         view! {
             box {
                 style: grow(),
@@ -1054,7 +1063,18 @@ impl Session {
                             rows: 3,
                             placeholder: placeholder.get(),
                         },
-                        text(notice.get()) { style: muted() },
+                    },
+                },
+                ConfirmDialog {
+                    open: confirm_open,
+                    title: asked.get().0.to_string(),
+                    message: asked.get().1.to_string(),
+                    confirm_label: asked.get().2.to_string(),
+                    destructive: true,
+                    on_result: move |ok: bool| {
+                        if ok {
+                            confirmed.run_confirmed();
+                        }
                     },
                 },
                 match box_focused.get() {

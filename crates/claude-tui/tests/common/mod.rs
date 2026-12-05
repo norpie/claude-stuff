@@ -9,6 +9,7 @@ use claude_hub::server::{Config, Handle, serve_with_projects};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
+use tuidom_ui::testing::Harness;
 
 pub struct TempHub {
     pub handle: Handle,
@@ -393,5 +394,23 @@ impl TempHub {
             .unwrap()
             .set_modified(at)
             .unwrap();
+    }
+}
+
+/// Waits until a toast shows `needle`. The headless clock is frozen, so each round moves it on a
+/// little: a toast slides in over 400 ms and stays 4 s.
+pub async fn wait_toast(h: &mut Harness, needle: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        h.advance(Duration::from_millis(50));
+        let screen = h.screen();
+        if screen.contains(needle) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "waiting for a toast with {needle:?}:\n{screen}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
