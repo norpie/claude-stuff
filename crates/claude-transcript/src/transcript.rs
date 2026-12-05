@@ -1106,7 +1106,7 @@ struct Notification {
 impl Notification {
     fn parse(text: &str) -> Option<Notification> {
         let body = tag(text.trim_start(), "task-notification")?;
-        let field = |name| tag(body, name).map(|s| s.trim().to_string());
+        let field = |name| tag(body, name).map(|s| unescape(s.trim()));
         Some(Notification {
             task_id: field("task-id"),
             tool_use_id: field("tool-use-id"),
@@ -1115,6 +1115,36 @@ impl Notification {
             result: field("result"),
         })
     }
+}
+
+/// Claude Code escapes a notification's fields as XML text (`&amp;`, `&lt;`, ...).
+fn unescape(text: &str) -> String {
+    const ENTITIES: [(&str, char); 6] = [
+        ("&amp;", '&'),
+        ("&lt;", '<'),
+        ("&gt;", '>'),
+        ("&quot;", '"'),
+        ("&apos;", '\''),
+        ("&#39;", '\''),
+    ];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        match ENTITIES.iter().find(|(name, _)| rest.starts_with(name)) {
+            Some((name, c)) => {
+                out.push(*c);
+                rest = &rest[name.len()..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The text between `<name>` and `</name>`, the first pair in `text`. A missing end tag takes the
@@ -1259,6 +1289,18 @@ mod tests {
     use super::*;
     use claude_hub::protocol::AgentInfo;
     use serde_json::json;
+
+    #[test]
+    fn notification_fields_are_unescaped() {
+        let n = Notification::parse(
+            "<task-notification>\n<status>completed</status>\n<summary>Background command \"a &amp;&amp; b 2&gt;&amp;1 &lt;x&gt; &quot;q&quot; &#39;s&#39; &amp;nbsp; &bogus\" completed</summary>\n</task-notification>",
+        )
+        .unwrap();
+        assert_eq!(
+            n.summary.as_deref(),
+            Some("Background command \"a && b 2>&1 <x> \"q\" 's' &nbsp; &bogus\" completed")
+        );
+    }
 
     fn row(uuid: &str, role: Role, blocks: Vec<Block>) -> Row {
         Row {
