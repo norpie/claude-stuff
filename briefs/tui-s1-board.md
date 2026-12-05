@@ -182,3 +182,18 @@ and the run stay with the worker.
 - Open: the selection is by index (above); Ctrl-d/Ctrl-u, "Reconnect all" and scrolling a board longer than
   the screen are untested; pairing with mars is left to the lead and the user (`claude-tui pair` with the
   payload from mars's `claude-hub pair`).
+
+### Fix: flaky `two_hubs_both_show` (branch `worktree-tui-s1-fix`, from 83f45a7)
+
+- Lead's report: 3 of 7 workspace runs on main failed; twice `claude-tui::board two_hubs_both_show` (once
+  jupiter's session never appeared though both hubs showed `connected`; once a fast assert failure), twice
+  `claude-app::hubs an_unreachable_hub_is_marked_and_its_sessions_go_stale`.
+- Cause of the first: tuidom's `Signal::update` (tuidom-ui `runtime/signal.rs` 191) takes the value out of
+  the signal, leaving a `()` placeholder, runs the closure with the lock released, and puts the value back.
+  A second `update` from another thread inside that window finds the placeholder, logs "update on a
+  disposed signal; ignored" and drops its write. Each hub task wrote the board with `update`, so two hubs
+  answering at once lost one's snapshot or status. Probe: 4 threads x 2000 `update(push)` on one signal kept
+  1823 of 8000 writes. That is a tuidom fault to report there; the fix here doesn't depend on it.
+- Fix: one `Mutex<Board>` beside the signal; every write changes the board under the mutex and `set`s a
+  clone into the signal (`set` swaps under the runtime lock, so it is atomic), so no `update` touches the
+  board signal.
