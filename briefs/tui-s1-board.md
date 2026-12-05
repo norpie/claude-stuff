@@ -197,3 +197,19 @@ and the run stay with the worker.
 - Fix: one `Mutex<Board>` beside the signal; every write changes the board under the mutex and `set`s a
   clone into the signal (`set` swaps under the runtime lock, so it is atomic), so no `update` touches the
   board signal.
+- Fix 9ebf7ed: the board writes go through `hubs::SharedBoard` (mutex plus `set`); the hubs strip has a
+  4-cell gap between hubs (`two_hubs_both_show` checks it); regression test
+  `writes_from_many_threads_all_reach_the_board` (4 threads x 500 writes, all 2000 kept).
+- Counts (jupiter, nothing else of mine running):
+  - `cargo nextest run -p claude-tui --test board`, 40 runs each: main before the fix (83f45a7) 30 passed,
+    10 failed (`two_hubs_both_show` 4, `a_stopped_hub_shows_unreachable_while_the_other_stays_live` 7, each
+    a 10 s wait timing out); the fix 40 passed, 0 failed.
+  - Full workspace with `--no-fail-fast` on the fix: 12 runs, 784 of 784 passed each time.
+- `claude-app::hubs an_unreachable_hub_is_marked_and_its_sessions_go_stale` at ee0e6bc (before tui; claude-app
+  and claude-hub are unchanged from ee0e6bc to main): its test file 30 runs, 0 failed; the full workspace 15
+  runs, 753 of 753 each. It never failed in my 12 full runs on the fix either, so I couldn't reproduce it.
+  Line 243 is the check that hub b is still connected and live right after hub a comes back. The test kicks
+  every hub three times (`hubs.reconnect()`), hub b included, so hub b logs in again each time. A likely
+  cause: under load one of those logins runs past the client's 5 s attempt timeout or the 10 s wait for the
+  first reply, which reports `Disconnected` and sets b's `down_since_ms`; the lead's runs may have shared the
+  machine with other builds. Not fixed here.
