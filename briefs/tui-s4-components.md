@@ -211,3 +211,14 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
 - Line counts before (`wc -l crates/claude-tui/src/*.rs`, cf7e0df): lib 14, main 91, slash_menu 153,
   requests 215, inbox_ui 290, hubs 320, answer 326, prompt_ui 376, projects_ui 544, board 783, viewport 819,
   ui 840, start_ui 1047, session_ui 1172, render 1329, sessions 1691; total 10010.
+- 16:02 Coder started on step 1. For the runs: the `main` build (cf7e0df) copied to
+  `/tmp/tui-s4-run/claude-tui-before`; paired as device `tui-s4` (`ceb3e7da`) into `/tmp/tui-s4-run/hubs`, to
+  revoke after (`claude-hub clients`). The user's `tui@jupiter` (`c99a1384`) and its running claude-tui are
+  left alone. The scratch folder will be `~/repos/tui-s4-scratch`; the private tmux server `-L tui-s4`.
+- 16:03-16:05 **Before run** (the `main` build, 160x45, `CLAUDE_TUI_LOG=/tmp/tui-s4-run/before.log`): `n`,
+  `N tui-s4-scratch`, into it, `s`, `sonnet`, Enter: the session opened. A prompt asking for a markdown list, a
+  code block, an agent running `date` and an `AskUserQuestion`; the inbox listed it, the panel answered `Blue`,
+  `answer.txt` held `Blue`. `/con` menu, `E` (then `n`), `P`, then `E` `y` ended the session. Text captures in
+  `/tmp/tui-s4-run/cap/before-*.txt` (board, start-browse, start-newfolder, start-form, transcript, inbox,
+  answer, slash, confirm, projects), copied into this file at the end. The log had the one known inline-flush
+  warning (the `dispose_scope` race, ISSUES entry 3).
