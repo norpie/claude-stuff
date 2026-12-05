@@ -6,7 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 type Any = any
 
-const MOD_VERSION = '0.9.0'
+const MOD_VERSION = '0.10.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -27,6 +27,14 @@ const NOTIFY_DESCRIPTION =
   "Sends a notification to the user's paired phone through the claude-hub on this machine. Use it " +
   'for something the user should know while away from the terminal (a result, a blocker). The ' +
   'result says whether a phone is connected now.'
+const REVIEW_TOOL = 'mcp__hub__review'
+const REVIEW_DESCRIPTION =
+  "The user's review queue for this project, which they go through on their phone. Post or update " +
+  'an item under a key you choose (a later post with the same key updates it and shows it unseen ' +
+  'again), list this project\'s items with what the user has seen, answered or left open and when ' +
+  'they last looked, or close an action that is done. Kinds: done (finished work to look at), ' +
+  'problem, action (something the user must do), decision (a question; give a default, and the ' +
+  'answer arrives as a prompt). Only the lead posts: workers report to the lead.'
 // Built-in commands that run to the end from a phone; the other built-ins open panels or dialogs
 // in the terminal, or end the session. Bundled skills are `builtin` too and are let through by name.
 const PHONE_BUILTINS = new Set(['clear', 'compact', 'context', 'init', 'code-review', 'security-review', 'recap', 'rename'])
@@ -852,6 +860,68 @@ function questionDone(questionId: string, by: string, answers: Any) {
   return { type: 'question_done', question_id: questionId, by, answers: answers ?? null, at_ms: Date.now() }
 }
 
+function localTime(ms: number): string {
+  const d = new Date(ms)
+  const two = (n: number) => String(n).padStart(2, '0')
+  const clock = `${two(d.getHours())}:${two(d.getMinutes())}`
+  return d.toDateString() === new Date().toDateString() ? clock : `${two(d.getMonth() + 1)}-${two(d.getDate())} ${clock}`
+}
+
+function reviewState(item: Any): string {
+  if (item.done_ms != null) return 'done'
+  if (item.cleared_ms != null) return 'cleared'
+  if (item.seen_ms != null) return 'open'
+  return 'unseen'
+}
+
+function reviewList(reply: Any): string {
+  const head =
+    reply.last_opened_ms != null
+      ? `The user last opened the queue at ${localTime(reply.last_opened_ms)}.`
+      : 'The user has not opened the queue.'
+  const lines = [head]
+  for (const item of reply.items ?? []) {
+    lines.push(`- ${item.key} (${item.kind}, ${reviewState(item)}): ${item.title}`)
+    const a = item.answer
+    if (a) lines.push(`    answered: "${a.text}" (${a.by}, ${localTime(a.at_ms)})`)
+  }
+  if (lines.length === 1) lines.push('No items.')
+  return lines.join('\n')
+}
+
+function reviewBody(e: Any, id: string): Any {
+  const key = typeof e.key === 'string' ? e.key : ''
+  switch (e.action) {
+    case 'post': {
+      const kinds = ['done', 'problem', 'action', 'decision']
+      if (!key || typeof e.title !== 'string' || !kinds.includes(e.kind)) {
+        return { deny: 'post needs a key, a title and a kind (done, problem, action or decision)' }
+      }
+      const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+      return {
+        body: {
+          session_id: id,
+          action: 'post',
+          key,
+          kind: e.kind,
+          title: e.title,
+          text: typeof e.text === 'string' ? e.text : '',
+          links: strings(e.links).map(target => ({ target })),
+          default: typeof e.default === 'string' ? e.default : null,
+          options: strings(e.options),
+        },
+      }
+    }
+    case 'list':
+      return { body: { session_id: id, action: 'list' } }
+    case 'close':
+      if (!key) return { deny: 'close needs the key of the action' }
+      return { body: { session_id: id, action: 'close', key } }
+    default:
+      return { deny: 'action must be post, list or close' }
+  }
+}
+
 function guarded(fn: () => void) {
   try {
     fn()
@@ -875,6 +945,38 @@ export const register: Register = on => {
             text: { type: 'string', description: 'What the user should know.' },
           },
           required: ['title', 'text'],
+        },
+      }),
+    )
+    await attempt(() =>
+      $.tool.register({
+        name: 'review',
+        description: REVIEW_DESCRIPTION,
+        isDeferred: false,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['post', 'list', 'close'], description: 'What to do.' },
+            key: {
+              type: 'string',
+              description: 'post, close: your key for the item; a post with a key already used updates that item.',
+            },
+            kind: {
+              type: 'string',
+              enum: ['done', 'problem', 'action', 'decision'],
+              description: 'post: what the item is.',
+            },
+            title: { type: 'string', description: 'post: a short title.' },
+            text: { type: 'string', description: 'post: a line or two, one line per row.' },
+            links: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'post: paths or URLs (a brief, a commit, a screenshot, an APK).',
+            },
+            default: { type: 'string', description: 'post, decision: what holds if the user does not answer.' },
+            options: { type: 'array', items: { type: 'string' }, description: 'post, decision: answers to offer.' },
+          },
+          required: ['action'],
         },
       }),
     )
@@ -908,6 +1010,29 @@ export const register: Register = on => {
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       return { deny: `The notification was not sent: ${why}` }
+    }
+  })
+
+  on('tool.run', { tool: REVIEW_TOOL }, async ($, e) => {
+    if (!S.socketPath) return { deny: 'There is no hub on this machine to send through.' }
+    try {
+      const id = await $.session.id()
+      const built = reviewBody(e as Any, id)
+      if (built.deny) return { deny: built.deny }
+      const reply = await post($, '/mod/review', built.body)
+      if (!reply.known) return { deny: 'The hub does not know this session yet; try again in a moment.' }
+      if (reply.error) return { deny: `The queue refused it: ${reply.error}` }
+      switch (built.body.action) {
+        case 'post':
+          return { result: `Posted ${reply.item.id} (${reply.item.updates > 0 ? 'updated' : 'new'}).` }
+        case 'close':
+          return { result: 'Closed.' }
+        default:
+          return { result: reviewList(reply) }
+      }
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err)
+      return { deny: why.endsWith(' 404') ? 'This hub has no review queue.' : `The review queue was not reached: ${why}` }
     }
   })
 
