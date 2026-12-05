@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use claude_tui::{hubs, ui};
 use serde_json::{Value, json};
-use tuidom::event::KeyCode;
+use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom_ui::testing::Harness;
 
 const WIDTH: u16 = 120;
@@ -228,5 +228,79 @@ async fn older_history_is_paged_in_when_scrolling_up() {
     wait_for(&mut h, "The subagent reports", true).await;
     h.type_text("g");
     wait_for(&mut h, "Think briefly", true).await;
+    hub.handle.stop().await;
+}
+
+/// The fixture's two last rows as the mod would send them live.
+fn fixture_live_rows() -> Vec<Value> {
+    let rows: Vec<Value> = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../claude-hub/tests/fixtures/history/live-rows.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    rows.into_iter()
+        .filter(|r| {
+            r["blocks"][0]["text"].as_str().is_some_and(|t| {
+                t.starts_with("numbers.txt has") || t.starts_with("The subagent reports")
+            })
+        })
+        .map(|mut r| {
+            r["type"] = json!("row");
+            r
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn history_is_asked_for_only_once_the_top_is_near() {
+    let hub = common::start("testbox").await;
+    let transcript = hub.place_history_fixture();
+    hub.hello_with_transcript(common::FIXTURE_SESSION, "/work/alpha", &transcript)
+        .await;
+    // The fixture's own rows first, so the oldest live row is one the hub's file knows, then many
+    // more: the conversation is several screens tall.
+    let mut live = fixture_live_rows();
+    assert_eq!(live.len(), 2);
+    for i in 0..60 {
+        for (role, door, what) in [
+            ("user", "prompt", "question"),
+            ("assistant", "response", "reply"),
+        ] {
+            live.push(
+                json!({"type": "row", "uuid": format!("{what}-{i}"), "at_ms": 1_900_000_000_000_u64 + i,
+                "role": role, "door": door,
+                "blocks": [{"type": "text", "text": format!("{what} number {i}")}]}),
+            );
+        }
+    }
+    hub.events(common::FIXTURE_SESSION, json!(live)).await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "alpha", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "reply number 59", true).await;
+    let screen = h.screen();
+    assert!(!screen.contains("Think briefly"), "{screen}");
+    assert!(!screen.contains("Start of the conversation"), "{screen}");
+    assert!(!screen.contains("Loading older"), "{screen}");
+
+    // Scrolling up asks for the page once the top is near, and the older rows join above.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !h.screen().contains("Think briefly") {
+        assert!(
+            Instant::now() < deadline,
+            "never reached the history:\n{}",
+            h.screen()
+        );
+        h.press_with(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    wait_for(&mut h, "Start of the conversation", true).await;
+    h.type_text("G");
+    wait_for(&mut h, "reply number 59", true).await;
     hub.handle.stop().await;
 }
