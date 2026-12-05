@@ -48,6 +48,8 @@
 
 - The worktree `.claude/worktrees/approve-import` has uncommitted changes to the install-workflow skill (`approve.py` new); left as it is until you say.
 
+- `queue` stage 3 is written on the parked branch `worktree-queue-notes` (RULES.md, LEAD.md and STATUS.md report through the queue). It lands once your hubs run the queue (the deploy above); then STATUS.md is cut to In progress, Next and Milestones, and everything else becomes queue items.
+
 ## Milestones
 
 - `usage` usage monitor and waybar: active; only stage 4's backtest is left, waiting on readings (`plans/usage.md`)

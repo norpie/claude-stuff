@@ -57,7 +57,7 @@ and Waiting on you.
 2. **App** (done). The home section with questions first and the queue after it, merged across hubs;
    swipes; the Open list; the 48-hour history; answering a decision, greyed out with a start link when its
    project has no session; quiet hours in the settings, with the one count notification at their end. Exit: checked on the Note20 against a temp hub.
-3. **Notes** (not started). LEAD.md's rules for posting to the queue; STATUS.md cut to milestones and work in
+3. **Notes** (written, parked until the deploy). LEAD.md's rules for posting to the queue; STATUS.md cut to milestones and work in
    progress. Exit: the plan's exit, after a night of work.
 
 ## Left open
@@ -70,3 +70,4 @@ and Waiting on you.
 - 2026-12-05 02:23 Stage 1 landed (`briefs/done/queue-s1-hub.md`), 667 tests on `main`: items in `queue.json`, project by normalised `origin` (else `path:<machine>:<folder>`), mod 0.10.0's `review` tool, the client messages, answers as prompts to the poster or the project's newest live session (`no_session` otherwise), notifications for decisions and problems withdrawn when seen. Checked live on a temp hub with a haiku session, a restart and older peers. Open: no item cap; each hub sees only its own sessions' items; review notifications are lost on a hub restart (items kept); the answer prompt quotes the title Rust-style (to stage 2).
 - 2026-12-05 02:25 Stage 2 to a worker (`briefs/queue-s2-app.md`).
 - 2026-12-05 02:57 Stage 2 landed (`briefs/done/queue-s2-app.md`, screenshots in `briefs/done/queue-s2-app/`), 690 tests on `main`. Checked on the Note20 against a temp hub with a live haiku session: the section under the questions, both swipes, the Open list and Done, history, answers by button and by text reaching the session, an update's new line marked, a greyed decision whose start link resumed the session, a review notification opening its item, quiet hours (02:00–02:55) holding a problem and posting "3 items to review" at 02:55. External links now open in the browser (they replaced the app in its WebView). The count at the end of quiet hours is every unseen item, posted only when something was held. Open: the held count is in memory (an app restart in the night loses it); a held notification is never posted alone; Android's back from an item opened by a notification leaves the app; a hub refusal on an item not seen on the phone (tests only); the Note20's screen timeout was left at 10 min.
+- 2026-12-05 03:10 Stage 3's notes written on `worktree-queue-notes` (`05b36fb`), parked: they would send reports to a queue the user's hubs don't have until the deploy. At landing, STATUS.md is cut and its Finished, Problems and Waiting on you are posted as items.
