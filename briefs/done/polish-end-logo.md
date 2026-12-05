@@ -22,7 +22,7 @@ What has to exist (`plans/polish.md` items 24 and 25):
 
 Exit: on the Note20 against a temp hub, End with a new session ends the old one and opens the new one in the
 same folder; End alone behaves as before. The new launcher icon on the Note20's home screen and in the app,
-with screenshots in a `briefs/polish-end-logo/` folder for the user to judge by eye (the logo's look is theirs
+with screenshots in a `briefs/done/polish-end-logo/` folder for the user to judge by eye (the logo's look is theirs
 to accept).
 
 ## The evidence
@@ -67,7 +67,7 @@ Started 03:05.
    tests.
 4. **The Note20.** Build the APK, install on the Note20 against a temp hub with a test session in
    `/tmp/...`: End alone (as before), End and new (old ends, new opens in the same folder), the launcher icon
-   on the home screen, the home title. Screenshots in `briefs/polish-end-logo/`.
+   on the home screen, the home title. Screenshots in `briefs/done/polish-end-logo/`.
 
 Who builds: me. Step 1 is drawing, which needs judgment by eye rather than a spec, and only steps 2 and 3
 write code (fewer than three), and step 4 is runs.
@@ -97,7 +97,7 @@ write code (fewer than three), and step 4 is runs.
 Temp hub `/tmp/polish-end` (this worktree's debug build, copied; `127.0.0.1:47981` through `adb reverse`,
 own socket, state dir and config, root `/tmp/polish-end/root`, haiku default, machine `pebox`), the app
 installed over the last one with empty data, paired by typing the payload. Sessions loaded this worktree's
-hub mod, the user's off. Screenshots in `briefs/polish-end-logo/`:
+hub mod, the user's off. Screenshots in `briefs/done/polish-end-logo/`:
 
 - **Home title** (`1`): the logo tile in place of the dot.
 - **End + new** (`2` to `4`): session `0db38ec6` started from the app in `proj`; its End confirm shows

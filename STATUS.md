@@ -1,7 +1,8 @@
-# Status (2026-12-05 03:16)
+# Status (2026-12-05 03:20)
 
 ## Finished
 
+- 12-05 03:20 `polish` 24–25: End + new ends a session and starts a new one in its folder; a new logo (nine rays and two necked worker splotches, white on terracotta) for the launcher and the home title; yours to accept by eye (`briefs/done/polish-end-logo/7-launcher-icon.png`).
 - 12-05 02:57 `queue` stage 2: the app's home has a review section under the questions (swipe right seen, left to the back), an Open list, 48 h history, answers to decisions, review notifications and quiet hours on the phone (23:00–08:00); checked on the Note20 (`briefs/done/queue-s2-app.md`).
 - 12-05 02:23 `queue` stage 1: the hub keeps a review queue per project (git remote) on disk; sessions post and read it with the `review` tool (mod 0.10.0), clients mark, reorder and answer; checked on a temp hub (`briefs/done/queue-s1-hub.md`).
 - 12-05 01:15 `global`: Fable is for the strategist and for escalation; `investigator` runs on Opus, `investigator-fable` takes what it can't finish, `strategist-opus` replaces `strategist-fallback` (`plans/global.md`).
@@ -22,7 +23,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `polish` 24–25, End with a new session and the logo (`briefs/polish-end-logo.md`), from 03:16; `git` stage 1, the hub (`briefs/git-s1-hub.md`), from 03:16.
+- Workers: `git` stage 1, the hub (`briefs/git-s1-hub.md`), from 03:16.
 
 ## Problems
 
@@ -57,7 +58,7 @@
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
 - `notify2` notifications through the app: active; stages 1–3 done (S24 checks wait on you), stage 4 next (`plans/notify2.md`)
-- `polish` the app from use: active; items 1–23 done; open bits in its log; items 24–25 in progress; otherwise waits on you to call it done or add more (`plans/polish.md`)
+- `polish` the app from use: active; items 1–23 done; open bits in its log; items 1–25 done; the logo waits on your look; waits on you to call it done or add more (`plans/polish.md`)
 - `spend` expected usage and per-session cost: active; stages 1–2 done; its exit is you reading the figures on the phone and in the window after the deploy (`plans/spend.md`)
 - `queue` review queue in the hub and app: active, stages 1–2 (hub, app) done; stage 3 (notes) waits on the deploy (`plans/queue.md`)
 - `git` read-only git log and diffs in the app: active, stage 1 (hub) in progress; decisions 5–7 defaults (`plans/git.md`)

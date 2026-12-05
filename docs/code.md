@@ -162,7 +162,9 @@
     `queue-opened`, `decide <item> <text>`.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
-  window of the same page. `icons/icon.png` the source of the icons. `tests/fixtures/resumed-agent.jsonl` the mod's hello and batches from a
+  window of the same page. `icons/icon.png` the source of the icons. `icons/logo.py` writes `logo.svg` (square tile),
+  `logo-round.svg` and `logo-mark.svg` (the adaptive foreground); `icons/render.sh` renders `icon.png` and the
+  launcher PNGs in `gen/android/.../mipmap-*` from them; the adaptive background is `#C9603A`. `tests/fixtures/resumed-agent.jsonl` the mod's hello and batches from a
     session whose sub-subagent is resumed.
   - `src/lib.rs`: the entry point (`run`, also the desktop binary's); the Tauri commands; the `board`
     (coalesced, 100 ms), `transcript`, `link` and `usage` events; deep links `claude-app://session/<id>[?q=<question>]`;
@@ -195,7 +197,7 @@
     settled questions and this app's answers; the session, agent, inbox and transcript views (project name,
     agent tree, finished agents folded; `SessionView.cleared_to` (via `view_of`), `HubView.features`; `SessionView.tree` with every agent, the model and context; an agent
     that reported but waits on a shell counts as running; `SessionView.spend`, `AgentView.spend`); routes `ServerMsg::History` to its conversation, `unknown_row`
-    retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes. `HubBoard::live_projects` (project ids with a live session).
+    retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes. `SessionView.cwd`. `HubBoard::live_projects` (project ids with a live session).
   - `src/commands.rs`: each session's commands (this app's from sending, every client's from
     `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
     reconnect. `check_prompt` (image limits) and `prompt_row_text`; `prompt_image` (a data URL) and `Action::Stop`. `place` also marks a `Slash` row;
@@ -252,6 +254,10 @@
     `#queue[/open|/history]`, `#item/<hub>/<id>` (lines with the new ones marked, links as `open_url` buttons,
     the answer form, greyed with the start link through `NewSession.startAt`), the Quiet hours card; `app.js`
     takes `claude-app://queue[/<hub>/<item>]`.
+    `start.js` `rootOf` (the longest root holding a folder), `NewSession.canStartIn` and `startIn(hub, folder)`
+    (default model, the progress screen replacing the current one); `transcript.js` the End confirm's End + new
+    (`#t-end-new`), shown when a root holds the session's folder: it stops, then starts. The home title's
+    `.mark` is the logo as inline SVG.
   - `tests/fixtures/agents.jsonl`: a recorded supervisor-and-sub session for the speaker tests.
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
     recorded session's events for the transcript tests; also browsing, a folder and a start against a hub with
