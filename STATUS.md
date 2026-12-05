@@ -54,7 +54,7 @@
 - `notify2` notifications through the app: active; stages 1–3 done (S24 checks wait on you), stage 4 next (`plans/notify2.md`)
 - `polish` the app from use: active; items 1–23 done; open bits in its log; item 24 (new session from End) waits for `queue`; otherwise waits on you to call it done or add more (`plans/polish.md`)
 - `spend` expected usage and per-session cost: active; stages 1–2 done; its exit is you reading the figures on the phone and in the window after the deploy (`plans/spend.md`)
-- `queue` review queue in the hub and app: planned, stage 1 (hub) next; quiet hours a default (`plans/queue.md`)
+- `queue` review queue in the hub and app: planned, stage 1 (hub) next (`plans/queue.md`)
 - `git` read-only git log and diffs in the app: draft, after `queue` (`plans/PLAN.md`)
 - `global` one workflow for every repo: active; stage 1 done but for the deploy, stage 2 (shared rules by import) next (`plans/global.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)

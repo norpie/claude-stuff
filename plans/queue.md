@@ -43,19 +43,20 @@ and Waiting on you.
     newest live session.
 15. **Seen state is the hub's (user, 2026-12-05)**, so every device (the phone, a later TUI) agrees.
 16. **Unseen items don't expire (user, 2026-12-05)**; they stay until cleared.
-17. **Quiet hours (default, 2026-12-05).** Decisions and problems notify the phone outside quiet hours set in
-    the hub's config (23:00–08:00 unless set); one posted inside them notifies when they end, if still unseen.
+17. **Quiet hours are the phone's (user, 2026-12-05).** The hub notifies for decisions and problems at any hour;
+    the app holds them during quiet hours set in its settings, and when they end posts one notification with
+    the count of items still unseen. Default hours 23:00–08:00 (default).
 
 ## Stages
 
 1. **Hub** (not started). Items stored on disk in the state dir, keyed by project and the poster's key; the
    `review` tool in the mod beside `notify` (post or update an item, list the project's items with their seen
    and answered state and the user's last look); the client protocol for the queue (snapshot, changes, seen,
-   to the back, done, answer); answers routed to a live session; notifications for decisions and problems.
+   to the back, done, answer); answers routed to a live session; notifications for decisions and problems, at any hour.
    Exit: a temp hub survives a restart with its items, and `watch` goes through a queue a session posted.
 2. **App** (not started). The home section with questions first and the queue after it, merged across hubs;
    swipes; the Open list; the 48-hour history; answering a decision, greyed out with a start link when its
-   project has no session. Exit: checked on the Note20 against a temp hub.
+   project has no session; quiet hours in the settings, with the one count notification at their end. Exit: checked on the Note20 against a temp hub.
 3. **Notes** (not started). LEAD.md's rules for posting to the queue; STATUS.md cut to milestones and work in
    progress. Exit: the plan's exit, after a night of work.
 
@@ -64,3 +65,4 @@ and Waiting on you.
 ## Log
 
 - 2026-12-05 01:52 Plan written from PLAN.md's entry and the user's answers (decisions 12–16).
+- 2026-12-05 01:55 Decision 17: quiet hours set on the phone, with a count notification at their end.
