@@ -64,7 +64,9 @@ body {
 .screen > * { flex-shrink: 0; }
 
 .titlebar { display: flex; align-items: center; gap: 10px; min-height: 30px; }
-.mark { width: 11px; height: 11px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.mark { flex: none; width: 24px; height: 24px; }
+.mark rect { fill: var(--accent); }
+.mark path { fill: #fff; }
 .titlebar h1 { font: 500 22px/1 var(--serif); letter-spacing: .1px; margin: 0; }
 .live { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: 13px; }
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); }
