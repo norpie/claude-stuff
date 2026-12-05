@@ -178,3 +178,57 @@ page's reply matches whatever tips it names (the request had none); hub refusals
 app failures (offline, no `git`, no answer, `superseded`) as errors; a continuation checks the epoch and
 that `held` equals its `skip`, so a doubled request can't add a page twice; `more` on a finished log
 answers empty without asking.
+
+### Step 3 (coder)
+
+`a0d9bc4`: `ui/git.js` (the `Git` module: routes `#git`/`#gc`/`#gd`, the log with the uncommitted card,
+the commit and diff screens, the swipes, pull to refresh, paging), screens in `index.html`, `#t-git` in
+the transcript bar, `style.css`, `app.js` calling `Git.routed`. 738 pass, lint clean, `node --check`
+clean, APK built (coder's run). Reviewed on the phone (below). Its choices: screens `.gscreen` each with
+its own `.g-scroll`; the swipes on `#session .t-body` (left) and `#gl-scroll` (right), 24 px edge skip;
+lane spacing min(14, 30 % of the width / widest); HEAD's commit a hollow ring; diffs wrap by default.
+
+### Phone run 1, 03:43 to 03:50 (Note20, APK of `a0d9bc4`)
+
+Temp hub `/tmp/gstwo` (the coder's debug `claude-hub` of `6c6bcfb`, copied to `bin/hub`;
+`127.0.0.1:47983` through `adb reverse`, own socket `mod.sock`, state dir, config, machine `gs2box`; log
+`hub.log`). Test repo `/tmp/gstwo/root/proj` from `tools/mkrepo.sh`: 242 commits on `main` (230 "Step"
+commits), branches `feature` (merged `--no-ff`), `fix` and `feature-two` (unmerged), tags `v0.1` and
+`v0.2` (annotated), a bare `origin` with `main` pushed and two commits ahead, a staged `src/main.rs`, an
+unstaged `LATER.md`, an untracked `untracked.txt`. A haiku session in my tmux (`tmux-me.sock`) in it with
+this worktree's mod, user's mod off; it ran a `general-purpose` agent with `isolation: worktree` that
+committed `14a2846` "Note the agent in the README" on `worktree-agent-a41b0f509b6cb31c3` and left
+`AGENT-NOTES.txt` untracked. The Note20's app data had been cleared by an earlier run: paired by typing the
+payload. Read first: `screen_off_timeout` 600000, `zen_mode` 1 (neither changed). Screenshots
+`/tmp/gstwo/shots/NN-*.png`.
+
+- **The way in** (`08`): the transcript bar shows the branch button beside the bell (hub has `git`).
+- **Swipe left from the chat** (`10`): opened the log; the hub ran status then log (12 ms each). Title
+  `main`, under it `proj · gs2box`; the uncommitted card: `main`, `origin/main ↑2`, Staged `M src/main.rs
+  +1 −1`, Unstaged `M LATER.md +1 −0`, Untracked `? untracked.txt +2 −0`. Rows: labels per kind
+  (`main` filled as current, `origin/main` dashed, tags outlined in amber, branches outlined), subject,
+  short id, author, age; HEAD's commit a ring; lanes for `feature-two`, `fix`, the merge.
+- **Lane flaw**: at the merge, its first parent (`558599f`) was already awaited by `fix`'s lane on the
+  right, so main's line moved over into that lane (and its colour) and `feature` took column 0: main's
+  history changed column and colour below the merge. Fixed in `6e2a03c`: a first parent awaited further
+  right is pulled into the node's column and the other lane bends into it (test
+  `a_merge_keeps_its_first_parent_in_its_column`).
+- **Paging** (`11`, `12`): scrolling down asked the second page (`42 commits`), down to "Start the
+  project".
+- **A commit** (`13`): "Use the greeting in main", `5b63cc2a`, author, date, `M src/main.rs +3 −1`. No
+  labels: the hub's commit reply has no refs (fixed in `6e2a03c`: taken from the log's row). Its diff
+  (`14`): hunk band, added green, removed red, numbers. Bug: context lines sat two characters right of
+  the others, because their class `ctx` is also the context meter's (`.ctx` in `style.css`, `flex: 1;
+  justify-content: flex-end`); fixed in `6e2a03c` (`dl-ctx` etc.).
+- **Uncommitted diffs** (`16`, `17`): untracked `+line one +line two`; staged `src/main.rs` world →
+  phone.
+- **Swipe right on the log** (`18`): back to the chat.
+- **An agent's worktree** (`19`, `20`): "Open its transcript" then swipe left: title
+  `worktree-agent-a41b0f509b6cb31c3`, under it `proj · general-purpose · gs2box`, its branch current and
+  filled with the ring on `14a2846`, Untracked `AGENT-NOTES.txt +2`; the hub's lines say `agent
+  a41b0f50`. Its untracked diff (`21`), its commit (`22`) and the commit's README diff (`23`), the long
+  line wrapped. Wrapped lines had their number centred; fixed in `6e2a03c` (top).
+- **Wrap toggle** (`24`, `25`): one sideways-scrolling block; rows' backgrounds stopped at the screen's
+  width once scrolled; fixed in `6e2a03c` (one inner block as wide as the longest line).
+- **Pull to refresh** (`26`): with `PULLED.txt` written into the agent's worktree, a pull at the top
+  reloaded status and log (`2 untracked`). Going back to the log from a commit doesn't reload it.
