@@ -70,7 +70,7 @@ Proposed by the lead, 2026-12-05.
 
 - 2026-12-05 12:17 Planned with the user: own view only, every paired hub, a first cut that can run a session,
   `crates/claude-tui` here. Stages proposed by the lead.
-- 2026-12-05 12:49 Stage 1 landed (83f45a7, `briefs/tui-s1-board.md`): `claude-tui` with `pair`, `hubs` and a
+- 2026-12-05 12:49 Stage 1 landed (83f45a7, `briefs/done/tui-s1-board.md`): `claude-tui` with `pair`, `hubs` and a
   live board over every paired hub, headless tests against temp hubs, a nix package (the four packages now
   share `nix/cargo-lock.nix` for tuidom's hashes). Real run on jupiter as `tui@jupiter` (mars offline): 4 live
   sessions, agent lines within 20 s. Open: selection keyed by position, not id; Ctrl-d/u, "Reconnect all"
@@ -78,3 +78,9 @@ Proposed by the lead, 2026-12-05.
 - 2026-12-05 13:05 Full runs on `main` flaky, 3 of 7 failed: `claude-tui` `two_hubs_both_show` (both hubs
   connected, one hub's session never shown) and `claude-app` `an_unreachable_hub_is_marked_and_its_sessions_go_stale`.
   Back to the stage 1 worker to fix.
+- 2026-12-05 13:03 Flaky test fixed and landed (3179c2d): tuidom's `Signal::update` drops a write made from
+  another thread while an update runs (4 threads × 2000 updates kept 1823 of 8000), so one hub's snapshot
+  could be lost; board writes now go through `hubs::SharedBoard` (a mutex, then `set`). Board tests 30/40
+  before, 40/40 after; full workspace 12/12 on the branch, 784/784 on `main`. The hubs strip is spaced. The
+  `claude-app` failure didn't reproduce (30/30 of its file and 15/15 full runs at ee0e6bc); likely a login
+  timing out under load. The tuidom fault is open there.
