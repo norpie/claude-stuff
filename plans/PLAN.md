@@ -144,7 +144,9 @@ User's decisions (12-05):
 2. **The view follows where it's opened**: from the lead's chat it shows the session's folder; from an
    agent's transcript it shows that agent's own folder (its worktree and branch, when it has one).
 
-- State: draft
+Stages and later decisions in `git.md`.
+
+- State: active
 - Needs: `queue` (the user's order)
 - Optional: none
 - Exit: from a session on the phone, the user swipes to the log, follows the branches, and reads a commit's

@@ -1,0 +1,47 @@
+# Plan: `git`, the session's repo, read-only, in the app (2026-12-05)
+
+PLAN.md's `git`: a page swiped to from a session's chat that shows the git log of the session's project as a
+tree (branches and merges drawn), with each commit's diff viewable, and the uncommitted changes. Read-only.
+
+## Where it starts
+
+- The hub knows each session's `cwd`, `repo_root` and `repo_remote` from the mod's hello
+  (`crates/claude-hub/src/protocol.rs`); it reads no git itself beyond `folders::git_state` (a folder's branch
+  and dirty state for the start screens). An agent's own folder (a worktree) isn't in `AgentInfo`.
+- The app's transcript screen has a header with the agent tree and the session's controls; there are no swipes
+  between screens yet (the review queue's rows are the only swipe).
+- Images and older history pages are already fetched on demand through client messages answered by the hub
+  on a blocking thread (`ClientMsg::History`, `ToolImage`): the shape to follow for git.
+
+## Decisions
+
+1. **The exit (user, 2026-12-05).** From a session on the phone, the user swipes to the log, follows the
+   branches, and reads a commit's diff and the uncommitted changes; from an agent's transcript, the same for
+   its worktree.
+2. **Read-only (user, 2026-12-05).** No checkout, commit, fetch or any other change; the hub runs only git
+   commands that read.
+3. **Uncommitted changes show (user, 2026-12-05)** as well as the log, with their diffs.
+4. **The view follows where it's opened (user, 2026-12-05)**: from the lead's chat, the session's folder; from
+   an agent's transcript, that agent's own folder (its worktree and branch, when it has one).
+5. **Which commits (default, 2026-12-05).** Every local branch and HEAD, newest first, paged (a page of about
+   200 commits, more on scrolling down). Remote branches only where a local one tracks them. Stashes left out.
+6. **Diffs on demand, with limits (default, 2026-12-05).** A commit's file list first, each file's diff on
+   opening it; a file's diff cut at about 2000 lines, binary files listed without a diff.
+7. **Only folders the hub was given (default, 2026-12-05).** The hub reads git only in a session's or agent's
+   folder as the mod reported it, never a path a client names.
+
+## Stages
+
+1. **Hub** (not started). The agent's folder from the mod (cwd, worktree), git reading on a blocking thread
+   (log with parents and refs, paged; a commit's files and a file's diff; the working tree's status and its
+   diffs), client messages and replies, the limits, `watch` commands. Exit: `watch` pages a real repo's log,
+   reads a commit's and an uncommitted diff, for a session and for an agent in a worktree, on a temp hub.
+2. **App** (not started). A page swiped to from the chat (and from an agent's transcript), the commit graph
+   with branches and merges drawn, a commit's files and diffs, the uncommitted changes. Exit: the plan's exit,
+   on the Note20 against a temp hub; then the user on the S24.
+
+## Left open
+
+## Log
+
+- 2026-12-05 03:15 Plan written from PLAN.md's entry and the user's decisions; 5–7 are defaults.

@@ -1,4 +1,4 @@
-# Status (2026-12-05 03:00)
+# Status (2026-12-05 03:16)
 
 ## Finished
 
@@ -22,7 +22,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: none.
+- Workers: `polish` 24–25, End with a new session and the logo (`briefs/polish-end-logo.md`), from 03:16; `git` stage 1, the hub (`briefs/git-s1-hub.md`), from 03:16.
 
 ## Problems
 
@@ -39,7 +39,7 @@
 ## Waiting on you
 
 - Deploy the hub and the usage daemon again for polish 9–23, notify2 stage 2, spend, the scale fix and the queue's hub (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service runs 3, 5 and 7. Sessions pick up mod 0.10.0 from this checkout when they start or reload plugins. Until then the app's new parts (thumbnails, End, busy after reconnect, notifications) aren't offered by your hubs, and the usage window has no even-pace mark.
-- The APK from `main` at 20:43 (notifications, header B) is on your S24 (installed over Wi-Fi). Check: the polish items, notification permission and Do Not Disturb (DND hid them on the Note20), and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off).
+- The APK from `main` at 02:58 (the review queue; before it, notifications and header B) is on your S24 (installed over Wi-Fi). The queue shows once your hubs are deployed. Check: the polish items, notification permission and Do Not Disturb (DND hid them on the Note20), and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off).
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
 - Restart Claude sessions in this repo that started before 12-05 00:11: they hold the old agent definitions, so their workers aren't limited to coder, chore and triage.
@@ -57,10 +57,10 @@
 - `hub` session hub: closed 12-03 (`plans/hub.md`)
 - `app` phone app: closed 12-03 (`plans/app.md`)
 - `notify2` notifications through the app: active; stages 1–3 done (S24 checks wait on you), stage 4 next (`plans/notify2.md`)
-- `polish` the app from use: active; items 1–23 done; open bits in its log; item 24 (new session from End) waits for `queue`; otherwise waits on you to call it done or add more (`plans/polish.md`)
+- `polish` the app from use: active; items 1–23 done; open bits in its log; items 24–25 in progress; otherwise waits on you to call it done or add more (`plans/polish.md`)
 - `spend` expected usage and per-session cost: active; stages 1–2 done; its exit is you reading the figures on the phone and in the window after the deploy (`plans/spend.md`)
 - `queue` review queue in the hub and app: active, stages 1–2 (hub, app) done; stage 3 (notes) waits on the deploy (`plans/queue.md`)
-- `git` read-only git log and diffs in the app: draft, after `queue` (`plans/PLAN.md`)
+- `git` read-only git log and diffs in the app: active, stage 1 (hub) in progress; decisions 5–7 defaults (`plans/git.md`)
 - `global` one workflow for every repo: active; stage 1 done but for the deploy, stage 2 (shared rules by import) next (`plans/global.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
