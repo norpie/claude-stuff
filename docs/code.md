@@ -74,7 +74,8 @@
     The review queue: `QueueItem` (`QueueKind`, `QueueProject` with `of(&SessionInfo)` and `normalize_remote`,
     `QueueLink`, `QueueAnswer`), `QueueList`, `QueueMark`; `ClientMsg::QueueMark`, `QueueOpened`, `QueueAnswer`;
     `ServerMsg::Queue`, `QueueChanged`, `QueueResult`; `NotificationKind::Review` and `Notification.item_id`;
-    the mod's `ReviewRequest`/`ReviewAction`/`ReviewReply`; feature `queue`.
+    the mod's `ReviewRequest`/`ReviewAction`/`ReviewReply`; feature `queue`. `ServerMsg::Snapshot.notifications`: hub-level
+    notifications whose session isn't in the snapshot (review ones).
     Git: `AgentInfo.cwd` (the agent's own folder, a worktree's when it has one); `ClientMsg::GitLog`/`GitCommit`/
     `GitStatus`/`GitDiff(GitDiffRef)` answered by `ServerMsg::GitLog(GitLogPage)`, `GitCommit(GitCommitInfo)`,
     `GitStatus(GitStatusInfo)`, `GitDiff(GitDiffText)`; `GitCommit`, `GitRefLabel` (`GitRefKind`), `GitHead`,
@@ -89,8 +90,10 @@
     last 64 commands (`command`, `take_commands`, `take_command_changes`, `recent_commands`); `sweep` refuses
     ones not taken in 30 s and loses ones taken with no word in 60 s. Each session's last slash command list; `live_sessions`. A turn start reopens an agent that had ended (a resume: `ended_ms` and
     `report_status` cleared, status `running`); a note is refused `agent_gone` only for a final status; a
-    session's end marks its open agents `ended`. `review_raise`/`review_withdraw` (a decision's or problem's notification in the
-    posting session, withdrawn on seen, done, answer, close or expiry; `opened` keeps them), `answer_target`
+    session's end marks its open agents `ended`. Review notifications in `State.reviews` (hub-wide, cap `REVIEW_NOTIFICATIONS` 32, ids
+    `review-<item>-<updates>`, the same across a restart; a session's removal leaves them; the snapshot puts each
+    in its poster's session when listed, else hub-level); `review_raise`/`review_withdraw` (a decision's or
+    problem's notification, withdrawn on seen, done, answer, close or expiry; `opened` keeps them), `answer_target`
     (the poster if live, else the project's newest live session), `session_info`. `merge_agent` keeps an agent's last `cwd`;
     `git_folder` (the session's or agent's cwd, or `unknown_session`/`unknown_agent`/`no_folder`).
   - The library's `server` feature (default) gates the daemon, `watch` and the binary; without it the library
@@ -106,7 +109,8 @@
     it ends), `serve_with_projects` (`serve` uses `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`). `/mod/poll` answers at once with pending commands
     (woken by `commands_ready`); command changes go out on their own broadcast (`publish_commands`).
     `/mod/review` (post, list, close for the calling session's project); `Shared.queue`/`queue_tx`,
-    `publish_queue` (saves, sends `QueueChanged`; lock order state, then queue); the sweep's `expire_queue`.
+    `publish_queue` (saves, sends `QueueChanged`; lock order state, then queue); the sweep's `expire_queue`. On start, a
+    review notification for every unseen decision and problem in `queue.json`.
   - `src/server/queue.rs`: the review queue store: items by project and the poster's key, `q<n>` ids, the
     user's marks (seen, back, done), the last look, answers, lines new since the last seen, 48 h history of
     cleared items; `queue.json` in the state dir (a corrupt one moved to `queue.json.bad`).
@@ -203,7 +207,8 @@
     `Shown` (the shown ones in `<data>/notifications.json`, 200 kept; `apply` per hub message: new, withdrawn,
     session removed, a snapshot's standing set; `looking`, the session on screen, isn't posted and its turn and
     notify ones get `Opened`), `forget_hub`, `repost` (with an error). Kind `review` with the link
-    `claude-app://queue/<hub>/<item>`, the `hold` argument of `Shown::apply`, `count_post` (tag `queue/quiet`).
+    `claude-app://queue/<hub>/<item>`, the `hold` argument of `Shown::apply`, `count_post` (tag `queue/quiet`). `Shown::apply` also lists
+    the snapshot's hub-level notifications; `SessionRemoved` leaves `review` posts.
   - `src/notifier.rs`: the `notifier` plugin (Android: `NotifierPlugin`): posts and cancels (logged as
     `notification post|cancel <tag>`), and its events: foreground, answers (an error reposts). `open_url` (the plugin's `open`:
     http/https in the browser).
@@ -242,13 +247,17 @@
     (`unseen` by `order_ms`, `open` actions, 48 h `history`; one project name per `project.id`; `can_answer`
     from `HubBoard::live_projects`).
   - `src/settings.rs`: `<data>/settings.json`: `Quiet` (on, `HH:MM` start and end, wrapping midnight; default
-    on, 23:00–08:00), `Held` (review notifications held in the window, the count post at its end).
+    on, 23:00–08:00), `Held` (review notifications held in the window, the count post at its end). `Held` is kept
+    in `<data>/held.json`; `tick` takes `None` until some hub's queue has arrived (`HubQueue::loaded`).
   - `src/git.rs`: the git page's pure parts: `Graph` (lanes carried across pages; a first parent awaited
     further right is pulled into the node's column), `GraphRow`, `Seg`; `parse_diff` into `DiffLine`s;
     `GitLogView`, `GitDiffView`. `starts.rs` `Want::GitLog`/`GitCommit`/`GitStatus`/`GitDiff`, matched on what
     the reply echoes; `hubs.rs` `git_log` (the one open log: tips, commits held, lanes, an epoch; `more`
     continues, `reset` when it can't), `git_commit`, `git_status`, `git_diff`, `set_git_page` (tests),
-    `git_hub` (connected and feature `git`); the four Tauri commands in `lib.rs`.
+    `git_hub` (connected and feature `git`); the four Tauri commands in `lib.rs`. `Graph` closes up free columns at
+    each row's end (the shift drawn as a diagonal in the row's `down` segments). `git_log_moved` (a 1-commit first
+    page's tips and HEAD against the open log's; command of the same name); `git.js` `refreshOnReturn` (back on
+    a log already shown: status reloaded, the log only when it moved).
   - `ui/`: the static page (the usage window's palette and fonts, copied); `app.js` home (inbox, board,
     machines), pairing (scan on Android, paste everywhere), routes and links, screens by URL hash for Android's
     back; `sessionState` gives `stale` for a session whose hub is unreachable (`since`, `unreachable`);

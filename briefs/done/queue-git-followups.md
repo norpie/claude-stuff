@@ -29,7 +29,7 @@ notification gets no duplicate; 2: held count over a reload; 3: the request logi
 including a page boundary through a shift), lint and tests pass, and items 1–4 are checked on the Note20
 against a temp hub (1: restart the hub with an unseen decision and see one notification; 2: kill the app
 inside a short quiet window and see the count at its end; 3–4: by eye on a test repo), screenshots in
-`briefs/queue-git-followups/`.
+`briefs/done/queue-git-followups/`.
 
 ## The evidence
 
@@ -142,7 +142,7 @@ this worktree). The design, where the brief is silent:
    a few minutes around now, a problem posted (held), the app force-stopped inside the window and started
    again, the count posted at the window's end; 3: a test repo, a commit opened from the log, a commit made
    meanwhile, back: the card and the new commit; back again with nothing changed: the scroll kept; 4: a repo
-   where a branch's lane frees left of a long line, by eye. Screenshots to `briefs/queue-git-followups/`.
+   where a branch's lane frees left of a long line, by eye. Screenshots to `briefs/done/queue-git-followups/`.
 
 Builders: steps 1 to 5 write code, so a `coder` builds them, resumed per step in one worktree; step 6 stays
 with me (runs on the phone).
@@ -234,7 +234,7 @@ Clean-up (04:24): app data cleared (`pm clear`, unpairing it and taking its noti
 reverse` removed, DND set back to priority (`zen_mode` 1, as read), `screen_off_timeout` 600000 as read,
 the logcat reader and the hub stopped by PID. No Claude session was started, so no folder in
 `~/.claude/projects/`. The APK of `536dd29` stays installed on the Note20. Logs and all screenshots stay in
-`/tmp/qgf/`; the ones that show each point are in `briefs/queue-git-followups/`.
+`/tmp/qgf/`; the ones that show each point are in `briefs/done/queue-git-followups/`.
 
 ### Summary
 

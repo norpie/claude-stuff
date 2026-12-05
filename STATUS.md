@@ -1,7 +1,8 @@
-# Status (2026-12-05 03:56)
+# Status (2026-12-05 04:26)
 
 ## Finished
 
+- 12-05 04:25 Follow-ups to `queue` and `git`: review notifications survive a hub restart without repeats, the quiet-hours count survives an app restart, the git log refreshes on coming back, the graph's lanes close up (`briefs/done/queue-git-followups.md`).
 - 12-05 03:55 `git` stage 2: swipe left from a chat (or the branch button) to the repo: the log drawn as a graph, commits and their diffs, the uncommitted changes; from an agent's transcript, its worktree; checked on the Note20 (`briefs/done/git-s2-app.md`, `briefs/done/git-s2-app/31-log-fixed.png`).
 - 12-05 03:30 `git` stage 1: the hub reads a session's or agent's repo read-only (log as a graph, commits, uncommitted changes, diffs); mod 0.11.0 sends agents' folders (`briefs/done/git-s1-hub.md`).
 - 12-05 03:20 `polish` 24–25: End + new ends a session and starts a new one in its folder; a new logo (nine rays and two necked worker splotches, white on terracotta) for the launcher and the home title; yours to accept by eye (`briefs/done/polish-end-logo/7-launcher-icon.png`).
@@ -25,7 +26,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: follow-ups from `queue` and `git` (`briefs/queue-git-followups.md`), from 03:58.
+- Workers: none.
 
 ## Problems
 
@@ -42,7 +43,7 @@
 ## Waiting on you
 
 - Deploy the hub and the usage daemon again for polish 9–23, notify2 stage 2, spend, the scale fix, the queue's hub and git reading (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service runs 3, 5 and 7. Sessions pick up mod 0.11.0 from this checkout when they start or reload plugins. Until then the app's new parts (thumbnails, End, busy after reconnect, notifications) aren't offered by your hubs, and the usage window has no even-pace mark.
-- The APK from `main` at 03:56 (the review queue, End + new, the new logo, the git page; before them, notifications and header B) is on your S24 (installed over Wi-Fi). The queue and the git page show once your hubs are deployed. Check: the polish items, notification permission and Do Not Disturb (DND hid them on the Note20), and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off).
+- The APK from `main` at 04:27 (the review queue, End + new, the new logo, the git page, the follow-ups; before them, notifications and header B) is on your S24 (installed over Wi-Fi). The queue and the git page show once your hubs are deployed. Check: the polish items, notification permission and Do Not Disturb (DND hid them on the Note20), and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off).
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
 - Restart Claude sessions in this repo that started before 12-05 00:11: they hold the old agent definitions, so their workers aren't limited to coder, chore and triage.
