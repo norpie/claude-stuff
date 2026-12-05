@@ -321,3 +321,545 @@ Steps 1–6 write code, so a `coder` builds them one at a time; step 7 is runs a
   fold at the test's height); the empty inbox reads `0 open questions`; the project list `1 project`.
   Coder's final checks: lint clean; `nextest --workspace --no-fail-fast` 929/929 three times; `nix build
   .#claude-tui .#claude-hub .#claude-notify .#claude-usage .#claude-workflow` built.
+- 00:05-00:35 **After run** (the branch's debug build at ed082d5, same device, 160x45,
+  `CLAUDE_TUI_LOG=/tmp/tui-s5-run/after.log`, then `after2.log` for a second start of the TUI).
+  - The flow: `n` opened the picker, and `N` `bad/name` showed `Couldn't make bad/name (bad_name)` in the
+    modal. Clearing it and typing `tui-s5-scratch2` made the folder (toast `Made tui-s5-scratch2`). `G`
+    and `k` ×8 reached it, Enter opened the form, Right Right picked sonnet, Ctrl-s started it, and the
+    session opened. The same prompt as before followed; the board showed `waiting` and the inbox listed the
+    question. The answer modal came up, Down Down picked `Blue`, Tab Tab Enter sent it (past `Cancel`), and
+    `answer.txt` held `Blue`. `/con` showed the menu with `/context` (one match, since the description no
+    longer matches), Esc closed it, `E` showed the dialog and `n` closed it, `P` showed the projects, and
+    `E` `y` ended the sessions.
+  - Both logs stayed empty: no tuidom warning.
+  - Fault, fixed (6dcb9fb): the sidebar's fact line ran past the 40-wide sidebar and was cut
+    (`tui-s5-scratch2 · - · jupiter · wait`). It now leaves out the project when the project is the
+    title, and a missing branch (`jupiter · waiting`), with `waiting` in `Warning`. Unit tests were added;
+    the session test now reads `main · testbox · idle`.
+  - Fault in tuidom, filed: on mount the picker shows no selection bar, and the first `j` lands on the
+    second folder. With a slow `FileSource` the picker selects its `loading…` row, whose id is gone once the
+    listing arrives (`file_picker/mod.rs` around line 165).
+  - **Not reproduced:** once, in the first TUI, Enter on the inbox's question did nothing. It was pressed
+    twice, then Down Enter, then Tab Enter, while `?` and Esc still worked there. This was after `n`,
+    making a folder, the start, a prompt sent from the box, and Esc Esc. A fresh TUI opened it at once.
+    Five tries on the second TUI along each part of that path (`n` Esc; `n`, a folder, Enter, Esc Esc; `N`
+    Esc; the box and Esc Esc; a prompt sent and Esc Esc with a new question; a made folder; a start by
+    Ctrl-s) all opened it. The cause is unknown. The likeliest reading is the inbox `Table` without focus,
+    since its `on_activate` needs it and the screen's keys don't. Not chased further, since it doesn't
+    reproduce.
+  - Cleanup: device `tui-s5` (`4976d38e`) revoked; `~/repos/tui-s5-scratch`, `-scratch2` and `-scratch3`
+    removed; the private tmux server is gone. `-scratch3` was made in the repro tries and its session
+    started with haiku and was ended. The hub's `claude-hub` tmux session holds only this run's two leftover
+    windows (`tui-s5-scratch2`, `tui-s5-scratch3`; claude exited in both, the shells idle). They are left
+    open, since closing them would end that session. The lead can close them, or leave them for the hub.
+- **Final checks (01:00 on 6dcb9fb plus notes):** lint clean; `cargo nextest run --workspace --no-fail-fast`
+  931/931 three times; `nix build .#claude-tui .#claude-hub .#claude-notify .#claude-usage
+  .#claude-workflow` built (one hash for the five tuidom entries in `nix/cargo-lock.nix`).
+- **Line counts** (`src/*.rs`, stage 4's in brackets): nav 48 (196), slash_menu 59 (153), render 1008
+  (1329), prompt_ui 308 (388), inbox_ui 278 (267), projects_ui 705 (617), start_ui 1362 (1169), session_ui
+  1539 (1403), ui 947 (900), viewport 824 (819), the rest unchanged; total 10473 (10636).
+- **The brief's table, row by row:**
+  - 4, `nav.rs` scrolling: gone. `ListKeys` comes from a context at the root.
+  - 5, focus and scroll around `Scrollable`: gone. The engine scrolls focus into view.
+  - 6, the `/` menu: on `Suggestions` with tuidom's ranking. Tab and Ctrl-n/p went with it (lead's call)
+    and description matches too (ISSUES).
+  - 7, the folder browser: on `FilePicker` over `HubFolders`. `N` and `s` act on the root, since its
+    selection is private; the branch is in the name; it remounts to refresh. Two ISSUES entries.
+  - 8, the board: on `Table` with `row_tone`. The agent tree has `TreeNode::tone` for ended agents.
+  - 9, transcript Markdown: tuidom's `markdown_lines`. Code lines stay the TUI's; tuidom dropped that half.
+- **Screens against the guide:**
+  - Board, inbox, projects, start: the app shell's main column. They have a bold title and a `FactLine`,
+    centered empty panes with a hint, and footers with two to four hints at the right plus `? keys`.
+  - Session: a navigation sidebar on `--card` and the transcript on the base. User messages are cards and
+    replies are indented to them. The prompt box carries the bar, the half row and a footer status line,
+    and send errors show under it.
+  - Answer and new-folder modals: hints at the left, then the way out and the primary at the right, with
+    `on_submit`. The palette is in groups, and keys are spelled as typed.
+  - Not covered by the guide, filed: a transcript with a selection.
+  - Not done: the palette keeps `:` as well as `ctrl+p`.
+- **Behaviour that changed on purpose:**
+  - The `/` menu: Enter completes; Tab and Ctrl-n/p don't act on it; descriptions don't match.
+  - `N` and `s` on the start screen act on the root. A folder is reached with `l`/Right and picked with
+    Enter, and Backspace leaves the root, as `FilePicker` does.
+  - Send and make failures show next to the field rather than as toasts.
+  - The answer modal has a `Cancel` before `Send answer`, so it takes one more Tab.
+  - The sidebar replaces the head line, and the footer's left replaces the transcript's title line.
+  - The prompt box grows from one row to six.
+- **Open:**
+  - The inbox Enter that did nothing once in the real run, not reproduced.
+  - The step 4 hang the coder saw mid-step and couldn't explain. It hasn't come back in nine full runs
+    since.
+  - tuidom's new ISSUES entries: `Suggestions` keys and highlight, `FilePicker` selection, detail and
+    refresh, the picker's loading selection, `Table` growing columns, and the guide's selectable
+    transcript.
+  - Stage 3's open items are unchanged.
+
+### Captures, before (`main`) and after (this branch), 160x45, blank lines and trailing spaces dropped
+
+Colours, fills, the accent bar's colour and the dimmed backdrop don't show in text. The board and projects
+include the user's own sessions (read only). Each is cut to its first 30 lines; the files are in
+`/tmp/tui-s5-run/cap/`. The after new-folder capture shows the refused name's error. The after captures
+predate 6dcb9fb, so the sidebar still reads `tui-s5-scratch2 · - · jupiter · …`.
+
+```
+#### before-board
+ claude-tui  5 sessions  1 ended    1 open question
+ jupiter  connected
+  PROJECT         BRANCH            MACHINE   STATE    NAME
+> claude          main              jupiter   busy     TUI planning
+      worker        tui stage 5: tuidom fixes and guide               busy
+      coder         tui-s5 step 1: pin and ListKeys                   busy
+  dc              -                 jupiter   idle     Democracycraft advent riddle clue
+  dc-utils-exten… main              jupiter   idle     Debug dump JSON output limits
+  tandem          main              jupiter   idle     Audio bug in running game log
+  tui-s5-scratch  -                 jupiter   waiting
+  j/k move  Enter open  i inbox  n new session  P projects  : commands  ? keys  q quit
+#### after-board
+  claude-tui
+  4 sessions · 1 ended · 1 open question
+  jupiter connected
+   Project          │ Branch           │ Machine   │ State    │ Name
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ┃claude           │ main             │ jupiter   │ busy     │ TUI planning
+     worker         │                  │           │ busy     │ tui stage 5: tuidom fixes and…
+   dc-notes         │ main             │ jupiter   │ idle     │ Democracycraft advent riddle …
+   tandem           │ main             │ jupiter   │ idle     │ Audio bug in running game log
+   tui-s5-scratch2  │ -                │ jupiter   │ waiting  │
+                                                                                                            enter open  n new session  ctrl+p commands  ? keys
+#### before-start-browse
+ New session  jupiter  folders
+/home/norpie/repos
+99/                                                                                                                                                            █
+ads/                                                                                                                                                           █
+alice/  main                                                                                                                                                   █
+analytical/  main                                                                                                                                              █
+art/  main                                                                                                                                                     █
+atv/                                                                                                                                                           █
+betting/                                                                                                                                                       █
+bus/  main                                                                                                                                                     █
+Carbon/  trunk                                                                                                                                                 █
+ccns/  main                                                                                                                                                    █
+claude/  main                                                                                                                                                  █
+codecompanion.nvim/  main                                                                                                                                      █
+completionist/                                                                                                                                                 █
+connective-plugin-linux/  main                                                                                                                                 █
+constellation/  main                                                                                                                                           █
+cover/                                                                                                                                                         █
+crates/                                                                                                                                                        █
+cs2-config/  main                                                                                                                                              █
+cv/  main                                                                                                                                                      █
+dataverse/  git                                                                                                                                                █
+dc/                                                                                                                                                            █
+dc-backup/                                                                                                                                                     █
+dictation/  main                                                                                                                                               ░
+discord/                                                                                                                                                       ░
+dots/  main                                                                                                                                                    ░
+exllamav2/  master                                                                                                                                             ░
+Finanalize/                                                                                                                                                    ░
+finanalize/  feat/all-qol-improvements                                                                                                                         ░
+#### after-start-browse
+  New session  jupiter  folders
+  /home/norpie/repos/tui-s5-scratch2
+   ▸ ky/                                                                                                                                                     ░
+   ▸ Leonida  main/                                                                                                                                          ░
+   ▸ Levelup-for-Dynamics-CRM  master/                                                                                                                       ░
+   ▸ little-coder  main/                                                                                                                                     ░
+   ▸ llama.cpp  master/                                                                                                                                      ░
+   ▸ macros  main/                                                                                                                                           ░
+   ▸ ml/                                                                                                                                                     ░
+   ▸ morphe/                                                                                                                                                 ░
+   ▸ mouse  main/                                                                                                                                            ░
+   ▸ nix  main/                                                                                                                                              ░
+   ▸ nixpkgs  norpie/                                                                                                                                        ░
+   ▸ nms  main/                                                                                                                                              ░
+   ▸ norpie  main/                                                                                                                                           ░
+   ▸ nvim/                                                                                                                                                   ░
+   ▸ nvim-old  main/                                                                                                                                         ░
+   ▸ nw  main/                                                                                                                                               ░
+   ▸ opencode  dev/                                                                                                                                          ░
+   ▸ personal-page/                                                                                                                                          ░
+   ▸ pi/                                                                                                                                                     ░
+   ▸ powermon  main/                                                                                                                                         ░
+   ▸ projx/                                                                                                                                                  █
+   ▸ projx2/                                                                                                                                                 █
+   ▸ pt  main/                                                                                                                                               █
+   ▸ rea  main/                                                                                                                                              █
+   ▸ researcher  main/                                                                                                                                       █
+   ▸ scad  main/                                                                                                                                             █
+   ▸ seer/                                                                                                                                                   █
+   ▸ soundeffects/                                                                                                                                           █
+#### before-start-newfolder
+ New session  jupiter  folders
+/home/norpie/repos
+99/                                                                                                                                                            █
+ads/                                                                                                                                                           █
+alice/  main                                                                                                                                                   █
+analytical/  main                                                                                                                                              █
+art/  main                                                                                                                                                     █
+atv/                                                                                                                                                           █
+betting/                                                                                                                                                       █
+bus/  main                                                                                                                                                     █
+Carbon/  trunk                                                                                                                                                 █
+ccns/  main                                                                                                                                                    █
+claude/  main                                                                                                                                                  █
+codecompanion.nvim/  main                                                                                                                                      █
+completionist/                                                                                                                                                 █
+connective-plugin-linux/  main                                                                                                                                 █
+constellation/  main                                                                                                                                           █
+cover/                                                                                                                                                         █
+crates/                                                                                                                                                        █
+cs2-config/  main                                                                                                                                              █
+cv/  main                                                                                                                                                      █
+dataverse/  git                                          ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄                                                        █
+dc/                                                        New folder                                                                                          █
+dc-backup/                                                  tui-s5-scratch                                                                                     █
+dictation/  main                                         ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                                        ░
+discord/                                                                                                                                                       ░
+dots/  main                                                                                                                                                    ░
+exllamav2/  master                                                                                                                                             ░
+Finanalize/                                                                                                                                                    ░
+finanalize/  feat/all-qol-improvements                                                                                                                         ░
+#### after-start-newfolder
+  New session  jupiter  folders
+  /home/norpie/repos/99
+  ┃▸ 99/                                                                                                                                                     █
+   ▸ ads/                                                                                                                                                    █
+   ▸ alice  main/                                                                                                                                            █
+   ▸ analytical  main/                                                                                                                                       █
+   ▸ art  main/                                                                                                                                              █
+   ▸ atv/                                                                                                                                                    █
+   ▸ betting/                                                                                                                                                █
+   ▸ bus  main/                                                                                                                                              █
+   ▸ Carbon  trunk/                                                                                                                                          █
+   ▸ ccns  main/                                                                                                                                             █
+   ▸ claude  main/                                                                                                                                           █
+   ▸ codecompanion.nvim  main/                                                                                                                               █
+   ▸ completionist/                                                                                                                                          █
+   ▸ connective-plugin-linux  main/                                                                                                                          █
+   ▸ constellation  main/                                                                                                                                    █
+   ▸ cover/                                                                                                                                                  █
+   ▸ crates/                                        New folder                                                                                               █
+   ▸ cs2-config  main/                              ┃  bad/name                                                                                              █
+   ▸ cv  main/                                      Couldn't make bad/name (bad_name)                                                                        █
+   ▸ dataverse  git/                                                                                                                                         ░
+   ▸ dc/                                            enter make  esc cancel               Cancel       Make                                                   ░
+   ▸ dc-backup/                                                                                                                                              ░
+   ▸ dictation  main/                                                                                                                                        ░
+   ▸ discord/                                                                                                                                                ░
+   ▸ dots  main/                                                                                                                                             ░
+   ▸ exllamav2  master/                                                                                                                                      ░
+   ▸ Finanalize/                                                                                                                                             ░
+   ▸ finanalize  feat/all-qol-improvements/                                                                                                                  ░
+#### before-start-form
+ New session  jupiter  start here
+/home/norpie/repos/tui-s5-scratch
+Model
+  default    opus    sonnet    haiku
+Agent
+ none                       ▾
+▄▄▄▄▄▄▄▄▄
+  Start
+▀▀▀▀▀▀▀▀▀
+  j/k move  Enter in/start  h up  N new folder  s start here  Ctrl-s start (form)  Esc back
+#### after-start-form
+  New session  jupiter  start here
+  /home/norpie/repos/tui-s5-scratch2
+  Model
+    default    opus    sonnet    haiku
+  Agent
+     none                       ▾
+     Start
+                                                                                                                        ctrl+s start  tab next  esc back  ? keys
+#### before-transcript
+ tui-s5-scratch  -  jupiter  idle
+ Agents                                  Transcript  main  following
+ ▾ main  idle                            Start of the conversation
+     general-purpose  Run date command…    You · from tui-s5  23:01
+                                           This is a UI test. Reply with: a heading, a short markdown list of three fruits, and a fenced rust code block with a
+                                           hello world. Then start one general-purpose agent that runs `date` and reports it. Then ask me with AskUserQuestion
+                                           which color I like (options Red, Green, Blue) and write the answer into answer.txt. Keep everything short.
+                                           general-purpose  Run date command  background
+                                           Color
+                                           Which color do you like?
+                                           • Red — Red
+                                           • Green — Green
+                                           • Blue — Blue
+                                           → Blue
+                                           Answered · from tui-s5
+                                           Sent
+                                           general-purpose  Run date command ✓ Agent "Run date command" finished
+                                           Sat Dec  5 11:01:48 PM CET 2026
+                                           ✓ Write  answer.txt
+                                         ▌ UI Test
+                                         ▌
+                                         ▌ • Apple
+                                         ▌ • Banana
+                                         ▌ • Cherry
+                                         ▌
+                                         ▌ fn main() {
+                                         ▌     println!("Hello, world!");
+                                         ▌ }
+                                         ▌
+                                         ▌ The agent ran date and reported: Sat Dec  5 11:01:48 PM CET 2026.
+#### after-transcript
+  tui-s5-scratch2                             You · from tui-s5  00:09
+  tui-s5-scratch2 · - · jupiter · idle        This is a UI test. Reply with: a heading, a short markdown list of three fruits, and a fenced rust code block
+                                              with a hello world. Then start one general-purpose agent that runs `date` and reports it. Then ask me with
+  Agents                                      AskUserQuestion which color I like (options Red, Green, Blue) and write the answer into answer.txt. Keep
+  ┃▾ main  idle                               everything short.
+       general-purpose  Run date com…
+                                              general-purpose  Run date command  background
+                                              Color
+                                              Which color do you like?
+                                              • Red — Red
+                                              • Green — Green
+                                              • Blue — Blue
+                                              → Blue
+                                              Answered · from tui-s5
+                                              Sent
+                                              general-purpose  Run date command ✓ Agent "Run date command" finished
+                                              Sun Dec  6 12:09:26 AM CET 2026
+                                              ✓ Write  answer.txt
+                                          ┃   UI Test
+                                          ┃
+                                          ┃   • Apple
+                                          ┃   • Banana
+                                          ┃   • Cherry
+                                          ┃
+                                          ┃    fn main() {
+                                          ┃        println!("Hello, world!");
+                                          ┃    }
+                                          ┃
+                                          ┃   The agent ran date and reported Sun Dec  6 12:09:26 AM CET 2026.
+                                          ┃
+#### before-inbox
+ Inbox  1 open question
+Machine    │ Project          │ Agent        │ Question                                                     │ Age
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+jupiter    │ tui-s5-scratch   │ main         │ Color: Which color do you like?                              │ 1m
+  j/k move  Enter open  Esc board  ? keys
+#### after-inbox
+  Inbox
+  1 open question
+   Machine    │ Project          │ Agent        │ Question                                                     │ Age
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ┃jupiter    │ tui-s5-scratch2  │ main         │ Color: Which color do you like?                              │ 1m
+                                                                                                                                 enter open  esc board  ? keys
+#### before-answer
+ tui-s5-scratch  -  jupiter  waiting
+ Agents                                  Transcript  main  line 1/16
+ ▾ main  busy                            Start of the conversation
+     general-purpose  Run date command…    You · from tui-s5  23:01
+                                           This is a UI test. Reply with: a heading, a short markdown list of three fruits, and a fenced rust code block with a
+                                           hello world. Then start one general-purpose agent that runs `date` and reports it. Then ask me with AskUserQuestion
+                                           which color I like (options Red, Green, Blue) and write the answer into answer.txt. Keep everything short.
+                                           general-purpose  Run date command  background
+                                         ▌ Color
+                                         ▌ Which color do you like?
+                                         ▌ • Red — Red
+                                         ▌ • Green — Green
+                                         ▌ • Blue — Blue
+                                         ▌ Open: Enter to answer
+                                           ge▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+                                           Sa  Color
+                                               Which color do you like?
+                                               ( ) Red  Red
+                                               ( ) Green  Green
+                                               ( ) Blue  Blue
+                                               ( ) Other
+                                               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+                                                                           Send answer
+                                               ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                             ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                          Queue a prompt
+  j/k move  Enter expand/answer  i message  s stop  Tab pane  h/l tree/transcript  Esc board  ? keys
+#### after-answer
+  tui-s5-scratch2
+  tui-s5-scratch2 · - · jupiter · wait        You · from tui-s5  00:09
+                                              This is a UI test. Reply with: a heading, a short markdown list of three fruits, and a fenced rust code block
+  Agents                                      with a hello world. Then start one general-purpose agent that runs `date` and reports it. Then ask me with
+  ┃▾ main  busy                               AskUserQuestion which color I like (options Red, Green, Blue) and write the answer into answer.txt. Keep
+       general-purpose  Run date com…         everything short.
+                                              general-purpose  Run date command  background
+                                          ┃   Color
+                                          ┃   Which color do you like?
+                                          ┃   • Red — Red
+                                          ┃   • Green — Green
+                                          ┃   • Blue — Blue
+                                          ┃   Open: Enter to answer
+                                               Color
+                                               Which color do you like?
+                                               ( ) Red  Red
+                                               ( ) Green  Green
+                                               ( ) Blue  Blue
+                                               ( ) Other
+                                               enter send  esc close                   Cancel       Send answer
+                                             Queue a prompt
+                                             main · busy
+                                           ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                          line 1/19 · Start of the conversation                                 i message  s stop  tab pane  esc board  ? keys
+#### before-slash
+ tui-s5-scratch  -  jupiter  idle
+ Agents                                  Transcript  main  following
+ ▾ main  idle                            Start of the conversation
+     general-purpose  Run date command…    You · from tui-s5  23:01
+                                           This is a UI test. Reply with: a heading, a short markdown list of three fruits, and a fenced rust code block with a
+                                           hello world. Then start one general-purpose agent that runs `date` and reports it. Then ask me with AskUserQuestion
+                                           which color I like (options Red, Green, Blue) and write the answer into answer.txt. Keep everything short.
+                                           general-purpose  Run date command  background
+                                           Color
+                                           Which color do you like?
+                                           • Red — Red
+                                           • Green — Green
+                                           • Blue — Blue
+                                           → Blue
+                                           Answered · from tui-s5
+                                           Sent
+                                           general-purpose  Run date command ✓ Agent "Run date command" finished
+                                           Sat Dec  5 11:01:48 PM CET 2026
+                                           ✓ Write  answer.txt
+                                         ▌ UI Test
+                                         ▌
+                                         ▌ • Apple
+                                         ▌ • Banana
+                                         ▌ • Cherry
+                                         ▌
+                                         ▌ fn main() {
+                                         ▌     println!("Hello, world!");
+                                         ▌ }
+                                         ▌
+                                         /context  Show what fills the context
+#### after-slash
+  tui-s5-scratch2                             You · from tui-s5  00:09
+  tui-s5-scratch2 · - · jupiter · idle        This is a UI test. Reply with: a heading, a short markdown list of three fruits, and a fenced rust code block
+                                              with a hello world. Then start one general-purpose agent that runs `date` and reports it. Then ask me with
+  Agents                                      AskUserQuestion which color I like (options Red, Green, Blue) and write the answer into answer.txt. Keep
+  ┃▾ main  idle                               everything short.
+       general-purpose  Run date com…
+                                              general-purpose  Run date command  background
+                                              Color
+                                              Which color do you like?
+                                              • Red — Red
+                                              • Green — Green
+                                              • Blue — Blue
+                                              → Blue
+                                              Answered · from tui-s5
+                                              Sent
+                                              general-purpose  Run date command ✓ Agent "Run date command" finished
+                                              Sun Dec  6 12:09:26 AM CET 2026
+                                              ✓ Write  answer.txt
+                                          ┃   UI Test
+                                          ┃
+                                          ┃   • Apple
+                                          ┃   • Banana
+                                          ┃   • Cherry
+                                          ┃
+                                          ┃    fn main() {
+                                          ┃        println!("Hello, world!");
+                                          ┃    }
+                                          ┃
+                                          ┃   The agent ran date and reported Sun Dec  6 12:09:26 AM CET 2026.
+                                          ┃/context                                                                               Show what fills the context
+#### before-confirm
+ tui-s5-scratch  -  jupiter  idle
+ Agents                                  Transcript  main  line 1/34
+ ▾ main  idle                            Start of the conversation
+     general-purpose  Run date command…    You · from tui-s5  23:01
+                                           This is a UI test. Reply with: a heading, a short markdown list of three fruits, and a fenced rust code block with a
+                                           hello world. Then start one general-purpose agent that runs `date` and reports it. Then ask me with AskUserQuestion
+                                           which color I like (options Red, Green, Blue) and write the answer into answer.txt. Keep everything short.
+                                           general-purpose  Run date command  background
+                                           Color
+                                           Which color do you like?
+                                           • Red — Red
+                                           • Green — Green
+                                           • Blue — Blue
+                                           → Blue
+                                           Answered · from tui-s5
+                                           Sent
+                                                                  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+                                           general-purpose  Run da  End the session?           command" finished
+                                           Sat Dec  5 11:01:48 PM
+                                                                    claude exits in its pane.
+                                           ✓ Write  answer.txt
+                                                                          ▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄
+                                         ▌ UI Test                          Cancel      End
+                                         ▌                                ▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀
+                                         ▌ • Apple                ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                         ▌ • Banana
+                                         ▌ • Cherry
+                                         ▌
+                                         ▌ fn main() {
+                                         ▌     println!("Hello, world!");
+#### after-confirm
+  tui-s5-scratch2                             You · from tui-s5  00:09
+  tui-s5-scratch2 · - · jupiter · idle        This is a UI test. Reply with: a heading, a short markdown list of three fruits, and a fenced rust code block
+                                              with a hello world. Then start one general-purpose agent that runs `date` and reports it. Then ask me with
+  Agents                                      AskUserQuestion which color I like (options Red, Green, Blue) and write the answer into answer.txt. Keep
+  ┃▾ main  idle                               everything short.
+       general-purpose  Run date com…
+                                              general-purpose  Run date command  background
+                                              Color
+                                              Which color do you like?
+                                              • Red — Red
+                                              • Green — Green
+                                              • Blue — Blue
+                                              → Blue
+                                              Answered · from tui-s5
+                                              Sent
+                                              general-purpose  Run                             te command" finished
+                                              Sun Dec  6 12:09:26   End the session?
+                                              ✓ Write  answer.txt   claude exits in its pane.
+                                          ┃   UI Test                   ┃  Cancel       End
+                                          ┃
+                                          ┃   • Apple
+                                          ┃   • Banana
+                                          ┃   • Cherry
+                                          ┃
+                                          ┃    fn main() {
+                                          ┃        println!("Hello, world!");
+                                          ┃    }
+                                          ┃
+                                          ┃   The agent ran date and reported Sun Dec  6 12:09:26 AM CET 2026.
+                                          ┃
+#### before-projects
+ Projects
+Project              │ Path                     │ Sessions     │ Live     │ Last
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+tui-s5-scratch       │ tui-s5-scratch           │ 1 sessions   │ 1 live   │ now
+claude               │ claude                   │ 33 sessions  │ 1 live   │ now
+dc                   │ dc                       │ 11 sessions  │ 1 live   │ 2m
+dc-utils-extended    │ dc/mods/dc-utils-extend… │ 2 sessions   │ 1 live   │ 2m
+tuidom               │ tuidom                   │ 12 sessions  │          │ 11m
+tandem               │ Leonida/tandem           │ 19 sessions  │ 1 live   │ 18m
+ky-asset-management  │ dc/ky-group/ky-asset-ma… │ 1 sessions   │          │ 8h
+keyboard             │ keyboard                 │ 1 sessions   │          │ 23h
+ky-bi                │ dc/ky-group/ky-bi        │ 1 sessions   │          │ 25h
+nix                  │ nix                      │ 17 sessions  │          │ 2d
+atv                  │ atv                      │ 1 sessions   │          │ 2d
+Leonida              │ Leonida                  │ 5 sessions   │          │ 7d
+nixpkgs              │ nixpkgs                  │ 2 sessions   │          │ 7d
+llama.cpp            │ llama.cpp                │ 2 sessions   │          │ 8d
+  j/k move  Enter open  n new session here  r reload  Esc back
+#### after-projects
+  Projects
+  15 projects · 3 live
+   Project              │ Path                     │ Sessions     │ Live     │ Last
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ┃tui-s5-scratch2      │ tui-s5-scratch2          │ 1 sessions   │ 1 live   │ now
+   claude               │ claude                   │ 33 sessions  │ 1 live   │ 5m
+   dc                   │ dc                       │ 11 sessions  │          │ 9m
+   tandem               │ Leonida/tandem           │ 19 sessions  │ 1 live   │ 27m
+   dc-utils-extended    │ dc/mods/dc-utils-extend… │ 2 sessions   │          │ 49m
+   tui-s5-scratch       │ tui-s5-scratch           │ 1 sessions   │          │ 1h
+   tuidom               │ tuidom                   │ 12 sessions  │          │ 1h
+   ky-asset-management  │ dc/ky-group/ky-asset-ma… │ 1 sessions   │          │ 9h
+   keyboard             │ keyboard                 │ 1 sessions   │          │ 24h
+   ky-bi                │ dc/ky-group/ky-bi        │ 1 sessions   │          │ 26h
+   nix                  │ nix                      │ 17 sessions  │          │ 2d
+   atv                  │ atv                      │ 1 sessions   │          │ 2d
+   Leonida              │ Leonida                  │ 5 sessions   │          │ 7d
+   nixpkgs              │ nixpkgs                  │ 2 sessions   │          │ 7d
+   llama.cpp            │ llama.cpp                │ 2 sessions   │          │ 8d
+                                                                                                          enter past sessions  n new session  esc back  ? keys
+```
