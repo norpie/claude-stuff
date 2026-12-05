@@ -281,8 +281,9 @@
     its own element, since the WebView draws a scrollbar for page scrolling.
     `queue.js` the review section on home (under the questions), swipe rows (right seen, left to the back),
     `#queue[/open|/history]`, `#item/<hub>/<id>` (lines with the new ones marked, links as `open_url` buttons,
-    the answer form, greyed with the start link through `NewSession.startAt`), the Quiet hours card; `app.js`
-    takes `claude-app://queue[/<hub>/<item>]`.
+    the answer form, greyed with the start link through `NewSession.startAt`); `app.js`
+    takes `claude-app://queue[/<hub>/<item>]`. `settings.js` the settings screen (`#settings`, from the gear in
+    the home titlebar): one card per group, now Quiet hours, read and written through `settings` / `set_settings`.
     `start.js` `rootOf` (the longest root holding a folder), `NewSession.canStartIn` and `startIn(hub, folder)`
     (default model, the progress screen replacing the current one); `transcript.js` the End confirm's End + new
     (`#t-end-new`), shown when a root holds the session's folder: it stops, then starts. The home title's

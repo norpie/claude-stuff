@@ -1,6 +1,5 @@
 // The review queue: the section on the home screen, the queue screen (#queue, #queue/open,
-// #queue/history), one item (#item/<hub>/<id>) and the quiet hours setting. The Rust side
-// (src/queue.rs) merges every hub's queue and sends it as `board.queue`: `unseen`, `open` and
+// #queue/history), one item (#item/<hub>/<id>). The Rust side (src/queue.rs) merges every hub's queue and sends it as `board.queue`: `unseen`, `open` and
 // `history`, each item with its hub, project name, whether it can be answered, and what is in
 // flight or refused.
 "use strict";
@@ -359,34 +358,6 @@ const Queue = (() => {
     const parts = url.pathname.split("/").filter(Boolean).map(dec);
     return parts.length >= 2 ? `#item/${enc(parts[0])}/${enc(parts[1])}` : "#queue";
   }
-
-  // ---- quiet hours ----
-
-  const quiet = () => ({
-    on: $("quiet-on").checked,
-    start: $("quiet-start").value,
-    end: $("quiet-end").value,
-  });
-
-  async function loadSettings() {
-    try {
-      const s = await invoke("settings");
-      $("quiet-on").checked = s.quiet.on;
-      $("quiet-start").value = s.quiet.start;
-      $("quiet-end").value = s.quiet.end;
-    } catch (e) { toast(String(e)); }
-  }
-
-  async function saveSettings() {
-    const quietNow = quiet();
-    if (!quietNow.start || !quietNow.end) { toast("Pick both times."); loadSettings(); return; }
-    try {
-      await invoke("set_settings", { settings: { quiet: quietNow } });
-    } catch (e) { toast(String(e)); loadSettings(); }
-  }
-
-  for (const id of ["quiet-on", "quiet-start", "quiet-end"]) $(id).addEventListener("change", saveSettings);
-  loadSettings();
 
   return { onBoard, tick, routed, hasItems, linkHash };
 })();

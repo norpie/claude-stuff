@@ -360,6 +360,7 @@ function route() {
   Usage.routed(hash);
   Agents.routed(hash);
   Queue.routed(hash);
+  Settings.routed(hash);
   Git.routed(hash);
   $("home").hidden = !(hash === "" || hash === "#");
   $("pair").hidden = !(hash === "#pair" || hash === "#scan");
