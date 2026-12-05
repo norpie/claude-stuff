@@ -193,3 +193,80 @@ Who builds: steps 1–4 write code, so a `coder` builds them, one step at a time
   `state.rs` the step didn't list: copies the cwd under the lock), feature `git`, wire test
   `git_requests_read_the_sessions_and_the_agents_own_repo`. 719 tests pass. A session's first log page also
   shows a worktree agent's branch commits, since the tips are every local branch (decision 5).
+- **Step 4** `6c67319`: `watch` commands `git-log <session> [<agent>|main] [more]`, `git-commit`,
+  `git-status`, `git-diff` and their output lines. 722 tests pass. Paths with spaces can't be typed in
+  `git-diff` (arguments split on whitespace). `more` needs the first page's reply to have arrived.
+
+Final check on `6c67319`: lint clean, 722 tests pass (my run, 03:26).
+
+### Live run, 03:20 to 03:24 (Claude Code in tmux, haiku, acceptEdits)
+
+Temp hub in `/tmp/gsone` (debug build of `6c67319`, 127.0.0.1:47981, own socket, state dir and tmux server;
+the folder isn't named `git-…` because the worktree guard refuses shell commands with a path containing
+`git`), `watch` paired as `w1`, a session started through the hub in `/tmp/gsone/root/proj` (a clone of this
+repo at `9a5fd9d`, origin tracked) with this worktree's mod 0.11.0, user's mod off. The session ran a
+`general-purpose` agent with `isolation: worktree` that wrote `NOTES-agent.txt` and appended to `README.md`.
+
+- **Agent's folder.** The mod's agent event carried `cwd`
+  `/tmp/gsone/root/proj/.claude/worktrees/agent-a1528dddda7b3453e`: `$.agent.list()`'s `cwd` is the
+  worktree, as the types say.
+- **Status.** Agent: branch `worktree-agent-a1528dddda7b3453e`, `M +1 -0 README.md` unstaged, `A +2
+  NOTES-agent.txt` untracked. Session: `main`, upstream `origin/main +0 -0`, clean. 49 ms each.
+- **Uncommitted diffs.** The agent's `README.md` (unstaged, the `+gamma` hunk) and `NOTES-agent.txt`
+  (untracked, `+alpha +beta`). `../../../../etc/hostname` refused `bad_request`; `README.md` as untracked
+  refused `not_found`.
+- **Log.** Session: 200 commits, `more`; the second page started at `af2419e`, the commit `git log
+  --date-order --skip=200` gives. 14–17 ms a page. After a commit made by hand on the agent's branch: the
+  agent's log shows it first with `*worktree-agent-…` (current), the session's shows it as a plain branch and
+  `main` as current; `main, origin/main` labelled on `9a5fd9d`.
+- **Commit.** `0c24304`: six files with status and counts, the message; `plans/git.md`'s diff (47 lines,
+  added). `nothex` refused `bad_request`.
+- **Gone worktree.** After `git worktree remove` in the copy: the agent's log and status refused `no_repo`.
+- **Not checked live**: older peers (an older app never sends the messages; an older mod's agents get
+  `no_folder`, covered by the wire test), the 10 s timeout, a merge (unit tests cover merges; this repo's
+  history has none).
+
+Everything started was stopped by PID (hub, watch, the fifo writer), the session `/exit`ed, the test tmux
+server killed, `~/.claude/projects/-tmp-gsone-root-proj` deleted. `/tmp/gsone` holds the logs.
+
+### For `docs/code.md`
+
+- `protocol.rs`: `AgentInfo.cwd` (the agent's own folder, a worktree's when it has one); the git messages:
+  `ClientMsg::GitLog`/`GitCommit`/`GitStatus`/`GitDiff(GitDiffRef)` answered by `ServerMsg::GitLog(GitLogPage)`,
+  `GitCommit(GitCommitInfo)`, `GitStatus(GitStatusInfo)`, `GitDiff(GitDiffText)`; `GitCommit`, `GitRefLabel`
+  (`GitRefKind`), `GitHead`, `GitFile`, `GitDiffSource`. Feature `git`.
+- `state.rs`: `merge_agent` keeps an agent's last `cwd`; `git_folder` (the session's or agent's cwd, or
+  `unknown_session`/`unknown_agent`/`no_folder`).
+- New `src/server/git.rs`: read-only git: `run` (byte cap, 10 s limit, `GIT_OPTIONAL_LOCKS=0`, literal
+  pathspecs, config overrides), `top`, `log` (tips: HEAD, local branches and their upstreams; later pages
+  from the first page's tips and `skip`), `commit` (files against the first parent or the empty tree),
+  `status` (porcelain v2; untracked line counts read by the hub), `diff` (commit, staged, unstaged, untracked
+  after an `ls-files` check; cut at 2000 lines or 512 KB); pure parsers `parse_log`, `parse_refs`,
+  `parse_show`, `parse_name_status`, `parse_numstat`, `parse_status_v2`, `cut_diff`.
+- `server/clients.rs`: the four git messages on blocking threads (`git_read`: folder from the state, then
+  `git::top`), a stderr line each.
+- `watch.rs`: `git-log <session> [<agent>|main] [more]`, `git-commit <session> <agent>|main <oid>`,
+  `git-status <session> [<agent>|main]`, `git-diff <session> <agent>|main <oid>|staged|unstaged|untracked
+  <path> [<old_path>]`.
+- `tests/serve.rs`: `git_requests_read_the_sessions_and_the_agents_own_repo`.
+- Mod 0.11.0: each agent's `cwd` from `$.agent.list()`.
+
+### For stage 2 (the app)
+
+- Check `git` in `HubInfo.features` before offering the page. Requests are answered to the sender alone and
+  echo `session_id`/`agent_id` (and `skip`, `tips`, or the whole `GitDiffRef`), so replies can be matched.
+- The log: the first page with `tips` empty; each later page sends the first page's `tips` back with `skip`
+  = commits held so far. `unknown_commit` on a later page means a tip vanished: start over. Commits come
+  children before parents (`--date-order`), with all `parents`, so lanes can be laid out page by page.
+  Labels: `branch` (`current` for HEAD's), `remote` (only tracked upstreams), `tag`, `head` (detached).
+- An agent from an older mod is `no_folder`; a worktree removed after the agent ended is `no_repo`. A
+  session's log includes its worktree agents' branches (every local branch is a tip).
+- Diffs are the text from the first `@@` on (no headers); `cut` with `lines` the full count, or `binary`.
+  An untracked file's line count is `additions`.
+- Each request runs git once to a few times, 10–50 ms on this repo; at most two per connection at once,
+  more wait.
+
+## What is still open
+
+- The 10 s time limit is in the code but no test or run has hit it.
+- `watch git-diff` can't name a path with spaces.
