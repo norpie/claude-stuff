@@ -1,0 +1,66 @@
+# Plan: `queue`, a review queue in the hub and the app (2026-12-05)
+
+PLAN.md's `queue`: a glanceable list of what happened while the user was elsewhere, that knows what they've seen
+and what they want gone, so the lead needn't repeat it every turn. It takes over STATUS.md's Finished, Problems
+and Waiting on you.
+
+## Where it starts
+
+- The hub keeps everything in memory (`crates/claude-hub/src/server/state.rs`); only devices, TLS and config
+  are on disk in its state dir. Nothing outlives a hub restart but those.
+- Each machine runs its own hub; the app holds one connection per hub and already merges what several hubs send
+  for usage (`crates/claude-app/src/usage.rs`).
+- The mod's `notify` tool (mod 0.8.0) posts to `/mod/notify`, and the hub turns it into a notification the
+  app shows on Android (notify2 stages 2–3), withdrawn when settled.
+- The lead reports through STATUS.md, which the user reads on coming back.
+
+## Decisions
+
+1. **The exit (user, 2026-12-04).** After a night of work the user clears the queue on the phone, and the
+   next morning's lead knows from it what they've seen and answered without asking again.
+2. **Going through it (user, 2026-12-04)** like mail: a swipe one way marks an item seen, the other sends it to
+   the back of the queue, which only changes the order.
+3. **One queue for the user (user, 2026-12-04)** across every project and machine; Claude in a project sees
+   only that project's items.
+4. **Items live per project (user, 2026-12-04)** and outlive sessions. A decision can be answered only while a
+   session of its project is open; otherwise it shows greyed out with its project and a link to start a
+   session there.
+5. **History (user, 2026-12-04)** of cleared items for 48 hours.
+6. **One section on the app's home (user, 2026-12-04)**: real questions always first and attention grabbing;
+   queue items a gentle nudge to review.
+7. **An update to a seen item (user, 2026-12-04)** makes it unseen again, with the new line marked.
+8. **A session sees when the user last opened the queue (user, 2026-12-04)**, to tell "hasn't looked" from
+   "looked and left it".
+9. **STATUS.md is cut (user, 2026-12-04)** to the milestones and what is in progress once the queue exists.
+10. **An action item swiped seen (user, 2026-12-04)** stays in an Open list until it's marked done or the lead
+    closes it.
+11. **Order (user, 2026-12-04)**: hub, then the app, then the notes.
+12. **A project is its git remote (user, 2026-12-05)**, so the same repo on two machines is one project. A
+    folder with no remote falls back to its path on that machine (default).
+13. **An answer to a decision (user, 2026-12-05)** goes to the live lead of its project as a prompt, and is
+    kept on the item.
+14. **Which session (user, 2026-12-05)**: the one that posted the decision while it lives, else the project's
+    newest live session.
+15. **Seen state is the hub's (user, 2026-12-05)**, so every device (the phone, a later TUI) agrees.
+16. **Unseen items don't expire (user, 2026-12-05)**; they stay until cleared.
+17. **Quiet hours (default, 2026-12-05).** Decisions and problems notify the phone outside quiet hours set in
+    the hub's config (23:00–08:00 unless set); one posted inside them notifies when they end, if still unseen.
+
+## Stages
+
+1. **Hub** (not started). Items stored on disk in the state dir, keyed by project and the poster's key; the
+   `review` tool in the mod beside `notify` (post or update an item, list the project's items with their seen
+   and answered state and the user's last look); the client protocol for the queue (snapshot, changes, seen,
+   to the back, done, answer); answers routed to a live session; notifications for decisions and problems.
+   Exit: a temp hub survives a restart with its items, and `watch` goes through a queue a session posted.
+2. **App** (not started). The home section with questions first and the queue after it, merged across hubs;
+   swipes; the Open list; the 48-hour history; answering a decision, greyed out with a start link when its
+   project has no session. Exit: checked on the Note20 against a temp hub.
+3. **Notes** (not started). LEAD.md's rules for posting to the queue; STATUS.md cut to milestones and work in
+   progress. Exit: the plan's exit, after a night of work.
+
+## Left open
+
+## Log
+
+- 2026-12-05 01:52 Plan written from PLAN.md's entry and the user's answers (decisions 12–16).

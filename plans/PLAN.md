@@ -125,6 +125,8 @@ User's decisions (12-04):
 12. **Order**: the hub (items, the `review` tool beside `notify`, what the user has seen), then the app's
     home section, then the notes (LEAD.md's rules, STATUS.md cut) once the queue works.
 
+Stages and later decisions in `queue.md`.
+
 - State: draft
 - Needs: `notify2` (stage 3: the app's notifications)
 - Optional: `tui` (a desktop view of the queue)
