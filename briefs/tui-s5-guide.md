@@ -284,3 +284,20 @@ Steps 1–6 write code, so a `coder` builds them one at a time; step 7 is runs a
     wasn't found. It's to be watched in the remaining steps and the real run.
   - Headless captures at 160x45 (box with a draft, `/con` menu, answer modal) are in
     `/tmp/s5step2/cap.txt`. The menu floats above the box as wide as it, with the description at the right.
+- 01:00 Step 5 done (0d93d97): the folder step is a `FilePicker` (`PickMode::Folder`) rooted at the chosen
+  root, over `HubFolders` (a `FileSource`: asks the hub once per listing, then reads the store every 50 ms
+  until a reply or 21 s; a refusal is `Err(reason)`; entries named `name  branch`, `name  git` or `name`,
+  since `FileEntry` has no detail; the picker adds the `/`, so `proj  dev/`). Enter on a folder opens the
+  form for it; `l`/`h` open and close through a `ListKeys` context around the picker (Right/Left too);
+  `r` and a made folder remount the picker on a counter (it caches listings). The `New folder` modal shows
+  a refusal as its input's `error` (`Couldn't make bad/name (bad_name)`) and stays open; success closes it
+  with the `Made X` toast. The form has a blank row between its groups; Ctrl-s and resume are unchanged.
+  175/175, lint clean, no sign of step 4's hang. **Behaviour changes:** `FilePicker`'s selection is
+  private, so `N` makes the folder under the root and `s` starts in the root (Enter on a folder starts
+  there); before, both acted on the folder browsed into. Backspace above the root is the picker's: it
+  moves the tree's root up and shows `(outside the root)` (the hub isn't asked) until `r`. Esc from the
+  form comes back to a fresh picker at the root. Test changes: `proj/  dev` is `proj  dev`; the bad-name
+  test reads the modal's error, not a toast; Enter on a folder replaces Enter then `s`; the list's `h` and
+  Backspace go-up went. New: `l`/`h`/Right in the picker, a nested pick `plain/inner`, Backspace above the
+  root, `r` reloading, unit tests for `relative` and `entries`. The source implements `FileSource` by hand
+  in `async_trait`'s expanded shape (no `async-trait` dependency yet; step 6 adds it).
