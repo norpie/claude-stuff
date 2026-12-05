@@ -1,0 +1,303 @@
+mod common;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use claude_tui::{hubs, ui};
+use serde_json::{Value, json};
+use tokio::task::JoinHandle;
+use tuidom::event::KeyCode;
+use tuidom_ui::testing::Harness;
+
+const WIDTH: u16 = 120;
+const HEIGHT: u16 = 36;
+
+async fn pair_with(dir: &Path, hub: &common::TempHub) {
+    drop(
+        hubs::pair(dir, &hub.payload().await, "tui@test")
+            .await
+            .unwrap(),
+    );
+}
+
+fn mount(dir: &Path) -> Harness {
+    let dir = dir.to_path_buf();
+    Harness::new(WIDTH, HEIGHT, move || ui::root(dir))
+}
+
+/// Waits until the screen has `needle` (or, with `present` false, no longer has it).
+async fn wait_for(h: &mut Harness, needle: &str, present: bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let screen = h.screen();
+        if screen.contains(needle) == present {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waiting for {needle:?} to be {}:\n{screen}",
+            if present { "shown" } else { "gone" }
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// The reply of a held ask, bounded.
+async fn reply_of(held: JoinHandle<Value>) -> Value {
+    tokio::time::timeout(Duration::from_secs(30), held)
+        .await
+        .expect("the held ask never settled")
+        .unwrap()
+}
+
+fn colour() -> Value {
+    json!([{"question": "Which colour?", "header": "Colour", "multi_select": false,
+            "options": [{"label": "Red", "description": "warm"}, {"label": "Blue"}]}])
+}
+
+fn letters() -> Value {
+    json!([{"question": "Which letters?", "header": "Letters", "multi_select": true,
+            "options": [{"label": "A"}, {"label": "B"}, {"label": "C"}]}])
+}
+
+/// A paired temp hub with a session `s1` that has said a few things and a question `q1` held
+/// open by a mod's ask; the screen is on the board once it shows the open question.
+async fn board_with_question(
+    questions: Value,
+) -> (
+    common::TempHub,
+    tempfile::TempDir,
+    Harness,
+    JoinHandle<Value>,
+) {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    hub.say("s1", "u1", None, "user", "pick something").await;
+    // The `AskUserQuestion` call row the transcript keeps the question's item under.
+    let call_questions: Vec<Value> = questions
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| {
+            let mut q = q.clone();
+            q["multiSelect"] = q["multi_select"].clone();
+            q
+        })
+        .collect();
+    hub.events(
+        "s1",
+        json!([{"type": "row", "uuid": "r-ask", "agent_id": null, "at_ms": 2,
+                "role": "assistant", "door": "response",
+                "blocks": [{"type": "tool_use", "id": "q1", "name": "AskUserQuestion",
+                            "input": {"questions": call_questions}}]}]),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "alpha", true).await;
+    let held = hub.ask("s1", "q1", questions);
+    wait_for(&mut h, "1 open question", true).await;
+    (hub, dir, h, held)
+}
+
+/// From the board through the inbox to the answer panel on the question.
+async fn open_panel(h: &mut Harness) {
+    h.type_text("i");
+    wait_for(h, "Inbox", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(h, "Open: Enter to answer", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(h, "Send answer", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_question_shows_in_the_count_the_inbox_and_its_transcript() {
+    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
+    assert!(h.screen().contains("1 open question"), "{}", h.screen());
+
+    h.type_text("i");
+    wait_for(&mut h, "Colour: Which colour?", true).await;
+    let screen = h.screen();
+    assert!(screen.contains("testbox"), "{screen}");
+    assert!(screen.contains("alpha"), "{screen}");
+    assert!(screen.contains("main"), "{screen}");
+
+    // Enter opens the question in its session, selected and on screen.
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Open: Enter to answer", true).await;
+    let screen = h.screen();
+    assert!(screen.contains("Which colour?"), "{screen}");
+    assert!(screen.contains("• Red — warm"), "{screen}");
+    assert!(screen.contains("▌"), "the question is selected:\n{screen}");
+
+    // Esc leaves the session for the board, whose count is still there.
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "PROJECT", true).await;
+    assert!(h.screen().contains("1 open question"));
+    hub.answered_in_terminal("s1", "q1", json!({})).await;
+    reply_of(held).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_single_select_answer_reaches_the_mod_and_closes_the_question() {
+    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
+    open_panel(&mut h).await;
+    let screen = h.screen();
+    assert!(screen.contains("( ) Red  warm"), "{screen}");
+    assert!(screen.contains("( ) Other"), "{screen}");
+
+    h.type_text(" ");
+    wait_for(&mut h, "(•) Red", true).await;
+    // Blue, Other, Send.
+    h.type_text("jjj");
+    h.press(KeyCode::Enter);
+
+    let reply = reply_of(held).await;
+    assert_eq!(reply["status"], "answered", "{reply}");
+    assert_eq!(reply["answers"], json!({"Which colour?": "Red"}));
+    wait_for(&mut h, "Send answer", false).await;
+    wait_for(&mut h, "→ Red", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "PROJECT", true).await;
+    wait_for(&mut h, "open question", false).await;
+    h.type_text("i");
+    wait_for(&mut h, "No open questions", true).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_multi_select_answer_joins_the_picked_labels() {
+    let (hub, _dir, mut h, held) = board_with_question(letters()).await;
+    open_panel(&mut h).await;
+    let screen = h.screen();
+    assert!(screen.contains("Choose any"), "{screen}");
+    assert!(screen.contains("[ ] A"), "{screen}");
+
+    // A and C, not B.
+    h.type_text(" ");
+    h.type_text("jj");
+    h.type_text(" ");
+    wait_for(&mut h, "[x] C", true).await;
+    h.type_text("jj");
+    h.press(KeyCode::Enter);
+
+    let reply = reply_of(held).await;
+    assert_eq!(
+        reply["answers"],
+        json!({"Which letters?": "A, C"}),
+        "{reply}"
+    );
+    wait_for(&mut h, "→ A, C", true).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_text_is_the_answer() {
+    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
+    open_panel(&mut h).await;
+    // Red, Blue, then Other: Enter turns it on and edits its text.
+    h.type_text("jj");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "(•) Other", true).await;
+    h.type_text("Green");
+    wait_for(&mut h, "Other: Green", true).await;
+    h.press(KeyCode::Enter);
+    h.type_text("j");
+    h.press(KeyCode::Enter);
+
+    let reply = reply_of(held).await;
+    assert_eq!(
+        reply["answers"],
+        json!({"Which colour?": "Green"}),
+        "{reply}"
+    );
+    wait_for(&mut h, "→ Green", true).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_incomplete_answer_is_not_sent() {
+    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
+    open_panel(&mut h).await;
+    h.type_text("jjj");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Answer every question", true).await;
+    // The panel keeps what was picked when it is closed and opened again.
+    h.type_text("kkk");
+    h.type_text(" ");
+    wait_for(&mut h, "(•) Red", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "Send answer", false).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "(•) Red", true).await;
+    hub.answered_in_terminal("s1", "q1", json!({})).await;
+    reply_of(held).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_answered_in_the_terminal_leaves_the_inbox_and_closes_the_panel() {
+    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
+    open_panel(&mut h).await;
+    hub.answered_in_terminal("s1", "q1", json!({"Which colour?": "Blue"}))
+        .await;
+    wait_for(&mut h, "Send answer", false).await;
+    wait_for(&mut h, "Answered in terminal", true).await;
+    wait_for(&mut h, "→ Blue", true).await;
+    let reply = reply_of(held).await;
+    assert_eq!(reply["status"], "closed", "{reply}");
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "PROJECT", true).await;
+    wait_for(&mut h, "open question", false).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_asked_by_an_agent_opens_in_the_agents_conversation() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    hub.events(
+        "s1",
+        json!([{"type": "agent", "id": "a1", "agent_type": "Explore",
+                "description": "look around", "status": "running"}]),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "look around", true).await;
+    let body = json!({"session_id": "s1", "question_id": "qa", "agent_id": "a1",
+                      "questions": colour()});
+    let socket = hub.socket.clone();
+    let held = tokio::spawn(async move {
+        let mut last = Value::Null;
+        for _ in 0..100 {
+            let (_, reply) = tokio::time::timeout(
+                Duration::from_secs(10),
+                common::post(&socket, "/mod/ask", body.clone()),
+            )
+            .await
+            .expect("a held /mod/ask never returned");
+            if reply["status"] != "open" {
+                return reply;
+            }
+            last = reply;
+        }
+        last
+    });
+    wait_for(&mut h, "1 open question", true).await;
+    h.type_text("i");
+    wait_for(&mut h, "Explore", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Open: Enter to answer", true).await;
+    assert!(
+        h.screen().contains("Explore  look around"),
+        "{}",
+        h.screen()
+    );
+    hub.answered_in_terminal("s1", "qa", json!({})).await;
+    reply_of(held).await;
+    hub.handle.stop().await;
+}

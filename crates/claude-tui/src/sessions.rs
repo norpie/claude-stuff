@@ -303,6 +303,24 @@ impl Sessions {
         Some(items)
     }
 
+    /// A question that is open on the hub, as the hub last said.
+    pub fn open_question(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+        question_id: &str,
+    ) -> Option<&OpenQuestion> {
+        self.session(hub_id, session_id)?.open.get(question_id)
+    }
+
+    /// What became of the answer this client sent to `question_id`.
+    pub fn sent(&self, hub_id: &str, session_id: &str, question_id: &str) -> Option<Sent> {
+        self.session(hub_id, session_id)?
+            .sent
+            .get(question_id)
+            .cloned()
+    }
+
     /// Notes an answer about to be sent; the hub's `AnswerResult` replaces the note.
     pub fn answering(&mut self, hub_id: &str, session_id: &str, question_id: &str) {
         if let Some(s) = self.session_mut(hub_id, session_id) {

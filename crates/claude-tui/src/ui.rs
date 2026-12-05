@@ -18,6 +18,7 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::board::{Board, HubStatus, SessionRow, State};
 use crate::hubs::{self, Links};
+use crate::inbox_ui::{Inbox, questions_text};
 use crate::session_ui::Session;
 
 const PROJECT_WIDTH: usize = 16;
@@ -267,6 +268,13 @@ pub(crate) fn bold() -> Style {
     style
 }
 
+fn warning_bold() -> Style {
+    let mut style = Style::new();
+    style.bold(true);
+    style.color(Color::var("--warning"));
+    style
+}
+
 pub(crate) fn muted() -> Style {
     let mut style = Style::new();
     style.color(Color::var("--muted-foreground"));
@@ -277,6 +285,7 @@ fn commands() -> Vec<MenuItem> {
     vec![
         MenuItem::new("Quit").hint("q"),
         MenuItem::new("Reconnect all"),
+        MenuItem::new("Inbox").hint("i"),
         MenuItem::new("Back to the board").hint("Esc"),
     ]
 }
@@ -299,6 +308,16 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("Ctrl-d", "half a page down"),
                 ("Ctrl-u", "half a page up"),
                 ("Enter", "open the session or agent"),
+                ("i", "the inbox of open questions"),
+            ]),
+        ),
+        (
+            "Inbox".to_string(),
+            keys(&[
+                ("j / k", "next or previous question"),
+                ("g / G", "first or last"),
+                ("Enter", "open the question in its transcript"),
+                ("Esc  q", "back to the board"),
             ]),
         ),
         (
@@ -309,6 +328,9 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("g / G", "first or last (G follows the end)"),
                 ("Ctrl-d  Ctrl-u", "half a page down or up"),
                 ("Enter  Space", "open or fold a tool call"),
+                ("Enter  a", "answer an open question"),
+                ("(answer) j k Space Enter", "move, pick, edit Other, send"),
+                ("(answer) Esc", "close the answer, keeping what was picked"),
                 ("Esc  q  Backspace", "back to the board"),
             ]),
         ),
@@ -358,6 +380,15 @@ pub fn root(dir: PathBuf) -> View {
 
     let tz = Arc::new(TimeZone::system());
     let links_for_session = links.clone();
+    let inbox = Inbox::new(sessions.clone());
+    let question_count = derived({
+        let sessions = sessions.clone();
+        move || {
+            sessions.revision().get();
+            sessions.read(|s| s.question_count())
+        }
+    });
+    let questions = derived(move || questions_text(question_count.get()));
     let session = Session::new(sessions, links_for_session, Arc::clone(&tz));
     let lines = derived({
         let board = shared.clone();
@@ -421,12 +452,17 @@ pub fn root(dir: PathBuf) -> View {
             .max(2)
     };
     let keyed = session.clone();
+    let keys_inbox = inbox.clone();
     doc.on_key_press(doc.root(), move |key| {
         if palette.get() || help.get() || key.edits_input() {
             return;
         }
         if keyed.is_open() {
             keyed.key(key, palette, help);
+            return;
+        }
+        if keys_inbox.is_open() {
+            keys_inbox.key(key, &keyed, palette, help);
             return;
         }
         let n = count.get();
@@ -456,6 +492,7 @@ pub fn root(dir: PathBuf) -> View {
             KeyCode::Char('q') => keys_doc.quit(),
             KeyCode::Char(':') => palette.set(true),
             KeyCode::Char('?') => help.set(true),
+            KeyCode::Char('i') => keys_inbox.show(),
             KeyCode::Char('j') | KeyCode::Down => go(cur + 1),
             KeyCode::Char('k') | KeyCode::Up => go(cur - 1),
             KeyCode::Char('g') | KeyCode::Home => go(0),
@@ -472,6 +509,7 @@ pub fn root(dir: PathBuf) -> View {
 
     let quit_doc = doc.clone();
     let back = session.clone();
+    let palette_inbox = inbox.clone();
     let run_command = Callback::new(move |i: usize| match i {
         0 => quit_doc.quit(),
         1 => {
@@ -479,9 +517,27 @@ pub fn root(dir: PathBuf) -> View {
                 link.reconnect();
             }
         }
-        _ => back.back(),
+        2 => {
+            back.back();
+            palette_inbox.show();
+        }
+        _ => {
+            back.back();
+            palette_inbox.open.set(false);
+        }
     });
     let open = session.open;
+    let inbox_open = inbox.open;
+    let screen_kind = derived(move || {
+        if open.get().is_some() {
+            2
+        } else if inbox_open.get() {
+            1
+        } else {
+            0
+        }
+    });
+    let inbox_screen = derived(move || Some(inbox.clone()));
     // The arms of the `match` below are rebuilt from `Fn` closures, so the screen is reached through a handle that is `Copy`.
     let screen = derived({
         let session = session.clone();
@@ -493,8 +549,9 @@ pub fn root(dir: PathBuf) -> View {
             box {
                 style: grow(),
                 box {
-                    style: fixed(),
+                    style: strip(),
                     text(title.get()) { style: bold() },
+                    text(questions.get()) { style: warning_bold() },
                 },
                 box {
                     style: strip(),
@@ -530,6 +587,7 @@ pub fn root(dir: PathBuf) -> View {
                     left: fragment([
                         view! { KeyHint { key: "j/k".to_string(), label: "move".to_string() } },
                         view! { KeyHint { key: "Enter".to_string(), label: "open".to_string() } },
+                        view! { KeyHint { key: "i".to_string(), label: "inbox".to_string() } },
                         view! { KeyHint { key: ":".to_string(), label: "commands".to_string() } },
                         view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
                         view! { KeyHint { key: "q".to_string(), label: "quit".to_string() } },
@@ -542,9 +600,10 @@ pub fn root(dir: PathBuf) -> View {
     view! {
         box {
             style: column(),
-            match open.get().is_some() {
-                false => { board_view() },
-                true => { screen.get().expect("the screen handle is set").view() },
+            match screen_kind.get() {
+                0 => { board_view() },
+                1 => { inbox_screen.get().expect("the inbox handle is set").view() },
+                _ => { screen.get().expect("the screen handle is set").view() },
             },
             CommandPalette {
                 open: palette,

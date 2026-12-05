@@ -5,9 +5,9 @@
 //! dropped: long words break. An item's lines have no blank line before or after; the caller puts
 //! one between items.
 
-use claude_hub::protocol::Question;
+use claude_hub::protocol::{Answers, Question};
 use claude_transcript::CommandState;
-use claude_transcript::transcript::{Item, QuestionState, Speaker, SpeakerKind, ToolState};
+use claude_transcript::transcript::{Item, QuestionState, Sent, Speaker, SpeakerKind, ToolState};
 use jiff::tz::TimeZone;
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use tuidom::spans::{Span, SpanStyle};
@@ -665,7 +665,19 @@ fn reason_text(reason: &str) -> &str {
     }
 }
 
-fn question_lines(questions: &[Question], width: usize) -> Vec<Line> {
+/// What became of an answer this client sent, as the app words it.
+pub fn sent_text(sent: &Sent) -> String {
+    match sent {
+        Sent::Sending => "Sending…".to_string(),
+        Sent::Accepted => "Sent".to_string(),
+        Sent::Refused { reason } if reason == "stale" => {
+            "Not sent · answered in terminal".to_string()
+        }
+        Sent::Refused { reason } => format!("Refused · {reason}"),
+    }
+}
+
+fn question_lines(questions: &[Question], answers: Option<&Answers>, width: usize) -> Vec<Line> {
     let mut out = Vec::new();
     for q in questions {
         if !q.header.is_empty() {
@@ -679,6 +691,16 @@ fn question_lines(questions: &[Question], width: usize) -> Vec<Line> {
                 text.push_str(d);
             }
             out.extend(wrapped(&text, &muted(), width));
+        }
+        if let Some(a) = answers.and_then(|a| a.get(&q.question)) {
+            out.extend(wrapped(&format!("→ {a}"), &plain(), width));
+        }
+    }
+    if let Some(answers) = answers {
+        for (q, a) in answers {
+            if !questions.iter().any(|known| known.question == *q) {
+                out.extend(wrapped(&format!("{q} → {a}"), &muted(), width));
+            }
         }
     }
     out
@@ -839,33 +861,26 @@ pub fn item_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> V
             sent,
             ..
         } => {
-            let mut out = question_lines(questions, width);
+            let mut out = question_lines(questions, answers.as_ref(), width);
             let (word, style) = match state {
-                QuestionState::Open => (
-                    "Open: answering from here comes later".to_string(),
-                    warning(),
-                ),
-                QuestionState::Answered => ("Answered".to_string(), plain()),
-                QuestionState::AnsweredInTerminal => {
-                    ("Answered in the terminal".to_string(), plain())
-                }
-                QuestionState::Aborted => ("Aborted".to_string(), muted()),
-                QuestionState::Gone => ("Abandoned".to_string(), muted()),
-                QuestionState::Waiting => ("Waiting for the hub".to_string(), muted()),
-                QuestionState::Done => ("Answered".to_string(), plain()),
+                QuestionState::Open => ("Open: Enter to answer".to_string(), warning()),
+                QuestionState::Answered | QuestionState::Done => ("Answered".to_string(), plain()),
+                QuestionState::AnsweredInTerminal => ("Answered in terminal".to_string(), plain()),
+                QuestionState::Aborted => ("Dismissed".to_string(), muted()),
+                QuestionState::Gone => ("Withdrawn".to_string(), muted()),
+                QuestionState::Waiting => ("Asked".to_string(), muted()),
             };
             let mut word = word;
             if let Some(by) = by.as_deref().filter(|_| *state == QuestionState::Answered) {
                 word.push_str(&format!(" · from {by}"));
             }
-            if sent.is_some() && *state == QuestionState::Open {
-                word.push_str(" · answer sent");
-            }
             out.extend(wrapped(&word, &style, width));
-            if let Some(answers) = answers {
-                for (q, a) in answers {
-                    out.extend(wrapped(&format!("{q} → {a}"), &muted(), width));
-                }
+            if let Some(sent) = sent {
+                let style = match sent {
+                    Sent::Refused { .. } => destructive(),
+                    _ => muted(),
+                };
+                out.extend(wrapped(&sent_text(sent), &style, width));
             }
             out
         }
@@ -1213,14 +1228,65 @@ mod tests {
         let lines = item_lines(&item, 60, false, &utc());
         assert_eq!(
             text_of(&lines),
-            [
-                "Pick",
-                "Which?",
-                "• A — first",
-                "Open: answering from here comes later"
-            ]
+            ["Pick", "Which?", "• A — first", "Open: Enter to answer"]
         );
         assert_eq!(lines[3][0].style, warning());
+    }
+
+    #[test]
+    fn a_settled_question_shows_each_answer_who_gave_it_and_the_sent_line() {
+        let question = |text: &str| Question {
+            question: text.into(),
+            header: String::new(),
+            options: Vec::new(),
+            multi_select: false,
+            extra: Default::default(),
+        };
+        let item = Item::Question {
+            id: "q".into(),
+            at_ms: 0,
+            agent_id: None,
+            questions: vec![question("Colour?"), question("Size?")],
+            state: QuestionState::Answered,
+            answers: Some(
+                [
+                    ("Colour?".to_string(), "Red".to_string()),
+                    ("Size?".to_string(), "S, M".to_string()),
+                ]
+                .into(),
+            ),
+            by: Some("phone".into()),
+            result: None,
+            sent: Some(Sent::Accepted),
+        };
+        assert_eq!(
+            text_of(&item_lines(&item, 60, false, &utc())),
+            [
+                "Colour?",
+                "→ Red",
+                "Size?",
+                "→ S, M",
+                "Answered · from phone",
+                "Sent"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_sent_line_is_worded_as_the_app_words_it() {
+        assert_eq!(sent_text(&Sent::Sending), "Sending…");
+        assert_eq!(
+            sent_text(&Sent::Refused {
+                reason: "stale".into()
+            }),
+            "Not sent · answered in terminal"
+        );
+        assert_eq!(
+            sent_text(&Sent::Refused {
+                reason: "unknown_question".into()
+            }),
+            "Refused · unknown_question"
+        );
     }
 
     #[test]

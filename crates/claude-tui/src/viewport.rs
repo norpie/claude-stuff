@@ -359,6 +359,30 @@ impl Viewport {
         }
     }
 
+    /// Selects the item `id` and puts its start at the top of the view (its end, if it is taller
+    /// than the view, stays below). Leaves following. False when there is no such item.
+    pub fn select_id(&mut self, id: &str) -> bool {
+        let Some(&i) = self.index.get(id) else {
+            return false;
+        };
+        self.select(i);
+        self.set_top(self.starts[i], false);
+        true
+    }
+
+    /// Scrolls so the selected item is on screen, as much of it as fits.
+    pub fn reveal_selected(&mut self) {
+        let Some(&i) = self.selected.as_ref().and_then(|s| self.index.get(s)) else {
+            return;
+        };
+        let top = self.top_line();
+        if self.end_of(i) > top + self.height {
+            self.show(i, true);
+        } else if self.starts[i] < top {
+            self.show(i, false);
+        }
+    }
+
     /// `g`: the first item at the top.
     pub fn first(&mut self) {
         if !self.entries.is_empty() {
@@ -598,6 +622,34 @@ mod tests {
         v.set_items(items);
         assert_eq!(texts(&v), before);
         assert!(!v.following());
+    }
+
+    #[test]
+    fn select_id_picks_the_item_puts_it_at_the_top_and_stops_following() {
+        let mut v = view(notes(10, 2), 6);
+        assert!(v.following());
+        assert!(v.select_id("n3"));
+        assert_eq!(v.selected_id(), Some("n3"));
+        assert!(!v.following());
+        assert_eq!(v.top_line(), 9);
+        assert!(!v.select_id("missing"));
+        assert_eq!(v.selected_id(), Some("n3"));
+        // Near the end the view can't scroll further: the item is still on screen.
+        assert!(v.select_id("n9"));
+        assert_eq!(v.top_line(), v.total_lines() - 6);
+        assert_eq!(texts(&v).last().unwrap(), "▌ n9 line 1");
+    }
+
+    #[test]
+    fn reveal_selected_brings_the_item_back_when_the_view_shrinks() {
+        let mut v = view(notes(10, 3), 12);
+        v.select_id("n5");
+        assert!(v.visible().iter().any(|(_, s)| *s));
+        v.set_size(42, 4);
+        v.reveal_selected();
+        let top = v.top_line();
+        let start = 5 * 4;
+        assert!(start >= top && start < top + 4, "top {top}");
     }
 
     #[test]

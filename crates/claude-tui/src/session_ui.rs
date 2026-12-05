@@ -1,10 +1,12 @@
 //! The session screen: a head line, the session's agent tree and the selected conversation's
 //! transcript.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use claude_transcript::transcript::Older;
+use claude_hub::protocol::ClientMsg;
+use claude_transcript::transcript::{Item, Older, QuestionState};
 use jiff::tz::TimeZone;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
@@ -12,7 +14,9 @@ use tuidom::style::{Color, FlexGap, Length, Overflow, Style};
 use tuidom_components::{KeyHint, KeyHintProps, StatusBar, StatusBarProps};
 use tuidom_ui::{Signal, View, derived, dyn_spans, effect, fragment, state, untracked, view};
 
+use crate::answer::{AnswerForm, Row};
 use crate::hubs::{self, Links, SharedSessions};
+use crate::render::sent_text;
 use crate::sessions::TreeRow;
 use crate::ui::{bold, cell, column, fixed, grow, muted, state_word};
 use crate::viewport::Viewport;
@@ -37,6 +41,23 @@ pub enum Pane {
 /// The session and agent the viewport was last fed with.
 type Fed = (Target, Option<String>);
 
+/// The most lines the answer panel takes.
+const PANEL_MAX: usize = 10;
+
+/// The answer panel: which question it answers and where the user is in it.
+#[derive(Debug, Clone)]
+struct Panel {
+    target: Target,
+    question_id: String,
+    /// The cursor is on an `Other` whose text is being typed.
+    editing: bool,
+    /// Why the answer wasn't sent, from this client's side.
+    error: String,
+}
+
+/// A question's form is kept per hub, session and question.
+type FormKey = (String, String, String);
+
 /// What the session screen keeps: which session and agent are open, the focused pane and the
 /// viewport over the open conversation.
 #[derive(Clone)]
@@ -56,6 +77,10 @@ pub struct Session {
     /// Bumped after each change to the viewport, so the pane redraws.
     paint: Signal<u64>,
     painted: Arc<AtomicU64>,
+    panel: Arc<Mutex<Option<Panel>>>,
+    forms: Arc<Mutex<BTreeMap<FormKey, AnswerForm>>>,
+    /// An item to select once the open conversation has it (from the inbox).
+    pending_select: Arc<Mutex<Option<String>>>,
 }
 
 impl Session {
@@ -73,6 +98,9 @@ impl Session {
             fed: Arc::new(Mutex::new(None)),
             paint: state(0),
             painted: Arc::new(AtomicU64::new(0)),
+            panel: Arc::new(Mutex::new(None)),
+            forms: Arc::new(Mutex::new(BTreeMap::new())),
+            pending_select: Arc::new(Mutex::new(None)),
         };
         let fed = session.clone();
         effect(move || fed.feed());
@@ -85,6 +113,32 @@ impl Session {
 
     /// Opens a session on `agent`'s conversation (the session's own when None).
     pub fn show(&self, hub_id: &str, session_id: &str, agent: Option<String>) {
+        self.open_on(hub_id, session_id, agent, None);
+    }
+
+    /// Opens a session on the conversation a question is in, with the question selected.
+    pub fn show_question(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+        agent: Option<String>,
+        question_id: &str,
+    ) {
+        self.open_on(hub_id, session_id, agent, Some(question_id.to_string()));
+    }
+
+    fn open_on(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+        agent: Option<String>,
+        select: Option<String>,
+    ) {
+        self.close_panel();
+        *self
+            .pending_select
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = select;
         self.agent.set(agent);
         self.focus.set(Pane::Transcript);
         self.open.set(Some(Target {
@@ -94,7 +148,12 @@ impl Session {
     }
 
     pub fn back(&self) {
+        self.close_panel();
         self.open.set(None);
+    }
+
+    fn close_panel(&self) {
+        *self.panel.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     fn repaint(&self) {
@@ -128,9 +187,309 @@ impl Session {
             vp.set_size(usize::from(width), usize::from(height));
             vp.set_items(items.unwrap_or_default());
             vp.set_at_start(older == Older::Start);
+            let mut pending = self
+                .pending_select
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(id) = pending.as_deref()
+                && vp.select_id(id)
+            {
+                *pending = None;
+            }
         }
+        self.sync_panel(&target);
         self.ask_older(&target, agent.as_deref(), false);
         self.repaint();
+    }
+
+    /// Closes the panel when its question is no longer open, and keeps the question on screen
+    /// while it is.
+    fn sync_panel(&self, target: &Target) {
+        let question = {
+            let panel = self.panel.lock().unwrap_or_else(|e| e.into_inner());
+            panel
+                .as_ref()
+                .filter(|p| p.target == *target)
+                .map(|p| p.question_id.clone())
+        };
+        let Some(question_id) = question else {
+            return;
+        };
+        let open = self.sessions.read(|s| {
+            s.open_question(&target.hub_id, &target.session_id, &question_id)
+                .is_some()
+        });
+        if !open {
+            self.close_panel();
+            return;
+        }
+        let mut vp = self.viewport.lock().unwrap_or_else(|e| e.into_inner());
+        if vp.selected_id() == Some(question_id.as_str()) {
+            vp.reveal_selected();
+        }
+    }
+
+    /// Opens the answer panel on the selected item when it is an open question.
+    fn open_panel(&self) -> bool {
+        let Some(target) = untracked(|| self.open.get()) else {
+            return false;
+        };
+        let selected = self
+            .viewport
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .selected_item()
+            .cloned();
+        let Some(Item::Question {
+            id,
+            questions,
+            state: QuestionState::Open,
+            ..
+        }) = selected
+        else {
+            return false;
+        };
+        self.forms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry((target.hub_id.clone(), target.session_id.clone(), id.clone()))
+            .or_insert_with(|| AnswerForm::new(&questions));
+        *self.panel.lock().unwrap_or_else(|e| e.into_inner()) = Some(Panel {
+            target,
+            question_id: id,
+            editing: false,
+            error: String::new(),
+        });
+        self.repaint();
+        true
+    }
+
+    fn panel_form_key(panel: &Panel) -> FormKey {
+        (
+            panel.target.hub_id.clone(),
+            panel.target.session_id.clone(),
+            panel.question_id.clone(),
+        )
+    }
+
+    /// Handles a key while the panel is open. True when it was taken.
+    fn panel_key(&self, key: &KeyEvent) -> bool {
+        let Some(mut panel) = self.panel.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+            return false;
+        };
+        let form_key = Self::panel_form_key(&panel);
+        let mut send = false;
+        {
+            let mut forms = self.forms.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(form) = forms.get_mut(&form_key) else {
+                return false;
+            };
+            if panel.editing {
+                let Some(q) = form.on_other() else {
+                    panel.editing = false;
+                    return true;
+                };
+                match key.code {
+                    KeyCode::Esc | KeyCode::Enter => panel.editing = false,
+                    KeyCode::Backspace => {
+                        form.other_text_mut(q).pop();
+                    }
+                    KeyCode::Char(c) => form.other_text_mut(q).push(c),
+                    _ => {}
+                }
+            } else {
+                match key.code {
+                    KeyCode::Esc => {
+                        drop(forms);
+                        self.close_panel();
+                        self.repaint();
+                        return true;
+                    }
+                    KeyCode::Char('?') | KeyCode::Char(':') => return false,
+                    KeyCode::Char('j') | KeyCode::Down => form.down(),
+                    KeyCode::Char('k') | KeyCode::Up => form.up(),
+                    KeyCode::Char(' ') | KeyCode::Enter => match form.cursor() {
+                        Row::Send => send = true,
+                        Row::Other { .. } => {
+                            if form.on_other().is_some() && key.code == KeyCode::Enter {
+                                panel.editing = true;
+                            } else {
+                                form.toggle();
+                                panel.editing = form.on_other().is_some();
+                            }
+                        }
+                        Row::Option { .. } => form.toggle(),
+                    },
+                    KeyCode::Char(c) if form.on_other().is_some() => {
+                        if let Some(q) = form.on_other() {
+                            form.other_text_mut(q).push(c);
+                            panel.editing = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        panel.error.clear();
+        *self.panel.lock().unwrap_or_else(|e| e.into_inner()) = Some(panel.clone());
+        if send {
+            self.send_answer(&panel);
+        }
+        self.repaint();
+        true
+    }
+
+    /// Sends the form's answers, unless the hub can't take them or the form isn't complete.
+    fn send_answer(&self, panel: &Panel) {
+        let form_key = Self::panel_form_key(panel);
+        let answers = self
+            .forms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&form_key)
+            .map(AnswerForm::answers);
+        let fail = |text: String| {
+            if let Some(p) = self
+                .panel
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+            {
+                p.error = text;
+            }
+        };
+        let answers = match answers {
+            Some(Ok(a)) => a,
+            Some(Err(e)) => return fail(e),
+            None => return,
+        };
+        let (hub, session, question) = (
+            panel.target.hub_id.as_str(),
+            panel.target.session_id.as_str(),
+            panel.question_id.as_str(),
+        );
+        if let Err(reason) = self.sessions.read(|s| s.can_send(hub, session, None)) {
+            return fail(reason.to_string());
+        }
+        self.sessions.change(|s| {
+            s.answering(hub, session, question);
+            (true, ())
+        });
+        let sent = self.links.send(
+            hub,
+            ClientMsg::Answer {
+                session_id: session.to_string(),
+                question_id: question.to_string(),
+                answers,
+            },
+        );
+        if !sent {
+            self.sessions.change(|s| {
+                s.answer_not_sent(hub, session, question);
+                (true, ())
+            });
+            fail("Not sent · machine offline".to_string());
+        }
+    }
+
+    /// The panel's lines at `width` cells, none when it is closed.
+    fn panel_lines(&self) -> Vec<Vec<Span>> {
+        self.paint.get();
+        self.sessions.revision().get();
+        let width = usize::from(self.size.get().0).max(8);
+        let Some(panel) = self.panel.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+            return Vec::new();
+        };
+        let forms = self.forms.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(form) = forms.get(&Self::panel_form_key(&panel)) else {
+            return Vec::new();
+        };
+        let sent = self.sessions.read(|s| {
+            s.sent(
+                &panel.target.hub_id,
+                &panel.target.session_id,
+                &panel.question_id,
+            )
+        });
+        let plain = SpanStyle::default();
+        let muted_style = plain.clone().color(Color::var("--muted-foreground"));
+        let at = |text: String, style: SpanStyle| vec![Span::new(cell(&text, width), style)];
+        let cursor = form.cursor();
+        let mut lines: Vec<Vec<Span>> = Vec::new();
+        let mut cursor_line = 0;
+        let mut row_line = |lines: &mut Vec<Vec<Span>>, row: Row, text: String| {
+            let on = row == cursor;
+            if on {
+                cursor_line = lines.len();
+            }
+            let style = if on {
+                plain.clone().background(Color::var("--accent"))
+            } else {
+                plain.clone()
+            };
+            let marker = if on { "> " } else { "  " };
+            lines.push(at(format!("{marker}{text}"), style));
+        };
+        for (qi, q) in form.questions().iter().enumerate() {
+            if !q.header.is_empty() {
+                lines.push(at(q.header.clone(), plain.clone().bold()));
+            }
+            lines.push(at(q.question.clone(), plain.clone()));
+            if q.multi_select {
+                lines.push(at("Choose any".to_string(), muted_style.clone()));
+            }
+            for (oi, o) in q.options.iter().enumerate() {
+                let mark = match (q.multi_select, form.is_picked(qi, oi)) {
+                    (false, false) => "( )",
+                    (false, true) => "(•)",
+                    (true, false) => "[ ]",
+                    (true, true) => "[x]",
+                };
+                let mut text = format!("{mark} {}", o.label);
+                if let Some(d) = o.description.as_deref().filter(|d| !d.is_empty()) {
+                    text.push_str(&format!("  {d}"));
+                }
+                row_line(
+                    &mut lines,
+                    Row::Option {
+                        question: qi,
+                        option: oi,
+                    },
+                    text,
+                );
+            }
+            let mark = match (q.multi_select, form.other_on(qi)) {
+                (false, false) => "( )",
+                (false, true) => "(•)",
+                (true, false) => "[ ]",
+                (true, true) => "[x]",
+            };
+            let mut text = format!("{mark} Other");
+            if form.other_on(qi) {
+                text.push_str(&format!(": {}", form.other_text(qi)));
+                if panel.editing && cursor == (Row::Other { question: qi }) {
+                    text.push('▏');
+                }
+            }
+            row_line(&mut lines, Row::Other { question: qi }, text);
+        }
+        row_line(&mut lines, Row::Send, "Send answer".to_string());
+        if !panel.error.is_empty() {
+            lines.push(at(
+                panel.error.clone(),
+                plain.clone().color(Color::var("--destructive")),
+            ));
+        }
+        if let Some(sent) = sent {
+            lines.push(at(sent_text(&sent), muted_style));
+        }
+        if lines.len() > PANEL_MAX {
+            let first = cursor_line
+                .saturating_sub(PANEL_MAX / 2)
+                .min(lines.len() - PANEL_MAX);
+            lines = lines.into_iter().skip(first).take(PANEL_MAX).collect();
+        }
+        lines
     }
 
     /// Asks the hub for older rows when the view is near the top and there may be some. After an
@@ -288,6 +647,15 @@ impl Session {
             }
             return;
         }
+        if self
+            .panel
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+            && self.panel_key(key)
+        {
+            return;
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => self.back(),
             KeyCode::Char(':') => palette.set(true),
@@ -331,6 +699,7 @@ impl Session {
             KeyCode::Char('k') | KeyCode::Up => self.on_viewport(Viewport::up),
             KeyCode::Char('g') | KeyCode::Home => self.on_viewport(Viewport::first),
             KeyCode::Char('G') | KeyCode::End => self.on_viewport(Viewport::last),
+            KeyCode::Enter | KeyCode::Char('a') if self.open_panel() => {}
             KeyCode::Enter | KeyCode::Char(' ') => self.on_viewport(Viewport::toggle),
             _ => {}
         }
@@ -385,6 +754,11 @@ impl Session {
             let this = this.clone();
             derived(move || this.visible_lines())
         };
+        let panel_lines = {
+            let this = this.clone();
+            derived(move || this.panel_lines())
+        };
+        let panel_rows = derived(move || (0..panel_lines.with(Vec::len)).collect::<Vec<_>>());
         let focus = self.focus;
         view! {
             box {
@@ -429,12 +803,21 @@ impl Session {
                                 }
                             },
                         },
+                        box {
+                            style: panel_area(),
+                            each _, i in panel_rows.get() key = i {
+                                box {
+                                    style: one_line(),
+                                    { dyn_spans(move || panel_lines.with(|l| l.get(i).cloned().unwrap_or_default())) },
+                                }
+                            },
+                        },
                     },
                 },
                 StatusBar {
                     left: fragment([
                         view! { KeyHint { key: "j/k".to_string(), label: "move".to_string() } },
-                        view! { KeyHint { key: "Enter".to_string(), label: "expand".to_string() } },
+                        view! { KeyHint { key: "Enter".to_string(), label: "expand/answer".to_string() } },
                         view! { KeyHint { key: "Tab".to_string(), label: "pane".to_string() } },
                         view! { KeyHint { key: "Esc".to_string(), label: "board".to_string() } },
                         view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
@@ -492,6 +875,13 @@ fn lines_area() -> Style {
     style.min_width(Length::Cells(0));
     style.flex_direction(tuidom::style::FlexDirection::Column);
     style.overflow(Overflow::Clip);
+    style
+}
+
+fn panel_area() -> Style {
+    let mut style = Style::new();
+    style.flex_shrink(0.0);
+    style.flex_direction(tuidom::style::FlexDirection::Column);
     style
 }
 

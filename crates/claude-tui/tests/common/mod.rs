@@ -133,4 +133,47 @@ impl TempHub {
         )
         .await;
     }
+
+    /// Opens a question the way the mod does and keeps asking until the hub says it is answered
+    /// or closed (the hub holds each ask a little, then reports it still open). The reply is the
+    /// last one: `{"status": "answered", "answers": {...}}` or `{"status": "closed"}`. Every
+    /// request and the whole wait are bounded.
+    pub fn ask(
+        &self,
+        session: &str,
+        question_id: &str,
+        questions: Value,
+    ) -> tokio::task::JoinHandle<Value> {
+        let socket = self.socket.clone();
+        let body = json!({"session_id": session, "question_id": question_id,
+                          "agent_id": null, "questions": questions});
+        tokio::spawn(async move {
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            loop {
+                let (_, reply) = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    post(&socket, "/mod/ask", body.clone()),
+                )
+                .await
+                .expect("a held /mod/ask never returned");
+                if reply["status"] != "open" {
+                    return reply;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the question was never settled"
+                );
+            }
+        })
+    }
+
+    /// The mod's word that a question was answered in the terminal.
+    pub async fn answered_in_terminal(&self, session: &str, question_id: &str, answers: Value) {
+        self.events(
+            session,
+            json!([{"type": "question_done", "question_id": question_id, "by": "terminal",
+                    "answers": answers}]),
+        )
+        .await;
+    }
 }
