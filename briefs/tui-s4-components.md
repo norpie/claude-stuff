@@ -273,3 +273,17 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
   coder's workaround refocuses in `key` when nothing has focus. Likely cause: both arms share one
   `NodeRef` (`self.wrap`), so the old arm's teardown can clear it after the new arm mounts; sent back with
   step 5 to check.
+- 17:50 Projects focus fixed (46599a7): one `NodeRef` per table; focus holds, the workaround went. (The exact
+  mechanism wasn't logged; the shared ref was the only change.)
+- 17:50 Step 5 done (269b19b): hub, root and folder steps on a `List` each (own `NodeRef`s; the `> ` marker
+  dropped, the List highlights), the form a `SegmentedControl` (model), a `Combobox` (agent, `none` first) and
+  a `Start` `Button`, `N` a `New folder` `Modal` whose content box catches Enter. The root's `j`/`k`/Esc
+  `prevent_default` skips the form. 174/174, lint clean. What a user sees in the form: `j` goes from the
+  model to the agent; in the `Combobox` every printable key (`j`, `k`, `q`) is typed as its filter and Down
+  opens it, so Tab is the way to `Start`; Left/Right change the model; Enter on the model only picks it.
+  **Behaviour change:** Enter anywhere in the form used to start; now only on `Start` (Tab Tab Enter from the
+  model). Test changes (`tests/starts.rs`): the made-folder start is Right Right (haiku), Tab, Enter, Down,
+  Enter (agent `helper`), Tab, Enter (was `jj` Enter) and now also checks `--agent helper` reaches tmux; the
+  never-says-hello start is Tab Tab Enter (was Enter). New: `j`/`k` between model and agent; the new-folder
+  dialog cancelled with Esc keeps the screen's keys (`q` typed in it doesn't leave). Also found: an `each`
+  keyed by index reuses its row and its captured text doesn't update, so the head lines are keyed by text.
