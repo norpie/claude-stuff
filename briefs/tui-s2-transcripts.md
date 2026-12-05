@@ -207,3 +207,9 @@ the worker.
     comes from `transcript::items`, which appends only open questions without a call row. It is the
     app's behaviour too, so it stays.
   - `state_of` and `finished` were copied from `board.rs` (to be made shared in step 3).
+- Step 3 done by the coder (5163445 shares `state_of`/`finished`; 8b2b3f6 adds `render.rs`, with
+  `item_lines(item, width, expanded, tz)` and `markdown_lines`). 60 claude-tui tests pass (19 new).
+  - Items carry no blank lines; the viewport puts the gap between them, so the cache doesn't depend on
+    an item's neighbours.
+  - An open question reads "Open: answering from here comes later" in `--warning`.
+  - Not covered: tool images, and `[Image: path]` chips in prompts, which show as text.
