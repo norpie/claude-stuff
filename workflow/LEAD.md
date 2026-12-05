@@ -92,6 +92,10 @@ defined in `~/.claude/agents/` with their model, effort and isolation, so spawni
   (`worker.md`). The lead doesn't size stages. It overrides the worker's call in the brief, with the reason,
   only for what the worker can't see: usage that doesn't fit the headroom ("a coder for every step that writes
   code"), or a shared resource such as a test device that one agent should hold.
+- **Handing over work the lead started**: commit it on a branch and tell the agent to rebase onto that branch in
+  its own worktree. Don't send it into the lead's worktree: the harness refuses an agent's git commands
+  outside its own. (claude, 12-05: a worker sent to finish an uncommitted fix in the lead's worktree had to
+  copy the diff into its own, leaving a stray worktree behind.)
 - **Takeovers**: an agent continuing a stopped one is started with `isolation: worktree` and told to reset its
   branch onto the stopped agent's first, then read the brief.
 - **Shared work files are the lead's**: data files every run reads (catalogues, lists) are changed only by the
