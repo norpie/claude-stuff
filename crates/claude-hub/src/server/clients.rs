@@ -198,6 +198,9 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
         | ClientMsg::Image { .. }
         | ClientMsg::Watch { .. }
         | ClientMsg::Opened { .. }
+        | ClientMsg::QueueMark { .. }
+        | ClientMsg::QueueOpened
+        | ClientMsg::QueueAnswer { .. }
         | ClientMsg::Usage
         | ClientMsg::ToolImage(_) => {
             return Err("bad_message");
@@ -788,6 +791,9 @@ async fn session(
         | ClientMsg::Image { .. }
         | ClientMsg::Watch { .. }
         | ClientMsg::Opened { .. }
+        | ClientMsg::QueueMark { .. }
+        | ClientMsg::QueueOpened
+        | ClientMsg::QueueAnswer { .. }
         | ClientMsg::Usage
         | ClientMsg::ToolImage(_) => None,
     };

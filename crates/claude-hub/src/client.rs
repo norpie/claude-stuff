@@ -509,6 +509,9 @@ impl Client {
             | ServerMsg::SlashCommands(_)
             | ServerMsg::Image(_)
             | ServerMsg::Watching { .. }
+            | ServerMsg::Queue(_)
+            | ServerMsg::QueueChanged { .. }
+            | ServerMsg::QueueResult { .. }
             | ServerMsg::Usage(_) => {}
         }
     }

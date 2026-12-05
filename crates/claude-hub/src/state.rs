@@ -219,6 +219,7 @@ fn new_notification(
         text,
         at_ms: now,
         question: None,
+        item_id: None,
         devices: Vec::new(),
     }
 }

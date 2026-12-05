@@ -545,6 +545,8 @@ pub enum NotificationKind {
     Turn,
     /// Sent by the session through `POST /mod/notify`.
     Notify,
+    /// A decision or problem in the review queue; `Notification::item_id` names the item.
+    Review,
     #[serde(other)]
     Other,
 }
@@ -571,6 +573,9 @@ pub struct Notification {
     pub at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<NotificationQuestion>,
+    /// The review queue item a `Review` notification stands for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
     /// The device ids it is for; empty for every device.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<String>,
@@ -598,6 +603,202 @@ pub struct NotifyReply {
     /// The paired devices connected now.
     #[serde(default)]
     pub devices: usize,
+}
+
+/// What kind of thing a review queue item is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueKind {
+    Done,
+    Problem,
+    Action,
+    Decision,
+    #[serde(other)]
+    Other,
+}
+
+/// The project a queue item belongs to: the folder's git remote, so the same repo on two machines
+/// is one project, or the folder on its machine when there is no remote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueProject {
+    pub id: String,
+    /// What to show: the last part of the remote's path or of the folder.
+    pub name: String,
+    /// The folder on the machine that posted: the repo root, else the session's cwd.
+    pub path: String,
+}
+
+impl QueueProject {
+    pub fn of(info: &SessionInfo) -> QueueProject {
+        let path = info.repo_root.clone().unwrap_or_else(|| info.cwd.clone());
+        match info.repo_remote.as_deref().and_then(normalize_remote) {
+            Some(id) => {
+                let name = last_part(&id).to_string();
+                QueueProject { id, name, path }
+            }
+            None => QueueProject {
+                id: format!("path:{}:{}", info.machine, path),
+                name: last_part(&path).to_string(),
+                path,
+            },
+        }
+    }
+}
+
+fn last_part(path: &str) -> &str {
+    let trimmed = path.trim_end_matches('/');
+    trimmed.rsplit('/').next().unwrap_or(trimmed)
+}
+
+/// A git remote as `host/path`: scheme, `user@`, port, a trailing `/` and `.git` dropped, the host
+/// lowercased; the scp form `host:path` reads as `host/path`. `None` for a remote with no host
+/// (`file://` URLs, plain paths) or no path.
+pub fn normalize_remote(remote: &str) -> Option<String> {
+    let remote = remote.trim();
+    let (authority, path) = if let Some((_, rest)) = remote.split_once("://") {
+        rest.split_once('/').unwrap_or((rest, ""))
+    } else {
+        let (host, path) = remote.split_once(':')?;
+        if host.contains('/') {
+            return None;
+        }
+        (host, path)
+    };
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    let host = match host.rsplit_once(':') {
+        Some((h, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => h,
+        _ => host,
+    };
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path).trim_matches('/');
+    if host.is_empty() || path.is_empty() {
+        return None;
+    }
+    Some(format!("{}/{}", host.to_lowercase(), path))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueLink {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// A path or a URL.
+    pub target: String,
+}
+
+/// The user's answer to a decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueAnswer {
+    pub text: String,
+    /// The device's name.
+    pub by: String,
+    pub at_ms: u64,
+    /// The session the answer went to.
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueItem {
+    pub id: String,
+    pub project: QueueProject,
+    /// The poster's key; a post with the same key in the same project updates the item.
+    pub key: String,
+    pub kind: QueueKind,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<String>,
+    /// Indexes of the lines the user hasn't seen, after an update.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_lines: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<QueueLink>,
+    /// A decision's default.
+    #[serde(default)]
+    pub default: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    /// The session that posted it.
+    pub session_id: String,
+    pub machine: String,
+    pub posted_ms: u64,
+    pub updated_ms: u64,
+    pub updates: u32,
+    /// Clients sort by it, oldest first.
+    pub order_ms: u64,
+    #[serde(default)]
+    pub seen_ms: Option<u64>,
+    #[serde(default)]
+    pub done_ms: Option<u64>,
+    /// A device's name, or `lead`.
+    #[serde(default)]
+    pub done_by: Option<String>,
+    #[serde(default)]
+    pub answer: Option<QueueAnswer>,
+    /// When it was cleared (seen, or done for an action); it is dropped 48 hours later.
+    #[serde(default)]
+    pub cleared_ms: Option<u64>,
+}
+
+/// The queue of every project, and when the user last opened it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueList {
+    pub items: Vec<QueueItem>,
+    #[serde(default)]
+    pub last_opened_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueMark {
+    Seen,
+    /// To the back of the queue; changes the order only.
+    Back,
+    Done,
+}
+
+/// `POST /mod/review`: the session's use of the review queue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewRequest {
+    pub session_id: String,
+    #[serde(flatten)]
+    pub action: ReviewAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ReviewAction {
+    Post {
+        key: String,
+        kind: QueueKind,
+        title: String,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        links: Vec<QueueLink>,
+        #[serde(default)]
+        default: Option<String>,
+        #[serde(default)]
+        options: Vec<String>,
+    },
+    List,
+    Close {
+        key: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ReviewReply {
+    pub known: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+    /// The item a post or close touched.
+    #[serde(default)]
+    pub item: Option<QueueItem>,
+    /// The session's project's items, for a list.
+    #[serde(default)]
+    pub items: Vec<QueueItem>,
+    #[serde(default)]
+    pub last_opened_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -698,6 +899,30 @@ pub enum ServerMsg {
     /// The sessions this device watches: answers `ClientMsg::Watch` and follows the login's catch-up.
     Watching {
         session_ids: Vec<String>,
+    },
+    /// The review queue of every project: after the login's catch-up, resumed or not, and again
+    /// after a lag. Not in the numbered events.
+    Queue(QueueList),
+    /// A change to the queue, to every client: the items that changed or came, the ids dropped, and
+    /// the user's last look (always the current value).
+    QueueChanged {
+        #[serde(default)]
+        items: Vec<QueueItem>,
+        #[serde(default)]
+        removed: Vec<String>,
+        #[serde(default)]
+        last_opened_ms: Option<u64>,
+    },
+    /// Answers `ClientMsg::QueueMark` and `QueueAnswer`, to the sender alone. `reason` when
+    /// refused: `unknown_item`, `not_action`, `not_decision`, `bad_answer` or `no_session`.
+    QueueResult {
+        item_id: String,
+        accepted: bool,
+        #[serde(default)]
+        reason: Option<String>,
+        /// The session an answer went to.
+        #[serde(default)]
+        session_id: Option<String>,
     },
 }
 
@@ -1031,6 +1256,15 @@ pub enum ClientMsg {
     /// delivered. The hub answers with `ServerMsg::Image` whose `tool` echoes this; a hub without
     /// `tool_image` in its features doesn't answer.
     ToolImage(ToolImageRef),
+    /// After the login: marks a queue item seen, sends it to the back, or marks an action done.
+    /// The hub answers with `ServerMsg::QueueResult`.
+    QueueMark { item_id: String, mark: QueueMark },
+    /// After the login: the user opened the queue. The hub tells every client with
+    /// `ServerMsg::QueueChanged`.
+    QueueOpened,
+    /// After the login: answers a decision, which goes to a session of its project as a prompt.
+    /// The hub answers with `ServerMsg::QueueResult`.
+    QueueAnswer { item_id: String, text: String },
 }
 
 /// The last event a client saw, and the hub run it saw it in.
@@ -1767,6 +2001,7 @@ mod tests {
                 options: vec!["a".into(), "b".into()],
                 multi_select: true,
             }),
+            item_id: None,
             devices: vec!["d1".into()],
         };
         let v = serde_json::to_value(Event::Notification(n.clone())).unwrap();
@@ -1877,5 +2112,278 @@ mod tests {
         v.as_object_mut().unwrap().remove("questions");
         let back: SessionState = serde_json::from_value(v).unwrap();
         assert!(back.notifications.is_empty());
+    }
+
+    fn queue_item() -> QueueItem {
+        QueueItem {
+            id: "q1".into(),
+            project: QueueProject {
+                id: "github.com/u/r".into(),
+                name: "r".into(),
+                path: "/w".into(),
+            },
+            key: "k".into(),
+            kind: QueueKind::Decision,
+            title: "t".into(),
+            lines: vec!["a".into(), "b".into()],
+            new_lines: vec![1],
+            links: vec![
+                QueueLink {
+                    label: None,
+                    target: "/x.png".into(),
+                },
+                QueueLink {
+                    label: Some("brief".into()),
+                    target: "briefs/x.md".into(),
+                },
+            ],
+            default: Some("yes".into()),
+            options: vec!["yes".into(), "no".into()],
+            session_id: "s1".into(),
+            machine: "m".into(),
+            posted_ms: 1,
+            updated_ms: 2,
+            updates: 1,
+            order_ms: 2,
+            seen_ms: Some(3),
+            done_ms: None,
+            done_by: Some("lead".into()),
+            answer: Some(QueueAnswer {
+                text: "yes".into(),
+                by: "phone".into(),
+                at_ms: 4,
+                session_id: Some("s1".into()),
+            }),
+            cleared_ms: None,
+        }
+    }
+
+    #[test]
+    fn queue_item_round_trips() {
+        let item = queue_item();
+        let v = serde_json::to_value(&item).unwrap();
+        assert_eq!(v["kind"], "decision");
+        assert!(v["links"][0].get("label").is_none());
+        assert_eq!(serde_json::from_value::<QueueItem>(v).unwrap(), item);
+
+        let mut bare = queue_item();
+        bare.lines.clear();
+        bare.new_lines.clear();
+        bare.links.clear();
+        bare.options.clear();
+        let v = serde_json::to_value(&bare).unwrap();
+        for field in ["lines", "new_lines", "links", "options"] {
+            assert!(v.get(field).is_none(), "{field}");
+        }
+        assert_eq!(serde_json::from_value::<QueueItem>(v).unwrap(), bare);
+    }
+
+    #[test]
+    fn queue_client_messages() {
+        let msg: ClientMsg =
+            serde_json::from_value(json!({"type": "queue_mark", "item_id": "q1", "mark": "back"}))
+                .unwrap();
+        assert_eq!(
+            msg,
+            ClientMsg::QueueMark {
+                item_id: "q1".into(),
+                mark: QueueMark::Back
+            }
+        );
+        assert_eq!(serde_json::to_value(&msg).unwrap()["mark"], "back");
+        let msg: ClientMsg = serde_json::from_value(json!({"type": "queue_opened"})).unwrap();
+        assert_eq!(msg, ClientMsg::QueueOpened);
+        let msg = ClientMsg::QueueAnswer {
+            item_id: "q1".into(),
+            text: "yes".into(),
+        };
+        let v = serde_json::to_value(&msg).unwrap();
+        assert_eq!(v["type"], "queue_answer");
+        assert_eq!(serde_json::from_value::<ClientMsg>(v).unwrap(), msg);
+    }
+
+    #[test]
+    fn queue_server_messages() {
+        let list = ServerMsg::Queue(QueueList {
+            items: vec![queue_item()],
+            last_opened_ms: Some(9),
+        });
+        let v = serde_json::to_value(&list).unwrap();
+        assert_eq!(v["type"], "queue");
+        assert_eq!(serde_json::from_value::<ServerMsg>(v).unwrap(), list);
+
+        let changed = ServerMsg::QueueChanged {
+            items: vec![queue_item()],
+            removed: vec!["q0".into()],
+            last_opened_ms: None,
+        };
+        let v = serde_json::to_value(&changed).unwrap();
+        assert_eq!(v["type"], "queue_changed");
+        assert_eq!(serde_json::from_value::<ServerMsg>(v).unwrap(), changed);
+
+        let result = ServerMsg::QueueResult {
+            item_id: "q1".into(),
+            accepted: false,
+            reason: Some("no_session".into()),
+            session_id: None,
+        };
+        let v = serde_json::to_value(&result).unwrap();
+        assert_eq!(v["type"], "queue_result");
+        assert_eq!(serde_json::from_value::<ServerMsg>(v).unwrap(), result);
+        let sparse: ServerMsg = serde_json::from_value(
+            json!({"type": "queue_result", "item_id": "q", "accepted": true}),
+        )
+        .unwrap();
+        assert!(matches!(
+            sparse,
+            ServerMsg::QueueResult {
+                reason: None,
+                session_id: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn review_requests() {
+        let post: ReviewRequest = serde_json::from_value(json!({
+            "session_id": "s1", "action": "post", "key": "k", "kind": "problem", "title": "t"
+        }))
+        .unwrap();
+        assert_eq!(
+            post,
+            ReviewRequest {
+                session_id: "s1".into(),
+                action: ReviewAction::Post {
+                    key: "k".into(),
+                    kind: QueueKind::Problem,
+                    title: "t".into(),
+                    text: String::new(),
+                    links: vec![],
+                    default: None,
+                    options: vec![],
+                }
+            }
+        );
+        let full = ReviewRequest {
+            session_id: "s1".into(),
+            action: ReviewAction::Post {
+                key: "k".into(),
+                kind: QueueKind::Decision,
+                title: "t".into(),
+                text: "a\nb".into(),
+                links: vec![QueueLink {
+                    label: None,
+                    target: "/p".into(),
+                }],
+                default: Some("d".into()),
+                options: vec!["d".into()],
+            },
+        };
+        let v = serde_json::to_value(&full).unwrap();
+        assert_eq!(v["action"], "post");
+        assert_eq!(v["session_id"], "s1");
+        assert_eq!(serde_json::from_value::<ReviewRequest>(v).unwrap(), full);
+        for (v, action) in [
+            (
+                json!({"session_id": "s1", "action": "list"}),
+                ReviewAction::List,
+            ),
+            (
+                json!({"session_id": "s1", "action": "close", "key": "k"}),
+                ReviewAction::Close { key: "k".into() },
+            ),
+        ] {
+            let req: ReviewRequest = serde_json::from_value(v.clone()).unwrap();
+            assert_eq!(req.action, action);
+            assert_eq!(serde_json::to_value(&req).unwrap(), v);
+        }
+        let reply: ReviewReply = serde_json::from_value(json!({"known": true})).unwrap();
+        assert_eq!(
+            reply,
+            ReviewReply {
+                known: true,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn normalizes_remotes() {
+        let cases = [
+            ("git@github.com:u/r.git", Some("github.com/u/r")),
+            ("https://GitHub.com/u/r/", Some("github.com/u/r")),
+            ("ssh://git@host:22/u/r.git", Some("host/u/r")),
+            (
+                "https://user:pw@host.example:8443/a/b/c.git",
+                Some("host.example/a/b/c"),
+            ),
+            ("file:///x/r", None),
+            ("/srv/git/r.git", None),
+            ("r", None),
+            ("", None),
+        ];
+        for (remote, want) in cases {
+            assert_eq!(normalize_remote(remote).as_deref(), want, "{remote}");
+        }
+    }
+
+    #[test]
+    fn queue_project_from_session() {
+        let mut i = info();
+        i.repo_remote = Some("git@github.com:u/r.git".into());
+        i.repo_root = Some("/home/me/r".into());
+        i.cwd = "/home/me/r/sub".into();
+        assert_eq!(
+            QueueProject::of(&i),
+            QueueProject {
+                id: "github.com/u/r".into(),
+                name: "r".into(),
+                path: "/home/me/r".into()
+            }
+        );
+        i.repo_remote = None;
+        assert_eq!(
+            QueueProject::of(&i),
+            QueueProject {
+                id: "path:m:/home/me/r".into(),
+                name: "r".into(),
+                path: "/home/me/r".into()
+            }
+        );
+        i.repo_root = None;
+        assert_eq!(
+            QueueProject::of(&i),
+            QueueProject {
+                id: "path:m:/home/me/r/sub".into(),
+                name: "sub".into(),
+                path: "/home/me/r/sub".into()
+            }
+        );
+        // A remote that gives no host falls back to the folder.
+        i.repo_remote = Some("/srv/git/r.git".into());
+        assert_eq!(QueueProject::of(&i).id, "path:m:/home/me/r/sub");
+    }
+
+    #[test]
+    fn queue_kinds_and_notifications_read_leniently() {
+        let kind: QueueKind = serde_json::from_value(json!("poll")).unwrap();
+        assert_eq!(kind, QueueKind::Other);
+        let kind: NotificationKind = serde_json::from_value(json!("review")).unwrap();
+        assert_eq!(kind, NotificationKind::Review);
+        let n: Notification = serde_json::from_value(json!({
+            "id": "n", "session_id": "s", "kind": "notify", "title": "t", "text": "x", "at_ms": 1
+        }))
+        .unwrap();
+        assert_eq!(n.item_id, None);
+        assert!(serde_json::to_value(&n).unwrap().get("item_id").is_none());
+        let n = Notification {
+            kind: NotificationKind::Review,
+            item_id: Some("q1".into()),
+            ..n
+        };
+        let v = serde_json::to_value(&n).unwrap();
+        assert_eq!(v["item_id"], "q1");
+        assert_eq!(serde_json::from_value::<Notification>(v).unwrap(), n);
     }
 }

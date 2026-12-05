@@ -61,7 +61,7 @@ pub fn post_of(hub_id: &str, machine: &str, n: &Notification) -> Post {
     let kind = match n.kind {
         NotificationKind::Question => "question",
         NotificationKind::Turn => "turn",
-        NotificationKind::Notify | NotificationKind::Other => "notify",
+        NotificationKind::Notify | NotificationKind::Review | NotificationKind::Other => "notify",
     };
     let mut link = format!("claude-app://session/{}", n.session_id);
     let mut question_id = None;
@@ -274,6 +274,7 @@ mod tests {
             text: "text".into(),
             at_ms: 5,
             question: None,
+            item_id: None,
             devices: Vec::new(),
         }
     }

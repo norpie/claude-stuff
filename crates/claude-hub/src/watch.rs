@@ -679,6 +679,9 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
                 },
             ..
         } => vec![format!("withdrawn {notification_id} {reason}")],
+        ServerMsg::Queue(_) | ServerMsg::QueueChanged { .. } | ServerMsg::QueueResult { .. } => {
+            Vec::new()
+        }
         ServerMsg::Watching { session_ids } => vec![format!(
             "watching {}",
             if session_ids.is_empty() {
