@@ -194,3 +194,7 @@ the worker.
     (step 4), with only the visible lines in the DOM.
   - Stage 1's `SharedBoard` clones the whole board on each write; that's fine for the board but not
     with transcripts in it, so they get their own store with a revision signal (step 2).
+- 13:32 Step 1 done by the coder (d8100c5): `claude-transcript` holds `transcript`, `slash` and
+  `CommandState`; `markdown_html` and its test stay in `claude-app/src/hubs.rs`. 139 tests in
+  `-p claude-app -p claude-transcript` before and after (115 + 24 after). Lint clean, `nix build
+  .#claude-hub .#claude-tui` built, and the Android `cargo check` of the lib passed.
