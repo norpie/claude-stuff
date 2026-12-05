@@ -177,3 +177,19 @@ Who builds: steps 1–4 write code, so a `coder` builds them, one step at a time
 (the live run) stays with me.
 
 ## Findings
+
+### Steps built (coder, reviewed by me)
+
+- **Step 1** `29a2caf`: protocol types, `AgentInfo.cwd` (kept by `merge_agent`), mod 0.11.0 sending
+  `$.agent.list()`'s `cwd`. 693 tests pass.
+- **Step 2** `43ef25c`: `server/git.rs` (runner, `top`, `log`, `commit`, `status`, `diff`, pure parsers), 25
+  tests against repos the tests make (merges, refs, detached HEAD, paging across a new commit, empty repo,
+  renames, binaries, root commits also in a sha256 repo, worktree, the cut, refused paths). Byte caps the
+  spec left open: log 4 MB (`too_large`), file lists 16 MB (`files_cut`), a diff run 4 MB, a message 1 MB.
+  An untracked file's line count is `additions` with status `A`. The 10 s timeout path isn't exercised by a
+  test. Checked by hand: `git diff --no-index` shows an untracked symlink as its target's path, not the
+  file it points to, so a symlink can't read outside the repo.
+- **Step 3** `d6c2cb7`: the four messages on blocking threads, `State::git_folder` (a small addition to
+  `state.rs` the step didn't list: copies the cwd under the lock), feature `git`, wire test
+  `git_requests_read_the_sessions_and_the_agents_own_repo`. 719 tests pass. A session's first log page also
+  shows a worktree agent's branch commits, since the tips are every local branch (decision 5).
