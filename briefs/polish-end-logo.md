@@ -91,3 +91,50 @@ write code (fewer than three), and step 4 is runs.
   (`rootOf`, shared with `startAt`), the hub's default model, no agent, then `#start/...` replaces the
   transcript in history, so the new transcript takes its place and Back goes to what was below it.
 - Lint clean, 690 tests pass, `node --check` on the two scripts.
+
+### Step 4, the Note20, 03:07 to 03:12 (APK of `34d99a7`)
+
+Temp hub `/tmp/polish-end` (this worktree's debug build, copied; `127.0.0.1:47981` through `adb reverse`,
+own socket, state dir and config, root `/tmp/polish-end/root`, haiku default, machine `pebox`), the app
+installed over the last one with empty data, paired by typing the payload. Sessions loaded this worktree's
+hub mod, the user's off. Screenshots in `briefs/polish-end-logo/`:
+
+- **Home title** (`1`): the logo tile in place of the dot.
+- **End + new** (`2` to `4`): session `0db38ec6` started from the app in `proj`; its End confirm shows
+  Keep / End / End + new, the last enabled. Tapping it: the hub logged the stop's command `Done`, `end
+  0db38ec6 (prompt_input_exit)`, a start in `/tmp/polish-end/root/proj` with haiku, and `e0174890` ready;
+  the app opened `e0174890`'s transcript (End live, "Nothing yet"); a prompt sent there went to `e0174890`
+  and was answered.
+- **End alone** (`5`): on `e0174890`, End then End: "End requested from this phone · Ended", "Ended the
+  session", the head `ended`, as before. Back from there went home, not to the first session's transcript
+  (the start replaced it in history); the board lists both under "Ended or away (2)".
+- **Folder outside the roots** (`6`): a session started by hand in `/tmp/polish-end/outside`: its confirm
+  shows Keep / End only.
+- **Launcher icon** (`7`, cropped from the app drawer; the app isn't on the home screen's page): the
+  adaptive icon under Samsung's squircle mask, mark and necks readable.
+
+Clean-up 03:12: app data cleared (`pm clear`, which unpairs it), `adb reverse` removed, the hub's tmux
+server and the hub stopped by PID (my own tmux server had already exited with its session), and
+`~/.claude/projects/-tmp-polish-end-root-proj` deleted. No device setting was changed
+(`screen_off_timeout` 600000, `zen_mode` 1, read before and after).
+
+### For `docs/code.md`
+
+- `crates/claude-app/icons/`: `logo.py` writes `logo.svg` (square tile), `logo-round.svg` and
+  `logo-mark.svg` (the adaptive foreground); `render.sh` renders `icon.png` and the launcher PNGs in
+  `gen/android/.../mipmap-*` from them. The adaptive background colour is `#C9603A`
+  (`values/ic_launcher_background.xml`). The home title's `.mark` is the logo as inline SVG.
+- `SessionView.cwd` (`board.rs`). `start.js`: `rootOf` (the longest root holding a folder),
+  `NewSession.canStartIn` and `NewSession.startIn(hub, folder)` (default model, the progress screen
+  replacing the current one). `transcript.js`: the End confirm's End + new (`#t-end-new`), shown when a
+  root holds the session's folder; it stops, then starts.
+
+### Open
+
+- The logo's look is the user's to accept; to change it, edit the numbers in `icons/logo.py` and run
+  `icons/render.sh`.
+- The dark theme's accent (`#E0784F`) is a shade lighter than the icon's `#C9603A`; the home tile uses
+  the theme's accent, so it is lighter in dark mode than the launcher icon.
+- A start that fails after End + new: its progress screen's "Back to the folder" goes to the screen
+  below the ended session (home, usually), not a folder. Not tried live.
+- Tauri's unused template vector `drawable-v24/ic_launcher_foreground.xml` is left as it was.
