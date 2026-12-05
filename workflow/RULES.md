@@ -49,8 +49,8 @@ that `AGENTS.md` and wins where the two differ. **The lead** (the session that t
 - The lint and tests are the ones in `AGENTS.md`'s command table, run for changes to the code and build files
   it lists. A change that touches none of these (notes, agent definitions, scripts, config) skips them.
 - **A script the workflow runs** (a queue, a lock wrapper, a check-in) is committed on a branch and used once
-  for real before it reaches `main`. In tandem six script commits went straight to `main` on 2026-11-30, two of
-  them fixing the first, and on 2026-12-02 a compression script needed a fix four minutes after landing.
+  for real before it reaches `main`. (tandem, 11-30: of six script commits made straight to `main`, two fixed
+  the first; 12-02: a script needed a fix four minutes after landing.)
 - From a worktree under `.claude/worktrees/`, relative paths that leave the repo don't reach what they do from
   the main checkout: write them in full.
 
@@ -64,14 +64,16 @@ that `AGENTS.md` and wins where the two differ. **The lead** (the session that t
   with `pgrep -f`: the loop finds itself and never ends.
 - **Leave nothing running**: before the final report, stop every background task you started (TaskStop) and
   every process you started with `&` (by the PID you saved when starting it). Name in the report anything left
-  running on purpose. In tandem a worker waited on a build with a `pgrep -f` loop, which matched itself and ran
-  on for hours after the worker had finished.
+  running on purpose. (tandem: a worker waited on a build with a `pgrep -f` loop, which matched itself and ran
+  on for hours after the worker had finished.)
 - **No retry loops**: don't wrap a command in a loop that retries it on failure. A failure stops and gets
   read; a download or build that failed once fails the same way the next hundred times.
 - **Writing**: plain language, sparse comments (only constraints and reasons the code can't show), times from
   `date +%H:%M`.
 - **A new rule** is written with the incident behind it: when, what happened, what it cost. That keeps it from
-  being dropped later as arbitrary and tells the reader when it applies.
+  being dropped later as arbitrary and tells the reader when it applies. In the shared files, describe the
+  failure in terms any repo would recognise, tagged with the project and date; local detail stays in that
+  repo's notes.
 
 ## Shared resources
 
@@ -83,14 +85,13 @@ port, an integration environment):
   status command `AGENTS.md` gives first too.
 - Runs are sized to what they have to show and ended once the answer is in.
 - **Give the lock back between runs**: take it for one run and release it while waiting on a timer or reading
-  results; a hold of more than about 10 minutes is agreed with the lead first. On 12-04, in `~/repos/claude`,
-  one worker held the test phone through back-to-back timed checks for half an hour while two others waited
-  with built APKs.
+  results; a hold of more than about 10 minutes is agreed with the lead first. (claude, 12-04: one worker held
+  the shared device for half an hour of back-to-back timed checks while two others waited with builds ready.)
 - A session follows only its own runs' results. A lead that watches the whole results file is woken by other
   sessions' runs for nothing.
 - A tool that acts on the shared resource itself (a profiler, a dump, a probe) gets an A/B check, a few runs
-  with it and without, before the queue or the lock wrapper uses it by default. In tandem a default-on probe
-  caused hours of hangs that were taken for the code's.
+  with it and without, before the queue or the lock wrapper uses it by default. (tandem: a default-on probe
+  caused hours of hangs that were taken for the code's.)
 
 ## Working in parallel
 
