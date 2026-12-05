@@ -324,6 +324,12 @@
     line before or after) and `markdown_lines(text, width)` (pulldown-cmark: headings, inline styles, code blocks,
     lists, task boxes, quotes, rules, tables, raw HTML as text). Wrapping breaks long words and counts wide glyphs.
     Colours are theme variables (`--primary`, `--muted`, `--muted-foreground`, `--warning`, `--destructive`).
+  - `src/viewport.rs`: pure; the scroll and selection over one conversation's items (`Viewport`): lines per item
+    cached by id (reused while item, width and expanded flag are equal) with a blank line between items, the top
+    either `Bottom` (follows) or an anchor (item id, line) so prepended or trimmed rows don't move the view.
+    `set_items`, `set_size`, `visible` (2-cell gutter, `▌ ` on the selected item), `down`/`up` (by item, a line
+    at a time through an item taller than the view), `first`/`last`, `half_down`/`half_up`, `toggle`,
+    `wants_older`, `total_lines`, `top_line`, `following`.
   - `src/ui.rs`: the screen: title, hub strip, the board on a `virtual_list` with vim keys, the status bar,
     the command palette and key help; line formatting as plain functions.
   - `tests/common/mod.rs`: a temp hub (pairing and mod requests over its socket); `tests/hubs.rs`,
