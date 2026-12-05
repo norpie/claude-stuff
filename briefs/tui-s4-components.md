@@ -70,4 +70,144 @@ Nothing yet.
 
 ## Steps
 
+Written 16:10 by the worker. Agent id `a551b702dfeb9b1f2`, branch `worktree-tui-s4`. The component facts behind
+these choices are in "Findings" (16:05). Every headless test waits with a deadline (as `tests/session.rs`
+`wait_for`, 30 s). Each step lists the tests whose expectations it changes, and why, in "Findings". Toasts: the
+headless clock is frozen, so a test that waits for a toast calls `h.advance(...)` (as tuidom's
+`toast/tests.rs` does) before looking. Every step ends with the lint and `cargo nextest run -p claude-tui`.
+
+1. **Groundwork: vim keys over components, toasts, the confirmations.**
+   - `src/nav.rs` (new): `vim_move(code, modifiers, current, last, page) -> Option<usize>` for `j`/`k`/`g`/`G`
+     and Ctrl-d/Ctrl-u (half a page); `scroll_row_into_view(doc, frame, index)`: the workaround for tuidom's
+     `List`/`Table`/`Tree` not scrolling when the app writes `selected` (their scroll container is the frame's
+     last child, rows one cell tall: scroll the least that shows the row, as `VirtualListRef::scroll_into_view`
+     does); `within(doc, node, ancestor) -> bool`; `focus_in(doc, wrapper)` focusing the first focusable node
+     under a wrapper box (depth first, `is_focusable`). Unit tests for `vim_move`.
+   - `ui::root` adds `j`/`k` to the document's `FocusKeys` (`down`/`up`), so in forms and dialogs `j`/`k` move
+     focus as the arrows do; lists keep them for their selection through `nav` (the root handler takes them
+     first, with `prevent_default`).
+   - Toasts: the root's view is wrapped in `Toaster`; a small component under it hands `use_toaster()` to a
+     `Toasts` handle (`src/toasts.rs`: `Signal<Option<ToasterHandle>>`, `fail(title, description)` in
+     `Tone::Destructive`, `info(title)`), passed to `Session`, `PromptBox`, `Starter` and `Projects` in place of
+     the failure lines they draw. Failures become toasts: `PromptBox::note`'s `Not sent · …` and `Nothing
+     running` (the note line goes), the start screen's `Not sent · machine offline`, `Couldn't make …`, `The
+     folder isn't loaded yet`, and a start that fails (once per start id, with its reason). `Made <name>` is an
+     `info` toast. State that persists (a start's state in the starts list, an answer's `Sent` line) stays drawn.
+   - `C` and `E` open a `ConfirmDialog` (`Clear the conversation?` / `The session ends and a new one
+     starts.`, confirm `Clear`; `End the session?` / `claude exits in its pane.`, confirm `End`; both
+     `destructive`) in place of the y/n notice line (`Confirm`, `confirm_text`, `confirm_key` go). `y` confirms
+     and `n` cancels while it is open (root handler, `prevent_default`), as before; its buttons, Enter, Esc and
+     a press outside work as the component's. The palette's `Clear`/`End` open the same dialog. While a dialog
+     or modal is open, the root handler leaves every key to it except those two.
+   - Files: `src/{nav,toasts,lib,ui,session_ui,prompt_ui,start_ui,projects_ui}.rs`, `tests/prompts.rs`,
+     `tests/starts.rs` (only what moves to toasts). Check: unit tests for `vim_move`; headless: `C` shows the
+     dialog, `n` and Esc send nothing, `y` sends `/clear`, `E` then Enter on the focused (cancel) button sends
+     nothing, `E` then Tab Enter sends `stop`; a prompt with the hub down shows the `Not sent` toast; the lint
+     and `nextest -p claude-tui`.
+2. **The answer form in a `Modal`.**
+   - Enter or `a` on an open question opens a `Modal` titled with the first question's header (or
+     `Answer`): for each question its header (bold) and text as `Label`s, `Choose any` for multi-select, then
+     a `RadioGroup` (single: one option per answer, `label  description`, then `Other`; `selected` starts
+     past the end, so nothing is picked) or one `Checkbox` per option and one for `Other` (multi); a
+     `TextInput` (placeholder `Other answer`) under a question while its `Other` is on; then a `Button`
+     `Send answer`, and `Label`s for the form's error (`--destructive`: `Answer every question`, `can_send`'s
+     reason) and the `Sent` state (`render::sent_text`). Focus starts on the first question's first option.
+     Typing in `Other`'s input is the input's own (no hand-made editing). Esc or a press outside closes it and
+     keeps the form per question; it closes itself when the question is no longer open (as now). A send that
+     can't go (`Not sent · machine offline`) is a toast and the modal stays.
+   - `answer.rs` keeps `answer_of` and the per-question state (`AnswerForm`: picked, other on and its text,
+     `answers()`), losing its cursor (`Row`, `down`, `up`, `cursor`, `on_other`, `toggle` by cursor) for
+     setters the components' signals write through (pick one, set a pick on or off, set other on or off, set
+     other text); its unit tests follow. `session_ui.rs` loses `Panel`'s editing, `panel_key`, `panel_lines`
+     and the panel rows.
+   - Files: `src/{answer,session_ui,ui}.rs` (help text), `tests/answers.rs`. Check: the answers tests through
+     the modal: single (Space on `Red`, then Tab to `Send answer`, Enter), multi (`A` and `C` with Space and
+     `j`), Other's text typed into the input, settled elsewhere closing the modal, an incomplete form showing
+     `Answer every question`; a test that Tab and `j`/`k` move focus between the options, the input and the
+     button; the lint and `nextest -p claude-tui`.
+3. **The `/` menu as a popover list.**
+   - While the menu has something to show, a `Popover` (`trap_focus: false`, placed `Above` the prompt box's
+     wrapper node) holds a `List` of the ranked commands (`name  description` rows; `Loading commands…` or a
+     message as a muted `Label` instead) whose `selected` is the menu's selection. The box keeps the keyboard:
+     `PromptBox::key` still moves the selection (Up/Down, Ctrl-n/p), completes (Tab) and runs (Enter); the list
+     only draws (and a click on a row picks it). Ranking stays in `slash_menu.rs` (tuidom's `fuzzy` is
+     crate-private). The menu rows in `session_ui.rs` go.
+   - Files: `src/{prompt_ui,session_ui,slash_menu}.rs`, `tests/prompts.rs`. Check: the `/` menu tests (`/con`
+     lists `/context` first, Down then Enter runs the second, Tab completes, Esc closes), now finding the rows
+     in the popover; the lint and `nextest -p claude-tui`.
+4. **Board, inbox and project list on `List` and `Table`.**
+   - Board: a `List` over `board_lines` (rows drawn as now, tone per row: `--warning` for waiting,
+     `--muted-foreground` for stale), focused when the board shows; the selection is kept by line key as now
+     (the index derived from the key; the List's writes go back to the key). Enter is the List's
+     `on_activate`. `j`/`k`/`g`/`G`/Ctrl-d/u through `nav`. The header line stays above it. (`Table` has no
+     per-row tone, so it isn't used here.)
+   - Inbox: a `Table` with columns Machine, Project, Agent, Question (`header: text`), Age; `on_activate`
+     opens the question. Projects: a `Table` for the project list (Project, Path, Sessions, Live, Last, and
+     Machine with more than one hub) and one for the past sessions (When, Name, live); Enter and `n` as now.
+     All focused when shown, vim keys through `nav`. `row_text`, `project_line`, `past_line` give way to cell
+     functions (their unit tests follow).
+   - Files: `src/{ui,inbox_ui,projects_ui,nav}.rs`, `tests/{board,answers,starts}.rs`. Check: the board,
+     inbox and projects tests; a test that `j`/`G` on the board move the selection and a board taller than
+     the screen scrolls to keep it in view; the lint and `nextest -p claude-tui`.
+5. **The start screen on components.**
+   - Hub, root and folder steps: a `List` each (the folder rows from `folder_rows`, `..` first below the
+     root), Enter/`l` into a folder or pick, `h`/Backspace up, `r` asks again, as now. `N` opens a `Modal`
+     `New folder` with a `TextInput`; Enter makes it, Esc cancels. The form (`s`): a `SegmentedControl` for the
+     model (`default` and the hub's models, the default marked), a `Combobox` for the agent (`none` first, then
+     `name  (source)`), and a `Button` `Start`; Tab and `j`/`k` move between them. (`FilePicker` reads the
+     local file system only, so it can't browse a hub's folders.) The starts list under it stays as lines.
+   - Files: `src/start_ui.rs`, `src/projects_ui.rs` (only for `begin_at`), `tests/starts.rs`. Check: the starts
+     tests (folders, a made folder, a start reaching ready and opening, a failed start as a toast and in the
+     list, resume, a live past session); a test that the form's Tab order is model, agent, Start, and that
+     picking an agent sends it in the start; the lint and `nextest -p claude-tui`.
+6. **The session screen: the agent `Tree` and real focus.**
+   - The agent tree is a `Tree` (`TreeNode`s from `Sessions::tree`, ids `main` and each agent id, children
+     by depth, every node expanded; labels as `tree_text`); its `selected` drives `agent` both ways. The
+     transcript pane is a focusable box; the prompt box's `TextArea` the third stop. Focus is the document's:
+     `Pane` follows `on_focus` (no hand-kept focus), Tab/Shift-Tab move as the engine does, `h`/`l` (and
+     Left/Right where the tree doesn't take them) focus the tree or the transcript through `nav::focus_in`,
+     `i`/`p` the box. `PromptBox::has_focus` checks the focused node is under the box's wrapper (no longer "any
+     node"). The session key handler calls `prevent_default` only on keys it takes, so Tab reaches the engine.
+     Transcript keys stay as now (`Viewport` and its rules untouched).
+   - Files: `src/{session_ui,prompt_ui,ui}.rs`, `tests/{session,prompts}.rs`. Check: the session tests (tree
+     rows, switching agents with `j`/`k` in the tree and Enter, live rows, paging); a test that Tab goes tree →
+     transcript → box and back, and that `i` then Esc leaves the box; the lint, `nextest --workspace` three
+     times, `nix build .#claude-tui`.
+7. **Gaps, docs, the run (worker).** ISSUES.md entries in tuidom for each gap; `docs/code.md`; line counts;
+   the real run on jupiter with a separate device (before: the `main` build; after: this branch), text
+   captures of each screen; `CLAUDE_TUI_LOG` read for warnings; device revoked.
+
+Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is runs and notes, so it stays with me.
+
 ## Findings
+
+- 16:05 What tuidom's components can and can't do here (read from `~/repos/tuidom/tuidom-components/src`
+  at b1bd033 and `docs/components.md`, `docs/events.md`, `docs/focus-and-selection.md`):
+  - `List`, `Table`, `Tree` move their selection on the arrows, PageUp/PageDown and Home/End only, and scroll
+    only on their own moves (`select` calls their internal `scroll_into_view`); an app write to `selected`
+    doesn't scroll, and there is no key map. So vim keys need the app to write `selected` and scroll the
+    list's container itself (`nav.rs`, step 1). Gap.
+  - A key a component doesn't take bubbles to the root listener, then to the engine's defaults (focus
+    movement on Tab, the arrows and `FocusKeys`). `FocusKeys` can take `j`/`k`, which gives forms vim
+    movement for free.
+  - `FilteredList`, `PopupList` and `fuzzy` are `pub(crate)`: no filtered popup list driven from an outside
+    input. Gap; the `/` menu becomes a `Popover` with a `List`, ranked by `slash_menu.rs`.
+  - `FilePicker` reads the local file system on the event task; it can't list a hub's folders. Gap; the
+    folder browser is a `List`. (`Tree` with `expandable` and `on_expand` could load a hub's folders lazily,
+    but the start screen's go-into-a-folder model, with `N` and `s` acting "here", fits a list.)
+  - `Table` cells are plain strings with no per-row style, so the board's tones (waiting in `--warning`,
+    stale muted) can't be drawn in one. Gap; the board is a `List`.
+  - `Tree` labels are plain strings (an ended agent can't be muted); acceptable, the label says `ended`.
+  - `MarkdownView` and `CodeView` are scrolling, focusable documents (`Scrollable`, `virtual_list`); neither
+    gives markdown or code as lines at a width for an app's own list. The transcript's viewport (anchors,
+    following, paging, per-item line counts) needs lines, so `render.rs` stays. Gap.
+  - `RadioGroup` selects nothing while `selected` is past the end, so "nothing picked yet" survives.
+  - `ConfirmDialog` starts focus on cancel; `on_result` isn't called when code closes it.
+  - Toasts: `Toaster` around the app, `use_toaster()` in a component body (`ToasterHandle` is `Copy`); a
+    toast shows 4 s. The headless clock is frozen, so tests `advance` it.
+  - `Split`'s divider is a tab stop of its own, which would put a stop between the agent tree and the
+    transcript, and the tree's width is fixed: not used. `Tabs` doesn't fit (screens switch by keys).
+    `Panel`: `Modal` already is one.
+- Line counts before (`wc -l crates/claude-tui/src/*.rs`, cf7e0df): lib 14, main 91, slash_menu 153,
+  requests 215, inbox_ui 290, hubs 320, answer 326, prompt_ui 376, projects_ui 544, board 783, viewport 819,
+  ui 840, start_ui 1047, session_ui 1172, render 1329, sessions 1691; total 10010.
