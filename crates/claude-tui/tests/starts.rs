@@ -53,32 +53,34 @@ async fn board(hello_timeout: Duration) -> (common::TempHub, tempfile::TempDir, 
 /// On the folder list of the hub's only root.
 async fn browse(h: &mut Harness) {
     h.type_text("n");
-    wait_for(h, "proj/  dev", true).await;
+    wait_for(h, "proj  dev", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_folder_is_made_and_a_session_started_there_opens_when_ready() {
     let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
     browse(&mut h).await;
-    assert!(h.screen().contains("plain/"), "{}", h.screen());
+    assert!(h.screen().contains("plain"), "{}", h.screen());
 
-    // A name the hub refuses is shown; a good one makes the folder and lists it.
+    // A name the hub refuses is shown on the input and the dialog stays; a good one makes the
+    // folder and lists it.
     h.type_text("N");
     h.type_text("bad/name");
     h.press(KeyCode::Enter);
-    common::wait_toast(&mut h, "Couldn't make bad/name").await;
-    common::wait_toast(&mut h, "bad_name").await;
+    wait_for(&mut h, "Couldn't make bad/name (bad_name)", true).await;
+    assert!(h.screen().contains("New folder"), "{}", h.screen());
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "New folder", false).await;
     h.type_text("N");
     h.type_text("fresh");
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "fresh/", true).await;
+    wait_for(&mut h, "New folder", false).await;
+    wait_for(&mut h, "fresh", true).await;
     assert!(hub.root.join("fresh").is_dir());
 
-    // fresh, plain, proj: into proj, then its form with a model.
+    // fresh, plain, proj: Enter on proj opens its form, with a model.
     h.type_text("jj");
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "/proj  dev", true).await;
-    h.type_text("s");
     wait_for(&mut h, "Model", true).await;
     h.press(KeyCode::Right);
     h.press(KeyCode::Right);
@@ -184,10 +186,10 @@ async fn the_new_folder_dialog_is_cancelled_with_escape_and_the_screen_keeps_its
     h.press(KeyCode::Esc);
     wait_for(&mut h, "New folder", false).await;
     // q went to the field, not the screen, and the list has the keys again.
-    assert!(h.screen().contains("proj/  dev"), "{}", h.screen());
+    assert!(h.screen().contains("proj  dev"), "{}", h.screen());
     h.type_text("j");
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "proj/  dev", false).await;
+    wait_for(&mut h, "Model", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -222,4 +224,40 @@ async fn the_start_button_keeps_its_own_width() {
         .find(|l| l.trim() == "Start")
         .unwrap_or_else(|| panic!("no Start line:\n{screen}"));
     assert!(line.find("Start").unwrap() < 20, "{screen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn l_and_right_open_a_folder_and_h_closes_it() {
+    let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    std::fs::create_dir(hub.root.join("plain").join("inner")).unwrap();
+    browse(&mut h).await;
+    h.type_text("l");
+    wait_for(&mut h, "inner", true).await;
+    h.type_text("h");
+    wait_for(&mut h, "inner", false).await;
+    h.press(KeyCode::Right);
+    wait_for(&mut h, "inner", true).await;
+    // Enter on the folder inside picks it, with its path under the root.
+    h.type_text("j");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Model", true).await;
+    wait_for(&mut h, "plain/inner", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn backspace_above_the_root_shows_the_refusal_in_place_of_the_folders() {
+    let (_hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    browse(&mut h).await;
+    h.press(KeyCode::Backspace);
+    wait_for(&mut h, "(outside the root)", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_reloads_the_folders_from_the_hub() {
+    let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    browse(&mut h).await;
+    std::fs::create_dir(hub.root.join("later")).unwrap();
+    assert!(!h.screen().contains("later"), "{}", h.screen());
+    h.type_text("r");
+    wait_for(&mut h, "later", true).await;
 }

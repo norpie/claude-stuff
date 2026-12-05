@@ -351,14 +351,20 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
             "Start".to_string(),
             keys(&[
                 ("j / k", "move"),
-                ("Enter  l", "go into a folder or pick"),
-                ("h  Backspace", "up a folder"),
-                ("N", "make a folder here"),
-                ("s", "the start form for this folder"),
-                ("Ctrl-s", "start, from any control of the form"),
-                ("(form) Tab  j k  Enter", "other list, move, start"),
-                ("r", "ask again when loading failed"),
-                ("Esc", "back"),
+                ("enter", "pick the folder, or choose a hub or root"),
+                ("l  right", "open a folder"),
+                ("h  left", "close a folder"),
+                (
+                    "backspace",
+                    "show the folders above the root (the hub refuses them)",
+                ),
+                (".", "show or hide hidden folders"),
+                ("N", "make a folder in the root"),
+                ("s", "start in the root"),
+                ("r", "reload the folders"),
+                ("ctrl+s", "start, from any control of the form"),
+                ("(form) tab  j k  enter", "other list, move, start"),
+                ("esc", "back"),
             ]),
         ),
         (
@@ -402,7 +408,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
 }
 
 /// The arrows, Home, End and the Page keys plus the vim keys, for every list, table and tree.
-fn vim_list_keys() -> ListKeys {
+pub(crate) fn vim_list_keys() -> ListKeys {
     let plain = |c| (KeyCode::Char(c), KeyModifiers::empty());
     let ctrl = |c| (KeyCode::Char(c), KeyModifiers::CONTROL);
     let mut keys = ListKeys::default();
