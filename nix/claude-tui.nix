@@ -1,6 +1,7 @@
 {
   lib,
   rustPlatform,
+  sqlite,
 }:
 
 let
@@ -20,6 +21,9 @@ rustPlatform.buildRustPackage {
   };
 
   cargoLock = import ./cargo-lock.nix;
+  # The tests run a hub, which reads usage through claude-usage; rusqlite's `bundled` feature still
+  # links -lsqlite3 under the nix build.
+  buildInputs = [ sqlite ];
   cargoBuildFlags = [
     "-p"
     "claude-tui"
