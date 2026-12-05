@@ -222,3 +222,16 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
   `/tmp/tui-s4-run/cap/before-*.txt` (board, start-browse, start-newfolder, start-form, transcript, inbox,
   answer, slash, confirm, projects), copied into this file at the end. The log had the one known inline-flush
   warning (the `dispose_scope` race, ISSUES entry 3).
+- 16:20 Step 1 done by the coder (8e9838a, cc14887 here, cherry-picked from its d84f9a0, 4b7d7cf): `nav.rs`
+  (`vim_move` with unit tests; `scroll_row_into_view`, `within`, `focus_in` unused until later steps),
+  `toasts.rs` (`Toasts`, `ToastsFill` under `Toaster`; `show` runs `untracked`, since `ToasterHandle::show`
+  reads a counter and `Starter::drive` is an effect), `j`/`k` in `FocusKeys`, failures as toasts, `C`/`E` in a
+  `ConfirmDialog` with `y`/`n`. 168/168 `nextest -p claude-tui`, lint clean. Differences: `Projects::note`
+  was never set and went (resume failures toast through `Starter::send_start`); `Starter` keeps its note for
+  `Making the folder…` only; `j`/`k` don't move between the dialog's buttons (side by side; the focus keys are
+  spatial up/down). Test changes: the clear and end tests go through the dialog (n, Esc, y; Enter on cancel;
+  Tab Enter); `s` with nothing running and the start tests wait for toasts; `starts.rs` looks for the toast
+  `Couldn't make bad/name` instead of the old line. New: the palette's `Clear` opens the dialog, `jk` typed
+  in the box, a prompt to a stopped hub toasts `Not sent`. Note for step 2: the root handler now
+  `prevent_default`s plain `j`/`k` everywhere after `edits_input`, which would stop them moving focus in a
+  form; it has to leave them alone while a modal is open.
