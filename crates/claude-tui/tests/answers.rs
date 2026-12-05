@@ -149,7 +149,7 @@ async fn an_open_question_shows_in_the_count_the_inbox_and_its_transcript() {
 
     // Esc leaves the session for the board, whose count is still there.
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "PROJECT", true).await;
+    wait_for(&mut h, "Project", true).await;
     assert!(h.screen().contains("1 open question"));
     hub.answered_in_terminal("s1", "q1", json!({})).await;
     reply_of(held).await;
@@ -175,7 +175,7 @@ async fn a_single_select_answer_reaches_the_mod_and_closes_the_question() {
     wait_for(&mut h, "Send answer", false).await;
     wait_for(&mut h, "→ Red", true).await;
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "PROJECT", true).await;
+    wait_for(&mut h, "Project", true).await;
     wait_for(&mut h, "open question", false).await;
     h.type_text("i");
     wait_for(&mut h, "No open questions", true).await;
@@ -270,7 +270,7 @@ async fn a_question_answered_in_the_terminal_leaves_the_inbox_and_closes_the_mod
     let reply = reply_of(held).await;
     assert_eq!(reply["status"], "closed", "{reply}");
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "PROJECT", true).await;
+    wait_for(&mut h, "Project", true).await;
     wait_for(&mut h, "open question", false).await;
     hub.handle.stop().await;
 }

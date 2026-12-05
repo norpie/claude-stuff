@@ -46,7 +46,7 @@ async fn board(hello_timeout: Duration) -> (common::TempHub, tempfile::TempDir, 
     let dir = tempfile::tempdir().unwrap();
     pair_with(dir.path(), &hub).await;
     let mut h = mount(dir.path());
-    wait_for(&mut h, "testbox  connected", true).await;
+    wait_for(&mut h, "testbox connected", true).await;
     (hub, dir, h)
 }
 

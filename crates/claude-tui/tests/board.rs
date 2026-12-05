@@ -46,7 +46,7 @@ fn selected_row(h: &mut Harness) -> Option<String> {
     let screen = h.screen();
     screen
         .lines()
-        .find(|l| l.starts_with('┃'))
+        .find(|l| l.trim_start().starts_with('┃'))
         .map(str::to_string)
 }
 
@@ -60,12 +60,11 @@ async fn a_session_from_the_snapshot_shows() {
     let mut h = mount(dir.path());
     wait_for(&mut h, "alpha", true).await;
     let screen = h.screen();
-    println!("{screen}");
     let line = screen.lines().find(|l| l.contains("alpha")).unwrap();
     assert!(line.contains("feature"), "{line}");
     assert!(line.contains("testbox"), "{line}");
     assert!(line.contains("idle"), "{line}");
-    assert!(screen.contains("testbox  connected"), "{screen}");
+    assert!(screen.contains("testbox connected"), "{screen}");
     assert!(screen.contains("1 session"), "{screen}");
     hub.handle.stop().await;
 }
@@ -90,14 +89,18 @@ async fn an_agent_event_adds_a_line_and_an_end_removes_the_row() {
     let screen = h.screen();
     let agent = screen.lines().find(|l| l.contains("look around")).unwrap();
     assert!(
-        agent.contains("Explore") && agent.trim_end().ends_with("idle"),
+        agent.contains("Explore") && agent.contains("idle"),
         "{agent}"
     );
 
     hub.events("s1", json!([{"type": "end", "at_ms": 5}])).await;
     wait_for(&mut h, "alpha", false).await;
     assert!(!h.screen().contains("look around"));
-    assert!(h.screen().contains("0 sessions  1 ended"), "{}", h.screen());
+    assert!(
+        h.screen().contains("0 sessions · 1 ended"),
+        "{}",
+        h.screen()
+    );
     hub.handle.stop().await;
 }
 
@@ -114,10 +117,16 @@ async fn two_hubs_both_show() {
     wait_for(&mut h, "beta", true).await;
     wait_for(&mut h, "alpha", true).await;
     let screen = h.screen();
-    assert!(screen.contains("mars  connected"), "{screen}");
-    assert!(screen.contains("jupiter  connected"), "{screen}");
-    let strip = screen.lines().find(|l| l.contains("mars  ")).unwrap();
-    assert!(strip.contains("connected    "), "{strip}");
+    assert!(screen.contains("mars connected"), "{screen}");
+    assert!(screen.contains("jupiter connected"), "{screen}");
+    let strip = screen
+        .lines()
+        .find(|l| l.contains("mars connected"))
+        .unwrap();
+    assert!(
+        strip.contains("jupiter connected · mars connected"),
+        "{strip}"
+    );
     assert!(screen.contains("2 sessions"), "{screen}");
     one.handle.stop().await;
     two.handle.stop().await;
@@ -137,9 +146,9 @@ async fn a_stopped_hub_shows_unreachable_while_the_other_stays_live() {
     wait_for(&mut h, "beta", true).await;
 
     one.handle.stop().await;
-    wait_for(&mut h, "mars  unreachable since", true).await;
+    wait_for(&mut h, "mars unreachable since", true).await;
     let screen = h.screen();
-    assert!(screen.contains("jupiter  connected"), "{screen}");
+    assert!(screen.contains("jupiter connected"), "{screen}");
     let alpha = screen.lines().find(|l| l.contains("alpha")).unwrap();
     assert!(alpha.contains("stale"), "{alpha}");
 
@@ -191,10 +200,12 @@ async fn j_and_k_move_the_selection() {
 async fn the_palette_and_help_open_and_the_empty_board_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = mount(dir.path());
+    let screen = h.screen();
+    let at = |text: &str| screen.lines().position(|l| l.contains(text));
+    assert!(at("No hub paired").is_some(), "{screen}");
     assert!(
-        h.screen().contains("No hub paired: run claude-tui pair"),
-        "{}",
-        h.screen()
+        at("claude-tui pair '<payload>'") > at("No hub paired"),
+        "the hint is under the line: {screen}"
     );
 
     h.type_text("?");
@@ -278,5 +289,39 @@ async fn a_board_taller_than_the_screen_scrolls_to_keep_the_selection_in_view() 
     assert!(selected_row(&mut h).unwrap().contains("p29"));
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Message the session", true).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_row_an_agent_row_and_the_footer_show() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    hub.hello("s2", "/work/beta", "dev").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "beta", true).await;
+    hub.events(
+        "s2",
+        json!([{"type": "agent", "id": "a1", "agent_type": "Explore",
+                "description": "look around", "status": "running"}]),
+    )
+    .await;
+    let questions = json!([{"question": "Which?", "header": "Pick",
+        "options": [{"label": "a", "description": ""}, {"label": "b", "description": ""}],
+        "multi_select": false}]);
+    let _held = hub.ask("s1", "q1", questions);
+    wait_for(&mut h, "waiting", true).await;
+    wait_for(&mut h, "look around", true).await;
+
+    let screen = h.screen();
+    let row = |text: &str| screen.lines().find(|l| l.contains(text)).unwrap();
+    assert!(row("alpha").contains("waiting"), "{screen}");
+    assert!(row("Explore").starts_with("   "), "{screen}");
+    assert!(screen.contains("1 open question"), "{screen}");
+    let last = screen.lines().rev().find(|l| !l.trim().is_empty()).unwrap();
+    assert!(last.trim_end().ends_with("? keys"), "{screen}");
+    assert!(last.contains("enter open"), "{screen}");
     hub.handle.stop().await;
 }

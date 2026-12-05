@@ -72,7 +72,7 @@ async fn enter_opens_a_session_and_escape_goes_back() {
 
     h.press(KeyCode::Esc);
     wait_for(&mut h, "please fix the board", false).await;
-    assert!(h.screen().contains("PROJECT"), "{}", h.screen());
+    assert!(h.screen().contains("Project"), "{}", h.screen());
     hub.handle.stop().await;
 }
 
@@ -103,7 +103,7 @@ async fn the_tree_lists_agents_and_switching_changes_the_transcript() {
 
     // An agent is opened straight from its line on the board.
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "PROJECT", true).await;
+    wait_for(&mut h, "Project", true).await;
     h.type_text("j");
     h.press(KeyCode::Enter);
     wait_for(&mut h, "agent found it", true).await;
