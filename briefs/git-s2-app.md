@@ -157,3 +157,11 @@ Builders: steps 1 to 3 write code, so a `coder` builds them, resumed per step in
 with me (runs on the phone).
 
 ## Findings
+
+### Step 1 (coder)
+
+`c9a1317`: `git.rs` (`Graph::add`, `GraphRow`, `Seg`, `parse_diff`, `DiffLine`), 14 tests, 736 pass, lint
+clean (coder's run). Reviewed. Its notes: two lanes never wait for one commit under these rules (a parent
+already awaited always joins that lane), so that test checks a lane opened by a second parent instead, and
+`a_new_tip_joins_an_awaited_lane` covers a tip into an awaited lane; `\ No newline` is a `Note` without the
+`\ `; `Add` has no old number, `Del` no new one.
