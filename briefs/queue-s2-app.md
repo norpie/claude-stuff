@@ -56,4 +56,146 @@ check, and quiet hours (holding and the count at their end, with the clock passe
 
 ## Steps
 
+Written 02:30 from the code at `6ca8689`. Branch: `worktree-agent-a269967d8fafaa6cb` (the harness's name for
+this worktree). The design, where the brief and decisions are silent:
+
+- **Rust keeps the queue, the page draws it.** A pure module (`src/queue.rs`) holds each hub's items from
+  `ServerMsg::Queue`/`QueueChanged`, this app's marks and answers in flight and the hub's `QueueResult`s, and
+  builds one merged `QueueView` that goes to the page as `BoardView.queue` (so it rides the `board` event).
+- **Merge.** Items are keyed by `(hub_id, id)`. One list across hubs: the same `project.id` from two hubs is
+  one project, shown under one name (the name on its item with the newest `updated_ms`). Three lists:
+  - **unseen**: `seen_ms` and `cleared_ms` both unset, by `order_ms` then hub then id, oldest first;
+  - **open**: actions with `seen_ms` set and `cleared_ms` unset, by `seen_ms`, oldest first;
+  - **history**: `cleared_ms` set and within 48 h of now (the hub drops them after; the app filters too), the
+    newest cleared first.
+- **In flight.** A mark this app sent and the hub hasn't answered applies at once in the view (seen: out of
+  unseen, an action into open; back: `order_ms` = the time sent; done: into history), and is dropped on its
+  `QueueResult` or when the hub's connection drops. A refusal is kept on the item (`refused: <reason>`) until
+  the next change to it; an answer is `pending: answer` until its result, then accepted (the hub's change
+  shows the answer) or refused with the reason.
+- **Can answer** (decision 4): a decision on hub H is answerable when H is connected and H's board has a
+  session with `QueueProject::of(info).id == item.project.id`, not ended and connected
+  (`HubBoard::live_projects() -> BTreeSet<String>`). The app can't see the hub's `runs_commands`; a session
+  whose mod can't take prompts is refused by the hub and shows as a refusal. Otherwise `can_answer` is false
+  and the page greys the form and offers the start link.
+- **Start link**: the item's hub (the posting machine) and `project.path`. The page asks `start_options` for
+  the hub's roots, takes the longest root that is `project.path` or a prefix of it at a `/`, and pushes the
+  existing project screen `#new/<hub>/p/<root index>/<rest>` (Continue, past sessions). No root fits: a line
+  saying the folder isn't under the hub's roots, with the path.
+- **Opened.** `ClientMsg::QueueOpened` to every connected hub with feature `queue` when the page shows the
+  queue: the home screen or `#queue`/`#item` comes into view (a route change to it, or the page becoming
+  visible on it), at most once a minute (Rust throttles, so it is testable). It also cancels the quiet-hours
+  count notification if one stands.
+- **Notifications.** `NotificationKind::Review` posts as kind `review` on a new channel `review` ("Review
+  queue", default importance), link `claude-app://queue/<hub_id>/<item_id>` (from `Notification.item_id`;
+  `claude-app://queue` when absent), opening the item. The deep link host `queue` is added beside `session`.
+- **Quiet hours** (decision 17): settings in `<data>/settings.json` (`{quiet: {on, start, end}}`, times as
+  `HH:MM`, default on, 23:00 to 08:00; a window may wrap midnight; start == end means never). A review
+  notification that arrives inside the window is marked shown but not posted (as `looking` does), and
+  counted as held. A clock check once a minute (and on each pass of the loop) sees the window end: if any
+  were held and the merged queue has unseen items then, one notification (tag `queue/quiet`, kind `review`,
+  title `<n> item(s) to review`, link `claude-app://queue`), and the held count is reset. Held state is memory
+  only (a process restart in the night loses the count; noted). Questions, turns and notify are never held.
+  The count is every unseen item at the end, not only the held ones, so the morning's one notification says
+  how much is waiting; nothing is posted if nothing was held. The local time comes from
+  `jiff::Zoned::now()`; on Android, if the system zone reads as UTC, from `getprop persist.sys.timezone`
+  (checked on the phone: a logcat line at setup with the zone).
+- **Hub fix.** The answer prompt reads `The user answered your review item <key> ("<title>"): <text>`, the
+  title as is.
+
+1. **Queue logic.** New `crates/claude-app/src/queue.rs` (no Tauri): `HubQueue` (`apply(&ServerMsg) -> bool`
+   for `Queue`, `QueueChanged`, `QueueResult`; `sending_mark(item_id, QueueMark, now)`,
+   `sending_answer(item_id, text)`, `connection_lost()`); `ItemView` (the `QueueItem` flattened, plus
+   `hub_id`, `machine` (the hub's), `project_name` (merged), `can_answer`, `pending: Option<"seen"|"back"|
+   "done"|"answer">`, `refused: Option<String>`); `QueueView {unseen, open, history: Vec<ItemView>,
+   last_opened_ms: Option<u64>}` (the newest `last_opened_ms` across hubs); `pub fn view(hubs:
+   &[QueueSource], now_ms) -> QueueView` where `QueueSource {hub_id, machine, connected, live_projects:
+   &BTreeSet<String>, queue: &HubQueue}`. `HubBoard::live_projects()` in `board.rs`. `lib.rs`: the `mod`
+   line. The hub fix in `crates/claude-hub/src/server/clients.rs` (and a test's expected text if one checks
+   it). Tests: a snapshot then a change (update, removal, `last_opened_ms`); two hubs merged and sorted by
+   `order_ms` across them, one name per project id; the three lists' rules (unseen; an action seen into open;
+   done into history; a non-action seen into history; history past 48 h left out; history newest first);
+   in-flight marks applied, dropped on the result or on `connection_lost`, a refusal kept until the next
+   change; an answer sending, accepted, refused; `can_answer` true with a live session of the project, false
+   when it ended, is disconnected, is another project's, or the hub is down. Files:
+   `crates/claude-app/src/{queue.rs,board.rs,lib.rs}`, `crates/claude-hub/src/server/clients.rs`,
+   `crates/claude-hub/tests/serve.rs` (only if it checks the prompt text). Check: lint, all tests.
+2. **Quiet hours and the review kind.** New `crates/claude-app/src/settings.rs`: `Settings {quiet: Quiet}`,
+   `Quiet {on, start, end}` (serde; `HH:MM` strings checked: a setter refuses a bad time), `load(path)`
+   (missing or unreadable: the defaults), `save` (atomic, as `Shown`); `Quiet::contains(minute_of_day) ->
+   bool` (wrapping windows; start == end or off: never). `Held` (in `settings.rs`): `hold(quiet, minute) ->
+   bool` counts one when inside; `tick(quiet, minute, unseen: usize) -> Option<Post>` returns the count post
+   the first tick outside after one inside, if something was held and `unseen > 0`, and resets (the clock is
+   passed in). `notifications.rs`: `post_of` gives kind `review` for `Review` with the queue link;
+   `Shown::apply` takes a `hold: &mut dyn FnMut(&Notification) -> bool` so a held one is marked shown
+   without a post (a question, turn or notify is never asked); `count_post(n) -> Post` (tag `queue/quiet`).
+   Tests: windows (inside, outside, wrapping, edges: start inside, end outside, start == end, off); bad
+   times refused; a missing file gives the defaults, save then load; a review notification held (no post,
+   shown, so the snapshot after posts nothing), not held posted, a question never asked; the tick posting
+   the count once at the end with held > 0 and unseen > 0, nothing with unseen 0 or nothing held, nothing on
+   a later tick; the review link with and without `item_id`. Files:
+   `crates/claude-app/src/{settings.rs,notifications.rs,hubs.rs (the new apply argument only),lib.rs (the mod
+   line)}`. Check: lint, all tests.
+3. **Hubs and commands.** `hubs.rs`: a `HubQueue` per `Hub`, applied in `on_update`'s `Message` arm before
+   `waiting`/board (a queue message or `QueueResult` changes the board view); `connection_lost` on
+   disconnect and refusal; `BoardView.queue: QueueView`; `queue_mark(hub_id, item_id, mark)`,
+   `queue_answer(hub_id, item_id, text)` (offline, unknown item, no `queue` feature: errors; trimmed text 1
+   to 4000 chars), `queue_opened(now_ms)` (once a minute at most; cancels `queue/quiet`);
+   `settings()`/`set_settings(Settings)` (saved at `dir.with_file_name("settings.json")`); the quiet hold
+   wired into `apply` with the local minute; `quiet_tick(minute)` queuing the count post. `lib.rs`: commands
+   `queue_mark`, `queue_answer`, `queue_opened`, `settings`, `set_settings`; the loop also wakes once a minute
+   (an interval in a `select!` with `changed`) and calls `quiet_tick` with the local minute
+   (`local_minute()` as designed, the zone logged at setup); the deep link host `queue` in `tauri.conf.json`.
+   `tests/hubs.rs`, against a real hub: a decision posted by `/mod/review` for a live session shows in
+   `view().queue.unseen` with `can_answer`; `queue_mark seen` moves it out; an action seen shows in `open`
+   and `done` moves it to history; `queue_answer` reaches the session's `/mod/poll` as a prompt; after the
+   session ends `can_answer` is false and an answer is refused `no_session` (shown as `refused`);
+   `queue_opened` sets `last_opened_ms`; the review notification is queued as a post with the queue link,
+   and with quiet hours around now it isn't, and `quiet_tick` at the end queues the count post. Files:
+   `crates/claude-app/src/{hubs.rs,lib.rs}`, `crates/claude-app/tauri.conf.json`,
+   `crates/claude-app/tests/hubs.rs`. Check: lint, all tests.
+4. **Android.** `Notices.kt`: channel `review` (strings `review_channel`, `review_channel_about`), kind
+   `review` on it, category status, default priority; `AndroidManifest.xml`: `<data android:host="queue" />`
+   beside `session`. Files: `crates/claude-app/gen/android/app/src/main/java/local/claude/app/Notices.kt`,
+   `crates/claude-app/gen/android/app/src/main/AndroidManifest.xml`,
+   `crates/claude-app/gen/android/app/src/main/res/values/strings.xml`. Check: lint, all tests, the APK
+   builds (`nix develop .#android -c claude-app-apk` from the coder's worktree).
+5. **The page.** `ui/queue.js` (new, a `Queue` module like `Usage`), `ui/index.html`, `ui/app.js`,
+   `ui/style.css`:
+   - **Home section**: the inbox card's questions stay first and as loud as now; below them in the same card,
+     under a quiet subhead, the review queue: "To review" and the unseen count in the muted style, the first
+     five unseen items (kind tag, project, title, first line, age), "All <n> ›" to `#queue`, and "Open (<n>)"
+     and "History" to `#queue/open` and `#queue/history` when non-empty. The card's attention style (`.has`)
+     stays for questions only. No items and no questions: "No open questions." as now.
+   - **Swipes** on an unseen item's row (home and `#queue`): pointer events, the row follows the finger; past
+     35 % of its width, right marks it seen (a tick behind), left sends it to the back (an arrow behind);
+     short of that it springs back. A tap (no move) opens `#item/<hub>/<id>`. Vertical scrolling still works
+     (`touch-action: pan-y`).
+   - **`#queue[/open|/history]`**: tabs Queue / Open / History; Queue the unseen list with swipes; Open the
+     open actions, each with a Done button; History the cleared items with when and how (seen, done by whom,
+     answered "<text>"), muted.
+   - **`#item/<hub>/<id>`**: kind, project and machine, title, every line (the `new_lines` marked "new"),
+     links (URLs open, paths shown as text), age and update count; buttons Seen and Back (unseen), Done (an
+     open action); a decision: its options as buttons, a text field, the default shown ("Default: …"), Send;
+     the answer if any; greyed with "No session of <project> on <machine>" and "Start a session there ›" (the
+     start link as designed) when `can_answer` is false; `pending` as "sending…"; `refused` as a line with
+     the reason in words (`no_session`, `not_decision`, `bad_answer`, `unknown_item`, `unsupported`, else
+     the code).
+   - **Opened**: `queue_opened` on routing to home, `#queue` or `#item`, and on `visibilitychange` to
+     visible there.
+   - **Settings**: a "Quiet hours" card under Machines: on/off and two `<input type="time">`, saved on change
+     through `set_settings`, with the note "Review notifications wait until the end; then one says how many
+     are waiting."
+   - **Links**: `takeLink` takes `claude-app://queue[/<hub>/<item>]` to `#queue` or `#item/...`.
+   Files: those. Check: lint, all tests, `node --check` on the scripts, the APK builds.
+6. **On the phone (me).** Temp hub `/tmp/queue-s2`, the Note20 paired (app data reset), a haiku session with
+   the worktree's mod (0.10.0, user's mod off) in a `/tmp` git repo with a remote, posting items through
+   `review`: the section, both swipes, the Open list and Done, history, an answer reaching the session, a
+   greyed decision with its start link after the session ends, a review notification opening its item, quiet
+   hours set around now holding one back and posting the count at their end. Screenshots in
+   `/tmp/queue-s2/shots/`, the ones that show each point copied to `briefs/queue-s2-app/`.
+
+Builders: steps 1 to 5 write code, so a `coder` builds them, resumed per step in one worktree; step 6 stays
+with me (runs on the phone).
+
 ## Findings
