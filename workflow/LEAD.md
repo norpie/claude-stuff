@@ -154,6 +154,10 @@ The lead's judgement, with no fixed number. It weighs:
 - **The phone**: the queue notifies decisions and problems itself, and the phone holds them in its quiet
   hours. `notify` is for the rest the user would want to know at once (a milestone done, a regression), not
   routine progress.
+- **Stopping while the user is away** (the end of a night's work): the last message lists what is left
+  and what each item waits on (the user, a deploy, time in use), so the user can see why the work stopped
+  without asking. (claude, 12-05: the lead stopped with hours of night and most of the weekly usage left, and
+  only said why when the user asked the next day.)
 - **Compaction** (the `self-compact` plugin's `compact`): when the user likely won't be back within the hour the
   prompt cache lasts, such as at the end of a work session, compaction is the lead's last action of the turn.
   Not while the user is likely to reply.
