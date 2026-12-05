@@ -31,7 +31,7 @@ use crate::hubs::{self, Links, SharedSessions};
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
-use crate::sessions::TreeRow;
+use crate::sessions::{Head, TreeRow};
 use crate::toasts::Toasts;
 use crate::ui::{bold, cell, grow, main_column, no_padding, state_word};
 use crate::viewport::Viewport;
@@ -682,12 +682,7 @@ impl Session {
             .is_some();
         match self.sessions.read(|s| s.head(&t.hub_id, &t.session_id)) {
             Some(h) => {
-                let facts = vec![
-                    Fact::new(h.project.clone()),
-                    Fact::new(h.branch.clone().unwrap_or_else(|| "-".to_string())),
-                    Fact::new(h.machine.clone()),
-                    Fact::new(state_word(h.state)),
-                ];
+                let facts = head_facts_of(&h);
                 let cleared = if cleared {
                     vec![Fact::new("cleared: o opens the new session").tone(LabelTone::Warning)]
                 } else {
@@ -1275,6 +1270,26 @@ impl Session {
     }
 }
 
+/// The sidebar's facts under the title: the project unless it is the title, the branch when
+/// there is one, the machine and the state, which is a warning while it waits on the user.
+fn head_facts_of(h: &Head) -> Vec<Fact> {
+    let mut facts = Vec::new();
+    if h.name.is_some() {
+        facts.push(Fact::new(h.project.clone()));
+    }
+    if let Some(branch) = &h.branch {
+        facts.push(Fact::new(branch.clone()));
+    }
+    facts.push(Fact::new(h.machine.clone()));
+    let state = Fact::new(state_word(h.state));
+    facts.push(if h.state == crate::board::State::Waiting {
+        state.tone(LabelTone::Warning)
+    } else {
+        state
+    });
+    facts
+}
+
 /// The tree's id for a row: `main` or the agent's id.
 fn node_id(row: &TreeRow) -> String {
     row.agent_id.clone().unwrap_or_else(|| MAIN.to_string())
@@ -1485,4 +1500,40 @@ fn hints_row() -> Style {
     style.flex_direction(FlexDirection::Row);
     style.gap(FlexGap::new(0, 2));
     style
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::State;
+
+    fn head(name: Option<&str>, branch: Option<&str>, state: State) -> Head {
+        Head {
+            project: "alpha".into(),
+            branch: branch.map(str::to_string),
+            machine: "jupiter".into(),
+            name: name.map(str::to_string),
+            state,
+        }
+    }
+
+    fn texts(facts: &[Fact]) -> Vec<&str> {
+        facts.iter().map(|f| f.text.as_str()).collect()
+    }
+
+    #[test]
+    fn the_head_leaves_out_the_title_and_a_missing_branch() {
+        let unnamed = head_facts_of(&head(None, None, State::Idle));
+        assert_eq!(texts(&unnamed), ["jupiter", "idle"]);
+        let named = head_facts_of(&head(Some("Fix it"), Some("main"), State::Busy));
+        assert_eq!(texts(&named), ["alpha", "main", "jupiter", "busy"]);
+    }
+
+    #[test]
+    fn a_waiting_session_says_so_in_the_warning_tone() {
+        let facts = head_facts_of(&head(None, Some("main"), State::Waiting));
+        assert_eq!(facts.last().map(|f| f.tone), Some(LabelTone::Warning));
+        let facts = head_facts_of(&head(None, Some("main"), State::Idle));
+        assert_eq!(facts.last().map(|f| f.tone), Some(LabelTone::Muted));
+    }
 }

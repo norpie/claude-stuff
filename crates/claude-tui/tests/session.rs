@@ -65,7 +65,7 @@ async fn enter_opens_a_session_and_escape_goes_back() {
     wait_for(&mut h, "the board is fixed", true).await;
     let screen = h.screen();
     println!("{screen}");
-    assert!(screen.contains("alpha · main · testbox"), "{screen}");
+    assert!(screen.contains("main · testbox · idle"), "{screen}");
     assert!(screen.contains("Agents"), "{screen}");
     assert!(screen.contains("main  idle"), "{screen}");
     assert!(screen.contains("You"), "{screen}");
