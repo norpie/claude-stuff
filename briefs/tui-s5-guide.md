@@ -61,6 +61,136 @@ Nothing yet.
 
 ## Steps
 
-(The worker writes these before any code.)
+Written 23:00 by the worker (agent id `a6a6425b991c9d6cd`, branch `worktree-tui-s5`). tuidom's `main` and
+GitHub's are both 9794e12, so that is the pin. The facts behind these choices are in "Findings" (22:58).
+Every step ends with the lint and `nix develop -c cargo nextest run -p claude-tui`; each lists in "Findings"
+the tests whose expectations it changed and why. Guide sections are `~/repos/tuidom/docs/look-and-feel.md`'s.
+Spell keys in hints and help as the guide does: lowercase, `ctrl+p`, `alt+enter`, `esc`, `enter`, `tab`.
+
+1. **Pin, `ListKeys`, focus scrolling (ISSUES 4, 5).**
+   - Root `Cargo.toml` pin to `9794e12159af3c70522c9f914c360ab031cc3018`; `cargo update -p tuidom -p
+     tuidom-components -p tuidom-ui` (taffy 0.11 → 0.16.1 comes with it); `nix/cargo-lock.nix`'s five hashes
+     from `nix build .#claude-tui`'s mismatch report.
+   - Vim keys through tuidom: `ui::root` provides a `ListKeys` context (`up` + `k`, `down` + `j`, `first` +
+     `g`, `last` + `G`, `half_page_down` Ctrl-d, `half_page_up` Ctrl-u) for every `List`/`Table`/`Tree`. The
+     root and screens stop moving selections themselves: `nav::vim_move`, `scroll_row_into_view`,
+     `scroll_wrapped` and `reveal` go, with their callers (board, inbox, projects, start lists, agent tree, the
+     answer form's `on_focus` scroll). `j`/`k` stay in `FocusKeys` for forms; check that `k` on a list's first
+     row (and `j` on its last) leaves focus on the list (`ListKeys` leaves Up/Down at an end to focus
+     movement): if focus moves off, the root `prevent_default`s them there, as now.
+   - The tests the pin broke: `board.rs`'s `selected_row` helper reads the selection by tuidom's own bar
+     (`┃`) instead of the TUI's `> ` (which goes from the board's rows); `starts.rs`'s new-folder Enter (the
+     `TextInput` no longer passes Enter up: use `Modal`'s `on_submit` for the make).
+   - Files: `Cargo.toml`, `Cargo.lock`, `nix/cargo-lock.nix`, `crates/claude-tui/src/{nav,ui,session_ui,
+     start_ui,inbox_ui,projects_ui}.rs`, `crates/claude-tui/tests/*`. Check: the lint; nextest `-p
+     claude-tui`; the scroll tests (30-row board on 16 rows, 12-option answer form with `j`) still pass with
+     the workarounds gone; `nix build .#claude-tui`.
+2. **The board to the guide, on `Table` (ISSUES 8).**
+   - The board is a `Table` (columns Project, Branch, Machine, State, Name; an agent row's Project cell is
+     its type indented two cells, its State `busy`/`idle`, its Name the description) with `row_tone`:
+     waiting `Warning`, stale `Muted`. Selection kept by line key as now; Enter is `on_activate`.
+   - The screen as the guide's app shell ("The app shell", "Spacing"): the main column padded `1 2 0 2`
+     with `gap: 1 0`; at the top `claude-tui` bold, then a `FactLine`: `N sessions`, `N ended`, and `N open
+     questions` in `Warning` when there are any. The hubs as a `FactLine` (`jupiter connected` muted,
+     connecting muted, unreachable and refused in `Warning`/`Destructive` with their words as now).
+   - Empty board ("An empty pane"): one muted line centered in the pane, `Nothing running` with the hint
+     `n new session` under it; with no hub, `No hub paired` and `claude-tui pair '<payload>'` muted under it.
+   - Footer ("Key hints and status lines"): `StatusBar` with `padding: 0`, hints right (`enter open`,
+     `n new session`, `ctrl+p commands`, `? keys`), nothing at the left.
+   - Files: `src/{ui,board}.rs`, `tests/board.rs`, `tests/hubs.rs`. Check: board and hubs tests; a test that
+     a waiting row and a stale row render (text present, tones by `row_tone` unit test of the callback) and
+     the empty pane's text; nextest `-p claude-tui`.
+3. **The transcript to the guide, on `markdown_lines` (ISSUES 9).**
+   - `render.rs`'s own Markdown renderer (`Markdown`, `Mod`, `Ctx`, its `markdown_lines`) goes; replies,
+     agent reports and report texts use `tuidom_components::markdown_lines(text, width)` (`.spans` of each
+     line). Tool input/output stays on `code_lines` (tuidom dropped the code half: `CodeView` takes spans).
+   - Look ("A transcript"): a user's prompt (and a prompt or note from another device) is a box on `--card`:
+     a blank fill row above and below, its text two cells into the fill, the fill across the width (spans
+     with a background; check `SpanStyle` has one). Replies, reports and the rest stay plain on the base,
+     indented to line up with the prompt's text. Header lines (`You  12:03`) muted with the speaker bold.
+     The viewport's gutter marks the selected item with `┃` (as tuidom's lists do) in `--primary` while the
+     transcript pane has focus and `--muted-foreground` when it doesn't; the guide's bar on user messages is
+     not used, since the gutter bar already means the selection there (written up as a guide gap).
+   - Files: `src/{render,viewport,session_ui}.rs`, `Cargo.toml` of the crate if `pulldown-cmark` is no longer
+     used, `tests/session.rs`. Check: render's unit tests adjusted to the new rows (each change listed);
+     the session tests; a test that a prompt's rows carry the `--card` background and a reply's heading is
+     bold; nextest `-p claude-tui`.
+4. **The session screen to the guide; `/` menu on `Suggestions` (ISSUES 6).**
+   - Layout ("The app shell"): the agent tree is a navigation sidebar on the left on `--card`, 40 wide,
+     padded `1 2`: the session's name bold (or the project when unnamed), under it a `FactLine` (project ·
+     branch · machine · state; `cleared: o opens the new session` in `Warning` when cleared), a blank row,
+     `Agents` bold, the `Tree` (`TreeNode::tone`: ended `Muted`, waiting on a question `Warning`). The old
+     head line and the `Agents (focused)` / coloured pane titles go (focus shows by the bar). No `Split`
+     (fixed sidebar; its divider stays a Tab stop where `Split` is used, which it isn't here).
+   - Main column padded `1 2 0 2`, `gap: 1 0`: the transcript, then the prompt box, then the footer. The
+     transcript's place line (`following` / `line x/y`, queued count, `Loading older…` etc.) goes into the
+     footer's left as a muted `FactLine`.
+   - The prompt box ("The prompt box"): `TextArea` `rows: 1`, `max_rows: 6`, `submit_on_enter: true`,
+     `on_submit` sends (Alt-Enter breaks a line, as now); `footer` a `FactLine`: the conversation (`main` or
+     the agent's type) in `Accent`, then the placeholder's state words muted. A send that can't go shows as
+     the `TextArea`'s `error` (cleared on the next edit or send), not a toast.
+   - The `/` menu: `Suggestions` (anchor and input the box's wrapper/`TextArea` node, `items` the session's
+     commands as `MenuItem`s with label `/name` and hint the description, `query` from `query_of`, `open`
+     while the box has the keyboard and a query, `on_choose` completes `/name ` or sends when the box already
+     holds exactly `/name`, `on_dismiss` closes the menu until the query changes). `slash_menu::rank` and
+     `MENU_MAX` go (tuidom's `fuzzy` ranks); `Loading commands…` and `No commands (…)` show as the box's
+     footer facts while the menu has no items. Tab completes only if the step finds a way to read the
+     highlight; otherwise Tab and Ctrl-n/p are dropped from the menu (lead asked 23:00; default: drop them
+     and file the gap).
+   - The answer modal ("Modals over the dimmed screen"): fields, then a blank row, a row with hints left
+     (`enter send`, `esc close`) and buttons right (`Cancel` secondary, `Send answer` primary); `on_submit`
+     sends. The error and `Sent` labels above the row.
+   - Footer: hints right (`i message`, `s stop`, `tab pane`, `esc board`, `? keys`; in the box `enter
+     send`, `alt+enter new line`, `esc leave`).
+   - Files: `src/{session_ui,prompt_ui,slash_menu,ui}.rs`, `tests/{session,prompts,answers}.rs`. Check: the
+     session, prompts and answers tests (menu tests through `Suggestions`: `/con` lists `/context` first,
+     Down Enter completes the second, Esc closes); a test that a refused send shows under the box; nextest.
+5. **The start screen on `FilePicker` (ISSUES 7).**
+   - Hub and root steps stay `List`s (styled by the step 6 rules). The folder step is a `FilePicker` in
+     `PickMode::Folder` rooted at the chosen root, `source` a `HubFolders` (`FileSource` over `Want::Folder`:
+     sends the ask if not asked, then waits for the store's reply, checking every 50 ms up to 20 s, `Err`
+     with the reason on failure or timeout; entries named `name` or `name  branch` for a git folder, since
+     `FileEntry` has no detail field: a gap to file). Enter (`on_pick`) opens the form for that folder. `N`
+     makes a folder under the selected one (or the root); after it's made, and on `r`, the picker is mounted
+     again with a fresh source (it caches listings), keeping the root.
+   - The `New folder` modal per the guide: title, `TextInput` with the failure as its `error` (`Couldn't make
+     …`, the modal stays), hints left, `Cancel`/`Make` right, `on_submit` makes. The form: model, agent,
+     `Start`, as stage 4, laid out with the guide's spacing; Ctrl-s still starts.
+   - Files: `src/start_ui.rs`, `src/projects_ui.rs` (for `begin_at`), `tests/starts.rs`. Check: the starts
+     tests through the picker (folders shown, into a folder with Right, a made folder appears, a start
+     reaching ready, a failed make shown in the modal, resume, a live past session); a `HubFolders` test that
+     a refused listing gives `Err`; nextest.
+6. **Inbox, projects, palette and help to the guide.**
+   - Inbox and projects: main column padded `1 2 0 2`, a bold title and a muted `FactLine` (counts), the
+     `Table`s as now, empty panes centered with their hint, footers with hints right.
+   - The palette's commands in groups with headings (`Suggested`: New session, Inbox, Projects; `Session`:
+     message, stop, clear, end, back; `App`: reconnect all, quit) and hints spelled as typed; `KeyHelp`'s keys
+     spelled the same way.
+   - Toasts kept only for what happened elsewhere (a start that failed later, `Made <name>`, `Nothing
+     running`); anything still toasting a failure of the action just taken moves next to what failed.
+   - Files: `src/{inbox_ui,projects_ui,ui,toasts}.rs`, `tests/{answers,starts}.rs`. Check: the inbox and
+     projects tests; nextest `--workspace` three times; `nix build .#claude-tui`.
+7. **Gaps, docs, the run (worker).** ISSUES.md entries for what the steps found missing; `docs/code.md`; the
+   real run on jupiter with a separate device (before: `main`'s build; after: this branch), tmux captures of
+   each screen, `CLAUDE_TUI_LOG` read, device revoked; all five nix packages built.
+
+Steps 1–6 write code, so a `coder` builds them one at a time; step 7 is runs and notes and stays with me.
 
 ## Findings
+
+- 22:58 Start. tuidom's local and GitHub `main` are both 9794e12 (115 commits past b1bd033). The pin moved
+  alone (`cargo update -p tuidom…`, taffy 0.11 → 0.16.1) builds the TUI with no error or warning; 177/181
+  `claude-tui` tests pass. The four failures are look changes: the board tests' `selected_row` looks for the
+  TUI's `> ` marker (tuidom's `List` now draws its own `┃` bar beside it), and the new-folder test's Enter
+  in the modal's `TextInput` no longer reaches the content box (fields submit through `Modal::on_submit`).
+  What the fixed components give (read at 9794e12):
+  - `ListKeys` (context or `keys` prop) rebinds every move of `List`/`Table`/`Tree`, including
+    half-page moves; an app-written `selected` scrolls. Up/Down at an end are left to focus movement.
+  - Tab and spatial focus scroll the focused node into view and reach clipped nodes.
+  - `Suggestions` floats a ranked list under an app-owned input; it takes only Up, Down, Enter and Esc from
+    the input and keeps its highlight to itself, so the TUI's Tab completion and Ctrl-n/p have no hook.
+  - `FilePicker` takes a `FileSource` (async `list(folder)`); it caches listings with no refresh and its
+    `FileEntry` has only a name, a path and a dir flag (no branch).
+  - `Table::row_tone`, `TreeNode::tone`; `markdown_lines(source, width)` (code lines dropped upstream).
+  - `TextArea` has `max_rows`, `footer`, `submit_on_enter`/`on_submit`, `error`; `FactLine`/`Fact` draw
+    status lines; `Modal::on_submit`; `LabelTone::{Faint, Accent, Success, Warning, Destructive}`.
