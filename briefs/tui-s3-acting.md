@@ -304,3 +304,15 @@ the worker.
     exists, once per process. `claude-tui` has no tracing subscriber yet, so step 2 adds a log file.
 - 14:33 Coder started on step 1 (its worktree under `.claude/worktrees/`, reports to this agent).
 - Step 1 done by the coder (ef164a2 here, cherry-picked from its a71e08a): `claude_transcript::{commands, starts}`; `Waiting` and its two tests stay in the app; `Want::answered_by` made `pub`. 140 tests in `-p claude-app -p claude-transcript` before and after; lint clean; Android check unchecked (no rust-std for the target in the devshell).
+- Step 2 done by the coder: 0bd592e (tuidom pin at b1bd033; the five nix hashes now
+  `sha256-qF3arXqQ3d4S7IHx4LpWSfoF2tykg9uMBKmDTCH7MLc=`; the 87 existing tests passed unchanged on the new
+  pin), bd478f7 (`k` leaves following; after `k` the view stays anchored even when everything fits, `G`
+  follows again), 62a422a (history asks refused as `no_answer` after 20 s, 1 s ticker), 060aa83
+  (`hubs::lock_dir` on `<dir>/.lock`, held for `pair` and the TUI run; `tests/lock.rs` incl. the binary
+  exiting with the message), f26286b (`CLAUDE_TUI_LOG`, `CLAUDE_TUI_LOG_LEVEL`, `tracing-subscriber`
+  fmt+std). 94 claude-tui tests, 848 full workspace, `nix build .#claude-tui` built.
+- Step 3 done by the coder (e16aef9): commands, sent answers, inbox, `can_send`, `cleared_to` in
+  `Sessions`; `requests.rs`; starts per hub; `take_outgoing`; `Links`. 112 claude-tui tests. Changes
+  from the spec: `waiting_prompts` takes the agent; `ask` takes `fresh_ms`; an answer is stamped with
+  the latest clock `ask`/`expire` saw. Checked: an `Item::Question`'s id is the question id (the key of
+  `open`/`settled`), so the inbox can select it by `question_id`.
