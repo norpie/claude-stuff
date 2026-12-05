@@ -72,6 +72,12 @@ pub fn cell(text: &str, width: usize) -> String {
     out
 }
 
+/// A table column: `text` cut to leave one cell free, then a space, so a cut cell never touches
+/// the next column.
+fn col(text: &str, width: usize) -> String {
+    format!("{} ", cell(text, width.saturating_sub(1)))
+}
+
 pub fn state_word(state: State) -> &'static str {
     match state {
         State::Stale => "stale",
@@ -85,11 +91,11 @@ pub fn state_word(state: State) -> &'static str {
 
 pub fn header_line() -> String {
     format!(
-        "{}{}{}{}{}",
-        cell("PROJECT", PROJECT_WIDTH),
-        cell("BRANCH", BRANCH_WIDTH),
-        cell("MACHINE", MACHINE_WIDTH),
-        cell("STATE", STATE_WIDTH),
+        "  {}{}{}{}{}",
+        col("PROJECT", PROJECT_WIDTH),
+        col("BRANCH", BRANCH_WIDTH),
+        col("MACHINE", MACHINE_WIDTH),
+        col("STATE", STATE_WIDTH),
         "NAME"
     )
 }
@@ -97,19 +103,19 @@ pub fn header_line() -> String {
 pub fn session_line(row: &SessionRow) -> String {
     format!(
         "{}{}{}{}{}",
-        cell(&row.project, PROJECT_WIDTH),
-        cell(row.branch.as_deref().unwrap_or("-"), BRANCH_WIDTH),
-        cell(&row.machine, MACHINE_WIDTH),
-        cell(state_word(row.state), STATE_WIDTH),
+        col(&row.project, PROJECT_WIDTH),
+        col(row.branch.as_deref().unwrap_or("-"), BRANCH_WIDTH),
+        col(&row.machine, MACHINE_WIDTH),
+        col(state_word(row.state), STATE_WIDTH),
         row.name.as_deref().unwrap_or("")
     )
 }
 
 pub fn agent_line(agent: &crate::board::AgentRow) -> String {
     format!(
-        "    {} {} {}",
-        cell(&agent.agent_type, AGENT_TYPE_WIDTH),
-        cell(&agent.description, AGENT_DESCRIPTION_WIDTH),
+        "    {}{}{}",
+        col(&agent.agent_type, AGENT_TYPE_WIDTH),
+        col(&agent.description, AGENT_DESCRIPTION_WIDTH),
         if agent.busy { "busy" } else { "idle" }
     )
 }
@@ -218,6 +224,13 @@ fn grow() -> Style {
     style.flex_basis(Length::Cells(0));
     style.min_height(Length::Cells(0));
     style.flex_direction(FlexDirection::Column);
+    style
+}
+
+/// Like [`fixed`] without the side padding: the header's own lead lines it up with the rows.
+fn flat() -> Style {
+    let mut style = Style::new();
+    style.flex_shrink(0.0);
     style
 }
 
@@ -391,7 +404,7 @@ pub fn root(dir: PathBuf) -> View {
                 },
             },
             box {
-                style: fixed(),
+                style: flat(),
                 text(header_line()) { style: muted() },
             },
             box {
@@ -471,7 +484,22 @@ mod tests {
         assert!(line.contains("main"));
         assert!(line.contains("waiting"));
         assert!(line.ends_with("Fix the board"));
-        assert_eq!(header_line().len(), line.len() - "Fix the board".len() + 4);
+        // On screen a row has a two-cell marker in front; the header carries the same lead.
+        assert_eq!(
+            header_line().len(),
+            2 + line.len() - "Fix the board".len() + 4
+        );
+        assert_eq!(
+            header_line().find("BRANCH").unwrap(),
+            2 + line.find("main").unwrap()
+        );
+
+        let long = SessionRow {
+            project: "ky-asset-management-service".into(),
+            ..row.clone()
+        };
+        let line = session_line(&long);
+        assert!(line.starts_with("ky-asset-manag… main"), "{line:?}");
 
         let agent = AgentRow {
             agent_id: "a".into(),
