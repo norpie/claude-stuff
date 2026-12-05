@@ -195,7 +195,15 @@ this worktree). The design, where the brief and decisions are silent:
    hours set around now holding one back and posting the count at their end. Screenshots in
    `/tmp/queue-s2/shots/`, the ones that show each point copied to `briefs/queue-s2-app/`.
 
-Builders: steps 1 to 5 write code, so a `coder` builds them, resumed per step in one worktree; step 6 stays
+7. **Links leave the app** (added 02:52 from the phone run: an `https` link with `target=_blank` loaded the
+   page inside the app's WebView, replacing the app until Back reloaded it). `NotifierPlugin.kt`: a command
+   `open {url}` that starts an `ACTION_VIEW` activity for the URL (`FLAG_ACTIVITY_NEW_TASK`), refusing
+   anything but `http`/`https`; `src/notifier.rs`: `open_url(app, url)` running it on Android, logging on the
+   desktop; `src/lib.rs`: a command `open_url` (only `http://`/`https://`, else an error); `ui/queue.js`:
+   `linkNode` draws a URL as a button calling `open_url` (a failure toasts), no `href`. Files: those four.
+   Check: lint, all tests, `node --check`, the APK builds (with my `b304e76` in it).
+
+Builders: steps 1 to 5 and 7 write code, so a `coder` builds them, resumed per step in one worktree; step 6 stays
 with me (runs on the phone).
 
 ## Findings
