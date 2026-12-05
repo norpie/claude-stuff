@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use jiff::tz::TimeZone;
 use tuidom::event::{KeyCode, KeyModifiers};
-use tuidom::style::{Color, EdgeInsets, FlexDirection, Length, Overflow, Style};
+use tuidom::style::{Color, EdgeInsets, FlexDirection, FlexGap, Length, Overflow, Style};
 use tuidom_components::{
     CommandPalette, CommandPaletteProps, KeyHelp, KeyHelpProps, KeyHint, KeyHintProps, MenuItem,
     StatusBar, StatusBarProps, Theme, install_theme,
@@ -241,6 +241,12 @@ fn fixed() -> Style {
     style
 }
 
+fn strip() -> Style {
+    let mut style = fixed();
+    style.gap(FlexGap::new(0, 4));
+    style
+}
+
 fn bold() -> Style {
     let mut style = Style::new();
     style.bold(true);
@@ -294,11 +300,12 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
 pub fn root(dir: PathBuf) -> View {
     install_theme(Theme::default());
     let board = state(Board::default());
-    let (clients, _errors) = hubs::load_all(&dir, board);
+    let shared = hubs::SharedBoard::new(board);
+    let (clients, _errors) = hubs::load_all(&dir, &shared);
     let links: Arc<Vec<Link>> = Arc::new(
         clients
             .into_iter()
-            .map(|client| hubs::connect(board, client))
+            .map(|client| hubs::connect(&shared, client))
             .collect(),
     );
     on_cleanup({
@@ -398,7 +405,7 @@ pub fn root(dir: PathBuf) -> View {
                 text(title.get()) { style: bold() },
             },
             box {
-                style: fixed(),
+                style: strip(),
                 each _, hub in hub_texts.get() key = hub.clone() {
                     text(hub.1.clone())
                 },

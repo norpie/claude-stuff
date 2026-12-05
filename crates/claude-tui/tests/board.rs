@@ -116,6 +116,8 @@ async fn two_hubs_both_show() {
     let screen = h.screen();
     assert!(screen.contains("mars  connected"), "{screen}");
     assert!(screen.contains("jupiter  connected"), "{screen}");
+    let strip = screen.lines().find(|l| l.contains("mars  ")).unwrap();
+    assert!(strip.contains("connected    "), "{strip}");
     assert!(screen.contains("2 sessions"), "{screen}");
     one.handle.stop().await;
     two.handle.stop().await;

@@ -25,7 +25,8 @@ async fn pair_save_load_and_connect() {
     assert_eq!(files, [format!("{hub_id}.json")]);
 
     let board = state(Board::default());
-    let (mut clients, errors) = hubs::load_all(dir.path(), board);
+    let shared = hubs::SharedBoard::new(board);
+    let (mut clients, errors) = hubs::load_all(dir.path(), &shared);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(clients.len(), 1);
     let (id, listed) = board
@@ -41,7 +42,7 @@ async fn pair_save_load_and_connect() {
     assert_eq!(listed.status, HubStatus::Connecting);
 
     // The saved token logs in: the board reaches connected.
-    let link = hubs::connect(board, clients.remove(0));
+    let link = hubs::connect(&shared, clients.remove(0));
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let connected = board
@@ -79,4 +80,24 @@ async fn unusable_files_are_reported() {
     assert!(found.is_empty());
     assert_eq!(errors.len(), 1);
     assert!(hubs::path_of(dir.path(), "../x").is_err());
+}
+
+#[test]
+fn writes_from_many_threads_all_reach_the_board() {
+    let board = state(Board::default());
+    let shared = hubs::SharedBoard::new(board);
+    let threads: Vec<_> = (0..4)
+        .map(|t| {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                for i in 0..500 {
+                    shared.change(|b| b.add_hub(&format!("h{t}-{i}"), "m"));
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    assert_eq!(board.with(|b| b.hubs().count()), 2000);
 }

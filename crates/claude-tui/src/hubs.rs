@@ -1,7 +1,7 @@
 //! The hubs this device is paired with: their saved credentials and the connections to them.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
@@ -100,17 +100,43 @@ pub fn load_credentials(dir: &Path) -> (Vec<Credentials>, Vec<String>) {
 
 /// A client for every saved hub, each saving its refreshed credentials back to its own file, and
 /// the files that couldn't be used. Every hub is listed on `board` as connecting.
-pub fn load_all(dir: &Path, board: Signal<Board>) -> (Vec<Client>, Vec<String>) {
+pub fn load_all(dir: &Path, board: &SharedBoard) -> (Vec<Client>, Vec<String>) {
     let (credentials, errors) = load_credentials(dir);
     let mut clients = Vec::new();
     for creds in credentials {
         let Ok(path) = path_of(dir, &creds.hub_id) else {
             continue;
         };
-        board.update(|b| b.add_hub(&creds.hub_id, &creds.machine));
+        board.change(|b| b.add_hub(&creds.hub_id, &creds.machine));
         clients.push(Client::new(creds, saver(path)));
     }
     (clients, errors)
+}
+
+/// The board the hub tasks write and the signal the screen reads it from.
+///
+/// Writes go through one mutex and reach the signal with `set`: tuidom's `Signal::update` takes the
+/// value out while its closure runs, and a concurrent `update` from another thread in that window is
+/// dropped, which lost one hub's snapshot when two answered at once.
+#[derive(Clone)]
+pub struct SharedBoard {
+    board: Arc<Mutex<Board>>,
+    signal: Signal<Board>,
+}
+
+impl SharedBoard {
+    pub fn new(signal: Signal<Board>) -> SharedBoard {
+        SharedBoard {
+            board: Arc::new(Mutex::new(signal.get())),
+            signal,
+        }
+    }
+
+    pub fn change(&self, f: impl FnOnce(&mut Board)) {
+        let mut board = self.board.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut board);
+        self.signal.set(board.clone());
+    }
 }
 
 /// A running connection to one hub.
@@ -131,13 +157,14 @@ impl Link {
 
 /// Spawns the task that keeps `client` connected and folds what it hears into `board`. It ends
 /// after the hub refuses the device. Must run inside a tokio runtime.
-pub fn connect(board: Signal<Board>, mut client: Client) -> Link {
+pub fn connect(board: &SharedBoard, mut client: Client) -> Link {
     let hub_id = client.credentials().hub_id.clone();
     let machine = client.credentials().machine.clone();
     let outbox = client.outbox();
     let kick = Arc::new(Notify::new());
-    board.update(|b| b.add_hub(&hub_id, &machine));
+    board.change(|b| b.add_hub(&hub_id, &machine));
     let task = tokio::spawn({
+        let board = board.clone();
         let hub_id = hub_id.clone();
         let kick = Arc::clone(&kick);
         async move {
@@ -152,7 +179,7 @@ pub fn connect(board: Signal<Board>, mut client: Client) -> Link {
                     }
                 };
                 let last = matches!(update, Update::Refused { .. });
-                board.update(|b| b.apply(&hub_id, &update, now_ms()));
+                board.change(|b| b.apply(&hub_id, &update, now_ms()));
                 if last {
                     return;
                 }
