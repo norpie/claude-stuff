@@ -10,10 +10,10 @@ pub mod notifications;
 pub mod notifier;
 pub mod queue;
 pub mod settings;
-pub mod slash;
 pub mod starts;
-pub mod transcript;
 pub mod usage;
+
+pub use claude_transcript::{slash, transcript};
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

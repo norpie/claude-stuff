@@ -221,24 +221,14 @@
     `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
     reconnect. `check_prompt` (image limits) and `prompt_row_text`; `prompt_image` (a data URL) and `Action::Stop`. `place` also marks a `Slash` row;
     `Item::Command.slash` is the event text of a prompt that is a command line.
-  - `src/slash.rs`: typed command lines (`parse`, `line`) and their event text (`describe`: the `/` menu's
-    built-ins, "Ran /<name>" otherwise). Only the main conversation turns a typed `/word` into an event.
   - `src/starts.rs`: starting sessions: `Waiting` (requests the hub answers to this app alone, matched to
     replies by what they echo), `Starts` (this app's starts on one hub, sent again on a login to the same hub
     run, `lost` after a restart), `StartView` (with `on_board`).
   - `src/usage.rs`: plan usage from the hubs: `Reading` (a hub's last `UsageInfo`, its `fetched_at` and weekly
     reset read out), `choose` (the freshest reading per account, accounts told apart by the weekly reset time;
     each hub's role: shown, older, ended, unavailable, unheard) into `UsageView`.
-  - `src/transcript.rs`: rows per conversation and the page's transcript items (tool pairing, agent reports,
-    questions, markdown to HTML); what lies before a conversation's first kept row (`Older`), the request
-    for the next older page (`ask_older`, skipping rows no transcript has), the merge of a page by uuid
-    (`apply_page`); a session with no file yet (`unknown_session`) is at its start. `Speaker` and `from` on `Item::Prompt`/`Item::Report`: a subagent's
-    prompts are its supervisor's; messages between agents are prompts from their sender, shown once; a
-    sub-subagent's notice copied into the main queue is left out. `Item::Tool.images` (`ToolImage`: index, label), fetched with the
-    `tool_image` command (`hubs.rs`, `starts.rs` `Want::ToolImage`). `Item::Slash`: a command row or a typed
-    `/name args` line in the main conversation, with `via` once a sent command marks it. Queue rows are counted
-    per text and each delivered copy takes one off (`shows`), so a real repeat shows; a `<task-notification>`
-    repeat is always dropped.
+  - `src/hubs.rs` also has `markdown_html` (Markdown to HTML for the page; raw HTML shown as text, links and images reduced to their text).
+  - `src/slash.rs` and `src/transcript.rs` are re-exported from `claude-transcript` (`pub use claude_transcript::{slash, transcript}` in `lib.rs`); `commands.rs` keeps the commands' list and takes `CommandState` from it.
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
     the default network, and the logcat lines (tag `claude-app`).
@@ -305,6 +295,19 @@
     `NotifierPlugin.kt`, `NotifierPlugin.open` (a URL in the browser), channel `review` in `Notices.kt`, `AnswerReceiver.kt` (a button or reply: "Sending…", then to Rust; with no Rust side in
     the process, "Open the app to answer"); `MainActivity` asks `POST_NOTIFICATIONS` once; the manifest's
     permission and receiver.
+- `crates/claude-transcript/`: what a client shows of a session, shared by `claude-app` and `claude-tui` (lib; depends on `claude-hub` without its `server` feature). `CommandState` (in `src/lib.rs`, with `From<CommandStatus>`), and the two modules moved out of `claude-app` unchanged:
+  - `src/slash.rs`: typed command lines (`parse`, `line`) and their event text (`describe`: the `/` menu's
+    built-ins, "Ran /<name>" otherwise). Only the main conversation turns a typed `/word` into an event.
+  - `src/transcript.rs`: rows per conversation and the page's transcript items (tool pairing, agent reports,
+    questions, markdown to HTML); what lies before a conversation's first kept row (`Older`), the request
+    for the next older page (`ask_older`, skipping rows no transcript has), the merge of a page by uuid
+    (`apply_page`); a session with no file yet (`unknown_session`) is at its start. `Speaker` and `from` on `Item::Prompt`/`Item::Report`: a subagent's
+    prompts are its supervisor's; messages between agents are prompts from their sender, shown once; a
+    sub-subagent's notice copied into the main queue is left out. `Item::Tool.images` (`ToolImage`: index, label), fetched with the
+    `tool_image` command (`hubs.rs`, `starts.rs` `Want::ToolImage`). `Item::Slash`: a command row or a typed
+    `/name args` line in the main conversation, with `via` once a sent command marks it. Queue rows are counted
+    per text and each delivered copy takes one off (`shows`), so a real repeat shows; a `<task-notification>`
+    repeat is always dropped.
 - `crates/claude-tui/`: the terminal client (milestone `tui`), binary `claude-tui [--dir <hubs dir>]` with
   `pair '<payload>' [--name]` and `hubs`; with no subcommand, the board. Built on tuidom (git dependency
   pinned in the root `Cargo.toml`).

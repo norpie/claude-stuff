@@ -568,6 +568,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "claude-hub",
+ "claude-transcript",
  "claude-usage",
  "jiff 0.2.46",
  "pulldown-cmark",
@@ -622,6 +623,15 @@ dependencies = [
  "tokio",
  "toml",
  "ureq",
+]
+
+[[package]]
+name = "claude-transcript"
+version = "0.1.0"
+dependencies = [
+ "claude-hub",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

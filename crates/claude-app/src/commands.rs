@@ -5,11 +5,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::slash;
 use claude_hub::protocol::{Action, ClientMsg, CommandInfo, CommandStatus, PromptImage};
-use serde::Serialize;
+use claude_transcript::{CommandState, slash};
 
-use crate::transcript::{Item, Via};
+use claude_transcript::transcript::{Item, Via};
 
 /// The longest text the hub takes (`claude_hub::state::COMMAND_TEXT_MAX`, behind the library's
 /// `server` feature).
@@ -21,33 +20,6 @@ pub const IMAGE_BYTES_MAX: usize = 5 * 1024 * 1024;
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 /// Commands kept per session; the oldest settled ones go first.
 const KEPT: usize = 64;
-
-/// Where a command stands, as the page shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CommandState {
-    /// This app sent it and the hub hasn't said anything yet.
-    Sending,
-    Pending,
-    Delivered,
-    Queued,
-    Done,
-    Refused,
-    Lost,
-}
-
-impl From<CommandStatus> for CommandState {
-    fn from(status: CommandStatus) -> CommandState {
-        match status {
-            CommandStatus::Pending => CommandState::Pending,
-            CommandStatus::Delivered => CommandState::Delivered,
-            CommandStatus::Queued => CommandState::Queued,
-            CommandStatus::Done => CommandState::Done,
-            CommandStatus::Refused => CommandState::Refused,
-            CommandStatus::Lost => CommandState::Lost,
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq)]
 struct Command {

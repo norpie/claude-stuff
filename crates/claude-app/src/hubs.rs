@@ -26,8 +26,8 @@ use crate::notifications::{Change, QUIET_TAG, Shown};
 use crate::queue::{self, HubQueue, QueueSource, QueueView};
 use crate::settings::{Held, Quiet, Settings};
 use crate::starts::{StartView, Starts, Waiting, Want};
-use crate::transcript::{Item, markdown_html};
 use crate::usage::{self, HubUsage, Reading, UsageView};
+use claude_transcript::transcript::Item;
 
 /// How long a request for older rows waits for its page. A hub from before history pages
 /// ignores the request.
@@ -132,6 +132,23 @@ pub struct TranscriptKey {
     pub hub_id: String,
     pub session_id: String,
     pub agent_id: Option<String>,
+}
+
+/// Markdown as HTML for the page. Raw HTML in the text is shown as text, and links and images keep
+/// only their text, so nothing from a session becomes markup the page acts on.
+pub fn markdown_html(text: &str) -> String {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html};
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let events = Parser::new_ext(text, options).filter_map(|event| match event {
+        Event::Html(raw) | Event::InlineHtml(raw) => Some(Event::Text(raw)),
+        Event::Start(Tag::Link { .. } | Tag::Image { .. })
+        | Event::End(TagEnd::Link | TagEnd::Image) => None,
+        other => Some(other),
+    });
+    let mut out = String::with_capacity(text.len() * 5 / 4);
+    html::push_html(&mut out, events);
+    out
 }
 
 /// An item as the page gets it: Markdown comes rendered.
@@ -1628,4 +1645,23 @@ pub fn local_zone_name() -> String {
     system_zone()
         .iana_name()
         .map_or_else(|| "unnamed zone".to_string(), str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn markdown_keeps_no_markup_from_the_text() {
+        let html = markdown_html(
+            "# T\n\n<script>alert(1)</script>\n\n[link](javascript:x) ![img](http://x/y.png) `a<b`\n\n| a | b |\n|---|---|\n| 1 | 2 |",
+        );
+        assert!(html.contains("<h1>T</h1>"));
+        assert!(!html.contains("<script"));
+        assert!(html.contains("&lt;script&gt;"));
+        assert!(!html.contains("href") && !html.contains("<img"));
+        assert!(html.contains("link"));
+        assert!(html.contains("<code>a&lt;b</code>"));
+        assert!(html.contains("<table>"));
+    }
 }
