@@ -213,7 +213,7 @@ with me (runs).
 
 ## Findings
 
-### Step 1 (coder), 02:05
+### Step 1 (coder)
 
 `ea84366`: the wire types as specified, with tests; forced edits in `clients.rs` (new client messages in
 the login matches, ignored after it), `client.rs` (`note()`), `watch.rs` (prints nothing yet), `state.rs`
@@ -222,7 +222,7 @@ the login matches, ignored after it), `client.rs` (`note()`), `watch.rs` (prints
 (`file:///x/r`, a bare path), so those fall back to the path id; `user:pw@` stripped too; a port dropped
 only when all digits.
 
-### Step 2 (coder), 02:13
+### Step 2 (coder)
 
 `70c88f3`: `server/queue.rs` (`Queue`, `Post`, `QueueError`), 16 store tests, 651 pass, lint clean (coder's
 run). Reviewed. Its choices: an update also takes the new poster's `session_id`, `machine` and `project`
@@ -231,14 +231,14 @@ run). Reviewed. Its choices: an update also takes the new poster's `session_id`,
 `bad_request`, the rest cut; `Done`/`close` keep the first `done_by`; seeing clears `new_lines`; an
 answer marks seen; a file that can't be read (not corrupt) gives an empty queue and is left alone.
 
-### Step 3 (coder), 02:22
+### Step 3 (coder)
 
 `1e4da2d`: `review_raise`, `review_withdraw`, `session_info`, `answer_target`, `opened` keeping review
 notifications; 8 tests, 659 pass, lint clean (coder's run). Reviewed. Title and text cut with the notify
 limits; the poster is the target whenever live (its project not re-checked); ties on `first_seen_ms` go to
 the larger session id; an update to done or action withdraws the old notification and raises none.
 
-### Step 4 (coder), 02:37
+### Step 4 (coder)
 
 `524f49b`: `Shared.queue`/`queue_path`/`queue_tx`, `publish_queue` (save, then `QueueChanged`), `/mod/review`,
 `expire_queue` in the sweep, feature `queue`; `QueueMark`, `QueueOpened`, `QueueAnswer` in `clients.rs`,
@@ -251,10 +251,84 @@ skips `Queue` too (a client reading the login in a fixed order meets it after `W
 the reply has no new/updated flag (`item.updates` 0 is new); close and expiry withdraw as `seen`; a command
 kept as refused (e.g. `unsupported`) refuses the answer and stays in the command list.
 
-### Steps 5 and 6 (coder), 02:55
+### Steps 5 and 6 (coder)
 
 `4bd61db` (`watch`: the queue, item, removed, opened and result lines; `seen|back|done <id>`,
 `queue-opened`, `decide <id> <text>`; 3 tests, 667 pass, lint clean) and `cee5a0a` (the mod's `review`
 tool, 0.10.0; post checked in the mod before sending; 404 read as an older hub). Reviewed. State words in
 both: done, then cleared, then open (seen, not cleared: an action), then unseen. A cleared item that isn't
 done is a seen non-action, so I made the mod's list say `seen` for it (the session reads that list).
+
+Final check on `68b18f4`: lint clean, 667 tests pass (my run, 02:16).
+
+### Live run, 02:17 to 02:22 (Claude Code in tmux, haiku, manual mode)
+
+Temp hub `/tmp/queue-s1` (debug build of this branch, 127.0.0.1:47971, own socket, state dir and tmux
+server), `watch` paired as `w1`, a session in `/tmp/queue-s1/root/proj` (a git repo with origin
+`git@github.com:example/queue-test.git`) with the worktree's mod (0.10.0), user's mod off. Logs:
+`/tmp/queue-s1/{hub,watch,watch-old}.log`, the file `/tmp/queue-s1/state/queue.json`.
+
+- **Post.** Four `review` posts (decision with default and options, problem, done with a link, action):
+  `Posted q1 (new).` to `q4`, no permission prompt for the mod's tool. Project `github.com/example/queue-test`,
+  name `queue-test`. `watch` printed the four items and two notifications (`Decision: Ship the build?`,
+  `Problem: Flaky test`), none for done or action.
+- **Marks.** `seen q2`: cleared, notification withdrawn `seen`. `back q3`: order only. `seen q4` (action):
+  `open`. `queue-opened`: `queue opened 02:18`.
+- **Answer.** `decide q1 no, wait for the flaky test fix`: a prompt command to the poster, delivered and done
+  within a second; the session read `The user answered your review item ship ("Ship the build?"): ...` and
+  replied to it; the item cleared with the answer kept, its notification withdrawn.
+- **Update.** A post on key `flaky` with a second line: `Posted q2 (updated).`, the item unseen again with
+  `new 1`, a new notification. The session's `review list`: last opened 02:18, `ship (decision, seen)` with
+  its answer, `phone (action, open)`, `s1 (done, unseen)`, `flaky (problem, unseen)`.
+- **No session.** A fifth item (decision `logo`), the session `/exit`ed: `decide q5` refused `no_session`.
+- **Restart.** Hub killed and started on the same state dir: `watch` reconnected and got `queue 5 items, last
+  opened 02:18` with every state, answer and `new 1` as before.
+- **Routing to another session.** A new session in the same folder: `decide q5 the square one` reached it
+  as a prompt (the poster had ended).
+- **Older peers.** An older `watch` (the notify2-s2 build) paired against the new hub: board, events and
+  commands as before, the queue messages skipped, still connected and receiving after them. A session with
+  `main`'s mod (0.9.0, no `review` tool): hello, rows, title as before.
+
+Everything started was stopped by PID (hub, both watches, the fifo writer) and the test tmux server killed;
+`~/.claude/projects/-tmp-queue-s1-root-{proj,old}` deleted.
+
+### For `docs/code.md`
+
+- `protocol.rs`: the review queue: `QueueItem` (`QueueKind`, `QueueProject` with `of(&SessionInfo)` and
+  `normalize_remote`, `QueueLink`, `QueueAnswer`), `QueueList`, `QueueMark`; `ClientMsg::QueueMark`,
+  `QueueOpened`, `QueueAnswer`; `ServerMsg::Queue`, `QueueChanged`, `QueueResult`; `NotificationKind::Review`
+  and `Notification.item_id`; the mod's `ReviewRequest`/`ReviewAction`/`ReviewReply`. Feature `queue`.
+- `src/state.rs`: `review_raise`/`review_withdraw` (a decision's or problem's notification in the posting
+  session, withdrawn on seen, done, answer, close or expiry; `opened` keeps them), `answer_target` (the
+  poster if live, else the project's newest live session), `session_info`.
+- `src/server/queue.rs`: the review queue store: items by project and the poster's key, `q<n>` ids, the
+  user's marks (seen, back, done), the last look, answers, lines new since the last seen, 48 h history of
+  cleared items; `queue.json` in the state dir (a corrupt one moved to `queue.json.bad`).
+- `src/server/mod.rs`: `/mod/review` (post, list, close for the calling session's project);
+  `Shared.queue`/`queue_tx`, `publish_queue` (saves, sends `QueueChanged`; lock order state, then queue);
+  the sweep's `expire_queue`.
+- `src/server/clients.rs`: `QueueMark`, `QueueOpened`, `QueueAnswer` (routed as a prompt command
+  `queue-<item>-<ms>`), each but `QueueOpened` answered by `QueueResult`; `Queue` after `Watching` in the
+  catch-up and after a lag, `QueueChanged` forwarded.
+- `src/watch.rs`: the `queue`, `item`, `item removed`, `queue opened` and result lines; `seen|back|done
+  <item>`, `queue-opened`, `decide <item> <text>`.
+- Mod 0.10.0: the `review` tool (`mcp__hub__review`), posting to `/mod/review`.
+
+### What stage 2 needs to know
+
+- A client that reads the login's messages in a fixed order meets `Queue` after `Watching`, before `Usage`.
+- Item ids are per hub; merge across hubs by `project.id`. `order_ms` is the sort key (oldest first);
+  `new_lines` indexes `lines`, emptied once seen. State words: an action is open while `done_ms` is unset;
+  any other kind is cleared when seen.
+- A `Review` notification carries `item_id`; the hub withdraws it when the item is seen, so the app needn't.
+- An answer is refused `no_session` (also `not_decision`, `bad_answer`, `unknown_item`, or a command's
+  refusal such as `unsupported` for a session whose mod doesn't run commands).
+
+### Left open
+
+- No cap on the number of items (48 h history should keep it small).
+- Each hub keeps only its own sessions' items; the same project on two machines shows in the app as one
+  project merged from both hubs, but each session's `review list` sees only its own hub's items.
+- Review notifications live in memory: after a hub restart an unseen decision has no notification until
+  it is posted again (the item itself is kept).
+- The answer prompt quotes the title with Rust's `{:?}`, so a title with quotes or non-ASCII shows escapes.
