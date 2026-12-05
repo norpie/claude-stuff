@@ -7,6 +7,7 @@ pub mod hubs;
 pub mod keepalive;
 pub mod notifications;
 pub mod notifier;
+pub mod queue;
 pub mod slash;
 pub mod starts;
 pub mod transcript;

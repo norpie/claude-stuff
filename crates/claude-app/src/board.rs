@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::protocol::{
-    Action, Agent, Answers, ClientMsg, ContextInfo, Event, HistoryPage, OpenQuestion, Row,
-    ServerMsg, SessionInfo, SpendInfo, TokenUsage,
+    Action, Agent, Answers, ClientMsg, ContextInfo, Event, HistoryPage, OpenQuestion, QueueProject,
+    Row, ServerMsg, SessionInfo, SpendInfo, TokenUsage,
 };
 use serde::Serialize;
 
@@ -343,6 +343,15 @@ impl HubBoard {
             .get_mut(&ask.session_id)
             .and_then(|s| s.conversations.get_mut(&ask.agent_id))
             .is_some_and(|c| c.no_answer(ask.ask, reason))
+    }
+
+    /// The ids of the projects with a session that is running and connected to its hub.
+    pub fn live_projects(&self) -> BTreeSet<String> {
+        self.sessions
+            .values()
+            .filter(|s| s.info.ended.is_none() && s.info.connected)
+            .map(|s| QueueProject::of(&s.info).id)
+            .collect()
     }
 
     /// The connection dropped: requests out will get no answer.
@@ -1315,6 +1324,39 @@ mod tests {
             })
         ));
         assert!(board.views(&HUB).is_empty());
+    }
+
+    #[test]
+    fn live_projects_are_those_with_a_running_connected_session() {
+        let state = |id: &str, remote: &str| SessionState {
+            info: SessionInfo {
+                repo_remote: Some(remote.into()),
+                ..info(id)
+            },
+            agents: Vec::new(),
+            rows: Vec::new(),
+            questions: Vec::new(),
+            notifications: Vec::new(),
+        };
+        let mut gone = state("s3", "https://github.com/u/gone");
+        gone.info.ended = Some(claude_hub::protocol::Ended {
+            reason: None,
+            at_ms: 5,
+        });
+        let mut dropped = state("s4", "https://github.com/u/dropped");
+        dropped.info.connected = false;
+        let mut board = HubBoard::default();
+        assert!(board.live_projects().is_empty());
+        board.apply(&snapshot(vec![
+            state("s1", "ssh://host/u/a.git"),
+            state("s2", "https://host/u/a"),
+            gone,
+            dropped,
+        ]));
+        assert_eq!(
+            board.live_projects(),
+            BTreeSet::from(["host/u/a".to_string()])
+        );
     }
 
     #[test]

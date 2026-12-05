@@ -568,7 +568,7 @@ fn queue_answer(sh: &Shared, item_id: String, text: String, device_name: &str) -
         return refuse(item_id, "no_session");
     };
     let prompt = format!(
-        "The user answered your review item {} ({:?}): {text}",
+        "The user answered your review item {} (\"{}\"): {text}",
         item.key, item.title
     );
     let action = Action::Prompt {
