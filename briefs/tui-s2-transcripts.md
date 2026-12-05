@@ -219,3 +219,12 @@ the worker.
   `wants_older()` is `!at_start && top_line <= height`; `set_at_start` is fed from `Older::Start` in
   step 5. Its cache holds `Rc` lines, which makes `Viewport` `!Send`, so step 5 switches them to `Arc`
   (the view's closures must be `Send + Sync`).
+- 13:58 Step 5's first `--test session` run hung for 9 min (the lead saw it). In the two stuck tests,
+  `a_tool_line_expands_and_folds` and `older_history_is_paged_in_when_scrolling_up`, every thread sat
+  in `futex_do_wait` with no CPU time, so they were deadlocked rather than slow. `gdb` can't attach
+  (ptrace not permitted). The cause is in the code: `SharedSessions::change` (712b63f) sets the
+  revision signal while it still holds the sessions mutex. A hub task holding that mutex waits for
+  tuidom's runtime lock, while the UI thread, inside an effect that calls `sessions.read`, holds the
+  runtime lock and waits for the mutex. Fix sent to the coder: release the mutex before touching any
+  signal, and keep that rule in `session_ui.rs`. Also a nextest override for `claude-tui`
+  (`slow-timeout` 30 s, `terminate-after = 4`), so a hang fails within 2 min.
