@@ -19,17 +19,7 @@ rustPlatform.buildRustPackage {
     ];
   };
 
-  cargoLock = {
-    lockFile = ../Cargo.lock;
-    # Filled in from the hash nix reports when the tuidom revision changes.
-    outputHashes = {
-      "tuidom-ui-macros-0.1.0" = "sha256-QKnCnt9iVGIcfHr7PQjZjzRQfvaVqtR8NLe0ACo4jwg=";
-      "tuidom-ui-0.1.0" = "sha256-QKnCnt9iVGIcfHr7PQjZjzRQfvaVqtR8NLe0ACo4jwg=";
-      "tuidom-macros-0.1.0" = "sha256-QKnCnt9iVGIcfHr7PQjZjzRQfvaVqtR8NLe0ACo4jwg=";
-      "tuidom-components-0.1.0" = "sha256-QKnCnt9iVGIcfHr7PQjZjzRQfvaVqtR8NLe0ACo4jwg=";
-      "tuidom-0.1.0" = "sha256-QKnCnt9iVGIcfHr7PQjZjzRQfvaVqtR8NLe0ACo4jwg=";
-    };
-  };
+  cargoLock = import ./cargo-lock.nix;
   cargoBuildFlags = [
     "-p"
     "claude-tui"

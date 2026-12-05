@@ -41,7 +41,7 @@ rustPlatform.buildRustPackage {
     ];
   };
 
-  cargoLock.lockFile = ../Cargo.lock;
+  cargoLock = import ./cargo-lock.nix;
 
   nativeBuildInputs = lib.optionals withApp [
     pkg-config
