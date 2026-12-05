@@ -915,6 +915,7 @@ mod tests {
             },
             seq: 1,
             sessions,
+            notifications: Vec::new(),
         }
     }
 
@@ -1576,14 +1577,22 @@ mod tests {
     fn the_hubs_features_come_with_its_snapshot() {
         let mut board = HubBoard::default();
         assert!(board.features().is_empty());
-        let ServerMsg::Snapshot { hub, seq, sessions } = snapshot(Vec::new()) else {
+        let ServerMsg::Snapshot {
+            hub, seq, sessions, ..
+        } = snapshot(Vec::new())
+        else {
             unreachable!()
         };
         let hub = HubInfo {
             features: vec!["stop".into()],
             ..hub
         };
-        board.apply(&ServerMsg::Snapshot { hub, seq, sessions });
+        board.apply(&ServerMsg::Snapshot {
+            hub,
+            seq,
+            sessions,
+            notifications: Vec::new(),
+        });
         assert_eq!(board.features(), ["stop"]);
     }
 

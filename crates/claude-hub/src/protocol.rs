@@ -839,6 +839,9 @@ pub enum ServerMsg {
         hub: HubInfo,
         seq: u64,
         sessions: Vec<SessionState>,
+        /// Standing review notifications whose poster isn't in `sessions`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notifications: Vec<Notification>,
     },
     Event {
         seq: u64,
@@ -1953,6 +1956,7 @@ mod tests {
                     questions: vec![open_question()],
                     notifications: vec![],
                 }],
+                notifications: vec![],
             },
             ServerMsg::Event {
                 seq: 5,
@@ -2626,6 +2630,45 @@ mod tests {
         let v = serde_json::to_value(&n).unwrap();
         assert_eq!(v["item_id"], "q1");
         assert_eq!(serde_json::from_value::<Notification>(v).unwrap(), n);
+    }
+
+    #[test]
+    fn a_snapshot_carries_hub_level_notifications_only_when_there_are_some() {
+        let hub = json!({
+            "machine": "m", "hub_id": "h", "run_id": "r", "started_ms": 1, "version": "0"
+        });
+        let bare = json!({"type": "snapshot", "hub": hub, "seq": 1, "sessions": []});
+        let msg = serde_json::from_value::<ServerMsg>(bare).unwrap();
+        assert_eq!(
+            serde_json::to_value(&msg).unwrap().get("notifications"),
+            None
+        );
+        let ServerMsg::Snapshot {
+            hub, seq, sessions, ..
+        } = msg
+        else {
+            panic!("a snapshot")
+        };
+        let n = Notification {
+            id: "review-q1-0".into(),
+            session_id: "s".into(),
+            kind: NotificationKind::Review,
+            title: "t".into(),
+            text: "x".into(),
+            at_ms: 1,
+            question: None,
+            item_id: Some("q1".into()),
+            devices: Vec::new(),
+        };
+        let msg = ServerMsg::Snapshot {
+            hub,
+            seq,
+            sessions,
+            notifications: vec![n],
+        };
+        let v = serde_json::to_value(&msg).unwrap();
+        assert_eq!(v["notifications"][0]["id"], "review-q1-0");
+        assert_eq!(serde_json::from_value::<ServerMsg>(v).unwrap(), msg);
     }
 
     #[test]

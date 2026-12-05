@@ -359,6 +359,7 @@ mod tests {
             hub,
             seq: 1,
             sessions,
+            notifications: Vec::new(),
         }
     }
 

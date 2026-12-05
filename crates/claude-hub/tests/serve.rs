@@ -233,6 +233,7 @@ async fn a_new_client_gets_welcome_then_a_snapshot() {
         hub: info,
         seq,
         sessions,
+        ..
     }) = client.next().await
     else {
         panic!("not a snapshot");
@@ -2935,6 +2936,104 @@ async fn the_queue_survives_a_restart_and_follows_the_login() {
     let reply = post_item(&hub, "sess-9", "k", "problem", "a\nc").await;
     assert_eq!(reply["item"]["id"], json!("q1"));
     assert_eq!(reply["item"]["updates"], json!(1));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn review_notifications_survive_a_hub_restart_with_the_same_ids() {
+    use claude_hub::protocol::{NotificationKind, QueueMark};
+    let hub = start(Duration::from_secs(1)).await;
+    let mut device = Device::new(&hub).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        queue_hello("sess-1", "git@h:u/r.git"),
+        true,
+    )
+    .await;
+    let (mut ws, _) = device.login(&hub, None).await;
+    assert!(matches!(
+        next_msg(&mut ws).await,
+        ServerMsg::Snapshot { .. }
+    ));
+    post_item(&hub, "sess-1", "a", "decision", "one").await;
+    post_item(&hub, "sess-1", "b", "problem", "two").await;
+    let msgs = take(&mut ws, 4).await;
+    let ids: Vec<String> = msgs
+        .iter()
+        .filter_map(|m| match m {
+            ServerMsg::Event {
+                event: Event::Notification(n),
+                ..
+            } if n.kind == NotificationKind::Review => Some(n.id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, ["review-q1-0", "review-q2-0"]);
+    send(&mut ws, &send_mark("q2", QueueMark::Seen)).await;
+    next_queue_result(&mut ws).await;
+    drop(ws);
+
+    let Hub {
+        handle,
+        state_dir,
+        _dir,
+        ..
+    } = hub;
+    handle.stop().await;
+    let hub = start_in(_dir, state_dir, Duration::from_secs(1)).await;
+
+    // No session yet: the decision is in the snapshot at hub level, the seen problem isn't.
+    let (mut ws, _) = device.login(&hub, None).await;
+    let ServerMsg::Snapshot {
+        sessions,
+        notifications,
+        ..
+    } = next_msg(&mut ws).await
+    else {
+        panic!("not a snapshot");
+    };
+    assert!(sessions.is_empty());
+    let [n] = &notifications[..] else {
+        panic!("one hub-level notification, got {notifications:?}")
+    };
+    assert_eq!(
+        (n.id.as_str(), n.kind, n.item_id.as_deref()),
+        ("review-q1-0", NotificationKind::Review, Some("q1"))
+    );
+    assert_eq!(n.title, "Decision: title a");
+
+    // The poster's hello brings no second one; a new snapshot has it with the session.
+    post(
+        &hub.socket,
+        "/mod/hello",
+        queue_hello("sess-1", "git@h:u/r.git"),
+        true,
+    )
+    .await;
+    assert!(matches!(
+        next_msg(&mut ws).await,
+        ServerMsg::Event {
+            event: Event::SessionUpdated(_),
+            ..
+        }
+    ));
+    let (mut again, _) = device.login(&hub, None).await;
+    let ServerMsg::Snapshot {
+        sessions,
+        notifications,
+        ..
+    } = next_msg(&mut again).await
+    else {
+        panic!("not a snapshot");
+    };
+    assert!(notifications.is_empty());
+    let standing: Vec<&str> = sessions[0]
+        .notifications
+        .iter()
+        .map(|n| n.id.as_str())
+        .collect();
+    assert_eq!(standing, ["review-q1-0"]);
     hub.handle.stop().await;
 }
 

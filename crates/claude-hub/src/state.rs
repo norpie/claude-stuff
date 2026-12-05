@@ -35,6 +35,8 @@ pub const REMOVE_AFTER_MS: u64 = 60 * 60 * 1000;
 
 /// Notifications standing per session; past it the oldest is withdrawn.
 pub const NOTIFICATIONS_PER_SESSION: usize = 32;
+/// Review notifications standing for the whole hub; past it the oldest is withdrawn.
+pub const REVIEW_NOTIFICATIONS: usize = 32;
 pub const TURN_TEXT_MAX: usize = 300;
 pub const NOTIFY_TITLE_MAX: usize = 200;
 pub const NOTIFY_TEXT_MAX: usize = 4000;
@@ -153,6 +155,9 @@ pub struct State {
     command_changes: Vec<CommandInfo>,
     /// The sessions each device watches, by device id. Memory only.
     watches: BTreeMap<String, BTreeSet<String>>,
+    /// The standing review notifications, oldest first. The hub's, not a session's, so they
+    /// outlive their poster.
+    reviews: Vec<Notification>,
 }
 
 fn cut(text: &str, max: usize) -> String {
@@ -744,6 +749,7 @@ impl State {
             },
             command_changes: Vec::new(),
             watches: BTreeMap::new(),
+            reviews: Vec::new(),
         }
     }
 
@@ -1303,43 +1309,60 @@ impl State {
         Ok((id, out))
     }
 
-    /// Raises the review notification for a decision or problem in the session that posted it, for
-    /// every device, after withdrawing the item's standing one wherever it is (`replaced`). Nothing
-    /// is raised for other kinds or when the session is gone.
+    /// Raises the review notification for a decision or problem, for every device, after
+    /// withdrawing the item's standing one (`replaced`). Its id is `review-<item>-<updates>`, so a
+    /// restarted hub gives the same item version the same id. It stays whether or not its poster
+    /// is known. Nothing is raised for other kinds.
     pub fn review_raise(&mut self, item: &QueueItem, now: u64) -> Vec<Numbered> {
-        let mut out = Vec::new();
-        for s in self.sessions.values_mut() {
-            withdraw(s, &mut self.log, &mut out, "replaced", |n| {
-                n.item_id.as_deref() == Some(item.id.as_str())
-            });
-        }
+        let mut out = self.review_withdraw(&item.id, "replaced");
         let label = match item.kind {
             QueueKind::Decision => "Decision",
             QueueKind::Problem => "Problem",
             _ => return out,
         };
-        let Some(s) = self.sessions.get_mut(&item.session_id) else {
-            return out;
+        let n = Notification {
+            id: format!("review-{}-{}", item.id, item.updates),
+            session_id: item.session_id.clone(),
+            kind: NotificationKind::Review,
+            title: cut(&format!("{label}: {}", item.title), NOTIFY_TITLE_MAX),
+            text: cut(&item.lines.join("\n"), NOTIFY_TEXT_MAX),
+            at_ms: now,
+            question: None,
+            item_id: Some(item.id.clone()),
+            devices: Vec::new(),
         };
-        let mut n = new_notification(
-            s,
-            NotificationKind::Review,
-            cut(&format!("{label}: {}", item.title), NOTIFY_TITLE_MAX),
-            cut(&item.lines.join("\n"), NOTIFY_TEXT_MAX),
-            now,
-        );
-        n.item_id = Some(item.id.clone());
-        raise(s, &mut self.log, &mut out, n);
+        self.reviews.push(n.clone());
+        self.log.push(Event::Notification(n), &mut out);
+        while self.reviews.len() > REVIEW_NOTIFICATIONS {
+            let oldest = self.reviews.remove(0);
+            self.log.push(
+                Event::NotificationWithdrawn {
+                    session_id: oldest.session_id,
+                    notification_id: oldest.id,
+                    reason: "dropped".into(),
+                },
+                &mut out,
+            );
+        }
         out
     }
 
-    /// Withdraws the item's standing notification, wherever it is.
+    /// Withdraws the item's standing notification.
     pub fn review_withdraw(&mut self, item_id: &str, reason: &str) -> Vec<Numbered> {
         let mut out = Vec::new();
-        for s in self.sessions.values_mut() {
-            withdraw(s, &mut self.log, &mut out, reason, |n| {
-                n.item_id.as_deref() == Some(item_id)
-            });
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.reviews)
+            .into_iter()
+            .partition(|n| n.item_id.as_deref() == Some(item_id));
+        self.reviews = kept;
+        for n in gone {
+            self.log.push(
+                Event::NotificationWithdrawn {
+                    session_id: n.session_id,
+                    notification_id: n.id,
+                    reason: reason.to_string(),
+                },
+                &mut out,
+            );
         }
         out
     }
@@ -1466,10 +1489,26 @@ impl State {
                 }
             })
             .collect();
+        let mut sessions: Vec<SessionState> = sessions;
+        let mut loose = Vec::new();
+        for n in self
+            .reviews
+            .iter()
+            .filter(|n| device_id.is_none_or(|d| n.is_for(d)))
+        {
+            match sessions
+                .iter_mut()
+                .find(|s| s.info.session_id == n.session_id)
+            {
+                Some(s) => s.notifications.push(n.clone()),
+                None => loose.push(n.clone()),
+            }
+        }
         ServerMsg::Snapshot {
             hub: self.hub.clone(),
             seq: self.seq(),
             sessions,
+            notifications: loose,
         }
     }
 
@@ -3140,6 +3179,10 @@ mod tests {
         }
     }
 
+    fn reviews(st: &State) -> Vec<&str> {
+        st.reviews.iter().map(|n| n.id.as_str()).collect()
+    }
+
     #[test]
     fn a_decision_and_a_problem_raise_a_review_notification() {
         let mut st = state();
@@ -3149,6 +3192,7 @@ mod tests {
             panic!("one notification")
         };
         assert_eq!(n.kind, NotificationKind::Review);
+        assert_eq!(n.id, "review-q1-0");
         assert_eq!(n.item_id.as_deref(), Some("q1"));
         assert_eq!(
             (n.title.as_str(), n.text.as_str()),
@@ -3158,42 +3202,50 @@ mod tests {
         assert!(n.devices.is_empty() && n.question.is_none());
         let out = st.review_raise(&review_item("q2", QueueKind::Problem, "s1"), 6);
         assert_eq!(notes(&out)[0].title, "Problem: Ship it?");
-        assert_eq!(st.sessions["s1"].notifications.len(), 2);
-    }
-
-    #[test]
-    fn done_and_action_items_and_gone_sessions_raise_nothing() {
-        let mut st = state();
-        st.hello(hello("s1"), 0);
-        for (id, kind, session) in [
-            ("q1", QueueKind::Done, "s1"),
-            ("q2", QueueKind::Action, "s1"),
-            ("q3", QueueKind::Decision, "gone"),
-        ] {
-            assert!(
-                st.review_raise(&review_item(id, kind, session), 1)
-                    .is_empty()
-            );
-        }
+        assert_eq!(reviews(&st), ["review-q1-0", "review-q2-0"]);
         assert!(st.sessions["s1"].notifications.is_empty());
     }
 
     #[test]
-    fn a_re_raise_replaces_the_standing_notification_even_in_another_session() {
+    fn the_id_follows_the_item_version() {
+        let mut st = state();
+        let mut item = review_item("q1", QueueKind::Decision, "s1");
+        st.review_raise(&item, 1);
+        item.updates = 2;
+        let out = st.review_raise(&item, 2);
+        assert_eq!(withdrawn(&out), [("review-q1-0", "replaced")]);
+        assert_eq!(notes(&out)[0].id, "review-q1-2");
+        assert_eq!(reviews(&st), ["review-q1-2"]);
+    }
+
+    #[test]
+    fn done_and_action_items_raise_nothing_and_an_unknown_poster_is_kept() {
         let mut st = state();
         st.hello(hello("s1"), 0);
-        st.hello(hello("s2"), 0);
+        for (id, kind) in [("q1", QueueKind::Done), ("q2", QueueKind::Action)] {
+            assert!(st.review_raise(&review_item(id, kind, "s1"), 1).is_empty());
+        }
+        assert!(st.reviews.is_empty());
+        let out = st.review_raise(&review_item("q3", QueueKind::Decision, "gone"), 1);
+        assert_eq!(notes(&out).len(), 1);
+        assert_eq!(reviews(&st), ["review-q3-0"]);
+    }
+
+    #[test]
+    fn a_re_raise_replaces_the_standing_notification_even_for_another_session() {
+        let mut st = state();
         let first = st.review_raise(&review_item("q1", QueueKind::Decision, "s1"), 1);
         let old = notes(&first)[0].id.clone();
         let out = st.review_raise(&review_item("q1", QueueKind::Problem, "s2"), 2);
         assert_eq!(withdrawn(&out), [(old.as_str(), "replaced")]);
         assert_eq!(notes(&out).len(), 1);
-        assert!(st.sessions["s1"].notifications.is_empty());
-        assert_eq!(st.sessions["s2"].notifications.len(), 1);
+        assert_eq!(st.reviews.len(), 1);
+        assert_eq!(st.reviews[0].session_id, "s2");
         // An update that is no longer a decision or problem leaves none.
         let out = st.review_raise(&review_item("q1", QueueKind::Done, "s2"), 3);
         assert_eq!(withdrawn(&out).len(), 1);
         assert!(notes(&out).is_empty());
+        assert!(st.reviews.is_empty());
     }
 
     #[test]
@@ -3205,33 +3257,63 @@ mod tests {
         let id = notes(&out)[0].id.clone();
         let out = st.review_withdraw("q1", "seen");
         assert_eq!(withdrawn(&out), [(id.as_str(), "seen")]);
-        assert_eq!(st.sessions["s1"].notifications.len(), 1);
+        assert_eq!(reviews(&st), ["review-q2-0"]);
         assert!(st.review_withdraw("q1", "seen").is_empty());
     }
 
     #[test]
-    fn opened_keeps_review_notifications() {
+    fn opened_and_removal_keep_review_notifications() {
         let mut st = state();
         st.hello(hello("s1"), 0);
         st.notify("s1", "t", "x", 1).unwrap();
         st.review_raise(&review_item("q1", QueueKind::Decision, "s1"), 2);
         let out = st.opened("s1", 3).unwrap();
         assert_eq!(withdrawn(&out).len(), 1);
-        let left = &st.sessions["s1"].notifications;
-        assert_eq!(left.len(), 1);
-        assert_eq!(left[0].kind, NotificationKind::Review);
+        assert_eq!(reviews(&st), ["review-q1-0"]);
+        st.sessions.get_mut("s1").unwrap().info.connected = false;
+        st.sessions.get_mut("s1").unwrap().inactive_since_ms = Some(0);
+        let out = st.sweep(REMOVE_AFTER_MS);
+        assert!(
+            out.iter()
+                .any(|(_, e)| matches!(e, Event::SessionRemoved { .. }))
+        );
+        assert!(withdrawn(&out).is_empty());
+        assert_eq!(reviews(&st), ["review-q1-0"]);
     }
 
     #[test]
-    fn review_notifications_count_against_the_cap() {
+    fn review_notifications_are_capped_hub_wide() {
+        let mut st = state();
+        let mut last = Vec::new();
+        for i in 0..=REVIEW_NOTIFICATIONS {
+            let session = format!("s{}", i % 3);
+            last = st.review_raise(
+                &review_item(&format!("q{i}"), QueueKind::Problem, &session),
+                1,
+            );
+        }
+        assert_eq!(st.reviews.len(), REVIEW_NOTIFICATIONS);
+        assert_eq!(st.reviews[0].item_id.as_deref(), Some("q1"));
+        assert_eq!(withdrawn(&last), [("review-q0-0", "dropped")]);
+    }
+
+    #[test]
+    fn a_snapshot_puts_a_review_with_its_poster_or_at_hub_level() {
         let mut st = state();
         st.hello(hello("s1"), 0);
-        for i in 0..=NOTIFICATIONS_PER_SESSION {
-            st.review_raise(&review_item(&format!("q{i}"), QueueKind::Problem, "s1"), 1);
-        }
-        let left = &st.sessions["s1"].notifications;
-        assert_eq!(left.len(), NOTIFICATIONS_PER_SESSION);
-        assert_eq!(left[0].item_id.as_deref(), Some("q1"));
+        st.review_raise(&review_item("q1", QueueKind::Decision, "s1"), 1);
+        st.review_raise(&review_item("q2", QueueKind::Decision, "gone"), 1);
+        let ServerMsg::Snapshot {
+            sessions,
+            notifications,
+            ..
+        } = st.snapshot()
+        else {
+            unreachable!()
+        };
+        assert_eq!(sessions[0].notifications[0].id, "review-q1-0");
+        assert_eq!(notifications.len(), 1);
+        assert_eq!(notifications[0].id, "review-q2-0");
     }
 
     #[test]

@@ -46,8 +46,8 @@ use crate::history::Anchors;
 use crate::pairing::Fingerprint;
 use crate::protocol::{
     AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello, HubInfo,
-    ModEvent, ModReply, NotifyReply, NotifyRequest, QueueItem, QueueProject, ReviewAction,
-    ReviewReply, ReviewRequest, ServerMsg, StartInfo, UsageInfo,
+    ModEvent, ModReply, NotifyReply, NotifyRequest, QueueItem, QueueKind, QueueProject,
+    ReviewAction, ReviewReply, ReviewRequest, ServerMsg, StartInfo, UsageInfo,
 };
 use crate::state::{Numbered, State};
 use crate::title::TitleReader;
@@ -420,8 +420,17 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     };
     let found = addresses::detect(&config.addresses, addr.port()).await;
     let first_usage = usage::first(&usage).await;
+    let mut state = State::new(hub.clone());
+    for item in queue.items() {
+        let open = matches!(item.kind, QueueKind::Decision | QueueKind::Problem)
+            && item.seen_ms.is_none()
+            && item.cleared_ms.is_none();
+        if open {
+            state.review_raise(&item, item.updated_ms);
+        }
+    }
     let shared = Arc::new(Shared {
-        state: Mutex::new(State::new(hub.clone())),
+        state: Mutex::new(state),
         tx: broadcast::channel(BROADCAST_CAPACITY).0,
         titles: Mutex::new(HashMap::new()),
         poll_hold: config.poll_hold,

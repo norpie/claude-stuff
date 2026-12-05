@@ -168,7 +168,23 @@ fn agent_tree(agents: &[Agent], tz: &TimeZone, out: &mut Vec<String>) {
     walk(None, 0, &children, tz, out, &mut Vec::new());
 }
 
-fn board(hub: &HubInfo, seq: u64, sessions: &[SessionState], tz: &TimeZone) -> Vec<String> {
+fn standing_line(n: &Notification) -> String {
+    format!(
+        "  standing {} {} {} \"{}\"",
+        n.id,
+        kind_name(n),
+        short(&n.session_id),
+        one_line(&n.title, ROW_TEXT_CHARS)
+    )
+}
+
+fn board(
+    hub: &HubInfo,
+    seq: u64,
+    sessions: &[SessionState],
+    loose: &[Notification],
+    tz: &TimeZone,
+) -> Vec<String> {
     let mut out = vec![format!(
         "hub {}  {}  v{}  started {}  seq {seq}",
         hub.machine,
@@ -188,13 +204,7 @@ fn board(hub: &HubInfo, seq: u64, sessions: &[SessionState], tz: &TimeZone) -> V
         agent_tree(&s.agents, tz, &mut out);
         out.push(format!("  rows kept: {}", s.rows.len()));
         for n in &s.notifications {
-            out.push(format!(
-                "  standing {} {} {} \"{}\"",
-                n.id,
-                kind_name(n),
-                short(&n.session_id),
-                one_line(&n.title, ROW_TEXT_CHARS)
-            ));
+            out.push(standing_line(n));
         }
         for q in &s.questions {
             out.push(format!(
@@ -205,6 +215,7 @@ fn board(hub: &HubInfo, seq: u64, sessions: &[SessionState], tz: &TimeZone) -> V
             out.extend(question_detail(q));
         }
     }
+    out.extend(loose.iter().map(standing_line));
     out
 }
 
@@ -943,7 +954,12 @@ fn queue_lines(msg: &ServerMsg, tz: &TimeZone) -> Vec<String> {
 /// The lines to print for one message. `now_ms` stamps event lines.
 pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
     match msg {
-        ServerMsg::Snapshot { hub, seq, sessions } => board(hub, *seq, sessions, tz),
+        ServerMsg::Snapshot {
+            hub,
+            seq,
+            sessions,
+            notifications,
+        } => board(hub, *seq, sessions, notifications, tz),
         ServerMsg::Event {
             event: Event::Notification(n),
             ..
@@ -1881,6 +1897,7 @@ mod tests {
                 questions: vec![],
                 notifications: vec![],
             }],
+            notifications: Vec::new(),
         };
         assert_eq!(
             lines(&msg, T0, &TimeZone::UTC),
@@ -1905,7 +1922,7 @@ mod tests {
             version: "1".into(),
             features: Vec::new(),
         };
-        let out = board(&hub, 0, &[], &TimeZone::UTC);
+        let out = board(&hub, 0, &[], &[], &TimeZone::UTC);
         assert_eq!(out[1], "no sessions");
 
         let mut i = info();
@@ -2279,6 +2296,7 @@ mod tests {
             },
             seq: 0,
             sessions: vec![state, other],
+            notifications: Vec::new(),
         });
         let parse = |line: &str| known.parse(line, "c1").unwrap();
         assert_eq!(
@@ -2486,12 +2504,14 @@ mod tests {
                 questions: vec![],
                 notifications: vec![notification("notify")],
             }],
+            notifications: vec![notification("review")],
         };
         let out = lines(&msg, T0, &TimeZone::UTC);
-        assert_eq!(
-            out.last().unwrap(),
-            r#"  standing r1-n3 notify 01234567 "Fix bug""#
-        );
+        let standing: Vec<&String> = out.iter().filter(|l| l.contains("standing")).collect();
+        assert_eq!(standing.len(), 2);
+        assert_eq!(standing[0], r#"  standing r1-n3 notify 01234567 "Fix bug""#);
+        assert_eq!(standing[1], r#"  standing r1-n3 review 01234567 "Fix bug""#);
+        assert_eq!(out.last(), Some(standing[1]));
     }
 
     #[test]
