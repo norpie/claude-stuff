@@ -47,3 +47,9 @@ and this skill are shared by every repo and live in `/home/norpie/repos/claude/`
 `claude-config/`), linked from `~/.claude/`. Make changes in a worktree of
 the repo that holds the file (`git worktree add -b worktree-<name> .claude/worktrees/<name> main`) so the lead's
 `main` is left alone, commit there, and tell the user the branch to have that repo's lead merge.
+
+Name the worktree after the reviewed repo and the window's first and last local dates:
+`reflect-<repo>-<MM-DD>-to-<MM-DD>`, or `reflect-<repo>-<MM-DD>` for a single day (`reflect-tandem-11-30`,
+`reflect-claude-12-04-to-12-05`). The repo is the one whose sessions were reviewed, which differs from the repo
+holding the file when the shared files are changed after another repo's session. The branch is then
+`worktree-reflect-...`, so the period shows in the branch list and the merge.
