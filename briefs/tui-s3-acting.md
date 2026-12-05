@@ -303,3 +303,4 @@ the worker.
   - b1bd033's warning fires only when an effect with no session flushes inline while an app session
     exists, once per process. `claude-tui` has no tracing subscriber yet, so step 2 adds a log file.
 - 14:33 Coder started on step 1 (its worktree under `.claude/worktrees/`, reports to this agent).
+- Step 1 done by the coder (ef164a2 here, cherry-picked from its a71e08a): `claude_transcript::{commands, starts}`; `Waiting` and its two tests stay in the app; `Want::answered_by` made `pub`. 140 tests in `-p claude-app -p claude-transcript` before and after; lint clean; Android check unchecked (no rust-std for the target in the devshell).
