@@ -224,3 +224,19 @@ Steps 1–6 write code, so a `coder` builds them one at a time; step 7 is runs a
   board and 12-option form scroll tests pass with the workarounds gone. Not yet tested: `j`/`k` in the agent
   tree (now the `Tree`'s, through the context); sent with step 2. `root`'s doc comment landed above
   `vim_list_keys`; fixed in step 2.
+- 23:30 Step 2 done (1d362c4): the board is a `Table` (Project 16, Branch 16, Machine 9, State 8, Name 30;
+  wider widths put the table past a 110-column screen and its sideways scrollbar over the last row; Name
+  doesn't grow, since `Column` has a fixed width) with `row_tone` (waiting `Warning`, stale `Muted`); agent
+  rows are `  <type>`, blank, blank, `busy`/`idle`, description. The screen: main column padded `1 2 0 2`,
+  `gap 1 0`; `claude-tui` bold; a `FactLine` `N sessions · N ended · N open questions` (the last in
+  `Warning`); the hubs as one `FactLine`, sorted by machine (the board's hub order is a map's and flipped
+  between runs), `unreachable` in `Warning`, `refused` in `Destructive`; the empty board a centered pane
+  (`Nothing running` / `n new session`, `No hub paired` / `claude-tui pair '<payload>'`); the footer's hints
+  right (`enter open`, `n new session`, `ctrl+p commands`, `? keys`). The `Table` keeps its `│` column rules
+  and header rule, which the guide allows ("Column rules in a Table"). 179/179 three times, lint clean.
+  Test changes: `selected_row` trims the shell's indent before the `┃`; hub texts have one space (`testbox
+  connected`), the count line is `0 sessions · 1 ended`; `PROJECT` is the table's `Project` in
+  `answers.rs` and `session.rs`; the agent row no longer ends in `idle` (Name is last); the two-hubs test
+  reads both hubs on one line; the empty-board test reads the two centered lines. New:
+  `a_waiting_row_an_agent_row_and_the_footer_show`. `j`/`k` in the agent tree were already covered by
+  `the_tree_lists_agents_and_switching_changes_the_transcript`, which passes through `ListKeys`.
