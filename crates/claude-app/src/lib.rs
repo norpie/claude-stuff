@@ -283,6 +283,15 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// Opens a web link in the browser.
+#[tauri::command]
+async fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("only http and https links open".into());
+    }
+    notifier::open_url(&app, &url).await
+}
+
 #[tauri::command]
 fn take_link(link: State<'_, PendingLink>) -> Option<String> {
     link.0.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -397,6 +406,7 @@ pub fn run() {
             queue_opened,
             settings,
             set_settings,
+            open_url,
             take_link,
         ])
         .run(tauri::generate_context!())

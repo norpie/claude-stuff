@@ -197,7 +197,10 @@ const Queue = (() => {
   function linkNode(l) {
     const label = l.label || l.target;
     if (/^https?:\/\//i.test(l.target)) {
-      return h("a", { class: "q-link", href: l.target, target: "_blank", rel: "noopener" }, label);
+      return h("button", {
+        class: "q-link text-btn", style: "text-align: left", "data-url": l.target,
+        onclick: () => invoke("open_url", { url: l.target }).catch((e) => toast(String(e))),
+      }, label);
     }
     return h("div", { class: "q-link path" },
       l.label ? h("span", {}, l.label) : null, h("code", {}, l.target));

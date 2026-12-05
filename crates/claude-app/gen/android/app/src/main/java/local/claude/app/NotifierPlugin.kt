@@ -1,6 +1,9 @@
 package local.claude.app
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -12,6 +15,11 @@ import app.tauri.plugin.Plugin
 @InvokeArg
 class EventHandlerArgs {
   lateinit var handler: Channel
+}
+
+@InvokeArg
+class OpenArgs {
+  lateinit var url: String
 }
 
 /**
@@ -37,6 +45,23 @@ class NotifierPlugin(private val activity: Activity) : Plugin(activity) {
   fun cancel(invoke: Invoke) {
     Notices.cancel(activity, invoke.getArgs().getString("tag"))
     invoke.resolve()
+  }
+
+  /** Opens an http or https link in the user's browser; nothing else is opened. */
+  @Command
+  fun open(invoke: Invoke) {
+    val url = invoke.parseArgs(OpenArgs::class.java).url
+    val uri = Uri.parse(url)
+    if (uri.scheme != "http" && uri.scheme != "https") {
+      invoke.reject("only http and https links open")
+      return
+    }
+    try {
+      activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      invoke.resolve()
+    } catch (e: ActivityNotFoundException) {
+      invoke.reject("no app opens that link")
+    }
   }
 
   override fun onResume() {

@@ -34,6 +34,18 @@ pub async fn show<R: Runtime>(app: &AppHandle<R>, changes: Vec<Change>) {
     }
 }
 
+/// Opens a web link in the browser; the desktop only logs it.
+pub async fn open_url<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<(), String> {
+    log(&format!("open {url}"));
+    #[cfg(target_os = "android")]
+    return android::open(app, url).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(())
+    }
+}
+
 /// What the plugin reports.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 #[derive(Debug, PartialEq, serde::Deserialize)]
@@ -120,6 +132,17 @@ mod android {
                 }
             }
         }
+    }
+
+    pub async fn open<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<(), String> {
+        let notifier = app
+            .try_state::<Notifier<R>>()
+            .ok_or("the notifier isn't running")?;
+        notifier
+            .0
+            .run_mobile_plugin_async::<()>("open", serde_json::json!({ "url": url }))
+            .await
+            .map_err(|e| e.to_string())
     }
 
     pub async fn show<R: Runtime>(app: &AppHandle<R>, change: &Change) {
