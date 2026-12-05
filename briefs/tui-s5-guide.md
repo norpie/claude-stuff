@@ -255,3 +255,32 @@ Steps 1–6 write code, so a `coder` builds them one at a time; step 7 is runs a
   sooner); viewport strings `┃   n4 line 1`; `answers.rs` reads `┃` for `▌`. New headless test: the card's
   fill rows and text offset, a reply's heading bold on the base, the bar's colour following focus. A blank
   row inside a reply is now the two-cell indent, not empty.
+- 00:40 Step 4 done (8914524): the session screen is the guide's shell. The sidebar on the left holds the
+  session's name bold, a `FactLine` (project · branch · machine · state), the `cleared: o opens the new
+  session` line under it when cleared, `Agents` bold and the `Tree`. The main column holds the transcript,
+  then the prompt `TextArea` (`rows 1`, `max_rows 6`, `submit_on_enter` while the menu is closed,
+  `on_submit` sends, the footer a `FactLine` `main · idle`, the send failure as its `error` `Not sent ·
+  <reason>`, cleared on the next edit), then the footer: the transcript's place (`following` / `line x/y`,
+  queued, the older-history text) muted at the left, the hints at the right by focus (transcript: `i
+  message  s stop  tab pane  esc board  ? keys`; tree: `enter show`; box: `enter send  alt+enter new line
+  esc leave`). The `(focused)` titles and the head line went.
+  - The `/` menu is `Suggestions` on the box's wrapper. Enter completes `/name ` (or sends when the box
+    already holds it). Esc closes the menu until the text changes, and a second Esc leaves the box.
+    `slash_menu.rs` keeps only `query_of` and `item`. The menu no longer matches on a command's
+    description, since `fuzzy` ranks labels only. `Loading commands…` and `No commands` show in the box's
+    footer.
+  - The answer modal has hints at the left (`enter send  esc close`) and `Cancel` / `Send answer` at the
+    right, and `on_submit` sends.
+  - Off-spec: no waiting tone in the tree (the store has no per-agent question state); the state words are
+    in the box's footer rather than the sidebar's line.
+  - 171/171 for the coder, and three runs of mine on the branch passed 171/171 each.
+  - Test changes: the tests run at 160 columns; toasts became the box's error (the hub-down test checks it
+    shows and clears); `Transcript` and `(focused)` became `Agents` and the footer hints;
+    `tab_completes_from_the_menu` became `enter_completes_from_the_menu`; answer tests take one more Tab
+    to reach `Send answer` past `Cancel`. New: `the_menu_ranks_a_prefix_first_and_esc_closes_it`.
+  - **Unexplained:** mid-step the coder saw the session screen hang, with 43 tests timing out at 30 s. A
+    bisect by removing parts didn't isolate it: without the box footer and `max_rows` it passed, but the
+    committed code has both and passes. The coder restored a backed-up version and the hang went; the cause
+    wasn't found. It's to be watched in the remaining steps and the real run.
+  - Headless captures at 160x45 (box with a draft, `/con` menu, answer modal) are in
+    `/tmp/s5step2/cap.txt`. The menu floats above the box as wide as it, with the description at the right.
