@@ -179,9 +179,22 @@ impl Graph {
                 });
             }
         }
-        while matches!(self.lanes.last(), Some(None)) {
-            self.lanes.pop();
+        // Squeeze out the free columns: each lane moves left over the gaps, and the row's lower
+        // half draws the shift as a diagonal.
+        let mut moved_to = vec![0u16; self.lanes.len()];
+        let mut next = 0;
+        for (i, lane) in self.lanes.iter().enumerate() {
+            if lane.is_some() {
+                moved_to[i] = next;
+                next += 1;
+            }
         }
+        for s in &mut down {
+            if self.lanes.get(s.to as usize).is_some_and(Option::is_some) {
+                s.to = moved_to[s.to as usize];
+            }
+        }
+        self.lanes.retain(Option::is_some);
 
         let width = up
             .iter()
@@ -392,8 +405,8 @@ mod tests {
             commit("a", &[]),
             commit("z", &[]),
         ]);
-        assert_eq!(r[4].col, 1);
-        assert_eq!(r[4].up, vec![seg(1, 1, 1)]);
+        assert_eq!(r[4].col, 0);
+        assert_eq!(r[4].up, vec![seg(0, 0, 1)]);
     }
 
     #[test]
@@ -406,8 +419,9 @@ mod tests {
         ]);
         assert_eq!(r[1].col, 2);
         assert_eq!(r[1].down, vec![seg(0, 0, 0), seg(1, 1, 1), seg(2, 1, 2)]);
-        assert_eq!(r[3].col, 1);
-        assert_eq!(r[3].up, vec![seg(1, 1, 1)]);
+        assert_eq!(r[2].down, vec![seg(1, 0, 1)]);
+        assert_eq!(r[3].col, 0);
+        assert_eq!(r[3].up, vec![seg(0, 0, 1)]);
     }
 
     #[test]
@@ -419,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn a_gap_is_reused() {
+    fn a_gap_is_closed_up_and_a_new_tip_goes_after_the_last_lane() {
         let r = rows(&[
             commit("p", &["pp"]),
             commit("q", &["qq"]),
@@ -429,9 +443,63 @@ mod tests {
         ]);
         assert_eq!(r[1].col, 1);
         assert_eq!(r[2].col, 0);
-        assert_eq!(r[3].col, 0);
-        assert_eq!(r[3].up, vec![seg(1, 1, 1)]);
+        assert_eq!(r[2].down, vec![seg(1, 0, 1)]);
+        assert_eq!(r[3].col, 1);
+        assert_eq!(r[3].up, vec![seg(0, 0, 1)]);
         assert_eq!(r[3].width, 2);
+    }
+
+    #[test]
+    fn a_branch_ending_left_of_a_long_line_shifts_it_to_column_zero() {
+        let r = rows(&[
+            commit("x", &["xx"]),
+            commit("y", &["yy"]),
+            commit("xx", &[]),
+            commit("yy", &["y2"]),
+            commit("y2", &[]),
+        ]);
+        assert_eq!(r[2].col, 0);
+        assert_eq!(r[2].down, vec![seg(1, 0, 1)]);
+        assert_eq!(r[3].col, 0);
+        assert_eq!(r[3].color, 1);
+        assert_eq!(r[3].up, vec![seg(0, 0, 1)]);
+        assert_eq!(r[3].down, vec![seg(0, 0, 1)]);
+        assert_eq!((r[4].col, r[4].width), (0, 1));
+    }
+
+    fn merge_then_shift() -> Vec<GitCommit> {
+        vec![
+            commit("m", &["b", "f"]),
+            commit("t", &["tt"]),
+            commit("f", &[]),
+            commit("b", &[]),
+            commit("tt", &[]),
+        ]
+    }
+
+    #[test]
+    fn a_closing_second_parent_lane_shifts_the_lanes_right_of_it() {
+        let r = rows(&merge_then_shift());
+        assert_eq!(r[1].col, 2);
+        assert_eq!(r[2].col, 1);
+        assert_eq!(r[2].down, vec![seg(0, 0, 0), seg(2, 1, 2)]);
+        assert_eq!(r[3].col, 0);
+        assert_eq!(r[3].down, vec![seg(1, 0, 2)]);
+        assert_eq!(r[4].col, 0);
+        assert_eq!(r[4].color, 2);
+        assert_eq!(r[4].up, vec![seg(0, 0, 2)]);
+    }
+
+    #[test]
+    fn a_page_boundary_right_after_a_shift_changes_nothing() {
+        let cs = merge_then_shift();
+        let whole = rows(&cs);
+        for cut in 1..cs.len() {
+            let mut g = Graph::default();
+            let mut paged = g.add(&cs[..cut]);
+            paged.extend(g.add(&cs[cut..]));
+            assert_eq!(paged, whole, "cut at {cut}");
+        }
     }
 
     #[test]
