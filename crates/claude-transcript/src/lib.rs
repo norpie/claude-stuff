@@ -1,7 +1,9 @@
 //! What a client shows of a session: its rows folded into transcript items, the typed slash
 //! commands, and where a command stands. Shared by the phone app and the terminal client.
 
+pub mod commands;
 pub mod slash;
+pub mod starts;
 pub mod transcript;
 
 use claude_hub::protocol::CommandStatus;

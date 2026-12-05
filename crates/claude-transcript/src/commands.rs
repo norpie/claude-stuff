@@ -5,10 +5,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::{CommandState, slash};
 use claude_hub::protocol::{Action, ClientMsg, CommandInfo, CommandStatus, PromptImage};
-use claude_transcript::{CommandState, slash};
 
-use claude_transcript::transcript::{Item, Via};
+use crate::transcript::{Item, Via};
 
 /// The longest text the hub takes (`claude_hub::state::COMMAND_TEXT_MAX`, behind the library's
 /// `server` feature).

@@ -217,18 +217,13 @@
     agent tree, finished agents folded; `SessionView.cleared_to` (via `view_of`), `HubView.features`; `SessionView.tree` with every agent, the model and context; an agent
     that reported but waits on a shell counts as running; `SessionView.spend`, `AgentView.spend`); routes `ServerMsg::History` to its conversation, `unknown_row`
     retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes. `SessionView.cwd`. `HubBoard::live_projects` (project ids with a live session).
-  - `src/commands.rs`: each session's commands (this app's from sending, every client's from
-    `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
-    reconnect. `check_prompt` (image limits) and `prompt_row_text`; `prompt_image` (a data URL) and `Action::Stop`. `place` also marks a `Slash` row;
-    `Item::Command.slash` is the event text of a prompt that is a command line.
-  - `src/starts.rs`: starting sessions: `Waiting` (requests the hub answers to this app alone, matched to
-    replies by what they echo), `Starts` (this app's starts on one hub, sent again on a login to the same hub
-    run, `lost` after a restart), `StartView` (with `on_board`).
+  - `src/starts.rs`: `Waiting` (requests the hub answers to this app alone, handed their replies over tokio
+    `oneshot`s); re-exports `claude_transcript::starts` (`Want`, `Starts`, `StartView`).
   - `src/usage.rs`: plan usage from the hubs: `Reading` (a hub's last `UsageInfo`, its `fetched_at` and weekly
     reset read out), `choose` (the freshest reading per account, accounts told apart by the weekly reset time;
     each hub's role: shown, older, ended, unavailable, unheard) into `UsageView`.
   - `src/hubs.rs` also has `markdown_html` (Markdown to HTML for the page; raw HTML shown as text, links and images reduced to their text).
-  - `src/slash.rs` and `src/transcript.rs` are re-exported from `claude-transcript` (`pub use claude_transcript::{slash, transcript}` in `lib.rs`); `commands.rs` keeps the commands' list and takes `CommandState` from it.
+  - `slash`, `transcript` and `commands` are re-exported from `claude-transcript` (`pub use claude_transcript::{commands, slash, transcript}` in `lib.rs`).
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
     the default network, and the logcat lines (tag `claude-app`).
@@ -295,7 +290,14 @@
     `NotifierPlugin.kt`, `NotifierPlugin.open` (a URL in the browser), channel `review` in `Notices.kt`, `AnswerReceiver.kt` (a button or reply: "Sending…", then to Rust; with no Rust side in
     the process, "Open the app to answer"); `MainActivity` asks `POST_NOTIFICATIONS` once; the manifest's
     permission and receiver.
-- `crates/claude-transcript/`: what a client shows of a session, shared by `claude-app` and `claude-tui` (lib; depends on `claude-hub` without its `server` feature). `CommandState` (in `src/lib.rs`, with `From<CommandStatus>`), and the two modules moved out of `claude-app` unchanged:
+- `crates/claude-transcript/`: what a client shows of a session, shared by `claude-app` and `claude-tui` (lib; depends on `claude-hub` without its `server` feature). `CommandState` (in `src/lib.rs`, with `From<CommandStatus>`), and the modules moved out of `claude-app` unchanged:
+  - `src/commands.rs`: each session's commands (this app's from sending, every client's from
+    `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
+    reconnect. `check_prompt` (image limits), `check_text`, `prompt_row_text`, `waiting_prompts`. `place` also
+    marks a `Slash` row; `Item::Command.slash` is the event text of a prompt that is a command line.
+  - `src/starts.rs`: `Want` (a request whose reply goes to this client alone: `answered_by` its reply, `msg`),
+    `Starts` (own starts on one hub, sent again on a login to the same hub run, `lost` after a restart),
+    `StartView` (with `on_board`), `StartState`.
   - `src/slash.rs`: typed command lines (`parse`, `line`) and their event text (`describe`: the `/` menu's
     built-ins, "Ran /<name>" otherwise). Only the main conversation turns a typed `/word` into an event.
   - `src/transcript.rs`: rows per conversation and the page's transcript items (tool pairing, agent reports,

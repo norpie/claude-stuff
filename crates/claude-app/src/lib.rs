@@ -2,7 +2,7 @@
 //! `mobile_entry_point`; `src/main.rs` runs the same app on the desktop.
 
 pub mod board;
-pub mod commands;
+pub use claude_transcript::commands;
 pub mod git;
 pub mod hubs;
 pub mod keepalive;
