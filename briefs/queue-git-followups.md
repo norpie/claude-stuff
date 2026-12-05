@@ -165,3 +165,11 @@ leaves `review` posts; unit tests, and `a_hub_restart_neither_reposts_nor_cancel
 `tests/hubs.rs` (post seen once as `<hub>/review-<item>-0`, hub stopped and restarted on the same port and
 state dir, after the reconnect and the `Queue`: no change queued). The test pins the clock at 12:00, since
 the default quiet window held the post at 04:00. 746 pass, lint clean (coder's run). Reviewed.
+
+### Step 3 (coder)
+
+`529b6a3`: `Held` in `<data>/held.json` (`{count, inside}`, saved on each change, a write on entering the
+window only when `inside` flips), `tick(.., Option<usize>)`, `HubQueue::loaded()`, `quiet_tick` passing `None`
+until some hub's queue has arrived; test `a_held_count_survives_an_app_restart_and_waits_for_the_queue` (held
+at 23:00, a new `Hubs` on the same dir, a tick at 09:00 before the reconnect posts nothing, after it "1 item
+to review"). 749 pass, lint clean (coder's run). Reviewed.
