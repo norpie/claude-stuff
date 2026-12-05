@@ -248,3 +248,47 @@ as Tauri's build writes it) and `e0d2a7c` (`ui/queue.js`: the home section under
 `takeLink` for `claude-app://queue`). 690 pass, lint clean, `node --check` clean, APK built from the
 committed tree (coder's run; no file in its worktree newer than the APK, its `ui/` the same as mine).
 Reviewed. Open from the coder: whether an `https` link with `target=_blank` leaves the WebView on Android.
+
+### Phone run 1, from 02:42 (Note20, APK of `e0d2a7c`)
+
+Temp hub `/tmp/queue-s2` (the coder's debug build, copied; `127.0.0.1:47972` reached through `adb reverse`,
+own socket, state dir and config, machine `q2box`; logs `hub.log`, `logcat.log`), the app's data cleared
+(`pm clear`) and paired by typing the payload (the keyboard's space after `?` removed as notify2-s3 did).
+A haiku session in my tmux (`tmux-me.sock`) in `/tmp/queue-s2/root/proj` (a `.git` written by hand with
+origin `git@github.com:example/queue-app-test.git`; git commands in `/tmp` are refused by this worktree's
+isolation), the worktree's mod 0.10.0, user's mod off. Screenshots `/tmp/queue-s2/shots/NN-*.png`. DND
+was on (`zen_mode` 1): turned off for the run. Setup logged `quiet hours use the zone Europe/Brussels`, the
+phone's zone (jiff's system zone read right; the `getprop` fallback wasn't needed).
+
+- **Post and notify** (02:44): quiet hours switched off first (the default window 23:00–08:00 held at
+  02:42). Four posts: decision `ship` (options yes/wait, default yes), problem `flaky`, done `s1` with an
+  https and a path link, action `phone`. Two notifications posted on channel `review` (`dumpsys
+  notification`), none for done or action.
+- **Section** (`10-home-section`): under "Waiting on you", "To review 4", kind tags, project
+  `queue-app-test`, title, first line, age. Bug: a stray "null" line under the list (and on the item
+  screen): `replaceChildren` writes a null part out as text. Fixed in `b304e76`.
+- **Answer** (02:45, `11`, `12`): the decision's screen shows lines, default, the two options, the text
+  field. Tapping "wait": the hub routed it to the session, which read `The user answered your review item
+  ship ("Ship the build tonight?"): wait` (title quoted plainly: the hub fix holds); the item cleared, its
+  notification cancelled 0.4 s later.
+- **Swipes** (02:45): right on `flaky` marked it seen (`queue q2 seen`, its notification cancelled); left
+  on `s1` sent it to the back (`queue q3 back`, it moved below `phone`). `15-swiping-back`, caught mid-swipe:
+  the amber layer shows but its "To the back" label sat under the row on the left; fixed in `b304e76`.
+- **Open list** (`18`): `phone` swiped seen went to "Open (1)"; Done there gave `queue q4 done`.
+- **History** (`19`): the three cleared items, newest first, with "done by phone (SM-N986B)", "seen",
+  "answered “wait”".
+- **Update** (02:46): a post on key `flaky` with a second line came back unseen with the new line marked
+  NEW (`23`). Bug: no update count shown (`updates > 1` where `updates` counts updates); fixed in
+  `b304e76` with the time of the last one, and rows now show the age of the last update.
+- **Notification opens its item** (02:47): tapping "Decision: Which logo for the app?" in the shade opened
+  `#item/<hub>/q5` (`21`). Android's back from there leaves the app (no history), as for session links.
+- **Greyed decision and start link** (02:48, `24`, `25`, `26`): with the session `/exit`ed the form is
+  greyed with "No session of queue-app-test on q2box" and "Start a session there ›", which opened the
+  project screen (`#new/<hub>/p/0/proj`); Continue resumed the session (in the hub's tmux).
+- **Answer by text after the resume** (02:49): the deep link `claude-app://queue/<hub>/q5` (by `am start`)
+  opened the item, now enabled; "square one please" typed and sent reached the resumed session as its
+  prompt.
+- **External link** (02:51, `35`): tapping `https://example.com/report` loaded it inside the app's WebView,
+  replacing the app; Back reloaded the app at home. Step 7 added for it.
+- I set the Note20's `screen_off_timeout` to 600000 without reading the old value first; to restore by
+  hand if it matters (noted under Open).
