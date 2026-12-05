@@ -1,6 +1,7 @@
 //! The hubs this device is paired with: their saved credentials and the connections to them.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -114,29 +115,43 @@ pub fn load_all(dir: &Path, board: &SharedBoard) -> (Vec<Client>, Vec<String>) {
     (clients, errors)
 }
 
-/// The board the hub tasks write and the signal the screen reads it from.
+/// The board the hub tasks write and a revision the screen reads to know it changed.
 ///
-/// Writes go through one mutex and reach the signal with `set`: tuidom's `Signal::update` takes the
-/// value out while its closure runs, and a concurrent `update` from another thread in that window is
-/// dropped, which lost one hub's snapshot when two answered at once.
+/// The board stays in the mutex and the signal carries only a counter, `set` after the guard is
+/// dropped: setting a signal runs its readers on the spot, and a reader that takes the mutex while
+/// the writer still holds it, with the writer waiting for tuidom's runtime lock, is a deadlock. Writes
+/// reach the signal with `set` and never `Signal::update`: it takes the value out while its closure
+/// runs, and a concurrent `update` from another thread in that window is dropped, which lost one
+/// hub's snapshot when two answered at once.
 #[derive(Clone)]
 pub struct SharedBoard {
     board: Arc<Mutex<Board>>,
-    signal: Signal<Board>,
+    revision: Signal<u64>,
+    counter: Arc<AtomicU64>,
 }
 
 impl SharedBoard {
-    pub fn new(signal: Signal<Board>) -> SharedBoard {
+    pub fn new(revision: Signal<u64>) -> SharedBoard {
         SharedBoard {
-            board: Arc::new(Mutex::new(signal.get())),
-            signal,
+            board: Arc::new(Mutex::new(Board::default())),
+            revision,
+            counter: Arc::new(AtomicU64::new(0)),
         }
     }
 
     pub fn change(&self, f: impl FnOnce(&mut Board)) {
-        let mut board = self.board.lock().unwrap_or_else(|e| e.into_inner());
-        f(&mut board);
-        self.signal.set(board.clone());
+        {
+            let mut board = self.board.lock().unwrap_or_else(|e| e.into_inner());
+            f(&mut board);
+        }
+        let n = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
+        self.revision.set(n);
+    }
+
+    /// Reads the board, depending on the revision. `f` must not touch a signal.
+    pub fn read<R>(&self, f: impl FnOnce(&Board) -> R) -> R {
+        self.revision.get();
+        f(&self.board.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
 

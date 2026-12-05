@@ -299,8 +299,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
 /// The app: loads the hubs saved in `dir`, connects to each and shows their board.
 pub fn root(dir: PathBuf) -> View {
     install_theme(Theme::default());
-    let board = state(Board::default());
-    let shared = hubs::SharedBoard::new(board);
+    let shared = hubs::SharedBoard::new(state(0u64));
     let sessions = hubs::SharedSessions::new(state(0u64));
     let (clients, _errors) = hubs::load_all(&dir, &shared);
     let links: Arc<Vec<Link>> = Arc::new(
@@ -319,23 +318,35 @@ pub fn root(dir: PathBuf) -> View {
     });
 
     let tz = Arc::new(TimeZone::system());
-    let lines = derived(move || board.with(board_lines));
+    let lines = derived({
+        let board = shared.clone();
+        move || board.read(board_lines)
+    });
     let count = derived(move || lines.with(Vec::len));
     let selected = state(0usize);
     // The selection is clamped where it is read, so a board that shrinks never leaves it past the end.
     let sel = derived(move || selected.get().min(count.get().saturating_sub(1)));
-    let hub_ids = derived(move || board.with(|b| b.hubs().count()));
-    // An item is keyed by its text, so a hub whose status changes is mounted again with the new line.
-    let hub_texts = derived(move || {
-        board.with(|b| {
-            b.hubs()
-                .map(|(id, hub)| (id.to_string(), hub_text(&hub.machine, &hub.status, &tz)))
-                .collect::<Vec<_>>()
-        })
+    let hub_ids = derived({
+        let board = shared.clone();
+        move || board.read(|b| b.hubs().count())
     });
-    let title = derived(move || {
-        let ended = board.with(Board::ended_count);
-        lines.with(|l| title_text(session_count(l), ended))
+    // An item is keyed by its text, so a hub whose status changes is mounted again with the new line.
+    let hub_texts = derived({
+        let board = shared.clone();
+        move || {
+            board.read(|b| {
+                b.hubs()
+                    .map(|(id, hub)| (id.to_string(), hub_text(&hub.machine, &hub.status, &tz)))
+                    .collect::<Vec<_>>()
+            })
+        }
+    });
+    let title = derived({
+        let board = shared.clone();
+        move || {
+            let ended = board.read(Board::ended_count);
+            lines.with(|l| title_text(session_count(l), ended))
+        }
     });
     let empty = derived(move || empty_text(hub_ids.get(), count.get()).to_string());
 
