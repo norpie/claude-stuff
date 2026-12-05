@@ -720,8 +720,9 @@ impl Starter {
         }
     }
 
-    /// The screen's lines and the one the selection is on.
-    fn lines(&self) -> (Vec<Vec<Span>>, usize) {
+    /// The list's lines, the one the selection is on, and the lines kept under the list (the new
+    /// folder's name, the note and the starts), which stay on screen however long the list is.
+    fn lines(&self) -> (Vec<Vec<Span>>, usize, Vec<Vec<Span>>) {
         self.sessions.revision().get();
         let plain = SpanStyle::default();
         let dim = SpanStyle::default().color(Color::var("--muted-foreground"));
@@ -772,7 +773,7 @@ impl Starter {
             }
             Stage::Browse | Stage::Form => {
                 let (Some(h), Some(root)) = (hub.as_deref(), self.root.get()) else {
-                    return (out, 0);
+                    return (out, 0, Vec::new());
                 };
                 let path = self.path.get();
                 let here = if path.is_empty() {
@@ -854,13 +855,16 @@ impl Starter {
                         }
                     }
                 }
-                if let Some(name) = self.naming.get() {
-                    out.push(line(
-                        format!("New folder: {name}_   Enter makes it, Esc cancels"),
-                        plain.clone(),
-                    ));
-                }
             }
+        }
+        let list_end = out.len();
+        if matches!(stage, Stage::Browse | Stage::Form)
+            && let Some(name) = self.naming.get()
+        {
+            out.push(line(
+                format!("New folder: {name}_   Enter makes it, Esc cancels"),
+                plain.clone(),
+            ));
         }
         let note = self.note.get();
         if !note.is_empty() {
@@ -905,7 +909,8 @@ impl Starter {
                 }
             }
         }
-        (out, at)
+        let tail = out.split_off(list_end);
+        (out, at, tail)
     }
 
     pub fn view(&self) -> View {
@@ -918,13 +923,16 @@ impl Starter {
         let window = {
             let this = this.clone();
             derived(move || {
-                let (lines, at) = this.lines();
-                let height = usize::from(this.size.get().1);
-                let top = window_top(at, height);
+                let (lines, at, tail) = this.lines();
+                let height = usize::from(this.size.get().1).max(1);
+                let body = height.saturating_sub(tail.len()).max(height.min(3));
+                let top = window_top(at, body);
                 lines
                     .into_iter()
                     .skip(top)
-                    .take(height.max(1))
+                    .take(body)
+                    .chain(tail)
+                    .take(height)
                     .collect::<Vec<_>>()
             })
         };
