@@ -207,3 +207,12 @@ the hub's prompt quoting the title plainly; 675 tests pass, lint clean (coder's 
 the hub's machine is `hub_machine` (the flattened item already has `machine`, the poster's); one in-flight
 slot per item; `sending_answer` keeps no text; a seen non-action goes straight to history; `has_item` for
 step 3; history keeps an item cleared exactly 48 h ago.
+
+### Step 2 (coder)
+
+`8d78fc0`: `settings.rs` (`Settings`, `Quiet` with `new`/`contains`, `parse_time`, `Held` with `hold`/`tick`),
+`notifications.rs` (kind `review`, the queue link, the `hold` argument of `apply`, `count_post`,
+`QUIET_TAG`); `hubs.rs` passes a hold that never holds until step 3. 687 pass, lint clean (coder's run).
+Reviewed. Its choices: only two-digit `HH:MM`; an unreadable time in the file reads as never; `count_post`
+leaves `at_ms` 0 for the caller; the first tick outside resets the held count even when nothing is posted;
+`looking` wins over `hold`; `Settings::save` returns its error for the caller to log.
