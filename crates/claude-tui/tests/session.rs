@@ -367,3 +367,24 @@ async fn the_trees_right_and_left_walk_to_a_child_and_back() {
     wait_for(&mut h, "(focused)", false).await;
     hub.handle.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_agent_label_is_cut_before_the_transcript() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    hub.events(
+        "s1",
+        json!([{"type": "agent", "id": "a1", "agent_type": "general-purpose",
+                "description": "Run date and report back on everything", "status": "running"}]),
+    )
+    .await;
+    wait_for(&mut h, "general-purp", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "the board is fixed", true).await;
+    let screen = h.screen();
+    let line = screen
+        .lines()
+        .find(|l| l.contains("general-purpose"))
+        .unwrap();
+    assert!(!line.contains("everything"), "{screen}");
+    hub.handle.stop().await;
+}

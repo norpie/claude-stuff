@@ -31,7 +31,7 @@ use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
 use crate::sessions::TreeRow;
 use crate::toasts::Toasts;
-use crate::ui::{bold, column, fixed, grow, muted, state_word};
+use crate::ui::{bold, cell, column, fixed, grow, muted, state_word};
 use crate::viewport::Viewport;
 
 /// The tree's id for the session's own conversation.
@@ -456,7 +456,13 @@ impl Session {
             });
         }
         let multi = q.multi_select;
-        let (header, question) = (state(q.header.clone()), state(q.question.clone()));
+        // With one question its header is the modal's title already.
+        let shown_header = if form.questions().len() == 1 {
+            String::new()
+        } else {
+            q.header.clone()
+        };
+        let (header, question) = (state(shown_header), state(q.question.clone()));
         let labels: Vec<String> = q.options.iter().map(option_text).collect();
         let mut radio = labels.clone();
         radio.push("Other".to_string());
@@ -1211,7 +1217,7 @@ fn nodes_from(rows: &[TreeRow], at: &mut usize, depth: usize) -> Vec<TreeNode> {
         }
         *at += 1;
         nodes.push(
-            TreeNode::new(node_id(row), tree_text(row)).with_children(nodes_from(
+            TreeNode::new(node_id(row), tree_label(row, depth)).with_children(nodes_from(
                 rows,
                 at,
                 depth + 1,
@@ -1219,6 +1225,12 @@ fn nodes_from(rows: &[TreeRow], at: &mut usize, depth: usize) -> Vec<TreeNode> {
         );
     }
     nodes
+}
+
+/// The label cut to end two cells short of the pane, after the Tree's marker and indent.
+fn tree_label(row: &TreeRow, depth: usize) -> String {
+    let room = TREE_WIDTH.saturating_sub(2 + 2 + 2 * depth).max(1);
+    cell(&tree_text(row), room).trim_end().to_string()
 }
 
 fn tree_text(row: &TreeRow) -> String {

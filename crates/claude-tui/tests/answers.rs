@@ -409,3 +409,16 @@ async fn moving_focus_below_the_fold_scrolls_the_option_into_view() {
     reply_of(held).await;
     hub.handle.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_single_question_shows_its_header_once() {
+    let (hub, _dir, mut h, _held) = board_with_question(colour()).await;
+    open_panel(&mut h).await;
+    let screen = h.screen();
+    // The transcript behind the modal has its own copy, marked with a bar.
+    let in_modal = screen
+        .lines()
+        .filter(|l| l.contains("Colour") && !l.contains('▌'));
+    assert_eq!(in_modal.count(), 1, "{screen}");
+    hub.handle.stop().await;
+}
