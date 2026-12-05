@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use crate::protocol::{
     Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, Block, CommandInfo, CommandStatus,
     Ended, Event, EventBatch, Hello, HubInfo, ModCommand, ModEvent, Notification, NotificationKind,
-    NotificationQuestion, OpenQuestion, QuestionOutcome, QuestionSide, Role, Row, ServerMsg,
-    SessionInfo, SessionState, SlashCommand, SpendInfo,
+    NotificationQuestion, OpenQuestion, QuestionOutcome, QuestionSide, QueueItem, QueueKind,
+    QueueProject, Role, Row, ServerMsg, SessionInfo, SessionState, SlashCommand, SpendInfo,
 };
 
 pub const ROWS_PER_CONVERSATION: usize = 200;
@@ -1301,13 +1301,78 @@ impl State {
         Ok((id, out))
     }
 
+    /// Raises the review notification for a decision or problem in the session that posted it, for
+    /// every device, after withdrawing the item's standing one wherever it is (`replaced`). Nothing
+    /// is raised for other kinds or when the session is gone.
+    pub fn review_raise(&mut self, item: &QueueItem, now: u64) -> Vec<Numbered> {
+        let mut out = Vec::new();
+        for s in self.sessions.values_mut() {
+            withdraw(s, &mut self.log, &mut out, "replaced", |n| {
+                n.item_id.as_deref() == Some(item.id.as_str())
+            });
+        }
+        let label = match item.kind {
+            QueueKind::Decision => "Decision",
+            QueueKind::Problem => "Problem",
+            _ => return out,
+        };
+        let Some(s) = self.sessions.get_mut(&item.session_id) else {
+            return out;
+        };
+        let mut n = new_notification(
+            s,
+            NotificationKind::Review,
+            cut(&format!("{label}: {}", item.title), NOTIFY_TITLE_MAX),
+            cut(&item.lines.join("\n"), NOTIFY_TEXT_MAX),
+            now,
+        );
+        n.item_id = Some(item.id.clone());
+        raise(s, &mut self.log, &mut out, n);
+        out
+    }
+
+    /// Withdraws the item's standing notification, wherever it is.
+    pub fn review_withdraw(&mut self, item_id: &str, reason: &str) -> Vec<Numbered> {
+        let mut out = Vec::new();
+        for s in self.sessions.values_mut() {
+            withdraw(s, &mut self.log, &mut out, reason, |n| {
+                n.item_id.as_deref() == Some(item_id)
+            });
+        }
+        out
+    }
+
+    pub fn session_info(&self, id: &str) -> Option<&SessionInfo> {
+        self.sessions.get(id).map(|s| &s.info)
+    }
+
+    /// The session an answer to a decision of `project_id` goes to: the poster if it is live (not
+    /// ended, connected, runs commands), else the project's live session first seen last.
+    pub fn answer_target(&self, project_id: &str, poster: &str) -> Option<String> {
+        let live = |s: &Session| s.info.ended.is_none() && s.info.connected && s.runs_commands;
+        if self.sessions.get(poster).is_some_and(live) {
+            return Some(poster.to_string());
+        }
+        self.sessions
+            .values()
+            .filter(|s| live(s) && QueueProject::of(&s.info).id == project_id)
+            .max_by(|a, b| {
+                (a.info.first_seen_ms, &a.info.session_id)
+                    .cmp(&(b.info.first_seen_ms, &b.info.session_id))
+            })
+            .map(|s| s.info.session_id.clone())
+    }
+
     /// The user opened the session: its turn and notify notifications are withdrawn, its questions'
-    /// stay until answered.
+    /// and review ones stay.
     pub fn opened(&mut self, session_id: &str, _now: u64) -> Result<Vec<Numbered>, Unknown> {
         let s = self.sessions.get_mut(session_id).ok_or(Unknown)?;
         let mut out = Vec::new();
         withdraw(s, &mut self.log, &mut out, "opened", |n| {
-            n.kind != NotificationKind::Question
+            !matches!(
+                n.kind,
+                NotificationKind::Question | NotificationKind::Review
+            )
         });
         Ok(out)
     }
@@ -3001,6 +3066,176 @@ mod tests {
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].kind, NotificationKind::Question);
         assert!(st.opened("nope", 7).is_err());
+    }
+
+    fn review_item(id: &str, kind: QueueKind, session: &str) -> QueueItem {
+        QueueItem {
+            id: id.into(),
+            project: QueueProject {
+                id: "h/u/r".into(),
+                name: "r".into(),
+                path: "/w".into(),
+            },
+            key: format!("k-{id}"),
+            kind,
+            title: "Ship it?".into(),
+            lines: vec!["one".into(), "two".into()],
+            new_lines: Vec::new(),
+            links: Vec::new(),
+            default: None,
+            options: Vec::new(),
+            session_id: session.into(),
+            machine: "box".into(),
+            posted_ms: 1,
+            updated_ms: 1,
+            updates: 0,
+            order_ms: 1,
+            seen_ms: None,
+            done_ms: None,
+            done_by: None,
+            answer: None,
+            cleared_ms: None,
+        }
+    }
+
+    #[test]
+    fn a_decision_and_a_problem_raise_a_review_notification() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let out = st.review_raise(&review_item("q1", QueueKind::Decision, "s1"), 5);
+        let [n] = notes(&out)[..] else {
+            panic!("one notification")
+        };
+        assert_eq!(n.kind, NotificationKind::Review);
+        assert_eq!(n.item_id.as_deref(), Some("q1"));
+        assert_eq!(
+            (n.title.as_str(), n.text.as_str()),
+            ("Decision: Ship it?", "one\ntwo")
+        );
+        assert_eq!((n.session_id.as_str(), n.at_ms), ("s1", 5));
+        assert!(n.devices.is_empty() && n.question.is_none());
+        let out = st.review_raise(&review_item("q2", QueueKind::Problem, "s1"), 6);
+        assert_eq!(notes(&out)[0].title, "Problem: Ship it?");
+        assert_eq!(st.sessions["s1"].notifications.len(), 2);
+    }
+
+    #[test]
+    fn done_and_action_items_and_gone_sessions_raise_nothing() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        for (id, kind, session) in [
+            ("q1", QueueKind::Done, "s1"),
+            ("q2", QueueKind::Action, "s1"),
+            ("q3", QueueKind::Decision, "gone"),
+        ] {
+            assert!(
+                st.review_raise(&review_item(id, kind, session), 1)
+                    .is_empty()
+            );
+        }
+        assert!(st.sessions["s1"].notifications.is_empty());
+    }
+
+    #[test]
+    fn a_re_raise_replaces_the_standing_notification_even_in_another_session() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.hello(hello("s2"), 0);
+        let first = st.review_raise(&review_item("q1", QueueKind::Decision, "s1"), 1);
+        let old = notes(&first)[0].id.clone();
+        let out = st.review_raise(&review_item("q1", QueueKind::Problem, "s2"), 2);
+        assert_eq!(withdrawn(&out), [(old.as_str(), "replaced")]);
+        assert_eq!(notes(&out).len(), 1);
+        assert!(st.sessions["s1"].notifications.is_empty());
+        assert_eq!(st.sessions["s2"].notifications.len(), 1);
+        // An update that is no longer a decision or problem leaves none.
+        let out = st.review_raise(&review_item("q1", QueueKind::Done, "s2"), 3);
+        assert_eq!(withdrawn(&out).len(), 1);
+        assert!(notes(&out).is_empty());
+    }
+
+    #[test]
+    fn review_withdraw_takes_it_back_with_the_reason() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let out = st.review_raise(&review_item("q1", QueueKind::Decision, "s1"), 1);
+        st.review_raise(&review_item("q2", QueueKind::Decision, "s1"), 1);
+        let id = notes(&out)[0].id.clone();
+        let out = st.review_withdraw("q1", "seen");
+        assert_eq!(withdrawn(&out), [(id.as_str(), "seen")]);
+        assert_eq!(st.sessions["s1"].notifications.len(), 1);
+        assert!(st.review_withdraw("q1", "seen").is_empty());
+    }
+
+    #[test]
+    fn opened_keeps_review_notifications() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.notify("s1", "t", "x", 1).unwrap();
+        st.review_raise(&review_item("q1", QueueKind::Decision, "s1"), 2);
+        let out = st.opened("s1", 3).unwrap();
+        assert_eq!(withdrawn(&out).len(), 1);
+        let left = &st.sessions["s1"].notifications;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].kind, NotificationKind::Review);
+    }
+
+    #[test]
+    fn review_notifications_count_against_the_cap() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        for i in 0..=NOTIFICATIONS_PER_SESSION {
+            st.review_raise(&review_item(&format!("q{i}"), QueueKind::Problem, "s1"), 1);
+        }
+        let left = &st.sessions["s1"].notifications;
+        assert_eq!(left.len(), NOTIFICATIONS_PER_SESSION);
+        assert_eq!(left[0].item_id.as_deref(), Some("q1"));
+    }
+
+    #[test]
+    fn session_info_finds_a_known_session() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        assert_eq!(st.session_info("s1").unwrap().session_id, "s1");
+        assert!(st.session_info("nope").is_none());
+    }
+
+    #[test]
+    fn answers_go_to_the_poster_else_the_newest_live_session_of_the_project() {
+        let mut st = state();
+        for (id, at, remote) in [
+            ("old", 1, "git@h:u/r.git"),
+            ("poster", 2, "git@h:u/r.git"),
+            ("new", 3, "https://h/u/r"),
+            ("newest_other", 9, "git@h:u/other.git"),
+        ] {
+            let mut h = hello(id);
+            h.repo_remote = Some(remote.into());
+            st.hello(h, at);
+        }
+        assert_eq!(
+            st.answer_target("h/u/r", "poster").as_deref(),
+            Some("poster")
+        );
+        st.apply(
+            batch(
+                "poster",
+                vec![ModEvent::End {
+                    reason: None,
+                    at_ms: 5,
+                }],
+            ),
+            10,
+        )
+        .unwrap();
+        assert_eq!(st.answer_target("h/u/r", "poster").as_deref(), Some("new"));
+        // A disconnected one is skipped.
+        st.sessions.get_mut("new").unwrap().info.connected = false;
+        assert_eq!(st.answer_target("h/u/r", "poster").as_deref(), Some("old"));
+        // So is one that doesn't run commands.
+        st.sessions.get_mut("old").unwrap().runs_commands = false;
+        assert_eq!(st.answer_target("h/u/r", "poster"), None);
+        assert_eq!(st.answer_target("h/u/none", "gone"), None);
     }
 
     #[test]
