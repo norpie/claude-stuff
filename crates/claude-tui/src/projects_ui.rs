@@ -111,6 +111,7 @@ pub struct Projects {
     sel: Signal<usize>,
     size: Signal<(u16, u16)>,
     wrap: NodeRef,
+    wrap_past: NodeRef,
 }
 
 impl Projects {
@@ -132,6 +133,7 @@ impl Projects {
             sel: state(0),
             size: state((0, 0)),
             wrap: node_ref(),
+            wrap_past: node_ref(),
         };
         let driven = projects.clone();
         effect(move || driven.drive());
@@ -301,9 +303,6 @@ impl Projects {
     /// Handles the keys the table leaves to the screen (it takes the arrows, Page keys and
     /// Enter itself).
     pub fn key(&self, key: &KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
-        if self.wrap.document().is_some_and(|d| d.focused().is_none()) {
-            nav::focus_wrapped(self.wrap);
-        }
         let picked = self.past.get();
         let (rows, _) = self.projects();
         let len = match &picked {
@@ -316,7 +315,14 @@ impl Projects {
             && let Some(to) = nav::vim_move(key.code, key.modifiers, at, len - 1, page)
         {
             self.sel.set(to);
-            nav::scroll_wrapped(self.wrap, to);
+            nav::scroll_wrapped(
+                if picked.is_some() {
+                    self.wrap_past
+                } else {
+                    self.wrap
+                },
+                to,
+            );
             return;
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
@@ -336,8 +342,6 @@ impl Projects {
             }
             KeyCode::Char(':') => palette.set(true),
             KeyCode::Char('?') => help.set(true),
-            // Reached only while the table has no focus: it was mounted under a `match` arm.
-            KeyCode::Enter => self.activate(at),
             KeyCode::Char('r') => match &picked {
                 None => {
                     for (hub, _) in self.hubs() {
@@ -439,6 +443,7 @@ impl Projects {
 
     fn projects_table(&self) -> View {
         let wrap = self.wrap;
+        let size = self.size;
         on_mount(move || nav::focus_wrapped(wrap));
         let handle = {
             let this = self.clone();
@@ -454,6 +459,10 @@ impl Projects {
         };
         let selected = self.sel;
         view! {
+            box {
+                ref: wrap,
+                style: grow(),
+                on_size_change: move |ev| size.set((ev.width, ev.height)),
             Table {
                 columns: project_columns(multi.get()),
                 count: count.get(),
@@ -466,11 +475,13 @@ impl Projects {
                 },
                 style: grow(),
             }
+            }
         }
     }
 
     fn pasts_table(&self) -> View {
-        let wrap = self.wrap;
+        let wrap = self.wrap_past;
+        let size = self.size;
         on_mount(move || nav::focus_wrapped(wrap));
         let handle = {
             let this = self.clone();
@@ -482,6 +493,10 @@ impl Projects {
         };
         let selected = self.sel;
         view! {
+            box {
+                ref: wrap,
+                style: grow(),
+                on_size_change: move |ev| size.set((ev.width, ev.height)),
             Table {
                 columns: past_columns(),
                 count: count.get(),
@@ -494,13 +509,12 @@ impl Projects {
                 },
                 style: grow(),
             }
+            }
         }
     }
 
     pub fn view(&self) -> View {
         let this = self.clone();
-        let size = self.size;
-        let wrap = self.wrap;
         let title = {
             let this = this.clone();
             derived(move || this.title())
@@ -526,9 +540,7 @@ impl Projects {
                     text(note.clone()) { style: muted() }
                 },
                 box {
-                    ref: wrap,
                     style: area(),
-                    on_size_change: move |ev| size.set((ev.width, ev.height)),
                     match at_list.get() {
                         true => { handle.get().expect("the projects handle is set").projects_table() },
                         false => { handle.get().expect("the projects handle is set").pasts_table() },
