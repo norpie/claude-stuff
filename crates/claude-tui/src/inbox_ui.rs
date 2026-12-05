@@ -3,7 +3,8 @@
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::style::{Length, Style};
 use tuidom_components::{
-    Column, KeyHint, KeyHintProps, StatusBar, StatusBarProps, Table, TableProps,
+    Column, Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone,
+    StatusBar, StatusBarProps, Table, TableProps,
 };
 use tuidom_ui::{NodeRef, Signal, View, derived, fragment, node_ref, on_mount, state, view};
 
@@ -11,7 +12,7 @@ use crate::hubs::{self, SharedSessions};
 use crate::nav;
 use crate::session_ui::Session;
 use crate::sessions::InboxRow;
-use crate::ui::{bold, fixed, grow, muted};
+use crate::ui::{bold, centered, group, grow, main_column, no_padding};
 
 /// How long ago `asked_ms` was at `now_ms`: `now`, `5m`, `3h` or `2d`.
 pub fn age_text(asked_ms: u64, now_ms: u64) -> String {
@@ -132,37 +133,34 @@ impl Inbox {
     pub fn view(&self) -> View {
         let this = self.clone();
         let size = self.size;
-        let title = {
+        let facts = {
             let this = this.clone();
             derived(move || {
                 let n = this.rows().len();
-                format!("Inbox  {}", questions_text(n))
+                let text = if n == 0 {
+                    "0 open questions".to_string()
+                } else {
+                    questions_text(n)
+                };
+                let tone = if n == 0 {
+                    LabelTone::Muted
+                } else {
+                    LabelTone::Warning
+                };
+                vec![Fact::new(text).tone(tone)]
             })
         };
         let count = {
             let this = this.clone();
             derived(move || this.rows().len())
         };
-        let empty = derived(move || {
-            if count.get() == 0 {
-                "No open questions".to_string()
-            } else {
-                String::new()
-            }
-        });
         // Reached through a `Copy` handle, since the table's callbacks are rebuilt from `Fn` closures.
         let handle = derived(move || Some(this.clone()));
         let selected = self.selected;
         let wrap = self.wrap;
         on_mount(move || nav::focus_wrapped(wrap));
-        view! {
-            box {
-                style: grow(),
-                box {
-                    style: fixed(),
-                    text(title.get()) { style: bold() },
-                },
-                text(empty.get()) { style: muted() },
+        let table = move || {
+            view! {
                 box {
                     ref: wrap,
                     style: area(),
@@ -183,18 +181,42 @@ impl Inbox {
                         },
                         style: grow(),
                     },
+                }
+            }
+        };
+        let empty = move || {
+            view! {
+                box {
+                    style: centered(),
+                    Label { text: "No open questions".to_string(), tone: LabelTone::Muted },
+                    Label { text: "esc back to the board".to_string(), tone: LabelTone::Muted },
+                }
+            }
+        };
+        view! {
+            box {
+                style: main_column(),
+                box {
+                    style: group(),
+                    text("Inbox") { style: bold() },
+                    FactLine { facts: facts.get() },
                 },
-                StatusBar {
-                    left: fragment([
-                        view! { KeyHint { key: "j/k".to_string(), label: "move".to_string() } },
-                        view! { KeyHint { key: "Enter".to_string(), label: "open".to_string() } },
-                        view! { KeyHint { key: "Esc".to_string(), label: "board".to_string() } },
-                        view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-                    ]),
+                match count.get() > 0 {
+                    true => { table() },
+                    false => { empty() },
                 },
+                StatusBar { right: hints(), style: no_padding() },
             }
         }
     }
+}
+
+fn hints() -> View {
+    fragment([
+        view! { KeyHint { key: "enter".to_string(), label: "open".to_string() } },
+        view! { KeyHint { key: "esc".to_string(), label: "board".to_string() } },
+        view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
+    ])
 }
 
 fn area() -> Style {

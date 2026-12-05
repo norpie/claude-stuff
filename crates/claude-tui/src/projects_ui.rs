@@ -6,7 +6,8 @@ use claude_transcript::starts::Want;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::style::{Length, Style};
 use tuidom_components::{
-    Column, KeyHint, KeyHintProps, StatusBar, StatusBarProps, Table, TableProps,
+    Column, Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone,
+    StatusBar, StatusBarProps, Table, TableProps,
 };
 use tuidom_ui::{
     NodeRef, Signal, View, derived, effect, fragment, node_ref, on_mount, state, view,
@@ -19,7 +20,7 @@ use crate::nav;
 use crate::requests::Reply;
 use crate::session_ui::Session;
 use crate::start_ui::{Stage, Starter};
-use crate::ui::{bold, fixed, grow, muted};
+use crate::ui::{bold, centered, group, grow, main_column, muted, no_padding};
 
 /// A known project with the hub it is on.
 #[derive(Debug, Clone, PartialEq)]
@@ -361,10 +362,41 @@ impl Projects {
         }
     }
 
-    fn title(&self) -> String {
+    /// The counts under the title.
+    fn facts(&self) -> Vec<Fact> {
+        self.sessions.revision().get();
         match self.past.get() {
-            None => "Projects".to_string(),
-            Some(p) => format!("Projects  {}  past sessions", p.name),
+            None => {
+                let rows = self.projects().0;
+                let live: u32 = rows.iter().map(|r| r.project.live).sum();
+                let noun = if rows.len() == 1 {
+                    "project"
+                } else {
+                    "projects"
+                };
+                let mut facts = vec![Fact::new(format!("{} {noun}", rows.len()))];
+                if live > 0 {
+                    facts.push(Fact::new(format!("{live} live")).tone(LabelTone::Warning));
+                }
+                facts
+            }
+            Some(p) => {
+                let n = self.past_count();
+                let noun = if n == 1 {
+                    "past session"
+                } else {
+                    "past sessions"
+                };
+                vec![Fact::new(p.name), Fact::new(format!("{n} {noun}"))]
+            }
+        }
+    }
+
+    fn row_count(&self) -> usize {
+        if self.past.get().is_none() {
+            self.project_count()
+        } else {
+            self.past_count()
         }
     }
 
@@ -498,15 +530,63 @@ impl Projects {
         }
     }
 
+    fn table_area(&self) -> View {
+        let this = self.clone();
+        let at_list = {
+            let this = this.clone();
+            derived(move || this.past.get().is_none())
+        };
+        let handle = derived(move || Some(this.clone()));
+        view! {
+            box {
+                style: area(),
+                match at_list.get() {
+                    true => { handle.get().expect("the projects handle is set").projects_table() },
+                    false => { handle.get().expect("the projects handle is set").pasts_table() },
+                },
+            }
+        }
+    }
+
+    /// The pane when there is nothing to list: what is loading, what failed, or that it is empty.
+    fn empty_area(&self) -> View {
+        let headline = self.notes().into_iter().next().unwrap_or_default();
+        let hint = if self.past.get().is_none() {
+            "n new session on the board"
+        } else {
+            "esc back to the projects"
+        };
+        view! {
+            box {
+                style: centered(),
+                Label { text: headline.clone(), tone: LabelTone::Muted },
+                Label { text: hint.to_string(), tone: LabelTone::Muted },
+            }
+        }
+    }
+
     pub fn view(&self) -> View {
         let this = self.clone();
-        let title = {
+        let facts = {
             let this = this.clone();
-            derived(move || this.title())
+            derived(move || this.facts())
         };
         let notes = {
             let this = this.clone();
-            derived(move || this.notes())
+            derived(move || {
+                if this.row_count() > 0 {
+                    this.notes()
+                } else {
+                    Vec::new()
+                }
+            })
+        };
+        let has_rows = {
+            let this = this.clone();
+            derived(move || {
+                this.sessions.revision().get();
+                this.row_count() > 0
+            })
         };
         let at_list = {
             let this = this.clone();
@@ -516,33 +596,56 @@ impl Projects {
         let handle = derived(move || Some(this.clone()));
         view! {
             box {
-                style: grow(),
+                style: main_column(),
                 box {
-                    style: fixed(),
-                    text(title.get()) { style: bold() },
-                },
-                each _, note in notes.get() key = note.clone() {
-                    text(note.clone()) { style: muted() }
-                },
-                box {
-                    style: area(),
-                    match at_list.get() {
-                        true => { handle.get().expect("the projects handle is set").projects_table() },
-                        false => { handle.get().expect("the projects handle is set").pasts_table() },
+                    style: group(),
+                    text("Projects") { style: bold() },
+                    FactLine { facts: facts.get() },
+                    each _, note in notes.get() key = note.clone() {
+                        text(note.clone()) { style: muted() }
                     },
                 },
-                StatusBar {
-                    left: fragment([
-                        view! { KeyHint { key: "j/k".to_string(), label: "move".to_string() } },
-                        view! { KeyHint { key: "Enter".to_string(), label: "open".to_string() } },
-                        view! { KeyHint { key: "n".to_string(), label: "new session here".to_string() } },
-                        view! { KeyHint { key: "r".to_string(), label: "reload".to_string() } },
-                        view! { KeyHint { key: "Esc".to_string(), label: "back".to_string() } },
-                    ]),
+                match has_rows.get() {
+                    true => { handle.get().expect("the projects handle is set").table_area() },
+                    false => { handle.get().expect("the projects handle is set").empty_area() },
+                },
+                match at_list.get() {
+                    true => { project_bar(true) },
+                    false => { project_bar(false) },
                 },
             }
         }
     }
+}
+
+fn project_bar(list: bool) -> View {
+    view! { StatusBar { right: hints(list), style: no_padding() } }
+}
+
+fn hints(list: bool) -> View {
+    let pairs: &[(&str, &str)] = if list {
+        &[
+            ("enter", "past sessions"),
+            ("n", "new session"),
+            ("esc", "back"),
+            ("?", "keys"),
+        ]
+    } else {
+        &[
+            ("enter", "open"),
+            ("n", "new session"),
+            ("esc", "back"),
+            ("?", "keys"),
+        ]
+    };
+    fragment(
+        pairs
+            .iter()
+            .map(|(key, label)| {
+                view! { KeyHint { key: key.to_string(), label: label.to_string() } }
+            })
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn area() -> Style {

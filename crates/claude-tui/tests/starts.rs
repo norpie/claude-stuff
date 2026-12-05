@@ -129,6 +129,7 @@ async fn a_past_session_is_resumed_from_the_project_list_and_opens_on_its_hello(
     hub.past_session("res-1", &proj, "Earlier work", 60);
     h.type_text("P");
     wait_for(&mut h, "1 sessions", true).await;
+    assert!(h.screen().contains("1 project"), "{}", h.screen());
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Earlier work", true).await;
     h.press(KeyCode::Enter);

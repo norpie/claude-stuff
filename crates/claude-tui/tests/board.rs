@@ -214,7 +214,13 @@ async fn the_palette_and_help_open_and_the_empty_board_says_so() {
     assert!(!h.screen().contains("half a page down"));
 
     h.type_text(":");
-    assert!(h.screen().contains("Reconnect all"), "{}", h.screen());
+    let screen = h.screen();
+    for heading in ["Suggested", "Session", "New session"] {
+        assert!(screen.contains(heading), "{screen}");
+    }
+    // The hints are spelled as typed.
+    h.type_text("Back");
+    assert!(h.screen().contains("esc"), "{}", h.screen());
 }
 
 #[tokio::test(flavor = "multi_thread")]

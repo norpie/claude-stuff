@@ -180,6 +180,7 @@ async fn a_single_select_answer_reaches_the_mod_and_closes_the_question() {
     wait_for(&mut h, "open question", false).await;
     h.type_text("i");
     wait_for(&mut h, "No open questions", true).await;
+    assert!(h.screen().contains("0 open questions"), "{}", h.screen());
     hub.handle.stop().await;
 }
 

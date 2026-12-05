@@ -261,14 +261,14 @@ pub(crate) fn main_column() -> Style {
     style
 }
 
-fn group() -> Style {
+pub(crate) fn group() -> Style {
     let mut style = Style::new();
     style.flex_shrink(0.0);
     style.flex_direction(FlexDirection::Column);
     style
 }
 
-fn centered() -> Style {
+pub(crate) fn centered() -> Style {
     let mut style = grow();
     style.justify_content(JustifyContent::Center);
     style.align_items(AlignItems::Center);
@@ -278,13 +278,6 @@ fn centered() -> Style {
 pub(crate) fn no_padding() -> Style {
     let mut style = Style::new();
     style.padding(EdgeInsets::all(0));
-    style
-}
-
-pub(crate) fn fixed() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.padding(EdgeInsets::symmetric(1, 0));
     style
 }
 
@@ -302,16 +295,18 @@ pub(crate) fn muted() -> Style {
 
 fn commands() -> Vec<MenuItem> {
     vec![
-        MenuItem::new("Quit").hint("q"),
-        MenuItem::new("Reconnect all"),
+        MenuItem::new("New session").hint("n").heading("Suggested"),
         MenuItem::new("Inbox").hint("i"),
-        MenuItem::new("Back to the board").hint("Esc"),
+        MenuItem::new("Projects").hint("P"),
+        MenuItem::new("Message the session")
+            .hint("i")
+            .heading("Session"),
         MenuItem::new("Stop the turn").hint("s"),
         MenuItem::new("Clear the conversation").hint("C"),
         MenuItem::new("End the session").hint("E"),
-        MenuItem::new("Message the session").hint("i"),
-        MenuItem::new("New session").hint("n"),
-        MenuItem::new("Projects").hint("P"),
+        MenuItem::new("Back to the board").hint("esc"),
+        MenuItem::new("Reconnect all").heading("App"),
+        MenuItem::new("Quit").hint("q"),
     ]
 }
 
@@ -326,13 +321,13 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
         (
             "Board".to_string(),
             keys(&[
-                ("j / Down", "next line"),
-                ("k / Up", "previous line"),
-                ("g / Home", "first line"),
-                ("G / End", "last line"),
-                ("Ctrl-d", "half a page down"),
-                ("Ctrl-u", "half a page up"),
-                ("Enter", "open the session or agent"),
+                ("j  down", "next line"),
+                ("k  up", "previous line"),
+                ("g  home", "first line"),
+                ("G  end", "last line"),
+                ("ctrl+d", "half a page down"),
+                ("ctrl+u", "half a page up"),
+                ("enter", "open the session or agent"),
                 ("i", "the inbox of open questions"),
                 ("n", "start a new session"),
                 ("P", "projects and their past sessions"),
@@ -341,16 +336,29 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
         (
             "Inbox".to_string(),
             keys(&[
-                ("j / k", "next or previous question"),
-                ("g / G", "first or last"),
-                ("Enter", "open the question in its transcript"),
-                ("Esc  q", "back to the board"),
+                ("j  k", "next or previous question"),
+                ("g  G", "first or last"),
+                ("enter", "open the question in its transcript"),
+                ("esc  q", "back to the board"),
+            ]),
+        ),
+        (
+            "Projects".to_string(),
+            keys(&[
+                ("j  k", "next or previous"),
+                (
+                    "enter",
+                    "past sessions of the project, then open or resume one",
+                ),
+                ("n", "start a session in the project"),
+                ("r", "reload"),
+                ("esc  q  h", "back"),
             ]),
         ),
         (
             "Start".to_string(),
             keys(&[
-                ("j / k", "move"),
+                ("j  k", "move"),
                 ("enter", "pick the folder, or choose a hub or root"),
                 ("l  right", "open a folder"),
                 ("h  left", "close a folder"),
@@ -363,33 +371,39 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("s", "start in the root"),
                 ("r", "reload the folders"),
                 ("ctrl+s", "start, from any control of the form"),
-                ("(form) tab  j k  enter", "other list, move, start"),
+                ("(form) tab  j  k  enter", "other control, move, press"),
                 ("esc", "back"),
             ]),
         ),
         (
             "Session".to_string(),
             keys(&[
-                ("Tab  h  l", "switch between agents and transcript"),
-                ("j / k", "next or previous (agent or item)"),
-                ("g / G", "first or last (G follows the end)"),
-                ("Ctrl-d  Ctrl-u", "half a page down or up"),
-                ("Enter  Space", "open or fold a tool call"),
-                ("Enter  a", "answer an open question"),
                 (
-                    "(answer) Tab  j k  Space",
+                    "tab",
+                    "switch between the transcript, the box and the agents",
+                ),
+                ("j  k", "next or previous (agent or item)"),
+                ("g  G", "first or last (G follows the end)"),
+                ("ctrl+d  ctrl+u", "half a page down or up"),
+                ("enter  space", "open or fold a tool call"),
+                ("enter  a", "answer an open question"),
+                (
+                    "(answer) tab  j  k  space",
                     "move between options, pick, type in Other",
                 ),
-                ("(answer) Enter", "pick, or press Send answer"),
-                ("(answer) Esc", "close the answer, keeping what was picked"),
-                ("Esc  q  Backspace", "back to the board"),
+                ("(answer) enter", "send the answer"),
+                ("(answer) esc", "close the answer, keeping what was picked"),
+                ("esc  q  backspace", "back to the board"),
                 ("i  p", "write a message (a note on an agent)"),
                 (
-                    "(message) Enter",
-                    "send; Alt-Enter or Shift-Enter for a new line",
+                    "(message) enter",
+                    "send; alt+enter or shift+enter for a new line",
                 ),
-                ("(message) Esc", "leave the box, keeping the draft"),
-                ("(message) /", "command menu: Up Down, Tab, Enter"),
+                ("(message) esc", "leave the box, keeping the draft"),
+                (
+                    "(message) /",
+                    "command menu: up down, enter completes, esc closes",
+                ),
                 ("s", "stop the running turn"),
                 ("C", "clear the conversation (asks: y/n)"),
                 ("E", "end the session (asks: y/n)"),
@@ -399,7 +413,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
         (
             "App".to_string(),
             keys(&[
-                (":  Ctrl-p", "command palette"),
+                (":  ctrl+p", "command palette"),
                 ("?", "this list"),
                 ("q", "quit"),
             ]),
@@ -646,36 +660,36 @@ pub fn root(dir: PathBuf) -> View {
     let palette_starter = starter.clone();
     let palette_projects = projects.clone();
     let run_command = Callback::new(move |i: usize| match i {
-        0 => quit_doc.quit(),
-        1 => {
-            for link in links.iter() {
-                link.reconnect();
-            }
-        }
-        2 => {
-            back.back();
-            palette_inbox.show();
-        }
-        3 => {
-            back.back();
-            palette_inbox.open.set(false);
-        }
-        4 => back.stop_turn(),
-        5 => back.ask_clear(),
-        6 => back.ask_end(),
-        7 => back.focus_prompt(),
-        8 => {
+        0 => {
             back.back();
             palette_inbox.open.set(false);
             palette_projects.open.set(false);
             palette_starter.begin();
         }
-        _ => {
+        1 => {
+            back.back();
+            palette_inbox.show();
+        }
+        2 => {
             back.back();
             palette_inbox.open.set(false);
             palette_starter.close();
             palette_projects.show();
         }
+        3 => back.focus_prompt(),
+        4 => back.stop_turn(),
+        5 => back.ask_clear(),
+        6 => back.ask_end(),
+        7 => {
+            back.back();
+            palette_inbox.open.set(false);
+        }
+        8 => {
+            for link in links.iter() {
+                link.reconnect();
+            }
+        }
+        _ => quit_doc.quit(),
     });
     let open = session.open;
     let inbox_open = inbox.open;

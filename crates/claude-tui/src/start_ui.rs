@@ -1,13 +1,12 @@
 //! The start screen: pick a hub and a root, browse folders, make one, choose a model and an agent
 //! and start a session there; below, this client's starts and what became of them.
 
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use async_trait::async_trait;
 use claude_hub::protocol::{FolderListing, ServerMsg, StartOptions};
 use claude_transcript::starts::{StartState, StartView, Want};
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -143,18 +142,10 @@ fn entries(folder: &Path, msg: ServerMsg) -> Result<Vec<FileEntry>, String> {
         .collect())
 }
 
-// Written out as the `async_trait` macro would, which this crate does not depend on.
+#[async_trait]
 impl FileSource for HubFolders {
-    fn list<'a, 'b, 'c>(
-        &'a self,
-        folder: &'b Path,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<FileEntry>, String>> + Send + 'c>>
-    where
-        'a: 'c,
-        'b: 'c,
-        Self: 'c,
-    {
-        Box::pin(self.listing(folder))
+    async fn list(&self, folder: &Path) -> Result<Vec<FileEntry>, String> {
+        self.listing(folder).await
     }
 }
 
@@ -1195,14 +1186,16 @@ fn hints(kind: u8) -> View {
         ],
         2 => &[
             ("enter", "pick"),
-            ("l", "open"),
-            ("h", "close"),
             ("N", "new folder"),
-            ("s", "start in root"),
-            ("r", "reload"),
-            ("esc", "cancel"),
+            ("esc", "back"),
+            ("?", "keys"),
         ],
-        _ => &[("ctrl+s", "start"), ("tab", "next"), ("esc", "back")],
+        _ => &[
+            ("ctrl+s", "start"),
+            ("tab", "next"),
+            ("esc", "back"),
+            ("?", "keys"),
+        ],
     };
     fragment(
         pairs
