@@ -649,13 +649,19 @@ html.scanning .screen { display: none; }
 .q-title { margin-top: 3px; font-size: 14.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-first { font-size: 13px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-new { font-size: 11.5px; color: var(--accent); }
-.q-list.muted { opacity: .75; }
+.q-list.muted > * { opacity: .75; }
 .q-how { margin: 2px 0 0; font-size: 12.5px; color: var(--ink-3); }
 .q-plain { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--rule); }
 .q-plain .q-row { flex: 1; min-width: 0; }
 .q-done { flex: none; border: 0; border-radius: 10px; background: var(--accent); color: #FFF; font-weight: 500; padding: 8px 14px; }
 .q-done:disabled { opacity: .5; }
 .rq-body { display: flex; flex-direction: column; gap: 8px; }
+.rq-body > .q-list.card { padding: 0; gap: 0; overflow: hidden; }
+.q-list.card .q-swipe .q-row { padding: 10px 16px; }
+.q-list.card .q-plain { padding: 0 16px; }
+.q-list.card > :first-child .q-row { padding-top: 14px; }
+.q-list.card > :last-child .q-row { padding-bottom: 14px; }
+.item-body { display: flex; flex-direction: column; gap: 12px; }
 .q-item { display: flex; flex-direction: column; gap: 8px; }
 .q-item-title { font: 500 19px/1.3 var(--serif); margin: 0; }
 .q-line { margin: 0; font-size: 14.5px; overflow-wrap: anywhere; }

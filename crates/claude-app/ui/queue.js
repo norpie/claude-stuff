@@ -172,11 +172,11 @@ const Queue = (() => {
     if (tab === "queue") {
       body = q.unseen.length
         ? [h("p", { class: "hint" }, "Swipe right when you have seen an item, left to send it to the back."),
-          h("div", { class: "q-list" }, q.unseen.map(swipeRow))]
+          h("div", { class: "q-list card" }, q.unseen.map(swipeRow))]
         : [h("p", { class: "empty" }, "Nothing to review.")];
     } else if (tab === "open") {
       body = q.open.length
-        ? [h("div", { class: "q-list" }, q.open.map((it) => plainRow(it, {
+        ? [h("div", { class: "q-list card" }, q.open.map((it) => plainRow(it, {
           button: h("button", {
             class: "q-done", id: `open-done-${keyOf(it)}`, "data-item": keyOf(it), disabled: !!it.pending,
             onclick: () => mark(it, "done"),
@@ -186,7 +186,7 @@ const Queue = (() => {
     } else {
       body = q.history.length
         ? [h("p", { class: "hint" }, "Cleared items are kept for 48 hours."),
-          h("div", { class: "q-list muted" }, q.history.map((it) => plainRow(it, { line: how(it) })))]
+          h("div", { class: "q-list card muted" }, q.history.map((it) => plainRow(it, { line: how(it) })))]
         : [h("p", { class: "empty" }, "Nothing cleared in the last 48 hours.")];
     }
     $("rq-body").replaceChildren(...body);
@@ -232,7 +232,7 @@ const Queue = (() => {
       invoke("queue_answer", { hubId: it.hub_id, itemId: it.id, text }).catch((e) => toast(String(e)));
     };
     const box = h("textarea", {
-      id: "item-text", rows: 3, placeholder: it.default ? `Default: ${it.default}` : "Your answer",
+      id: "item-text", rows: 3, placeholder: "Your answer",
       disabled: !on, spellcheck: "true",
     });
     box.value = drafts.get(key) || "";
