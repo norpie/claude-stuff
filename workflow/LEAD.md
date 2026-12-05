@@ -51,8 +51,8 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   one's symptom and files. An agent that wasn't told a merge held its fix found the same bug again half an
   hour later.
 - **A landing that changes something installed** (a service, a plugin, an app on a device) puts the steps
-  that deploy it into `STATUS.md`'s Waiting on you in the same commit, so the user's installed copy doesn't
-  lag behind what agents test against.
+  that deploy it into an action item (key `deploy`, updated as more lands), so the user's installed copy
+  doesn't lag behind what agents test against.
 - **A change of defaults** (a new default that changes what the program loads, keeps or caches) gets one
   end-to-end run from a saved starting point beside the suites before it lands: the suites don't cover it.
 - **Before asking the user to look at or try something**, build it in the main checkout and check the build's
@@ -121,7 +121,7 @@ The lead's judgement, with no fixed number. It weighs:
   work's cost from comparable past runs, and the idle hours ahead (a night, the user away). Work that fits the
   headroom with a margin starts, above all while the user is away: hours unused before a reset are lost. The
   forecast's figure alone is never the reason, since a busy evening inflates it. When the lead does hold work
-  back, it writes the figures it compared into `STATUS.md`. The size still follows the problem, so easy work
+  back, it writes the figures it compared into `STATUS.md`'s In progress. The size still follows the problem, so easy work
   never goes to an expensive role to use up usage.
 - **Fable is a budget of its own**: half of the weekly plan (renewed Thursdays 00:00 UTC), at about 2.3 times
   Opus's cost a token, so about a fifth of what the plan buys in Opus. Spread it to the renewal by the usage
@@ -138,9 +138,14 @@ The lead's judgement, with no fixed number. It weighs:
 
 ## Reaching the user, and compacting
 
-- **The phone** (`claude-notify`: `notify`, `ask`, `answer`), if the repo has it: notify when a decision or the
-  user's eyes are needed, or when something they would want to know happened (a milestone done, a regression).
-  Not routine progress, and not at night: a question then is parked in `STATUS.md` and the lead goes on.
+- **The review queue** (`RULES.md`): post an item when the thing happens, not in a batch at the end. A
+  session's start reads `review list`: what the user has seen, answered and left open, and when they last
+  looked, so it doesn't ask again what they've answered or repeat what they've seen. An answer to a decision
+  arrives as a prompt; the lead acts on it and records it in the plan. Close an action once it's done. Workers
+  don't post: they report to the lead.
+- **The phone**: the queue notifies decisions and problems itself, and the phone holds them in its quiet
+  hours. `notify` is for the rest the user would want to know at once (a milestone done, a regression), not
+  routine progress.
 - **Compaction** (the `self-compact` plugin's `compact`): when the user likely won't be back within the hour the
   prompt cache lasts, such as at the end of a work session, compaction is the lead's last action of the turn.
   Not while the user is likely to reply.

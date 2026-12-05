@@ -25,22 +25,32 @@ that `AGENTS.md` and wins where the two differ. **The lead** (the session that t
   one still open is listed under "Left open" with the milestone or brief it moved to, or marked parked.
   PLAN.md's entry gets a Done line saying what was built and what it showed.
 - Each stage starts from what the code and its tests do now, not from the notes alone: notes drift.
-- `STATUS.md` is what the user reads on coming back, after a night's work for instance, and fits on one screen
-  (about 40 lines). It has six sections, one line per entry, each pointing to the brief or log for detail:
-  - **Finished**: what landed recently.
+- **The review queue** (the hub's `review` tool, `mcp__hub__review`, where the session has it) is what the user
+  reads on coming back, after a night's work for instance. They go through it on the phone: each item is one
+  thing, marked seen or sent to the back, and the lead reads back what they've seen and answered. The lead
+  posts four kinds, one item each, with a line or two and links to the brief or log for detail:
+  - **done**: what landed.
+  - **problem**: what went wrong: failures, regressions, hangs, work reverted or parked.
+  - **action**: something only the user can do (a deploy, a check on their device). It stays open until they
+    mark it done or the lead closes it.
+  - **decision**: a choice only the user can make, with the default that holds meanwhile.
+
+  An item has a key the lead chooses (`<milestone>-<stage>`, `deploy`, ...); posting again with the same key
+  updates it and shows it unseen again, so one subject is one item, not a new line each time.
+- `STATUS.md` fits on one screen (about 40 lines), one line per entry, each pointing to the brief or log:
   - **In progress**: what the lead and each worker are on, with the brief and the start time.
-  - **Problems**: what went wrong recently: failures, regressions, hangs, work reverted or parked.
   - **Next**: what starts after the work in progress.
-  - **Waiting on you**: decisions only the user can make, each with the default that holds meanwhile.
   - **Milestones**: one line each: its state, its current stage or what it waits on.
 
   The lead updates it whenever one of these changes, in the same commit as the work when there is one.
-  Figures, findings and stage items stay in the milestone's file and the briefs. Entries under Finished and
-  Problems stay until the user has gone over them with the lead, usually when setting the next goals; then the
-  lead removes them. If it grows past a screen before that, merge entries rather than add lines.
-- **When the user is away**, the lead doesn't wait on a decision only they can make: it adds the question to
-  `STATUS.md`'s Waiting on you, keeps the default the plan names, and goes on with work that doesn't depend on
-  it.
+  Figures, findings and stage items stay in the milestone's file and the briefs. **Without the queue** (no
+  `review` tool, or it answers that there is no hub), STATUS.md also keeps Finished, Problems and Waiting on
+  you for what would have been items; entries under Finished and Problems stay until the user has gone over
+  them with the lead, then the lead removes them. If it grows past a screen, merge entries rather than add
+  lines.
+- **When the user is away**, the lead doesn't wait on a decision only they can make: it posts it as a decision
+  with the default the plan names, keeps that default, and goes on with work that doesn't depend on it. An
+  answer arrives later as a prompt.
 - **Estimates**: none beyond "the next few hours", and only for work in the current session, backed by how it
   has gone so far. Asked for more, say what is left and what it depends on.
 
