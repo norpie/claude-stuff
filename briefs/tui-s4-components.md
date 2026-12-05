@@ -247,3 +247,16 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
   `Other`, typing, `Other: Green` drawn inline); the incomplete-answer test only changed comments. New: Tab
   and `j`/`k` move focus between options, input and button; a send that can't go toasts and the modal stays.
   Open: the modal doesn't scroll, so a long question on a short terminal overflows; sent back with step 3.
+- 17:00 Modal scroll fixed (f2f525a): the questions sit in a vertical `Scrollable` (`min_height(0)` on it, the
+  panel and the body), the button and labels below stay visible. `Scrollable` doesn't scroll a focused child
+  into view, nor does the engine: `nav::reveal(doc, container, node)` does, from an `on_focus` on the
+  questions' wrapper (focus bubbles). Gap. `Scrollable` is a tab stop of its own ahead of the options. Spatial
+  focus (`j`, so likely the arrows too) skips rows clipped out of view: `j` ×11 stalled at the 7th of 12
+  options; Tab reaches them. Gap. Tests: a 12-option form on a 120x16 screen sends after Space Tab Enter, and
+  Tab ×11 shows the last option.
+- 17:00 Step 3 done (016edca): an untrapped `Popover` `Above` a wrapper round the `TextArea` holds a `List`
+  (height = rows, width = the longest line + 2, 20..100) bound to `PromptBox`'s menu selection, scrolled with
+  `nav::scroll_row_into_view`; `Loading`/messages as a muted `Label`. The untrapped popover leaves focus alone
+  (it adds a root Esc listener and a mouse-down capture). No test expectation changed; new: `/p`, Down, Enter
+  completes `/pong `, Enter sends it. 172/172, lint clean. As before, the menu stays while the box is left
+  with a `/` draft; now a floating popover, so it is shown only while the box has the keyboard (with step 4).
