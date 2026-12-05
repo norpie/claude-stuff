@@ -260,3 +260,16 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
   (it adds a root Esc listener and a mouse-down capture). No test expectation changed; new: `/p`, Down, Enter
   completes `/pong `, Enter sends it. 172/172, lint clean. As before, the menu stays while the box is left
   with a `/` draft; now a floating popover, so it is shown only while the box has the keyboard (with step 4).
+- 17:25 Step 4 done (137ea03 popover only while the box has the keyboard, with a test; bf9db72; 91d6d75):
+  the board on a `List` (`sel` and the line key kept in step by two effects; tone only on unselected rows;
+  Enter is `on_activate`; `j`/`k`/`g`/`G`/Ctrl-d/u through `nav::vim_move` and `nav::scroll_wrapped`; Esc is
+  `prevent_default`ed so it doesn't blur the list), the inbox on a `Table` (Machine, Project, Agent,
+  Question, Age; `Inbox::new` takes the `Session`), the projects on two `Table`s (the list, the past
+  sessions). 173/173, lint clean. No existing expectation changed; `row_text`, `project_line`, `past_line`
+  became cell functions with their unit tests. New: a 30-row board on a 16-row screen scrolls with
+  `G`/`g`/`j`/Ctrl-d/u/End. Findings: a `List`'s frame has three children and the scroll container is the
+  first (the last two are empty), so `scroll_row_into_view` now takes the tallest child. The project tables'
+  focus on mount didn't hold when the level switched (two `starts.rs` tests failed on a dead Enter); the
+  coder's workaround refocuses in `key` when nothing has focus. Likely cause: both arms share one
+  `NodeRef` (`self.wrap`), so the old arm's teardown can clear it after the new arm mounts; sent back with
+  step 5 to check.
