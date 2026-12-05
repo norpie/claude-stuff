@@ -221,3 +221,12 @@ the login matches, ignored after it), `client.rs` (`note()`), `watch.rs` (prints
 (coder's run). Reviewed. Its choices: `normalize_remote` gives `None` for a remote with no host or path
 (`file:///x/r`, a bare path), so those fall back to the path id; `user:pw@` stripped too; a port dropped
 only when all digits.
+
+### Step 2 (coder), 02:13
+
+`70c88f3`: `server/queue.rs` (`Queue`, `Post`, `QueueError`), 16 store tests, 651 pass, lint clean (coder's
+run). Reviewed. Its choices: an update also takes the new poster's `session_id`, `machine` and `project`
+(so routing and notifications follow the last poster, which decision 14 wants); `items()`/`list()` sort by
+`order_ms`, `posted_ms`, id; `load(path, now)`; over-limit keys, links, options and empty title/target are
+`bad_request`, the rest cut; `Done`/`close` keep the first `done_by`; seeing clears `new_lines`; an
+answer marks seen; a file that can't be read (not corrupt) gives an empty queue and is left alone.
