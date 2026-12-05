@@ -644,6 +644,7 @@ name = "claude-tui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "clap",
  "claude-hub",
  "claude-transcript",
