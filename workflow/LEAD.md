@@ -52,7 +52,11 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   hour later.
 - **A landing that changes something installed** (a service, a plugin, an app on a device) puts the steps
   that deploy it into an action item (key `deploy`, updated as more lands), so the user's installed copy
-  doesn't lag behind what agents test against.
+  doesn't lag behind what agents test against. Before posting or updating that item, build each package it
+  deploys from `main` the way the deploy builds it (a `nix build`, a release build in its container): the
+  suites run in the dev shell, which can have tools the package's build doesn't. (claude, 12-05: tests that
+  ran `git` passed in the dev shell and failed in the package's sandbox, which has no `git`; the user found it
+  when their deploy failed the next morning.)
 - **A change of defaults** (a new default that changes what the program loads, keeps or caches) gets one
   end-to-end run from a saved starting point beside the suites before it lands: the suites don't cover it.
 - **Before asking the user to look at or try something**, build it in the main checkout and check the build's
