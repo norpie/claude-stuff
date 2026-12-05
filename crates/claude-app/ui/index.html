@@ -11,6 +11,7 @@
 <script src="usage.js" defer></script>
 <script src="queue.js" defer></script>
 <script src="agents.js" defer></script>
+<script src="git.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -176,6 +177,9 @@
     </div>
     <button class="t-cleared" id="t-cleared" hidden>cleared</button>
     <button class="t-end-btn" id="t-end-btn" hidden>End</button>
+    <button class="t-watch t-git" id="t-git" aria-label="Open the repo" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10"/><path d="M18 11c0 4-12 2-12 6"/></svg>
+    </button>
     <button class="t-watch" id="t-watch" aria-label="Watch this session" aria-pressed="false" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6v4l-2 3h16l-2-3V9a6 6 0 0 0-6-6Z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
     </button>
@@ -218,6 +222,50 @@
     </div>
     <p class="c-error" id="c-error"></p>
   </footer>
+</main>
+
+<main class="gscreen" id="git-log" hidden>
+  <header class="t-bar">
+    <button class="back" data-back aria-label="Back">&#8249;</button>
+    <div class="t-title">
+      <h1 id="gl-title"></h1>
+      <div class="t-sub" id="gl-sub"></div>
+    </div>
+    <button class="g-refresh" id="gl-refresh" aria-label="Refresh">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v5h-5"/></svg>
+    </button>
+  </header>
+  <div class="g-scroll" id="gl-scroll">
+    <div class="g-pull" id="gl-pull"><i></i></div>
+    <div id="gl-status"></div>
+    <div id="gl-list"></div>
+    <div id="gl-foot"></div>
+  </div>
+</main>
+
+<main class="gscreen" id="git-commit" hidden>
+  <header class="t-bar">
+    <button class="back" data-back aria-label="Back">&#8249;</button>
+    <div class="t-title">
+      <h1 id="gc-title"></h1>
+      <div class="t-sub" id="gc-sub"></div>
+    </div>
+  </header>
+  <div class="g-scroll" id="gc-scroll"><div class="g-pad" id="gc-body"></div></div>
+</main>
+
+<main class="gscreen" id="git-diff" hidden>
+  <header class="t-bar">
+    <button class="back" data-back aria-label="Back">&#8249;</button>
+    <div class="t-title">
+      <h1 id="gd-title"></h1>
+      <div class="t-sub" id="gd-sub"></div>
+    </div>
+    <button class="g-wrap" id="gd-wrap" aria-label="Wrap long lines">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h12a3 3 0 0 1 0 6h-4"/><path d="M14 15l-2 3 2 3"/><path d="M4 18h4"/></svg>
+    </button>
+  </header>
+  <div class="g-scroll" id="gd-scroll"><div class="g-pad" id="gd-body"></div></div>
 </main>
 
 <div class="img-view" id="img-view" hidden><img alt=""></div>

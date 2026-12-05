@@ -224,6 +224,7 @@ function renderLive() {
 function renderTranscriptHead(head) {
   const key = Transcript.current();
   if (!key) return;
+  Git.onBoard();
   if (!head) {
     $("t-title").textContent = "Session";
     $("t-sub").textContent = "";
@@ -310,6 +311,7 @@ function render() {
   NewSession.onBoard();
   Usage.tick();
   Agents.render();
+  Git.onBoard();
   followLink();
 }
 
@@ -358,6 +360,7 @@ function route() {
   Usage.routed(hash);
   Agents.routed(hash);
   Queue.routed(hash);
+  Git.routed(hash);
   $("home").hidden = !(hash === "" || hash === "#");
   $("pair").hidden = !(hash === "#pair" || hash === "#scan");
   $("session").hidden = !transcript;
