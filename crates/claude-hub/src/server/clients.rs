@@ -3,7 +3,7 @@
 //! nothing within `Config::first_message_timeout`.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,11 +17,13 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
+use super::git::{self, GitError};
 use super::{Shared, images, now_ms, projects, short, start};
 use crate::history::{self, HistoryError, Page};
 use crate::protocol::{
-    Action, ClientMsg, CommandInfo, CommandStatus, HistoryPage, ImageData, QueueAnswer, QueueKind,
-    QueueList, QueueMark, Resume, ServerMsg, SlashCommandList,
+    Action, ClientMsg, CommandInfo, CommandStatus, GitCommitInfo, GitDiffRef, GitDiffText,
+    GitLogPage, GitStatusInfo, HistoryPage, ImageData, QueueAnswer, QueueKind, QueueList,
+    QueueMark, Resume, ServerMsg, SlashCommandList,
 };
 use crate::state::Numbered;
 
@@ -365,6 +367,37 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
             } else {
                 command(sh, session_id, command_id, action, device)
             }
+        }
+        Ok(ClientMsg::GitLog {
+            session_id,
+            agent_id,
+            skip,
+            tips,
+            limit,
+        }) => {
+            later.blocking(sh, move |sh| {
+                git_log(sh, session_id, agent_id, skip, tips, limit)
+            });
+            None
+        }
+        Ok(ClientMsg::GitCommit {
+            session_id,
+            agent_id,
+            oid,
+        }) => {
+            later.blocking(sh, move |sh| git_commit(sh, session_id, agent_id, oid));
+            None
+        }
+        Ok(ClientMsg::GitStatus {
+            session_id,
+            agent_id,
+        }) => {
+            later.blocking(sh, move |sh| git_status(sh, session_id, agent_id));
+            None
+        }
+        Ok(ClientMsg::GitDiff(req)) => {
+            later.blocking(sh, move |sh| git_diff(sh, req));
+            None
         }
         Ok(ClientMsg::Roots) => Some(ServerMsg::Roots(sh.start.options())),
         Ok(ClientMsg::Folder { root, path }) => {
@@ -753,6 +786,154 @@ async fn history_page(
             }
         }
     }
+}
+
+/// Runs on a blocking thread: reads git in the folder a session or one of its agents works in. The
+/// client names the session and agent, never a path; a line on stderr tells what was read.
+fn git_read<T>(
+    sh: &Shared,
+    what: &str,
+    session_id: &str,
+    agent_id: Option<&str>,
+    count: impl FnOnce(&T) -> String,
+    read: impl FnOnce(&Path) -> Result<T, GitError>,
+) -> Result<T, &'static str> {
+    let began = std::time::Instant::now();
+    let what = format!(
+        "git {what} {}{}",
+        short(session_id),
+        agent_id
+            .map(|a| format!(" agent {}", short(a)))
+            .unwrap_or_default()
+    );
+    let folder = sh.state().git_folder(session_id, agent_id);
+    let result = folder.and_then(|cwd| {
+        git::top(Path::new(&cwd))
+            .and_then(|top| read(&top))
+            .map_err(|e| e.as_str())
+    });
+    let took = began.elapsed().as_millis();
+    match &result {
+        Ok(value) => eprintln!("{what}: {} in {took} ms", count(value)),
+        Err(reason) => eprintln!("{what}: {reason} in {took} ms"),
+    }
+    result
+}
+
+fn git_log(
+    sh: &Shared,
+    session_id: String,
+    agent_id: Option<String>,
+    skip: u32,
+    tips: Vec<String>,
+    limit: Option<u32>,
+) -> ServerMsg {
+    let limit = limit.unwrap_or(git::DEFAULT_LOG_LIMIT);
+    let read = git_read(
+        sh,
+        "log",
+        &session_id,
+        agent_id.as_deref(),
+        |p: &GitLogPage| format!("{} commits", p.commits.len()),
+        |top| git::log(top, &tips, skip, limit),
+    );
+    let mut page = read.unwrap_or_else(|reason| GitLogPage {
+        session_id: String::new(),
+        agent_id: None,
+        skip,
+        tips,
+        folder: None,
+        head: None,
+        commits: Vec::new(),
+        more: false,
+        reason: Some(reason.to_string()),
+    });
+    page.session_id = session_id;
+    page.agent_id = agent_id;
+    ServerMsg::GitLog(page)
+}
+
+fn git_commit(sh: &Shared, session_id: String, agent_id: Option<String>, oid: String) -> ServerMsg {
+    let read = git_read(
+        sh,
+        "commit",
+        &session_id,
+        agent_id.as_deref(),
+        |c: &GitCommitInfo| format!("{} files", c.files.len()),
+        |top| git::commit(top, &oid),
+    );
+    let mut info = read.unwrap_or_else(|reason| GitCommitInfo {
+        session_id: String::new(),
+        agent_id: None,
+        oid,
+        folder: None,
+        commit: None,
+        committer: None,
+        committer_time_ms: None,
+        message: String::new(),
+        files: Vec::new(),
+        files_cut: false,
+        reason: Some(reason.to_string()),
+    });
+    info.session_id = session_id;
+    info.agent_id = agent_id;
+    ServerMsg::GitCommit(info)
+}
+
+fn git_status(sh: &Shared, session_id: String, agent_id: Option<String>) -> ServerMsg {
+    let read = git_read(
+        sh,
+        "status",
+        &session_id,
+        agent_id.as_deref(),
+        |s: &GitStatusInfo| {
+            format!(
+                "{} staged, {} unstaged, {} untracked",
+                s.staged.len(),
+                s.unstaged.len(),
+                s.untracked.len()
+            )
+        },
+        git::status,
+    );
+    let mut info = read.unwrap_or_else(|reason| GitStatusInfo {
+        session_id: String::new(),
+        agent_id: None,
+        folder: None,
+        branch: None,
+        oid: None,
+        upstream: None,
+        ahead: None,
+        behind: None,
+        staged: Vec::new(),
+        unstaged: Vec::new(),
+        untracked: Vec::new(),
+        files_cut: false,
+        reason: Some(reason.to_string()),
+    });
+    info.session_id = session_id;
+    info.agent_id = agent_id;
+    ServerMsg::GitStatus(info)
+}
+
+fn git_diff(sh: &Shared, req: GitDiffRef) -> ServerMsg {
+    let read = git_read(
+        sh,
+        "diff",
+        &req.session_id,
+        req.agent_id.as_deref(),
+        |d: &GitDiffText| format!("{} lines", d.lines),
+        |top| git::diff(top, &req),
+    );
+    ServerMsg::GitDiff(read.unwrap_or_else(|reason| GitDiffText {
+        diff: req,
+        folder: None,
+        text: String::new(),
+        lines: 0,
+        cut: false,
+        binary: false,
+        reason: Some(reason.to_string()),
+    }))
 }
 
 /// Runs on a blocking thread: finds the conversation's file and reads the page from it.

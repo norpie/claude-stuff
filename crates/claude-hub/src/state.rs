@@ -1344,6 +1344,28 @@ impl State {
         out
     }
 
+    /// The folder a git request reads: the session's `cwd`, or the agent's own. The reason is a
+    /// refusal's: `unknown_session`, `unknown_agent`, or `no_folder` for an agent an older mod
+    /// reported without one.
+    pub fn git_folder(
+        &self,
+        session_id: &str,
+        agent_id: Option<&str>,
+    ) -> Result<String, &'static str> {
+        let s = self.sessions.get(session_id).ok_or("unknown_session")?;
+        match agent_id {
+            None => Ok(s.info.cwd.clone()),
+            Some(a) => s
+                .agents
+                .get(a)
+                .ok_or("unknown_agent")?
+                .info
+                .cwd
+                .clone()
+                .ok_or("no_folder"),
+        }
+    }
+
     pub fn session_info(&self, id: &str) -> Option<&SessionInfo> {
         self.sessions.get(id).map(|s| &s.info)
     }

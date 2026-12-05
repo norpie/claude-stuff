@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 use claude_hub::client::{self, Client, Credentials, Update, Ws};
 use claude_hub::pairing::{Fingerprint, Pairing};
 use claude_hub::protocol::{
-    Action, ClientMsg, CommandInfo, CommandStatus, Event, FolderListing, HistoryPage,
-    QuestionOutcome, Resume, ServerMsg, StartInfo, StartStatus,
+    Action, ClientMsg, CommandInfo, CommandStatus, Event, FolderListing, GitDiffRef, GitDiffSource,
+    HistoryPage, QuestionOutcome, Resume, ServerMsg, StartInfo, StartStatus,
 };
 use claude_hub::server::{Config, Handle, serve, serve_with_projects};
 use futures_util::{SinkExt, StreamExt};
@@ -2989,5 +2989,250 @@ async fn an_action_stays_open_until_done_or_closed_and_bad_posts_are_told_why() 
     )
     .await;
     assert_eq!(bad["error"], json!("unknown_kind"));
+    hub.handle.stop().await;
+}
+
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Ann")
+        .env("GIT_AUTHOR_EMAIL", "ann@x")
+        .env("GIT_COMMITTER_NAME", "Ann")
+        .env("GIT_COMMITTER_EMAIL", "ann@x")
+        .env("GIT_AUTHOR_DATE", "1600000000 +0000")
+        .env("GIT_COMMITTER_DATE", "1600000000 +0000")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Sends a git request and returns the hub's reply, skipping the events that arrive meanwhile.
+async fn git_reply(ws: &mut Ws, msg: ClientMsg) -> ServerMsg {
+    send(ws, &msg).await;
+    loop {
+        let got = next_msg(ws).await;
+        if matches!(
+            got,
+            ServerMsg::GitLog(_)
+                | ServerMsg::GitCommit(_)
+                | ServerMsg::GitStatus(_)
+                | ServerMsg::GitDiff(_)
+        ) {
+            return got;
+        }
+    }
+}
+
+fn git_log_msg(session: &str, agent: Option<&str>) -> ClientMsg {
+    ClientMsg::GitLog {
+        session_id: session.into(),
+        agent_id: agent.map(String::from),
+        skip: 0,
+        tips: Vec::new(),
+        limit: None,
+    }
+}
+
+fn git_status_msg(session: &str, agent: Option<&str>) -> ClientMsg {
+    ClientMsg::GitStatus {
+        session_id: session.into(),
+        agent_id: agent.map(String::from),
+    }
+}
+
+fn git_diff_msg(
+    session: &str,
+    agent: Option<&str>,
+    source: GitDiffSource,
+    oid: Option<&str>,
+    path: &str,
+) -> ClientMsg {
+    ClientMsg::GitDiff(GitDiffRef {
+        session_id: session.into(),
+        agent_id: agent.map(String::from),
+        source,
+        oid: oid.map(String::from),
+        path: path.into(),
+        old_path: None,
+    })
+}
+
+fn git_reason(msg: &ServerMsg) -> Option<&str> {
+    match msg {
+        ServerMsg::GitLog(m) => m.reason.as_deref(),
+        ServerMsg::GitCommit(m) => m.reason.as_deref(),
+        ServerMsg::GitStatus(m) => m.reason.as_deref(),
+        ServerMsg::GitDiff(m) => m.reason.as_deref(),
+        other => panic!("not a git reply: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn git_requests_read_the_sessions_and_the_agents_own_repo() {
+    let hub = start(Duration::from_secs(1)).await;
+    let (_, connection) = pair_device(&hub, "git").await;
+    assert!(connection.hub.features.iter().any(|f| f == "git"));
+    let mut ws = connection.ws;
+    next_msg(&mut ws).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let wt = dir.path().join("wt");
+    std::fs::create_dir(&repo).unwrap();
+    git_in(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a"), "1\n").unwrap();
+    git_in(&repo, &["add", "a"]);
+    git_in(&repo, &["commit", "-q", "-m", "one"]);
+    git_in(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wbranch",
+            wt.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(wt.join("a"), "1\n2\n").unwrap();
+    git_in(&wt, &["commit", "-q", "-am", "on the worktree"]);
+    std::fs::write(wt.join("a"), "1\n2\n3\n").unwrap();
+    std::fs::write(repo.join("loose"), "x\n").unwrap();
+    let plain = dir.path().join("plain");
+    std::fs::create_dir(&plain).unwrap();
+
+    let hello_in = |id: &str, cwd: &Path| {
+        json!({"session_id": id, "cwd": cwd.to_str().unwrap(), "branch": "main",
+               "mod_version": "0.11.0", "started_ms": 1})
+    };
+    post(&hub.socket, "/mod/hello", hello_in("gs", &repo), true).await;
+    post(&hub.socket, "/mod/hello", hello_in("gplain", &plain), true).await;
+    post(
+        &hub.socket,
+        "/mod/events",
+        json!({"session_id": "gs", "events": [
+            {"type": "agent", "id": "a1", "agent_type": "general", "status": "running",
+             "cwd": wt.to_str().unwrap()},
+            {"type": "agent", "id": "a2", "agent_type": "general", "status": "running"}
+        ]}),
+        true,
+    )
+    .await;
+
+    let ServerMsg::GitLog(main) = git_reply(&mut ws, git_log_msg("gs", None)).await else {
+        panic!()
+    };
+    assert_eq!(
+        (main.session_id.as_str(), main.agent_id.clone()),
+        ("gs", None)
+    );
+    assert_eq!(main.head.as_ref().unwrap().branch.as_deref(), Some("main"));
+    assert_eq!(main.commits.len(), 2);
+    assert_eq!(main.commits[1].subject, "one");
+    assert!(main.folder.is_some() && main.reason.is_none());
+    let one = main.commits[1].oid.clone();
+
+    let ServerMsg::GitLog(agent) = git_reply(&mut ws, git_log_msg("gs", Some("a1"))).await else {
+        panic!()
+    };
+    assert_eq!(agent.agent_id.as_deref(), Some("a1"));
+    assert_eq!(
+        agent.head.as_ref().unwrap().branch.as_deref(),
+        Some("wbranch")
+    );
+    let subjects: Vec<&str> = agent.commits.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, ["on the worktree", "one"]);
+    assert!(
+        agent.commits[0]
+            .refs
+            .iter()
+            .any(|r| r.name == "wbranch" && r.current)
+    );
+    assert!(
+        main.commits[1]
+            .refs
+            .iter()
+            .any(|r| r.name == "main" && r.current)
+    );
+    assert!(
+        main.commits[0]
+            .refs
+            .iter()
+            .any(|r| r.name == "wbranch" && !r.current)
+    );
+
+    let commit = ClientMsg::GitCommit {
+        session_id: "gs".into(),
+        agent_id: Some("a1".into()),
+        oid: agent.commits[0].oid.clone(),
+    };
+    let ServerMsg::GitCommit(info) = git_reply(&mut ws, commit).await else {
+        panic!()
+    };
+    assert_eq!(info.message, "on the worktree");
+    assert_eq!(info.files.len(), 1);
+    assert_eq!(info.files[0].additions, Some(1));
+
+    let ServerMsg::GitStatus(st) = git_reply(&mut ws, git_status_msg("gs", Some("a1"))).await
+    else {
+        panic!()
+    };
+    assert_eq!(st.branch.as_deref(), Some("wbranch"));
+    assert_eq!(st.unstaged.len(), 1);
+    assert!(st.untracked.is_empty());
+    let ServerMsg::GitStatus(st) = git_reply(&mut ws, git_status_msg("gs", None)).await else {
+        panic!()
+    };
+    assert_eq!(st.untracked.len(), 1);
+    assert_eq!(st.untracked[0].path, "loose");
+
+    let diff = git_diff_msg("gs", Some("a1"), GitDiffSource::Unstaged, None, "a");
+    let ServerMsg::GitDiff(d) = git_reply(&mut ws, diff).await else {
+        panic!()
+    };
+    assert_eq!(d.text, "@@ -1,2 +1,3 @@\n 1\n 2\n+3\n");
+    assert_eq!(d.diff.path, "a");
+    let diff = git_diff_msg("gs", None, GitDiffSource::Commit, Some(&one), "a");
+    let ServerMsg::GitDiff(d) = git_reply(&mut ws, diff).await else {
+        panic!()
+    };
+    assert_eq!(d.text, "@@ -0,0 +1 @@\n+1\n");
+
+    let refusals = [
+        (git_log_msg("nobody", None), "unknown_session"),
+        (git_status_msg("gs", Some("nope")), "unknown_agent"),
+        (git_log_msg("gs", Some("a2")), "no_folder"),
+        (git_log_msg("gplain", None), "no_repo"),
+        (git_status_msg("gplain", None), "no_repo"),
+        (
+            git_diff_msg("gs", None, GitDiffSource::Unstaged, None, "../a"),
+            "bad_request",
+        ),
+        (
+            ClientMsg::GitCommit {
+                session_id: "gs".into(),
+                agent_id: None,
+                oid: "nothex".into(),
+            },
+            "bad_request",
+        ),
+    ];
+    for (msg, reason) in refusals {
+        let got = git_reply(&mut ws, msg).await;
+        assert_eq!(git_reason(&got), Some(reason), "{got:?}");
+    }
+    let ServerMsg::GitLog(refused) = git_reply(&mut ws, git_log_msg("nobody", None)).await else {
+        panic!()
+    };
+    assert_eq!(refused.session_id, "nobody");
+    assert!(refused.commits.is_empty());
     hub.handle.stop().await;
 }

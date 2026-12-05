@@ -413,6 +413,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
             "notifications",
             "tool_image",
             "queue",
+            "git",
         ]
         .map(String::from)
         .to_vec(),
