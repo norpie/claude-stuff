@@ -70,8 +70,8 @@ Nothing yet.
 
 ## Steps
 
-Written 16:10 by the worker. Agent id `a551b702dfeb9b1f2`, branch `worktree-tui-s4`. The component facts behind
-these choices are in "Findings" (16:05). Every headless test waits with a deadline (as `tests/session.rs`
+Written 16:00 by the worker. Agent id `a551b702dfeb9b1f2`, branch `worktree-tui-s4`. The component facts behind
+these choices are in "Findings" (15:59). Every headless test waits with a deadline (as `tests/session.rs`
 `wait_for`, 30 s). Each step lists the tests whose expectations it changes, and why, in "Findings". Toasts: the
 headless clock is frozen, so a test that waits for a toast calls `h.advance(...)` (as tuidom's
 `toast/tests.rs` does) before looking. Every step ends with the lint and `cargo nextest run -p claude-tui`.
@@ -181,7 +181,7 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
 
 ## Findings
 
-- 16:05 What tuidom's components can and can't do here (read from `~/repos/tuidom/tuidom-components/src`
+- 15:59 What tuidom's components can and can't do here (read from `~/repos/tuidom/tuidom-components/src`
   at b1bd033 and `docs/components.md`, `docs/events.md`, `docs/focus-and-selection.md`):
   - `List`, `Table`, `Tree` move their selection on the arrows, PageUp/PageDown and Home/End only, and scroll
     only on their own moves (`select` calls their internal `scroll_into_view`); an app write to `selected`
@@ -222,7 +222,7 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
   `/tmp/tui-s4-run/cap/before-*.txt` (board, start-browse, start-newfolder, start-form, transcript, inbox,
   answer, slash, confirm, projects), copied into this file at the end. The log had the one known inline-flush
   warning (the `dispose_scope` race, ISSUES entry 3).
-- 16:20 Step 1 done by the coder (8e9838a, cc14887 here, cherry-picked from its d84f9a0, 4b7d7cf): `nav.rs`
+- 16:07 Step 1 done by the coder (8e9838a, cc14887 here, cherry-picked from its d84f9a0, 4b7d7cf): `nav.rs`
   (`vim_move` with unit tests; `scroll_row_into_view`, `within`, `focus_in` unused until later steps),
   `toasts.rs` (`Toasts`, `ToastsFill` under `Toaster`; `show` runs `untracked`, since `ToasterHandle::show`
   reads a counter and `Starter::drive` is an effect), `j`/`k` in `FocusKeys`, failures as toasts, `C`/`E` in a
@@ -235,7 +235,7 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
   in the box, a prompt to a stopped hub toasts `Not sent`. Note for step 2: the root handler now
   `prevent_default`s plain `j`/`k` everywhere after `edits_input`, which would stop them moving focus in a
   form; it has to leave them alone while a modal is open.
-- 16:40 Step 2 done by the coder (54a32b4): the answer `Modal` (`RadioGroup` with `selected` at
+- 16:13 Step 2 done by the coder (54a32b4): the answer `Modal` (`RadioGroup` with `selected` at
   `usize::MAX` until a pick, `Checkbox`es for multi-select, a `TextInput` while `Other` is on, a `Send
   answer` button, error and `Sent` labels; focus starts on the first option through `nav::focus_in` in
   `on_mount`; each field's signal writes the kept `AnswerForm` through an effect; the root leaves every key to
@@ -247,20 +247,20 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
   `Other`, typing, `Other: Green` drawn inline); the incomplete-answer test only changed comments. New: Tab
   and `j`/`k` move focus between options, input and button; a send that can't go toasts and the modal stays.
   Open: the modal doesn't scroll, so a long question on a short terminal overflows; sent back with step 3.
-- 17:00 Modal scroll fixed (f2f525a): the questions sit in a vertical `Scrollable` (`min_height(0)` on it, the
+- 16:19 Modal scroll fixed (f2f525a): the questions sit in a vertical `Scrollable` (`min_height(0)` on it, the
   panel and the body), the button and labels below stay visible. `Scrollable` doesn't scroll a focused child
   into view, nor does the engine: `nav::reveal(doc, container, node)` does, from an `on_focus` on the
   questions' wrapper (focus bubbles). Gap. `Scrollable` is a tab stop of its own ahead of the options. Spatial
   focus (`j`, so likely the arrows too) skips rows clipped out of view: `j` ×11 stalled at the 7th of 12
   options; Tab reaches them. Gap. Tests: a 12-option form on a 120x16 screen sends after Space Tab Enter, and
   Tab ×11 shows the last option.
-- 17:00 Step 3 done (016edca): an untrapped `Popover` `Above` a wrapper round the `TextArea` holds a `List`
+- 16:19 Step 3 done (016edca): an untrapped `Popover` `Above` a wrapper round the `TextArea` holds a `List`
   (height = rows, width = the longest line + 2, 20..100) bound to `PromptBox`'s menu selection, scrolled with
   `nav::scroll_row_into_view`; `Loading`/messages as a muted `Label`. The untrapped popover leaves focus alone
   (it adds a root Esc listener and a mouse-down capture). No test expectation changed; new: `/p`, Down, Enter
   completes `/pong `, Enter sends it. 172/172, lint clean. As before, the menu stays while the box is left
   with a `/` draft; now a floating popover, so it is shown only while the box has the keyboard (with step 4).
-- 17:25 Step 4 done (137ea03 popover only while the box has the keyboard, with a test; bf9db72; 91d6d75):
+- 16:26 Step 4 done (137ea03 popover only while the box has the keyboard, with a test; bf9db72; 91d6d75):
   the board on a `List` (`sel` and the line key kept in step by two effects; tone only on unselected rows;
   Enter is `on_activate`; `j`/`k`/`g`/`G`/Ctrl-d/u through `nav::vim_move` and `nav::scroll_wrapped`; Esc is
   `prevent_default`ed so it doesn't blur the list), the inbox on a `Table` (Machine, Project, Agent,
@@ -273,9 +273,9 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
   coder's workaround refocuses in `key` when nothing has focus. Likely cause: both arms share one
   `NodeRef` (`self.wrap`), so the old arm's teardown can clear it after the new arm mounts; sent back with
   step 5 to check.
-- 17:50 Projects focus fixed (46599a7): one `NodeRef` per table; focus holds, the workaround went. (The exact
+- 16:31 Projects focus fixed (46599a7): one `NodeRef` per table; focus holds, the workaround went. (The exact
   mechanism wasn't logged; the shared ref was the only change.)
-- 17:50 Step 5 done (269b19b): hub, root and folder steps on a `List` each (own `NodeRef`s; the `> ` marker
+- 16:31 Step 5 done (269b19b): hub, root and folder steps on a `List` each (own `NodeRef`s; the `> ` marker
   dropped, the List highlights), the form a `SegmentedControl` (model), a `Combobox` (agent, `none` first) and
   a `Start` `Button`, `N` a `New folder` `Modal` whose content box catches Enter. The root's `j`/`k`/Esc
   `prevent_default` skips the form. 174/174, lint clean. What a user sees in the form: `j` goes from the
@@ -287,8 +287,24 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
   never-says-hello start is Tab Tab Enter (was Enter). New: `j`/`k` between model and agent; the new-folder
   dialog cancelled with Esc keeps the screen's keys (`q` typed in it doesn't leave). Also found: an `each`
   keyed by index reuses its row and its captured text doesn't update, so the head lines are keyed by text.
-- 18:00 Six entries added to `~/repos/tuidom/.plans/ISSUES.md` (entries 4-9): `List`/`Table`/`Tree` don't
+- 16:32 Six entries added to `~/repos/tuidom/.plans/ISSUES.md` (entries 4-9): `List`/`Table`/`Tree` don't
   scroll to an app-written selection and take no other keys; `Scrollable` doesn't follow focus and spatial
   focus skips clipped nodes; no filtered popup list for an outside input (`FilteredList`, `PopupList`,
   `fuzzy` crate-private); `FilePicker` local only; `Table`/`Tree` rows can't be styled; `MarkdownView` and
   `CodeView` can't give lines for an app's own list. Each names the workaround here.
+- 16:40 Step 6 done (de4ec4e, 3201ba9 here, cherry-picked from 94990d0, 8c037d8). (a) `SegmentedControl`
+  stops Enter, Space, Left and Right itself, so Enter on the model can't start any more: Ctrl-s starts from any
+  control of the form (help and status bar say so; also from inside the open agent list). New test:
+  `ctrl_s_starts_from_the_model_bar`. (b) The agent tree is a `Tree` (ids `main` and agent ids, nested by
+  depth, kept expanded by an effect: Left on `main` collapses and it opens again; Right on `main` goes to the
+  first agent, Left back to the parent, Enter gives the transcript the keyboard); its `selected` and `agent`
+  follow each other. The transcript pane is a focusable box; `Pane` follows the panes' `on_focus`;
+  `PromptBox::has_focus` is the focused node under the box's wrapper. `Session::key` leaves Tab/BackTab to the
+  engine. Esc in the box blurs it and focus goes back to the last pane; Tab in the box (no menu) moves to the
+  tree or transcript, since the `TextArea` takes Tab as an edit. **Behaviour changes:** Tab from the
+  transcript goes to the box (it used to swap panes; `h`/`l` still do); an ended agent's row is no longer
+  muted (the label says `ended`). Test changes: `a_note_to_a_running_agent_carries_its_id` presses `h` to
+  reach the tree (was Tab). New: Tab walks tree → transcript → box and back, `i` then Esc lands on the
+  transcript, `h`/`l`; Right/Left in the tree. Coder's final checks on its branch: lint clean,
+  `nextest --workspace` 931/931 three times, `nix build .#claude-tui` built (`nix/cargo-lock.nix` unchanged,
+  no dependency changed).
