@@ -310,21 +310,6 @@ impl Projects {
             Some(p) => self.pasts(p).map(|l| l.len()).unwrap_or(0),
         };
         let at = self.sel.get().min(len.saturating_sub(1));
-        let page = usize::from(self.size.get().1).saturating_sub(1).max(2);
-        if len > 0
-            && let Some(to) = nav::vim_move(key.code, key.modifiers, at, len - 1, page)
-        {
-            self.sel.set(to);
-            nav::scroll_wrapped(
-                if picked.is_some() {
-                    self.wrap_past
-                } else {
-                    self.wrap
-                },
-                to,
-            );
-            return;
-        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if key.code == KeyCode::Char('p') {
                 palette.set(true);

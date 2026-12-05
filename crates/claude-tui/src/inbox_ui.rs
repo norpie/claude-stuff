@@ -115,17 +115,6 @@ impl Inbox {
     /// Handles the keys the table leaves to the screen (it takes the arrows, Page keys and
     /// Enter itself).
     pub fn key(&self, key: &KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
-        let rows = self.rows();
-        let page = usize::from(self.size.get().1).saturating_sub(1).max(2);
-        let last = rows.len().saturating_sub(1);
-        if !rows.is_empty()
-            && let Some(to) =
-                nav::vim_move(key.code, key.modifiers, self.selected.get(), last, page)
-        {
-            self.selected.set(to);
-            nav::scroll_wrapped(self.wrap, to);
-            return;
-        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if key.code == KeyCode::Char('p') {
                 palette.set(true);

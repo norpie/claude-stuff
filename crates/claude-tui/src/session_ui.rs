@@ -581,18 +581,6 @@ impl Session {
                     box {
                         ref: wrapper,
                         style: answer_style(),
-                        on_focus: move |ev| {
-                            let Some(doc) = wrapper.document() else {
-                                return;
-                            };
-                            let container = wrapper
-                                .node()
-                                .and_then(|n| doc.get_node(n))
-                                .and_then(|n| n.parent);
-                            if let Some(container) = container {
-                                nav::reveal(&doc, container, ev.target());
-                            }
-                        },
                         each _, qi in indexes.get() key = qi {
                             { {
                                 let (this, key, form) = fields.get().expect("the form is set");
@@ -801,7 +789,7 @@ impl Session {
             KeyCode::Char('l') => self.focus_pane(Pane::Transcript),
             KeyCode::Left if pane == Pane::Transcript => self.focus_pane(Pane::Tree),
             code => match pane {
-                Pane::Tree => self.tree_key(key),
+                Pane::Tree => {}
                 Pane::Transcript => self.transcript_key(code),
             },
         }
@@ -935,19 +923,6 @@ impl Session {
         }
     }
 
-    /// `j`/`k`/`g`/`G` in the tree; the tree takes the arrows, Page keys, Home, End and Enter.
-    fn tree_key(&self, key: &KeyEvent) {
-        let rows = self.tree();
-        if rows.is_empty() {
-            return;
-        }
-        let at = Self::agent_index(&rows, self.agent.get().as_deref());
-        if let Some(to) = nav::vim_move(key.code, key.modifiers, at, rows.len() - 1, 10) {
-            self.agent.set(rows[to].agent_id.clone());
-            nav::scroll_wrapped(self.tree_wrap, to);
-        }
-    }
-
     fn transcript_key(&self, code: KeyCode) {
         match code {
             KeyCode::Char('j') | KeyCode::Down => self.on_viewport(Viewport::down),
@@ -1051,14 +1026,6 @@ impl Session {
         let menu_sel = self.prompt.menu_signal();
         let prompt_wrap = self.prompt.wrap;
         let menu_box = node_ref();
-        effect(move || {
-            let at = menu_sel.get();
-            if let (Some(doc), Some(node)) = (menu_box.document(), menu_box.node())
-                && let Some(frame) = doc.get_node(node).and_then(|n| n.children.first().copied())
-            {
-                nav::scroll_row_into_view(&doc, frame, at);
-            }
-        });
         let confirm = self.confirm;
         let confirm_open = self.confirm_open;
         let asked = derived(move || match confirm.get() {

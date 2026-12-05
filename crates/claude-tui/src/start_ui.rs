@@ -501,15 +501,6 @@ impl Starter {
         }
     }
 
-    fn wrap_of(&self, stage: Stage) -> NodeRef {
-        match stage {
-            Stage::Hub => self.wrap_hub,
-            Stage::Root => self.wrap_root,
-            Stage::Browse => self.wrap_browse,
-            Stage::Form => self.wrap_form,
-        }
-    }
-
     /// How many rows the list of the stage in view has.
     fn list_len(&self) -> usize {
         self.sessions.revision().get();
@@ -578,21 +569,6 @@ impl Starter {
         let stage = self.stage.get();
         if stage != Stage::Form {
             key.prevent_default();
-            let len = self.list_len();
-            let page = usize::from(self.size.get().1).saturating_sub(1).max(2);
-            if len > 0
-                && let Some(to) = nav::vim_move(
-                    key.code,
-                    key.modifiers,
-                    self.sel.get().min(len - 1),
-                    len - 1,
-                    page,
-                )
-            {
-                self.sel.set(to);
-                nav::scroll_wrapped(self.wrap_of(stage), to);
-                return;
-            }
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if key.code == KeyCode::Char('p') {
@@ -1024,16 +1000,8 @@ impl Starter {
                     open: naming,
                     title: "New folder".to_string(),
                     style: dialog_style(),
-                    box {
-                        on_key_press: move |ev| {
-                            if ev.code == KeyCode::Enter {
-                                handle.get().expect("the start handle is set").make_folder();
-                                ev.prevent_default();
-                                ev.stop_propagation();
-                            }
-                        },
-                        TextInput { value: name, placeholder: "Folder name".to_string(), style: input_style() },
-                    },
+                    on_submit: move |_| handle.get().expect("the start handle is set").make_folder(),
+                    TextInput { value: name, placeholder: "Folder name".to_string(), style: input_style() },
                 },
                 StatusBar {
                     left: fragment([

@@ -41,12 +41,12 @@ async fn wait_for(h: &mut Harness, needle: &str, present: bool) {
     }
 }
 
-/// The row that starts with the selection marker.
+/// The row that carries tuidom's selection bar.
 fn selected_row(h: &mut Harness) -> Option<String> {
     let screen = h.screen();
     screen
         .lines()
-        .find(|l| l.starts_with("> "))
+        .find(|l| l.starts_with('┃'))
         .map(str::to_string)
 }
 
@@ -175,6 +175,14 @@ async fn j_and_k_move_the_selection() {
     h.type_text("G");
     assert!(selected_row(&mut h).unwrap().contains("gamma"));
     h.press(KeyCode::Up);
+    assert!(selected_row(&mut h).unwrap().contains("beta"));
+    h.type_text("g");
+    h.type_text("k");
+    assert!(
+        selected_row(&mut h).unwrap().contains("alpha"),
+        "k on the first row leaves focus on the list"
+    );
+    h.type_text("j");
     assert!(selected_row(&mut h).unwrap().contains("beta"));
     hub.handle.stop().await;
 }

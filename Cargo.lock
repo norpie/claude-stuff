@@ -107,12 +107,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arrayvec"
-version = "0.7.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
-
-[[package]]
 name = "asn1-rs"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -161,6 +155,17 @@ dependencies = [
  "event-listener-strategy",
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "async-trait"
+version = "0.1.92"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1262,7 +1267,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1661,7 +1666,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 9.0.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1723,12 +1728,6 @@ dependencies = [
  "libc",
  "system-deps 9.0.1",
 ]
-
-[[package]]
-name = "grid"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b40ca9252762c466af32d0b1002e91e4e1bc5398f77455e55474deb466355ff5"
 
 [[package]]
 name = "gtk"
@@ -3596,7 +3595,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4238,14 +4237,14 @@ dependencies = [
 
 [[package]]
 name = "taffy"
-version = "0.11.0"
+version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfde4e2f8595f222ceaae1fb16b4963952e9b33e358869dc4cd6316b0e0790cd"
+checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
 dependencies = [
- "arrayvec",
- "grid",
+ "rustc-hash",
  "serde",
  "slotmap",
+ "smallvec",
 ]
 
 [[package]]
@@ -4575,7 +4574,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4935,7 +4934,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 [[package]]
 name = "tuidom"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=b1bd03361f6949d7ff4c956fd4577b26aa9d9292#b1bd03361f6949d7ff4c956fd4577b26aa9d9292"
+source = "git+https://github.com/norpie/tuidom?rev=9794e12159af3c70522c9f914c360ab031cc3018#9794e12159af3c70522c9f914c360ab031cc3018"
 dependencies = [
  "crossterm",
  "dashmap",
@@ -4957,9 +4956,11 @@ dependencies = [
 [[package]]
 name = "tuidom-components"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=b1bd03361f6949d7ff4c956fd4577b26aa9d9292#b1bd03361f6949d7ff4c956fd4577b26aa9d9292"
+source = "git+https://github.com/norpie/tuidom?rev=9794e12159af3c70522c9f914c360ab031cc3018#9794e12159af3c70522c9f914c360ab031cc3018"
 dependencies = [
+ "async-trait",
  "pulldown-cmark",
+ "tokio",
  "tracing",
  "tuidom",
  "tuidom-ui",
@@ -4969,7 +4970,7 @@ dependencies = [
 [[package]]
 name = "tuidom-macros"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=b1bd03361f6949d7ff4c956fd4577b26aa9d9292#b1bd03361f6949d7ff4c956fd4577b26aa9d9292"
+source = "git+https://github.com/norpie/tuidom?rev=9794e12159af3c70522c9f914c360ab031cc3018#9794e12159af3c70522c9f914c360ab031cc3018"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4979,7 +4980,7 @@ dependencies = [
 [[package]]
 name = "tuidom-ui"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=b1bd03361f6949d7ff4c956fd4577b26aa9d9292#b1bd03361f6949d7ff4c956fd4577b26aa9d9292"
+source = "git+https://github.com/norpie/tuidom?rev=9794e12159af3c70522c9f914c360ab031cc3018#9794e12159af3c70522c9f914c360ab031cc3018"
 dependencies = [
  "tokio",
  "tracing",
@@ -4990,7 +4991,7 @@ dependencies = [
 [[package]]
 name = "tuidom-ui-macros"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=b1bd03361f6949d7ff4c956fd4577b26aa9d9292#b1bd03361f6949d7ff4c956fd4577b26aa9d9292"
+source = "git+https://github.com/norpie/tuidom?rev=9794e12159af3c70522c9f914c360ab031cc3018#9794e12159af3c70522c9f914c360ab031cc3018"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5453,7 +5454,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

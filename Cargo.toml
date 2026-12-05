@@ -36,9 +36,9 @@ tokio-tungstenite = { version = "0.29", default-features = false, features = ["h
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
-tuidom = { git = "https://github.com/norpie/tuidom", rev = "b1bd03361f6949d7ff4c956fd4577b26aa9d9292" }
-tuidom-components = { git = "https://github.com/norpie/tuidom", rev = "b1bd03361f6949d7ff4c956fd4577b26aa9d9292" }
-tuidom-ui = { git = "https://github.com/norpie/tuidom", rev = "b1bd03361f6949d7ff4c956fd4577b26aa9d9292" }
+tuidom = { git = "https://github.com/norpie/tuidom", rev = "9794e12159af3c70522c9f914c360ab031cc3018" }
+tuidom-components = { git = "https://github.com/norpie/tuidom", rev = "9794e12159af3c70522c9f914c360ab031cc3018" }
+tuidom-ui = { git = "https://github.com/norpie/tuidom", rev = "9794e12159af3c70522c9f914c360ab031cc3018" }
 unicode-width = "0.2"
 ureq = { version = "3", features = ["json"] }
 walkdir = "2"

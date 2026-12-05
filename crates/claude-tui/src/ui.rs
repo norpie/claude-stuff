@@ -8,11 +8,12 @@ use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom::style::{Color, EdgeInsets, FlexDirection, FlexGap, Length, Style};
 use tuidom_components::{
     CommandPalette, CommandPaletteProps, KeyHelp, KeyHelpProps, KeyHint, KeyHintProps, List,
-    ListProps, MenuItem, StatusBar, StatusBarProps, Theme, Toaster, ToasterProps, install_theme,
+    ListKeys, ListProps, MenuItem, StatusBar, StatusBarProps, Theme, Toaster, ToasterProps,
+    install_theme,
 };
 use tuidom_ui::{
-    Callback, View, derived, effect, fragment, node_ref, on_cleanup, on_mount, state, untracked,
-    use_document, view,
+    Callback, View, derived, effect, fragment, node_ref, on_cleanup, on_mount, provide_context,
+    state, untracked, use_document, view,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -381,6 +382,20 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
 }
 
 /// The app: loads the hubs saved in `dir`, connects to each and shows their board.
+/// The arrows, Home, End and the Page keys plus the vim keys, for every list, table and tree.
+fn vim_list_keys() -> ListKeys {
+    let plain = |c| (KeyCode::Char(c), KeyModifiers::empty());
+    let ctrl = |c| (KeyCode::Char(c), KeyModifiers::CONTROL);
+    let mut keys = ListKeys::default();
+    keys.up.push(plain('k'));
+    keys.down.push(plain('j'));
+    keys.first.push(plain('g'));
+    keys.last.push(plain('G'));
+    keys.half_page_down.push(ctrl('d'));
+    keys.half_page_up.push(ctrl('u'));
+    keys
+}
+
 pub fn root(dir: PathBuf) -> View {
     install_theme(Theme::default());
     let shared = hubs::SharedBoard::new(state(0u64));
@@ -464,12 +479,12 @@ pub fn root(dir: PathBuf) -> View {
         }
     });
     effect(move || {
-        let n = count.get();
         let key = untracked(|| selected_key.get());
         let found = lines.with(|l| {
             key.as_ref()
                 .and_then(|k| l.iter().position(|line| line.key() == *k))
         });
+        let n = count.get();
         let cur = untracked(|| sel.get());
         let at = found.unwrap_or_else(|| cur.min(n.saturating_sub(1)));
         if at != cur {
@@ -519,12 +534,8 @@ pub fn root(dir: PathBuf) -> View {
         .up
         .push((KeyCode::Char('k'), KeyModifiers::empty()));
     doc.set_focus_keys(focus_keys);
+    provide_context(vim_list_keys());
     let keys_doc = doc.clone();
-    let page = move || {
-        body.layout()
-            .map_or(10, |l| usize::from(l.scrollport.height))
-            .max(2)
-    };
     let keyed = session.clone();
     let keys_inbox = inbox.clone();
     let keys_starter = starter.clone();
@@ -573,14 +584,6 @@ pub fn root(dir: PathBuf) -> View {
             keys_inbox.key(key, palette, help);
             return;
         }
-        let n = count.get();
-        if n > 0
-            && let Some(to) = nav::vim_move(key.code, key.modifiers, sel.get(), n - 1, page())
-        {
-            sel.set(to);
-            nav::scroll_wrapped(board_wrap, to);
-            return;
-        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if key.code == KeyCode::Char('p') {
                 palette.set(true);
@@ -594,11 +597,6 @@ pub fn root(dir: PathBuf) -> View {
             KeyCode::Char('i') => keys_inbox.show(),
             KeyCode::Char('n') => keys_starter.begin(),
             KeyCode::Char('P') => keys_projects.show(),
-            // The list takes these itself while it has focus.
-            KeyCode::Down if n > 0 => sel.set((sel.get() + 1).min(n - 1)),
-            KeyCode::Up => sel.set(sel.get().saturating_sub(1)),
-            KeyCode::Home => sel.set(0),
-            KeyCode::End if n > 0 => sel.set(n - 1),
             KeyCode::Enter => {
                 if let Some(line) = lines.with(|l| l.get(sel.get()).cloned()) {
                     keyed.show(&line.hub_id, &line.session_id, line.agent_id);
