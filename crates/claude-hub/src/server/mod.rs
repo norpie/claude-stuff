@@ -30,6 +30,7 @@ pub mod config;
 pub mod ctl;
 pub mod devices;
 pub mod folders;
+pub mod git;
 pub mod images;
 pub mod projects;
 pub mod queue;
