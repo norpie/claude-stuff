@@ -237,3 +237,16 @@ answer marks seen; a file that can't be read (not corrupt) gives an empty queue 
 notifications; 8 tests, 659 pass, lint clean (coder's run). Reviewed. Title and text cut with the notify
 limits; the poster is the target whenever live (its project not re-checked); ties on `first_seen_ms` go to
 the larger session id; an update to done or action withdraws the old notification and raises none.
+
+### Step 4 (coder), 02:37
+
+`524f49b`: `Shared.queue`/`queue_path`/`queue_tx`, `publish_queue` (save, then `QueueChanged`), `/mod/review`,
+`expire_queue` in the sweep, feature `queue`; `QueueMark`, `QueueOpened`, `QueueAnswer` in `clients.rs`,
+`Queue` after `Watching` in the catch-up, a lag answered with a fresh `Queue`. 5 wire tests (post to two
+clients with the notification, seen withdrawing it, other project's session sees nothing; opened and back;
+answer to the poster, to the other live session when the poster ended, `no_session`; restart on the same
+state dir keeps items, ids and the last look; action open until done, lead close, bad posts). 664 pass,
+`serve` run 3 more times green, lint clean (coder's run). Reviewed. Notes: `serve.rs`'s `next_msg` now
+skips `Queue` too (a client reading the login in a fixed order meets it after `Watching`, before `Usage`);
+the reply has no new/updated flag (`item.updates` 0 is new); close and expiry withdraw as `seen`; a command
+kept as refused (e.g. `unsupported`) refuses the answer and stays in the command list.
