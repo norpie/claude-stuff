@@ -250,3 +250,11 @@ state dir keeps items, ids and the last look; action open until done, lead close
 skips `Queue` too (a client reading the login in a fixed order meets it after `Watching`, before `Usage`);
 the reply has no new/updated flag (`item.updates` 0 is new); close and expiry withdraw as `seen`; a command
 kept as refused (e.g. `unsupported`) refuses the answer and stays in the command list.
+
+### Steps 5 and 6 (coder), 02:55
+
+`4bd61db` (`watch`: the queue, item, removed, opened and result lines; `seen|back|done <id>`,
+`queue-opened`, `decide <id> <text>`; 3 tests, 667 pass, lint clean) and `cee5a0a` (the mod's `review`
+tool, 0.10.0; post checked in the mod before sending; 404 read as an older hub). Reviewed. State words in
+both: done, then cleared, then open (seen, not cleared: an action), then unseen. A cleared item that isn't
+done is a seen non-action, so I made the mod's list say `seen` for it (the session reads that list).
