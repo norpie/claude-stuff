@@ -48,13 +48,13 @@ Proposed by the lead, 2026-12-05.
    - [x] crate, tuidom git dependency, flake package
    - [x] pairing and credentials for several hubs
    - [x] the board, live
-2. **Transcripts.** A session's agent tree and each agent's transcript (decision 6), virtualized, with history
+2. **Transcripts** (done). A session's agent tree and each agent's transcript (decision 6), virtualized, with history
    paged in on scroll. Exit: a long multi-agent session reads and scrolls without lag.
-   - [ ] agent tree
-   - [ ] transcript view, expandable tool lines
-   - [ ] history paging
-3. **Acting.** An inbox of open questions and permission checks, each opening in its transcript to be answered
-   there; a prompt box with the `/` command menu; stop and `/clear`; starting a session from a folder and
+   - [x] agent tree
+   - [x] transcript view, expandable tool lines
+   - [x] history paging
+3. **Acting.** An inbox of open questions, each opening in its transcript to be answered there (no
+   permission checks: the sessions run in bypass mode, `hub.md` decision 5); a prompt box with the `/` command menu; stop and `/clear`; starting a session from a folder and
    resuming a past one. Exit: the user runs a multi-agent session start to finish from the TUI.
    - [ ] inbox and answers
    - [ ] prompts, slash commands, stop, `/clear`
@@ -84,3 +84,15 @@ Proposed by the lead, 2026-12-05.
   before, 40/40 after; full workspace 12/12 on the branch, 784/784 on `main`. The hubs strip is spaced. The
   `claude-app` failure didn't reproduce (30/30 of its file and 15/15 full runs at ee0e6bc); likely a login
   timing out under load. The tuidom fault is open there.
+- 2026-12-05 14:15 Stage 2 landed (8263c26, `briefs/done/tui-s2-transcripts.md`): Enter on the board opens a
+  session's agent tree and live transcript (tool lines expand, thinking hidden, markdown drawn), its own
+  viewport that follows the bottom and keeps its place as history pages in; the board's selection is keyed
+  by id. The app's transcript fold moved to `crates/claude-transcript` (no behaviour change, 139 tests
+  either side). A deadlock from writing a signal under the store's mutex (tuidom flushes effects inline on
+  the writer's thread when they have no session) fixed in both stores; nextest kills a `claude-tui` test
+  after 2 min. Task-notification text is now XML-unescaped, which changes the app's text too (rides with the
+  next app batch). 841/841 four times on the branch and once rebased; all five nix packages build from
+  `main`. Real run as `tui-s2@jupiter` (revoked): 812 lines paged in three pages, no lag, 35 MB. Open: two
+  clients on one credentials file break each other (token rotation); an agent's transcript grew 491→623
+  lines on reopening, unexplained; `k` doesn't leave following while the selection is on screen; history
+  asks have no timeout; `unknown_row` paging steps one row per ask; tool images not drawn.
