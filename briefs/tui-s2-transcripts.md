@@ -228,3 +228,8 @@ the worker.
   runtime lock and waits for the mutex. Fix sent to the coder: release the mutex before touching any
   signal, and keep that rule in `session_ui.rs`. Also a nextest override for `claude-tui`
   (`slow-timeout` 30 s, `terminate-after = 4`), so a hang fails within 2 min.
+- 14:02 The lead pointed out that stage 1's `SharedBoard::change` has the same pattern: it sets the
+  board clone into the signal under the board mutex, and `connect` calls it from the UI thread at
+  start. Sent to the coder as its own fix commit in step 5: the board stays in the mutex, and the signal
+  carries a revision from an `AtomicU64`, set after the guard drops. Readers lock to read, so none can
+  see an older board after a newer one. If it's cheap, a test that hangs under the old order.
