@@ -216,3 +216,17 @@ step 3; history keeps an item cleared exactly 48 h ago.
 Reviewed. Its choices: only two-digit `HH:MM`; an unreadable time in the file reads as never; `count_post`
 leaves `at_ms` 0 for the caller; the first tick outside resets the held count even when nothing is posted;
 `looking` wins over `hold`; `Settings::save` returns its error for the caller to log.
+
+### Step 3 (coder)
+
+`1b20042`: `Hubs` gains a `HubQueue` per hub, `BoardView.queue`, `queue_mark`, `queue_answer`,
+`queue_opened(now)` (sent at most once a minute, cancels `queue/quiet` every time), `settings`/`set_settings`,
+`quiet_tick(minute)`/`quiet_tick_now`, `set_clock` (a fixed minute for tests), `local_minute` and
+`local_zone_name` (jiff's system zone, on Android from `getprop persist.sys.timezone` when it reads UTC);
+the Tauri commands; the loop wakes once a minute too; the deep link host `queue`. 3 wire tests in
+`tests/hubs.rs` (answer to the live session, `no_session` after it ends, marks between the lists with a
+refusal shown, the opened throttle, the review post with the queue link, held under quiet hours, the
+count post once, cancelled by `queue_opened`). 690 pass, the file 3 more times green, lint clean (coder's
+run). Reviewed. Lock order in the hold: hubs, shown, held; `quiet_tick` takes `view()` then `held` alone.
+`quiet_tick` runs on every pass of the loop and builds a whole `view()` each time; cheap enough beside the
+board's own.
