@@ -632,6 +632,7 @@ html.scanning .screen { display: none; }
 .q-swipe.to-seen .q-behind { visibility: visible; background: var(--good); }
 .q-swipe.to-back .q-behind { visibility: visible; background: var(--warn); }
 .q-swipe.to-seen .q-back, .q-swipe.to-back .q-tick { display: none; }
+.q-swipe.to-back .q-behind { justify-content: flex-end; }
 .q-row { display: block; width: 100%; text-align: left; border: 0; padding: 10px 0; background: var(--card);
   position: relative; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .q-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }

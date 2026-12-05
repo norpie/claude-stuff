@@ -43,6 +43,8 @@ const Queue = (() => {
   };
   const count = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
   const leave = () => { if (history.length <= 1) location.hash = ""; else history.back(); };
+  // replaceChildren would write a null part out as the text "null".
+  const fill = (el, ...parts) => el.replaceChildren(...parts.filter((p) => p != null && p !== false));
 
   function mark(it, how) {
     invoke("queue_mark", { hubId: it.hub_id, itemId: it.id, mark: how }).catch((e) => toast(String(e)));
@@ -56,7 +58,7 @@ const Queue = (() => {
       h("div", { class: "q-top" },
         h("span", { class: `q-kind k-${KINDS[it.kind] || "other"}` }, KINDS[it.kind] || "item"),
         h("span", { class: "q-project" }, it.project_name),
-        it.pending ? h("span", { class: "q-age" }, "sending…") : h("span", { class: "q-age" }, ago(it.posted_ms))),
+        it.pending ? h("span", { class: "q-age" }, "sending…") : h("span", { class: "q-age" }, ago(it.updated_ms))),
       h("div", { class: "q-title" }, it.title),
       first ? h("div", { class: "q-first" }, first) : null,
       it.new_lines && it.new_lines.length ? h("div", { class: "q-new" }, "updated") : null,
@@ -144,7 +146,7 @@ const Queue = (() => {
     if (unseen.length > HOME_ROWS) links.push(h("button", { class: "text-btn", id: "review-all", onclick: () => { location.hash = "#queue"; } }, `All ${unseen.length} ›`));
     if (open.length) links.push(h("button", { class: "text-btn", id: "review-open", onclick: () => { location.hash = "#queue/open"; } }, `Open (${open.length})`));
     if (history.length) links.push(h("button", { class: "text-btn", id: "review-history", onclick: () => { location.hash = "#queue/history"; } }, "History"));
-    root.replaceChildren(
+    fill(root,
       h("div", { class: "review-head" },
         h("span", { class: "review-title" }, "To review"),
         h("span", { class: "review-count" }, unseen.length ? String(unseen.length) : "nothing waiting")),
@@ -265,7 +267,7 @@ const Queue = (() => {
     if (isOpen) {
       buttons.push(h("button", { class: "primary", id: "item-done", disabled: !!it.pending, onclick: () => { mark(it, "done"); leave(); } }, "Done"));
     }
-    $("item-body").replaceChildren(
+    fill($("item-body"),
       h("section", { class: "card q-item", "data-item": keyOf(it) },
         h("div", { class: "q-top" },
           h("span", { class: `q-kind k-${KINDS[it.kind] || "other"}` }, KINDS[it.kind] || "item"),
@@ -277,7 +279,7 @@ const Queue = (() => {
         it.links && it.links.length ? h("div", { class: "q-links" }, it.links.map(linkNode)) : null,
         h("div", { class: "q-meta" },
           `posted ${ago(it.posted_ms)}`,
-          it.updates > 1 ? ` · ${count(it.updates - 1, "update", "updates")}` : "",
+          it.updates > 0 ? ` · ${count(it.updates, "update", "updates")}, the last ${ago(it.updated_ms)}` : "",
           it.machine && it.machine !== it.hub_machine ? ` · from ${it.machine}` : ""),
         cleared ? h("p", { class: "q-how" }, how(it)) : null,
         it.pending && it.pending !== "answer" ? h("p", { class: "q-pending" }, "sending…") : null,
