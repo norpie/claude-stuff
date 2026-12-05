@@ -157,3 +157,11 @@ decisions and problems (`at_ms` = `updated_ms`), snapshot placement (the poster'
 `review_notifications_survive_a_hub_restart_with_the_same_ids` (same id after a restart, hub-level until the
 poster's hello, no second raise on that hello, a seen problem not raised). 743 pass, lint clean (coder's
 run). Reviewed.
+
+### Step 2 (coder)
+
+`2cca546`: `Shown::apply` lists the snapshot's hub-level notifications beside the sessions'; `SessionRemoved`
+leaves `review` posts; unit tests, and `a_hub_restart_neither_reposts_nor_cancels_a_standing_review` in
+`tests/hubs.rs` (post seen once as `<hub>/review-<item>-0`, hub stopped and restarted on the same port and
+state dir, after the reconnect and the `Queue`: no change queued). The test pins the clock at 12:00, since
+the default quiet window held the post at 04:00. 746 pass, lint clean (coder's run). Reviewed.
