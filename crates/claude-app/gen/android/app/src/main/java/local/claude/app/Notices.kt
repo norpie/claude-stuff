@@ -26,6 +26,7 @@ object Notices {
   private const val QUESTIONS = "questions"
   private const val TURNS = "turns"
   private const val NOTIFY = "notify"
+  private const val REVIEW = "review"
 
   fun createChannels(context: Context) {
     if (Build.VERSION.SDK_INT < 26) return
@@ -38,6 +39,7 @@ object Notices {
     channel(QUESTIONS, R.string.questions_channel, R.string.questions_channel_about, NotificationManager.IMPORTANCE_HIGH)
     channel(TURNS, R.string.turns_channel, R.string.turns_channel_about, NotificationManager.IMPORTANCE_DEFAULT)
     channel(NOTIFY, R.string.notify_channel, R.string.notify_channel_about, NotificationManager.IMPORTANCE_DEFAULT)
+    channel(REVIEW, R.string.review_channel, R.string.review_channel_about, NotificationManager.IMPORTANCE_DEFAULT)
   }
 
   fun post(context: Context, post: JSONObject) {
@@ -108,6 +110,7 @@ object Notices {
   private fun channelOf(kind: String) = when (kind) {
     "question" -> QUESTIONS
     "turn" -> TURNS
+    "review" -> REVIEW
     else -> NOTIFY
   }
 

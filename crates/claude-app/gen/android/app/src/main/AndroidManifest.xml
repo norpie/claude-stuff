@@ -39,6 +39,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="claude-app" />
                 <data android:host="session" />
+                <data android:host="queue" />
                 
                 
                 
