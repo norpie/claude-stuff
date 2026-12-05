@@ -981,9 +981,11 @@ impl Hubs {
                     }
                     hub.run_id = Some(info.run_id.clone());
                 }
-                let applied = self
-                    .shown()
-                    .apply(hub_id, &hub.machine, &msg, looking.as_deref());
+                let applied =
+                    self.shown()
+                        .apply(hub_id, &hub.machine, &msg, looking.as_deref(), &mut |_| {
+                            false
+                        });
                 for session_id in applied.opened {
                     let _ = hub.outbox.send(ClientMsg::Opened { session_id });
                 }

@@ -13,6 +13,12 @@ const KEPT: usize = 200;
 /// The most answer buttons Android shows on a notification.
 const MAX_BUTTONS: usize = 3;
 
+/// The link of a notification that opens the review queue.
+pub const QUEUE_LINK: &str = "claude-app://queue";
+
+/// The tag of the one notification that counts what waited through the quiet hours.
+pub const QUIET_TAG: &str = "queue/quiet";
+
 /// One Android notification, as the plugin draws it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Post {
@@ -21,7 +27,7 @@ pub struct Post {
     pub hub_id: String,
     pub session_id: String,
     pub notification_id: String,
-    /// `question`, `turn` or `notify`.
+    /// `question`, `turn`, `notify` or `review`.
     pub kind: String,
     pub title: String,
     pub text: String,
@@ -57,13 +63,39 @@ pub fn tag_of(hub_id: &str, notification_id: &str) -> String {
     format!("{hub_id}/{notification_id}")
 }
 
+/// The notification that says how many review items are waiting once the quiet hours end.
+/// `at_ms` is left 0 for the caller to fill.
+pub fn count_post(n: usize) -> Post {
+    Post {
+        tag: QUIET_TAG.into(),
+        hub_id: String::new(),
+        session_id: String::new(),
+        notification_id: String::new(),
+        kind: "review".into(),
+        title: format!("{n} {} to review", if n == 1 { "item" } else { "items" }),
+        text: String::new(),
+        sub_text: String::new(),
+        at_ms: 0,
+        link: QUEUE_LINK.into(),
+        question_id: None,
+        buttons: Vec::new(),
+        reply: false,
+        error: None,
+    }
+}
+
 pub fn post_of(hub_id: &str, machine: &str, n: &Notification) -> Post {
     let kind = match n.kind {
         NotificationKind::Question => "question",
         NotificationKind::Turn => "turn",
-        NotificationKind::Notify | NotificationKind::Review | NotificationKind::Other => "notify",
+        NotificationKind::Review => "review",
+        NotificationKind::Notify | NotificationKind::Other => "notify",
     };
-    let mut link = format!("claude-app://session/{}", n.session_id);
+    let mut link = match (n.kind, &n.item_id) {
+        (NotificationKind::Review, Some(item)) => format!("claude-app://queue/{hub_id}/{item}"),
+        (NotificationKind::Review, None) => QUEUE_LINK.to_string(),
+        _ => format!("claude-app://session/{}", n.session_id),
+    };
     let mut question_id = None;
     let mut buttons = Vec::new();
     let mut reply = false;
@@ -128,20 +160,22 @@ impl Shown {
 
     /// Applies a message from hub `hub_id` (named `machine`). `looking` is the session whose
     /// conversation is on screen with the app in the foreground: its new notifications are marked
-    /// shown without a post.
+    /// shown without a post. `hold` is asked about each new review notification (no other kind):
+    /// when it says yes the notification is marked shown without a post, as for `looking`.
     pub fn apply(
         &mut self,
         hub_id: &str,
         machine: &str,
         msg: &ServerMsg,
         looking: Option<&str>,
+        hold: &mut dyn FnMut(&Notification) -> bool,
     ) -> Applied {
         let mut out = Applied::default();
         let mut dirty = false;
         match msg {
             ServerMsg::Event { event, .. } => match event {
                 Event::Notification(n) => {
-                    dirty |= self.show(hub_id, machine, n, looking, &mut out);
+                    dirty |= self.show(hub_id, machine, n, looking, hold, &mut out);
                 }
                 Event::NotificationWithdrawn {
                     notification_id, ..
@@ -164,7 +198,7 @@ impl Shown {
                 let mut listed = Vec::new();
                 for n in sessions.iter().flat_map(|s| &s.notifications) {
                     listed.push(tag_of(hub_id, &n.id));
-                    dirty |= self.show(hub_id, machine, n, looking, &mut out);
+                    dirty |= self.show(hub_id, machine, n, looking, hold, &mut out);
                 }
                 let gone = self.take(|p| p.hub_id == hub_id && !listed.contains(&p.tag));
                 dirty |= !gone.is_empty();
@@ -203,6 +237,7 @@ impl Shown {
         machine: &str,
         n: &Notification,
         looking: Option<&str>,
+        hold: &mut dyn FnMut(&Notification) -> bool,
         out: &mut Applied,
     ) -> bool {
         let post = post_of(hub_id, machine, n);
@@ -213,7 +248,7 @@ impl Shown {
             if n.kind != NotificationKind::Question && !out.opened.contains(&n.session_id) {
                 out.opened.push(n.session_id.clone());
             }
-        } else {
+        } else if n.kind != NotificationKind::Review || !hold(n) {
             out.changes.push(Change::Post(post.clone()));
         }
         self.posts.push(post);
@@ -350,14 +385,17 @@ mod tests {
             "s1",
             NotificationKind::Turn,
         )));
-        let a = s.apply("h", "box", &msg, None);
+        let a = s.apply("h", "box", &msg, None, &mut |_| false);
         assert_eq!(posted(&a), ["h/n1"]);
         let Change::Post(p) = &a.changes[0] else {
             panic!()
         };
         assert_eq!(p.sub_text, "box");
         assert_eq!(p.kind, "turn");
-        assert_eq!(s.apply("h", "box", &msg, None), Applied::default());
+        assert_eq!(
+            s.apply("h", "box", &msg, None, &mut |_| false),
+            Applied::default()
+        );
         assert_eq!(s.len(), 1);
     }
 
@@ -374,6 +412,7 @@ mod tests {
                 NotificationKind::Notify,
             ))),
             None,
+            &mut |_| false,
         );
         let gone = |id: &str| {
             event(Event::NotificationWithdrawn {
@@ -382,9 +421,12 @@ mod tests {
                 reason: "opened".into(),
             })
         };
-        assert_eq!(s.apply("h", "m", &gone("nope"), None), Applied::default());
         assert_eq!(
-            s.apply("h", "m", &gone("n1"), None).changes,
+            s.apply("h", "m", &gone("nope"), None, &mut |_| false),
+            Applied::default()
+        );
+        assert_eq!(
+            s.apply("h", "m", &gone("n1"), None, &mut |_| false).changes,
             [cancel("h/n1")]
         );
         assert!(s.is_empty());
@@ -400,6 +442,7 @@ mod tests {
                 "m",
                 &event(Event::Notification(note(id, sess, NotificationKind::Turn))),
                 None,
+                &mut |_| false,
             );
         }
         let a = s.apply(
@@ -409,6 +452,7 @@ mod tests {
                 session_id: "s1".into(),
             }),
             None,
+            &mut |_| false,
         );
         assert_eq!(a.changes, [cancel("h/a"), cancel("h/c")]);
         assert!(s.contains("h/b"));
@@ -424,6 +468,7 @@ mod tests {
                 "m",
                 &event(Event::Notification(note(id, "s1", NotificationKind::Turn))),
                 None,
+                &mut |_| false,
             );
         }
         let snap = snapshot(vec![session(
@@ -433,7 +478,7 @@ mod tests {
                 note("new", "s1", NotificationKind::Notify),
             ],
         )]);
-        let a = s.apply("h", "m", &snap, None);
+        let a = s.apply("h", "m", &snap, None, &mut |_| false);
         assert_eq!(posted(&a), ["h/new"]);
         assert!(a.changes.contains(&cancel("h/old")));
         assert_eq!(a.changes.len(), 2);
@@ -448,13 +493,19 @@ mod tests {
             vec![question("n1", "s1", &["a", "b"], false)],
         )]);
         let mut s = shown(dir.path());
-        assert_eq!(posted(&s.apply("h", "m", &snap, None)), ["h/n1"]);
+        assert_eq!(
+            posted(&s.apply("h", "m", &snap, None, &mut |_| false)),
+            ["h/n1"]
+        );
         let mut again = shown(dir.path());
         assert_eq!(again.len(), 1);
-        assert_eq!(again.apply("h", "m", &snap, None), Applied::default());
+        assert_eq!(
+            again.apply("h", "m", &snap, None, &mut |_| false),
+            Applied::default()
+        );
         let empty = snapshot(vec![session("s1", Vec::new())]);
         assert_eq!(
-            again.apply("h", "m", &empty, None).changes,
+            again.apply("h", "m", &empty, None, &mut |_| false).changes,
             [cancel("h/n1")]
         );
         assert!(shown(dir.path()).is_empty());
@@ -473,7 +524,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut s = shown(dir.path());
         let turn = event(Event::Notification(note("t", "s1", NotificationKind::Turn)));
-        let a = s.apply("h", "m", &turn, Some("s1"));
+        let a = s.apply("h", "m", &turn, Some("s1"), &mut |_| false);
         assert!(a.changes.is_empty());
         assert_eq!(a.opened, ["s1"]);
         assert!(s.contains("h/t"));
@@ -482,13 +533,16 @@ mod tests {
             "s1",
             NotificationKind::Notify,
         )));
-        assert_eq!(s.apply("h", "m", &n, Some("s1")).opened, ["s1"]);
+        assert_eq!(
+            s.apply("h", "m", &n, Some("s1"), &mut |_| false).opened,
+            ["s1"]
+        );
         let q = event(Event::Notification(question("q", "s1", &["a"], false)));
-        let a = s.apply("h", "m", &q, Some("s1"));
+        let a = s.apply("h", "m", &q, Some("s1"), &mut |_| false);
         assert_eq!(a, Applied::default());
         assert!(s.contains("h/q"));
         let other = event(Event::Notification(note("o", "s2", NotificationKind::Turn)));
-        let a = s.apply("h", "m", &other, Some("s1"));
+        let a = s.apply("h", "m", &other, Some("s1"), &mut |_| false);
         assert_eq!(posted(&a), ["h/o"]);
         assert!(a.opened.is_empty());
     }
@@ -534,7 +588,7 @@ mod tests {
                 "s",
                 NotificationKind::Turn,
             )));
-            s.apply("h", "m", &msg, None);
+            s.apply("h", "m", &msg, None, &mut |_| false);
         }
         assert_eq!(s.len(), 200);
         assert!(!s.contains("h/n4") && s.contains("h/n5") && s.contains("h/n204"));
@@ -551,6 +605,7 @@ mod tests {
                 "m",
                 &event(Event::Notification(note(id, "s", NotificationKind::Turn))),
                 None,
+                &mut |_| false,
             );
         }
         assert_eq!(s.forget_hub("h"), [cancel("h/a"), cancel("h/c")]);
@@ -567,6 +622,7 @@ mod tests {
             "m",
             &event(Event::Notification(question("n", "s", &["a"], false))),
             None,
+            &mut |_| false,
         );
         let Some(Change::Post(p)) = s.repost("h/n", "offline") else {
             panic!()
@@ -574,5 +630,76 @@ mod tests {
         assert_eq!(p.error.as_deref(), Some("offline"));
         assert_eq!(p.buttons, ["a"]);
         assert!(s.repost("h/zzz", "x").is_none());
+    }
+
+    #[test]
+    fn review_notifications_link_to_the_queue() {
+        let mut n = note("r", "s1", NotificationKind::Review);
+        let bare = post_of("h", "m", &n);
+        assert_eq!(
+            (bare.kind.as_str(), bare.link.as_str()),
+            ("review", "claude-app://queue")
+        );
+        n.item_id = Some("i7".into());
+        let p = post_of("h", "m", &n);
+        assert_eq!(p.link, "claude-app://queue/h/i7");
+        assert!(p.buttons.is_empty() && p.question_id.is_none());
+    }
+
+    #[test]
+    fn a_held_review_notification_is_shown_without_a_post() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = shown(dir.path());
+        let msg = event(Event::Notification(note(
+            "r",
+            "s1",
+            NotificationKind::Review,
+        )));
+        let mut asked = 0;
+        let a = s.apply("h", "m", &msg, None, &mut |_| {
+            asked += 1;
+            true
+        });
+        assert_eq!((asked, a), (1, Applied::default()));
+        assert!(s.contains("h/r"));
+        // The snapshot after it posts nothing.
+        let snap = snapshot(vec![session(
+            "s1",
+            vec![note("r", "s1", NotificationKind::Review)],
+        )]);
+        assert_eq!(
+            s.apply("h", "m", &snap, None, &mut |_| false),
+            Applied::default()
+        );
+    }
+
+    #[test]
+    fn a_review_notification_not_held_posts_and_others_are_never_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = shown(dir.path());
+        let mut asked = Vec::new();
+        let mut hold = |n: &Notification| {
+            asked.push(n.id.clone());
+            false
+        };
+        let r = event(Event::Notification(note(
+            "r",
+            "s1",
+            NotificationKind::Review,
+        )));
+        assert_eq!(posted(&s.apply("h", "m", &r, None, &mut hold)), ["h/r"]);
+        for (id, kind) in [
+            ("q", NotificationKind::Question),
+            ("t", NotificationKind::Turn),
+            ("n", NotificationKind::Notify),
+        ] {
+            let msg = event(Event::Notification(note(id, "s1", kind)));
+            s.apply("h", "m", &msg, None, &mut hold);
+        }
+        assert_eq!(asked, ["r"]);
+
+        let mut always = |_: &Notification| true;
+        let q = event(Event::Notification(question("q2", "s1", &["a"], false)));
+        assert_eq!(posted(&s.apply("h", "m", &q, None, &mut always)), ["h/q2"]);
     }
 }
