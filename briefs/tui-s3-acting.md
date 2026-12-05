@@ -341,3 +341,43 @@ the worker.
   or opens a live one). 160 claude-tui tests in each of 3 runs, 914 full workspace, `nix build
   .#claude-tui .#claude-hub` built. Not tested: picking among several hubs or roots, an agent in a start,
   the `ready`/`SessionUpdated` order (covered by `StartView::on_board`).
+- 15:15 Real run: paired `tui-s3@jupiter` (device `1276732a`) into `/tmp/tui-s3-run/hubs`; to revoke after. Hub roots on jupiter: `~/repos`, so the scratch folder is `~/repos/tui-s3-scratch`.
+- 15:16-15:19 **Real run on jupiter** (debug build of 3f9ec92 plus the start-screen fix below, private
+  tmux `-L tui-s3`, 160x45, `CLAUDE_TUI_LOG` set):
+  - A second `claude-tui --dir /tmp/tui-s3-run/hubs` while the first ran exited 1 with the guard's
+    message.
+  - `n` → folder browser over `~/repos`; `N` `tui-s3-scratch` made the folder; into it, `s`, model
+    `sonnet`, agent `none`, Enter: the session opened in the TUI within 3 s of the start.
+  - Prompt from the box (start a general-purpose agent running `date`, then ask with
+    `AskUserQuestion`, then write the answer to `answer.txt`): the agent showed in the tree and its
+    report in the transcript; the question showed `Open: Enter to answer`; the board read `1 open
+    question` and the session `waiting`; the inbox listed it; Enter opened it, Enter opened the panel,
+    `Blue` and `Send answer`: `→ Blue`, `Answered · from tui-s3@jupiter`, `Sent`; `answer.txt` held
+    `Blue`.
+  - The `/` menu with `/con` listed the session's commands and skills (`/context` first).
+  - `s` during a long reply: `Stop requested from this terminal`, `Stopped`, the session idle.
+  - `C` then `n`: nothing sent.
+  - `E` then `y`: `End requested from this terminal`, then `Lost · the session never said what became
+    of it`. In its pane, claude showed its exit dialog `Background work is running ... 1. Exit and stop
+    tasks` (a background `sleep 90` from an earlier prompt) and waited there. The hub doesn't answer or
+    report that dialog, so a client can't end such a session: a protocol gap. I ended it by pressing
+    Enter in its pane (`%172`); the TUI then showed the session `ended`.
+  - **Fault fixed (start screen):** with a long folder list (`~/repos`), the new folder's name line,
+    the note and this client's starts were drawn below the list and off screen, so `N` looked dead.
+    `start_ui.rs` `lines()` now returns those lines apart, kept under the list's window.
+  - **The inline-flush warning fired** in both runs, once each (`a write off the event task is running
+    3 effect(s) with no session inline`), and not in a headless check (`tests/inline_flush.rs`, which
+    passes: it never changes screens). Probe: a copy of tuidom at b1bd033 in `/tmp/tui-s3-tuidom` that
+    logs each inline effect's scope and creation stack, built into `/tmp/tui-s3-probe-target` with
+    `cargo --config 'patch...'` (the branch untouched). It fired on `n` (board → start screen): the
+    three effects belong to `ScopeId(4)`, which no longer exists (`alive Some(false)`), and the writer
+    is the hub task (`hubs::connect` → `SharedBoard::change` → `Signal::set`); right after, `text
+    binding failed: node ... does not exist`. Cause, from tuidom-ui `runtime/scope.rs`
+    `dispose_scope`: it removes the scope from `w.scopes` under one lock, then disposes children and
+    runs cleanups, and only then removes the scope's nodes under a second lock. A write from another
+    thread in that window dirties the old screen's effects, `session_of` finds no scope, and
+    `schedule` runs them inline on the hub task. So it's tuidom's (the TUI's effects are all made in
+    the app's scope tree), and the effects it runs are a disposed view's. A fix there: remove (or mark
+    dead) the scope's nodes in the first lock, or have `schedule` drop dirtied effects whose scope is
+    gone instead of running them. The TUI's stores already drop their locks before `set`, so this
+    can't deadlock here; it only runs a dead view's bindings on the hub thread.
