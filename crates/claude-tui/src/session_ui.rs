@@ -1069,13 +1069,15 @@ impl Session {
                         box {
                             ref: prompt_wrap,
                             style: panel_area(),
+                            on_focus: move |_| box_focused.set(true),
+                            on_blur: move |_| box_focused.set(false),
                             TextArea {
                                 value: text,
                                 rows: 3,
                                 placeholder: placeholder.get(),
                             },
                         },
-                        if menu_shown.get() && prompt_wrap.node().is_some() {
+                        if menu_shown.get() && box_focused.get() && prompt_wrap.node().is_some() {
                             Popover {
                                 placement: PopoverPlacement::Above(
                                     prompt_wrap.node().expect("the prompt box is mounted"),

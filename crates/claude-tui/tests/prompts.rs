@@ -309,3 +309,21 @@ async fn down_then_enter_runs_the_second_command_and_the_box_keeps_the_keyboard(
     let command = only(hub.poll_commands("s1").await);
     assert_eq!(command["text"], "/pong");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_menu_shows_only_while_the_box_has_the_keyboard() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    hub.slash_commands("s1", &[("ping", "Pings", false)]).await;
+    h.type_text("i");
+    h.type_text("/p");
+    wait_for(&mut h, "/ping  Pings", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "/ping  Pings", false).await;
+    assert!(
+        h.screen().contains("/p"),
+        "the draft stays:\n{}",
+        h.screen()
+    );
+    h.type_text("i");
+    wait_for(&mut h, "/ping  Pings", true).await;
+}
