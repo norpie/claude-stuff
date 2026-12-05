@@ -11,7 +11,13 @@ fn a_second_lock_on_the_same_dir_fails_while_the_first_is_held() {
     let err = hubs::lock_dir(dir.path()).unwrap_err().to_string();
     assert!(err.contains("another claude-tui is using"), "{err}");
     drop(first);
-    hubs::lock_dir(dir.path()).unwrap();
+    // Under `cargo test` the tests share a process, and a child another test forks shares the
+    // lock's open file until it execs, so the lock can outlive `drop` for that moment.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Err(e) = hubs::lock_dir(dir.path()) {
+        assert!(Instant::now() < deadline, "still held after drop: {e}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
