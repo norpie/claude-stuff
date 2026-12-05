@@ -17,7 +17,7 @@ use tuidom_ui::{
 use unicode_width::UnicodeWidthChar;
 
 use crate::board::{Board, HubStatus, SessionRow, State};
-use crate::hubs::{self, Link};
+use crate::hubs::{self, Links};
 use crate::session_ui::Session;
 
 const PROJECT_WIDTH: usize = 16;
@@ -329,14 +329,14 @@ pub fn root(dir: PathBuf) -> View {
     let shared = hubs::SharedBoard::new(state(0u64));
     let sessions = hubs::SharedSessions::new(state(0u64));
     let (clients, _errors) = hubs::load_all(&dir, &shared);
-    let links: Arc<Vec<Link>> = Arc::new(
+    let links = Links::new(
         clients
             .into_iter()
             .map(|client| hubs::connect(&shared, &sessions, client))
             .collect(),
     );
     on_cleanup({
-        let links = Arc::clone(&links);
+        let links = links.clone();
         move || {
             for link in links.iter() {
                 link.task.abort();
@@ -357,7 +357,7 @@ pub fn root(dir: PathBuf) -> View {
     on_cleanup(move || ticker.abort());
 
     let tz = Arc::new(TimeZone::system());
-    let links_for_session = Arc::clone(&links);
+    let links_for_session = links.clone();
     let session = Session::new(sessions, links_for_session, Arc::clone(&tz));
     let lines = derived({
         let board = shared.clone();

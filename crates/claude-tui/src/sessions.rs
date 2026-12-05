@@ -6,13 +6,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::client::Update;
 use claude_hub::protocol::{
-    Agent, ClientMsg, Event, HistoryPage, OpenQuestion, Row, ServerMsg, SessionInfo,
+    Action, Agent, ClientMsg, Event, HistoryPage, OpenQuestion, Row, ServerMsg, SessionInfo,
 };
+use claude_transcript::commands::{self, Commands};
+use claude_transcript::starts::{StartView, Starts, Want};
 use claude_transcript::transcript::{
-    self, Context, Conversation, Item, Older, PageOutcome, Settled,
+    self, Context, Conversation, Item, Older, PageOutcome, Sent, Settled,
 };
 
 use crate::board::{State, finished, project_name, state_of};
+use crate::requests::{Reply, Requests};
 
 /// How long a request for older rows is waited on.
 const ASK_TIMEOUT_MS: u64 = 20_000;
@@ -29,6 +32,10 @@ struct Session {
     settled: BTreeMap<String, Settled>,
     /// The request for older rows last sent per conversation: its number and when it went out.
     asked: BTreeMap<Option<String>, (u64, u64)>,
+    /// Commands to the session, this client's and others', by id.
+    commands: Commands,
+    /// Answers this client sent, by question id; kept across a snapshot.
+    sent: BTreeMap<String, Sent>,
 }
 
 impl Session {
@@ -41,6 +48,8 @@ impl Session {
             open: BTreeMap::new(),
             settled: BTreeMap::new(),
             asked: BTreeMap::new(),
+            commands: Commands::default(),
+            sent: BTreeMap::new(),
         }
     }
 }
@@ -51,6 +60,12 @@ struct HubSessions {
     sessions: BTreeMap<String, Session>,
     /// Requests for older rows made while applying messages, to send.
     asks: Vec<OlderAsk>,
+    /// Other messages to send: commands and starts sent again after a reconnect.
+    outgoing: Vec<ClientMsg>,
+    /// The hub run the last `Welcome` named.
+    run_id: Option<String>,
+    requests: Requests,
+    starts: Starts,
 }
 
 /// A request for a conversation's older rows.
@@ -72,6 +87,25 @@ impl OlderAsk {
             limit: Some(transcript::PAGE_ROWS),
         }
     }
+}
+
+/// One open question, as the inbox lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboxRow {
+    pub hub_id: String,
+    pub session_id: String,
+    pub question_id: String,
+    pub agent_id: Option<String>,
+    /// `main` for the session's own conversation.
+    pub agent_type: String,
+    pub project: String,
+    pub machine: String,
+    /// The first question's header and text.
+    pub header: String,
+    pub text: String,
+    /// How many questions the card holds.
+    pub questions: usize,
+    pub asked_ms: u64,
 }
 
 /// One line of a session's agent tree.
@@ -110,14 +144,11 @@ impl Sessions {
         match update {
             Update::Connected { .. } => {
                 hub.connected = true;
+                let again = hub.unheard();
+                hub.outgoing.extend(again);
                 true
             }
-            Update::Disconnected { .. } => {
-                hub.connected = false;
-                hub.connection_lost();
-                true
-            }
-            Update::Refused { .. } => {
+            Update::Disconnected { .. } | Update::Refused { .. } => {
                 hub.connected = false;
                 hub.connection_lost();
                 true
@@ -126,18 +157,20 @@ impl Sessions {
         }
     }
 
-    /// The requests made while applying `hub_id`'s messages (a retry before another row), to send.
-    pub fn take_asks(&mut self, hub_id: &str, now_ms: u64) -> Vec<OlderAsk> {
+    /// What to send `hub_id` after applying its messages: history retries (before another row),
+    /// commands sent again after a reconnect and starts sent again after a login.
+    pub fn take_outgoing(&mut self, hub_id: &str, now_ms: u64) -> Vec<ClientMsg> {
         let Some(hub) = self.hubs.get_mut(hub_id) else {
             return Vec::new();
         };
-        let asks = std::mem::take(&mut hub.asks);
-        for ask in &asks {
+        let mut out = std::mem::take(&mut hub.outgoing);
+        for ask in std::mem::take(&mut hub.asks) {
             if let Some(s) = hub.sessions.get_mut(&ask.session_id) {
                 s.asked.insert(ask.agent_id.clone(), (ask.ask, now_ms));
             }
+            out.push(ask.msg());
         }
-        asks
+        out
     }
 
     /// Gives up on requests for older rows that have been out for `ASK_TIMEOUT_MS`: the
@@ -146,6 +179,7 @@ impl Sessions {
     pub fn expire(&mut self, now_ms: u64) -> bool {
         let mut changed = false;
         for hub in self.hubs.values_mut() {
+            changed |= hub.requests.expire(now_ms);
             for s in hub.sessions.values_mut() {
                 for (agent, conversation) in &mut s.conversations {
                     let Some(ask) = conversation.asking() else {
@@ -257,15 +291,208 @@ impl Sessions {
             .conversations
             .get(&agent_id.map(str::to_string))
             .unwrap_or(&empty);
-        let sent = BTreeMap::new();
         let cx = Context {
             cwd: &s.info.cwd,
             agents: &s.agents,
             open: &s.open,
             settled: &s.settled,
-            sent: &sent,
+            sent: &s.sent,
         };
-        Some(transcript::items(conversation, agent_id, &cx))
+        let mut items = transcript::items(conversation, agent_id, &cx);
+        s.commands.place(&mut items, agent_id);
+        Some(items)
+    }
+
+    /// Notes an answer about to be sent; the hub's `AnswerResult` replaces the note.
+    pub fn answering(&mut self, hub_id: &str, session_id: &str, question_id: &str) {
+        if let Some(s) = self.session_mut(hub_id, session_id) {
+            s.sent.insert(question_id.to_string(), Sent::Sending);
+        }
+    }
+
+    /// Takes back the note of an answer that couldn't be sent.
+    pub fn answer_not_sent(&mut self, hub_id: &str, session_id: &str, question_id: &str) {
+        if let Some(s) = self.session_mut(hub_id, session_id) {
+            s.sent.remove(question_id);
+        }
+    }
+
+    /// Notes a command about to be sent; the hub's `Command` messages follow it.
+    pub fn sending_command(
+        &mut self,
+        hub_id: &str,
+        session_id: &str,
+        command_id: &str,
+        action: Action,
+        now_ms: u64,
+    ) {
+        if let Some(s) = self.session_mut(hub_id, session_id) {
+            s.commands.sending(session_id, command_id, action, now_ms);
+        }
+    }
+
+    pub fn command_not_sent(&mut self, hub_id: &str, session_id: &str, command_id: &str) {
+        if let Some(s) = self.session_mut(hub_id, session_id) {
+            s.commands.not_sent(command_id);
+        }
+    }
+
+    /// This client's commands on `hub_id` that the hub hasn't acknowledged, to send again.
+    pub fn unheard(&self, hub_id: &str) -> Vec<ClientMsg> {
+        self.hubs
+            .get(hub_id)
+            .map(HubSessions::unheard)
+            .unwrap_or_default()
+    }
+
+    /// Prompts shown in a conversation that the agent hasn't taken yet.
+    pub fn waiting_prompts(&self, hub_id: &str, session_id: &str, agent_id: Option<&str>) -> usize {
+        self.items(hub_id, session_id, agent_id)
+            .map_or(0, |items| commands::waiting_prompts(&items))
+    }
+
+    /// Whether a command can be sent to the session, or to one of its agents, as far as this
+    /// client can tell.
+    pub fn can_send(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+        agent_id: Option<&str>,
+    ) -> Result<(), &'static str> {
+        let hub = self
+            .hubs
+            .get(hub_id)
+            .filter(|h| h.connected)
+            .ok_or("Machine offline")?;
+        let s = hub.sessions.get(session_id).ok_or("Session ended")?;
+        if s.info.ended.is_some() {
+            return Err("Session ended");
+        }
+        if !s.info.connected {
+            return Err("Session not connected");
+        }
+        match agent_id {
+            None => Ok(()),
+            Some(id) => match s.agents.get(id) {
+                Some(a) if !finished(a) => Ok(()),
+                _ => Err("Agent ended"),
+            },
+        }
+    }
+
+    /// The session that replaced `session_id` through `/clear`.
+    pub fn cleared_to(&self, hub_id: &str, session_id: &str) -> Option<String> {
+        self.hubs
+            .get(hub_id)?
+            .sessions
+            .values()
+            .find(|n| n.info.cleared_from.as_deref() == Some(session_id))
+            .map(|n| n.info.session_id.clone())
+    }
+
+    /// Every hub's open questions, oldest first.
+    pub fn inbox(&self) -> Vec<InboxRow> {
+        let mut rows = Vec::new();
+        for (hub_id, hub) in &self.hubs {
+            for s in hub.sessions.values() {
+                for q in s.open.values() {
+                    let first = q.questions.first();
+                    rows.push(InboxRow {
+                        hub_id: hub_id.clone(),
+                        session_id: q.session_id.clone(),
+                        question_id: q.question_id.clone(),
+                        agent_id: q.agent_id.clone(),
+                        agent_type: match &q.agent_id {
+                            None => "main".to_string(),
+                            Some(id) => s
+                                .agents
+                                .get(id)
+                                .map_or_else(|| "agent".to_string(), |a| a.info.agent_type.clone()),
+                        },
+                        project: project_name(s.info.repo_root.as_deref(), &s.info.cwd),
+                        machine: s.info.machine.clone(),
+                        header: first.map(|f| f.header.clone()).unwrap_or_default(),
+                        text: first.map(|f| f.question.clone()).unwrap_or_default(),
+                        questions: q.questions.len(),
+                        asked_ms: q.asked_ms,
+                    });
+                }
+            }
+        }
+        rows.sort_by(|a, b| {
+            (a.asked_ms, &a.hub_id, &a.session_id, &a.question_id).cmp(&(
+                b.asked_ms,
+                &b.hub_id,
+                &b.session_id,
+                &b.question_id,
+            ))
+        });
+        rows
+    }
+
+    pub fn question_count(&self) -> usize {
+        self.hubs
+            .values()
+            .flat_map(|h| h.sessions.values())
+            .map(|s| s.open.len())
+            .sum()
+    }
+
+    /// Starts a request whose reply goes to this client alone. None while the same one waits, or
+    /// was answered less than `fresh_ms` ago when given.
+    pub fn ask(
+        &mut self,
+        hub_id: &str,
+        want: Want,
+        now_ms: u64,
+        fresh_ms: Option<u64>,
+    ) -> Option<ClientMsg> {
+        self.hubs
+            .entry(hub_id.to_string())
+            .or_default()
+            .requests
+            .ask(want, now_ms, fresh_ms)
+    }
+
+    pub fn request(&self, hub_id: &str, want: &Want) -> Option<&Reply> {
+        self.hubs.get(hub_id)?.requests.get(want)
+    }
+
+    /// Notes a start about to be sent and returns its message.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start(
+        &mut self,
+        hub_id: &str,
+        start_id: &str,
+        root: &str,
+        path: &str,
+        model: Option<String>,
+        agent: Option<String>,
+        resume: Option<String>,
+        now_ms: u64,
+    ) -> ClientMsg {
+        self.hubs
+            .entry(hub_id.to_string())
+            .or_default()
+            .starts
+            .sending(start_id, root, path, model, agent, resume, now_ms)
+    }
+
+    pub fn start_not_sent(&mut self, hub_id: &str, start_id: &str) {
+        if let Some(h) = self.hubs.get_mut(hub_id) {
+            h.starts.not_sent(start_id);
+        }
+    }
+
+    /// This client's starts on `hub_id`, oldest first.
+    pub fn starts(&self, hub_id: &str) -> Vec<StartView> {
+        self.hubs.get(hub_id).map_or_else(Vec::new, |h| {
+            h.starts.views(hub_id, |id| h.sessions.contains_key(id))
+        })
+    }
+
+    fn session_mut(&mut self, hub_id: &str, session_id: &str) -> Option<&mut Session> {
+        self.hubs.get_mut(hub_id)?.sessions.get_mut(session_id)
     }
 
     /// What lies before the conversation's first kept row.
@@ -342,6 +569,8 @@ impl HubSessions {
                     }
                     if let Some(before) = before {
                         session.settled = before.settled;
+                        session.sent = before.sent;
+                        session.commands = before.commands;
                     }
                     self.sessions.insert(id, session);
                 }
@@ -349,8 +578,51 @@ impl HubSessions {
             }
             ServerMsg::Event { event, .. } => self.event(event),
             ServerMsg::History(page) => self.page(page),
-            _ => false,
+            ServerMsg::Welcome { hub, .. } => {
+                let restarted = self.run_id.as_ref().is_some_and(|r| *r != hub.run_id);
+                self.run_id = Some(hub.run_id.clone());
+                if restarted {
+                    for s in self.sessions.values_mut() {
+                        s.commands.hub_restarted();
+                    }
+                }
+                let again = self.starts.logged_in(&hub.run_id);
+                self.outgoing.extend(again);
+                true
+            }
+            ServerMsg::AnswerResult {
+                session_id,
+                question_id,
+                accepted,
+                reason,
+            } => match self.sessions.get_mut(session_id) {
+                Some(s) => {
+                    let sent = if *accepted {
+                        Sent::Accepted
+                    } else {
+                        Sent::Refused {
+                            reason: reason.clone().unwrap_or_else(|| "refused".into()),
+                        }
+                    };
+                    s.sent.insert(question_id.clone(), sent);
+                    true
+                }
+                None => false,
+            },
+            ServerMsg::Command(info) => self
+                .sessions
+                .get_mut(&info.session_id)
+                .is_some_and(|s| s.commands.apply(info)),
+            ServerMsg::Start(info) => self.starts.apply(info),
+            other => self.requests.apply(other),
         }
+    }
+
+    fn unheard(&self) -> Vec<ClientMsg> {
+        self.sessions
+            .values()
+            .flat_map(|s| s.commands.unheard())
+            .collect()
     }
 
     fn event(&mut self, event: &Event) -> bool {
@@ -466,6 +738,8 @@ impl HubSessions {
     /// moot.
     fn connection_lost(&mut self) {
         self.asks.clear();
+        self.outgoing.clear();
+        self.requests.lost();
         for s in self.sessions.values_mut() {
             for c in s.conversations.values_mut() {
                 if let Some(ask) = c.asking() {
@@ -480,7 +754,12 @@ impl HubSessions {
 mod tests {
     use std::time::Duration;
 
-    use claude_hub::protocol::{AgentInfo, Block, HubInfo, QuestionOutcome, Role, SessionState};
+    use claude_hub::protocol::{
+        AgentInfo, Block, CommandInfo, CommandStatus, HubInfo, QuestionOutcome, Role, SessionState,
+        StartInfo, StartStatus,
+    };
+    use claude_transcript::CommandState;
+    use claude_transcript::starts::StartState;
     use claude_transcript::transcript::QuestionState;
 
     use super::*;
@@ -747,11 +1026,14 @@ mod tests {
         let first = s.ask_older(HUB, SESSION, None, 0).unwrap();
         assert_eq!(first.before.as_deref(), Some("q1"));
         assert!(s.apply(HUB, &page(Some("q1"), vec![], false, Some("unknown_row"))));
-        let asks = s.take_asks(HUB, 0);
+        let asks = s.take_outgoing(HUB, 0);
         assert_eq!(asks.len(), 1);
-        assert_eq!(asks[0].before.as_deref(), Some("r2"));
-        assert_ne!(asks[0].ask, first.ask);
-        assert!(s.take_asks(HUB, 0).is_empty());
+        let ClientMsg::History { before, .. } = &asks[0] else {
+            panic!("not a history request: {:?}", asks[0]);
+        };
+        assert_eq!(before.as_deref(), Some("r2"));
+        assert_ne!(asks[0], first.msg());
+        assert!(s.take_outgoing(HUB, 0).is_empty());
     }
 
     #[test]
@@ -789,7 +1071,7 @@ mod tests {
         );
         s.ask_older(HUB, SESSION, None, 0).unwrap();
         s.apply(HUB, &page(Some("q1"), vec![], false, Some("unknown_row")));
-        assert_eq!(s.take_asks(HUB, 15_000).len(), 1);
+        assert_eq!(s.take_outgoing(HUB, 15_000).len(), 1);
         assert!(!s.expire(30_000), "15 s since the retry");
         assert!(s.expire(35_000));
     }
@@ -898,5 +1180,488 @@ mod tests {
         assert_eq!(head.name.as_deref(), Some("Fix the board"));
         assert_eq!(head.state, State::Idle);
         assert!(s.head(HUB, "other").is_none());
+    }
+
+    fn welcome(run: &str) -> Update {
+        Update::Message(ServerMsg::Welcome {
+            device_id: "d".into(),
+            token: "t".into(),
+            hub: HubInfo {
+                machine: "jupiter".into(),
+                hub_id: HUB.into(),
+                run_id: run.into(),
+                started_ms: 0,
+                version: "0".into(),
+                features: Vec::new(),
+            },
+            addresses: Vec::new(),
+        })
+    }
+
+    fn command_info(
+        id: &str,
+        action: Action,
+        status: CommandStatus,
+        sent: u64,
+        updated: u64,
+    ) -> CommandInfo {
+        CommandInfo {
+            session_id: SESSION.into(),
+            command_id: id.into(),
+            action,
+            status,
+            reason: None,
+            by: Some("tui".into()),
+            sent_ms: sent,
+            updated_ms: updated,
+        }
+    }
+
+    fn prompt(text: &str) -> Action {
+        Action::Prompt {
+            text: text.into(),
+            images: Vec::new(),
+        }
+    }
+
+    fn command_states(s: &Sessions, agent: Option<&str>) -> Vec<(String, CommandState)> {
+        s.items(HUB, SESSION, agent)
+            .unwrap()
+            .into_iter()
+            .filter_map(|i| match i {
+                Item::Command { id, state, .. } => Some((id, state)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn open_question(id: &str, agent: Option<&str>, asked_ms: u64) -> OpenQuestion {
+        OpenQuestion {
+            session_id: SESSION.into(),
+            question_id: id.into(),
+            agent_id: agent.map(str::to_string),
+            questions: vec![claude_hub::protocol::Question {
+                question: "Which?".into(),
+                header: "Pick".into(),
+                options: Vec::new(),
+                multi_select: false,
+                extra: Default::default(),
+            }],
+            asked_ms,
+        }
+    }
+
+    #[test]
+    fn a_command_is_placed_in_its_conversation_and_follows_the_hubs_word() {
+        let mut s = connected();
+        s.apply(
+            HUB,
+            &snapshot(vec![], vec![row("r1", None, Role::User, "hi")]),
+        );
+        s.sending_command(HUB, SESSION, "c1", prompt("next"), 100);
+        assert_eq!(
+            command_states(&s, None),
+            [("cmd:c1".to_string(), CommandState::Sending)]
+        );
+        let info = |status, updated| {
+            Update::Message(ServerMsg::Command(command_info(
+                "c1",
+                prompt("next"),
+                status,
+                100,
+                updated,
+            )))
+        };
+        assert!(s.apply(HUB, &info(CommandStatus::Pending, 101)));
+        assert_eq!(command_states(&s, None)[0].1, CommandState::Pending);
+        assert!(s.apply(HUB, &info(CommandStatus::Done, 105)));
+        assert_eq!(command_states(&s, None)[0].1, CommandState::Done);
+        assert!(
+            !s.apply(HUB, &info(CommandStatus::Pending, 101)),
+            "older word"
+        );
+        assert_eq!(command_states(&s, None)[0].1, CommandState::Done);
+    }
+
+    #[test]
+    fn a_note_is_placed_in_the_agents_conversation() {
+        let mut s = connected();
+        let mut inner = row("a1", Some("ag"), Role::Assistant, "working");
+        inner.agent_id = Some("ag".into());
+        s.apply(
+            HUB,
+            &snapshot(vec![agent("ag", None, 1, None)], vec![inner]),
+        );
+        let note = Action::Note {
+            agent_id: "ag".into(),
+            text: "look at x".into(),
+        };
+        s.sending_command(HUB, SESSION, "c1", note, 100);
+        assert_eq!(command_states(&s, Some("ag")).len(), 1);
+        assert!(command_states(&s, None).is_empty());
+    }
+
+    #[test]
+    fn a_command_not_sent_is_taken_back() {
+        let mut s = connected();
+        s.apply(HUB, &snapshot(vec![], vec![]));
+        s.sending_command(HUB, SESSION, "c1", prompt("x"), 1);
+        s.command_not_sent(HUB, SESSION, "c1");
+        assert!(command_states(&s, None).is_empty());
+        assert!(s.unheard(HUB).is_empty());
+    }
+
+    #[test]
+    fn unheard_commands_are_sent_again_after_a_reconnect() {
+        let mut s = connected();
+        s.apply(HUB, &snapshot(vec![], vec![]));
+        s.sending_command(HUB, SESSION, "c1", prompt("lost on the wire"), 1);
+        s.sending_command(HUB, SESSION, "c2", prompt("heard"), 2);
+        s.apply(
+            HUB,
+            &Update::Message(ServerMsg::Command(command_info(
+                "c2",
+                prompt("heard"),
+                CommandStatus::Pending,
+                2,
+                3,
+            ))),
+        );
+        assert_eq!(s.unheard(HUB).len(), 1);
+        s.apply(
+            HUB,
+            &Update::Disconnected {
+                error: "gone".into(),
+                retry_in: Duration::from_secs(1),
+            },
+        );
+        assert!(s.take_outgoing(HUB, 0).is_empty());
+        s.apply(
+            HUB,
+            &Update::Connected {
+                address: "a".into(),
+            },
+        );
+        let out = s.take_outgoing(HUB, 0);
+        assert_eq!(
+            out,
+            [ClientMsg::Command {
+                session_id: SESSION.into(),
+                command_id: "c1".into(),
+                action: prompt("lost on the wire"),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_restarted_hub_loses_the_unsettled_commands_it_knew() {
+        let mut s = connected();
+        s.apply(HUB, &welcome("run1"));
+        s.apply(HUB, &snapshot(vec![], vec![]));
+        s.sending_command(HUB, SESSION, "c1", prompt("a"), 1);
+        s.apply(
+            HUB,
+            &Update::Message(ServerMsg::Command(command_info(
+                "c1",
+                prompt("a"),
+                CommandStatus::Queued,
+                1,
+                2,
+            ))),
+        );
+        s.apply(HUB, &welcome("run1"));
+        assert_eq!(command_states(&s, None)[0].1, CommandState::Queued);
+        s.apply(HUB, &welcome("run2"));
+        assert_eq!(command_states(&s, None)[0].1, CommandState::Lost);
+    }
+
+    #[test]
+    fn an_answer_result_marks_the_question_accepted_or_refused() {
+        let mut s = connected();
+        s.apply(HUB, &snapshot(vec![], vec![]));
+        let result = |accepted, reason: Option<&str>| {
+            Update::Message(ServerMsg::AnswerResult {
+                session_id: SESSION.into(),
+                question_id: "q1".into(),
+                accepted,
+                reason: reason.map(str::to_string),
+            })
+        };
+        s.answering(HUB, SESSION, "q1");
+        assert_eq!(s.hubs[HUB].sessions[SESSION].sent["q1"], Sent::Sending);
+        assert!(s.apply(HUB, &result(false, Some("stale"))));
+        assert_eq!(
+            s.hubs[HUB].sessions[SESSION].sent["q1"],
+            Sent::Refused {
+                reason: "stale".into()
+            }
+        );
+        assert!(s.apply(HUB, &result(true, None)));
+        assert_eq!(s.hubs[HUB].sessions[SESSION].sent["q1"], Sent::Accepted);
+        s.answering(HUB, SESSION, "q2");
+        s.answer_not_sent(HUB, SESSION, "q2");
+        assert!(!s.hubs[HUB].sessions[SESSION].sent.contains_key("q2"));
+        s.apply(HUB, &snapshot(vec![], vec![]));
+        assert_eq!(
+            s.hubs[HUB].sessions[SESSION].sent["q1"],
+            Sent::Accepted,
+            "kept across a snapshot"
+        );
+    }
+
+    #[test]
+    fn the_inbox_lists_open_questions_of_every_hub_oldest_first() {
+        let mut s = Sessions::default();
+        for hub in ["hubA", "hubB"] {
+            s.apply(
+                hub,
+                &Update::Connected {
+                    address: "a".into(),
+                },
+            );
+            s.apply(hub, &snapshot(vec![agent("ag", None, 1, None)], vec![]));
+        }
+        s.apply(
+            "hubA",
+            &event(Event::QuestionOpened(open_question("qa", None, 50))),
+        );
+        s.apply(
+            "hubB",
+            &event(Event::QuestionOpened(open_question("qb", Some("ag"), 20))),
+        );
+        s.apply(
+            "hubA",
+            &event(Event::QuestionOpened(open_question("qc", None, 90))),
+        );
+        assert_eq!(s.question_count(), 3);
+        let rows = s.inbox();
+        assert_eq!(
+            rows.iter()
+                .map(|r| r.question_id.as_str())
+                .collect::<Vec<_>>(),
+            ["qb", "qa", "qc"]
+        );
+        assert_eq!(rows[0].hub_id, "hubB");
+        assert_eq!(rows[0].agent_type, "Explore");
+        assert_eq!(rows[1].agent_type, "main");
+        assert_eq!(rows[1].project, "claude");
+        assert_eq!(rows[1].machine, "jupiter");
+        assert_eq!(
+            (rows[1].header.as_str(), rows[1].text.as_str()),
+            ("Pick", "Which?")
+        );
+        assert_eq!(rows[1].questions, 1);
+        s.apply(
+            "hubA",
+            &event(Event::QuestionClosed {
+                session_id: SESSION.into(),
+                question_id: "qa".into(),
+                outcome: QuestionOutcome::AnsweredInTerminal,
+                answers: None,
+                by: None,
+            }),
+        );
+        assert_eq!(s.question_count(), 2);
+        assert_eq!(
+            s.inbox()
+                .iter()
+                .map(|r| r.question_id.as_str())
+                .collect::<Vec<_>>(),
+            ["qb", "qc"]
+        );
+    }
+
+    #[test]
+    fn a_cleared_session_points_to_its_replacement() {
+        let mut s = connected();
+        let mut next = info("s2");
+        next.cleared_from = Some(SESSION.into());
+        s.apply(
+            HUB,
+            &Update::Message(ServerMsg::Snapshot {
+                hub: HubInfo {
+                    machine: "jupiter".into(),
+                    hub_id: HUB.into(),
+                    run_id: "r".into(),
+                    started_ms: 0,
+                    version: "0".into(),
+                    features: Vec::new(),
+                },
+                sessions: vec![
+                    SessionState {
+                        info: info(SESSION),
+                        agents: vec![],
+                        rows: vec![],
+                        questions: vec![],
+                        notifications: vec![],
+                    },
+                    SessionState {
+                        info: next,
+                        agents: vec![],
+                        rows: vec![],
+                        questions: vec![],
+                        notifications: vec![],
+                    },
+                ],
+                seq: 1,
+                notifications: vec![],
+            }),
+        );
+        assert_eq!(s.cleared_to(HUB, SESSION).as_deref(), Some("s2"));
+        assert_eq!(s.cleared_to(HUB, "s2"), None);
+    }
+
+    #[test]
+    fn can_send_says_why_not() {
+        let mut s = Sessions::default();
+        assert_eq!(s.can_send(HUB, SESSION, None), Err("Machine offline"));
+        s.apply(
+            HUB,
+            &Update::Connected {
+                address: "a".into(),
+            },
+        );
+        assert_eq!(s.can_send(HUB, SESSION, None), Err("Session ended"));
+        let agents = vec![agent("run", None, 1, None), agent("done", None, 1, Some(5))];
+        s.apply(HUB, &snapshot(agents, vec![]));
+        assert_eq!(s.can_send(HUB, SESSION, None), Ok(()));
+        assert_eq!(s.can_send(HUB, SESSION, Some("run")), Ok(()));
+        assert_eq!(s.can_send(HUB, SESSION, Some("done")), Err("Agent ended"));
+        let mut gone = info(SESSION);
+        gone.connected = false;
+        s.apply(HUB, &event(Event::SessionUpdated(gone.clone())));
+        assert_eq!(s.can_send(HUB, SESSION, None), Err("Session not connected"));
+        gone.ended = Some(claude_hub::protocol::Ended {
+            reason: None,
+            at_ms: 9,
+        });
+        s.apply(HUB, &event(Event::SessionUpdated(gone)));
+        assert_eq!(s.can_send(HUB, SESSION, None), Err("Session ended"));
+        s.apply(
+            HUB,
+            &Update::Disconnected {
+                error: "x".into(),
+                retry_in: Duration::from_secs(1),
+            },
+        );
+        assert_eq!(s.can_send(HUB, SESSION, None), Err("Machine offline"));
+    }
+
+    #[test]
+    fn waiting_prompts_counts_prompts_the_agent_hasnt_taken() {
+        let mut s = connected();
+        s.apply(HUB, &snapshot(vec![], vec![]));
+        assert_eq!(s.waiting_prompts(HUB, SESSION, None), 0);
+        s.sending_command(HUB, SESSION, "c1", prompt("later"), 100);
+        s.apply(
+            HUB,
+            &Update::Message(ServerMsg::Command(command_info(
+                "c1",
+                prompt("later"),
+                CommandStatus::Queued,
+                100,
+                101,
+            ))),
+        );
+        assert_eq!(s.waiting_prompts(HUB, SESSION, None), 1);
+    }
+
+    #[test]
+    fn requests_go_through_the_hub_and_end_with_the_connection() {
+        use crate::requests::Reply;
+        let mut s = connected();
+        let msg = s.ask(HUB, Want::Roots, 0, None).unwrap();
+        assert_eq!(msg, ClientMsg::Roots);
+        assert_eq!(s.ask(HUB, Want::Roots, 1, None), None);
+        assert_eq!(s.request(HUB, &Want::Roots), Some(&Reply::Waiting));
+        let reply = ServerMsg::Roots(claude_hub::protocol::StartOptions {
+            roots: Vec::new(),
+            models: Vec::new(),
+            default_model: None,
+        });
+        assert!(s.apply(HUB, &Update::Message(reply.clone())));
+        assert_eq!(
+            s.request(HUB, &Want::Roots),
+            Some(&Reply::Answered(Box::new(reply)))
+        );
+        s.ask(HUB, Want::Projects, 5, None);
+        s.apply(
+            HUB,
+            &Update::Disconnected {
+                error: "x".into(),
+                retry_in: Duration::from_secs(1),
+            },
+        );
+        assert_eq!(
+            s.request(HUB, &Want::Projects),
+            Some(&Reply::Failed("disconnected".into()))
+        );
+        s.ask(
+            HUB,
+            Want::SlashCommands {
+                session_id: "s".into(),
+            },
+            100,
+            None,
+        );
+        assert!(s.expire(20_100));
+        assert_eq!(
+            s.request(
+                HUB,
+                &Want::SlashCommands {
+                    session_id: "s".into()
+                }
+            ),
+            Some(&Reply::Failed("no_answer".into()))
+        );
+    }
+
+    fn start_info(id: &str, status: StartStatus, updated: u64) -> StartInfo {
+        StartInfo {
+            start_id: id.into(),
+            root: "/r".into(),
+            path: "p".into(),
+            model: None,
+            agent: None,
+            resume: None,
+            status,
+            session_id: Some("s9".into()),
+            tmux_pane: None,
+            reason: None,
+            output: None,
+            trusted: false,
+            by: Some("tui".into()),
+            sent_ms: 1,
+            updated_ms: updated,
+        }
+    }
+
+    #[test]
+    fn starts_follow_the_hub_and_are_sent_again_only_to_the_same_run() {
+        let mut s = connected();
+        s.apply(HUB, &welcome("run1"));
+        let msg = s.start(HUB, "st1", "/r", "p", None, None, None, 10);
+        assert!(matches!(msg, ClientMsg::Start { .. }));
+        assert_eq!(s.starts(HUB).len(), 1);
+        assert_eq!(s.starts(HUB)[0].state, StartState::Sending);
+        s.apply(
+            HUB,
+            &Update::Message(ServerMsg::Start(start_info(
+                "st1",
+                StartStatus::Starting,
+                20,
+            ))),
+        );
+        assert_eq!(s.starts(HUB)[0].state, StartState::Starting);
+        // The same run logs in again: the start is sent again.
+        s.apply(HUB, &welcome("run1"));
+        assert_eq!(s.take_outgoing(HUB, 0), std::slice::from_ref(&msg));
+        // Another run: it is lost, not sent.
+        s.apply(HUB, &welcome("run2"));
+        assert!(s.take_outgoing(HUB, 0).is_empty());
+        assert_eq!(s.starts(HUB)[0].state, StartState::Lost);
+        s.start(HUB, "st2", "/r", "q", None, None, None, 30);
+        s.start_not_sent(HUB, "st2");
+        assert_eq!(s.starts(HUB).len(), 1);
     }
 }

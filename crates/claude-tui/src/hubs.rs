@@ -232,6 +232,28 @@ impl SharedSessions {
     }
 }
 
+/// The running connections, to send a message to a hub by its id.
+#[derive(Clone)]
+pub struct Links(Arc<Vec<Link>>);
+
+impl Links {
+    pub fn new(links: Vec<Link>) -> Links {
+        Links(Arc::new(links))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Link> {
+        self.0.iter()
+    }
+
+    /// Hands `msg` to the hub's connection. False when there is no such hub or its task has ended.
+    pub fn send(&self, hub_id: &str, msg: ClientMsg) -> bool {
+        self.0
+            .iter()
+            .find(|l| l.hub_id == hub_id)
+            .is_some_and(|l| l.outbox.send(msg).is_ok())
+    }
+}
+
 /// A running connection to one hub.
 pub struct Link {
     pub hub_id: String,
@@ -276,12 +298,12 @@ pub fn connect(board: &SharedBoard, sessions: &SharedSessions, mut client: Clien
                 };
                 let last = matches!(update, Update::Refused { .. });
                 board.change(|b| b.apply(&hub_id, &update, now_ms()));
-                let asks = sessions.change(|s| {
+                let outgoing = sessions.change(|s| {
                     let changed = s.apply(&hub_id, &update);
-                    (changed, s.take_asks(&hub_id, now_ms()))
+                    (changed, s.take_outgoing(&hub_id, now_ms()))
                 });
-                for ask in asks {
-                    let _ = outbox.send(ask.msg());
+                for msg in outgoing {
+                    let _ = outbox.send(msg);
                 }
                 if last {
                     return;

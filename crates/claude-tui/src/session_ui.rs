@@ -12,7 +12,7 @@ use tuidom::style::{Color, FlexGap, Length, Overflow, Style};
 use tuidom_components::{KeyHint, KeyHintProps, StatusBar, StatusBarProps};
 use tuidom_ui::{Signal, View, derived, dyn_spans, effect, fragment, state, untracked, view};
 
-use crate::hubs::{self, Link, SharedSessions};
+use crate::hubs::{self, Links, SharedSessions};
 use crate::sessions::TreeRow;
 use crate::ui::{bold, cell, column, fixed, grow, muted, state_word};
 use crate::viewport::Viewport;
@@ -42,7 +42,7 @@ type Fed = (Target, Option<String>);
 #[derive(Clone)]
 pub struct Session {
     sessions: SharedSessions,
-    links: Arc<Vec<Link>>,
+    links: Links,
     tz: Arc<TimeZone>,
     pub open: Signal<Option<Target>>,
     agent: Signal<Option<String>>,
@@ -59,7 +59,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(sessions: SharedSessions, links: Arc<Vec<Link>>, tz: Arc<TimeZone>) -> Session {
+    pub fn new(sessions: SharedSessions, links: Links, tz: Arc<TimeZone>) -> Session {
         let session = Session {
             viewport: Arc::new(Mutex::new(Viewport::new((*tz).clone()))),
             sessions,
@@ -158,10 +158,8 @@ impl Session {
             };
             (false, ask)
         });
-        if let Some(ask) = ask
-            && let Some(link) = self.links.iter().find(|l| l.hub_id == target.hub_id)
-        {
-            let _ = link.outbox.send(ask.msg());
+        if let Some(ask) = ask {
+            self.links.send(&target.hub_id, ask.msg());
         }
     }
 
