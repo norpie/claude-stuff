@@ -960,7 +960,7 @@ impl Starter {
         view! {
             box {
                 ref: wrap,
-                style: grow(),
+                style: form_style(),
                 Label { text: "Model".to_string(), tone: LabelTone::Muted },
                 SegmentedControl { options: models.get(), selected: model_sel },
                 Label { text: "Agent".to_string(), tone: LabelTone::Muted },
@@ -1023,6 +1023,7 @@ impl Starter {
                 Modal {
                     open: naming,
                     title: "New folder".to_string(),
+                    style: dialog_style(),
                     box {
                         on_key_press: move |ev| {
                             if ev.code == KeyCode::Enter {
@@ -1031,7 +1032,7 @@ impl Starter {
                                 ev.stop_propagation();
                             }
                         },
-                        TextInput { value: name, placeholder: "Folder name".to_string() },
+                        TextInput { value: name, placeholder: "Folder name".to_string(), style: input_style() },
                     },
                 },
                 StatusBar {
@@ -1070,6 +1071,25 @@ impl Head {
             }
         }
     }
+}
+
+/// The form's controls keep their own width instead of stretching across the screen.
+fn form_style() -> Style {
+    let mut style = grow();
+    style.align_items(tuidom::style::AlignItems::FlexStart);
+    style
+}
+
+fn dialog_style() -> Style {
+    let mut style = Style::new();
+    style.width(Length::Cells(46));
+    style
+}
+
+fn input_style() -> Style {
+    let mut style = Style::new();
+    style.width(Length::Cells(40));
+    style
 }
 
 fn tail_style() -> Style {

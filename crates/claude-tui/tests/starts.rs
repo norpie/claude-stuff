@@ -199,3 +199,27 @@ async fn ctrl_s_starts_from_the_model_bar() {
     h.press_with(KeyCode::Char('s'), KeyModifiers::CONTROL);
     wait_for(&mut h, "launched", true).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_new_folder_input_shows_a_long_name_whole() {
+    let (_hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    browse(&mut h).await;
+    h.type_text("N");
+    wait_for(&mut h, "New folder", true).await;
+    h.type_text("twenty_chars_name_ab");
+    wait_for(&mut h, "twenty_chars_name_ab", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_start_button_keeps_its_own_width() {
+    let (_hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    browse(&mut h).await;
+    h.type_text("s");
+    wait_for(&mut h, "Model", true).await;
+    let screen = h.screen();
+    let line = screen
+        .lines()
+        .find(|l| l.trim() == "Start")
+        .unwrap_or_else(|| panic!("no Start line:\n{screen}"));
+    assert!(line.find("Start").unwrap() < 20, "{screen}");
+}
