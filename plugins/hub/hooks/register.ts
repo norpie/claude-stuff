@@ -869,7 +869,7 @@ function localTime(ms: number): string {
 
 function reviewState(item: Any): string {
   if (item.done_ms != null) return 'done'
-  if (item.cleared_ms != null) return 'cleared'
+  if (item.cleared_ms != null) return 'seen'
   if (item.seen_ms != null) return 'open'
   return 'unseen'
 }
