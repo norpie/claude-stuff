@@ -643,6 +643,7 @@ dependencies = [
  "claude-hub",
  "claude-transcript",
  "jiff 0.2.46",
+ "pulldown-cmark",
  "serde_json",
  "tempfile",
  "tokio",

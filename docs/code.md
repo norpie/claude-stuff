@@ -320,6 +320,10 @@
   - `src/sessions.rs`: every hub's sessions with agents, conversations (`claude_transcript::Conversation`), open
     and settled questions, folded from `Update`s; `tree` (the agent tree), `items`, `older`, `head`, `ask_older`
     and `take_asks` (`OlderAsk::msg` is a `ClientMsg::History`); `Disconnected` frees pending asks.
+  - `src/render.rs`: pure; an `Item` as styled lines at a width (`item_lines(item, width, expanded, tz)`, no blank
+    line before or after) and `markdown_lines(text, width)` (pulldown-cmark: headings, inline styles, code blocks,
+    lists, task boxes, quotes, rules, tables, raw HTML as text). Wrapping breaks long words and counts wide glyphs.
+    Colours are theme variables (`--primary`, `--muted`, `--muted-foreground`, `--warning`, `--destructive`).
   - `src/ui.rs`: the screen: title, hub strip, the board on a `virtual_list` with vim keys, the status bar,
     the command palette and key help; line formatting as plain functions.
   - `tests/common/mod.rs`: a temp hub (pairing and mod requests over its socket); `tests/hubs.rs`,
