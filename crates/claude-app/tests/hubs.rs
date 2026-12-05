@@ -1295,6 +1295,7 @@ async fn a_decision_is_answered_and_greys_out_when_its_session_ends() {
     post(&hub.socket, "/mod/hello", queue_hello("s1", REMOTE)).await;
     wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
 
+    hubs.set_clock(Some(12 * 60));
     let d1 = post_item(&hub, "s1", "d1", "decision").await;
     let view = wait_for(&hubs, "the item", |v| v.queue.unseen.len() == 1).await;
     let item = &view.queue.unseen[0];
@@ -1490,6 +1491,36 @@ async fn review_notifications_post_and_quiet_hours_hold_them() {
     // Opening the queue takes it down.
     hubs.queue_opened(5_000_000);
     assert_eq!(cancels(&hubs.take_notification_changes()), ["queue/quiet"]);
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_restart_neither_reposts_nor_cancels_a_standing_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, hubs, hub_id) = paired_with_queue(dir.path()).await;
+    post(&hub.socket, "/mod/hello", queue_hello("s1", REMOTE)).await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+    hubs.set_clock(Some(12 * 60));
+    let d1 = post_item(&hub, "s1", "d1", "decision").await;
+    let changes = wait_changes(&hubs, "the review post", |c| !posts(c).is_empty()).await;
+    assert_eq!(posts(&changes).len(), 1);
+    let tag = posts(&changes)[0].tag.clone();
+    assert_eq!(tag, format!("{hub_id}/review-{d1}-0"));
+    wait_for(&hubs, "the item", |v| v.queue.unseen.len() == 1).await;
+
+    let addr = hub.handle.addr;
+    hub.handle.stop().await;
+    hubs.reconnect();
+    wait_for(&hubs, "the hub to be down", |v| {
+        v.hubs.iter().all(|h| h.down_since_ms.is_some())
+    })
+    .await;
+    let hub = start_hub(dir.path(), addr).await;
+    hubs.reconnect();
+    wait_for(&hubs, "the hub back", connected).await;
+    wait_for(&hubs, "the queue again", |v| v.queue.unseen.len() == 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(hubs.take_notification_changes(), []);
     hub.handle.stop().await;
 }
 

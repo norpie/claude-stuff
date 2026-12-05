@@ -188,15 +188,25 @@ impl Shown {
                     }
                 }
                 Event::SessionRemoved { session_id } => {
-                    let gone = self.take(|p| p.hub_id == hub_id && p.session_id == *session_id);
+                    let gone = self.take(|p| {
+                        p.hub_id == hub_id && p.session_id == *session_id && p.kind != "review"
+                    });
                     dirty |= !gone.is_empty();
                     out.changes.extend(gone);
                 }
                 _ => {}
             },
-            ServerMsg::Snapshot { sessions, .. } => {
+            ServerMsg::Snapshot {
+                sessions,
+                notifications,
+                ..
+            } => {
                 let mut listed = Vec::new();
-                for n in sessions.iter().flat_map(|s| &s.notifications) {
+                for n in sessions
+                    .iter()
+                    .flat_map(|s| &s.notifications)
+                    .chain(notifications)
+                {
                     listed.push(tag_of(hub_id, &n.id));
                     dirty |= self.show(hub_id, machine, n, looking, hold, &mut out);
                 }
@@ -457,6 +467,76 @@ mod tests {
         );
         assert_eq!(a.changes, [cancel("h/a"), cancel("h/c")]);
         assert!(s.contains("h/b"));
+    }
+
+    #[test]
+    fn session_removed_leaves_review_posts_and_cancels_other_kinds() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = shown(dir.path());
+        for (id, kind) in [
+            ("a", NotificationKind::Turn),
+            ("r", NotificationKind::Review),
+            ("q", NotificationKind::Question),
+        ] {
+            s.apply(
+                "h",
+                "m",
+                &event(Event::Notification(note(id, "s1", kind))),
+                None,
+                &mut |_| false,
+            );
+        }
+        let a = s.apply(
+            "h",
+            "m",
+            &event(Event::SessionRemoved {
+                session_id: "s1".into(),
+            }),
+            None,
+            &mut |_| false,
+        );
+        assert_eq!(a.changes, [cancel("h/a"), cancel("h/q")]);
+        assert!(s.contains("h/r"));
+    }
+
+    #[test]
+    fn a_hub_level_review_in_a_snapshot_counts_as_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = shown(dir.path());
+        let review = note("review-q1-0", "s1", NotificationKind::Review);
+        let a = s.apply(
+            "h",
+            "m",
+            &event(Event::Notification(review.clone())),
+            None,
+            &mut |_| false,
+        );
+        assert_eq!(posted(&a), ["h/review-q1-0"]);
+        let ServerMsg::Snapshot {
+            hub, seq, sessions, ..
+        } = snapshot(Vec::new())
+        else {
+            unreachable!()
+        };
+        let with = ServerMsg::Snapshot {
+            hub: hub.clone(),
+            seq,
+            sessions: sessions.clone(),
+            notifications: vec![review],
+        };
+        assert_eq!(
+            s.apply("h", "m", &with, None, &mut |_| false),
+            Applied::default()
+        );
+        assert!(s.contains("h/review-q1-0"));
+        let without = ServerMsg::Snapshot {
+            hub,
+            seq,
+            sessions,
+            notifications: Vec::new(),
+        };
+        let a = s.apply("h", "m", &without, None, &mut |_| false);
+        assert_eq!(a.changes, [cancel("h/review-q1-0")]);
     }
 
     #[test]
