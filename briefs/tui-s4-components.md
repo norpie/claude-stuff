@@ -235,3 +235,15 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
   in the box, a prompt to a stopped hub toasts `Not sent`. Note for step 2: the root handler now
   `prevent_default`s plain `j`/`k` everywhere after `edits_input`, which would stop them moving focus in a
   form; it has to leave them alone while a modal is open.
+- 16:40 Step 2 done by the coder (54a32b4): the answer `Modal` (`RadioGroup` with `selected` at
+  `usize::MAX` until a pick, `Checkbox`es for multi-select, a `TextInput` while `Other` is on, a `Send
+  answer` button, error and `Sent` labels; focus starts on the first option through `nav::focus_in` in
+  `on_mount`; each field's signal writes the kept `AnswerForm` through an effect; the root leaves every key to
+  the modal). `answer.rs` lost its cursor for `pick_one`, `set_picked`, `set_other_on`, `set_other_text`.
+  169/169, lint clean. What a user sees: Up/Down in the radio group move focus and the pick together; `j`/`k`
+  move focus only (Space or Enter picks); the group is one tab stop. Test changes (`tests/answers.rs`): single
+  select is Space on `Red`, Tab, Enter (was `jjj` Enter); multi select's mark is `[✓] C` (was `[x] C`) and
+  its header is the modal's title; `Other` is Down Down, Tab into the input, type, Tab, Enter (was Enter on
+  `Other`, typing, `Other: Green` drawn inline); the incomplete-answer test only changed comments. New: Tab
+  and `j`/`k` move focus between options, input and button; a send that can't go toasts and the modal stays.
+  Open: the modal doesn't scroll, so a long question on a short terminal overflows; sent back with step 3.
