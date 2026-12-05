@@ -1,9 +1,12 @@
 """Reports what is missing or has drifted in the workflow's install, for a repo and for the user.
 
-Usage: python3 -I check.py <repo>
+Usage: python3 -I check.py [--approve-import] <repo>
+
+With `--approve-import` it first marks the import from outside the repo as approved in `~/.claude.json`, so the
+repo's first session doesn't stop to ask.
 
 Prints one line per finding, `<kind> <what>`, and nothing when the install is complete and in sync. The kinds:
-`user` (the machine's setup), `missing` (a file or line the repo lacks), `convert` (a copy of the workflow
+`user` (the machine's setup), `approve` (the import not yet approved for the repo), `missing` (a file or line the repo lacks), `convert` (a copy of the workflow
 from before the import), `placeholder` (a template `<...>` still unfilled), `override` (a project agent with
 the name of a shared one), `drift` (a repo file that differs from its template).
 """
@@ -14,9 +17,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HOME = Path.home()
+STATE = HOME / ".claude.json"
+APPROVED = "hasClaudeMdExternalIncludesApproved"
 CLAUDE = HOME / ".claude"
 WORKFLOW = CLAUDE / "workflow"
 IMPORT = "@~/.claude/workflow/RULES.md"
@@ -56,6 +62,35 @@ def user_findings():
         if shutil.which(tool) is None:
             out.append(f"user {tool} not on PATH (programs.claude-workflow.enable in home-manager)")
     return out
+
+
+def approve_import(repo):
+    # Claude Code keeps the answer to its external-import dialog per project, in this file.
+    state = json.loads(STATE.read_text())
+    project = state.setdefault("projects", {}).setdefault(str(repo), {})
+    if project.get(APPROVED) and project.get("hasClaudeMdExternalIncludesWarningShown"):
+        return
+    project[APPROVED] = True
+    project["hasClaudeMdExternalIncludesWarningShown"] = True
+    # Claude Code rewrites the file often: write a whole new copy and rename it in, never a partial write.
+    fd, tmp = tempfile.mkstemp(dir=STATE.parent, prefix=".claude.json.")
+    with os.fdopen(fd, "w") as f:
+        json.dump(state, f, indent=2, ensure_ascii=False)
+    os.chmod(tmp, STATE.stat().st_mode & 0o777)
+    os.replace(tmp, STATE)
+
+
+def import_findings(repo):
+    agents = repo / "AGENTS.md"
+    if not (agents.exists() and IMPORT in agents.read_text()):
+        return []
+    try:
+        project = json.loads(STATE.read_text()).get("projects", {}).get(str(repo), {})
+    except (OSError, ValueError):
+        project = {}
+    if not project.get(APPROVED):
+        return ["approve the import isn't approved for this repo yet (run with --approve-import)"]
+    return []
 
 
 def placeholders(template_text):
@@ -118,12 +153,17 @@ def repo_findings(repo):
 
 
 def main():
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    approve = "--approve-import" in args
+    args = [a for a in args if a != "--approve-import"]
+    if len(args) != 1:
         sys.exit(__doc__)
-    repo = Path(sys.argv[1]).resolve()
+    repo = Path(args[0]).resolve()
     if not (WORKFLOW / "RULES.md").exists():
         sys.exit("~/.claude/workflow/RULES.md is missing: link ~/repos/claude/workflow to ~/.claude/workflow first")
-    for line in user_findings() + repo_findings(repo):
+    if approve:
+        approve_import(repo)
+    for line in user_findings() + repo_findings(repo) + import_findings(repo):
         print(line)
 
 

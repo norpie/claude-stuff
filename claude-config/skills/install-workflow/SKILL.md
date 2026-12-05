@@ -25,6 +25,9 @@ when all is installed and in sync. The kinds are explained at the top of the scr
   don't edit them from here.
 - **No `AGENTS.md` and no `CLAUDE.md` of its own**: a fresh install, section 2.
 - **`convert` lines**: a copy from before the import, section 3.
+- **An `approve` line**: once the repo's `AGENTS.md` has the import, run the script again with
+  `--approve-import`. It records the approval in `~/.claude.json`, so the repo's first session doesn't stop on
+  the dialog for imports from outside the repo.
 - **Only `missing`, `placeholder`, `override` or `drift` lines** on an installed repo: report them and offer to
   fix each; `override` is often on purpose (a project's own model for a role), so ask, don't assume.
 
