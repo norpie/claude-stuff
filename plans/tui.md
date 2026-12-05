@@ -155,3 +155,7 @@ Proposed by the lead, 2026-12-05.
   on `main`, lint clean, the five nix packages build. Real run as `tui-s5@jupiter` (revoked), captures before
   and after in the brief; a cut-off sidebar line found and fixed. Two exited scratch windows left in the
   `claude-hub` tmux session.
+- 2026-12-06 00:42 The user's look at stage 5: the `/` menu's descriptions don't line up and run off screen, a gap
+  under the prompt box, footer hints off screen, the prompt bar should stay purple, and the transcript has no
+  wheel scrolling because it is still stage 2's own viewport. Stage 5b brief (`briefs/tui-s5b-fixes.md`), worker
+  started.
