@@ -237,3 +237,18 @@ the worker.
   start. Sent to the coder as its own fix commit in step 5: the board stays in the mutex, and the signal
   carries a revision from an `AtomicU64`, set after the guard drops. Readers lock to read, so none can
   see an older board after a newer one. If it's cheap, a test that hangs under the old order.
+- Step 5 done by the coder: f957d27 fixes the board, 851a7d4 adds the screens and fixes
+  `SharedSessions`. `nextest -p claude-tui` passed 86 of 86 in each of 5 runs.
+  - **The deadlock mechanism is confirmed as inline flush.** `tests/hubs.rs`
+    `an_effect_reading_the_board_runs_inside_a_write_without_deadlock` uses one writer thread, with no
+    concurrency, and an effect created outside any scope that reads the board through the mutex.
+    Against the old `change`, which set the signal while holding the guard, it hung for the whole 20 s
+    deadline; with the guard dropped first, it passes. The Harness variant (4 threads × 500 writes) did
+    not hang against the old order, because effects in a Harness scope are queued rather than run
+    inline. It is kept as a no-regression test.
+  - Board selection is keyed by line, with the last index as the fallback. Enter opens the session or
+    the agent. The session screen has a head line, a 40-cell tree pane and a transcript pane titled with
+    `following` or `line N/M` and the older-history line. `.config/nextest.toml` adds the `claude-tui`
+    timeout.
+  - Its history test only shows a page loaded when the live rows are shorter than the pane, not paging
+    triggered by scrolling up. A test that scrolls up through several screens went back to the coder.
