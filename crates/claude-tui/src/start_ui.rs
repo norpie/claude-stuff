@@ -9,15 +9,22 @@ use claude_transcript::starts::{StartState, StartView, Want};
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::{Color, Length, Overflow, Style};
-use tuidom_components::{KeyHint, KeyHintProps, StatusBar, StatusBarProps};
-use tuidom_ui::{Signal, View, derived, dyn_spans, effect, fragment, state, view};
+use tuidom_components::{
+    Button, ButtonProps, Combobox, ComboboxProps, KeyHint, KeyHintProps, Label, LabelProps,
+    LabelTone, List, ListProps, Modal, ModalProps, SegmentedControl, SegmentedControlProps,
+    StatusBar, StatusBarProps, TextInput, TextInputProps,
+};
+use tuidom_ui::{
+    NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount, state, view,
+};
 
 use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
+use crate::nav;
 use crate::requests::Reply;
 use crate::session_ui::Session;
 use crate::toasts::Toasts;
-use crate::ui::{bold, fixed, grow};
+use crate::ui::{bold, fixed, grow, muted};
 
 /// How far into starting a session the screen is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -99,15 +106,6 @@ pub fn state_text(view: &StartView) -> String {
     }
 }
 
-/// The first line to show so that `selected` is in a window of `height` lines.
-pub fn window_top(selected: usize, height: usize) -> usize {
-    if height == 0 {
-        0
-    } else {
-        (selected + 1).saturating_sub(height)
-    }
-}
-
 #[derive(Clone)]
 pub struct Starter {
     sessions: SharedSessions,
@@ -121,14 +119,13 @@ pub struct Starter {
     root: Signal<Option<String>>,
     path: Signal<String>,
     sel: Signal<usize>,
-    /// The name being typed for a new folder.
-    naming: Signal<Option<String>>,
+    /// The new-folder dialog is open, and the name typed in it.
+    naming: Signal<bool>,
+    name: Signal<String>,
     /// Progress only (`Making the folder…`); results are toasts.
     note: Signal<String>,
     model_sel: Signal<usize>,
-    agent_sel: Signal<usize>,
-    /// 0: the model list has the keys, 1: the agent list.
-    field: Signal<u8>,
+    agent_sel: Signal<Option<usize>>,
     /// Starts sent from here, to open once ready: hub and start id.
     watched: Arc<Mutex<Vec<(String, String)>>>,
     /// Watched starts whose failure has been shown as a toast.
@@ -137,6 +134,11 @@ pub struct Starter {
     creating: Arc<Mutex<Option<Want>>>,
     counter: Arc<AtomicU64>,
     size: Signal<(u16, u16)>,
+    /// One per stage: the arms of the screen are rebuilt as the stage changes.
+    wrap_hub: NodeRef,
+    wrap_root: NodeRef,
+    wrap_browse: NodeRef,
+    wrap_form: NodeRef,
 }
 
 impl Starter {
@@ -159,16 +161,20 @@ impl Starter {
             root: state(None),
             path: state(String::new()),
             sel: state(0),
-            naming: state(None),
+            naming: state(false),
+            name: state(String::new()),
             note: state(String::new()),
             model_sel: state(0),
-            agent_sel: state(0),
-            field: state(0),
+            agent_sel: state(Some(0)),
             watched: Arc::new(Mutex::new(Vec::new())),
             toasted: Arc::new(Mutex::new(Vec::new())),
             creating: Arc::new(Mutex::new(None)),
             counter: Arc::new(AtomicU64::new(0)),
             size: state((0, 0)),
+            wrap_hub: node_ref(),
+            wrap_root: node_ref(),
+            wrap_browse: node_ref(),
+            wrap_form: node_ref(),
         };
         let driven = starter.clone();
         effect(move || driven.drive());
@@ -177,6 +183,16 @@ impl Starter {
 
     pub fn is_open(&self) -> bool {
         self.open.get()
+    }
+
+    /// The new-folder dialog has the keys.
+    pub fn modal_open(&self) -> bool {
+        self.naming.get()
+    }
+
+    /// The form is showing: its controls take `j`/`k` as focus moves.
+    pub fn in_form(&self) -> bool {
+        self.stage.get() == Stage::Form
     }
 
     /// The connected hubs: id and machine.
@@ -196,11 +212,10 @@ impl Starter {
             .clear();
         *self.creating.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.sel.set(0);
-        self.naming.set(None);
+        self.naming.set(false);
         self.note.set(String::new());
         self.model_sel.set(0);
-        self.agent_sel.set(0);
-        self.field.set(0);
+        self.agent_sel.set(Some(0));
         self.path.set(String::new());
         self.root.set(None);
     }
@@ -486,101 +501,50 @@ impl Starter {
         }
     }
 
-    pub fn key(&self, key: &mut KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
-        key.prevent_default();
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
-            if key.code == KeyCode::Char('p') {
-                palette.set(true);
-            }
-            return;
+    fn wrap_of(&self, stage: Stage) -> NodeRef {
+        match stage {
+            Stage::Hub => self.wrap_hub,
+            Stage::Root => self.wrap_root,
+            Stage::Browse => self.wrap_browse,
+            Stage::Form => self.wrap_form,
         }
-        if let Some(name) = self.naming.get() {
-            self.naming_key(key.code, name);
-            return;
-        }
-        match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => {
-                if self.stage.get() == Stage::Form {
-                    self.back();
-                } else {
-                    self.close();
-                }
-                return;
-            }
-            KeyCode::Char(':') => {
-                palette.set(true);
-                return;
-            }
-            KeyCode::Char('?') => {
-                help.set(true);
-                return;
-            }
-            _ => {}
-        }
+    }
+
+    /// How many rows the list of the stage in view has.
+    fn list_len(&self) -> usize {
+        self.sessions.revision().get();
         match self.stage.get() {
-            Stage::Hub => self.list_key(key.code),
-            Stage::Root => self.list_key(key.code),
-            Stage::Browse => self.browse_key(key.code),
-            Stage::Form => self.form_key(key.code),
+            Stage::Hub | Stage::Root => self.pick_items().len(),
+            Stage::Browse => self.browse_rows().len(),
+            Stage::Form => 0,
         }
     }
 
-    fn naming_key(&self, code: KeyCode, mut name: String) {
-        match code {
-            KeyCode::Esc => self.naming.set(None),
-            KeyCode::Backspace => {
-                name.pop();
-                self.naming.set(Some(name));
-            }
-            KeyCode::Char(c) => {
-                name.push(c);
-                self.naming.set(Some(name));
-            }
-            KeyCode::Enter => {
-                let (Some(hub), Some(root)) = (self.hub.get(), self.root.get()) else {
-                    return;
-                };
-                if name.trim().is_empty() {
-                    self.naming.set(None);
-                    return;
-                }
-                let want = Want::Created {
-                    root,
-                    path: self.path.get(),
-                    name: name.trim().to_string(),
-                };
-                *self.creating.lock().unwrap_or_else(|e| e.into_inner()) = Some(want.clone());
-                self.ask(&hub, want);
-                self.note.set("Making the folder…".to_string());
-                self.naming.set(None);
-            }
-            _ => {}
-        }
-    }
-
-    fn move_sel(&self, code: KeyCode, len: usize) -> bool {
-        let at = self.sel.get().min(len.saturating_sub(1));
-        let to = match code {
-            KeyCode::Char('j') | KeyCode::Down => (at + 1).min(len.saturating_sub(1)),
-            KeyCode::Char('k') | KeyCode::Up => at.saturating_sub(1),
-            KeyCode::Char('g') | KeyCode::Home => 0,
-            KeyCode::Char('G') | KeyCode::End => len.saturating_sub(1),
-            _ => return false,
+    fn browse_rows(&self) -> Vec<FolderRow> {
+        let (Some(hub), Some(root)) = (self.hub.get(), self.root.get()) else {
+            return Vec::new();
         };
-        self.sel.set(to);
-        true
+        match self.folder(&hub, &root, &self.path.get()) {
+            Load::Ready(l) => folder_rows(&l),
+            _ => Vec::new(),
+        }
     }
 
-    /// The hub or root list.
-    fn list_key(&self, code: KeyCode) {
-        let items = self.pick_items();
-        if self.move_sel(code, items.len()) {
-            return;
+    fn row_label(&self, i: usize) -> String {
+        match self.stage.get() {
+            Stage::Hub | Stage::Root => self.pick_items().get(i).map(|r| r.1.clone()),
+            Stage::Browse => self.browse_rows().get(i).map(|r| r.label.clone()),
+            Stage::Form => None,
         }
-        match code {
-            KeyCode::Enter | KeyCode::Char('l') => {
-                let Some(item) = items.get(self.sel.get().min(items.len().saturating_sub(1)))
-                else {
+        .unwrap_or_default()
+    }
+
+    /// Goes into row `at` of the list in view: a hub, a root or a folder.
+    fn activate(&self, at: usize) {
+        match self.stage.get() {
+            Stage::Hub | Stage::Root => {
+                let items = self.pick_items();
+                let Some(item) = items.get(at) else {
                     return;
                 };
                 if self.stage.get() == Stage::Hub {
@@ -593,6 +557,102 @@ impl Starter {
                 }
                 self.sel.set(0);
             }
+            Stage::Browse => {
+                let rows = self.browse_rows();
+                match rows.get(at).map(|r| r.name.clone()) {
+                    Some(None) => self.go_up(),
+                    Some(Some(name)) => {
+                        self.path.set(join(&self.path.get(), &name));
+                        self.sel.set(0);
+                    }
+                    None => {}
+                }
+            }
+            Stage::Form => {}
+        }
+    }
+
+    /// The keys the screen's components leave to it. In the form only the keys that no control
+    /// takes get here, so `j` and `k` are left to move focus.
+    pub fn key(&self, key: &mut KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+        let stage = self.stage.get();
+        if stage != Stage::Form {
+            key.prevent_default();
+            let len = self.list_len();
+            let page = usize::from(self.size.get().1).saturating_sub(1).max(2);
+            if len > 0
+                && let Some(to) = nav::vim_move(
+                    key.code,
+                    key.modifiers,
+                    self.sel.get().min(len - 1),
+                    len - 1,
+                    page,
+                )
+            {
+                self.sel.set(to);
+                nav::scroll_wrapped(self.wrap_of(stage), to);
+                return;
+            }
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            if key.code == KeyCode::Char('p') {
+                key.prevent_default();
+                palette.set(true);
+            }
+            return;
+        }
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                key.prevent_default();
+                if stage == Stage::Form {
+                    self.back();
+                } else {
+                    self.close();
+                }
+                return;
+            }
+            KeyCode::Char(':') => {
+                key.prevent_default();
+                palette.set(true);
+                return;
+            }
+            KeyCode::Char('?') => {
+                key.prevent_default();
+                help.set(true);
+                return;
+            }
+            _ => {}
+        }
+        match stage {
+            Stage::Hub | Stage::Root => self.list_key(key.code),
+            Stage::Browse => self.browse_key(key.code),
+            Stage::Form => {}
+        }
+    }
+
+    fn make_folder(&self) {
+        let name = self.name.get();
+        self.naming.set(false);
+        let (Some(hub), Some(root)) = (self.hub.get(), self.root.get()) else {
+            return;
+        };
+        if name.trim().is_empty() {
+            return;
+        }
+        let want = Want::Created {
+            root,
+            path: self.path.get(),
+            name: name.trim().to_string(),
+        };
+        *self.creating.lock().unwrap_or_else(|e| e.into_inner()) = Some(want.clone());
+        self.ask(&hub, want);
+        self.note.set("Making the folder…".to_string());
+    }
+
+    /// The hub or root list.
+    fn list_key(&self, code: KeyCode) {
+        match code {
+            KeyCode::Char('l') => self.activate(self.sel.get()),
             KeyCode::Char('r') => {
                 if let Some(hub) = self.hub.get() {
                     self.ask(&hub, Want::Roots);
@@ -628,35 +688,18 @@ impl Starter {
             return;
         };
         let path = self.path.get();
-        let listing = match self.folder(&hub, &root, &path) {
-            Load::Ready(l) => Some(l),
-            _ => None,
-        };
-        let rows = listing.as_ref().map(folder_rows).unwrap_or_default();
-        if self.move_sel(code, rows.len()) {
-            return;
-        }
         match code {
-            KeyCode::Enter | KeyCode::Char('l') => {
-                let Some(row) = rows.get(self.sel.get().min(rows.len().saturating_sub(1))) else {
-                    return;
-                };
-                match &row.name {
-                    None => self.go_up(),
-                    Some(name) => {
-                        self.path.set(join(&path, name));
-                        self.sel.set(0);
-                    }
-                }
-            }
+            KeyCode::Char('l') => self.activate(self.sel.get()),
             KeyCode::Char('h') | KeyCode::Backspace => self.go_up(),
-            KeyCode::Char('N') => self.naming.set(Some(String::new())),
+            KeyCode::Char('N') => {
+                self.name.set(String::new());
+                self.naming.set(true);
+            }
             KeyCode::Char('s') => {
-                if listing.is_some() {
+                if matches!(self.folder(&hub, &root, &path), Load::Ready(_)) {
                     self.stage.set(Stage::Form);
                     self.model_sel.set(0);
-                    self.agent_sel.set(0);
-                    self.field.set(0);
+                    self.agent_sel.set(Some(0));
                     self.note.set(String::new());
                 } else {
                     self.toasts.fail("The folder isn't loaded yet", "");
@@ -692,39 +735,31 @@ impl Starter {
         (models, agents)
     }
 
-    fn form_key(&self, code: KeyCode) {
+    fn model_labels(&self) -> Vec<String> {
+        self.sessions.revision().get();
+        self.choices().0.into_iter().map(|c| c.1).collect()
+    }
+
+    fn agent_labels(&self) -> Vec<String> {
+        self.sessions.revision().get();
+        self.choices().1.into_iter().map(|c| c.1).collect()
+    }
+
+    /// Starts a session in the folder with the form's choices.
+    fn start_from_form(&self) {
         let (models, agents) = self.choices();
-        let field = self.field.get();
-        match code {
-            KeyCode::Tab => self.field.set(1 - field.min(1)),
-            KeyCode::Char('j') | KeyCode::Down | KeyCode::Char('k') | KeyCode::Up => {
-                let (sel, len) = if field == 0 {
-                    (self.model_sel, models.len())
-                } else {
-                    (self.agent_sel, agents.len())
-                };
-                let at = sel.get().min(len.saturating_sub(1));
-                let to = if matches!(code, KeyCode::Char('j') | KeyCode::Down) {
-                    (at + 1).min(len.saturating_sub(1))
-                } else {
-                    at.saturating_sub(1)
-                };
-                sel.set(to);
-            }
-            KeyCode::Enter => {
-                let (Some(hub), Some(root)) = (self.hub.get(), self.root.get()) else {
-                    return;
-                };
-                let model = models
-                    .get(self.model_sel.get().min(models.len().saturating_sub(1)))
-                    .and_then(|m| m.0.clone());
-                let agent = agents
-                    .get(self.agent_sel.get().min(agents.len().saturating_sub(1)))
-                    .and_then(|a| a.0.clone());
-                self.send_start(&hub, &root, &self.path.get(), model, agent, None);
-            }
-            _ => {}
-        }
+        let (Some(hub), Some(root)) = (self.hub.get(), self.root.get()) else {
+            return;
+        };
+        let model = models
+            .get(self.model_sel.get().min(models.len().saturating_sub(1)))
+            .and_then(|m| m.0.clone());
+        let agent = self
+            .agent_sel
+            .get()
+            .and_then(|i| agents.get(i))
+            .and_then(|a| a.0.clone());
+        self.send_start(&hub, &root, &self.path.get(), model, agent, None);
     }
 
     fn title(&self) -> String {
@@ -746,60 +781,33 @@ impl Starter {
         }
     }
 
-    /// The list's lines, the one the selection is on, and the lines kept under the list (the new
-    /// folder's name, the note and the starts), which stay on screen however long the list is.
-    fn lines(&self) -> (Vec<Vec<Span>>, usize, Vec<Vec<Span>>) {
+    /// The lines above the controls: where we are, and what is loading, failed or empty. The
+    /// second is `Bold`, `Dim` or `Bad`.
+    fn head_lines(&self) -> Vec<(String, Head)> {
         self.sessions.revision().get();
-        let plain = SpanStyle::default();
-        let dim = SpanStyle::default().color(Color::var("--muted-foreground"));
-        let bad = SpanStyle::default().color(Color::var("--destructive"));
-        let picked = SpanStyle::default().background(Color::var("--accent"));
-        let line = |text: String, style: SpanStyle| vec![Span::new(text, style)];
-        let mut out: Vec<Vec<Span>> = Vec::new();
-        let mut at = 0;
         let hub = self.hub.get();
         let stage = self.stage.get();
-        let sel = self.sel.get();
-        let mark = |on: bool| if on { "> " } else { "  " };
+        let mut out = Vec::new();
         match stage {
-            Stage::Hub | Stage::Root => {
-                let items = self.pick_items();
-                if stage == Stage::Root {
-                    match hub.as_deref().map(|h| self.roots(h)) {
-                        Some(Load::Loading) | None => {
-                            out.push(line("Loading…".into(), dim.clone()))
-                        }
-                        Some(Load::Failed(r)) => out.push(line(
-                            format!("Couldn't load ({r})  r asks again"),
-                            bad.clone(),
-                        )),
-                        Some(Load::Ready(o)) if o.roots.is_empty() => out.push(line(
-                            "Starting is off on this hub (no roots)".into(),
-                            dim.clone(),
-                        )),
-                        Some(Load::Ready(_)) => {}
-                    }
-                } else if items.is_empty() {
-                    out.push(line("No hub is connected".into(), dim.clone()));
-                }
-                let sel = sel.min(items.len().saturating_sub(1));
-                for (i, (_, label)) in items.iter().enumerate() {
-                    if i == sel {
-                        at = out.len();
-                    }
-                    out.push(line(
-                        format!("{}{label}", mark(i == sel)),
-                        if i == sel {
-                            picked.clone()
-                        } else {
-                            plain.clone()
-                        },
-                    ));
+            Stage::Hub => {
+                if self.pick_items().is_empty() {
+                    out.push(("No hub is connected".to_string(), Head::Dim));
                 }
             }
+            Stage::Root => match hub.as_deref().map(|h| self.roots(h)) {
+                Some(Load::Loading) | None => out.push(("Loading…".to_string(), Head::Dim)),
+                Some(Load::Failed(r)) => {
+                    out.push((format!("Couldn't load ({r})  r asks again"), Head::Bad))
+                }
+                Some(Load::Ready(o)) if o.roots.is_empty() => out.push((
+                    "Starting is off on this hub (no roots)".to_string(),
+                    Head::Dim,
+                )),
+                Some(Load::Ready(_)) => {}
+            },
             Stage::Browse | Stage::Form => {
                 let (Some(h), Some(root)) = (hub.as_deref(), self.root.get()) else {
-                    return (out, 0, Vec::new());
+                    return out;
                 };
                 let path = self.path.get();
                 let here = if path.is_empty() {
@@ -809,15 +817,12 @@ impl Starter {
                 };
                 match self.folder(h, &root, &path) {
                     Load::Loading => {
-                        out.push(line(here, bold_span()));
-                        out.push(line("Loading…".into(), dim.clone()));
+                        out.push((here, Head::Bold));
+                        out.push(("Loading…".to_string(), Head::Dim));
                     }
                     Load::Failed(r) => {
-                        out.push(line(here, bold_span()));
-                        out.push(line(
-                            format!("Couldn't load ({r})  r asks again"),
-                            bad.clone(),
-                        ));
+                        out.push((here, Head::Bold));
+                        out.push((format!("Couldn't load ({r})  r asks again"), Head::Bad));
                     }
                     Load::Ready(l) => {
                         let branch = l
@@ -825,79 +830,31 @@ impl Starter {
                             .as_deref()
                             .map(|b| format!("  {b}"))
                             .unwrap_or_default();
-                        out.push(line(format!("{here}{branch}"), bold_span()));
-                        if stage == Stage::Browse {
-                            let rows = folder_rows(&l);
-                            let sel = sel.min(rows.len().saturating_sub(1));
-                            if rows.is_empty() {
-                                out.push(line("No folders here".into(), dim.clone()));
-                            }
-                            for (i, row) in rows.iter().enumerate() {
-                                if i == sel {
-                                    at = out.len();
-                                }
-                                out.push(line(
-                                    format!("{}{}", mark(i == sel), row.label),
-                                    if i == sel {
-                                        picked.clone()
-                                    } else {
-                                        plain.clone()
-                                    },
-                                ));
-                            }
-                        } else {
-                            let (models, agents) = self.choices();
-                            let field = self.field.get();
-                            for (title, items, sel, mine) in [
-                                ("Model", &models, self.model_sel.get(), field == 0),
-                                ("Agent", &agents, self.agent_sel.get(), field == 1),
-                            ] {
-                                out.push(line(
-                                    format!(
-                                        "{title}{}",
-                                        if mine {
-                                            "  (j/k, Tab for the other)"
-                                        } else {
-                                            ""
-                                        }
-                                    ),
-                                    dim.clone(),
-                                ));
-                                let sel = sel.min(items.len().saturating_sub(1));
-                                for (i, (_, label)) in items.iter().enumerate() {
-                                    if i == sel && mine {
-                                        at = out.len();
-                                    }
-                                    out.push(line(
-                                        format!("{}{label}", mark(i == sel)),
-                                        if i == sel && mine {
-                                            picked.clone()
-                                        } else {
-                                            plain.clone()
-                                        },
-                                    ));
-                                }
-                            }
+                        out.push((format!("{here}{branch}"), Head::Bold));
+                        if stage == Stage::Browse && folder_rows(&l).is_empty() {
+                            out.push(("No folders here".to_string(), Head::Dim));
                         }
                     }
                 }
             }
         }
-        let list_end = out.len();
-        if matches!(stage, Stage::Browse | Stage::Form)
-            && let Some(name) = self.naming.get()
-        {
-            out.push(line(
-                format!("New folder: {name}_   Enter makes it, Esc cancels"),
-                plain.clone(),
-            ));
-        }
+        out
+    }
+
+    /// The lines kept under the controls: the note and this client's starts.
+    fn tail_lines(&self) -> Vec<Vec<Span>> {
+        self.sessions.revision().get();
+        let plain = SpanStyle::default();
+        let dim = SpanStyle::default().color(Color::var("--muted-foreground"));
+        let bad = SpanStyle::default().color(Color::var("--destructive"));
+        let line = |text: String, style: SpanStyle| vec![Span::new(text, style)];
+        let mut out: Vec<Vec<Span>> = Vec::new();
         let note = self.note.get();
         if !note.is_empty() {
             out.push(line(note, dim.clone()));
         }
-        if let Some(h) = hub.as_deref() {
-            let starts = self.sessions.read(|s| s.starts(h));
+        if let Some(h) = self.hub.get() {
+            let starts = self.sessions.read(|s| s.starts(&h));
             if !starts.is_empty() {
                 out.push(line(String::new(), plain.clone()));
                 out.push(line("Starts".into(), bold_span()));
@@ -935,34 +892,103 @@ impl Starter {
                 }
             }
         }
-        let tail = out.split_off(list_end);
-        (out, at, tail)
+        out.truncate(14);
+        out
+    }
+
+    /// The hub, root or folder list of a stage, in its own wrapper.
+    fn list_view(&self, wrap: NodeRef) -> View {
+        let size = self.size;
+        on_mount(move || nav::focus_wrapped(wrap));
+        let handle = {
+            let this = self.clone();
+            derived(move || Some(this.clone()))
+        };
+        let count = {
+            let this = self.clone();
+            derived(move || this.list_len())
+        };
+        let selected = self.sel;
+        view! {
+            box {
+                ref: wrap,
+                style: grow(),
+                on_size_change: move |ev| size.set((ev.width, ev.height)),
+                List {
+                    count: count.get(),
+                    render: move |i: usize| {
+                        let label = handle.get().expect("the start handle is set").row_label(i);
+                        view! { text(label.clone()) }
+                    },
+                    selected: selected,
+                    on_activate: move |at: usize| {
+                        handle.get().expect("the start handle is set").activate(at)
+                    },
+                    style: grow(),
+                },
+            }
+        }
+    }
+
+    /// The form: model, agent and the Start button, stacked.
+    fn form_view(&self) -> View {
+        let wrap = self.wrap_form;
+        on_mount(move || {
+            if let Some(doc) = wrap.document()
+                && let Some(node) = wrap.node()
+            {
+                nav::focus_in(&doc, node);
+            }
+        });
+        let handle = {
+            let this = self.clone();
+            derived(move || Some(this.clone()))
+        };
+        let models = {
+            let this = self.clone();
+            derived(move || this.model_labels())
+        };
+        let agents = {
+            let this = self.clone();
+            derived(move || this.agent_labels())
+        };
+        let model_sel = self.model_sel;
+        let agent_sel = self.agent_sel;
+        view! {
+            box {
+                ref: wrap,
+                style: grow(),
+                Label { text: "Model".to_string(), tone: LabelTone::Muted },
+                SegmentedControl { options: models.get(), selected: model_sel },
+                Label { text: "Agent".to_string(), tone: LabelTone::Muted },
+                Combobox { options: agents.get(), selected: agent_sel },
+                Button {
+                    label: "Start".to_string(),
+                    on_press: move |_| handle.get().expect("the start handle is set").start_from_form(),
+                },
+            }
+        }
     }
 
     pub fn view(&self) -> View {
         let this = self.clone();
-        let size = self.size;
         let title = {
             let this = this.clone();
             derived(move || this.title())
         };
-        let window = {
+        let heads = {
             let this = this.clone();
-            derived(move || {
-                let (lines, at, tail) = this.lines();
-                let height = usize::from(this.size.get().1).max(1);
-                let body = height.saturating_sub(tail.len()).max(height.min(3));
-                let top = window_top(at, body);
-                lines
-                    .into_iter()
-                    .skip(top)
-                    .take(body)
-                    .chain(tail)
-                    .take(height)
-                    .collect::<Vec<_>>()
-            })
+            derived(move || this.head_lines())
         };
-        let indexes = derived(move || (0..usize::from(size.get().1)).collect::<Vec<_>>());
+        let tail = {
+            let this = this.clone();
+            derived(move || this.tail_lines())
+        };
+        let tail_idx = derived(move || (0..tail.with(Vec::len)).collect::<Vec<_>>());
+        let stage = this.stage;
+        let naming = this.naming;
+        let name = this.name;
+        let handle = derived(move || Some(this.clone()));
         view! {
             box {
                 style: grow(),
@@ -970,14 +996,39 @@ impl Starter {
                     style: fixed(),
                     text(title.get()) { style: bold() },
                 },
+                each _, head in heads.get() key = format!("{}{}", head.1 as u8, head.0) {
+                    text(head.0.clone()) { style: head.1.style() }
+                },
                 box {
                     style: area(),
-                    on_size_change: move |ev| size.set((ev.width, ev.height)),
-                    each _, i in indexes.get() key = i {
+                    match stage.get() {
+                        Stage::Hub => { handle.get().expect("the start handle is set").list_view(handle.get().expect("the start handle is set").wrap_hub) },
+                        Stage::Root => { handle.get().expect("the start handle is set").list_view(handle.get().expect("the start handle is set").wrap_root) },
+                        Stage::Browse => { handle.get().expect("the start handle is set").list_view(handle.get().expect("the start handle is set").wrap_browse) },
+                        Stage::Form => { handle.get().expect("the start handle is set").form_view() },
+                    },
+                },
+                box {
+                    style: tail_style(),
+                    each _, i in tail_idx.get() key = i {
                         box {
                             style: one_line(),
-                            { dyn_spans(move || window.with(|l| l.get(i).cloned().unwrap_or_default())) },
+                            { dyn_spans(move || tail.with(|l| l.get(i).cloned().unwrap_or_default())) },
                         }
+                    },
+                },
+                Modal {
+                    open: naming,
+                    title: "New folder".to_string(),
+                    box {
+                        on_key_press: move |ev| {
+                            if ev.code == KeyCode::Enter {
+                                handle.get().expect("the start handle is set").make_folder();
+                                ev.prevent_default();
+                                ev.stop_propagation();
+                            }
+                        },
+                        TextInput { value: name, placeholder: "Folder name".to_string() },
                     },
                 },
                 StatusBar {
@@ -993,6 +1044,35 @@ impl Starter {
             }
         }
     }
+}
+
+/// How a line above the controls is drawn.
+#[derive(Clone, Copy, PartialEq)]
+enum Head {
+    Bold,
+    Dim,
+    Bad,
+}
+
+impl Head {
+    fn style(self) -> Style {
+        match self {
+            Head::Bold => bold(),
+            Head::Dim => muted(),
+            Head::Bad => {
+                let mut style = Style::new();
+                style.color(Color::var("--destructive"));
+                style
+            }
+        }
+    }
+}
+
+fn tail_style() -> Style {
+    let mut style = Style::new();
+    style.flex_shrink(0.0);
+    style.flex_direction(tuidom::style::FlexDirection::Column);
+    style
 }
 
 fn bold_span() -> SpanStyle {
@@ -1061,13 +1141,5 @@ mod tests {
         assert_eq!(parent("a/b/c"), "a/b");
         assert_eq!(parent("a"), "");
         assert_eq!(parent(""), "");
-    }
-
-    #[test]
-    fn the_window_keeps_the_selection_in_view() {
-        assert_eq!(window_top(0, 5), 0);
-        assert_eq!(window_top(4, 5), 0);
-        assert_eq!(window_top(5, 5), 1);
-        assert_eq!(window_top(9, 0), 0);
     }
 }

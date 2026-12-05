@@ -79,15 +79,24 @@ async fn a_folder_is_made_and_a_session_started_there_opens_when_ready() {
     h.press(KeyCode::Enter);
     wait_for(&mut h, "/proj  dev", true).await;
     h.type_text("s");
+    wait_for(&mut h, "Model", true).await;
+    h.press(KeyCode::Right);
+    h.press(KeyCode::Right);
+    // Model, agent, Start; the agent list opens on Enter.
+    h.press(KeyCode::Tab);
+    h.press(KeyCode::Enter);
     wait_for(&mut h, "helper  (project)", true).await;
-    h.type_text("jj");
+    h.press(KeyCode::Down);
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "helper  (project) ▾", true).await;
+    h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
     wait_for(&mut h, "launched", true).await;
     let id = hub.started_session_id().await;
     assert!(
         hub.tmux_log()
             .iter()
-            .any(|l| l.contains(&format!("--session-id {id} --model haiku"))),
+            .any(|l| l.contains(&format!("--session-id {id} --model haiku --agent helper"))),
         "{:?}",
         hub.tmux_log()
     );
@@ -103,6 +112,8 @@ async fn a_start_that_never_says_hello_shows_why_it_failed() {
     browse(&mut h).await;
     h.type_text("s");
     wait_for(&mut h, "Model", true).await;
+    h.press(KeyCode::Tab);
+    h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
     wait_for(&mut h, "failed: no_hello", true).await;
     common::wait_toast(&mut h, "Start failed").await;
@@ -146,4 +157,35 @@ async fn a_live_past_session_opens_instead_of_resuming() {
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Message the session", true).await;
     assert!(hub.tmux_log().is_empty(), "{:?}", hub.tmux_log());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn j_and_k_move_focus_from_the_model_to_the_agent_and_back() {
+    let (_hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    browse(&mut h).await;
+    h.type_text("s");
+    wait_for(&mut h, "Model", true).await;
+    // j goes down from the model bar to the agent field; Enter opens its list, Esc closes it.
+    h.type_text("j");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "✓", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "✓", false).await;
+    assert!(h.screen().contains("Model"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_new_folder_dialog_is_cancelled_with_escape_and_the_screen_keeps_its_keys() {
+    let (_hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    browse(&mut h).await;
+    h.type_text("N");
+    wait_for(&mut h, "New folder", true).await;
+    h.type_text("q");
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "New folder", false).await;
+    // q went to the field, not the screen, and the list has the keys again.
+    assert!(h.screen().contains("proj/  dev"), "{}", h.screen());
+    h.type_text("j");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "proj/  dev", false).await;
 }

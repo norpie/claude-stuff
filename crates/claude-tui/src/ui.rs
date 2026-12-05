@@ -539,6 +539,9 @@ pub fn root(dir: PathBuf) -> View {
         if keyed.is_open() && keyed.answer_open() {
             return;
         }
+        if !keyed.is_open() && keys_starter.is_open() && keys_starter.modal_open() {
+            return;
+        }
         if keyed.is_open() && keyed.prompt_key(key) {
             return;
         }
@@ -546,7 +549,11 @@ pub fn root(dir: PathBuf) -> View {
             return;
         }
         // Neither moves focus: the screens' lists and tables keep it.
-        if key.modifiers.is_empty() && matches!(key.code, KeyCode::Char('j' | 'k') | KeyCode::Esc) {
+        let in_form = !keyed.is_open() && keys_starter.is_open() && keys_starter.in_form();
+        if !in_form
+            && key.modifiers.is_empty()
+            && matches!(key.code, KeyCode::Char('j' | 'k') | KeyCode::Esc)
+        {
             key.prevent_default();
         }
         if keyed.is_open() {
