@@ -342,10 +342,14 @@ impl Viewport {
     }
 
     /// `k`: up a line while the selected item runs past the top, else on to the previous item.
+    /// Either way the view stops following the end.
     pub fn up(&mut self) {
         let Some(&i) = self.selected.as_ref().and_then(|s| self.index.get(s)) else {
             return;
         };
+        if self.pos == Pos::Bottom {
+            self.anchor_at(self.top_line());
+        }
         let top = self.top_line();
         if self.starts[i] < top {
             self.set_top(top - 1, false);
@@ -531,7 +535,7 @@ mod tests {
         let mut v = view(notes(10, 2), 6);
         v.up();
         assert_eq!(v.selected_id(), Some("n8"));
-        assert!(v.following());
+        assert!(!v.following());
         for _ in 0..3 {
             v.up();
         }
@@ -581,6 +585,19 @@ mod tests {
         v.down();
         assert!(v.following());
         assert_eq!(v.top_line(), v.total_lines() - 6);
+    }
+
+    #[test]
+    fn k_stops_following_so_new_items_leave_the_view_alone() {
+        let mut v = view(notes(10, 2), 6);
+        v.up();
+        assert!(!v.following());
+        let before = texts(&v);
+        let mut items = notes(10, 2);
+        items.push(note("n10", 2));
+        v.set_items(items);
+        assert_eq!(texts(&v), before);
+        assert!(!v.following());
     }
 
     #[test]
