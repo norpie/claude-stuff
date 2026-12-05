@@ -191,3 +191,96 @@ closed-up columns; new tests for a long line shifted to column 0, a merge's clos
 its right, and every page cut through those shifts. No test closes two gaps in one row: under these rules a
 row frees at most one lane, so with compaction there is never more than one gap. 753 pass, lint clean
 (coder's run). Reviewed. APK and the debug `claude-hub` built from `536dd29` in the coder's worktree.
+
+Final check on `7092f8b` (my run, 04:13): lint clean, 753 tests pass.
+
+### Phone run, from 04:14 (Note20, APK of `536dd29`)
+
+Temp hub `/tmp/qgf` (the coder's debug `claude-hub` of `536dd29`, copied to `bin/hub`; `127.0.0.1:47985`
+through `adb reverse`, own socket `mod.sock`, state dir, config, machine `qgfbox`; logs `hub.log`,
+`logcat.log`; tools in `tools/`). No Claude session: a mod session `qgf-s1` made by `curl` on the socket
+(`/mod/hello` with `cwd` the test repo, `/mod/review` posts), which is all items 1–4 need. Read first:
+`zen_mode` 1 (DND priority), `screen_off_timeout` 600000. App data cleared (`pm clear`), paired by typing
+the payload (the keyboard's space after `?` deleted again). DND turned off with `cmd notification set_dnd
+off` (`settings put global zen_mode 0` didn't take: the shade still said DND on and hid the post).
+
+- **1, review notification over a hub restart** (04:15, `10`, `11`): quiet hours switched off (it was
+  04:15, inside the default window). Decision `ship` posted: one post, tag `<hub>/review-q1-0`, on channel
+  `review`. Hub killed and started on the same state dir; the app reconnected (`snapshot`) with no session
+  known to the hub: no `notification post` or `cancel` line in logcat, `dumpsys notification` still the one
+  record with the same tag, the shade the same. The poster's hello afterwards: still nothing.
+- **2, the held count over an app restart** (04:16 to 04:22, `20`, `21`): quiet hours set on through the
+  page, 23:00 to 04:22 (the end typed in the picker). Problem `flaky` posted at 04:16: no post (held).
+  The app force-stopped at 04:16:59 and started again at 04:17:19, inside the window (logcat: the zone,
+  `service: start`, the hub connected). At 04:22:14 `notification post queue/quiet: 2 items to review`,
+  on channel `review`.
+  Side finding: the force-stop also took the decision's notification out of the shade (Android cancels an
+  app's notifications on a force-stop), and the restarted app didn't post it again, since `Shown` on disk
+  still lists it. A process killed by the system for memory keeps its notifications, so this is the
+  force-stop and the user's "clear" only. Noted under Open.
+- **4, lane compaction** (04:23, `40`): the test repo (`tools/mkrepo.sh`: 70 commits on `main` with a merged
+  `feature`, an orphan `notes` whose root is dated between main's last two commits and whose tip is the
+  newest). Rows: `notes` tip in column 0; `main`'s tip in column 1 while the notes lane waits for its root;
+  at the root, column 0 frees and main's line bends into it with a diagonal in that row's lower half; the
+  rest of main in column 0. The merge below draws as before (`50`).
+- **3, the log on coming back** (04:23, `50`, `52`, `54`): scrolled down to the merge, a commit opened and
+  Back with nothing changed: the same scroll (`52` equals `50`); the hub saw `git status` and `git log: 1
+  commits`, no full page. A commit opened again, a commit made in the repo and an untracked
+  `AGENT-NOTES.txt` written meanwhile, Back: status, the 1-commit check, then `git log: 77 commits`; at the
+  top the card shows the untracked file and the new commit heads the log as `main` (`54`). After a reload
+  the list keeps its scroll offset, not its place (the rows shift down by the new ones).
+
+Clean-up (04:24): app data cleared (`pm clear`, unpairing it and taking its notifications down), `adb
+reverse` removed, DND set back to priority (`zen_mode` 1, as read), `screen_off_timeout` 600000 as read,
+the logcat reader and the hub stopped by PID. No Claude session was started, so no folder in
+`~/.claude/projects/`. The APK of `536dd29` stays installed on the Note20. Logs and all screenshots stay in
+`/tmp/qgf/`; the ones that show each point are in `briefs/queue-git-followups/`.
+
+### Summary
+
+Exit met: each item has its tests (1: `review_notifications_survive_a_hub_restart_with_the_same_ids` in
+`tests/serve.rs` and `a_hub_restart_neither_reposts_nor_cancels_a_standing_review` in the app's
+`tests/hubs.rs`; 2: `a_held_count_survives_an_app_restart_and_waits_for_the_queue` and the `settings.rs`
+units; 3: `the_log_says_whether_the_repo_moved_since_its_first_page`; 4: the layout units in `git.rs`,
+including every page cut through a shift), lint clean and 753 tests pass, and all four were seen on the
+Note20 against a temp hub.
+
+**For `docs/code.md`**:
+- Hub `protocol.rs`: + `ServerMsg::Snapshot.notifications` (hub-level notifications whose session isn't in
+  the snapshot: review ones).
+- Hub `state.rs`: review notifications move from the sessions to `State.reviews` (hub-wide, cap
+  `REVIEW_NOTIFICATIONS` 32), ids `review-<item>-<updates>` (the same across a restart); a session's
+  removal leaves them; the snapshot puts each in its poster's session when listed, else hub-level.
+- Hub `server/mod.rs`: on start, a review notification raised for every unseen decision and problem in
+  `queue.json`.
+- Hub `watch.rs`: the snapshot's hub-level notifications as `standing` lines.
+- App `src/notifications.rs`: `Shown::apply` lists the snapshot's hub-level notifications too;
+  `SessionRemoved` leaves `review` posts.
+- App `src/settings.rs`: `Held` kept in `<data>/held.json` (`load`, saved on change); `tick` takes `None`
+  while no hub's queue has arrived.
+- App `src/queue.rs`: + `HubQueue::loaded`.
+- App `src/hubs.rs`: + `OpenLog.head`, `git_log_moved` (a 1-commit first page, tips as a set and HEAD
+  compared with the open log's); `quiet_tick` waits for a queue; `held.json`.
+- App `src/lib.rs`: + command `git_log_moved`.
+- App `src/git.rs`: `Graph` closes up free columns at each row's end (the shift drawn as a diagonal in the
+  row's `down` segments), so a new tip goes after the last lane.
+- App `ui/git.js`: `refreshOnReturn` (back on a log already shown: status reloaded, the log only when
+  `git_log_moved`).
+- Tests: hub `tests/serve.rs` + `review_notifications_survive_a_hub_restart_with_the_same_ids`; app
+  `tests/hubs.rs` + `a_hub_restart_neither_reposts_nor_cancels_a_standing_review`,
+  `a_held_count_survives_an_app_restart_and_waits_for_the_queue`,
+  `the_log_says_whether_the_repo_moved_since_its_first_page`.
+
+**Open**:
+- A ref added or removed at a commit that is already a tip (a new branch at HEAD, a tag) doesn't count as
+  moved, so coming back doesn't show its label; a pull or the refresh button does.
+- After a force-stop (or the shade's clear), notifications the app had posted are gone and aren't posted
+  again while `Shown` lists them. Older than this work; any kind, not only review.
+- An older app (before `2cca546`) against the new hub loses a review notification on a snapshot whose
+  poster isn't listed (a hub restart, a reconnect that can't resume): it reads only the sessions' lists.
+  The user's S24 gets the new app with this batch. A new app against an older hub keeps a removed
+  session's review post until the next snapshot or a swipe.
+- The first deploy of the new hub changes the review notifications' ids (`<run>-n<k>` to
+  `review-<item>-<updates>`): each standing one is cancelled and posted once more, that time only.
+- After the log reloads on coming back, the list keeps its scroll offset rather than its place, so the
+  rows shift down by the number of new commits.
