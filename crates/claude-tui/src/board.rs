@@ -1,0 +1,773 @@
+//! Every paired hub's sessions, kept up to date from the hubs' messages, and the rows the screen shows.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use claude_hub::client::Update;
+use claude_hub::protocol::{Agent, Event, ServerMsg, SessionInfo};
+
+/// Where a hub's connection stands.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HubStatus {
+    Connecting,
+    Connected {
+        address: String,
+    },
+    /// `since_ms` is the first failure of this outage; `error` the latest.
+    Down {
+        since_ms: u64,
+        error: String,
+    },
+    Refused {
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Session {
+    info: SessionInfo,
+    agents: BTreeMap<String, Agent>,
+    /// Running agents with a turn going.
+    agent_busy: BTreeSet<String>,
+    open_questions: BTreeSet<String>,
+}
+
+impl Session {
+    fn new(info: SessionInfo) -> Session {
+        Session {
+            info,
+            agents: BTreeMap::new(),
+            agent_busy: BTreeSet::new(),
+            open_questions: BTreeSet::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hub {
+    pub machine: String,
+    pub status: HubStatus,
+    sessions: BTreeMap<String, Session>,
+}
+
+/// What a session is doing, most telling first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// The hub isn't connected, so this may be out of date.
+    Stale,
+    Ended,
+    /// The session's own connection to the hub is gone.
+    Away,
+    /// An open question waits for the user.
+    Waiting,
+    Busy,
+    Idle,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentRow {
+    pub agent_id: String,
+    pub agent_type: String,
+    pub description: String,
+    pub busy: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionRow {
+    pub hub_id: String,
+    pub session_id: String,
+    pub project: String,
+    pub branch: Option<String>,
+    pub machine: String,
+    pub name: Option<String>,
+    pub state: State,
+    pub stale: bool,
+    pub agents: Vec<AgentRow>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Board {
+    hubs: BTreeMap<String, Hub>,
+}
+
+impl Board {
+    /// Lists a hub as connecting, under the machine name saved with its credentials.
+    pub fn add_hub(&mut self, hub_id: &str, machine: &str) {
+        self.hubs.insert(
+            hub_id.to_string(),
+            Hub {
+                machine: machine.to_string(),
+                status: HubStatus::Connecting,
+                sessions: BTreeMap::new(),
+            },
+        );
+    }
+
+    pub fn hubs(&self) -> impl Iterator<Item = (&str, &Hub)> {
+        self.hubs.iter().map(|(id, hub)| (id.as_str(), hub))
+    }
+
+    pub fn apply(&mut self, hub_id: &str, update: &Update, now_ms: u64) {
+        let hub = self.hubs.entry(hub_id.to_string()).or_insert_with(|| Hub {
+            machine: String::new(),
+            status: HubStatus::Connecting,
+            sessions: BTreeMap::new(),
+        });
+        match update {
+            Update::Connected { address } => {
+                hub.status = HubStatus::Connected {
+                    address: address.clone(),
+                };
+            }
+            Update::Disconnected { error, .. } => {
+                let since_ms = match &hub.status {
+                    HubStatus::Down { since_ms, .. } => *since_ms,
+                    _ => now_ms,
+                };
+                hub.status = HubStatus::Down {
+                    since_ms,
+                    error: error.clone(),
+                };
+            }
+            Update::Refused { reason } => {
+                hub.status = HubStatus::Refused {
+                    reason: reason.clone(),
+                };
+            }
+            Update::Message(msg) => hub.message(msg),
+        }
+    }
+
+    /// Sessions that haven't ended, by project, then machine, then first seen.
+    pub fn rows(&self) -> Vec<SessionRow> {
+        let mut rows: Vec<(u64, SessionRow)> = Vec::new();
+        for (hub_id, hub) in &self.hubs {
+            let connected = matches!(hub.status, HubStatus::Connected { .. });
+            for (session_id, s) in &hub.sessions {
+                if s.info.ended.is_some() {
+                    continue;
+                }
+                let mut agents: Vec<&Agent> = s.agents.values().filter(|a| !finished(a)).collect();
+                agents.sort_by_key(|a| (a.info.started_ms.unwrap_or(a.first_seen_ms), &a.info.id));
+                rows.push((
+                    s.info.first_seen_ms,
+                    SessionRow {
+                        hub_id: hub_id.clone(),
+                        session_id: session_id.clone(),
+                        project: project_name(s.info.repo_root.as_deref(), &s.info.cwd),
+                        branch: s.info.branch.clone(),
+                        machine: s.info.machine.clone(),
+                        name: s.info.name.clone(),
+                        state: state_of(s, connected),
+                        stale: !connected,
+                        agents: agents
+                            .into_iter()
+                            .map(|a| AgentRow {
+                                agent_id: a.info.id.clone(),
+                                agent_type: a.info.agent_type.clone(),
+                                description: a.info.description.clone(),
+                                busy: s.agent_busy.contains(&a.info.id),
+                            })
+                            .collect(),
+                    },
+                ));
+            }
+        }
+        rows.sort_by(|(a_seen, a), (b_seen, b)| {
+            (&a.project, &a.machine, a_seen, &a.session_id).cmp(&(
+                &b.project,
+                &b.machine,
+                b_seen,
+                &b.session_id,
+            ))
+        });
+        rows.into_iter().map(|(_, row)| row).collect()
+    }
+
+    /// Sessions the hubs still list that have ended.
+    pub fn ended_count(&self) -> usize {
+        self.hubs
+            .values()
+            .flat_map(|h| h.sessions.values())
+            .filter(|s| s.info.ended.is_some())
+            .count()
+    }
+}
+
+impl Hub {
+    fn message(&mut self, msg: &ServerMsg) {
+        match msg {
+            ServerMsg::Welcome { hub, .. } => self.machine = hub.machine.clone(),
+            ServerMsg::Snapshot { hub, sessions, .. } => {
+                self.machine = hub.machine.clone();
+                self.sessions = sessions
+                    .iter()
+                    .map(|state| {
+                        let mut s = Session::new(state.info.clone());
+                        s.agents = state
+                            .agents
+                            .iter()
+                            .map(|a| (a.info.id.clone(), a.clone()))
+                            .collect();
+                        s.agent_busy = state
+                            .agents
+                            .iter()
+                            .filter(|a| a.busy && !finished(a))
+                            .map(|a| a.info.id.clone())
+                            .collect();
+                        s.open_questions = state
+                            .questions
+                            .iter()
+                            .map(|q| q.question_id.clone())
+                            .collect();
+                        (state.info.session_id.clone(), s)
+                    })
+                    .collect();
+            }
+            ServerMsg::Event { event, .. } => self.event(event),
+            _ => {}
+        }
+    }
+
+    fn event(&mut self, event: &Event) {
+        match event {
+            Event::SessionUpdated(info) => {
+                self.sessions
+                    .entry(info.session_id.clone())
+                    .and_modify(|s| s.info = info.clone())
+                    .or_insert_with(|| Session::new(info.clone()));
+            }
+            Event::SessionRemoved { session_id } => {
+                self.sessions.remove(session_id);
+            }
+            Event::AgentUpdated { session_id, agent } => {
+                if let Some(s) = self.sessions.get_mut(session_id) {
+                    if finished(agent) {
+                        s.agent_busy.remove(&agent.info.id);
+                    } else if agent.busy {
+                        s.agent_busy.insert(agent.info.id.clone());
+                    }
+                    s.agents.insert(agent.info.id.clone(), agent.clone());
+                }
+            }
+            Event::Turn {
+                session_id,
+                agent_id,
+                busy,
+                ..
+            } => {
+                if let Some(s) = self.sessions.get_mut(session_id) {
+                    match agent_id {
+                        Some(id) if *busy => {
+                            s.agent_busy.insert(id.clone());
+                        }
+                        Some(id) => {
+                            s.agent_busy.remove(id);
+                        }
+                        None => s.info.busy = *busy,
+                    }
+                }
+            }
+            Event::QuestionOpened(q) => {
+                if let Some(s) = self.sessions.get_mut(&q.session_id) {
+                    s.open_questions.insert(q.question_id.clone());
+                }
+            }
+            Event::QuestionClosed {
+                session_id,
+                question_id,
+                ..
+            } => {
+                if let Some(s) = self.sessions.get_mut(session_id) {
+                    s.open_questions.remove(question_id);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// An agent that has ended, unless it is only waiting to be resumed.
+fn finished(agent: &Agent) -> bool {
+    agent.ended_ms.is_some() && agent.info.status != "waiting"
+}
+
+fn state_of(s: &Session, hub_connected: bool) -> State {
+    if !hub_connected {
+        State::Stale
+    } else if s.info.ended.is_some() {
+        State::Ended
+    } else if !s.info.connected {
+        State::Away
+    } else if !s.open_questions.is_empty() {
+        State::Waiting
+    } else if s.info.busy || !s.agent_busy.is_empty() {
+        State::Busy
+    } else {
+        State::Idle
+    }
+}
+
+/// The repository's folder name, or the working directory's. A Claude Code worktree
+/// (`<repo>/.claude/worktrees/<name>`) counts as its repository.
+pub fn project_name(repo_root: Option<&str>, cwd: &str) -> String {
+    let path = repo_root.filter(|r| !r.is_empty()).unwrap_or(cwd);
+    let path = path
+        .split_once("/.claude/worktrees/")
+        .map_or(path, |(repo, _)| repo);
+    let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    if name.is_empty() {
+        path.to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use claude_hub::protocol::{
+        AgentInfo, Ended, HubInfo, OpenQuestion, QuestionOutcome, SessionState,
+    };
+
+    use super::*;
+
+    const HUB: &str = "hub1";
+
+    fn info(id: &str) -> SessionInfo {
+        SessionInfo {
+            session_id: id.into(),
+            machine: "jupiter".into(),
+            cwd: "/home/u/repos/claude/crates".into(),
+            repo_root: Some("/home/u/repos/claude".into()),
+            repo_remote: None,
+            branch: Some("main".into()),
+            tmux_pane: None,
+            tmux: None,
+            name: Some("Fix the board".into()),
+            model: None,
+            agent_type: None,
+            first_seen_ms: 10,
+            last_hello_ms: 20,
+            hellos: 1,
+            connected: true,
+            busy: false,
+            ended: None,
+            context: None,
+            cleared_from: None,
+            spend: None,
+        }
+    }
+
+    fn agent(id: &str, started: u64, ended: Option<u64>) -> Agent {
+        Agent {
+            info: AgentInfo {
+                id: id.into(),
+                parent_id: None,
+                agent_type: "Explore".into(),
+                description: format!("agent {id}"),
+                name: None,
+                status: if ended.is_some() {
+                    "completed"
+                } else {
+                    "running"
+                }
+                .into(),
+                label: None,
+                model: None,
+                started_ms: Some(started),
+                context: None,
+                usage: None,
+                cwd: None,
+            },
+            first_seen_ms: started,
+            ended_ms: ended,
+            report_status: None,
+            busy: false,
+            spend: None,
+        }
+    }
+
+    fn question(session: &str, id: &str) -> OpenQuestion {
+        OpenQuestion {
+            session_id: session.into(),
+            question_id: id.into(),
+            agent_id: None,
+            questions: Vec::new(),
+            asked_ms: 1,
+        }
+    }
+
+    fn state(info: SessionInfo) -> SessionState {
+        SessionState {
+            info,
+            agents: Vec::new(),
+            rows: Vec::new(),
+            questions: Vec::new(),
+            notifications: Vec::new(),
+        }
+    }
+
+    fn hub_info(machine: &str) -> HubInfo {
+        HubInfo {
+            machine: machine.into(),
+            hub_id: HUB.into(),
+            run_id: "r".into(),
+            started_ms: 0,
+            version: "0".into(),
+            features: Vec::new(),
+        }
+    }
+
+    fn snapshot(sessions: Vec<SessionState>) -> Update {
+        Update::Message(ServerMsg::Snapshot {
+            hub: hub_info("jupiter"),
+            seq: 1,
+            sessions,
+            notifications: Vec::new(),
+        })
+    }
+
+    fn event(event: Event) -> Update {
+        Update::Message(ServerMsg::Event { seq: 2, event })
+    }
+
+    fn connected() -> Update {
+        Update::Connected {
+            address: "10.0.0.1:1".into(),
+        }
+    }
+
+    fn down(error: &str) -> Update {
+        Update::Disconnected {
+            error: error.into(),
+            retry_in: Duration::from_secs(1),
+        }
+    }
+
+    fn live(sessions: Vec<SessionState>) -> Board {
+        let mut board = Board::default();
+        board.apply(HUB, &connected(), 0);
+        board.apply(HUB, &snapshot(sessions), 0);
+        board
+    }
+
+    fn states(board: &Board) -> Vec<State> {
+        board.rows().iter().map(|r| r.state).collect()
+    }
+
+    #[test]
+    fn project_names() {
+        assert_eq!(project_name(Some("/home/u/repos/claude"), "/x"), "claude");
+        assert_eq!(
+            project_name(Some("/home/u/repos/claude/.claude/worktrees/agent-1"), "/x"),
+            "claude"
+        );
+        assert_eq!(project_name(None, "/home/u/notes/"), "notes");
+        assert_eq!(project_name(Some(""), "/home/u/notes"), "notes");
+        assert_eq!(project_name(None, "/"), "/");
+    }
+
+    #[test]
+    fn snapshot_fills_rows() {
+        let mut with_agents = state(info("s1"));
+        let mut busy = agent("a1", 30, None);
+        busy.busy = true;
+        with_agents.agents = vec![busy, agent("a2", 20, None), agent("a3", 10, Some(15))];
+        with_agents.questions = vec![question("s1", "q1")];
+        let board = live(vec![with_agents]);
+        let rows = board.rows();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.project, "claude");
+        assert_eq!(row.branch.as_deref(), Some("main"));
+        assert_eq!(row.machine, "jupiter");
+        assert_eq!(row.state, State::Waiting);
+        assert!(!row.stale);
+        let agents: Vec<_> = row.agents.iter().map(|a| (&*a.agent_id, a.busy)).collect();
+        assert_eq!(agents, [("a2", false), ("a1", true)]);
+    }
+
+    #[test]
+    fn snapshot_replaces_old_sessions() {
+        let mut board = live(vec![state(info("old"))]);
+        board.apply(HUB, &snapshot(vec![state(info("new"))]), 5);
+        let ids: Vec<_> = board.rows().into_iter().map(|r| r.session_id).collect();
+        assert_eq!(ids, ["new"]);
+    }
+
+    #[test]
+    fn machine_from_welcome_and_snapshot() {
+        let mut board = Board::default();
+        board.add_hub(HUB, "saved");
+        assert_eq!(board.hubs().next().unwrap().1.machine, "saved");
+        board.apply(
+            HUB,
+            &Update::Message(ServerMsg::Welcome {
+                device_id: "d".into(),
+                token: "t".into(),
+                hub: hub_info("mars"),
+                addresses: Vec::new(),
+            }),
+            0,
+        );
+        assert_eq!(board.hubs().next().unwrap().1.machine, "mars");
+        board.apply(HUB, &snapshot(Vec::new()), 0);
+        assert_eq!(board.hubs().next().unwrap().1.machine, "jupiter");
+    }
+
+    #[test]
+    fn session_updated_and_removed() {
+        let mut board = live(vec![state(info("s1"))]);
+        let mut renamed = info("s1");
+        renamed.name = Some("Other".into());
+        board.apply(HUB, &event(Event::SessionUpdated(renamed)), 1);
+        let mut second = info("s2");
+        second.first_seen_ms = 11;
+        board.apply(HUB, &event(Event::SessionUpdated(second)), 1);
+        let names: Vec<_> = board.rows().into_iter().map(|r| r.name).collect();
+        assert_eq!(names, [Some("Other".into()), Some("Fix the board".into())]);
+        board.apply(
+            HUB,
+            &event(Event::SessionRemoved {
+                session_id: "s1".into(),
+            }),
+            1,
+        );
+        assert_eq!(board.rows().len(), 1);
+    }
+
+    #[test]
+    fn ended_sessions_are_counted_not_listed() {
+        let mut gone = info("s2");
+        gone.ended = Some(Ended {
+            reason: None,
+            at_ms: 50,
+        });
+        let board = live(vec![state(info("s1")), state(gone)]);
+        assert_eq!(board.rows().len(), 1);
+        assert_eq!(board.ended_count(), 1);
+    }
+
+    #[test]
+    fn agent_events() {
+        let mut board = live(vec![state(info("s1"))]);
+        let updated = |a: Agent| {
+            event(Event::AgentUpdated {
+                session_id: "s1".into(),
+                agent: a,
+            })
+        };
+        board.apply(HUB, &updated(agent("a1", 30, None)), 1);
+        assert_eq!(board.rows()[0].agents.len(), 1);
+        assert!(!board.rows()[0].agents[0].busy);
+
+        let mut busy = agent("a1", 30, None);
+        busy.busy = true;
+        board.apply(HUB, &updated(busy), 1);
+        assert!(board.rows()[0].agents[0].busy);
+
+        board.apply(HUB, &updated(agent("a1", 30, Some(40))), 1);
+        assert!(board.rows()[0].agents.is_empty());
+    }
+
+    #[test]
+    fn waiting_agent_stays_listed() {
+        let mut board = live(vec![state(info("s1"))]);
+        let mut waiting = agent("a1", 30, Some(40));
+        waiting.info.status = "waiting".into();
+        board.apply(
+            HUB,
+            &event(Event::AgentUpdated {
+                session_id: "s1".into(),
+                agent: waiting,
+            }),
+            1,
+        );
+        assert_eq!(board.rows()[0].agents.len(), 1);
+    }
+
+    #[test]
+    fn turn_events() {
+        let mut board = live(vec![state(info("s1"))]);
+        let turn = |agent_id: Option<&str>, busy| {
+            event(Event::Turn {
+                session_id: "s1".into(),
+                agent_id: agent_id.map(str::to_string),
+                busy,
+                reason: None,
+            })
+        };
+        board.apply(HUB, &turn(None, true), 1);
+        assert_eq!(states(&board), [State::Busy]);
+        board.apply(HUB, &turn(None, false), 1);
+        assert_eq!(states(&board), [State::Idle]);
+
+        board.apply(
+            HUB,
+            &event(Event::AgentUpdated {
+                session_id: "s1".into(),
+                agent: agent("a1", 30, None),
+            }),
+            1,
+        );
+        board.apply(HUB, &turn(Some("a1"), true), 1);
+        assert_eq!(states(&board), [State::Busy]);
+        assert!(board.rows()[0].agents[0].busy);
+        board.apply(HUB, &turn(Some("a1"), false), 1);
+        assert_eq!(states(&board), [State::Idle]);
+    }
+
+    #[test]
+    fn question_events() {
+        let mut board = live(vec![state(info("s1"))]);
+        board.apply(HUB, &event(Event::QuestionOpened(question("s1", "q1"))), 1);
+        assert_eq!(states(&board), [State::Waiting]);
+        board.apply(
+            HUB,
+            &event(Event::QuestionClosed {
+                session_id: "s1".into(),
+                question_id: "q1".into(),
+                outcome: QuestionOutcome::Answered,
+                answers: None,
+                by: None,
+            }),
+            1,
+        );
+        assert_eq!(states(&board), [State::Idle]);
+    }
+
+    #[test]
+    fn events_for_unknown_sessions_change_nothing() {
+        let mut board = live(Vec::new());
+        let before = board.clone();
+        board.apply(HUB, &event(Event::QuestionOpened(question("x", "q"))), 1);
+        board.apply(
+            HUB,
+            &event(Event::Turn {
+                session_id: "x".into(),
+                agent_id: None,
+                busy: true,
+                reason: None,
+            }),
+            1,
+        );
+        assert_eq!(board, before);
+    }
+
+    #[test]
+    fn state_order() {
+        let mut s = info("s1");
+        s.busy = true;
+        s.connected = false;
+        let mut st = state(s);
+        st.questions = vec![question("s1", "q1")];
+        let mut board = live(vec![st]);
+        assert_eq!(states(&board), [State::Away]);
+        let mut back = info("s1");
+        back.busy = true;
+        board.apply(HUB, &event(Event::SessionUpdated(back)), 1);
+        assert_eq!(states(&board), [State::Waiting]);
+        board.apply(
+            HUB,
+            &event(Event::QuestionClosed {
+                session_id: "s1".into(),
+                question_id: "q1".into(),
+                outcome: QuestionOutcome::Gone,
+                answers: None,
+                by: None,
+            }),
+            1,
+        );
+        assert_eq!(states(&board), [State::Busy]);
+        board.apply(HUB, &down("lost"), 2);
+        assert_eq!(states(&board), [State::Stale]);
+    }
+
+    #[test]
+    fn down_hub_keeps_stale_rows_and_first_failure_time() {
+        let mut board = live(vec![state(info("s1"))]);
+        board.apply(HUB, &down("reset"), 100);
+        board.apply(HUB, &down("timed out"), 200);
+        let (_, hub) = board.hubs().next().unwrap();
+        assert_eq!(
+            hub.status,
+            HubStatus::Down {
+                since_ms: 100,
+                error: "timed out".into()
+            }
+        );
+        let rows = board.rows();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].stale);
+    }
+
+    #[test]
+    fn reconnect_clears_down() {
+        let mut board = live(vec![state(info("s1"))]);
+        board.apply(HUB, &down("reset"), 100);
+        board.apply(HUB, &connected(), 300);
+        assert!(matches!(
+            board.hubs().next().unwrap().1.status,
+            HubStatus::Connected { .. }
+        ));
+        board.apply(HUB, &down("again"), 400);
+        let (_, hub) = board.hubs().next().unwrap();
+        assert_eq!(
+            hub.status,
+            HubStatus::Down {
+                since_ms: 400,
+                error: "again".into()
+            }
+        );
+    }
+
+    #[test]
+    fn refused_hub() {
+        let mut board = live(vec![state(info("s1"))]);
+        board.apply(
+            HUB,
+            &Update::Refused {
+                reason: "revoked".into(),
+            },
+            9,
+        );
+        assert_eq!(
+            board.hubs().next().unwrap().1.status,
+            HubStatus::Refused {
+                reason: "revoked".into()
+            }
+        );
+        assert!(board.rows()[0].stale);
+    }
+
+    #[test]
+    fn rows_sort_by_project_machine_first_seen() {
+        let mk = |id: &str, root: &str, machine: &str, seen: u64| {
+            let mut i = info(id);
+            i.repo_root = Some(root.into());
+            i.machine = machine.into();
+            i.first_seen_ms = seen;
+            state(i)
+        };
+        let board = live(vec![
+            mk("d", "/r/zeta", "jupiter", 1),
+            mk("c", "/r/alpha", "mars", 1),
+            mk("b", "/r/alpha", "jupiter", 9),
+            mk("a", "/r/alpha", "jupiter", 2),
+        ]);
+        let ids: Vec<_> = board.rows().into_iter().map(|r| r.session_id).collect();
+        assert_eq!(ids, ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn two_hubs_stay_apart() {
+        let mut board = live(vec![state(info("s1"))]);
+        board.apply("hub2", &connected(), 0);
+        board.apply("hub2", &snapshot(vec![state(info("s2"))]), 0);
+        board.apply(HUB, &down("x"), 5);
+        let rows = board.rows();
+        let by_hub: Vec<_> = rows.iter().map(|r| (&*r.hub_id, r.stale)).collect();
+        assert_eq!(by_hub, [("hub1", true), ("hub2", false)]);
+    }
+}
