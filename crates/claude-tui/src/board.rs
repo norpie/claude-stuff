@@ -155,7 +155,12 @@ impl Board {
                         branch: s.info.branch.clone(),
                         machine: s.info.machine.clone(),
                         name: s.info.name.clone(),
-                        state: state_of(s, connected),
+                        state: state_of(
+                            &s.info,
+                            !s.open_questions.is_empty(),
+                            !s.agent_busy.is_empty(),
+                            connected,
+                        ),
                         stale: !connected,
                         agents: agents
                             .into_iter()
@@ -285,20 +290,27 @@ impl Hub {
 }
 
 /// An agent that has ended, unless it is only waiting to be resumed.
-fn finished(agent: &Agent) -> bool {
+pub(crate) fn finished(agent: &Agent) -> bool {
     agent.ended_ms.is_some() && agent.info.status != "waiting"
 }
 
-fn state_of(s: &Session, hub_connected: bool) -> State {
+/// What a session is doing: `waiting` has an open question, `agents_busy` a running agent with a
+/// turn going.
+pub(crate) fn state_of(
+    info: &SessionInfo,
+    waiting: bool,
+    agents_busy: bool,
+    hub_connected: bool,
+) -> State {
     if !hub_connected {
         State::Stale
-    } else if s.info.ended.is_some() {
+    } else if info.ended.is_some() {
         State::Ended
-    } else if !s.info.connected {
+    } else if !info.connected {
         State::Away
-    } else if !s.open_questions.is_empty() {
+    } else if waiting {
         State::Waiting
-    } else if s.info.busy || !s.agent_busy.is_empty() {
+    } else if info.busy || agents_busy {
         State::Busy
     } else {
         State::Idle

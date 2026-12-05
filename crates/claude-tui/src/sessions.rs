@@ -12,7 +12,7 @@ use claude_transcript::transcript::{
     self, Context, Conversation, Item, Older, PageOutcome, Settled,
 };
 
-use crate::board::{State, project_name};
+use crate::board::{State, finished, project_name, state_of};
 
 #[derive(Debug, Clone)]
 struct Session {
@@ -166,7 +166,12 @@ impl Sessions {
             branch: s.info.branch.clone(),
             machine: s.info.machine.clone(),
             name: s.info.name.clone(),
-            state: state_of(s, hub.connected),
+            state: state_of(
+                &s.info,
+                !s.open.is_empty(),
+                !s.agent_busy.is_empty(),
+                hub.connected,
+            ),
         })
     }
 
@@ -430,27 +435,6 @@ impl HubSessions {
                 }
             }
         }
-    }
-}
-
-/// An agent that has ended, unless it is only waiting to be resumed.
-fn finished(agent: &Agent) -> bool {
-    agent.ended_ms.is_some() && agent.info.status != "waiting"
-}
-
-fn state_of(s: &Session, hub_connected: bool) -> State {
-    if !hub_connected {
-        State::Stale
-    } else if s.info.ended.is_some() {
-        State::Ended
-    } else if !s.info.connected {
-        State::Away
-    } else if !s.open.is_empty() {
-        State::Waiting
-    } else if s.info.busy || !s.agent_busy.is_empty() {
-        State::Busy
-    } else {
-        State::Idle
     }
 }
 
