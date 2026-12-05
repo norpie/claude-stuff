@@ -96,3 +96,5 @@ Proposed by the lead, 2026-12-05.
   clients on one credentials file break each other (token rotation); an agent's transcript grew 491→623
   lines on reopening, unexplained; `k` doesn't leave following while the selection is on screen; history
   asks have no timeout; `unknown_row` paging steps one row per ask; tool images not drawn.
+- 2026-12-05 14:27 tuidom: `Signal::update` from several threads fixed upstream (f9f2e36), and which thread runs
+  effects documented with a warning on inline off-task flushes (b1bd033). Stage 3 moves the pin there.
