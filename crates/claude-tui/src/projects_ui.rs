@@ -4,18 +4,22 @@
 use claude_hub::protocol::{KnownProject, PastSession, ServerMsg};
 use claude_transcript::starts::Want;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
-use tuidom::spans::{Span, SpanStyle};
-use tuidom::style::{Color, Length, Overflow, Style};
-use tuidom_components::{KeyHint, KeyHintProps, StatusBar, StatusBarProps};
-use tuidom_ui::{Signal, View, derived, dyn_spans, effect, fragment, state, view};
+use tuidom::style::{Length, Style};
+use tuidom_components::{
+    Column, KeyHint, KeyHintProps, StatusBar, StatusBarProps, Table, TableProps,
+};
+use tuidom_ui::{
+    NodeRef, Signal, View, derived, effect, fragment, node_ref, on_mount, state, view,
+};
 
 use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
 use crate::inbox_ui::age_text;
+use crate::nav;
 use crate::requests::Reply;
 use crate::session_ui::Session;
-use crate::start_ui::{Stage, Starter, window_top};
-use crate::ui::{bold, cell, fixed, grow};
+use crate::start_ui::{Stage, Starter};
+use crate::ui::{bold, fixed, grow, muted};
 
 /// A known project with the hub it is on.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,8 +29,24 @@ pub struct ProjectRow {
     pub project: KnownProject,
 }
 
-/// One line of the project list: name, path, sessions, live count, last used.
-pub fn project_line(row: &ProjectRow, now_ms: u64, multi: bool) -> String {
+/// The project list's columns; `multi` puts the machine first.
+pub fn project_columns(multi: bool) -> Vec<Column> {
+    let mut columns = Vec::new();
+    if multi {
+        columns.push(Column::new("Machine", 10));
+    }
+    columns.extend([
+        Column::new("Project", 20),
+        Column::new("Path", 24),
+        Column::new("Sessions", 12),
+        Column::new("Live", 8),
+        Column::new("Last", 6),
+    ]);
+    columns
+}
+
+/// The cells of a project row: machine (when `multi`), name, path, sessions, live count, last used.
+pub fn project_cells(row: &ProjectRow, now_ms: u64, multi: bool) -> Vec<String> {
     let p = &row.project;
     let path = if p.path.is_empty() {
         "."
@@ -38,34 +58,36 @@ pub fn project_line(row: &ProjectRow, now_ms: u64, multi: bool) -> String {
     } else {
         String::new()
     };
-    let machine = if multi {
-        format!("{} ", cell(&row.machine, 10))
-    } else {
-        String::new()
-    };
-    format!(
-        "{machine}{} {} {} {} {}",
-        cell(&p.name, 20),
-        cell(path, 24),
-        cell(&format!("{} sessions", p.sessions), 12),
-        cell(&live, 8),
-        age_text(p.last_ms, now_ms)
-    )
+    let mut cells = Vec::new();
+    if multi {
+        cells.push(row.machine.clone());
+    }
+    cells.extend([
+        p.name.clone(),
+        path.to_string(),
+        format!("{} sessions", p.sessions),
+        live,
+        age_text(p.last_ms, now_ms),
+    ]);
+    cells
 }
 
-/// One line of a project's past sessions: title, when, `live`.
-pub fn past_line(past: &PastSession, now_ms: u64) -> String {
-    let live = if past.live { "  live" } else { "" };
-    format!(
-        "{}  {}{live}",
-        cell(&past.title.replace('\n', " "), 60),
-        age_text(past.last_ms, now_ms)
-    )
+/// A past session's columns.
+pub fn past_columns() -> Vec<Column> {
+    vec![
+        Column::new("When", 6),
+        Column::new("Name", 70),
+        Column::new("", 6),
+    ]
 }
 
-enum Level {
-    List,
-    Past,
+/// The cells of a past session: when, title, `live`.
+pub fn past_cells(past: &PastSession, now_ms: u64) -> Vec<String> {
+    vec![
+        age_text(past.last_ms, now_ms),
+        past.title.replace('\n', " "),
+        if past.live { "live" } else { "" }.to_string(),
+    ]
 }
 
 /// The project a past-session list belongs to.
@@ -88,6 +110,7 @@ pub struct Projects {
     past: Signal<Option<Picked>>,
     sel: Signal<usize>,
     size: Signal<(u16, u16)>,
+    wrap: NodeRef,
 }
 
 impl Projects {
@@ -108,6 +131,7 @@ impl Projects {
             past: state(None),
             sel: state(0),
             size: state((0, 0)),
+            wrap: node_ref(),
         };
         let driven = projects.clone();
         effect(move || driven.drive());
@@ -226,33 +250,81 @@ impl Projects {
         }
     }
 
-    fn level(&self) -> Level {
-        if self.past.get().is_some() {
-            Level::Past
-        } else {
-            Level::List
+    /// What Enter does on row `at` of the list in view.
+    fn activate(&self, at: usize) {
+        let picked = self.past.get();
+        match &picked {
+            None => {
+                let (rows, _) = self.projects();
+                if let Some(r) = rows.get(at) {
+                    let picked = Picked {
+                        hub_id: r.hub_id.clone(),
+                        root: r.project.root.clone(),
+                        path: r.project.path.clone(),
+                        name: r.project.name.clone(),
+                    };
+                    self.ask(
+                        &picked.hub_id,
+                        Want::ProjectSessions {
+                            root: picked.root.clone(),
+                            path: picked.path.clone(),
+                        },
+                    );
+                    self.past.set(Some(picked));
+                    self.sel.set(0);
+                }
+            }
+            Some(p) => {
+                let pasts = self.pasts(p).unwrap_or_default();
+                let Some(past) = pasts.get(at) else {
+                    return;
+                };
+                self.open.set(false);
+                if past.live {
+                    self.session.show(&p.hub_id, &past.session_id, None);
+                } else {
+                    self.starter
+                        .begin_at(&p.hub_id, &p.root, &p.path, Stage::Browse);
+                    self.starter.send_start(
+                        &p.hub_id,
+                        &p.root,
+                        &p.path,
+                        None,
+                        None,
+                        Some(past.session_id.clone()),
+                    );
+                }
+            }
         }
     }
 
-    pub fn key(&self, key: &mut KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
-        key.prevent_default();
+    /// Handles the keys the table leaves to the screen (it takes the arrows, Page keys and
+    /// Enter itself).
+    pub fn key(&self, key: &KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+        if self.wrap.document().is_some_and(|d| d.focused().is_none()) {
+            nav::focus_wrapped(self.wrap);
+        }
+        let picked = self.past.get();
+        let (rows, _) = self.projects();
+        let len = match &picked {
+            None => rows.len(),
+            Some(p) => self.pasts(p).map(|l| l.len()).unwrap_or(0),
+        };
+        let at = self.sel.get().min(len.saturating_sub(1));
+        let page = usize::from(self.size.get().1).saturating_sub(1).max(2);
+        if len > 0
+            && let Some(to) = nav::vim_move(key.code, key.modifiers, at, len - 1, page)
+        {
+            self.sel.set(to);
+            nav::scroll_wrapped(self.wrap, to);
+            return;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if key.code == KeyCode::Char('p') {
                 palette.set(true);
             }
             return;
         }
-        let picked = self.past.get();
-        let (rows, _) = self.projects();
-        let pasts = picked
-            .as_ref()
-            .map(|p| self.pasts(p).unwrap_or_default())
-            .unwrap_or_default();
-        let len = match self.level() {
-            Level::List => rows.len(),
-            Level::Past => pasts.len(),
-        };
-        let at = self.sel.get().min(len.saturating_sub(1));
         match key.code {
             KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') | KeyCode::Char('h') => {
                 if picked.is_some() {
@@ -264,10 +336,8 @@ impl Projects {
             }
             KeyCode::Char(':') => palette.set(true),
             KeyCode::Char('?') => help.set(true),
-            KeyCode::Char('j') | KeyCode::Down => self.sel.set((at + 1).min(len.saturating_sub(1))),
-            KeyCode::Char('k') | KeyCode::Up => self.sel.set(at.saturating_sub(1)),
-            KeyCode::Char('g') | KeyCode::Home => self.sel.set(0),
-            KeyCode::Char('G') | KeyCode::End => self.sel.set(len.saturating_sub(1)),
+            // Reached only while the table has no focus: it was mounted under a `match` arm.
+            KeyCode::Enter => self.activate(at),
             KeyCode::Char('r') => match &picked {
                 None => {
                     for (hub, _) in self.hubs() {
@@ -298,48 +368,6 @@ impl Projects {
                     self.starter.begin_at(&hub, &root, &path, Stage::Form);
                 }
             }
-            KeyCode::Enter => match &picked {
-                None => {
-                    if let Some(r) = rows.get(at) {
-                        let picked = Picked {
-                            hub_id: r.hub_id.clone(),
-                            root: r.project.root.clone(),
-                            path: r.project.path.clone(),
-                            name: r.project.name.clone(),
-                        };
-                        self.ask(
-                            &picked.hub_id,
-                            Want::ProjectSessions {
-                                root: picked.root.clone(),
-                                path: picked.path.clone(),
-                            },
-                        );
-                        self.past.set(Some(picked));
-                        self.sel.set(0);
-                    }
-                }
-                Some(p) => {
-                    let Some(past) = pasts.get(at) else {
-                        return;
-                    };
-                    if past.live {
-                        self.open.set(false);
-                        self.session.show(&p.hub_id, &past.session_id, None);
-                    } else {
-                        self.open.set(false);
-                        self.starter
-                            .begin_at(&p.hub_id, &p.root, &p.path, Stage::Browse);
-                        self.starter.send_start(
-                            &p.hub_id,
-                            &p.root,
-                            &p.path,
-                            None,
-                            None,
-                            Some(past.session_id.clone()),
-                        );
-                    }
-                }
-            },
             _ => {}
         }
     }
@@ -351,95 +379,142 @@ impl Projects {
         }
     }
 
-    fn lines(&self) -> (Vec<Vec<Span>>, usize) {
+    /// Lines above the table: what is loading, what failed, or that there is nothing.
+    fn notes(&self) -> Vec<String> {
         self.sessions.revision().get();
-        let now = hubs::now_ms();
-        let dim = SpanStyle::default().color(Color::var("--muted-foreground"));
-        let plain = SpanStyle::default();
-        let picked_style = SpanStyle::default().background(Color::var("--accent"));
-        let mut out = Vec::new();
-        let sel = self.sel.get();
-        let mut at = 0;
         match self.past.get() {
             None => {
-                let multi = self.hubs().len() > 1;
-                let (rows, notes) = self.projects();
-                for note in notes {
-                    out.push(vec![Span::new(note, dim.clone())]);
+                let (rows, mut notes) = self.projects();
+                if rows.is_empty() && notes.is_empty() {
+                    notes.push("No projects".to_string());
                 }
-                if rows.is_empty() && out.is_empty() {
-                    out.push(vec![Span::new("No projects".to_string(), dim.clone())]);
-                }
-                let sel = sel.min(rows.len().saturating_sub(1));
-                for (i, r) in rows.iter().enumerate() {
-                    if i == sel {
-                        at = out.len();
-                    }
-                    out.push(vec![Span::new(
-                        format!(
-                            "{}{}",
-                            if i == sel { "> " } else { "  " },
-                            project_line(r, now, multi)
-                        ),
-                        if i == sel {
-                            picked_style.clone()
-                        } else {
-                            plain.clone()
-                        },
-                    )]);
-                }
+                notes
             }
             Some(p) => match self.pasts(&p) {
-                Err(note) => out.push(vec![Span::new(note, dim.clone())]),
-                Ok(pasts) => {
-                    if pasts.is_empty() {
-                        out.push(vec![Span::new("No past sessions".to_string(), dim.clone())]);
-                    }
-                    let sel = sel.min(pasts.len().saturating_sub(1));
-                    for (i, past) in pasts.iter().enumerate() {
-                        if i == sel {
-                            at = out.len();
-                        }
-                        out.push(vec![Span::new(
-                            format!(
-                                "{}{}",
-                                if i == sel { "> " } else { "  " },
-                                past_line(past, now)
-                            ),
-                            if i == sel {
-                                picked_style.clone()
-                            } else {
-                                plain.clone()
-                            },
-                        )]);
-                    }
-                }
+                Err(note) => vec![note],
+                Ok(pasts) if pasts.is_empty() => vec!["No past sessions".to_string()],
+                Ok(_) => Vec::new(),
             },
         }
-        (out, at)
+    }
+
+    fn multi(&self) -> bool {
+        self.hubs().len() > 1
+    }
+
+    fn project_count(&self) -> usize {
+        self.sessions.revision().get();
+        self.projects().0.len()
+    }
+
+    fn past_count(&self) -> usize {
+        self.sessions.revision().get();
+        self.past
+            .get()
+            .and_then(|p| self.pasts(&p).ok())
+            .map_or(0, |l| l.len())
+    }
+
+    fn project_cell(&self, row: usize, column: usize) -> String {
+        self.sessions.revision().get();
+        let multi = self.multi();
+        self.projects()
+            .0
+            .get(row)
+            .and_then(|r| project_cells(r, hubs::now_ms(), multi).get(column).cloned())
+            .unwrap_or_default()
+    }
+
+    fn past_cell(&self, row: usize, column: usize) -> String {
+        self.sessions.revision().get();
+        self.past
+            .get()
+            .and_then(|p| self.pasts(&p).ok())
+            .and_then(|l| {
+                l.get(row)
+                    .and_then(|p| past_cells(p, hubs::now_ms()).get(column).cloned())
+            })
+            .unwrap_or_default()
+    }
+
+    fn projects_table(&self) -> View {
+        let wrap = self.wrap;
+        on_mount(move || nav::focus_wrapped(wrap));
+        let handle = {
+            let this = self.clone();
+            derived(move || Some(this.clone()))
+        };
+        let multi = {
+            let this = self.clone();
+            derived(move || this.multi())
+        };
+        let count = {
+            let this = self.clone();
+            derived(move || this.project_count())
+        };
+        let selected = self.sel;
+        view! {
+            Table {
+                columns: project_columns(multi.get()),
+                count: count.get(),
+                cell: move |(row, column): (usize, usize)| {
+                    handle.get().expect("the projects handle is set").project_cell(row, column)
+                },
+                selected: selected,
+                on_activate: move |at: usize| {
+                    handle.get().expect("the projects handle is set").activate(at)
+                },
+                style: grow(),
+            }
+        }
+    }
+
+    fn pasts_table(&self) -> View {
+        let wrap = self.wrap;
+        on_mount(move || nav::focus_wrapped(wrap));
+        let handle = {
+            let this = self.clone();
+            derived(move || Some(this.clone()))
+        };
+        let count = {
+            let this = self.clone();
+            derived(move || this.past_count())
+        };
+        let selected = self.sel;
+        view! {
+            Table {
+                columns: past_columns(),
+                count: count.get(),
+                cell: move |(row, column): (usize, usize)| {
+                    handle.get().expect("the projects handle is set").past_cell(row, column)
+                },
+                selected: selected,
+                on_activate: move |at: usize| {
+                    handle.get().expect("the projects handle is set").activate(at)
+                },
+                style: grow(),
+            }
+        }
     }
 
     pub fn view(&self) -> View {
         let this = self.clone();
         let size = self.size;
+        let wrap = self.wrap;
         let title = {
             let this = this.clone();
             derived(move || this.title())
         };
-        let window = {
+        let notes = {
             let this = this.clone();
-            derived(move || {
-                let (lines, at) = this.lines();
-                let height = usize::from(this.size.get().1);
-                let top = window_top(at, height);
-                lines
-                    .into_iter()
-                    .skip(top)
-                    .take(height.max(1))
-                    .collect::<Vec<_>>()
-            })
+            derived(move || this.notes())
         };
-        let indexes = derived(move || (0..usize::from(size.get().1)).collect::<Vec<_>>());
+        let at_list = {
+            let this = this.clone();
+            derived(move || this.past.get().is_none())
+        };
+        // Reached through a `Copy` handle, since the arms are rebuilt from `Fn` closures.
+        let handle = derived(move || Some(this.clone()));
         view! {
             box {
                 style: grow(),
@@ -447,14 +522,16 @@ impl Projects {
                     style: fixed(),
                     text(title.get()) { style: bold() },
                 },
+                each _, note in notes.get() key = note.clone() {
+                    text(note.clone()) { style: muted() }
+                },
                 box {
+                    ref: wrap,
                     style: area(),
                     on_size_change: move |ev| size.set((ev.width, ev.height)),
-                    each _, i in indexes.get() key = i {
-                        box {
-                            style: one_line(),
-                            { dyn_spans(move || window.with(|l| l.get(i).cloned().unwrap_or_default())) },
-                        }
+                    match at_list.get() {
+                        true => { handle.get().expect("the projects handle is set").projects_table() },
+                        false => { handle.get().expect("the projects handle is set").pasts_table() },
                     },
                 },
                 StatusBar {
@@ -477,15 +554,6 @@ fn area() -> Style {
     style.flex_basis(Length::Cells(0));
     style.min_height(Length::Cells(0));
     style.flex_direction(tuidom::style::FlexDirection::Column);
-    style.overflow(Overflow::Clip);
-    style
-}
-
-fn one_line() -> Style {
-    let mut style = Style::new();
-    style.height(Length::Cells(1));
-    style.flex_shrink(0.0);
-    style.overflow(Overflow::Clip);
     style
 }
 
@@ -509,29 +577,29 @@ mod tests {
     }
 
     #[test]
-    fn a_project_line_has_name_path_sessions_live_and_age() {
-        let line = project_line(&row(2), 180_000, false);
-        assert!(line.starts_with("proj "), "{line:?}");
-        assert!(line.contains("a/proj"));
-        assert!(line.contains("3 sessions"));
-        assert!(line.contains("2 live"));
-        assert!(line.ends_with("3m"));
-        assert!(project_line(&row(0), 0, true).starts_with("jupiter "));
+    fn a_project_row_has_name_path_sessions_live_and_age() {
+        let cells = project_cells(&row(2), 180_000, false);
+        assert_eq!(cells, ["proj", "a/proj", "3 sessions", "2 live", "3m"]);
+        let cells = project_cells(&row(0), 0, true);
+        assert_eq!(cells[0], "jupiter");
+        assert_eq!(cells[4], "");
+        assert_eq!(project_columns(true).len(), 6);
+        assert_eq!(project_columns(false).len(), 5);
     }
 
     #[test]
-    fn a_past_session_line_marks_a_live_one() {
+    fn a_past_session_row_marks_a_live_one() {
         let past = PastSession {
             session_id: "s".into(),
-            title: "Tidy up".into(),
+            title: "Tidy\nup".into(),
             last_ms: 0,
             live: true,
         };
-        assert!(past_line(&past, 3_600_000).ends_with("1h  live"));
+        assert_eq!(past_cells(&past, 3_600_000), ["1h", "Tidy up", "live"]);
         let past = PastSession {
             live: false,
             ..past
         };
-        assert!(past_line(&past, 3_600_000).ends_with("1h"));
+        assert_eq!(past_cells(&past, 3_600_000)[2], "");
     }
 }

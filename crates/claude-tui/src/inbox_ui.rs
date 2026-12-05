@@ -1,20 +1,17 @@
 //! The inbox: every open question on every hub, oldest first.
 
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
-use tuidom::spans::{Span, SpanStyle};
-use tuidom::style::{Color, Length, Overflow, Style};
-use tuidom_components::{KeyHint, KeyHintProps, StatusBar, StatusBarProps};
-use tuidom_ui::{Signal, View, derived, dyn_spans, fragment, state, view};
+use tuidom::style::{Length, Style};
+use tuidom_components::{
+    Column, KeyHint, KeyHintProps, StatusBar, StatusBarProps, Table, TableProps,
+};
+use tuidom_ui::{NodeRef, Signal, View, derived, fragment, node_ref, on_mount, state, view};
 
 use crate::hubs::{self, SharedSessions};
+use crate::nav;
 use crate::session_ui::Session;
 use crate::sessions::InboxRow;
-use crate::ui::{bold, cell, fixed, grow, muted};
-
-const MACHINE_WIDTH: usize = 10;
-const PROJECT_WIDTH: usize = 16;
-const AGENT_WIDTH: usize = 12;
-const AGE_WIDTH: usize = 5;
+use crate::ui::{bold, fixed, grow, muted};
 
 /// How long ago `asked_ms` was at `now_ms`: `now`, `5m`, `3h` or `2d`.
 pub fn age_text(asked_ms: u64, now_ms: u64) -> String {
@@ -36,44 +33,55 @@ pub fn questions_text(count: usize) -> String {
     }
 }
 
-/// One inbox line: machine, project, agent type, `header: question` cut to fit and the age.
-pub fn row_text(row: &InboxRow, now_ms: u64, width: usize) -> String {
-    let head = format!(
-        "{} {} {} ",
-        cell(&row.machine, MACHINE_WIDTH),
-        cell(&row.project, PROJECT_WIDTH),
-        cell(&row.agent_type, AGENT_WIDTH),
-    );
-    let question = if row.header.is_empty() {
-        row.text.clone()
-    } else {
-        format!("{}: {}", row.header, row.text)
-    };
-    let question = question.replace('\n', " ");
-    let room = width.saturating_sub(head.chars().count() + AGE_WIDTH + 1);
-    format!(
-        "{head}{} {}",
-        cell(&question, room),
-        cell(&age_text(row.asked_ms, now_ms), AGE_WIDTH)
-    )
+/// The inbox's columns, with `Question` the wide one.
+pub fn columns() -> Vec<Column> {
+    vec![
+        Column::new("Machine", 10),
+        Column::new("Project", 16),
+        Column::new("Agent", 12),
+        Column::new("Question", 60),
+        Column::new("Age", 6),
+    ]
+}
+
+/// The text of one cell of a row: machine, project, agent type, `header: question` and the age.
+pub fn cell_text(row: &InboxRow, column: usize, now_ms: u64) -> String {
+    match column {
+        0 => row.machine.clone(),
+        1 => row.project.clone(),
+        2 => row.agent_type.clone(),
+        3 => {
+            let question = if row.header.is_empty() {
+                row.text.clone()
+            } else {
+                format!("{}: {}", row.header, row.text)
+            };
+            question.replace('\n', " ")
+        }
+        _ => age_text(row.asked_ms, now_ms),
+    }
 }
 
 /// The inbox screen.
 #[derive(Clone)]
 pub struct Inbox {
     sessions: SharedSessions,
+    session: Session,
     pub open: Signal<bool>,
     selected: Signal<usize>,
     size: Signal<(u16, u16)>,
+    wrap: NodeRef,
 }
 
 impl Inbox {
-    pub fn new(sessions: SharedSessions) -> Inbox {
+    pub fn new(sessions: SharedSessions, session: Session) -> Inbox {
         Inbox {
             sessions,
+            session,
             open: state(false),
             selected: state(0),
             size: state((0, 0)),
+            wrap: node_ref(),
         }
     }
 
@@ -91,48 +99,43 @@ impl Inbox {
         self.sessions.read(|s| s.inbox())
     }
 
-    /// The selected index, kept within the rows.
-    fn at(&self, rows: &[InboxRow]) -> usize {
-        self.selected.get().min(rows.len().saturating_sub(1))
+    /// Opens the session on the question in row `at`.
+    fn activate(&self, at: usize) {
+        if let Some(row) = self.rows().get(at) {
+            self.open.set(false);
+            self.session.show_question(
+                &row.hub_id,
+                &row.session_id,
+                row.agent_id.clone(),
+                &row.question_id,
+            );
+        }
     }
 
-    /// Handles a key on the inbox screen; Enter opens the question's session through `session`.
-    pub fn key(
-        &self,
-        key: &KeyEvent,
-        session: &Session,
-        palette: Signal<bool>,
-        help: Signal<bool>,
-    ) {
+    /// Handles the keys the table leaves to the screen (it takes the arrows, Page keys and
+    /// Enter itself).
+    pub fn key(&self, key: &KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+        let rows = self.rows();
+        let page = usize::from(self.size.get().1).saturating_sub(1).max(2);
+        let last = rows.len().saturating_sub(1);
+        if !rows.is_empty()
+            && let Some(to) =
+                nav::vim_move(key.code, key.modifiers, self.selected.get(), last, page)
+        {
+            self.selected.set(to);
+            nav::scroll_wrapped(self.wrap, to);
+            return;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if key.code == KeyCode::Char('p') {
                 palette.set(true);
             }
             return;
         }
-        let rows = self.rows();
-        let at = self.at(&rows);
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => self.open.set(false),
             KeyCode::Char(':') => palette.set(true),
             KeyCode::Char('?') => help.set(true),
-            KeyCode::Char('j') | KeyCode::Down => self
-                .selected
-                .set((at + 1).min(rows.len().saturating_sub(1))),
-            KeyCode::Char('k') | KeyCode::Up => self.selected.set(at.saturating_sub(1)),
-            KeyCode::Char('g') | KeyCode::Home => self.selected.set(0),
-            KeyCode::Char('G') | KeyCode::End => self.selected.set(rows.len().saturating_sub(1)),
-            KeyCode::Enter => {
-                if let Some(row) = rows.get(at) {
-                    self.open.set(false);
-                    session.show_question(
-                        &row.hub_id,
-                        &row.session_id,
-                        row.agent_id.clone(),
-                        &row.question_id,
-                    );
-                }
-            }
             _ => {}
         }
     }
@@ -147,43 +150,22 @@ impl Inbox {
                 format!("Inbox  {}", questions_text(n))
             })
         };
-        let empty = {
+        let count = {
             let this = this.clone();
-            derived(move || {
-                if this.rows().is_empty() {
-                    "No open questions".to_string()
-                } else {
-                    String::new()
-                }
-            })
+            derived(move || this.rows().len())
         };
-        let lines = {
-            let this = this.clone();
-            derived(move || {
-                let rows = this.rows();
-                let at = this.at(&rows);
-                let width = usize::from(this.size.get().0).max(20);
-                let now = hubs::now_ms();
-                rows.iter()
-                    .enumerate()
-                    .map(|(i, row)| {
-                        let mut style = SpanStyle::default().color(Color::var("--warning"));
-                        if i == at {
-                            style = style.background(Color::var("--accent"));
-                        }
-                        let marker = if i == at { "> " } else { "  " };
-                        vec![Span::new(
-                            cell(
-                                &format!("{marker}{}", row_text(row, now, width.saturating_sub(2))),
-                                width,
-                            ),
-                            style,
-                        )]
-                    })
-                    .collect::<Vec<_>>()
-            })
-        };
-        let indexes = derived(move || (0..lines.with(Vec::len)).collect::<Vec<_>>());
+        let empty = derived(move || {
+            if count.get() == 0 {
+                "No open questions".to_string()
+            } else {
+                String::new()
+            }
+        });
+        // Reached through a `Copy` handle, since the table's callbacks are rebuilt from `Fn` closures.
+        let handle = derived(move || Some(this.clone()));
+        let selected = self.selected;
+        let wrap = self.wrap;
+        on_mount(move || nav::focus_wrapped(wrap));
         view! {
             box {
                 style: grow(),
@@ -193,13 +175,24 @@ impl Inbox {
                 },
                 text(empty.get()) { style: muted() },
                 box {
+                    ref: wrap,
                     style: area(),
                     on_size_change: move |ev| size.set((ev.width, ev.height)),
-                    each _, i in indexes.get() key = i {
-                        box {
-                            style: one_line(),
-                            { dyn_spans(move || lines.with(|l| l.get(i).cloned().unwrap_or_default())) },
-                        }
+                    Table {
+                        columns: columns(),
+                        count: count.get(),
+                        cell: move |(row, column): (usize, usize)| {
+                            let this = handle.get().expect("the inbox handle is set");
+                            this.rows()
+                                .get(row)
+                                .map(|r| cell_text(r, column, hubs::now_ms()))
+                                .unwrap_or_default()
+                        },
+                        selected: selected,
+                        on_activate: move |at: usize| {
+                            handle.get().expect("the inbox handle is set").activate(at)
+                        },
+                        style: grow(),
                     },
                 },
                 StatusBar {
@@ -221,15 +214,6 @@ fn area() -> Style {
     style.flex_basis(Length::Cells(0));
     style.min_height(Length::Cells(0));
     style.flex_direction(tuidom::style::FlexDirection::Column);
-    style.overflow(Overflow::Clip);
-    style
-}
-
-fn one_line() -> Style {
-    let mut style = Style::new();
-    style.height(Length::Cells(1));
-    style.flex_shrink(0.0);
-    style.overflow(Overflow::Clip);
     style
 }
 
@@ -270,21 +254,14 @@ mod tests {
     }
 
     #[test]
-    fn a_line_has_machine_project_agent_question_and_age() {
-        let line = row_text(&row("Colour", "Which colour?", 0), 180_000, 80);
-        assert!(
-            line.starts_with("jupiter    claude           main "),
-            "{line:?}"
+    fn cells_are_machine_project_agent_question_and_age() {
+        let r = row("Colour", "Which colour?", 0);
+        let cells: Vec<String> = (0..5).map(|c| cell_text(&r, c, 180_000)).collect();
+        assert_eq!(
+            cells,
+            ["jupiter", "claude", "main", "Colour: Which colour?", "3m"]
         );
-        assert!(line.contains("Colour: Which colour?"), "{line:?}");
-        assert!(line.ends_with("3m   "), "{line:?}");
-        assert_eq!(line.chars().count(), 80);
-    }
-
-    #[test]
-    fn a_long_question_is_cut_to_fit() {
-        let line = row_text(&row("", &"word ".repeat(40), 0), 0, 60);
-        assert_eq!(line.chars().count(), 60);
-        assert!(line.contains('…'), "{line:?}");
+        assert_eq!(cell_text(&row("", "plain", 0), 3, 0), "plain");
+        assert_eq!(cell_text(&row("", "a\nb", 0), 3, 0), "a b");
     }
 }

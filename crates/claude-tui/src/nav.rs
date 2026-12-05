@@ -2,6 +2,7 @@
 
 use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom::{Document, NodeId};
+use tuidom_ui::NodeRef;
 
 /// Where `j`/`k`/`g`/`G` and Ctrl-d/Ctrl-u (half a page of `page` rows) move a selection at
 /// `current` among rows `0..=last`. `None` for any other key.
@@ -38,13 +39,16 @@ pub fn vim_move(
 
 /// Scrolls the list, table or tree whose frame is `frame` the least that shows row `index`.
 ///
-/// Their selection written by the app doesn't scroll; the scroll container is the frame's last
-/// child and its rows are one cell tall.
+/// Their selection written by the app doesn't scroll; the scroll container is the frame's tallest
+/// child (the virtual list leaves empty siblings) and its rows are one cell tall.
 pub fn scroll_row_into_view(doc: &Document, frame: NodeId, index: usize) {
-    let Some(container) = doc
-        .get_node(frame)
-        .and_then(|node| node.children.last().copied())
-    else {
+    let Some(container) = doc.get_node(frame).and_then(|node| {
+        node.children.iter().copied().max_by_key(|c| {
+            doc.get_node(*c)
+                .and_then(|n| n.layout)
+                .map_or(0, |l| l.rect.height)
+        })
+    }) else {
         return;
     };
     let Some(viewport) = doc
@@ -115,6 +119,33 @@ pub fn focus_in(doc: &Document, wrapper: NodeId) -> bool {
         }
     }
     false
+}
+
+/// The focusable component (a list, table or tree) directly under `wrapper`.
+fn frame_under(doc: &Document, wrapper: NodeRef) -> Option<NodeId> {
+    let node = wrapper.node()?;
+    doc.get_node(node)?
+        .children
+        .into_iter()
+        .find(|c| doc.is_focusable(*c).unwrap_or(false))
+}
+
+/// Scrolls the list, table or tree directly under `wrapper` to show row `index`.
+pub fn scroll_wrapped(wrapper: NodeRef, index: usize) {
+    if let Some(doc) = wrapper.document()
+        && let Some(frame) = frame_under(&doc, wrapper)
+    {
+        scroll_row_into_view(&doc, frame, index);
+    }
+}
+
+/// Gives the keyboard to the component under `wrapper`.
+pub fn focus_wrapped(wrapper: NodeRef) {
+    if let Some(doc) = wrapper.document()
+        && let Some(frame) = frame_under(&doc, wrapper)
+    {
+        let _ = doc.focus(frame);
+    }
 }
 
 #[cfg(test)]

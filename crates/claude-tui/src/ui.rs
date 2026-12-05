@@ -5,20 +5,21 @@ use std::sync::Arc;
 
 use jiff::tz::TimeZone;
 use tuidom::event::{KeyCode, KeyModifiers};
-use tuidom::style::{Color, EdgeInsets, FlexDirection, FlexGap, Length, Overflow, Style};
+use tuidom::style::{Color, EdgeInsets, FlexDirection, FlexGap, Length, Style};
 use tuidom_components::{
-    CommandPalette, CommandPaletteProps, KeyHelp, KeyHelpProps, KeyHint, KeyHintProps, MenuItem,
-    StatusBar, StatusBarProps, Theme, Toaster, ToasterProps, install_theme,
+    CommandPalette, CommandPaletteProps, KeyHelp, KeyHelpProps, KeyHint, KeyHintProps, List,
+    ListProps, MenuItem, StatusBar, StatusBarProps, Theme, Toaster, ToasterProps, install_theme,
 };
 use tuidom_ui::{
-    Callback, View, derived, effect, fragment, node_ref, on_cleanup, state, use_document, view,
-    virtual_list, virtual_list_ref,
+    Callback, View, derived, effect, fragment, node_ref, on_cleanup, on_mount, state, untracked,
+    use_document, view,
 };
 use unicode_width::UnicodeWidthChar;
 
 use crate::board::{Board, HubStatus, SessionRow, State};
 use crate::hubs::{self, Links};
 use crate::inbox_ui::{Inbox, questions_text};
+use crate::nav;
 use crate::projects_ui::Projects;
 use crate::session_ui::Session;
 use crate::start_ui::Starter;
@@ -212,18 +213,12 @@ fn session_count(lines: &[Line]) -> usize {
     lines.iter().filter(|l| l.agent_id.is_none()).count()
 }
 
-fn line_style(tone: Option<Tone>, selected: bool) -> Style {
+fn tone_style(tone: Option<Tone>) -> Style {
     let mut style = Style::new();
-    style.height(Length::Cells(1));
-    style.flex_shrink(0.0);
-    style.overflow(Overflow::Clip);
     match tone {
         Some(Tone::Stale) => style.color(Color::var("--muted-foreground")),
         Some(Tone::Attention) => style.color(Color::var("--warning")),
         _ => {}
-    }
-    if selected {
-        style.background(Color::var("--accent"));
     }
     style
 }
@@ -419,7 +414,6 @@ pub fn root(dir: PathBuf) -> View {
 
     let tz = Arc::new(TimeZone::system());
     let links_for_session = links.clone();
-    let inbox = Inbox::new(sessions.clone());
     let question_count = derived({
         let sessions = sessions.clone();
         move || {
@@ -436,6 +430,7 @@ pub fn root(dir: PathBuf) -> View {
         use_document(),
         toasts,
     );
+    let inbox = Inbox::new(sessions.clone(), session.clone());
     let starter = Starter::new(
         sessions.clone(),
         shared.clone(),
@@ -455,24 +450,33 @@ pub fn root(dir: PathBuf) -> View {
         move || board.read(board_lines)
     });
     let count = derived(move || lines.with(Vec::len));
-    // The selection is a line's key, so a line added above it doesn't move it onto another row. The
-    // index is where it was last seen, for when its line is gone.
+    // The list's selection is an index; the app keeps it on a line's key, so a line added above it
+    // doesn't move it onto another row. The index is where the line was last seen, for when it is
+    // gone.
+    let sel = state(0usize);
     let selected_key = state(None::<LineKey>);
-    let last_index = state(0usize);
-    let sel = derived(move || {
-        let key = selected_key.get();
-        let at = lines.with(|l| {
+    effect(move || {
+        let at = sel.get();
+        let key = untracked(|| lines.with(|l| l.get(at).map(Line::key)));
+        if key.is_some() && key != untracked(|| selected_key.get()) {
+            selected_key.set(key);
+        }
+    });
+    effect(move || {
+        let n = count.get();
+        let key = untracked(|| selected_key.get());
+        let found = lines.with(|l| {
             key.as_ref()
                 .and_then(|k| l.iter().position(|line| line.key() == *k))
         });
-        at.unwrap_or_else(|| last_index.get().min(count.get().saturating_sub(1)))
-    });
-    effect(move || {
-        let at = sel.get();
-        let key = lines.with(|l| l.get(at).map(Line::key));
-        last_index.set(at);
-        if key != selected_key.get() {
-            selected_key.set(key);
+        let cur = untracked(|| sel.get());
+        let at = found.unwrap_or_else(|| cur.min(n.saturating_sub(1)));
+        if at != cur {
+            sel.set(at);
+        }
+        let now = lines.with(|l| l.get(at).map(Line::key));
+        if now.is_some() && now != key {
+            selected_key.set(now);
         }
     });
     let hub_ids = derived({
@@ -502,7 +506,7 @@ pub fn root(dir: PathBuf) -> View {
     let palette = state(false);
     let help = state(false);
     let body = node_ref();
-    let list = virtual_list_ref();
+    let board_wrap = node_ref();
 
     let doc = use_document().expect("the root has a document");
     // In forms and dialogs `j` and `k` move focus like the arrows; lists take them first.
@@ -541,7 +545,8 @@ pub fn root(dir: PathBuf) -> View {
         if key.edits_input() {
             return;
         }
-        if key.modifiers.is_empty() && matches!(key.code, KeyCode::Char('j' | 'k')) {
+        // Neither moves focus: the screens' lists and tables keep it.
+        if key.modifiers.is_empty() && matches!(key.code, KeyCode::Char('j' | 'k') | KeyCode::Esc) {
             key.prevent_default();
         }
         if keyed.is_open() {
@@ -557,29 +562,20 @@ pub fn root(dir: PathBuf) -> View {
             return;
         }
         if keys_inbox.is_open() {
-            keys_inbox.key(key, &keyed, palette, help);
+            keys_inbox.key(key, palette, help);
             return;
         }
         let n = count.get();
-        let go = |target: isize| {
-            if n == 0 {
-                return;
-            }
-            let target = target.clamp(0, n as isize - 1) as usize;
-            if let Some(key) = lines.with(|l| l.get(target).map(Line::key)) {
-                selected_key.set(Some(key));
-            }
-            last_index.set(target);
-            list.scroll_into_view(target);
-        };
-        let cur = sel.get() as isize;
+        if n > 0
+            && let Some(to) = nav::vim_move(key.code, key.modifiers, sel.get(), n - 1, page())
+        {
+            sel.set(to);
+            nav::scroll_wrapped(board_wrap, to);
+            return;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
-            let half = (page() / 2) as isize;
-            match key.code {
-                KeyCode::Char('p') => palette.set(true),
-                KeyCode::Char('d') => go(cur + half),
-                KeyCode::Char('u') => go(cur - half),
-                _ => {}
+            if key.code == KeyCode::Char('p') {
+                palette.set(true);
             }
             return;
         }
@@ -590,12 +586,13 @@ pub fn root(dir: PathBuf) -> View {
             KeyCode::Char('i') => keys_inbox.show(),
             KeyCode::Char('n') => keys_starter.begin(),
             KeyCode::Char('P') => keys_projects.show(),
-            KeyCode::Char('j') | KeyCode::Down => go(cur + 1),
-            KeyCode::Char('k') | KeyCode::Up => go(cur - 1),
-            KeyCode::Char('g') | KeyCode::Home => go(0),
-            KeyCode::Char('G') | KeyCode::End => go(n as isize - 1),
+            // The list takes these itself while it has focus.
+            KeyCode::Down if n > 0 => sel.set((sel.get() + 1).min(n - 1)),
+            KeyCode::Up => sel.set(sel.get().saturating_sub(1)),
+            KeyCode::Home => sel.set(0),
+            KeyCode::End if n > 0 => sel.set(n - 1),
             KeyCode::Enter => {
-                if let Some(line) = lines.with(|l| l.get(cur as usize).cloned()) {
+                if let Some(line) = lines.with(|l| l.get(sel.get()).cloned()) {
                     keyed.show(&line.hub_id, &line.session_id, line.agent_id);
                 }
             }
@@ -667,7 +664,12 @@ pub fn root(dir: PathBuf) -> View {
         move || Some(session.clone())
     });
 
+    let board_session = derived({
+        let session = session.clone();
+        move || Some(session.clone())
+    });
     let board_view = move || {
+        on_mount(move || nav::focus_wrapped(board_wrap));
         view! {
             box {
                 style: grow(),
@@ -690,21 +692,38 @@ pub fn root(dir: PathBuf) -> View {
                     style: grow(),
                     ref: body,
                     text(empty.get()) { style: muted() },
-                    { virtual_list(grow(), 1, 4, move || count.get(), move |i| {
-                        view! {
-                            box {
-                                style: line_style(
-                                    lines.with(|l| l.get(i).map(|l| l.tone)),
-                                    sel.get() == i,
-                                ),
-                                text(format!(
-                                    "{}{}",
-                                    if sel.get() == i { "> " } else { "  " },
-                                    lines.with(|l| l.get(i).map(|l| l.text.clone()).unwrap_or_default()),
-                                )),
-                            }
-                        }
-                    }).list_ref(list) },
+                    box {
+                        ref: board_wrap,
+                        style: grow(),
+                        List {
+                            count: count.get(),
+                            render: move |i: usize| {
+                                let line = lines.with(|l| l.get(i).cloned());
+                                let on = sel.get() == i;
+                                let text = line.as_ref().map(|l| l.text.clone()).unwrap_or_default();
+                                let style = if on {
+                                    Style::new()
+                                } else {
+                                    tone_style(line.map(|l| l.tone))
+                                };
+                                view! {
+                                    text(format!("{}{text}", if sel.get() == i { "> " } else { "  " })) {
+                                        style: style.clone(),
+                                    }
+                                }
+                            },
+                            selected: sel,
+                            on_activate: move |at: usize| {
+                                if let Some(line) = lines.with(|l| l.get(at).cloned()) {
+                                    board_session
+                                        .get()
+                                        .expect("the session handle is set")
+                                        .show(&line.hub_id, &line.session_id, line.agent_id);
+                                }
+                            },
+                            style: grow(),
+                        },
+                    },
                 },
                 StatusBar {
                     left: fragment([
