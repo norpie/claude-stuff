@@ -154,4 +154,15 @@ worker reviews each diff and check, files tuidom's gaps, does the runs (6) and k
   place so it comes out cleanly when tuidom gets anchoring; record the wheel timings and a real long
   session's row count in the run. (2) the `/` menu interim built too (padding and cutting the hints is
   feeding the component). (3) and (4) as proposed. Coder started on step 1.
+- 01:00 Step 5's survey, read at 0e606b1 (`each`, `on_size_change`, `one_line`, `Scroll`):
+  - The board, inbox and project lists are `Table`s; the start screen's hub and root lists are `List`s,
+    and the folder browser is a `FilePicker`. All of these scroll through tuidom.
+  - The answer modal's body is a `Scrollable`. Kept.
+  - The start screen's tail (`tail_lines`: up to six recent starts under a heading) is a short status block
+    of `one_line` rows with no scrolling. Nothing to move.
+  - The `size` signals in `inbox_ui`, `projects_ui` (two) and `start_ui` are set by `on_size_change` and
+    never read: left over from stage 3's hand paging. They go in step 5.
+  - The transcript's `rows`/`visible` window in `session_ui` is step 4.
+- Before-run binary: `main`'s debug build at 0e606b1 (no code change yet) copied to
+  `/tmp/tui-s5b-run/claude-tui-before`.
 
