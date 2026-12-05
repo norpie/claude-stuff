@@ -72,15 +72,13 @@ Proposed by the lead, 2026-12-05.
 
 ## Left open
 
-- tuidom: a write during `dispose_scope` runs a dead view's effects inline on the writer (issue 3 in
-  `~/repos/tuidom/.plans/ISSUES.md`); harmless in the TUI.
 - The hub neither reports nor answers claude's exit dialog ("background work is running"), so `E` can leave a
   session lost (`briefs/done/tui-s3-acting.md`).
-- tuidom gaps from stage 4 (ISSUES.md entries 4–9), each with its workaround here. The one to undo first:
-  `List`/`Table`/`Tree` don't scroll to a selection the app sets, so `nav.rs` scrolls them by their node
-  layout. Not on components, with reasons: folder browsing (`FilePicker` is local only), the board (`Table`
-  rows take no tone), transcript markdown (`MarkdownView` is its own scrolling document), `/` ranking
-  (tuidom's fuzzy is private), `Split` (its divider is a Tab stop).
+- tuidom's issues 3–9 are fixed upstream (9794e12) and it has a look-and-feel guide
+  (`~/repos/tuidom/docs/look-and-feel.md`); the TUI is still pinned at b1bd033 with stage 4's workarounds
+  (`nav.rs` scrolling by node layout, its own folder browser, board rows off `Table`, its own transcript
+  markdown and `/` ranking). `Split`'s divider being a Tab stop is intended (it's how the handle is reached to
+  resize).
 
 ## Log
 
@@ -138,3 +136,5 @@ Proposed by the lead, 2026-12-05.
   tree → transcript → box. 10010 → 10636 lines; 181 `claude-tui` tests; 935/935 on `main`, lint clean, nix
   packages build. Real run as `tui-s4@jupiter` (revoked), before and after captures in the brief; four layout
   faults found and fixed with tests. Six tuidom gaps filed (entries 4–9).
+- 2026-12-05 22:53 The user fixed tuidom's issues 3–9 (9794e12, on GitHub) and added a
+  look-and-feel guide; `Split`'s Tab stop is intended.
