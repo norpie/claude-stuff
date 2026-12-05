@@ -430,6 +430,7 @@ html.scanning .screen { display: none; }
 .c-buttons button { flex: 1; border: 0; border-radius: 10px; padding: 10px; font-weight: 500; }
 .c-cancel { background: var(--surface); }
 .c-stop-go { background: var(--crit); color: #FFF; }
+.c-buttons button:disabled { opacity: .45; }
 
 /* New sessions */
 .board .card-head .count { margin-left: auto; }

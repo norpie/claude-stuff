@@ -489,10 +489,9 @@ const NewSession = (() => {
     }
   }
 
-  // Opens the project screen for an absolute folder on the hub's machine: the longest root that is
-  // the folder or a parent of it. False when no root holds it.
-  async function startAt(hub, path) {
-    const opts = await optionsOf(hub, true);
+  // The longest root of the hub that is an absolute folder on its machine or a parent of it: the
+  // root's index and the folder's path under it. Null when no root holds it.
+  function rootOf(opts, path) {
     const folder = path.replace(/\/+$/, "");
     let best = -1;
     let bestRoot = "";
@@ -503,9 +502,34 @@ const NewSession = (() => {
         bestRoot = r;
       }
     });
-    if (best < 0) return false;
-    push(projectHash(hub, best, folder.slice(bestRoot.length).replace(/^\/+/, "")));
+    if (best < 0) return null;
+    return { index: best, path: folder.slice(bestRoot.length).replace(/^\/+/, "") };
+  }
+
+  // Opens the project screen for an absolute folder on the hub's machine. False when no root
+  // holds it.
+  async function startAt(hub, path) {
+    const at = rootOf(await optionsOf(hub, true), path);
+    if (!at) return false;
+    push(projectHash(hub, at.index, at.path));
     return true;
+  }
+
+  async function canStartIn(hub, path) {
+    return !!rootOf(await optionsOf(hub, true), path);
+  }
+
+  // Starts a session in the folder with the hub's default model. Its progress replaces the
+  // current screen, so the new transcript takes that screen's place once ready.
+  async function startIn(hub, path) {
+    const opts = await optionsOf(hub, false);
+    const at = rootOf(opts, path);
+    if (!at) throw new Error("No root of the hub holds that folder");
+    const id = await invoke("start_session", {
+      hubId: hub, root: opts.roots[at.index], path: at.path, model: opts.default_model ?? null, agent: null,
+    });
+    history.replaceState({ depth: 0 }, "", `#start/${enc(hub)}/${enc(id)}`);
+    route();
   }
 
   // Called on every route: true when this module took it.
@@ -528,5 +552,5 @@ const NewSession = (() => {
     else if (current.step === "machine") machines();
   }
 
-  return { routed, onBoard, push, startAt };
+  return { routed, onBoard, push, startAt, canStartIn, startIn };
 })();

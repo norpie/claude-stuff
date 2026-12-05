@@ -663,6 +663,8 @@ pub struct SessionView {
     pub session_id: String,
     pub machine: String,
     pub project: String,
+    /// The folder it runs in, on its machine.
+    pub cwd: String,
     pub branch: Option<String>,
     pub name: Option<String>,
     /// The session talks to its hub and hasn't ended.
@@ -717,6 +719,7 @@ impl Session {
             session_id: info.session_id.clone(),
             machine: info.machine.clone(),
             project: project_name(info.repo_root.as_deref(), &info.cwd),
+            cwd: info.cwd.clone(),
             branch: info.branch.clone(),
             name: info.name.clone(),
             connected: info.connected && info.ended.is_none(),
@@ -1269,6 +1272,7 @@ mod tests {
         assert!(shown(&mut board, &snapshot(vec![state])));
         let v = &board.views(&HUB)[0];
         assert_eq!(v.project, "claude");
+        assert_eq!(v.cwd, "/home/u/repos/claude/crates");
         assert_eq!(v.branch.as_deref(), Some("main"));
         assert!(v.connected && !v.busy && v.live);
         assert_eq!(v.agents.len(), 1);

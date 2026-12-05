@@ -1125,11 +1125,36 @@ const Transcript = (() => {
   });
   $("c-stop").addEventListener("click", () => { $("c-confirm").hidden = !$("c-confirm").hidden; });
   $("c-cancel").addEventListener("click", () => { $("c-confirm").hidden = true; });
-  $("t-end-btn").addEventListener("click", () => { $("t-end-confirm").hidden = !$("t-end-confirm").hidden; });
+  // End + new stays disabled until the hub's roots are known to hold the session's folder, and
+  // goes when none does.
+  $("t-end-btn").addEventListener("click", () => {
+    const box = $("t-end-confirm");
+    box.hidden = !box.hidden;
+    const again = $("t-end-new");
+    again.hidden = false;
+    again.disabled = true;
+    const k = key;
+    const cwd = head && head.session.cwd;
+    if (box.hidden || !k || !cwd) return;
+    NewSession.canStartIn(k.hub_id, cwd).then(
+      (ok) => { if (key === k) { again.disabled = !ok; again.hidden = !ok; } },
+      () => { if (key === k) again.hidden = true; });
+  });
   $("t-end-keep").addEventListener("click", () => { $("t-end-confirm").hidden = true; });
   $("t-end-go").addEventListener("click", async () => {
     $("t-end-confirm").hidden = true;
     await send({ type: "stop" });
+  });
+  $("t-end-new").addEventListener("click", async () => {
+    const k = key;
+    const cwd = head && head.session.cwd;
+    $("t-end-confirm").hidden = true;
+    if (!k || !cwd || !(await send({ type: "stop" }))) return;
+    try {
+      await NewSession.startIn(k.hub_id, cwd);
+    } catch (e) {
+      toast(String(e));
+    }
   });
   $("t-watch").addEventListener("click", async () => {
     if (!key || !head) return;
