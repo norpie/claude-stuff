@@ -59,12 +59,12 @@ Proposed by the lead, 2026-12-05.
    - [x] inbox and answers
    - [x] prompts, slash commands, stop, `/clear`
    - [x] new session from a folder, resume
-4. **Components.** The TUI's hand-drawn pieces rebuilt on tuidom's components (dialogs, forms, lists, the
+4. **Components** (done). The TUI's hand-drawn pieces rebuilt on tuidom's components (dialogs, forms, lists, the
    tree, markdown, toasts), gaps filed in tuidom. Added 12-05 at the user's question why the TUI doesn't use
    the library's components. Exit: every piece with a fitting component uses it, no stage 3 behaviour lost.
-   - [ ] dialogs, answer form, `/` menu
-   - [ ] start screen, project list, inbox, board
-   - [ ] agent tree, transcript markdown, toasts
+   - [x] dialogs, answer form, `/` menu
+   - [x] start screen, project list, inbox, board
+   - [x] agent tree, transcript markdown, toasts
 5. **The rest of the app.** The review queue, notifications, the git view, usage and spend. Exit: nothing the
    user does in the app is missing from the TUI.
 6. **A day through the TUI.** The user works through it alone for a day, and what's missing or wrong is fixed
@@ -76,6 +76,11 @@ Proposed by the lead, 2026-12-05.
   `~/repos/tuidom/.plans/ISSUES.md`); harmless in the TUI.
 - The hub neither reports nor answers claude's exit dialog ("background work is running"), so `E` can leave a
   session lost (`briefs/done/tui-s3-acting.md`).
+- tuidom gaps from stage 4 (ISSUES.md entries 4–9), each with its workaround here. The one to undo first:
+  `List`/`Table`/`Tree` don't scroll to a selection the app sets, so `nav.rs` scrolls them by their node
+  layout. Not on components, with reasons: folder browsing (`FilePicker` is local only), the board (`Table`
+  rows take no tone), transcript markdown (`MarkdownView` is its own scrolling document), `/` ranking
+  (tuidom's fuzzy is private), `Split` (its divider is a Tab stop).
 
 ## Log
 
@@ -124,3 +129,12 @@ Proposed by the lead, 2026-12-05.
 - 2026-12-05 15:57 Stage 4 added (components): stages 1–3 used only `CommandPalette`, `KeyHelp`, `StatusBar`,
   `KeyHint`, `TextArea` and `virtual_list`, and drew the rest as text lines with one key dispatcher. The user
   asked for the rework before the rest of the app (`briefs/tui-s4-components.md`).
+
+- 2026-12-05 16:55 Stage 4 landed (898ca5e, `briefs/done/tui-s4-components.md`): confirmations on
+  `ConfirmDialog`, the answer form a `Modal` (`RadioGroup`/`Checkbox`/`TextInput`), the `/` menu a `Popover`
+  `List`, the start screen on `List`, `SegmentedControl`, `Combobox` and a `Modal`, inbox and projects on
+  `Table`, the board on `List`, the agent tree on `Tree` with real focus between panes, failures as toasts.
+  Keys changed: the answer form moves by Tab/Space/arrows, a start is Ctrl-s or Enter on `Start`, Tab walks
+  tree → transcript → box. 10010 → 10636 lines; 181 `claude-tui` tests; 935/935 on `main`, lint clean, nix
+  packages build. Real run as `tui-s4@jupiter` (revoked), before and after captures in the brief; four layout
+  faults found and fixed with tests. Six tuidom gaps filed (entries 4–9).
