@@ -5,17 +5,21 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use claude_hub::protocol::ClientMsg;
+use claude_hub::protocol::{Action, ClientMsg};
 use claude_transcript::transcript::{Item, Older, QuestionState};
 use jiff::tz::TimeZone;
+use tuidom::Document;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::{Color, FlexGap, Length, Overflow, Style};
-use tuidom_components::{KeyHint, KeyHintProps, StatusBar, StatusBarProps};
+use tuidom_components::{
+    KeyHint, KeyHintProps, StatusBar, StatusBarProps, TextArea, TextAreaProps,
+};
 use tuidom_ui::{Signal, View, derived, dyn_spans, effect, fragment, state, untracked, view};
 
 use crate::answer::{AnswerForm, Row};
 use crate::hubs::{self, Links, SharedSessions};
+use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
 use crate::sessions::TreeRow;
 use crate::ui::{bold, cell, column, fixed, grow, muted, state_word};
@@ -58,6 +62,13 @@ struct Panel {
 /// A question's form is kept per hub, session and question.
 type FormKey = (String, String, String);
 
+/// What a `y` would do, asked on the notice line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Confirm {
+    Clear,
+    End,
+}
+
 /// What the session screen keeps: which session and agent are open, the focused pane and the
 /// viewport over the open conversation.
 #[derive(Clone)]
@@ -81,12 +92,24 @@ pub struct Session {
     forms: Arc<Mutex<BTreeMap<FormKey, AnswerForm>>>,
     /// An item to select once the open conversation has it (from the inbox).
     pending_select: Arc<Mutex<Option<String>>>,
+    pub prompt: PromptBox,
+    pending: Arc<Mutex<Option<Confirm>>>,
+    /// The question on the notice line while one is pending.
+    confirm_text: Signal<String>,
 }
 
 impl Session {
-    pub fn new(sessions: SharedSessions, links: Links, tz: Arc<TimeZone>) -> Session {
+    pub fn new(
+        sessions: SharedSessions,
+        links: Links,
+        tz: Arc<TimeZone>,
+        doc: Option<Document>,
+    ) -> Session {
         let session = Session {
             viewport: Arc::new(Mutex::new(Viewport::new((*tz).clone()))),
+            prompt: PromptBox::new(sessions.clone(), links.clone(), doc),
+            pending: Arc::new(Mutex::new(None)),
+            confirm_text: state(String::new()),
             sessions,
             links,
             tz,
@@ -104,6 +127,21 @@ impl Session {
         };
         let fed = session.clone();
         effect(move || fed.feed());
+        let drafts = session.clone();
+        effect(move || {
+            let open = drafts.open.get();
+            let agent = drafts.agent.get();
+            drafts
+                .prompt
+                .switch(open.map(|t| (t.hub_id, t.session_id, agent)));
+        });
+        let menu = session.clone();
+        effect(move || {
+            if let Some(t) = menu.open.get() {
+                let agent = menu.agent.get();
+                menu.prompt.ensure_commands(&t, agent.as_deref());
+            }
+        });
         session
     }
 
@@ -570,17 +608,27 @@ impl Session {
         let Some(t) = self.open.get() else {
             return String::new();
         };
+        let cleared = self
+            .sessions
+            .read(|s| s.cleared_to(&t.hub_id, &t.session_id))
+            .is_some();
         match self.sessions.read(|s| s.head(&t.hub_id, &t.session_id)) {
-            Some(h) => format!(
-                "{}  {}  {}  {}  {}",
-                h.project,
-                h.branch.as_deref().unwrap_or("-"),
-                h.machine,
-                state_word(h.state),
-                h.name.as_deref().unwrap_or("")
-            )
-            .trim_end()
-            .to_string(),
+            Some(h) => {
+                let mut line = format!(
+                    "{}  {}  {}  {}  {}",
+                    h.project,
+                    h.branch.as_deref().unwrap_or("-"),
+                    h.machine,
+                    state_word(h.state),
+                    h.name.as_deref().unwrap_or("")
+                )
+                .trim_end()
+                .to_string();
+                if cleared {
+                    line.push_str("  cleared: o opens the new session");
+                }
+                line
+            }
             None => "Session not on this hub".to_string(),
         }
     }
@@ -617,7 +665,15 @@ impl Session {
         } else {
             format!("line {}/{}", vp.top_line() + 1, vp.total_lines())
         };
-        format!("Transcript  {who}  {place}")
+        let queued = self.open.get().map_or(0, |t| {
+            self.sessions
+                .read(|s| s.waiting_prompts(&t.hub_id, &t.session_id, self.agent.get().as_deref()))
+        });
+        if queued > 0 {
+            format!("Transcript  {who}  {place}  {queued} queued")
+        } else {
+            format!("Transcript  {who}  {place}")
+        }
     }
 
     fn visible_lines(&self) -> Vec<Vec<Span>> {
@@ -632,7 +688,12 @@ impl Session {
     }
 
     /// Handles a key on the session screen.
-    pub fn key(&self, key: &KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+    pub fn key(&self, key: &mut KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+        // The screen takes every key itself; the default focus movement would walk into the box.
+        key.prevent_default();
+        if self.confirm_key(key) {
+            return;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl {
             match key.code {
@@ -664,12 +725,122 @@ impl Session {
                 Pane::Tree => Pane::Transcript,
                 Pane::Transcript => Pane::Tree,
             }),
+            KeyCode::Char('i') | KeyCode::Char('p') => {
+                self.focus_prompt();
+            }
+            KeyCode::Char('s') => self.stop_turn(),
+            KeyCode::Char('C') => self.ask_confirm(Confirm::Clear),
+            KeyCode::Char('E') => self.ask_confirm(Confirm::End),
+            KeyCode::Char('o') => self.open_cleared(),
             KeyCode::Char('h') | KeyCode::Left => self.focus.set(Pane::Tree),
             KeyCode::Char('l') | KeyCode::Right => self.focus.set(Pane::Transcript),
             code => match self.focus.get() {
                 Pane::Tree => self.tree_key(code),
                 Pane::Transcript => self.transcript_key(code),
             },
+        }
+    }
+
+    /// Keys while the prompt box has the keyboard. True when it took the key (or the input will).
+    pub fn prompt_key(&self, key: &mut KeyEvent) -> bool {
+        if !self.prompt.has_focus() {
+            return false;
+        }
+        let Some(t) = untracked(|| self.open.get()) else {
+            return false;
+        };
+        let agent = untracked(|| self.agent.get());
+        self.prompt.key(key, &t, agent.as_deref()) || key.edits_input()
+    }
+
+    pub fn focus_prompt(&self) {
+        if untracked(|| self.open.get()).is_some() {
+            self.prompt.focus();
+        }
+    }
+
+    /// `s`: aborts the main conversation's running turn.
+    pub fn stop_turn(&self) {
+        let Some(t) = untracked(|| self.open.get()) else {
+            return;
+        };
+        if !self
+            .sessions
+            .read(|s| s.main_busy(&t.hub_id, &t.session_id))
+        {
+            self.prompt.note.set("Nothing running".to_string());
+            return;
+        }
+        self.prompt.act(&t, None, Action::Abort);
+    }
+
+    fn ask_confirm(&self, what: Confirm) {
+        if untracked(|| self.open.get()).is_none() {
+            return;
+        }
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(what);
+        self.confirm_text.set(
+            match what {
+                Confirm::Clear => {
+                    "Clear the conversation? The session ends and a new one starts. y/n"
+                }
+                Confirm::End => "End the session? y/n",
+            }
+            .to_string(),
+        );
+    }
+
+    pub fn ask_clear(&self) {
+        self.ask_confirm(Confirm::Clear);
+    }
+
+    pub fn ask_end(&self) {
+        self.ask_confirm(Confirm::End);
+    }
+
+    /// While a question is pending on the notice line: y does it, n or Esc drops it, nothing else
+    /// gets through. True when the key was used.
+    fn confirm_key(&self, key: &KeyEvent) -> bool {
+        let Some(what) = *self.pending.lock().unwrap_or_else(|e| e.into_inner()) else {
+            return false;
+        };
+        match key.code {
+            KeyCode::Char('y') => {}
+            KeyCode::Char('n') | KeyCode::Esc => {
+                self.drop_confirm();
+                return true;
+            }
+            _ => return true,
+        }
+        self.drop_confirm();
+        if let Some(t) = untracked(|| self.open.get()) {
+            let action = match what {
+                Confirm::Clear => Action::Prompt {
+                    text: "/clear".to_string(),
+                    images: Vec::new(),
+                },
+                Confirm::End => Action::Stop,
+            };
+            self.prompt.act(&t, None, action);
+        }
+        true
+    }
+
+    fn drop_confirm(&self) {
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.confirm_text.set(String::new());
+    }
+
+    /// `o`: opens the session that replaced this one through `/clear`.
+    fn open_cleared(&self) {
+        let Some(t) = untracked(|| self.open.get()) else {
+            return;
+        };
+        if let Some(next) = self
+            .sessions
+            .read(|s| s.cleared_to(&t.hub_id, &t.session_id))
+        {
+            self.show(&t.hub_id, &next, None);
         }
     }
 
@@ -760,6 +931,63 @@ impl Session {
         };
         let panel_rows = derived(move || (0..panel_lines.with(Vec::len)).collect::<Vec<_>>());
         let focus = self.focus;
+        let box_focused = self.prompt.focused;
+        let text = self.prompt.text;
+        let placeholder = {
+            let this = this.clone();
+            derived(move || {
+                this.sessions.revision().get();
+                match this.open.get() {
+                    Some(t) => this.prompt.placeholder(&t, this.agent.get().as_deref()),
+                    None => String::new(),
+                }
+            })
+        };
+        let menu_lines = {
+            let this = this.clone();
+            derived(move || {
+                this.sessions.revision().get();
+                match this.open.get() {
+                    Some(t) => {
+                        let agent = this.agent.get();
+                        let menu = this.prompt.menu(&t, agent.as_deref());
+                        let picked = this.prompt.selected(&menu);
+                        menu.lines()
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, l)| {
+                                let on = matches!(menu, Menu::Items(_)) && i == picked;
+                                vec![Span::new(
+                                    if on {
+                                        format!("> {l}")
+                                    } else {
+                                        format!("  {l}")
+                                    },
+                                    if on {
+                                        SpanStyle::default().background(Color::var("--accent"))
+                                    } else {
+                                        SpanStyle::default().color(Color::var("--muted-foreground"))
+                                    },
+                                )]
+                            })
+                            .collect()
+                    }
+                    None => Vec::new(),
+                }
+            })
+        };
+        let menu_rows = derived(move || (0..menu_lines.with(Vec::len)).collect::<Vec<_>>());
+        let notice = {
+            let this = this.clone();
+            derived(move || {
+                let ask = this.confirm_text.get();
+                if ask.is_empty() {
+                    this.prompt.note.get()
+                } else {
+                    ask
+                }
+            })
+        };
         view! {
             box {
                 style: grow(),
@@ -812,16 +1040,26 @@ impl Session {
                                 }
                             },
                         },
+                        box {
+                            style: panel_area(),
+                            each _, i in menu_rows.get() key = i {
+                                box {
+                                    style: one_line(),
+                                    { dyn_spans(move || menu_lines.with(|l| l.get(i).cloned().unwrap_or_default())) },
+                                }
+                            },
+                        },
+                        TextArea {
+                            value: text,
+                            rows: 3,
+                            placeholder: placeholder.get(),
+                        },
+                        text(notice.get()) { style: muted() },
                     },
                 },
-                StatusBar {
-                    left: fragment([
-                        view! { KeyHint { key: "j/k".to_string(), label: "move".to_string() } },
-                        view! { KeyHint { key: "Enter".to_string(), label: "expand/answer".to_string() } },
-                        view! { KeyHint { key: "Tab".to_string(), label: "pane".to_string() } },
-                        view! { KeyHint { key: "Esc".to_string(), label: "board".to_string() } },
-                        view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-                    ]),
+                match box_focused.get() {
+                    true => { box_bar() },
+                    false => { pane_bar() },
                 },
             }
         }
@@ -902,4 +1140,33 @@ fn pane_title(focused: bool) -> Style {
         style.color(Color::var("--muted-foreground"));
     }
     style
+}
+
+fn box_bar() -> View {
+    view! {
+        StatusBar {
+            left: fragment([
+                view! { KeyHint { key: "Enter".to_string(), label: "send".to_string() } },
+                view! { KeyHint { key: "Alt-Enter".to_string(), label: "new line".to_string() } },
+                view! { KeyHint { key: "Esc".to_string(), label: "leave".to_string() } },
+                view! { KeyHint { key: "Tab".to_string(), label: "complete".to_string() } },
+            ]),
+        }
+    }
+}
+
+fn pane_bar() -> View {
+    view! {
+        StatusBar {
+            left: fragment([
+                view! { KeyHint { key: "j/k".to_string(), label: "move".to_string() } },
+                view! { KeyHint { key: "Enter".to_string(), label: "expand/answer".to_string() } },
+                view! { KeyHint { key: "i".to_string(), label: "message".to_string() } },
+                view! { KeyHint { key: "s".to_string(), label: "stop".to_string() } },
+                view! { KeyHint { key: "Tab".to_string(), label: "pane".to_string() } },
+                view! { KeyHint { key: "Esc".to_string(), label: "board".to_string() } },
+                view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
+            ]),
+        }
+    }
 }

@@ -1,0 +1,246 @@
+mod common;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use claude_tui::{hubs, ui};
+use serde_json::{Value, json};
+use tuidom::event::{KeyCode, KeyModifiers};
+use tuidom_ui::testing::Harness;
+
+const WIDTH: u16 = 120;
+const HEIGHT: u16 = 36;
+
+async fn pair_with(dir: &Path, hub: &common::TempHub) {
+    drop(
+        hubs::pair(dir, &hub.payload().await, "tui@test")
+            .await
+            .unwrap(),
+    );
+}
+
+fn mount(dir: &Path) -> Harness {
+    let dir = dir.to_path_buf();
+    Harness::new(WIDTH, HEIGHT, move || ui::root(dir))
+}
+
+/// Waits until the screen has `needle` (or, with `present` false, no longer has it).
+async fn wait_for(h: &mut Harness, needle: &str, present: bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let screen = h.screen();
+        if screen.contains(needle) == present {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waiting for {needle:?} to be {}:\n{screen}",
+            if present { "shown" } else { "gone" }
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A paired hub with a command-running session `s1` in `/work/alpha`, the screen on its
+/// transcript.
+async fn open_session(events: Value) -> (common::TempHub, tempfile::TempDir, Harness) {
+    let hub = common::start("testbox").await;
+    hub.hello_runs_commands("s1", "/work/alpha", "main").await;
+    hub.say("s1", "u1", None, "user", "hello there").await;
+    if !events.is_null() {
+        hub.events("s1", events).await;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "alpha", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Message the session", true).await;
+    (hub, dir, h)
+}
+
+fn only(commands: Vec<Value>) -> Value {
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    commands.into_iter().next().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_reaches_the_mods_poll_and_shows_what_became_of_it() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    h.type_text("i");
+    h.type_text("go on please");
+    wait_for(&mut h, "go on please", true).await;
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    eprintln!("poll command: {command}");
+    assert_eq!(command["type"], "prompt");
+    assert_eq!(command["text"], "go on please");
+    let id = command["command_id"].as_str().unwrap().to_string();
+    assert!(id.starts_with("tui-"), "{id}");
+
+    hub.command_result("s1", &id, "queued", None).await;
+    hub.command_result("s1", &id, "done", None).await;
+    wait_for(&mut h, "Started", true).await;
+    // The box is empty again once the prompt is out.
+    wait_for(&mut h, "Message the session", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_to_a_running_agent_carries_its_id() {
+    let agent = json!([{"type": "agent", "id": "a1", "agent_type": "Explore",
+                        "description": "look around", "status": "running"}]);
+    let (hub, _dir, mut h) = open_session(agent).await;
+    wait_for(&mut h, "look around", true).await;
+    h.press(KeyCode::Tab);
+    h.type_text("j");
+    h.type_text("i");
+    wait_for(&mut h, "Note to this agent", true).await;
+    h.type_text("stop after this file");
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    eprintln!("poll command: {command}");
+    assert_eq!(command["type"], "note");
+    assert_eq!(command["agent_id"], "a1");
+    assert_eq!(command["text"], "stop after this file");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_multi_line_prompt_arrives_with_its_newline() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    h.type_text("i");
+    h.type_text("first");
+    h.press_with(KeyCode::Enter, KeyModifiers::ALT);
+    h.type_text("second");
+    wait_for(&mut h, "second", true).await;
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    eprintln!("poll command: {command}");
+    assert_eq!(command["text"], "first\nsecond");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn esc_leaves_the_box_and_keeps_the_draft() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    h.type_text("i");
+    h.type_text("half a thought");
+    h.press(KeyCode::Esc);
+    // Still on the session, not the board.
+    wait_for(&mut h, "Transcript", true).await;
+    assert!(h.screen().contains("half a thought"), "{}", h.screen());
+    h.type_text("i");
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    assert_eq!(command["text"], "half a thought");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_slash_menu_filters_completes_and_runs_a_command() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    hub.slash_commands(
+        "s1",
+        &[("ping", "Pings", false), ("dataviz", "Charts", true)],
+    )
+    .await;
+    h.type_text("i");
+    h.type_text("/");
+    wait_for(&mut h, "/dataviz  Charts  skill", true).await;
+    h.type_text("pi");
+    wait_for(&mut h, "/ping  Pings", true).await;
+    assert!(!h.screen().contains("dataviz"), "{}", h.screen());
+
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Pings", false).await;
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    eprintln!("poll command: {command}");
+    assert_eq!(command["type"], "prompt");
+    assert_eq!(command["text"], "/ping");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tab_completes_from_the_menu() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    hub.slash_commands("s1", &[("ping", "Pings", false)]).await;
+    h.type_text("i");
+    h.type_text("/p");
+    wait_for(&mut h, "/ping  Pings", true).await;
+    h.press(KeyCode::Tab);
+    h.type_text("now");
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    assert_eq!(command["text"], "/ping now");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_without_a_list_says_so() {
+    let (_hub, _dir, mut h) = open_session(Value::Null).await;
+    h.type_text("i");
+    h.type_text("/");
+    wait_for(&mut h, "No commands (unsupported)", true).await;
+}
+
+fn busy() -> Value {
+    json!([{"type": "turn_start", "at_ms": 3}])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn s_stops_a_running_turn_and_says_when_none_runs() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    h.type_text("s");
+    wait_for(&mut h, "Nothing running", true).await;
+    hub.poll_empty("s1").await;
+
+    hub.events("s1", busy()).await;
+    wait_for(&mut h, "Queue a prompt", true).await;
+    h.type_text("s");
+    let command = only(hub.poll_commands("s1").await);
+    eprintln!("poll command: {command}");
+    assert_eq!(command["type"], "abort");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clearing_asks_first_and_sends_slash_clear_on_y() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    h.type_text("C");
+    wait_for(
+        &mut h,
+        "Clear the conversation? The session ends and a new one starts. y/n",
+        true,
+    )
+    .await;
+    h.type_text("n");
+    wait_for(&mut h, "Clear the conversation?", false).await;
+    hub.poll_empty("s1").await;
+
+    h.type_text("C");
+    wait_for(&mut h, "y/n", true).await;
+    h.type_text("y");
+    let command = only(hub.poll_commands("s1").await);
+    eprintln!("poll command: {command}");
+    assert_eq!(command["type"], "prompt");
+    assert_eq!(command["text"], "/clear");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ending_asks_first_and_sends_a_stop_on_y() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    h.type_text("E");
+    wait_for(&mut h, "End the session? y/n", true).await;
+    h.type_text("y");
+    let command = only(hub.poll_commands("s1").await);
+    eprintln!("poll command: {command}");
+    assert_eq!(command["type"], "stop");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_clear_o_opens_the_new_session() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    let body = json!({"session_id": "s2", "cwd": "/work/beta", "branch": "main",
+                      "mod_version": "0.1.0", "started_ms": 2, "commands": true,
+                      "cleared_from": "s1"});
+    common::post(&hub.socket, "/mod/hello", body).await;
+    wait_for(&mut h, "cleared: o opens the new session", true).await;
+    h.type_text("o");
+    wait_for(&mut h, "beta", true).await;
+    wait_for(&mut h, "cleared: o opens the new session", false).await;
+}

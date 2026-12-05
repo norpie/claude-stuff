@@ -177,3 +177,77 @@ impl TempHub {
         .await;
     }
 }
+
+impl TempHub {
+    /// A session's first request from a mod that runs commands (`"commands": true`).
+    pub async fn hello_runs_commands(&self, id: &str, cwd: &str, branch: &str) {
+        let body = json!({"session_id": id, "cwd": cwd, "branch": branch,
+                          "mod_version": "0.1.0", "started_ms": 1, "commands": true});
+        let (status, reply) = post(&self.socket, "/mod/hello", body).await;
+        assert_eq!((status, &reply["known"]), (200, &json!(true)));
+    }
+
+    /// The commands the mod's poll returns next, waiting through empty holds. Every request and
+    /// the whole wait are bounded; the reply's `commands` array.
+    pub async fn poll_commands(&self, session: &str) -> Vec<Value> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let (_, reply) = tokio::time::timeout(
+                Duration::from_secs(10),
+                post(&self.socket, "/mod/poll", json!({"session_id": session})),
+            )
+            .await
+            .expect("a held /mod/poll never returned");
+            let commands = reply["commands"].as_array().cloned().unwrap_or_default();
+            if !commands.is_empty() {
+                return commands;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no command reached the poll"
+            );
+        }
+    }
+
+    /// One poll that is expected to come back empty after its hold.
+    pub async fn poll_empty(&self, session: &str) {
+        let (_, reply) = tokio::time::timeout(
+            Duration::from_secs(10),
+            post(&self.socket, "/mod/poll", json!({"session_id": session})),
+        )
+        .await
+        .expect("a held /mod/poll never returned");
+        assert_eq!(reply["commands"], json!([]), "a command arrived");
+    }
+
+    /// The mod's word on a command: `queued`, `done`, `refused` or `failed`.
+    pub async fn command_result(
+        &self,
+        session: &str,
+        command_id: &str,
+        status: &str,
+        reason: Option<&str>,
+    ) {
+        self.events(
+            session,
+            json!([{"type": "command_result", "command_id": command_id, "status": status,
+                    "reason": reason}]),
+        )
+        .await;
+    }
+
+    /// The mod's list of slash commands: `(name, description, skill)`.
+    pub async fn slash_commands(&self, session: &str, commands: &[(&str, &str, bool)]) {
+        let list: Vec<Value> = commands
+            .iter()
+            .map(|(name, description, skill)| {
+                json!({"name": name, "description": description, "source": "user", "skill": skill})
+            })
+            .collect();
+        self.events(
+            session,
+            json!([{"type": "slash_commands", "commands": list}]),
+        )
+        .await;
+    }
+}

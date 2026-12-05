@@ -9,7 +9,7 @@ use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom_ui::testing::Harness;
 
 const WIDTH: u16 = 120;
-const HEIGHT: u16 = 30;
+const HEIGHT: u16 = 36;
 
 async fn pair_with(dir: &Path, hub: &common::TempHub) {
     drop(

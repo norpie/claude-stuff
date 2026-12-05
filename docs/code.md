@@ -340,6 +340,14 @@
     over each question's options, its `Other` and `Send`; `toggle`, `answers`).
   - `src/inbox_ui.rs`: the inbox screen (`Inbox`: one line per open question across hubs; Enter opens it in
     its transcript through `Session::show_question`), `age_text`, `questions_text` (the board title's count).
+  - `src/slash_menu.rs`: pure; the `/` menu: `query_of` (the text after `/` while it has no space), `rank` (prefix,
+    word start after `-` `:` `_`, contained, letters in order, then description; ties in list order; at most 8),
+    `line`.
+  - `src/prompt_ui.rs`: `PromptBox`: the box's text, a draft per hub, session and agent (`switch`), `send_text`
+    (a prompt, or a note on an agent) and `act` (any action: `sending_command`, `Links::send`, `command_not_sent`;
+    ids `tui-<ms>-<n>`), `ensure_commands` (asks the hub for the slash list once, again after 30 s on a failure or
+    `unsupported`), `menu`/`Menu`, and `key` (Esc, Enter, Tab, Up/Down, Ctrl-n/p, run from the root key handler
+    through `Session::prompt_key` before the input's own default, with `prevent_default`).
   - `src/render.rs`: pure; an `Item` as styled lines at a width (`item_lines(item, width, expanded, tz)`, no blank
     line before or after) and `markdown_lines(text, width)` (pulldown-cmark: headings, inline styles, code blocks,
     lists, task boxes, quotes, rules, tables, raw HTML as text). Wrapping breaks long words and counts wide glyphs.
@@ -368,7 +376,9 @@
     placed under it, `ask` holding a question open the way the mod does); `tests/hubs.rs`, `tests/board.rs`
     (headless `Harness` against one and two temp hubs), `tests/session.rs` (opening a session, the tree, live
     rows, tool lines, thinking, history paging), `tests/lock.rs` (the credentials-dir guard, with the binary),
-    `tests/answers.rs` (the inbox and answering single, multi and `Other`, and a question settled elsewhere).
+    `tests/answers.rs` (the inbox and answering single, multi and `Other`, and a question settled elsewhere),
+    `tests/prompts.rs` (prompts, notes, the `/` menu, stop, clear, end, `o` after a clear, against a mod that runs
+    commands and holds `/mod/poll`).
   - `.config/nextest.toml`: a `claude-tui` test that hangs is killed after two minutes.
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by
   `wrapGAppsHook3`; `claude-notify.nix`; `claude-hub.nix`, the hub alone; `claude-tui.nix`; all four take

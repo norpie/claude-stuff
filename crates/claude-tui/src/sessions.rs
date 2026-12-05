@@ -313,6 +313,12 @@ impl Sessions {
         self.session(hub_id, session_id)?.open.get(question_id)
     }
 
+    /// The main conversation has a turn running.
+    pub fn main_busy(&self, hub_id: &str, session_id: &str) -> bool {
+        self.session(hub_id, session_id)
+            .is_some_and(|s| s.info.busy)
+    }
+
     /// What became of the answer this client sent to `question_id`.
     pub fn sent(&self, hub_id: &str, session_id: &str, question_id: &str) -> Option<Sent> {
         self.session(hub_id, session_id)?

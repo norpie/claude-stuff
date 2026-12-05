@@ -287,6 +287,10 @@ fn commands() -> Vec<MenuItem> {
         MenuItem::new("Reconnect all"),
         MenuItem::new("Inbox").hint("i"),
         MenuItem::new("Back to the board").hint("Esc"),
+        MenuItem::new("Stop the turn").hint("s"),
+        MenuItem::new("Clear the conversation").hint("C"),
+        MenuItem::new("End the session").hint("E"),
+        MenuItem::new("Message the session").hint("i"),
     ]
 }
 
@@ -332,6 +336,17 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("(answer) j k Space Enter", "move, pick, edit Other, send"),
                 ("(answer) Esc", "close the answer, keeping what was picked"),
                 ("Esc  q  Backspace", "back to the board"),
+                ("i  p", "write a message (a note on an agent)"),
+                (
+                    "(message) Enter",
+                    "send; Alt-Enter or Shift-Enter for a new line",
+                ),
+                ("(message) Esc", "leave the box, keeping the draft"),
+                ("(message) /", "command menu: Up Down, Tab, Enter"),
+                ("s", "stop the running turn"),
+                ("C", "clear the conversation (asks)"),
+                ("E", "end the session (asks)"),
+                ("o", "open the session a /clear started"),
             ]),
         ),
         (
@@ -389,7 +404,7 @@ pub fn root(dir: PathBuf) -> View {
         }
     });
     let questions = derived(move || questions_text(question_count.get()));
-    let session = Session::new(sessions, links_for_session, Arc::clone(&tz));
+    let session = Session::new(sessions, links_for_session, Arc::clone(&tz), use_document());
     let lines = derived({
         let board = shared.clone();
         move || board.read(board_lines)
@@ -454,7 +469,13 @@ pub fn root(dir: PathBuf) -> View {
     let keyed = session.clone();
     let keys_inbox = inbox.clone();
     doc.on_key_press(doc.root(), move |key| {
-        if palette.get() || help.get() || key.edits_input() {
+        if palette.get() || help.get() {
+            return;
+        }
+        if keyed.is_open() && keyed.prompt_key(key) {
+            return;
+        }
+        if key.edits_input() {
             return;
         }
         if keyed.is_open() {
@@ -521,10 +542,14 @@ pub fn root(dir: PathBuf) -> View {
             back.back();
             palette_inbox.show();
         }
-        _ => {
+        3 => {
             back.back();
             palette_inbox.open.set(false);
         }
+        4 => back.stop_turn(),
+        5 => back.ask_clear(),
+        6 => back.ask_end(),
+        _ => back.focus_prompt(),
     });
     let open = session.open;
     let inbox_open = inbox.open;
