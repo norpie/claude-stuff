@@ -25,8 +25,9 @@ const RETRY_MS: u64 = 30_000;
 type DraftKey = (String, String, Option<String>);
 
 /// What the `/` menu shows above the box.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum Menu {
+    #[default]
     Hidden,
     Loading,
     Message(String),
@@ -300,6 +301,11 @@ impl PromptBox {
                 _ => Menu::Hidden,
             },
         }
+    }
+
+    /// The menu's selection, which the menu's list shows and picks a row into.
+    pub fn menu_signal(&self) -> Signal<usize> {
+        self.menu_sel
     }
 
     /// The menu's selected line, kept within its items.

@@ -294,3 +294,18 @@ async fn after_a_clear_o_opens_the_new_session() {
     wait_for(&mut h, "beta", true).await;
     wait_for(&mut h, "cleared: o opens the new session", false).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn down_then_enter_runs_the_second_command_and_the_box_keeps_the_keyboard() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    hub.slash_commands("s1", &[("ping", "Pings", false), ("pong", "Pongs", false)])
+        .await;
+    h.type_text("i");
+    h.type_text("/p");
+    wait_for(&mut h, "/pong  Pongs", true).await;
+    h.press(KeyCode::Down);
+    h.press(KeyCode::Enter);
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    assert_eq!(command["text"], "/pong");
+}

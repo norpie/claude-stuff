@@ -14,9 +14,9 @@ use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::{Color, FlexGap, Length, Overflow, Style};
 use tuidom_components::{
     Button, ButtonProps, Checkbox, CheckboxProps, ConfirmDialog, ConfirmDialogProps, KeyHint,
-    KeyHintProps, Label, LabelProps, LabelTone, Modal, ModalProps, RadioGroup, RadioGroupProps,
-    Scrollable, ScrollableProps, StatusBar, StatusBarProps, TextArea, TextAreaProps, TextInput,
-    TextInputProps,
+    KeyHintProps, Label, LabelProps, LabelTone, List, ListProps, Modal, ModalProps, Popover,
+    PopoverPlacement, PopoverProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps,
+    StatusBar, StatusBarProps, TextArea, TextAreaProps, TextInput, TextInputProps,
 };
 use tuidom_ui::{
     Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount, state, untracked, view,
@@ -984,40 +984,33 @@ impl Session {
                 }
             })
         };
-        let menu_lines = {
+        let menu = {
             let this = this.clone();
             derived(move || {
                 this.sessions.revision().get();
                 match this.open.get() {
                     Some(t) => {
                         let agent = this.agent.get();
-                        let menu = this.prompt.menu(&t, agent.as_deref());
-                        let picked = this.prompt.selected(&menu);
-                        menu.lines()
-                            .into_iter()
-                            .enumerate()
-                            .map(|(i, l)| {
-                                let on = matches!(menu, Menu::Items(_)) && i == picked;
-                                vec![Span::new(
-                                    if on {
-                                        format!("> {l}")
-                                    } else {
-                                        format!("  {l}")
-                                    },
-                                    if on {
-                                        SpanStyle::default().background(Color::var("--accent"))
-                                    } else {
-                                        SpanStyle::default().color(Color::var("--muted-foreground"))
-                                    },
-                                )]
-                            })
-                            .collect()
+                        this.prompt.menu(&t, agent.as_deref())
                     }
-                    None => Vec::new(),
+                    None => Menu::Hidden,
                 }
             })
         };
-        let menu_rows = derived(move || (0..menu_lines.with(Vec::len)).collect::<Vec<_>>());
+        let menu_lines = derived(move || menu.with(Menu::lines));
+        let menu_shown = derived(move || menu.with(|m| *m != Menu::Hidden));
+        let menu_items = derived(move || menu.with(|m| matches!(m, Menu::Items(_))));
+        let menu_sel = self.prompt.menu_signal();
+        let prompt_wrap = node_ref();
+        let menu_box = node_ref();
+        effect(move || {
+            let at = menu_sel.get();
+            if let (Some(doc), Some(node)) = (menu_box.document(), menu_box.node())
+                && let Some(frame) = doc.get_node(node).and_then(|n| n.children.first().copied())
+            {
+                nav::scroll_row_into_view(&doc, frame, at);
+            }
+        });
         let confirm = self.confirm;
         let confirm_open = self.confirm_open;
         let asked = derived(move || match confirm.get() {
@@ -1074,18 +1067,46 @@ impl Session {
                             },
                         },
                         box {
+                            ref: prompt_wrap,
                             style: panel_area(),
-                            each _, i in menu_rows.get() key = i {
-                                box {
-                                    style: one_line(),
-                                    { dyn_spans(move || menu_lines.with(|l| l.get(i).cloned().unwrap_or_default())) },
-                                }
+                            TextArea {
+                                value: text,
+                                rows: 3,
+                                placeholder: placeholder.get(),
                             },
                         },
-                        TextArea {
-                            value: text,
-                            rows: 3,
-                            placeholder: placeholder.get(),
+                        if menu_shown.get() && prompt_wrap.node().is_some() {
+                            Popover {
+                                placement: PopoverPlacement::Above(
+                                    prompt_wrap.node().expect("the prompt box is mounted"),
+                                ),
+                                trap_focus: false,
+                                box {
+                                    ref: menu_box,
+                                    style: menu_style(),
+                                    if menu_items.get() {
+                                        List {
+                                            count: menu_lines.with(Vec::len),
+                                            render: move |i: usize| {
+                                                let row = menu_lines
+                                                    .with(|l| l.get(i).cloned().unwrap_or_default());
+                                                view! { text(row) }
+                                            },
+                                            selected: menu_sel,
+                                            style: menu_list_style(
+                                                menu_lines.with(Vec::len),
+                                                menu_lines.with(|l| widest(l)),
+                                            ),
+                                        }
+                                    },
+                                    if !menu_items.get() {
+                                        Label {
+                                            text: menu_lines.with(|l| l.first().cloned().unwrap_or_default()),
+                                            tone: LabelTone::Muted,
+                                        }
+                                    },
+                                },
+                            }
                         },
                     },
                 },
@@ -1167,6 +1188,24 @@ fn lines_area() -> Style {
     style.min_width(Length::Cells(0));
     style.flex_direction(tuidom::style::FlexDirection::Column);
     style.overflow(Overflow::Clip);
+    style
+}
+
+fn menu_style() -> Style {
+    let mut style = Style::new();
+    style.flex_direction(tuidom::style::FlexDirection::Column);
+    style
+}
+
+fn widest(lines: &[String]) -> usize {
+    lines.iter().map(|l| l.chars().count()).max().unwrap_or(0)
+}
+
+/// The `/` menu's list: a row per command and wide enough for the longest line.
+fn menu_list_style(rows: usize, width: usize) -> Style {
+    let mut style = Style::new();
+    style.height(Length::Cells(rows.clamp(1, 12) as u16));
+    style.width(Length::Cells((width + 2).clamp(20, 100) as u16));
     style
 }
 
