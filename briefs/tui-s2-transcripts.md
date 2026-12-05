@@ -71,4 +71,126 @@ Nothing yet.
 
 ## Steps
 
+Written 13:25 by the worker. The facts behind them are in "Findings".
+
+1. **`claude-transcript`, moved out of `claude-app` (a refactor commit, no behaviour change; lead agreed
+   13:20).** New crate `crates/claude-transcript` (lib, `edition.workspace`, `[lints] workspace = true`,
+   deps from `[workspace.dependencies]`: `claude-hub` with `default-features = false`, `serde`,
+   `serde_json`). It takes `claude-app/src/transcript.rs` whole (with its tests) except `markdown_html`,
+   `claude-app/src/slash.rs` whole, and `CommandState` with its `From<CommandStatus>` from
+   `claude-app/src/commands.rs`; as `claude_transcript::{transcript, slash, CommandState}` (pick the
+   module layout; `transcript.rs`'s `crate::commands::CommandState` becomes the new crate's). `claude-app`
+   depends on it, re-exports so its other files change only `use` lines (e.g. `pub use
+   claude_transcript::{slash, transcript}` in `lib.rs`, `markdown_html` kept in `claude-app`, say in
+   `hubs.rs` or a small `markdown.rs`), and keeps `pulldown-cmark`. Files: `Cargo.toml`, `Cargo.lock`,
+   `crates/claude-transcript/**`, `crates/claude-app/src/{lib,transcript,slash,commands,hubs,board}.rs`,
+   `docs/code.md` (both crates' entries). Check: the lint; `cargo nextest run -p claude-app -p
+   claude-transcript` with the same test count as before the move (count them first); `nix build
+   .#claude-hub .#claude-tui`; the Android cargo side if cheap (`cargo check -p claude-app --target
+   aarch64-linux-android` inside `nix develop .#android` or whatever `nix/android-shell.nix` offers),
+   else say unchecked.
+2. **The sessions store.** `crates/claude-tui/src/sessions.rs`, pure (no tuidom, no tokio): every hub's
+   sessions with what a transcript needs, folded from `client::Update`s the way `claude-app/src/board.rs`
+   does (`HubBoard::apply`, `apply_event`, `apply_page`, `ask_older`, `take_asks`, `connection_lost`):
+   per session `info`, `agents`, agent busy flags, `conversations: BTreeMap<Option<String>,
+   Conversation>`, `open`, `settled`. `Update::Disconnected` calls `connection_lost`. Snapshot uses
+   `Conversation::from_snapshot`. Queries: `tree(hub, session) -> Vec<TreeRow>` (the main conversation
+   first, then every agent, ended ones too, nested by `parent_id` with a `depth`, children ordered by
+   `started_ms` then `first_seen_ms`; each with `agent_id: Option<String>`, `agent_type`, `description`,
+   `busy`, `ended`); `items(hub, session, agent) -> Option<Vec<Item>>` through
+   `claude_transcript::transcript::items` (an empty `sent` map); `older(hub, session, agent) -> Older`;
+   `head(hub, session)` (project, branch, machine, name, state word, as the board shows them);
+   `ask_older(hub, session, agent) -> Option<OlderAsk>` with `OlderAsk::msg()` a `ClientMsg::History`
+   with `limit` `PAGE_ROWS`. `SharedSessions` beside `SharedBoard` in `hubs.rs`: an `Arc<Mutex<Sessions>>`
+   plus a `Signal<u64>` revision `set` after each change (never `update`, see stage 1's finding, and no
+   clone of the store per write: transcripts are large). `hubs::connect` takes both, applies each update
+   to both, and sends the store's `take_asks()` (retries after `unknown_row`) through the client's outbox;
+   `Link` keeps working for the UI to send `History` asks. Files: `src/sessions.rs`, `src/hubs.rs`,
+   `src/lib.rs`, `src/ui.rs` (only the `connect` call), `Cargo.toml` (`claude-transcript`). Check: unit
+   tests: snapshot then row events build a conversation; agents nest in the tree with ended ones marked;
+   a history page prepends; `unknown_row` produces a retry ask; a disconnect frees a pending ask;
+   question opened/closed changes the item's state; the lint.
+3. **Lines.** `crates/claude-tui/src/render.rs`, pure: an `Item` as styled lines at a width
+   (`Vec<Vec<tuidom::spans::Span>>`), cut and wrapped with `unicode-width`, nothing lost (long words
+   break). Markdown through `pulldown-cmark` (already a workspace dependency): headings bold (levels 1-2
+   in `--primary`), paragraphs wrapped with bold, italic, struck and inline code (`--muted` background),
+   code blocks on `--muted` wrapped hard, lists with `•` or numbers and a hanging indent, task boxes,
+   quotes with `│ `, rules, tables as cells joined by ` │ `, links as underlined text, raw HTML as text.
+   Per item, as the app draws them (`claude-app/ui/transcript.js` `builders`): a prompt is a header line
+   (`You`, or the speaker: `lead` or the agent's type and description; `via` when set) and `HH:MM`,
+   then its text, plain and wrapped, in `--primary`; a reply its markdown; a tool one line `<glyph>
+   <name>  <target>  <state word>` (glyph `◌` running, `✓` ok, `✗` failed in `--destructive`; state
+   word `running`, nothing, `failed`; the target cut to fit) that, expanded, adds `Input` and the input,
+   `Output` and the output (`No result yet.`/`No output.`/`(empty)` as the app), and `Cut at 8,000
+   characters` when truncated; an agent call `<type>  <description>  <state>` (running, background,
+   failed, done) and its report as markdown; a report `<speaker> <glyph> <summary>` and its text as
+   markdown; a question its header and question text and options, and its state (`open: answer in stage
+   3` style wording is up to the coder; an open one in `--warning`); a notice and a slash line muted; a
+   command as `Prompt from <by>` and its text with its state. Thinking never appears (the items leave it
+   out). A blank line between items. Files: `src/render.rs`, `src/lib.rs`, `crates/claude-tui/Cargo.toml`
+   (`pulldown-cmark`). Check: unit tests for wrapping (wide glyphs, long words), each markdown block,
+   a tool line collapsed and expanded, a failed tool, a prompt from an agent; the lint.
+4. **The transcript viewport.** `crates/claude-tui/src/viewport.rs`, pure: owns the scroll and
+   selection over one conversation's items rendered at a width, with no scroll offsets in tuidom (its
+   `u16` scroll offsets cap a list at 65,535 cells, and prepending history would shift a keyed-by-index
+   `virtual_list`). State: the items' lines with a per-item cache (keyed by item id, reused while the
+   item, width and expanded flag are equal), the expanded item ids, the selected item id, and the
+   position: `Bottom` (follow) or an anchor `(item id, line within it)` for the top line. API:
+   `set_items(Vec<Item>)`, `set_size(width, height)`, `visible() -> Vec<(line, selected)>` with a 2-cell
+   gutter (`▌ ` on the selected item's lines), `j`/`k` (move the selection to the next/previous item,
+   but first scroll a line at a time while the selected item runs past the view's edge),
+   `g`/`G` (first item, top / last item and follow), `half_down`/`half_up` (scroll half the height and
+   move the selection onto the view), `toggle()` (expand or fold the selected tool line; other kinds
+   ignore it), `wants_older()` (the top is within one screen of the first line and the conversation
+   isn't at its start). Rules: while `Bottom`, new items keep the last line on screen and the
+   selection moves to the last item only if it was on the last item; any upward move leaves `Bottom`;
+   reaching the last line again by moving down returns to `Bottom`; items prepended (a history page)
+   leave the anchor's item on the same screen line; an anchor item that disappears falls back to the
+   nearest line index. Files: `src/viewport.rs`, `src/lib.rs`. Check: unit tests for each rule, and a
+   5,000-item conversation where `set_items` after one new item and `visible()` take under 5 ms in a
+   release-free test (assert under 50 ms, print the time); the lint.
+5. **The screens.** `src/ui.rs` routes between the board and a session (a `Screen` signal with `match`
+   in the view; `tuidom-router` isn't needed for two screens). Board: the selection is a key `(hub_id,
+   session_id, agent_id)`; its index is found among the lines each time, falling back to the old index
+   clamped when its line is gone. Enter on a session line opens it with the main conversation; on an
+   agent line, with that agent. Session screen (`src/session_ui.rs`): a head line (project, branch,
+   machine, state, name), then a tree pane (about 40 cells) and the transcript pane, each pane's own
+   lines drawn from `sessions` (tree rows) and the viewport (`visible()`), both as plain lists of
+   `spans` text nodes over the pane height (no `virtual_list`); the pane sizes come from
+   `on_size_change`. The viewport lives in a `Mutex` the view reads through a revision signal (as
+   `SharedSessions`) and is fed `set_items` when the store's revision or the agent changes. Keys: Tab,
+   `h`, `l` move focus between tree and transcript (the focused pane's title highlighted); in the tree
+   `j`/`k`/`g`/`G` move and switch the transcript at once; in the transcript `j`/`k`/`g`/`G`,
+   Ctrl-d/Ctrl-u, Enter or Space to expand; Esc, `q` or Backspace back to the board (`q` still quits on
+   the board). When `wants_older()` and `older` is `More`, the screen asks the store and sends the ask
+   through that hub's `Link.outbox`; a line `Loading older…`, `Start of the conversation` or `Older
+   history unavailable (<reason>)` heads the transcript. `?` help and the palette list the session keys
+   and gain `Back to the board`. The status bar's hints follow the screen. Files: `src/ui.rs`,
+   `src/session_ui.rs`, `src/lib.rs`, `tests/session.rs`, `tests/board.rs`, `tests/common/mod.rs`.
+   Check: headless tests against temp hubs (the brief's list): opening a session from the board; the
+   tree and switching agents; a live row appearing; a tool line expanding; thinking hidden; history
+   paged in when scrolling up past the loaded rows (the hub's history reads transcript files: point the
+   session's `transcript_path` at a fixture file as `crates/claude-hub/tests` does); the board selection
+   staying on its session when a line is added above it; the lint and full tests.
+6. **Docs and the real run** (the worker). `docs/code.md` for the new files; several full workspace
+   runs; a real run on jupiter as `tui@jupiter` opening the lead's long session, recorded in Findings.
+
+Builder: steps 1-5 write code, so a `coder` builds them one at a time in one worktree; step 6 stays with
+the worker.
+
 ## Findings
+
+- 13:25 What the code has (read before the steps):
+  - `claude-app` depends on `tauri`, so the TUI can't use its `transcript.rs` as a library; hence step 1.
+    `items()` already leaves thinking out, merges results into their calls and pairs agent calls with
+    agents. `HubBoard` in `claude-app/src/board.rs` (sessions, conversations, open and settled questions,
+    history asks) stays in the app: it carries app-only state (commands, sent answers, serde views).
+  - The protocol has no permission checks: no type or event for them in `protocol.rs`, the hub's
+    server or the app. Only questions (`OpenQuestion`) can be shown open. For the protocol report.
+  - tuidom's `virtual_list` keys items by index and scrolls with `u16` offsets (`virtual_ref.rs`
+    `scroll_into_view`, `Document::scroll_to`), so a transcript longer than 65,535 rendered lines can't
+    scroll to its end, and a page of history prepended would shift every index. `MarkdownView` is its
+    own `Scrollable` and lays out its whole document. Hence the TUI's own viewport over rendered lines
+    (step 4), with only the visible lines in the DOM.
+  - Stage 1's `SharedBoard` clones the whole board on each write; that's fine for the board but not
+    with transcripts in it, so they get their own store with a revision signal (step 2).
