@@ -230,3 +230,13 @@ count post once, cancelled by `queue_opened`). 690 pass, the file 3 more times g
 run). Reviewed. Lock order in the hold: hubs, shown, held; `quiet_tick` takes `view()` then `held` alone.
 `quiet_tick` runs on every pass of the loop and builds a whole `view()` each time; cheap enough beside the
 board's own.
+
+### Steps 4 and 5 (coder)
+
+`a6b4b67` (channel `review`, kind `review` on it, the manifest's second deep-link filter for host `queue`,
+as Tauri's build writes it) and `e0d2a7c` (`ui/queue.js`: the home section under the questions, swipe rows,
+`#queue[/open|/history]`, `#item/<hub>/<id>` with the answer form and the start link through
+`NewSession.startAt(hub, path)`, `queue_opened` on routes and on becoming visible, the Quiet hours card;
+`takeLink` for `claude-app://queue`). 690 pass, lint clean, `node --check` clean, APK built from the
+committed tree (coder's run; no file in its worktree newer than the APK, its `ui/` the same as mine).
+Reviewed. Open from the coder: whether an `https` link with `target=_blank` leaves the WebView on Android.
