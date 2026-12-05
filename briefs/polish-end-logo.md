@@ -73,3 +73,21 @@ Who builds: me. Step 1 is drawing, which needs judgment by eye rather than a spe
 write code (fewer than three), and step 4 is runs.
 
 ## Findings
+
+### Steps 1 to 3, 03:05 to 03:40
+
+- **Logo** (`3c398cd`). `icons/logo.py` writes the three SVGs (`logo.svg` square tile, `logo-round.svg`,
+  `logo-mark.svg` the adaptive foreground), `icons/render.sh` renders `icon.png` and every launcher PNG
+  (needs python3 and rsvg-convert). A main splotch of nine rounded, slightly bent rays of uneven length
+  (Claude's has twelve thin tapered ones), and two more rays that taper into thin necks and run on into
+  two smaller splotches (five and four rays): a lead and two workers. I read "a few rays run on ... into a
+  smaller splotch of their own" as one child per ray; one neck with one child was tried first and read
+  less clearly as lead-and-workers; two rays converging on one child merged into a blob. White on the
+  app's accent `#C9603A`; the adaptive background colour is that too (was `#FAF9F5`). It reads at 48 px.
+- **Home mark** (`21cbcc4`): the title's dot is the logo tile, inline SVG at 24 px.
+- **End + new** (`34d99a7`): `SessionView.cwd`; the End confirm has Keep / End / End + new. End + new is
+  disabled while the app asks the hub's start options, and hidden when no root holds the session's folder.
+  It sends the stop, and only if that was accepted calls `NewSession.startIn(hub, cwd)`: the longest root
+  (`rootOf`, shared with `startAt`), the hub's default model, no agent, then `#start/...` replaces the
+  transcript in history, so the new transcript takes its place and Back goes to what was below it.
+- Lint clean, 690 tests pass, `node --check` on the two scripts.
