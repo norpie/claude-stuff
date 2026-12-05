@@ -40,6 +40,7 @@ let
   full = eval {
     services.claude-usage.enable = true;
     programs.claude-workflow.enable = true;
+    programs.claude-tui.enable = true;
     services.claude-notify = {
       enable = true;
       server = "https://jupiter.example.ts.net:2587";
@@ -121,6 +122,7 @@ assert lib.assertMsg (
   lib.sort lib.lessThan (map lib.getName full.home.packages) == [
     "claude-hub"
     "claude-notify"
+    "claude-tui"
     "claude-usage"
     "claude-workflow"
   ]

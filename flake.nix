@@ -90,12 +90,14 @@
         claude-notify = import ./nix/home-manager-notify.nix self;
         claude-hub = import ./nix/home-manager-hub.nix self;
         claude-workflow = import ./nix/home-manager-workflow.nix self;
+        claude-tui = import ./nix/home-manager-tui.nix self;
         default = {
           imports = [
             claude-usage
             claude-notify
             claude-hub
             claude-workflow
+            claude-tui
           ];
         };
       };
