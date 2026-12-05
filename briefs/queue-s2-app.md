@@ -199,3 +199,11 @@ Builders: steps 1 to 5 write code, so a `coder` builds them, resumed per step in
 with me (runs on the phone).
 
 ## Findings
+
+### Step 1 (coder)
+
+`55c689f`: `queue.rs` (`HubQueue`, `ItemView`, `QueueView`, `QueueSource`, `view`), `HubBoard::live_projects`,
+the hub's prompt quoting the title plainly; 675 tests pass, lint clean (coder's run). Reviewed. Its choices:
+the hub's machine is `hub_machine` (the flattened item already has `machine`, the poster's); one in-flight
+slot per item; `sending_answer` keeps no text; a seen non-action goes straight to history; `has_item` for
+step 3; history keeps an item cleared exactly 48 h ago.
