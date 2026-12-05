@@ -5,7 +5,7 @@
 ## In progress
 
 - Lead: with the user, going through the queue.
-- Workers: none.
+- Worker `tui-s2`: agent trees and transcripts (`briefs/tui-s2-transcripts.md`), from 13:22.
 
 ## Next
 
@@ -22,5 +22,5 @@
 - `global` one workflow: active; stages 1–3 done, stage 4 needs you (`plans/global.md`)
 - `usage` usage monitor: active; stage 4's backtest waits on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 4 from your use (`plans/desktop.md`)
-- `tui` orchestrating TUI: active; planned 12-05, stage 1 done, stage 2 (transcripts) next (`plans/tui.md`)
+- `tui` orchestrating TUI: active; planned 12-05, stage 2 (transcripts) in progress (`plans/tui.md`)
 - `hub`, `app` closed 12-03; `notify` closed 11-30; `setup` closed 11-29
