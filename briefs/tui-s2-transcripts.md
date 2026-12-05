@@ -223,9 +223,13 @@ the worker.
   `a_tool_line_expands_and_folds` and `older_history_is_paged_in_when_scrolling_up`, every thread sat
   in `futex_do_wait` with no CPU time, so they were deadlocked rather than slow. `gdb` can't attach
   (ptrace not permitted). The cause is in the code: `SharedSessions::change` (712b63f) sets the
-  revision signal while it still holds the sessions mutex. A hub task holding that mutex waits for
-  tuidom's runtime lock, while the UI thread, inside an effect that calls `sessions.read`, holds the
-  runtime lock and waits for the mutex. Fix sent to the coder: release the mutex before touching any
+  revision signal while it still holds the sessions mutex. The exact mechanism is unconfirmed.
+  At first I took it for lock-order inversion against the UI thread, but the lead pointed out (14:08)
+  that tuidom's `run_effect` releases the runtime lock before an effect's body runs. The likelier path
+  is `schedule` (tuidom-ui `runtime/mod.rs` near line 330): an effect whose scope has no session, or
+  any effect under `INLINE_FLUSH`, flushes inline on the writing thread. The hub task's `set` would then
+  run a view effect on its own thread, and that effect's `sessions.read` relocks the mutex the task
+  already holds. See `~/repos/tuidom/.plans/ISSUES.md`. The fix holds either way. Fix sent to the coder: release the mutex before touching any
   signal, and keep that rule in `session_ui.rs`. Also a nextest override for `claude-tui`
   (`slow-timeout` 30 s, `terminate-after = 4`), so a hang fails within 2 min.
 - 14:02 The lead pointed out that stage 1's `SharedBoard::change` has the same pattern: it sets the
