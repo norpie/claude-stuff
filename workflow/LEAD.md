@@ -42,6 +42,14 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   reviews those. This is for changes to the code and its build files (the list is in `AGENTS.md`); a change
   that touches none of these (notes, agent definitions, config) skips them; scripts are used once for real on
   their branch first (`RULES.md`).
+- **Files no check reads** are the one exception: a UI's scripts, styles and markup that are bundled as they
+  are, and that no lint, compiler or test parses. A branch that changes only such files may land with the
+  checks that do reach them: a syntax check, the app built from the branch, and its run on the test device.
+  Anything else on the branch, however small, brings back the lint and the full tests. So does a file that a
+  macro, a build script or a test reads (an app's config, a template the code fills in), even when it looks
+  like data. When unsure which a file is, run the suites. (claude, 12-05: a rename and a spacing fix that
+  changed only an app's config, markup and styles landed on a device check and an app build; the suites
+  don't parse those files and nothing broke, but the rule as it stood said they should have run.)
 - Once a branch is landed and the tests pass on `main`, the lead removes its worktree and branch
   (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`, which refuses a branch
   not in `main`). A worktree still locked by a running agent is left until that agent ends. Before removing
