@@ -631,6 +631,7 @@ dependencies = [
  "anyhow",
  "clap",
  "claude-hub",
+ "jiff 0.2.46",
  "serde_json",
  "tempfile",
  "tokio",

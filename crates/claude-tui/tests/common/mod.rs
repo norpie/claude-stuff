@@ -68,4 +68,19 @@ impl TempHub {
         assert_eq!(status, 200, "{reply}");
         reply["payload"].as_str().unwrap().to_string()
     }
+
+    /// A session's first request, as the mod sends it.
+    pub async fn hello(&self, id: &str, cwd: &str, branch: &str) {
+        let body = json!({"session_id": id, "cwd": cwd, "branch": branch,
+                          "mod_version": "0.1.0", "started_ms": 1});
+        let (status, reply) = post(&self.socket, "/mod/hello", body).await;
+        assert_eq!((status, &reply["known"]), (200, &json!(true)));
+    }
+
+    /// A batch of mod events for a session that has said hello.
+    pub async fn events(&self, id: &str, events: Value) {
+        let body = json!({"session_id": id, "events": events});
+        let (_, reply) = post(&self.socket, "/mod/events", body).await;
+        assert_eq!(reply["known"], json!(true));
+    }
 }

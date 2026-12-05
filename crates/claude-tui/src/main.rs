@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use claude_tui::hubs;
+use claude_tui::{hubs, ui};
+use tuidom_ui::App;
 
 /// A terminal view of Claude Code sessions across paired hubs.
 #[derive(Parser)]
@@ -49,7 +50,13 @@ async fn main() -> anyhow::Result<()> {
                 println!("no hub paired");
             }
         }
-        None => {}
+        None => {
+            let (_, errors) = hubs::load_credentials(&dir);
+            for error in errors {
+                eprintln!("{error}");
+            }
+            App::new(move || ui::root(dir)).run().await?;
+        }
     }
     Ok(())
 }
