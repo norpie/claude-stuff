@@ -15,8 +15,9 @@ use crate::pairing::Pairing;
 use crate::protocol::{
     Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, FolderCreated,
     FolderListing, HistoryPage, HubInfo, Notification, OpenQuestion, ProjectList, ProjectSessions,
-    PromptImage, Question, QuestionOutcome, ServerMsg, SessionInfo, SessionState, SlashCommandList,
-    SpendInfo, StartInfo, StartOptions, StartStatus, ToolImageRef, UsageInfo,
+    PromptImage, Question, QuestionOutcome, QueueItem, QueueKind, QueueMark, ServerMsg,
+    SessionInfo, SessionState, SlashCommandList, SpendInfo, StartInfo, StartOptions, StartStatus,
+    ToolImageRef, UsageInfo,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -662,6 +663,99 @@ fn history_lines(page: &HistoryPage, tz: &TimeZone) -> Vec<String> {
     out
 }
 
+fn queue_state(item: &QueueItem) -> &'static str {
+    if item.done_ms.is_some() {
+        "done"
+    } else if item.cleared_ms.is_some() {
+        "cleared"
+    } else if item.seen_ms.is_some() {
+        "open"
+    } else {
+        "unseen"
+    }
+}
+
+fn queue_kind(kind: QueueKind) -> &'static str {
+    match kind {
+        QueueKind::Done => "done",
+        QueueKind::Problem => "problem",
+        QueueKind::Action => "action",
+        QueueKind::Decision => "decision",
+        QueueKind::Other => "other",
+    }
+}
+
+fn item_line(item: &QueueItem) -> String {
+    let mut line = format!(
+        "item {} {} {} [{}] {} \"{}\": {}",
+        item.id,
+        queue_kind(item.kind),
+        queue_state(item),
+        item.project.name,
+        item.key,
+        item.title,
+        item.lines.join(" / ")
+    );
+    if !item.new_lines.is_empty() {
+        let new: Vec<String> = item.new_lines.iter().map(usize::to_string).collect();
+        line.push_str(&format!(" new {}", new.join(",")));
+    }
+    if let Some(a) = &item.answer {
+        line.push_str(&format!(" answer \"{}\" by {}", a.text, a.by));
+        if let Some(session) = &a.session_id {
+            line.push_str(&format!(" to {}", short(session)));
+        }
+    }
+    line
+}
+
+fn opened_text(ms: Option<u64>, tz: &TimeZone) -> String {
+    ms.map_or_else(|| "never".to_string(), |ms| clock(ms, tz, "%H:%M"))
+}
+
+fn queue_lines(msg: &ServerMsg, tz: &TimeZone) -> Vec<String> {
+    match msg {
+        ServerMsg::Queue(list) => {
+            let mut out = vec![format!(
+                "queue {} items, last opened {}",
+                list.items.len(),
+                opened_text(list.last_opened_ms, tz)
+            )];
+            out.extend(list.items.iter().map(item_line));
+            out
+        }
+        ServerMsg::QueueChanged {
+            items,
+            removed,
+            last_opened_ms,
+        } => {
+            let mut out: Vec<String> = items.iter().map(item_line).collect();
+            out.extend(removed.iter().map(|id| format!("item removed {id}")));
+            if let (true, Some(ms)) = (out.is_empty(), last_opened_ms) {
+                out.push(format!("queue opened {}", opened_text(Some(*ms), tz)));
+            }
+            out
+        }
+        ServerMsg::QueueResult {
+            item_id,
+            accepted,
+            reason,
+            session_id,
+        } => vec![if *accepted {
+            match session_id {
+                Some(session) => format!("queue {item_id} accepted to {}", short(session)),
+                None => format!("queue {item_id} accepted"),
+            }
+        } else {
+            format!(
+                "queue {item_id} refused {}",
+                reason.as_deref().unwrap_or("-")
+            )
+        }],
+        _ => Vec::new(),
+    }
+}
+
 /// The lines to print for one message. `now_ms` stamps event lines.
 pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
     match msg {
@@ -680,7 +774,7 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
             ..
         } => vec![format!("withdrawn {notification_id} {reason}")],
         ServerMsg::Queue(_) | ServerMsg::QueueChanged { .. } | ServerMsg::QueueResult { .. } => {
-            Vec::new()
+            queue_lines(msg, tz)
         }
         ServerMsg::Watching { session_ids } => vec![format!(
             "watching {}",
@@ -833,7 +927,7 @@ impl Known {
 
     /// `prompt <session> <text>`, `abort <session>`, `note <session> <agent> <text>` or `history
     /// <session> [<agent>|main] [<before>|-] [<limit>]`, `usage`, `watch <session> [off]`, `opened
-    /// <session>`, ids as a unique start or end (`history`
+    /// <session>`, `seen|back|done <item>`, `queue-opened`, `decide <item> <text>`, ids as a unique start or end (`history`
     /// also takes a full id the watch hasn't seen), or one of `parse_start`'s; `None` when the line
     /// is none of these. `command_id` is also a start's id.
     pub fn parse(&self, line: &str, command_id: &str) -> Option<Result<ClientMsg, String>> {
@@ -887,6 +981,31 @@ impl Known {
                     resolve(self.sessions.keys(), session, "session")
                         .map(|session_id| ClientMsg::Opened { session_id }),
                 );
+            }
+            "seen" | "back" | "done" => {
+                let id = rest.trim();
+                if id.is_empty() || id.contains(char::is_whitespace) {
+                    return Some(Err(format!("usage: {verb} <item>")));
+                }
+                let mark = match verb {
+                    "seen" => QueueMark::Seen,
+                    "back" => QueueMark::Back,
+                    _ => QueueMark::Done,
+                };
+                return Some(Ok(ClientMsg::QueueMark {
+                    item_id: id.to_string(),
+                    mark,
+                }));
+            }
+            "queue-opened" if rest.trim().is_empty() => return Some(Ok(ClientMsg::QueueOpened)),
+            "decide" => {
+                return Some(match rest.trim().split_once(char::is_whitespace) {
+                    Some((id, text)) if !text.trim().is_empty() => Ok(ClientMsg::QueueAnswer {
+                        item_id: id.to_string(),
+                        text: text.trim().to_string(),
+                    }),
+                    _ => Err("usage: decide <item> <text>".to_string()),
+                });
             }
             "roots" | "ls" | "mkdir" | "start" | "projects" | "sessions" | "resume" => {
                 return Some(self.parse_start(verb, rest, command_id));
@@ -2116,5 +2235,161 @@ mod tests {
         assert!(parse("watch cdef on").unwrap_err().contains("usage"));
         assert!(parse("opened").unwrap_err().contains("usage"));
         assert!(parse("opened zz").unwrap_err().contains("no session"));
+    }
+
+    fn queue_item(id: &str, kind: QueueKind) -> QueueItem {
+        QueueItem {
+            id: id.into(),
+            project: crate::protocol::QueueProject {
+                id: "h/u/claude".into(),
+                name: "claude".into(),
+                path: "/w".into(),
+            },
+            key: "ship".into(),
+            kind,
+            title: "Ship it?".into(),
+            lines: vec!["one".into(), "two".into()],
+            new_lines: Vec::new(),
+            links: Vec::new(),
+            default: None,
+            options: Vec::new(),
+            session_id: "0123456789abcdef".into(),
+            machine: "box".into(),
+            posted_ms: T0,
+            updated_ms: T0,
+            updates: 0,
+            order_ms: T0,
+            seen_ms: None,
+            done_ms: None,
+            done_by: None,
+            answer: None,
+            cleared_ms: None,
+        }
+    }
+
+    #[test]
+    fn the_queue_prints_a_head_and_a_line_per_item() {
+        let mut seen = queue_item("q2", QueueKind::Action);
+        seen.seen_ms = Some(T0);
+        let mut updated = queue_item("q3", QueueKind::Decision);
+        updated.new_lines = vec![0, 2];
+        updated.answer = Some(crate::protocol::QueueAnswer {
+            text: "yes".into(),
+            by: "phone".into(),
+            at_ms: T0,
+            session_id: Some("fedcba9876543210".into()),
+        });
+        let mut done = queue_item("q4", QueueKind::Action);
+        done.done_ms = Some(T0);
+        done.cleared_ms = Some(T0);
+        let mut cleared = queue_item("q5", QueueKind::Problem);
+        cleared.seen_ms = Some(T0);
+        cleared.cleared_ms = Some(T0);
+        let msg = ServerMsg::Queue(crate::protocol::QueueList {
+            items: vec![
+                queue_item("q1", QueueKind::Problem),
+                seen,
+                updated,
+                done,
+                cleared,
+            ],
+            last_opened_ms: Some(T0),
+        });
+        assert_eq!(
+            lines(&msg, T0, &TimeZone::UTC),
+            vec![
+                "queue 5 items, last opened 22:13",
+                r#"item q1 problem unseen [claude] ship "Ship it?": one / two"#,
+                r#"item q2 action open [claude] ship "Ship it?": one / two"#,
+                r#"item q3 decision unseen [claude] ship "Ship it?": one / two new 0,2 answer "yes" by phone to fedcba98"#,
+                r#"item q4 action done [claude] ship "Ship it?": one / two"#,
+                r#"item q5 problem cleared [claude] ship "Ship it?": one / two"#,
+            ]
+        );
+        let never = ServerMsg::Queue(crate::protocol::QueueList {
+            items: Vec::new(),
+            last_opened_ms: None,
+        });
+        assert_eq!(
+            lines(&never, T0, &TimeZone::UTC),
+            vec!["queue 0 items, last opened never"]
+        );
+    }
+
+    #[test]
+    fn queue_changes_and_results_print() {
+        let changed = ServerMsg::QueueChanged {
+            items: vec![queue_item("q1", QueueKind::Done)],
+            removed: vec!["q0".into()],
+            last_opened_ms: Some(T0),
+        };
+        assert_eq!(
+            lines(&changed, T0, &TimeZone::UTC),
+            vec![
+                r#"item q1 done unseen [claude] ship "Ship it?": one / two"#,
+                "item removed q0"
+            ]
+        );
+        let opened = ServerMsg::QueueChanged {
+            items: Vec::new(),
+            removed: Vec::new(),
+            last_opened_ms: Some(T0),
+        };
+        assert_eq!(
+            lines(&opened, T0, &TimeZone::UTC),
+            vec!["queue opened 22:13"]
+        );
+        let result =
+            |accepted, reason: Option<&str>, session: Option<&str>| ServerMsg::QueueResult {
+                item_id: "q1".into(),
+                accepted,
+                reason: reason.map(Into::into),
+                session_id: session.map(Into::into),
+            };
+        let tz = TimeZone::UTC;
+        assert_eq!(
+            lines(&result(true, None, None), T0, &tz),
+            vec!["queue q1 accepted"]
+        );
+        assert_eq!(
+            lines(&result(true, None, Some("0123456789abcdef")), T0, &tz),
+            vec!["queue q1 accepted to 01234567"]
+        );
+        assert_eq!(
+            lines(&result(false, Some("no_session"), None), T0, &tz),
+            vec!["queue q1 refused no_session"]
+        );
+    }
+
+    #[test]
+    fn queue_commands_parse() {
+        let known = Known::default();
+        let parse = |line: &str| known.parse(line, "c1").unwrap();
+        for (line, mark) in [
+            ("seen q1", QueueMark::Seen),
+            ("back q1", QueueMark::Back),
+            ("done q1", QueueMark::Done),
+        ] {
+            assert_eq!(
+                parse(line),
+                Ok(ClientMsg::QueueMark {
+                    item_id: "q1".into(),
+                    mark
+                })
+            );
+        }
+        assert_eq!(parse("queue-opened"), Ok(ClientMsg::QueueOpened));
+        assert_eq!(
+            parse("decide q3  go ahead, but slowly "),
+            Ok(ClientMsg::QueueAnswer {
+                item_id: "q3".into(),
+                text: "go ahead, but slowly".into()
+            })
+        );
+        assert!(parse("seen").unwrap_err().contains("usage: seen"));
+        assert!(parse("done q1 q2").unwrap_err().contains("usage: done"));
+        assert!(parse("decide q3").unwrap_err().contains("usage: decide"));
+        assert!(parse("decide").unwrap_err().contains("usage: decide"));
+        assert!(known.parse("queue-opened now", "c1").is_none());
     }
 }
