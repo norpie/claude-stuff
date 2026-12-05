@@ -127,7 +127,7 @@ User's decisions (12-04):
 
 Stages and later decisions in `queue.md`.
 
-- State: draft
+- State: active
 - Needs: `notify2` (stage 3: the app's notifications)
 - Optional: `tui` (a desktop view of the queue)
 - Exit: after a night of work the user clears the queue on the phone, and the next morning's lead knows from

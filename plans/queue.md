@@ -49,7 +49,7 @@ and Waiting on you.
 
 ## Stages
 
-1. **Hub** (not started). Items stored on disk in the state dir, keyed by project and the poster's key; the
+1. **Hub** (in progress). Items stored on disk in the state dir, keyed by project and the poster's key; the
    `review` tool in the mod beside `notify` (post or update an item, list the project's items with their seen
    and answered state and the user's last look); the client protocol for the queue (snapshot, changes, seen,
    to the back, done, answer); answers routed to a live session; notifications for decisions and problems, at any hour.
@@ -66,3 +66,4 @@ and Waiting on you.
 
 - 2026-12-05 01:52 Plan written from PLAN.md's entry and the user's answers (decisions 12–16).
 - 2026-12-05 01:55 Decision 17: quiet hours set on the phone, with a count notification at their end.
+- 2026-12-05 02:00 Stage 1 to a worker (`briefs/queue-s1-hub.md`).
