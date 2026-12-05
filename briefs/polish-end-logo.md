@@ -48,4 +48,28 @@ The exit above; lint and tests pass.
 
 ## Steps
 
+Started 03:05.
+
+1. **The logo** (item 25). `crates/claude-app/icons/logo.svg` (white splotch on a terracotta rounded square,
+   the source of `icon.png` and the legacy launcher PNGs), `icons/logo-mark.svg` (the white splotch alone, for
+   the adaptive icon's foreground inside its 66/108 safe zone), `icons/render.sh` (rsvg-convert to
+   `icons/icon.png` and every `gen/android/.../mipmap-*/ic_launcher{,_round,_foreground}.png`), the adaptive
+   background colour in `gen/android/.../values/ic_launcher_background.xml`. Check: the PNGs viewed at 512
+   and at 48 px; the mark reads at 48.
+2. **The home mark.** `ui/index.html` and `ui/style.css`: the home title's dot becomes the logo (inline SVG).
+   Check: the desktop build shows it (or the Note20 in step 4).
+3. **End and start again** (item 24). `src/board.rs` (`SessionView.cwd`, with a test assertion),
+   `ui/index.html`, `ui/transcript.js`, `ui/start.js` (`NewSession.startIn(hub, folder)`: the longest root
+   holding the folder, the hub's default model, `start_session`, then `#start/...` replacing the ended
+   transcript so Back doesn't return to it), `ui/style.css`. The End confirm gets a third button; it is
+   enabled once the hub's roots hold the session's folder (asked when the confirm opens), so End alone stays
+   as it was. The stop goes first; the start only if the stop was accepted. No hub change. Check: lint and
+   tests.
+4. **The Note20.** Build the APK, install on the Note20 against a temp hub with a test session in
+   `/tmp/...`: End alone (as before), End and new (old ends, new opens in the same folder), the launcher icon
+   on the home screen, the home title. Screenshots in `briefs/polish-end-logo/`.
+
+Who builds: me. Step 1 is drawing, which needs judgment by eye rather than a spec, and only steps 2 and 3
+write code (fewer than three), and step 4 is runs.
+
 ## Findings
