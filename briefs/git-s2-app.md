@@ -165,3 +165,16 @@ clean (coder's run). Reviewed. Its notes: two lanes never wait for one commit un
 already awaited always joins that lane), so that test checks a lane opened by a second parent instead, and
 `a_new_tip_joins_an_awaited_lane` covers a tip into an awaited lane; `\ No newline` is a `Note` without the
 `\ `; `Add` has no old number, `Del` no new one.
+
+### Step 2 (coder)
+
+`6c6bcfb`: `Want::GitLog`/`GitCommit`/`GitStatus`/`GitDiff` with matching, `Hubs::git_log` (the open log
+with an epoch), `git_commit`, `git_status`, `git_diff`, `set_git_page`, `git_hub` (paired, connected,
+feature `git`), `GitLogView.machine`, the four Tauri commands; tests
+`git_replies_match_on_everything_they_echo` and `the_repo_log_commits_status_and_diffs_go_through_the_app`
+(page size 3: pages until `more` is false equal one big page; the merge's two down segments; a `more` after
+another log opened comes back `reset`). 738 pass, lint clean (coder's run). Reviewed. Its choices: a first
+page's reply matches whatever tips it names (the request had none); hub refusals come back in `reason`,
+app failures (offline, no `git`, no answer, `superseded`) as errors; a continuation checks the epoch and
+that `held` equals its `skip`, so a doubled request can't add a page twice; `more` on a finished log
+answers empty without asking.
