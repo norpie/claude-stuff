@@ -302,3 +302,4 @@ the worker.
     `serve_with` with a `StartConfig` (`claude_hub::server::start::StartConfig`, public).
   - b1bd033's warning fires only when an effect with no session flushes inline while an app session
     exists, once per process. `claude-tui` has no tracing subscriber yet, so step 2 adds a log file.
+- 14:33 Coder started on step 1 (its worktree under `.claude/worktrees/`, reports to this agent).
