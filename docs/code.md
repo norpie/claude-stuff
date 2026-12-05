@@ -314,7 +314,12 @@
   - `src/board.rs`: every paired hub's sessions folded from `client::Update`s (`Board::apply`), and the rows
     the screen shows (`rows`: sessions not ended, with state and running agents; `ended_count`).
   - `src/hubs.rs`: credentials, one file per hub in `~/.local/share/claude-tui/hubs/<hub id>.json`; `pair`,
-    `load_all`, `connect` (a task per hub writing into the board signal; `Link::reconnect`).
+    `load_all`, `connect` (a task per hub writing into the board signal and `SharedSessions`, and sending the
+    store's retry asks; `Link::reconnect`). `SharedSessions`: the sessions store behind a mutex plus a revision
+    signal `set` after each change (no copy of the store per write).
+  - `src/sessions.rs`: every hub's sessions with agents, conversations (`claude_transcript::Conversation`), open
+    and settled questions, folded from `Update`s; `tree` (the agent tree), `items`, `older`, `head`, `ask_older`
+    and `take_asks` (`OlderAsk::msg` is a `ClientMsg::History`); `Disconnected` frees pending asks.
   - `src/ui.rs`: the screen: title, hub strip, the board on a `virtual_list` with vim keys, the status bar,
     the command palette and key help; line formatting as plain functions.
   - `tests/common/mod.rs`: a temp hub (pairing and mod requests over its socket); `tests/hubs.rs`,

@@ -42,7 +42,8 @@ async fn pair_save_load_and_connect() {
     assert_eq!(listed.status, HubStatus::Connecting);
 
     // The saved token logs in: the board reaches connected.
-    let link = hubs::connect(&shared, clients.remove(0));
+    let sessions = hubs::SharedSessions::new(state(0u64));
+    let link = hubs::connect(&shared, &sessions, clients.remove(0));
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let connected = board

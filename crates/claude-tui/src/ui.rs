@@ -301,11 +301,12 @@ pub fn root(dir: PathBuf) -> View {
     install_theme(Theme::default());
     let board = state(Board::default());
     let shared = hubs::SharedBoard::new(board);
+    let sessions = hubs::SharedSessions::new(state(0u64));
     let (clients, _errors) = hubs::load_all(&dir, &shared);
     let links: Arc<Vec<Link>> = Arc::new(
         clients
             .into_iter()
-            .map(|client| hubs::connect(&shared, client))
+            .map(|client| hubs::connect(&shared, &sessions, client))
             .collect(),
     );
     on_cleanup({

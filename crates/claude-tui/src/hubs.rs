@@ -13,6 +13,7 @@ use tokio::task::JoinHandle;
 use tuidom_ui::Signal;
 
 use crate::board::Board;
+use crate::sessions::Sessions;
 
 /// `$XDG_DATA_HOME/claude-tui/hubs`, else `~/.local/share/claude-tui/hubs`.
 pub fn default_dir() -> PathBuf {
@@ -139,6 +140,46 @@ impl SharedBoard {
     }
 }
 
+/// Every hub's sessions, with the transcripts, and a revision the screen reads to know when they
+/// changed.
+///
+/// The store is large, so it isn't copied into the signal: the signal carries a counter that is
+/// `set` after each change, and readers take the lock. Writes never use `Signal::update`, for the
+/// reason given on [`SharedBoard`].
+#[derive(Clone)]
+pub struct SharedSessions {
+    sessions: Arc<Mutex<Sessions>>,
+    revision: Signal<u64>,
+}
+
+impl SharedSessions {
+    pub fn new(revision: Signal<u64>) -> SharedSessions {
+        SharedSessions {
+            sessions: Arc::new(Mutex::new(Sessions::default())),
+            revision,
+        }
+    }
+
+    /// Changes the store; `f` says whether it changed anything a view shows.
+    pub fn change<R>(&self, f: impl FnOnce(&mut Sessions) -> (bool, R)) -> R {
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let (changed, out) = f(&mut sessions);
+        if changed {
+            self.revision.set(self.revision.get().wrapping_add(1));
+        }
+        out
+    }
+
+    pub fn read<R>(&self, f: impl FnOnce(&Sessions) -> R) -> R {
+        f(&self.sessions.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// The revision, for a screen to depend on.
+    pub fn revision(&self) -> Signal<u64> {
+        self.revision
+    }
+}
+
 /// A running connection to one hub.
 pub struct Link {
     pub hub_id: String,
@@ -155,9 +196,10 @@ impl Link {
     }
 }
 
-/// Spawns the task that keeps `client` connected and folds what it hears into `board`. It ends
+/// Spawns the task that keeps `client` connected and folds what it hears into `board` and
+/// `sessions`, sending the retries the sessions ask for. It ends
 /// after the hub refuses the device. Must run inside a tokio runtime.
-pub fn connect(board: &SharedBoard, mut client: Client) -> Link {
+pub fn connect(board: &SharedBoard, sessions: &SharedSessions, mut client: Client) -> Link {
     let hub_id = client.credentials().hub_id.clone();
     let machine = client.credentials().machine.clone();
     let outbox = client.outbox();
@@ -165,6 +207,8 @@ pub fn connect(board: &SharedBoard, mut client: Client) -> Link {
     board.change(|b| b.add_hub(&hub_id, &machine));
     let task = tokio::spawn({
         let board = board.clone();
+        let sessions = sessions.clone();
+        let outbox = outbox.clone();
         let hub_id = hub_id.clone();
         let kick = Arc::clone(&kick);
         async move {
@@ -180,6 +224,13 @@ pub fn connect(board: &SharedBoard, mut client: Client) -> Link {
                 };
                 let last = matches!(update, Update::Refused { .. });
                 board.change(|b| b.apply(&hub_id, &update, now_ms()));
+                let asks = sessions.change(|s| {
+                    let changed = s.apply(&hub_id, &update);
+                    (changed, s.take_asks(&hub_id))
+                });
+                for ask in asks {
+                    let _ = outbox.send(ask.msg());
+                }
                 if last {
                     return;
                 }
