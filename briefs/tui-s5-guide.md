@@ -301,3 +301,8 @@ Steps 1–6 write code, so a `coder` builds them one at a time; step 7 is runs a
   Backspace go-up went. New: `l`/`h`/Right in the picker, a nested pick `plain/inner`, Backspace above the
   root, `r` reloading, unit tests for `relative` and `entries`. The source implements `FileSource` by hand
   in `async_trait`'s expanded shape (no `async-trait` dependency yet; step 6 adds it).
+- 01:05 Four entries added to `~/repos/tuidom/.plans/ISSUES.md` (git-ignored there, so not committed):
+  `Suggestions` keeps its highlight private and binds only Up/Down/Enter/Esc (Tab, Ctrl-n/p, description
+  matches); `FilePicker`'s selection is private, `FileEntry` has no detail, listings can't be refreshed and
+  Backspace leaves the root; `Table` columns can't grow; the guide's transcript has no word on a
+  selectable transcript (bar for the selection vs bar on user messages).
