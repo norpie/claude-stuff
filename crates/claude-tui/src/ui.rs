@@ -344,6 +344,18 @@ pub fn root(dir: PathBuf) -> View {
         }
     });
 
+    let ticker = tokio::spawn({
+        let sessions = sessions.clone();
+        async move {
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(1));
+            loop {
+                every.tick().await;
+                sessions.change(|s| (s.expire(hubs::now_ms()), ()));
+            }
+        }
+    });
+    on_cleanup(move || ticker.abort());
+
     let tz = Arc::new(TimeZone::system());
     let links_for_session = Arc::clone(&links);
     let session = Session::new(sessions, links_for_session, Arc::clone(&tz));

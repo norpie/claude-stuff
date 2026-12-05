@@ -12,7 +12,7 @@ use tuidom::style::{Color, FlexGap, Length, Overflow, Style};
 use tuidom_components::{KeyHint, KeyHintProps, StatusBar, StatusBarProps};
 use tuidom_ui::{Signal, View, derived, dyn_spans, effect, fragment, state, untracked, view};
 
-use crate::hubs::{Link, SharedSessions};
+use crate::hubs::{self, Link, SharedSessions};
 use crate::sessions::TreeRow;
 use crate::ui::{bold, cell, column, fixed, grow, muted, state_word};
 use crate::viewport::Viewport;
@@ -129,12 +129,14 @@ impl Session {
             vp.set_items(items.unwrap_or_default());
             vp.set_at_start(older == Older::Start);
         }
-        self.ask_older(&target, agent.as_deref());
+        self.ask_older(&target, agent.as_deref(), false);
         self.repaint();
     }
 
-    /// Asks the hub for older rows when the view is near the top and there may be some.
-    fn ask_older(&self, target: &Target, agent: Option<&str>) {
+    /// Asks the hub for older rows when the view is near the top and there may be some. After an
+    /// ask that got no answer, only the user's own move (`user`) asks again, so a dead hub isn't
+    /// asked in a loop.
+    fn ask_older(&self, target: &Target, agent: Option<&str>, user: bool) {
         let wants = self
             .viewport
             .lock()
@@ -144,9 +146,13 @@ impl Session {
             return;
         }
         let ask = self.sessions.change(|s| {
-            let more = s.older(&target.hub_id, &target.session_id, agent) == Older::More;
-            let ask = if more {
-                s.ask_older(&target.hub_id, &target.session_id, agent)
+            let may = match s.older(&target.hub_id, &target.session_id, agent) {
+                Older::More => true,
+                Older::Refused { reason } => user && reason == "no_answer",
+                _ => false,
+            };
+            let ask = if may {
+                s.ask_older(&target.hub_id, &target.session_id, agent, hubs::now_ms())
             } else {
                 None
             };
@@ -236,6 +242,9 @@ impl Session {
             Older::More => String::new(),
             Older::Loading { .. } => "Loading older…".to_string(),
             Older::Start => "Start of the conversation".to_string(),
+            Older::Refused { reason } if reason == "no_answer" => {
+                "Older history didn't come: move up to ask again".to_string()
+            }
             Older::Refused { reason } => format!("Older history unavailable ({reason})"),
         }
     }
@@ -333,7 +342,7 @@ impl Session {
         f(&mut self.viewport.lock().unwrap_or_else(|e| e.into_inner()));
         if let Some(t) = untracked(|| self.open.get()) {
             let agent = untracked(|| self.agent.get());
-            self.ask_older(&t, agent.as_deref());
+            self.ask_older(&t, agent.as_deref(), true);
         }
         self.repaint();
     }

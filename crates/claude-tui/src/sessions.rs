@@ -14,6 +14,9 @@ use claude_transcript::transcript::{
 
 use crate::board::{State, finished, project_name, state_of};
 
+/// How long a request for older rows is waited on.
+const ASK_TIMEOUT_MS: u64 = 20_000;
+
 #[derive(Debug, Clone)]
 struct Session {
     info: SessionInfo,
@@ -24,6 +27,8 @@ struct Session {
     conversations: BTreeMap<Option<String>, Conversation>,
     open: BTreeMap<String, OpenQuestion>,
     settled: BTreeMap<String, Settled>,
+    /// The request for older rows last sent per conversation: its number and when it went out.
+    asked: BTreeMap<Option<String>, (u64, u64)>,
 }
 
 impl Session {
@@ -35,6 +40,7 @@ impl Session {
             conversations: BTreeMap::new(),
             open: BTreeMap::new(),
             settled: BTreeMap::new(),
+            asked: BTreeMap::new(),
         }
     }
 }
@@ -121,11 +127,41 @@ impl Sessions {
     }
 
     /// The requests made while applying `hub_id`'s messages (a retry before another row), to send.
-    pub fn take_asks(&mut self, hub_id: &str) -> Vec<OlderAsk> {
-        self.hubs
-            .get_mut(hub_id)
-            .map(|h| std::mem::take(&mut h.asks))
-            .unwrap_or_default()
+    pub fn take_asks(&mut self, hub_id: &str, now_ms: u64) -> Vec<OlderAsk> {
+        let Some(hub) = self.hubs.get_mut(hub_id) else {
+            return Vec::new();
+        };
+        let asks = std::mem::take(&mut hub.asks);
+        for ask in &asks {
+            if let Some(s) = hub.sessions.get_mut(&ask.session_id) {
+                s.asked.insert(ask.agent_id.clone(), (ask.ask, now_ms));
+            }
+        }
+        asks
+    }
+
+    /// Gives up on requests for older rows that have been out for `ASK_TIMEOUT_MS`: the
+    /// conversation reads `Refused { reason: "no_answer" }`, and a new request is allowed.
+    /// Returns whether any was given up.
+    pub fn expire(&mut self, now_ms: u64) -> bool {
+        let mut changed = false;
+        for hub in self.hubs.values_mut() {
+            for s in hub.sessions.values_mut() {
+                for (agent, conversation) in &mut s.conversations {
+                    let Some(ask) = conversation.asking() else {
+                        continue;
+                    };
+                    let out_since = match s.asked.get(agent) {
+                        Some(&(n, at)) if n == ask => at,
+                        _ => continue,
+                    };
+                    if now_ms.saturating_sub(out_since) >= ASK_TIMEOUT_MS {
+                        changed |= conversation.no_answer(ask, Some("no_answer"));
+                    }
+                }
+            }
+        }
+        changed
     }
 
     /// Starts a request for the conversation's next older page, unless one is out or its start
@@ -135,6 +171,7 @@ impl Sessions {
         hub_id: &str,
         session_id: &str,
         agent_id: Option<&str>,
+        now_ms: u64,
     ) -> Option<OlderAsk> {
         let s = self.hubs.get_mut(hub_id)?.sessions.get_mut(session_id)?;
         let (before, ask) = s
@@ -142,6 +179,7 @@ impl Sessions {
             .entry(agent_id.map(str::to_string))
             .or_default()
             .ask_older()?;
+        s.asked.insert(agent_id.map(str::to_string), (ask, now_ms));
         Some(OlderAsk {
             session_id: session_id.to_string(),
             agent_id: agent_id.map(str::to_string),
@@ -659,10 +697,10 @@ mod tests {
             HUB,
             &snapshot(vec![], vec![row("r3", None, Role::User, "third")]),
         );
-        let ask = s.ask_older(HUB, SESSION, None).unwrap();
+        let ask = s.ask_older(HUB, SESSION, None, 0).unwrap();
         assert_eq!(ask.before.as_deref(), Some("r3"));
         assert!(matches!(s.older(HUB, SESSION, None), Older::Loading { .. }));
-        assert!(s.ask_older(HUB, SESSION, None).is_none());
+        assert!(s.ask_older(HUB, SESSION, None, 0).is_none());
         let older = vec![
             row("r1", None, Role::User, "first"),
             row("r2", None, Role::Assistant, "second"),
@@ -672,7 +710,7 @@ mod tests {
         assert_eq!(ids(&items).len(), 3);
         assert!(matches!(&items[0], Item::Prompt { text, .. } if text == "first"));
         assert_eq!(s.older(HUB, SESSION, None), Older::Start);
-        assert!(s.ask_older(HUB, SESSION, None).is_none());
+        assert!(s.ask_older(HUB, SESSION, None, 0).is_none());
     }
 
     #[test]
@@ -706,14 +744,54 @@ mod tests {
                 vec![queued, row("r2", None, Role::Assistant, "later")],
             ),
         );
-        let first = s.ask_older(HUB, SESSION, None).unwrap();
+        let first = s.ask_older(HUB, SESSION, None, 0).unwrap();
         assert_eq!(first.before.as_deref(), Some("q1"));
         assert!(s.apply(HUB, &page(Some("q1"), vec![], false, Some("unknown_row"))));
-        let asks = s.take_asks(HUB);
+        let asks = s.take_asks(HUB, 0);
         assert_eq!(asks.len(), 1);
         assert_eq!(asks[0].before.as_deref(), Some("r2"));
         assert_ne!(asks[0].ask, first.ask);
-        assert!(s.take_asks(HUB).is_empty());
+        assert!(s.take_asks(HUB, 0).is_empty());
+    }
+
+    #[test]
+    fn an_ask_with_no_answer_is_refused_after_twenty_seconds() {
+        let mut s = connected();
+        s.apply(
+            HUB,
+            &snapshot(vec![], vec![row("r2", None, Role::User, "x")]),
+        );
+        s.ask_older(HUB, SESSION, None, 1_000).unwrap();
+        assert!(!s.expire(20_000), "out for 19 s");
+        assert!(matches!(s.older(HUB, SESSION, None), Older::Loading { .. }));
+        assert!(s.expire(21_000), "out for 20 s");
+        assert_eq!(
+            s.older(HUB, SESSION, None),
+            Older::Refused {
+                reason: "no_answer".into()
+            }
+        );
+        assert!(!s.expire(60_000), "nothing is out any more");
+        assert!(s.ask_older(HUB, SESSION, None, 61_000).is_some());
+    }
+
+    #[test]
+    fn a_retry_ask_is_timed_from_when_it_is_taken() {
+        let mut s = connected();
+        let mut queued = row("q1", None, Role::User, "queued");
+        queued.door = "response".into();
+        s.apply(
+            HUB,
+            &snapshot(
+                vec![],
+                vec![queued, row("r2", None, Role::Assistant, "later")],
+            ),
+        );
+        s.ask_older(HUB, SESSION, None, 0).unwrap();
+        s.apply(HUB, &page(Some("q1"), vec![], false, Some("unknown_row")));
+        assert_eq!(s.take_asks(HUB, 15_000).len(), 1);
+        assert!(!s.expire(30_000), "15 s since the retry");
+        assert!(s.expire(35_000));
     }
 
     #[test]
@@ -723,7 +801,7 @@ mod tests {
             HUB,
             &snapshot(vec![], vec![row("r2", None, Role::User, "x")]),
         );
-        s.ask_older(HUB, SESSION, None).unwrap();
+        s.ask_older(HUB, SESSION, None, 0).unwrap();
         assert!(matches!(s.older(HUB, SESSION, None), Older::Loading { .. }));
         s.apply(
             HUB,
@@ -734,7 +812,7 @@ mod tests {
         );
         assert_eq!(s.older(HUB, SESSION, None), Older::More);
         assert_eq!(s.head(HUB, SESSION).unwrap().state, State::Stale);
-        assert!(s.ask_older(HUB, SESSION, None).is_some());
+        assert!(s.ask_older(HUB, SESSION, None, 0).is_some());
     }
 
     #[test]
@@ -789,7 +867,7 @@ mod tests {
             HUB,
             &snapshot(vec![], vec![row("r2", None, Role::User, "second")]),
         );
-        s.ask_older(HUB, SESSION, None).unwrap();
+        s.ask_older(HUB, SESSION, None, 0).unwrap();
         s.apply(
             HUB,
             &page(

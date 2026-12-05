@@ -247,7 +247,7 @@ pub fn connect(board: &SharedBoard, sessions: &SharedSessions, mut client: Clien
                 board.change(|b| b.apply(&hub_id, &update, now_ms()));
                 let asks = sessions.change(|s| {
                     let changed = s.apply(&hub_id, &update);
-                    (changed, s.take_asks(&hub_id))
+                    (changed, s.take_asks(&hub_id, now_ms()))
                 });
                 for ask in asks {
                     let _ = outbox.send(ask.msg());
