@@ -1566,6 +1566,7 @@ mod tests {
                 started_ms: Some(1),
                 context: None,
                 usage: None,
+                cwd: None,
             },
             first_seen_ms: 1,
             ended_ms: None,

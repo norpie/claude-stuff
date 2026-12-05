@@ -456,6 +456,9 @@ pub struct AgentInfo {
     /// Tokens the agent's own requests used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<TokenUsage>,
+    /// The folder the agent works in: its own (a worktree), else the session's. None from an older mod.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 /// An agent as the hub keeps it.
@@ -924,6 +927,14 @@ pub enum ServerMsg {
         #[serde(default)]
         session_id: Option<String>,
     },
+    /// Answers `ClientMsg::GitLog`, to the sender alone.
+    GitLog(GitLogPage),
+    /// Answers `ClientMsg::GitCommit`, to the sender alone.
+    GitCommit(GitCommitInfo),
+    /// Answers `ClientMsg::GitStatus`, to the sender alone.
+    GitStatus(GitStatusInfo),
+    /// Answers `ClientMsg::GitDiff`, to the sender alone.
+    GitDiff(GitDiffText),
 }
 
 /// A stored prompt image, or why there is none.
@@ -1265,6 +1276,235 @@ pub enum ClientMsg {
     /// After the login: answers a decision, which goes to a session of its project as a prompt.
     /// The hub answers with `ServerMsg::QueueResult`.
     QueueAnswer { item_id: String, text: String },
+    /// After the login: pages the log of the repo a session (or one of its agents) is in. `tips`
+    /// is empty on the first page; later pages send the first page's back with `skip`. `limit`
+    /// defaults to 200, at most 500. The hub answers with `ServerMsg::GitLog`.
+    GitLog {
+        session_id: String,
+        #[serde(default)]
+        agent_id: Option<String>,
+        #[serde(default)]
+        skip: u32,
+        #[serde(default)]
+        tips: Vec<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    /// After the login: asks for a commit's message and files. The hub answers with
+    /// `ServerMsg::GitCommit`.
+    GitCommit {
+        session_id: String,
+        #[serde(default)]
+        agent_id: Option<String>,
+        oid: String,
+    },
+    /// After the login: asks for the uncommitted changes. The hub answers with
+    /// `ServerMsg::GitStatus`.
+    GitStatus {
+        session_id: String,
+        #[serde(default)]
+        agent_id: Option<String>,
+    },
+    /// After the login: asks for one file's diff. The hub answers with `ServerMsg::GitDiff`.
+    GitDiff(GitDiffRef),
+}
+
+/// Which file's diff, in which folder; `ClientMsg::GitDiff` and its reply carry it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitDiffRef {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    pub source: GitDiffSource,
+    /// The commit, for `GitDiffSource::Commit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oid: Option<String>,
+    pub path: String,
+    /// The path before a rename or copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitDiffSource {
+    Commit,
+    Staged,
+    Unstaged,
+    Untracked,
+}
+
+/// A page of a repo's log, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitLogPage {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// The request's `skip`, echoed.
+    #[serde(default)]
+    pub skip: u32,
+    /// The commits the log starts from: send them back to ask the next page.
+    #[serde(default)]
+    pub tips: Vec<String>,
+    /// The work tree's top, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<GitHead>,
+    #[serde(default)]
+    pub commits: Vec<GitCommit>,
+    /// More commits follow this page.
+    #[serde(default)]
+    pub more: bool,
+    /// Set when there is no page: `bad_request`, `unknown_session`, `unknown_agent`, `no_folder`,
+    /// `no_repo`, `no_git`, `unknown_commit`, `timeout`, `too_large` or `git_failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// What HEAD is: the branch it is on (none when detached) and its commit (none in an empty repo).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitHead {
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub oid: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitCommit {
+    pub oid: String,
+    #[serde(default)]
+    pub parents: Vec<String>,
+    pub author: String,
+    #[serde(default)]
+    pub email: String,
+    /// The author time.
+    pub time_ms: u64,
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<GitRefLabel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitRefLabel {
+    pub name: String,
+    pub kind: GitRefKind,
+    /// The local branch HEAD is on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitRefKind {
+    /// A local branch.
+    Branch,
+    /// The remote branch a local one tracks.
+    Remote,
+    Tag,
+    /// A detached HEAD.
+    Head,
+    #[serde(other)]
+    Other,
+}
+
+/// A commit's message and the files it changed against its first parent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitCommitInfo {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// The request's, echoed.
+    pub oid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<GitCommit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub committer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub committer_time_ms: Option<u64>,
+    /// The whole message.
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub files: Vec<GitFile>,
+    /// There were more files than the list holds.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub files_cut: bool,
+    /// Set when there is no commit: as `GitLogPage::reason`, plus `not_found`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitFile {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    /// One letter: A, M, D, R, C, T or U.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub additions: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletions: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
+}
+
+/// The uncommitted changes of a work tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitStatusInfo {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// None when detached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ahead: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind: Option<u32>,
+    #[serde(default)]
+    pub staged: Vec<GitFile>,
+    #[serde(default)]
+    pub unstaged: Vec<GitFile>,
+    #[serde(default)]
+    pub untracked: Vec<GitFile>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub files_cut: bool,
+    /// Set when there is no status: as `GitLogPage::reason`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// One file's diff: the unified diff from the first `@@` on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitDiffText {
+    /// The request, echoed.
+    pub diff: GitDiffRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub text: String,
+    /// The diff's full line count when known.
+    #[serde(default)]
+    pub lines: u32,
+    /// The text was cut short.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
+    /// Set when there is no diff: as `GitLogPage::reason`, plus `not_found`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// The last event a client saw, and the hub run it saw it in.
@@ -1597,6 +1837,7 @@ mod tests {
                 started_ms: None,
                 context: None,
                 usage: None,
+                cwd: None,
             },
             first_seen_ms: 3,
             ended_ms: None,
@@ -2385,5 +2626,169 @@ mod tests {
         let v = serde_json::to_value(&n).unwrap();
         assert_eq!(v["item_id"], "q1");
         assert_eq!(serde_json::from_value::<Notification>(v).unwrap(), n);
+    }
+
+    #[test]
+    fn git_messages_round_trip() {
+        let diff = GitDiffRef {
+            session_id: "s".into(),
+            agent_id: Some("a".into()),
+            source: GitDiffSource::Commit,
+            oid: Some("abc1234".into()),
+            path: "b.txt".into(),
+            old_path: Some("a.txt".into()),
+        };
+        let file = |status: &str, binary: bool| GitFile {
+            path: "b.txt".into(),
+            old_path: (status == "R").then(|| "a.txt".into()),
+            status: status.into(),
+            additions: (!binary).then_some(3),
+            deletions: (!binary).then_some(1),
+            binary,
+        };
+        let commit = GitCommit {
+            oid: "abc1234".into(),
+            parents: vec!["def5678".into()],
+            author: "Me".into(),
+            email: "me@x".into(),
+            time_ms: 5,
+            subject: "feat: x".into(),
+            refs: vec![
+                GitRefLabel {
+                    name: "main".into(),
+                    kind: GitRefKind::Branch,
+                    current: true,
+                },
+                GitRefLabel {
+                    name: "origin/main".into(),
+                    kind: GitRefKind::Remote,
+                    current: false,
+                },
+            ],
+        };
+        let clients = vec![
+            ClientMsg::GitLog {
+                session_id: "s".into(),
+                agent_id: None,
+                skip: 200,
+                tips: vec!["abc1234".into()],
+                limit: Some(100),
+            },
+            ClientMsg::GitCommit {
+                session_id: "s".into(),
+                agent_id: Some("a".into()),
+                oid: "abc1234".into(),
+            },
+            ClientMsg::GitStatus {
+                session_id: "s".into(),
+                agent_id: None,
+            },
+            ClientMsg::GitDiff(diff.clone()),
+        ];
+        for msg in clients {
+            let text = serde_json::to_string(&msg).unwrap();
+            assert_eq!(serde_json::from_str::<ClientMsg>(&text).unwrap(), msg);
+        }
+        let servers = vec![
+            ServerMsg::GitLog(GitLogPage {
+                session_id: "s".into(),
+                agent_id: None,
+                skip: 0,
+                tips: vec!["abc1234".into()],
+                folder: Some("/r".into()),
+                head: Some(GitHead {
+                    branch: Some("main".into()),
+                    oid: Some("abc1234".into()),
+                }),
+                commits: vec![commit.clone()],
+                more: true,
+                reason: None,
+            }),
+            ServerMsg::GitLog(GitLogPage {
+                session_id: "s".into(),
+                agent_id: None,
+                skip: 0,
+                tips: vec![],
+                folder: None,
+                head: None,
+                commits: vec![],
+                more: false,
+                reason: Some("no_repo".into()),
+            }),
+            ServerMsg::GitCommit(GitCommitInfo {
+                session_id: "s".into(),
+                agent_id: None,
+                oid: "abc1234".into(),
+                folder: Some("/r".into()),
+                commit: Some(commit),
+                committer: Some("Me".into()),
+                committer_time_ms: Some(6),
+                message: "feat: x\n\nbody".into(),
+                files: vec![file("R", false), file("M", true)],
+                files_cut: true,
+                reason: None,
+            }),
+            ServerMsg::GitStatus(GitStatusInfo {
+                session_id: "s".into(),
+                agent_id: Some("a".into()),
+                folder: Some("/r".into()),
+                branch: Some("main".into()),
+                oid: Some("abc1234".into()),
+                upstream: Some("origin/main".into()),
+                ahead: Some(1),
+                behind: Some(0),
+                staged: vec![file("A", false)],
+                unstaged: vec![file("M", false)],
+                untracked: vec![file("A", true)],
+                files_cut: false,
+                reason: None,
+            }),
+            ServerMsg::GitDiff(GitDiffText {
+                diff,
+                folder: Some("/r".into()),
+                text: "@@ -1 +1 @@\n-a\n+b\n".into(),
+                lines: 3,
+                cut: true,
+                binary: false,
+                reason: None,
+            }),
+        ];
+        for msg in servers {
+            let text = serde_json::to_string(&msg).unwrap();
+            assert_eq!(serde_json::from_str::<ServerMsg>(&text).unwrap(), msg);
+        }
+    }
+
+    #[test]
+    fn git_fields_are_optional_and_lenient() {
+        let kind: GitRefKind = serde_json::from_value(json!("stash")).unwrap();
+        assert_eq!(kind, GitRefKind::Other);
+        let label: GitRefLabel =
+            serde_json::from_value(json!({"name": "v1", "kind": "tag"})).unwrap();
+        assert!(!label.current);
+        assert!(
+            serde_json::to_value(&label)
+                .unwrap()
+                .get("current")
+                .is_none()
+        );
+        let agent: AgentInfo = serde_json::from_value(json!({
+            "id": "a1", "agent_type": "Explore", "status": "running"
+        }))
+        .unwrap();
+        assert_eq!(agent.cwd, None);
+        assert!(serde_json::to_value(&agent).unwrap().get("cwd").is_none());
+        let msg: ClientMsg =
+            serde_json::from_value(json!({"type": "git_log", "session_id": "s"})).unwrap();
+        assert_eq!(
+            msg,
+            ClientMsg::GitLog {
+                session_id: "s".into(),
+                agent_id: None,
+                skip: 0,
+                tips: vec![],
+                limit: None,
+            }
+        );
     }
 }

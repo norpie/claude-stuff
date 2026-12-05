@@ -512,6 +512,10 @@ impl Client {
             | ServerMsg::Queue(_)
             | ServerMsg::QueueChanged { .. }
             | ServerMsg::QueueResult { .. }
+            | ServerMsg::GitLog(_)
+            | ServerMsg::GitCommit(_)
+            | ServerMsg::GitStatus(_)
+            | ServerMsg::GitDiff(_)
             | ServerMsg::Usage(_) => {}
         }
     }

@@ -893,6 +893,7 @@ mod tests {
                 started_ms: Some(started),
                 context: None,
                 usage: None,
+                cwd: None,
             },
             first_seen_ms: started,
             ended_ms: ended,

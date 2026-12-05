@@ -393,6 +393,7 @@ fn unknown_agent(id: &str, now: u64) -> Agent {
             started_ms: None,
             context: None,
             usage: None,
+            cwd: None,
         },
         first_seen_ms: now,
         ended_ms: None,
@@ -440,6 +441,7 @@ fn merge_agent(old: &Agent, new: AgentInfo, now: u64) -> Agent {
     agent.info.started_ms = new.started_ms.or(agent.info.started_ms);
     agent.info.context = new.context.or(agent.info.context);
     agent.info.usage = new.usage.or(agent.info.usage);
+    agent.info.cwd = new.cwd.or(agent.info.cwd);
     if agent.ended_ms.is_none() && is_final(&agent.info.status) {
         agent.ended_ms = Some(now);
     }
@@ -1538,6 +1540,7 @@ mod tests {
             started_ms: None,
             context: None,
             usage: None,
+            cwd: None,
         }
     }
 
@@ -1691,6 +1694,23 @@ mod tests {
         st.apply(batch("s1", vec![ModEvent::Agent(newer)]), 1003)
             .unwrap();
         assert_eq!(snap(&st)[0].agents[0].info.context, Some(ctx(6000)));
+    }
+
+    #[test]
+    fn agent_update_without_cwd_keeps_the_earlier_one() {
+        let mut st = state();
+        st.hello(hello("s1"), 1000);
+        let mut a = agent("a1", "running");
+        a.cwd = Some("/r/.claude/worktrees/w".into());
+        st.apply(batch("s1", vec![ModEvent::Agent(a)]), 1001)
+            .unwrap();
+        st.apply(
+            batch("s1", vec![ModEvent::Agent(agent("a1", "completed"))]),
+            1002,
+        )
+        .unwrap();
+        let got = &snap(&st)[0].agents[0].info;
+        assert_eq!(got.cwd.as_deref(), Some("/r/.claude/worktrees/w"));
     }
 
     #[test]

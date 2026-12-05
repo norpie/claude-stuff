@@ -773,6 +773,10 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
                 },
             ..
         } => vec![format!("withdrawn {notification_id} {reason}")],
+        ServerMsg::GitLog(_)
+        | ServerMsg::GitCommit(_)
+        | ServerMsg::GitStatus(_)
+        | ServerMsg::GitDiff(_) => Vec::new(),
         ServerMsg::Queue(_) | ServerMsg::QueueChanged { .. } | ServerMsg::QueueResult { .. } => {
             queue_lines(msg, tz)
         }
@@ -1490,6 +1494,7 @@ mod tests {
                 started_ms: None,
                 context: None,
                 usage: None,
+                cwd: None,
             },
             first_seen_ms: T0,
             ended_ms: ended,

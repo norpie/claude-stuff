@@ -201,6 +201,10 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
         | ClientMsg::QueueMark { .. }
         | ClientMsg::QueueOpened
         | ClientMsg::QueueAnswer { .. }
+        | ClientMsg::GitLog { .. }
+        | ClientMsg::GitCommit { .. }
+        | ClientMsg::GitStatus { .. }
+        | ClientMsg::GitDiff(_)
         | ClientMsg::Usage
         | ClientMsg::ToolImage(_) => {
             return Err("bad_message");
@@ -921,6 +925,10 @@ async fn session(
         | ClientMsg::QueueMark { .. }
         | ClientMsg::QueueOpened
         | ClientMsg::QueueAnswer { .. }
+        | ClientMsg::GitLog { .. }
+        | ClientMsg::GitCommit { .. }
+        | ClientMsg::GitStatus { .. }
+        | ClientMsg::GitDiff(_)
         | ClientMsg::Usage
         | ClientMsg::ToolImage(_) => None,
     };

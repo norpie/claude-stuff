@@ -6,7 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 type Any = any
 
-const MOD_VERSION = '0.10.0'
+const MOD_VERSION = '0.11.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -260,6 +260,7 @@ function convertAgent(a: Any, defWindow?: number): Any {
     started_ms: typeof a.startTime === 'number' ? a.startTime : null,
     context: agentContext(a, defWindow),
     usage: agentUsage(a),
+    cwd: a.cwd ?? null,
   }
 }
 
@@ -478,6 +479,7 @@ async function agentSweep($: EngineInterface) {
       a.name,
       a.model,
       a.description,
+      a.cwd,
       a.tokenCount,
       a.contextWindowSize,
       agentUsage(a),
