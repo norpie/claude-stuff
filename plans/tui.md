@@ -1,0 +1,72 @@
+# Plan: `tui`, one TUI for every session (2026-12-05)
+
+PLAN.md's `tui`: every Claude Code session lives in a hidden tmux pane, and one TUI built on tuidom-ui
+orchestrates them all through the hubs.
+
+## Where it starts
+
+- The hub (`crates/claude-hub/`) starts sessions in a tmux session of its own (`tmux_session`, default
+  `claude-hub`) and records each session's `tmux_pane`. Its protocol (`src/protocol.rs`) carries everything the
+  app uses: the board, agent trees, transcripts and history, questions and permission checks, prompts with
+  images, stop and `/clear`, slash commands, projects and starting or resuming a session, notifications, the
+  review queue, git, usage and spend.
+- `claude-hub watch` (`src/watch.rs`) is already a Rust client: `client::pair`, `Credentials` saved to a file,
+  and a connection that reconnects. The TUI can use the same `client` module.
+- tuidom (`~/repos/tuidom`, public on GitHub as `norpie/tuidom`) has the engine, `tuidom-ui`, a component library
+  (lists, markdown and code views, log view, command palette, modals, file picker, fuzzy filter),
+  virtualization, a router and charts. Its tests run headless (`HeadlessRuntime`, `Harness`).
+- The app's decisions (`plans/app.md`) settled how sessions, transcripts and questions are shown; the TUI
+  starts from those.
+
+## Decisions
+
+1. **The exit (PLAN.md).** The user works through the TUI alone for a day, with no session attached directly.
+2. **Own view only (user, 2026-12-05).** The TUI draws everything from the protocol and has no way into the
+   raw tmux pane. Anything the TUI can't do without the pane goes into the protocol.
+3. **All paired hubs (user, 2026-12-05).** It pairs with every machine's hub, as the app does, and shows them
+   on one board.
+4. **First cut (user, 2026-12-05).** The board, live transcripts, answers to questions and permission checks,
+   prompts and stop, and starting a session from a folder. The queue, git, usage and spend come after.
+5. **Location (user, 2026-12-05).** `crates/claude-tui` in this workspace, using `claude-hub`'s protocol and
+   client.
+6. **Transcripts (default, from `app.md` decision 6).** Prompts, replies and agent reports in full. Each tool
+   call is one line (tool, target, ok or failed) that expands to its input and output. Thinking is hidden.
+7. **Keys (default).** Vim-style movement and a command palette for everything else. Every action can be done
+   without the mouse.
+8. **tuidom as a dependency (default).** A git dependency pinned to a revision, so the nix build can fetch it.
+   A change tuidom needs is made in its own repo, and the pin moves after it lands there.
+
+## Stages
+
+Proposed by the lead, 2026-12-05.
+
+1. **Crate, pairing and the board.** `crates/claude-tui` with the tuidom dependency and a nix package. It
+   pairs with a hub from the payload `claude-hub pair` prints, keeps credentials per hub and reconnects, and
+   shows a live board of every session across hubs (project, branch, machine, state, running agents).
+   Headless tests against a temp hub. Exit: on mars, the board shows mars's and jupiter's sessions and follows
+   them live.
+   - [ ] crate, tuidom git dependency, flake package
+   - [ ] pairing and credentials for several hubs
+   - [ ] the board, live
+2. **Transcripts.** A session's agent tree and each agent's transcript (decision 6), virtualized, with history
+   paged in on scroll. Exit: a long multi-agent session reads and scrolls without lag.
+   - [ ] agent tree
+   - [ ] transcript view, expandable tool lines
+   - [ ] history paging
+3. **Acting.** An inbox of open questions and permission checks, each opening in its transcript to be answered
+   there; a prompt box with the `/` command menu; stop and `/clear`; starting a session from a folder and
+   resuming a past one. Exit: the user runs a multi-agent session start to finish from the TUI.
+   - [ ] inbox and answers
+   - [ ] prompts, slash commands, stop, `/clear`
+   - [ ] new session from a folder, resume
+4. **The rest of the app.** The review queue, notifications, the git view, usage and spend. Exit: nothing the
+   user does in the app is missing from the TUI.
+5. **A day through the TUI.** The user works through it alone for a day, and what's missing or wrong is fixed
+   as in `polish`. Exit: decision 1.
+
+## Left open
+
+## Log
+
+- 2026-12-05 12:17 Planned with the user: own view only, every paired hub, a first cut that can run a session,
+  `crates/claude-tui` here. Stages proposed by the lead.

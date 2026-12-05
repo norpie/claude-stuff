@@ -167,9 +167,9 @@ a copy, and upkeep through `/reflect` and `/audit-rules`. Stages in `global.md`.
 ## `tui`: one TUI for every session
 
 Every Claude Code session lives in a hidden tmux pane, and one TUI built on tuidom-ui (`~/repos/tuidom`)
-orchestrates them all through the hubs.
+orchestrates them all through the hubs. Decisions and stages in `tui.md`.
 
-- State: draft
+- State: active
 - Needs: `hub`
 - Optional: `app` (the protocol settled by a first client)
 - Exit: the user works through the TUI alone for a day, with no session attached directly.
