@@ -42,6 +42,46 @@ Nothing yet.
 
 ## Steps
 
-(The worker writes these before any code.)
+How an end runs now: a client's `Action::Stop` is queued in `State::command`, the mod takes it on
+`/mod/poll` (`take_commands`, status `delivered`) and runs `/exit` (`runStop` in
+`plugins/hub/hooks/register.ts`). With background work claude stops at its exit dialog, so `session.end`
+never fires, and the sweep settles the command `lost`/`no_result` after `COMMAND_RESULT_MS` (60 s). The
+hub knows the session's pane from its hello (`tmux_pane`, and `tmux` = `$TMUX`, whose first field is the
+tmux server's socket), so it can see and answer the dialog the way `start.rs` answers the trust dialog.
+
+1. **The hub answers the exit dialog** (`src/server/start.rs`, `src/server/mod.rs`). `Tmux` takes an
+   optional socket (the session's, from `$TMUX`) over the config's. `exit_dialog(pane)`: where the cursor is
+   when the pane shows `Background work is running` with `Exit and stop tasks`, or `None`. `answer_exit`: when
+   the mod takes a `Stop` on `/mod/poll`, a task looks at the session's pane every second while the command
+   is unsettled and the session hasn't ended (at most `COMMAND_RESULT_MS`); on the dialog it moves the
+   cursor Up to "Exit and stop tasks" if it is elsewhere and presses Enter only with it there (three
+   rounds at most). A session with no `tmux_pane`/`tmux` is left as now. Unit tests for `exit_dialog` on the
+   pane captured from claude 2.1.332. Check: lint, `cargo nextest run -p claude-hub`.
+2. **Headless test** (`tests/serve.rs`). The fake tmux gets an exit-dialog mode; a session says hello with a
+   pane and a `$TMUX`, a client sends `Stop`, the test's mod takes it, the hub presses Enter on the
+   dialog with `-S <socket>`, the mod reports done and the end, and the client gets `done`. A second case:
+   the cursor on "Stay" is moved Up before Enter. Check: lint, workspace tests.
+3. **Real check and notes** (`docs/code.md`, this brief). A temp hub (own mod socket, state dir, port), a
+   real claude with this worktree's mod in tmux server `-L hub-exit`, a background `sleep 300`, `stop` from
+   `claude-hub watch`: the command ends `done`, the session ends, the sleep is gone. The five nix packages
+   build. Check: the run's log in the findings.
+
+Who builds: I do. Two steps write code and the rest is runs, under the three-step line for a coder.
 
 ## Findings
+
+- 00:52, claude 2.1.332, a real session in `tmux -L hub-exit` with a background `sleep 300`, `/exit` typed:
+  the pane shows (saved in `/tmp/hub-exit/dialog.txt` during the work)
+
+  ```
+  Background work is running
+  The following will stop when you exit:
+  shell · Sleep for 300 seconds in background
+  ❯ 1. Exit and stop tasks
+    2. Move to background and exit
+    3. Stay
+  Enter to confirm · Esc to cancel
+  ```
+
+  The cursor starts on 1. Enter there ends claude (`Resume this session with:` printed) and the `sleep` is
+  gone. So the dialog can be recognised from the pane: the hub answers it, no fallback state needed.
