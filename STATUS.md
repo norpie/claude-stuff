@@ -34,7 +34,7 @@
 
 ## Next
 
-- `global` stage 2: the shared rules split out of `AGENTS.md` and `LEAD.md` and imported.
+- `global` stage 4: converting tandem and keyboard with `/install-workflow`, with you going through their local rules.
 - `notify2` stage 4, switching over from `claude-notify`, once you've had the notifications on the S24 a while.
 - `usage` stage 4: the backtest, once the readings are in (about 12-06).
 - `desktop` stage 4: whatever you want changed once you've used the window.
@@ -46,7 +46,6 @@
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
 - Restart Claude sessions in this repo that started before 12-05 00:11: they hold the old agent definitions, so their workers aren't limited to coder, chore and triage.
-- `global`: add `programs.claude-workflow.enable = true;` beside `services.claude-usage` in `~/repos/nix/hosts/common/optional/claude-usage.nix`, with the next deploy, to put `workflow-checkin` and `workflow-lock` on PATH.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
 
 - The worktree `.claude/worktrees/approve-import` has uncommitted changes to the install-workflow skill (`approve.py` new); left as it is until you say.
@@ -64,7 +63,7 @@
 - `spend` expected usage and per-session cost: active; stages 1–2 done; its exit is you reading the figures on the phone and in the window after the deploy (`plans/spend.md`)
 - `queue` review queue in the hub and app: active, stages 1–2 (hub, app) done; stage 3 (notes) waits on the deploy (`plans/queue.md`)
 - `git` read-only git log and diffs in the app: active, stages 1–2 done; its exit is you on the S24 after the deploy; decisions 5–7 defaults (`plans/git.md`)
-- `global` one workflow for every repo: active; stage 1 done but for the deploy, stage 2 (shared rules by import) next (`plans/global.md`)
+- `global` one workflow for every repo: active; stages 1–3 done (user-level roles, shared rules by import, `/install-workflow`); stage 4 (tandem and keyboard) needs you (`plans/global.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
 - `setup` workflow and workspace: closed 11-29
