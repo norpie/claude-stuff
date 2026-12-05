@@ -44,6 +44,37 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// Holds `<dir>/.lock` for as long as it lives. Two clients on one device's credentials each
+/// refresh the token the other holds, so only one may run per directory.
+#[derive(Debug)]
+pub struct DirLock {
+    _file: std::fs::File,
+}
+
+/// Creates `dir` and takes its lock, or says another client holds it. The lock goes when the
+/// process ends, however it ends.
+pub fn lock_dir(dir: &Path) -> anyhow::Result<DirLock> {
+    std::fs::create_dir_all(dir).with_context(|| format!("can't create {}", dir.display()))?;
+    let path = dir.join(".lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("can't open {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(DirLock { _file: file }),
+        Err(std::fs::TryLockError::WouldBlock) => bail!(
+            "another claude-tui is using {}: two clients on one device's credentials break each \
+             other's tokens; pair a second device into another --dir",
+            dir.display()
+        ),
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(e).with_context(|| format!("can't lock {}", path.display()))
+        }
+    }
+}
+
 /// The credentials file of a hub; refuses ids that aren't safe in a file name.
 pub fn path_of(dir: &Path, hub_id: &str) -> anyhow::Result<PathBuf> {
     let safe = !hub_id.is_empty()

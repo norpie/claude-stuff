@@ -34,6 +34,7 @@ async fn main() -> anyhow::Result<()> {
     let dir = cli.dir.unwrap_or_else(hubs::default_dir);
     match cli.command {
         Some(Command::Pair { payload, name }) => {
+            let _lock = hubs::lock_dir(&dir)?;
             let name = name.unwrap_or_else(hubs::default_device_name);
             let client = hubs::pair(&dir, &payload, &name).await?;
             println!("paired as {name} with {}", client.credentials().machine);
@@ -51,6 +52,7 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         None => {
+            let _lock = hubs::lock_dir(&dir)?;
             let (_, errors) = hubs::load_credentials(&dir);
             for error in errors {
                 eprintln!("{error}");
