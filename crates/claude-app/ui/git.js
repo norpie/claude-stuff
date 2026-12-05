@@ -372,6 +372,17 @@ const Git = (() => {
     if (L.more && !L.loading && s.scrollHeight - s.scrollTop - s.clientHeight < 1.5 * s.clientHeight) loadMore();
   }
 
+  // Back on a log already shown: the status card is read again, and the log is loaded afresh only
+  // when the repo moved (a failed check counts as moved).
+  async function refreshOnReturn() {
+    const k = L.key;
+    const gen = L.gen;
+    const [st, moved] = await Promise.allSettled([invoke("git_status", args(k)), invoke("git_log_moved", args(k))]);
+    if (gen !== L.gen || !sameKey(k, L.key)) return;
+    if (st.status === "fulfilled") { L.status = st.value; drawStatus(); }
+    if (moved.status !== "fulfilled" || moved.value) loadLog();
+  }
+
   function openLog(p) {
     if (!sameKey(L.key, p.key)) {
       Object.assign(L, { key: p.key, rows: [], more: false, head: null, machine: "", reason: null, error: null, status: null,
@@ -383,6 +394,7 @@ const Git = (() => {
     drawBar();
     if (L.loadedOnce && !L.reload) {
       $("gl-scroll").scrollTop = L.scroll;
+      refreshOnReturn();
       return;
     }
     L.reload = false;

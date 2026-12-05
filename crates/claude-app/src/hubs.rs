@@ -11,7 +11,7 @@ use anyhow::{Context, bail};
 use claude_hub::client::{self, Client, Credentials, Update};
 use claude_hub::pairing::Pairing;
 use claude_hub::protocol::{
-    Action, Answers, ClientMsg, FolderCreated, FolderListing, GitCommitInfo, GitDiffRef,
+    Action, Answers, ClientMsg, FolderCreated, FolderListing, GitCommitInfo, GitDiffRef, GitHead,
     GitStatusInfo, ProjectList, ProjectSessions, QueueMark, ServerMsg, SlashCommandList,
     StartOptions, ToolImageRef,
 };
@@ -85,6 +85,8 @@ struct OpenLog {
     epoch: u64,
     /// The first page's tips; empty until that page has come.
     tips: Vec<String>,
+    /// The first page's HEAD; what `git_log_moved` compares.
+    head: Option<GitHead>,
     held: u32,
     graph: Graph,
     more: bool,
@@ -1012,6 +1014,7 @@ impl Hubs {
             agent_id: agent_id.clone(),
             epoch,
             tips: Vec::new(),
+            head: None,
             held: 0,
             graph: Graph::default(),
             more: false,
@@ -1032,6 +1035,7 @@ impl Hubs {
         };
         let rows = if page.reason.is_none() {
             o.tips = page.tips.clone();
+            o.head = page.head.clone();
             o.held = page.commits.len() as u32;
             o.more = page.more;
             o.graph.add(&page.commits)
@@ -1051,6 +1055,50 @@ impl Hubs {
             reset,
             reason: page.reason,
         })
+    }
+
+    /// Whether the log has moved since its first page was read: true when the open log is another
+    /// one or has no first page yet, when the hub refuses, or when the tips (as a set) or HEAD
+    /// differ. Asks a first page of one commit and leaves the open log alone, so paging goes on.
+    pub async fn git_log_moved(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+        agent_id: Option<String>,
+    ) -> anyhow::Result<bool> {
+        self.git_hub(hub_id)?;
+        let open = {
+            let open = self.git.lock().unwrap();
+            match open.as_ref() {
+                Some(o)
+                    if o.hub_id == hub_id
+                        && o.session_id == session_id
+                        && o.agent_id == agent_id
+                        && !o.tips.is_empty() =>
+                {
+                    Some((o.tips.clone(), o.head.clone()))
+                }
+                _ => None,
+            }
+        };
+        let Some((tips, head)) = open else {
+            return Ok(true);
+        };
+        let want = Want::GitLog {
+            session_id: session_id.to_string(),
+            agent_id,
+            skip: 0,
+            tips: Vec::new(),
+            limit: Some(1),
+        };
+        let ServerMsg::GitLog(page) = self.request(hub_id, want).await? else {
+            bail!("unexpected answer");
+        };
+        if page.reason.is_some() {
+            return Ok(true);
+        }
+        let set = |v: &[String]| v.iter().cloned().collect::<std::collections::BTreeSet<_>>();
+        Ok(set(&page.tips) != set(&tips) || page.head != head)
     }
 
     /// A commit's message and files; a refusal is in the answer's `reason`.

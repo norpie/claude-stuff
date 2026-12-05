@@ -1558,6 +1558,52 @@ async fn a_held_count_survives_an_app_restart_and_waits_for_the_queue() {
     hub.handle.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_log_says_whether_the_repo_moved_since_its_first_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    make_repo(&repo);
+    let (hub, hubs, hub_id) = paired_with_queue(dir.path()).await;
+    let mut hi = hello("g1");
+    hi["cwd"] = json!(repo.to_str().unwrap());
+    hi["repo_root"] = json!(repo.to_str().unwrap());
+    post(&hub.socket, "/mod/hello", hi).await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+    let moved = |session: &'static str| {
+        let hubs = hubs.clone();
+        let hub_id = hub_id.clone();
+        async move { hubs.git_log_moved(&hub_id, session, None).await.unwrap() }
+    };
+
+    hubs.git_log(&hub_id, "g1", None, false).await.unwrap();
+    assert!(!moved("g1").await);
+
+    run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "c3"], 60);
+    assert!(moved("g1").await);
+    hubs.git_log(&hub_id, "g1", None, false).await.unwrap();
+    assert!(!moved("g1").await);
+
+    // A branch at the same commit changes nothing; checking it out moves HEAD.
+    run_git(&repo, &["branch", "other"], 61);
+    hubs.git_log(&hub_id, "g1", None, false).await.unwrap();
+    assert!(!moved("g1").await, "the same tips and HEAD");
+    run_git(&repo, &["checkout", "-q", "other"], 62);
+    assert!(moved("g1").await);
+
+    // A check leaves the open log alone: the next page still continues it.
+    hubs.set_git_page(2);
+    let first = hubs.git_log(&hub_id, "g1", None, false).await.unwrap();
+    assert!(first.more);
+    assert!(!moved("g1").await);
+    let next = hubs.git_log(&hub_id, "g1", None, true).await.unwrap();
+    assert!(!next.reset);
+    assert_eq!((next.from, next.rows.len()), (2, 2));
+
+    // A log that isn't the open one counts as moved.
+    assert!(moved("nope").await);
+    hub.handle.stop().await;
+}
+
 fn run_git(dir: &Path, args: &[&str], time: u64) {
     let date = format!("{} +0000", 1_600_000_000 + time);
     let out = std::process::Command::new("git")

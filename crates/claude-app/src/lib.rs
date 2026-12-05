@@ -241,6 +241,19 @@ async fn git_log(
         .map_err(|e| format!("{e:#}"))
 }
 
+/// Whether the open log's repo has moved since its first page.
+#[tauri::command]
+async fn git_log_moved(
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    session_id: String,
+    agent_id: Option<String>,
+) -> Result<bool, String> {
+    hubs.git_log_moved(&hub_id, &session_id, agent_id)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
 /// A commit's message and files.
 #[tauri::command]
 async fn git_commit(
@@ -469,6 +482,7 @@ pub fn run() {
             prompt_image,
             tool_image,
             git_log,
+            git_log_moved,
             git_commit,
             git_status,
             git_diff,
