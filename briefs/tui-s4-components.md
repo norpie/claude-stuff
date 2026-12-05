@@ -321,3 +321,438 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
   - the agent tree's labels aren't cut at the pane: `general-purpose  Run date and report` runs into the
     transcript beside it with no gap (the old lines were cut two cells short);
   - the answer modal shows the first question's header twice (the title and the bold label).
+- 16:48 Look fixes by the coder (7881e82: the `New folder` modal 46 cells, its input 40, the form's controls
+  their own width; 863ffe8: tree labels cut two cells short of the transcript counting marker and indent, a
+  lone question's header shown once). Headless tests for each (at 120 wide). Checked again in a real terminal
+  at 16:51: a 20-character name shows whole, `Start` is its label's width.
+- **Final checks (16:50, 863ffe8 plus the code map):** lint clean; `cargo nextest run --workspace
+  --no-fail-fast` 935/935 three times; `nix build .#claude-tui` built (`nix/cargo-lock.nix` unchanged: no
+  dependency changed).
+- **Cleanup:** device `tui-s4` (`ceb3e7da`) revoked; `~/repos/tui-s4-scratch` and `~/repos/tui-s4-scratch2`
+  removed with their two leftover hub windows (claude had exited in both; closing them ended the then-empty
+  `claude-hub` tmux session, which the hub makes again on its next start); the private tmux server is gone.
+  The coder's worktree (`agent-a97526c826a6c5623`) is locked by the harness for its agent, so it's left for
+  the lead; its code is identical to this branch.
+- **Line counts after** (`src/*.rs`): lib 16, toasts 59 (new), main 91, slash_menu 153, nav 196 (new),
+  requests 215, answer 220 (326), inbox_ui 267 (290), hubs 320, prompt_ui 388 (376), projects_ui 617 (544),
+  board 783, viewport 819, ui 900 (840), start_ui 1169 (1047), render 1329, session_ui 1403 (1172), sessions
+  1691; total 10636 (10010). Hand drawing went, but key routing, focus helpers and the fields' signal plumbing
+  came in its place; the tests grew from 168 to 181 in `claude-tui` along the way (from 160 at stage 3's end).
+- **The table, row by row:**
+  - y/n confirmations: `ConfirmDialog` (`y`/`n` still work).
+  - answer form: `Modal` with `RadioGroup`, `Checkbox`, `TextInput`, `Button`, in a `Scrollable`.
+  - `/` menu: `Popover` + `List`; not `PopupList`/`FilteredList`/fuzzy (crate-private, ISSUES).
+  - folder browsing: `List`; not `FilePicker` (local only, ISSUES).
+  - model and agent: `SegmentedControl` and `Combobox`.
+  - project list, past sessions, inbox: `Table`.
+  - board: `List`; not `Table` (no per-row tone, ISSUES).
+  - agent tree: `Tree` (labels unstyled, ISSUES).
+  - markdown and code in transcripts: not moved; `MarkdownView`/`CodeView` are scrolling documents, the
+    viewport needs lines (ISSUES).
+  - failures: `Toast`s.
+  - layout: no `Split` (its divider is a tab stop between the panes) or `Tabs`; `Modal` is the `Panel`.
+- **Behaviour that changed** (nothing lost; all listed above per step): the answer form's keys (Tab, Space,
+  arrows; `j`/`k` move focus); the start form starts with Ctrl-s or Enter on `Start` (not Enter on the model);
+  Tab on the session screen walks tree → transcript → box (was a pane swap; `h`/`l` still swap); an ended
+  agent's tree row isn't muted; the `/` menu shows only while the box has the keyboard.
+- **Open:** the tuidom gaps in its ISSUES.md 4-9 (the `nav.rs` scroll workaround depends on the components'
+  node layout and should go when tuidom scrolls on an app-written selection); the inline-flush warning on a
+  screen switch (ISSUES 3) still fires once per run; the stage 3 opens are unchanged.
+
+### Captures, before (`main`) and after (this branch), 160x45, blank lines dropped
+
+Colours, selection fills and the dimmed backdrop behind modals don't show in text captures. The board and
+projects include the user's own sessions (read only).
+
+```
+#### before-board
+ claude-tui  2 sessions  0 ended    1 open question
+ jupiter  connected
+  PROJECT         BRANCH            MACHINE   STATE    NAME
+  claude          main              jupiter   busy     TUI planning
+      worker        TUI stage 4: components                           busy
+      coder         Coder for tui stage 4 step 1                      busy
+> tui-s4-scratch  -                 jupiter   waiting
+  j/k move  Enter open  i inbox  n new session  P projects  : commands  ? keys  q quit
+#### after-board
+ claude-tui  2 sessions  1 ended    1 open question
+ jupiter  connected
+  PROJECT         BRANCH            MACHINE   STATE    NAME
+> claude          main              jupiter   busy     TUI planning
+      worker        TUI stage 4: components                           busy
+  tui-s4-scratch2 -                 jupiter   waiting
+  j/k move  Enter open  i inbox  n new session  P projects  : commands  ? keys  q quit
+#### before-start-browse
+ New session  jupiter  folders
+/home/norpie/repos
+> 99/
+  ads/
+  alice/  main
+  analytical/  main
+  art/  main
+  atv/
+  betting/
+  bus/  main
+  Carbon/  trunk
+  ccns/  main
+  claude/  main
+  codecompanion.nvim/  main
+  completionist/
+  connective-plugin-linux/  main
+  constellation/  main
+  cover/
+  crates/
+  cs2-config/  main
+  cv/  main
+  dataverse/  git
+  dc/
+  dc-backup/
+#### after-start-browse
+ New session  jupiter  folders
+/home/norpie/repos
+99/                                                                                                                                                   
+ads/                                                                                                                                                  
+alice/  main                                                                                                                                          
+analytical/  main                                                                                                                                     
+art/  main                                                                                                                                            
+atv/                                                                                                                                                  
+betting/                                                                                                                                              
+bus/  main                                                                                                                                            
+Carbon/  trunk                                                                                                                                        
+ccns/  main                                                                                                                                           
+claude/  main                                                                                                                                         
+codecompanion.nvim/  main                                                                                                                             
+completionist/                                                                                                                                        
+connective-plugin-linux/  main                                                                                                                        
+constellation/  main                                                                                                                                  
+cover/                                                                                                                                                
+crates/                                                                                                                                               
+cs2-config/  main                                                                                                                                     
+cv/  main                                                                                                                                             
+dataverse/  git                                                                                                                                       
+dc/                                                                                                                                                   
+dc-backup/                                                                                                                                            
+#### before-start-newfolder
+ New session  jupiter  folders
+/home/norpie/repos
+> 99/
+  ads/
+  alice/  main
+  analytical/  main
+  art/  main
+  atv/
+  betting/
+  bus/  main
+  Carbon/  trunk
+  ccns/  main
+  claude/  main
+  codecompanion.nvim/  main
+  completionist/
+  connective-plugin-linux/  main
+  constellation/  main
+  cover/
+  crates/
+  cs2-config/  main
+  cv/  main
+  dataverse/  git
+  dc/
+  dc-backup/
+#### after-start-newfolder
+ New session  jupiter  folders
+/home/norpie/repos
+99/                                                                                                                                                   
+ads/                                                                                                                                                  
+alice/  main                                                                                                                                          
+analytical/  main                                                                                                                                     
+art/  main                                                                                                                                            
+atv/                                                                                                                                                  
+betting/                                                                                                                                              
+bus/  main                                                                                                                                            
+Carbon/  trunk                                                                                                                                        
+ccns/  main                                                                                                                                           
+claude/  main                                                                                                                                         
+codecompanion.nvim/  main                                                                                                                             
+completionist/                                                                                                                                        
+connective-plugin-linux/  main                                                                                                                        
+constellation/  main                                                                                                                                  
+cover/                                                                                                                                                
+crates/                                                                                                                                               
+cs2-config/  main                                                                                                                                     
+cv/  main                                                                                                                                             
+dataverse/  git                                          ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄                                               
+dc/                                                        New folder                                                                                 
+dc-backup/                                                  tui-s4-a-long-name-x                                                                      
+#### before-start-form
+ New session  jupiter  start here
+/home/norpie/repos/tui-s4-scratch
+Model  (j/k, Tab for the other)
+> default
+  opus
+  sonnet
+  haiku
+Agent
+> none
+  chore  (user)
+  coder  (user)
+  investigator-fable  (user)
+  investigator  (user)
+  strategist-opus  (user)
+  strategist  (user)
+  triage  (user)
+  worker  (user)
+  j/k move  Enter in/start  h up  N new folder  s start here  Esc back
+#### after-start-form
+ New session  jupiter  start here
+/home/norpie/repos
+Model
+  default    opus    sonnet    haiku
+Agent
+ none                       ▾
+▄▄▄▄▄▄▄▄▄
+  Start
+▀▀▀▀▀▀▀▀▀
+  j/k move  Enter in/start  h up  N new folder  s start here  Ctrl-s start (form)  Esc back
+#### before-transcript
+ tui-s4-scratch  -  jupiter  waiting
+ Agents                                  Transcript  main  following
+ > main  busy                            Start of the conversation
+   general-purpose  Run date and repor…    You · from tui-s4  16:03
+                                           First reply with a short markdown list of three fruits and a bash code block containing echo hi. Then start
+                                           general-purpose agent that runs date and reports it. Then ask me with AskUserQuestion which colour I like (
+                                           Red and Blue). After I answer, write the answer to answer.txt and stop.
+                                           • Apple
+                                           • Mango
+                                           • Pear
+                                           echo hi
+                                           general-purpose  Run date and report  background
+                                           Colour
+                                           Which colour do you like?
+                                           • Red — Choose red
+                                           • Blue — Choose blue
+                                           Open: Enter to answer
+                                         ▌ general-purpose  Run date and report ✓ Agent "Run date and report" finished
+                                         ▌ Sat Dec  5 04:03:25 PM CET 2026
+                                          Queue a prompt
+  Enter send  Alt-Enter new line  Esc leave  Tab complete
+#### after-transcript
+ tui-s4-scratch2  -  jupiter  waiting
+ Agents                                  Transcript  main  following
+ ▾ main  busy                            Start of the conversation
+     general-purpose  Run date and report  You · from tui-s4  16:43
+                                           First reply with a short markdown list of three fruits and a bash code block containing echo hi. Then start
+                                           general-purpose agent that runs date and reports it. Then ask me with AskUserQuestion which colour I like (
+                                           Red and Blue). After I answer, write the answer to answer.txt and stop.
+                                           • Apple
+                                           • Mango
+                                           • Pear
+                                           echo hi
+                                           general-purpose  Run date and report  background
+                                           Colour
+                                           Which colour do you like?
+                                           • Red — Red
+                                           • Blue — Blue
+                                           Open: Enter to answer
+                                         ▌ general-purpose  Run date and report ✓ Agent "Run date and report" finished
+                                         ▌ Output of date:
+                                         ▌
+                                         ▌ Sat Dec  5 04:43:16 PM CET 2026
+                                          Queue a prompt
+  Enter send  Alt-Enter new line  Esc leave  Tab complete
+#### before-inbox
+ Inbox  1 open question
+> jupiter    tui-s4-scratch   main         Colour: Which colour do you like?                                                                          
+  j/k move  Enter open  Esc board  ? keys
+#### after-inbox
+ Inbox  1 open question
+Machine    │ Project          │ Agent        │ Question                                                     │ Age
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+jupiter    │ tui-s4-scratch2  │ main         │ Colour: Which colour do you like?                            │ now
+  j/k move  Enter open  Esc board  ? keys
+#### before-answer
+ tui-s4-scratch  -  jupiter  waiting
+ Agents                                  Transcript  main  line 1/21
+ > main  busy                            Start of the conversation
+   general-purpose  Run date and repor…    You · from tui-s4  16:03
+                                           First reply with a short markdown list of three fruits and a bash code block containing echo hi. Then start
+                                           general-purpose agent that runs date and reports it. Then ask me with AskUserQuestion which colour I like (
+                                           Red and Blue). After I answer, write the answer to answer.txt and stop.
+                                           • Apple
+                                           • Mango
+                                           • Pear
+                                           echo hi
+                                           general-purpose  Run date and report  background
+                                         ▌ Colour
+                                         ▌ Which colour do you like?
+                                         ▌ • Red — Choose red
+                                         ▌ • Blue — Choose blue
+                                         ▌ Open: Enter to answer
+                                           general-purpose  Run date and report ✓ Agent "Run date and report" finished
+                                           Sat Dec  5 04:03:25 PM CET 2026
+                                         Colour
+                                         Which colour do you like?
+                                         > ( ) Red  Choose red
+                                           ( ) Blue  Choose blue
+                                           ( ) Other
+#### after-answer
+ tui-s4-scratch2  -  jupiter  waiting
+ Agents                                  Transcript  main  line 1/23
+ ▾ main  busy                            Start of the conversation
+     general-purpose  Run date and report  You · from tui-s4  16:43
+                                           First reply with a short markdown list of three fruits and a bash code block containing echo hi. Then start
+                                           general-purpose agent that runs date and reports it. Then ask me with AskUserQuestion which colour I like (
+                                           Red and Blue). After I answer, write the answer to answer.txt and stop.
+                                           • Apple
+                                           • Mango
+                                           • Pear
+                                           echo hi
+                                           general-purpose  Run date and report  background
+                                         ▌ Colour
+                                         ▌ Wh▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+                                         ▌ •   Colour
+                                         ▌ •   Colour
+                                         ▌ Op  Which colour do you like?
+                                               ( ) Red  Red
+                                           ge  ( ) Blue  Blue                                                      hed
+                                           Ou  ( ) Other
+                                               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+                                           Sa                              Send answer
+                                               ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                             ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+#### before-slash
+ tui-s4-scratch  -  jupiter  idle
+ Agents                                  Transcript  main  line 1/25
+ > main  idle                            Start of the conversation
+   general-purpose  Run date and repor…    You · from tui-s4  16:03
+                                           First reply with a short markdown list of three fruits and a bash code block containing echo hi. Then start
+                                           • Apple
+                                           • Mango
+                                           • Pear
+                                           echo hi
+                                           general-purpose  Run date and report  background
+                                         ▌ Colour
+                                         ▌ Which colour do you like?
+                                         ▌ • Red — Choose red
+                                         ▌ • Blue — Choose blue
+                                         ▌ → Blue
+                                         ▌ Answered · from tui-s4
+                                         ▌ Sent
+                                           general-purpose  Run date and report ✓ Agent "Run date and report" finished
+                                           Sat Dec  5 04:03:25 PM CET 2026
+                                           ✓ Write  answer.txt
+                                           I wrote "Blue" to answer.txt. The agent's date output was Sat Dec  5 04:03:25 PM CET 2026.
+                                         > /context  Show what fills the context
+                                           /install-workflow  Installs the lead-and-workers workflow in the current repo, or converts a repo's old cop
+                                           /code-review  Review the current diff, or a PR number/branch/path target, for correctness bugs (plus broken
+#### after-slash
+ tui-s4-scratch2  -  jupiter  idle
+ Agents                                  Transcript  main  line 1/29
+ ▾ main  idle                            Start of the conversation
+     general-purpose  Run date and report  You · from tui-s4  16:43
+                                           First reply with a short markdown list of three fruits and a bash code block containing echo hi. Then start
+                                           general-purpose agent that runs date and reports it. Then ask me with AskUserQuestion which colour I like (
+                                           Red and Blue). After I answer, write the answer to answer.txt and stop.
+                                           • Apple
+                                           • Mango
+                                           • Pear
+                                           echo hi
+                                           general-purpose  Run date and report  background
+                                         ▌ Colour
+                                         ▌ Which colour do you like?
+                                         ▌ • Red — Red
+                                         ▌ • Blue — Blue
+                                         ▌ → Blue
+                                         ▌ Answered · from tui-s4
+                                         ▌ Sent
+                                           general-purpose  Run date and report ✓ Agent "Run date and report" finished
+                                           Output of date:
+                                           Sat Dec  5 04:43:16 PM CET 2026
+                                           ✓ Write  answer.txt
+                                           I wrote "Blue" to answer.txt. The agent also finished: date returned Sat Dec  5 04:43:16 PM CET 2026.
+#### before-confirm
+ tui-s4-scratch  -  jupiter  idle
+ Agents                                  Transcript  main  line 1/25
+ > main  idle                            Start of the conversation
+   general-purpose  Run date and repor…    You · from tui-s4  16:03
+                                           First reply with a short markdown list of three fruits and a bash code block containing echo hi. Then start
+                                           • Apple
+                                           • Mango
+                                           • Pear
+                                           echo hi
+                                           general-purpose  Run date and report  background
+                                         ▌ Colour
+                                         ▌ Which colour do you like?
+                                         ▌ • Red — Choose red
+                                         ▌ • Blue — Choose blue
+                                         ▌ → Blue
+                                         ▌ Answered · from tui-s4
+                                         ▌ Sent
+                                           general-purpose  Run date and report ✓ Agent "Run date and report" finished
+                                           Sat Dec  5 04:03:25 PM CET 2026
+                                           ✓ Write  answer.txt
+                                           I wrote "Blue" to answer.txt. The agent's date output was Sat Dec  5 04:03:25 PM CET 2026.
+                                          Message the session
+                                         End the session? y/n
+  j/k move  Enter expand/answer  i message  s stop  Tab pane  Esc board  ? keys
+#### after-confirm
+ tui-s4-scratch2  -  jupiter  idle
+ Agents                                  Transcript  main  line 1/29
+ ▾ main  idle                            Start of the conversation
+     general-purpose  Run date and report  You · from tui-s4  16:43
+                                           First reply with a short markdown list of three fruits and a bash code block containing echo hi. Then start
+                                           general-purpose agent that runs date and reports it. Then ask me with AskUserQuestion which colour I like (
+                                           Red and Blue). After I answer, write the answer to answer.txt and stop.
+                                           • Apple
+                                           • Mango
+                                           • Pear
+                                           echo hi
+                                           general-purpose  Run date and report  background
+                                         ▌ Colour
+                                         ▌ Which colour do you like?
+                                         ▌ • Red — Red            ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+                                         ▌ • Blue — Blue            End the session?
+                                         ▌ → Blue
+                                         ▌ Answered · from tui-s4   claude exits in its pane.
+                                         ▌ Sent
+                                                                          ▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄
+                                           general-purpose  Run da          Cancel      End    te and report" finished
+                                           Output of date:                ▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀
+                                                                  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                           Sat Dec  5 04:43:16 PM CET 2026
+#### before-projects
+ Projects
+> claude               claude                   32 sessions  1 live   now
+  tui-s4-scratch       tui-s4-scratch           1 sessions   1 live   now
+  ky-asset-management  dc/ky-group/ky-asset-ma… 1 sessions            1h
+  tandem               Leonida/tandem           18 sessions           1h
+  tuidom               tuidom                   9 sessions            1h
+  keyboard             keyboard                 1 sessions            16h
+  dc                   dc                       11 sessions           16h
+  ky-bi                dc/ky-group/ky-bi        1 sessions            18h
+  dc-utils-extended    dc/mods/dc-utils-extend… 1 sessions            40h
+  nix                  nix                      17 sessions           47h
+  atv                  atv                      1 sessions            47h
+  Leonida              Leonida                  5 sessions            6d
+  nixpkgs              nixpkgs                  2 sessions            6d
+  llama.cpp            llama.cpp                2 sessions            7d
+  j/k move  Enter open  n new session here  r reload  Esc back
+#### after-projects
+ Projects
+Project              │ Path                     │ Sessions     │ Live     │ Last
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+claude               │ claude                   │ 32 sessions  │ 1 live   │ now
+tui-s4-scratch2      │ tui-s4-scratch2          │ 1 sessions   │ 1 live   │ now
+tui-s4-scratch       │ tui-s4-scratch           │ 1 sessions   │          │ 39m
+ky-asset-management  │ dc/ky-group/ky-asset-ma… │ 1 sessions   │          │ 1h
+tandem               │ Leonida/tandem           │ 18 sessions  │          │ 1h
+tuidom               │ tuidom                   │ 9 sessions   │          │ 2h
+keyboard             │ keyboard                 │ 1 sessions   │          │ 16h
+dc                   │ dc                       │ 11 sessions  │          │ 17h
+ky-bi                │ dc/ky-group/ky-bi        │ 1 sessions   │          │ 19h
+dc-utils-extended    │ dc/mods/dc-utils-extend… │ 1 sessions   │          │ 41h
+nix                  │ nix                      │ 17 sessions  │          │ 2d
+atv                  │ atv                      │ 1 sessions   │          │ 2d
+Leonida              │ Leonida                  │ 5 sessions   │          │ 6d
+nixpkgs              │ nixpkgs                  │ 2 sessions   │          │ 6d
+llama.cpp            │ llama.cpp                │ 2 sessions   │          │ 7d
+  j/k move  Enter open  n new session here  r reload  Esc back
+```
