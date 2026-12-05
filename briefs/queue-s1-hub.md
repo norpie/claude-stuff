@@ -212,3 +212,12 @@ Builders: steps 1 to 6 write code, so a `coder` builds them, resumed per step in
 with me (runs).
 
 ## Findings
+
+### Step 1 (coder), 02:05
+
+`ea84366`: the wire types as specified, with tests; forced edits in `clients.rs` (new client messages in
+the login matches, ignored after it), `client.rs` (`note()`), `watch.rs` (prints nothing yet), `state.rs`
+(`item_id: None`) and the app's `notifications.rs` (`Review` shown as `notify`). 634 tests pass, lint clean
+(coder's run). Reviewed. Its choices: `normalize_remote` gives `None` for a remote with no host or path
+(`file:///x/r`, a bare path), so those fall back to the path id; `user:pw@` stripped too; a port dropped
+only when all digits.
