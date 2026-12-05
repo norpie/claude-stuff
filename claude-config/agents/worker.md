@@ -19,7 +19,12 @@ Read `AGENTS.md` and the shared rules it imports (`~/.claude/workflow/RULES.md`)
 bind you. You may be in a worktree under `.claude/worktrees/`: there, paths that leave the repo must be written in full.
 
 Work from the brief file you are given; keep your findings, decisions and results in it as you go, so that someone
-else can pick the work up from it and a context compaction loses nothing you would have to re-run. Before reporting, stop every process you started (daemons and servers from live runs), by PID. Commit in logical pieces on your branch. Lint before each commit. Message the lead
+else can pick the work up from it and a context compaction loses nothing you would have to re-run. Before reporting, stop every process you started (daemons and servers from live runs, temp hubs and
+test sessions) by the PID you saved when starting it, then check `ps -eo pid,cmd` for any left from your temp
+directories. Before changing a setting on a shared device (a screen timeout, do-not-disturb, an app's
+permission), read and record its value in the brief, and set it back before reporting. (claude, 12-04 and
+12-05: two workers reported nothing running and left a temp server up; another set the test phone's screen
+timeout without recording the old value, so it couldn't be restored.) Commit in logical pieces on your branch. Lint before each commit. Message the lead
 with `SendMessage` to `main`. Finish
 with a short report: what works, the commits, the tests and runs and their results, and what is still open.
 
