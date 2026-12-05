@@ -336,27 +336,41 @@
   - `src/requests.rs`: pure; `Requests` per hub over `claude_transcript::starts::Want`: `ask` (deduped while
     waiting, optionally while fresh), `apply` (by `Want::answered_by`), `expire`, `lost`, `get` ->
     `Reply::{Waiting, Answered, Failed}`.
-  - `src/answer.rs`: pure; `answer_of` (the app's rule for one question's answer) and `AnswerForm` (the cursor
-    over each question's options, its `Other` and `Send`; `toggle`, `answers`).
-  - `src/inbox_ui.rs`: the inbox screen (`Inbox`: one line per open question across hubs; Enter opens it in
-    its transcript through `Session::show_question`), `age_text`, `questions_text` (the board title's count).
+  - `src/nav.rs`: helpers over tuidom's components. `vim_move` (`j`/`k`/`g`/`G`, Ctrl-d/u over a selection);
+    `scroll_row_into_view`/`scroll_wrapped` (a workaround: `List`, `Table` and `Tree` don't scroll to a
+    selection the app writes, so this scrolls their container, the frame's tallest child); `reveal` (scrolls a
+    container to show a focused node; `Scrollable` doesn't); `within`, `focus_in`, `focus_wrapped` (focus the
+    component under a wrapper box). Each screen's component sits in a wrapper with its own `NodeRef`: a ref
+    shared by two `match` arms loses the new arm's node.
+  - `src/toasts.rs`: `Toasts` (`fail`, `info`), filled by `ToastsFill` under the root's `Toaster`; failures that
+    used to be drawn inline (not sent, nothing running, a failed start, a folder not made) are toasts.
+  - `src/answer.rs`: pure; `answer_of` (the app's rule for one question's answer) and `AnswerForm` (each
+    question's picks, `Other` and its text: `pick_one`, `set_picked`, `set_other_on`, `set_other_text`,
+    `answers`), written by the answer modal's fields.
+  - `src/inbox_ui.rs`: the inbox screen (`Inbox`: a `Table` of open questions across hubs, `columns`,
+    `cell_text`; Enter opens it in its transcript through `Session::show_question`), `age_text`,
+    `questions_text` (the board title's count).
   - `src/slash_menu.rs`: pure; the `/` menu: `query_of` (the text after `/` while it has no space), `rank` (prefix,
     word start after `-` `:` `_`, contained, letters in order, then description; ties in list order; at most 8),
-    `line`.
+    `line`. (tuidom's own fuzzy ranking is crate-private.)
   - `src/prompt_ui.rs`: `PromptBox`: the box's text, a draft per hub, session and agent (`switch`), `send_text`
     (a prompt, or a note on an agent) and `act` (any action: `sending_command`, `Links::send`, `command_not_sent`;
     ids `tui-<ms>-<n>`), `ensure_commands` (asks the hub for the slash list once, again after 30 s on a failure or
-    `unsupported`), `menu`/`Menu`, and `key` (Esc, Enter, Tab, Up/Down, Ctrl-n/p, run from the root key handler
-    through `Session::prompt_key` before the input's own default, with `prevent_default`).
+    `unsupported`), `menu`/`Menu` (drawn by `session_ui.rs` as an untrapped `Popover` above the box holding a
+    `List` bound to the menu's selection, only while the box has the keyboard), and `key` (Esc, Enter, Tab,
+    Up/Down, Ctrl-n/p, run from the root key handler through `Session::prompt_key` before the input's own
+    default, with `prevent_default`). `has_focus` is the focused node under the box's wrapper.
   - `src/start_ui.rs`: the start screen (`Starter`; `n` on the board, palette `New session`): `Stage` hub, root,
-    folder browser (`folder_rows`, `join`, `parent`; `N` types a name and sends `CreateFolder`), form (model and
-    agent lists) and this client's starts under it (`state_text`). `drive` is an effect that asks for the roots and
-    the folder once, picks a lone root, notes a made folder and opens the session of a watched start once it is
-    `ready` and `on_board` (either order). `send_start` is shared with the project list; `begin_at` opens it in a
-    folder.
+    folder browser (a `List` each; `folder_rows`, `join`, `parent`; `N` opens a `New folder` `Modal` with a
+    `TextInput` and sends `CreateFolder`), form (a `SegmentedControl` for the model, a `Combobox` for the agent, a
+    `Start` button; Ctrl-s starts from any of them) and this client's starts under it (`state_text`). `drive` is an
+    effect that asks for the roots and the folder once, picks a lone root, toasts a made folder or a failed start
+    and opens the session of a watched start once it is `ready` and `on_board` (either order). `send_start` is
+    shared with the project list; `begin_at` opens it in a folder.
   - `src/projects_ui.rs`: the project list (`Projects`; `P`, palette `Projects`): every connected hub's known
-    projects in one list (machine column when more than one hub), Enter lists the past sessions (`live` opens,
-    another resumes through `Starter::send_start`), `n` opens the start form in that folder.
+    projects in one `Table` (`project_columns`, `project_cells`; machine column when more than one hub), Enter
+    lists the past sessions in another (`past_columns`, `past_cells`; `live` opens, another resumes through
+    `Starter::send_start`), `n` opens the start form in that folder.
   - `src/render.rs`: pure; an `Item` as styled lines at a width (`item_lines(item, width, expanded, tz)`, no blank
     line before or after) and `markdown_lines(text, width)` (pulldown-cmark: headings, inline styles, code blocks,
     lists, task boxes, quotes, rules, tables, raw HTML as text). Wrapping breaks long words and counts wide glyphs.
@@ -368,19 +382,24 @@
     at a time through an item taller than the view), `first`/`last`, `half_down`/`half_up`, `toggle`,
     `wants_older`, `total_lines`, `top_line`, `following`. `up` leaves following; `select_id` selects an item
     and puts it at the top (leaving following); `reveal_selected` brings the selected item on screen.
-  - `src/ui.rs`: the screen: title, hub strip, the board on a `virtual_list` with vim keys, the status bar,
-    the command palette and key help; line formatting as plain functions. The board's selection is a line key
-    (hub, session, agent) with the last index as the fallback; Enter opens the session (or the agent) on the
-    session screen, through a `match` on `Session::open`.
-  - `src/session_ui.rs`: the session screen (`Session`): head line, the agent tree (40 cells) and the
-    transcript pane, each drawn as plain lines of spans over the pane's measured height; the `Viewport` is fed
-    on every store revision, agent switch and resize (a new agent starts a fresh viewport) and asks the hub
-    for older rows through the hub's `Link.outbox` when `wants_older()` and `Older::More`. Keys: Tab/h/l focus,
-    j/k/g/G (tree: switch agent; transcript: viewport), Ctrl-d/u, Enter or Space to expand, Esc/q/Backspace back.
-    Rule: no signal read or write while the store or viewport mutex is held. The answer panel (Enter or `a` on an
-    open question) is drawn under the transcript: one line per option, `Other` and `Send answer`; the form
-    is kept per question while the session is open; it closes itself when the question is no longer open.
-    `Other`'s text is edited by the key handler itself (no `TextInput`).
+  - `src/ui.rs`: the screen, inside a `Toaster`: title, hub strip, the board on a `List` (rows drawn with their
+    tone; vim keys through `nav`), the status bar, the command palette and key help; line formatting as plain
+    functions. `j`/`k` are added to the document's `FocusKeys`, so they move focus in forms; the root handler
+    takes them first on lists. The board's selection is a line key (hub, session, agent) with the last index as
+    the fallback; Enter (the List's `on_activate`) opens the session (or the agent) on the session screen,
+    through a `match` on `Session::open`. The root key handler leaves every key to an open dialog or modal
+    (only `y`/`n` on the confirmation), then the prompt box, then the screen's own `key`.
+  - `src/session_ui.rs`: the session screen (`Session`): head line, the agent `Tree` (ids `main` and agent ids,
+    kept expanded; its `selected` and `agent` follow each other) and the transcript pane (a focusable box drawn
+    as plain lines of spans over its measured height), then the prompt box: three focus stops, Tab between them,
+    `h`/`l` to the tree or transcript, `Pane` following the document's focus. The `Viewport` is fed on every
+    store revision, agent switch and resize (a new agent starts a fresh viewport) and asks the hub for older
+    rows through the hub's `Link.outbox` when `wants_older()` and `Older::More`. Keys: j/k/g/G (tree: switch
+    agent; transcript: viewport), Ctrl-d/u, Enter or Space to expand, Esc/q/Backspace back. Rule: no signal read
+    or write while the store or viewport mutex is held. Enter or `a` on an open question opens the answer
+    `Modal` (`RadioGroup` or `Checkbox`es per question, a `TextInput` for `Other`, `Send answer`; in a
+    `Scrollable`); the form is kept per question while the session is open, and the modal closes itself when
+    the question is no longer open. `C`/`E` ask in a `ConfirmDialog`.
   - `tests/common/mod.rs`: a temp hub (pairing and mod requests over its socket, the hub's history fixtures
     placed under it, `ask` holding a question open the way the mod does); `tests/hubs.rs`, `tests/board.rs`
     (headless `Harness` against one and two temp hubs), `tests/session.rs` (opening a session, the tree, live
