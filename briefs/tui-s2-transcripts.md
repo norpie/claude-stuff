@@ -213,3 +213,9 @@ the worker.
     an item's neighbours.
   - An open question reads "Open: answering from here comes later" in `--warning`.
   - Not covered: tool images, and `[Image: path]` chips in prompts, which show as text.
+- Step 4 done by the coder (145202e, `viewport.rs`). 77 claude-tui tests pass (17 new). With 5,000 items,
+  appending one and then `set_items` plus `visible()` took 5.6-6 ms in a debug build. Moving onto an
+  item taller than the view shows its start when moving down and its end when moving up.
+  `wants_older()` is `!at_start && top_line <= height`; `set_at_start` is fed from `Older::Start` in
+  step 5. Its cache holds `Rc` lines, which makes `Viewport` `!Send`, so step 5 switches them to `Arc`
+  (the view's closures must be `Send + Sync`).
