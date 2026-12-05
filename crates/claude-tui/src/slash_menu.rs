@@ -17,8 +17,9 @@ pub fn item(c: &SlashCommand) -> MenuItem {
     } else {
         c.plugin.as_deref().unwrap_or("")
     };
+    let description = c.description.lines().next().unwrap_or("");
     MenuItem::new(format!("/{}", c.name))
-        .hint(format!("{}  {tag}", c.description).trim_end().to_string())
+        .hint(format!("{description}  {tag}").trim_end().to_string())
 }
 
 #[cfg(test)]
@@ -43,6 +44,15 @@ mod tests {
         assert_eq!(query_of("/ping\n"), None);
         assert_eq!(query_of("hello"), None);
         assert_eq!(query_of(""), None);
+    }
+
+    #[test]
+    fn only_the_first_line_of_a_description_is_listed() {
+        let row = item(&cmd(
+            "claude-api",
+            "Build apps\nTRIGGER when: code imports sdk",
+        ));
+        assert_eq!(row.hint, "Build apps");
     }
 
     #[test]

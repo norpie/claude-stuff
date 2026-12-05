@@ -19,7 +19,7 @@ use tuidom_components::{
     Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, MenuItem,
     Modal, ModalProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps, StatusBar,
     StatusBarProps, Suggestions, SuggestionsProps, TextArea, TextAreaProps, TextInput,
-    TextInputProps, Tree, TreeNode, TreeProps,
+    TextInputProps, Tree, TreeNode, TreeProps, accent_bar,
 };
 use tuidom_ui::{
     Derived, NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount,
@@ -1205,41 +1205,45 @@ impl Session {
                         },
                     },
                     box {
-                        ref: prompt_wrap,
                         style: panel_area(),
-                        on_focus: move |_| box_focused.set(true),
-                        on_blur: move |_| box_focused.set(false),
-                        TextArea {
-                            value: text,
-                            rows: 1,
-                            max_rows: 6,
-                            placeholder: placeholder.get(),
-                            submit_on_enter: !menu_open.get(),
-                            on_submit: move |_| {
-                                answer_host.get().expect("the screen handle is set").send_from_box()
-                            },
+                        box {
+                            ref: prompt_wrap,
+                            style: panel_area(),
+                            on_focus: move |_| box_focused.set(true),
+                            on_blur: move |_| box_focused.set(false),
+                            TextArea {
+                                value: text,
+                                rows: 1,
+                                max_rows: 6,
+                                placeholder: placeholder.get(),
+                                submit_on_enter: !menu_open.get(),
+                                on_submit: move |_| {
+                                    answer_host.get().expect("the screen handle is set").send_from_box()
+                                },
+                                style: prompt_bar(),
                             error: box_error.get(),
-                            footer: view! { FactLine { facts: box_facts.get() } },
-                        },
-                        Suggestions {
-                            items: menu_items.get(),
-                            query: query.get(),
-                            open: menu_open.get(),
-                            anchor: prompt_wrap,
-                            input: prompt_wrap,
-                            on_choose: move |i: usize| {
-                                answer_host
-                                    .get()
-                                    .expect("the screen handle is set")
-                                    .choose_command(&menu.get(), i)
+                                footer: view! { FactLine { facts: box_facts.get() } },
                             },
-                            on_dismiss: move |()| dismissed.set(Some(text.get())),
+                            Suggestions {
+                                items: menu_items.get(),
+                                query: query.get(),
+                                open: menu_open.get(),
+                                anchor: prompt_wrap,
+                                input: prompt_wrap,
+                                on_choose: move |i: usize| {
+                                    answer_host
+                                        .get()
+                                        .expect("the screen handle is set")
+                                        .choose_command(&menu.get(), i)
+                                },
+                                on_dismiss: move |()| dismissed.set(Some(text.get())),
+                            },
                         },
-                    },
-                    match bar_kind.get() {
-                        0 => { session_bar(place, 0) },
-                        1 => { session_bar(place, 1) },
-                        _ => { session_bar(place, 2) },
+                        match bar_kind.get() {
+                            0 => { session_bar(place, 0) },
+                            1 => { session_bar(place, 1) },
+                            _ => { session_bar(place, 2) },
+                        },
                     },
                 },
                 Modal {
@@ -1398,6 +1402,14 @@ fn panel_area() -> Style {
     let mut style = Style::new();
     style.flex_shrink(0.0);
     style.flex_direction(tuidom::style::FlexDirection::Column);
+    style
+}
+
+/// The prompt box's bar, drawn focused or not; the cursor alone shows focus.
+fn prompt_bar() -> Style {
+    let mut style = Style::new();
+    style.border(accent_bar());
+    style.border_color(Color::var("--ring"));
     style
 }
 

@@ -1,0 +1,106 @@
+mod common;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use claude_tui::{hubs, ui};
+use tuidom::event::KeyCode;
+use tuidom_ui::testing::Harness;
+
+const HEIGHT: u16 = 30;
+
+async fn pair_with(dir: &Path, hub: &common::TempHub) {
+    drop(
+        hubs::pair(dir, &hub.payload().await, "tui@test")
+            .await
+            .unwrap(),
+    );
+}
+
+fn mount(dir: &Path, width: u16) -> Harness {
+    let dir = dir.to_path_buf();
+    Harness::new(width, HEIGHT, move || ui::root(dir))
+}
+
+/// Waits until the screen has `needle` (or, with `present` false, no longer has it).
+async fn wait_for(h: &mut Harness, needle: &str, present: bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let screen = h.screen();
+        if screen.contains(needle) == present {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waiting for {needle:?} to be {}:\n{screen}",
+            if present { "shown" } else { "gone" }
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn open_session(width: u16) -> (common::TempHub, tempfile::TempDir, Harness) {
+    let hub = common::start("testbox").await;
+    hub.hello_runs_commands("s1", "/work/alpha", "main").await;
+    hub.say("s1", "u1", None, "user", "hello there").await;
+    hub.slash_commands(
+        "s1",
+        &[
+            ("ping", "Pings", false),
+            (
+                "claude-api",
+                "Build apps\nTRIGGER when: code imports sdk",
+                true,
+            ),
+        ],
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path(), width);
+    wait_for(&mut h, "alpha", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Message the session", true).await;
+    (hub, dir, h)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_box_touches_the_footer_and_keeps_its_bar_unfocused() {
+    for width in [80, 120] {
+        let (_hub, _dir, mut h) = open_session(width).await;
+        let screen = h.screen();
+        eprintln!("{width} columns:\n{screen}");
+        let lines: Vec<&str> = screen.lines().collect();
+        let end = lines
+            .iter()
+            .rposition(|l| l.contains('▀'))
+            .unwrap_or_else(|| panic!("no half row under the box:\n{screen}"));
+        assert!(
+            !lines[end + 1].trim().is_empty(),
+            "a blank row between the box and the footer at {width}:\n{screen}"
+        );
+        let text = lines
+            .iter()
+            .position(|l| l.contains("Message the session"))
+            .unwrap();
+        assert!(
+            lines[text].contains('┃'),
+            "no bar before the unfocused box's text at {width}:\n{screen}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_multi_line_description_stays_on_one_menu_row() {
+    for width in [80, 120] {
+        let (_hub, _dir, mut h) = open_session(width).await;
+        h.type_text("i");
+        h.type_text("/");
+        wait_for(&mut h, "/claude-api", true).await;
+        let screen = h.screen();
+        eprintln!("{width} columns, menu open:\n{screen}");
+        let row = screen.lines().find(|l| l.contains("/claude-api")).unwrap();
+        assert!(width < 120 || row.contains("Build apps"), "{screen}");
+        assert!(!screen.contains("TRIGGER"), "{screen}");
+    }
+}
