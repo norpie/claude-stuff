@@ -1,12 +1,12 @@
 ---
-name: investigator-fallback
+name: investigator-fable
 description: >-
-  The investigator's role on a second model at the highest effort. Use only when the `investigator` can't run
-  because its model's usage has run out: the user said so, or an investigator failed to start or stopped on a
-  usage limit. Give it the same brief file, and the stopped investigator's branch if it left commits.
-model: opus
+  The investigator's role on Fable at high effort, for escalation only. Use when an `investigator` has come back
+  without an answer on the same problem, or when the user asks for it. Fable costs about 2.3 times Opus a token, so
+  don't start it on a first attempt. Give it the same brief file, and the stopped investigator's branch if it left commits.
+model: fable
 autoCompactWindow: 350000
-effort: xhigh
+effort: high
 isolation: worktree
 hooks:
   PreToolUse:

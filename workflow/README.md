@@ -3,7 +3,7 @@
 Templates for running Claude Code in a repo as one lead session with a few subagents, taken from tandem
 (`~/repos/Leonida/tandem`) and stripped of what is specific to it. The lead talks to the user, owns `main`
 and the shared notes, and merges; workers take one deliverable each in a git worktree and report back.
-Problems that stay stuck go to an investigator on a stronger model.
+Problems that stay stuck go to an investigator on Opus, and to one on Fable when Opus can't finish them.
 
 ## Files
 
@@ -17,8 +17,8 @@ Problems that stay stuck go to an investigator on a stronger model.
 | `plans/PLAN.md` | `plans/` | The milestones by id, each with its needs, optional needs, exit, state and what was done |
 | `plans/TEMPLATE.md` | `plans/` | The shape of a milestone's file, `plans/<id>.md`: its stages, the user's decisions, what it left open, and a timed log |
 | `briefs/TEMPLATE.md` | `briefs/` | The shape of a brief handed to an agent; finished ones move to `briefs/done/` |
-| `claude-config/agents/*.md` | `~/.claude/agents` (linked) | The roles, shared by every repo: `triage`, `chore`, `coder`, `worker`, `investigator`, `strategist` (read-only; ranks what to do next), and a `-fallback` of each of those two on a second model |
-| `claude-config/hooks/spawn-helpers-only.sh` | `~/.claude/hooks` (linked) | Set as a PreToolUse hook in the worker, investigator and strategist definitions and their fallbacks: they may start only `coder`, `chore` and `triage`. Frontmatter hooks run only once the folder is trusted, and not in `claude -p` |
+| `claude-config/agents/*.md` | `~/.claude/agents` (linked) | The roles, shared by every repo: `triage`, `chore`, `coder`, `worker`, `investigator` (Opus), `investigator-fable` (Fable, for escalation), `strategist` (Fable, read-only; ranks what to do next), and `strategist-opus` (Opus, once Fable's budget is spent) |
+| `claude-config/hooks/spawn-helpers-only.sh` | `~/.claude/hooks` (linked) | Set as a PreToolUse hook in the worker, investigator, investigator-fable, strategist and strategist-opus definitions: they may start only `coder`, `chore` and `triage`. Frontmatter hooks run only once the folder is trusted, and not in `claude -p` |
 | `claude-config/skills/reflect/` | `~/.claude/skills/reflect` (linked) | `/reflect`: reviews a past session from its logs and proposes rule changes |
 | `claude-config/skills/install-workflow/` | `~/.claude/skills/install-workflow` (linked) | `/install-workflow`: installs the workflow in a repo, converts an old copy to the import, or reports drift (`check.py`) |
 | `tools/seed-build.sh` | `tools/` (optional) | Copies the main checkout's build output into a new worktree by reflink |

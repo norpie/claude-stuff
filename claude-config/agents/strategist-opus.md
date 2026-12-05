@@ -1,8 +1,8 @@
 ---
-name: strategist-fallback
+name: strategist-opus
 description: >-
-  The strategist's role on a second model at the highest effort. Use only when the `strategist` can't run
-  because its model's usage has run out: the user said so, or a strategist failed to start or stopped on a
+  The strategist's role on Opus at xhigh. Use only when the `strategist` (Fable) can't run
+  because Fable's usage has run out: the user said so, or a strategist failed to start or stopped on a
   usage limit. Give it the same question and briefs, and the stopped strategist's branch if it left commits.
 model: opus
 autoCompactWindow: 350000

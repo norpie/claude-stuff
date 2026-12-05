@@ -1,7 +1,8 @@
-# Status (2026-12-05 00:15)
+# Status (2026-12-05 01:15)
 
 ## Finished
 
+- 12-05 01:15 `global`: Fable is for the strategist and for escalation; `investigator` runs on Opus, `investigator-fable` takes what it can't finish, `strategist-opus` replaces `strategist-fallback` (`plans/global.md`).
 - 12-05 00:15 `global` stage 1: the roles, the spawn hook and `/reflect` are user-level, linked from `claude-config/`; `strategist-fallback` added; `workflow-checkin` and `workflow-lock` packaged (`plans/global.md`).
 - 12-04 20:56 `usage`: the daemon's elsewhere fit walked its scales down; Fable's had reached 1/100 of the right value, so its limit read 99% "elsewhere" and a session's Fable share near 0. Fixed; your forecasts move after the deploy (Fable at reset 56% → 70%) (`briefs/done/usage-fable-scale.md`).
 - 12-04 20:28–20:43 `spend` stages 1–2: the hub works out each session's and agent's share of the weekly limits; the app's session header shows Context and Plan side by side (B), the tree each agent's share, and the usage bars here and in the window an even-pace mark (`briefs/done/spend-s1-data.md`, `spend-s2-app.md`).

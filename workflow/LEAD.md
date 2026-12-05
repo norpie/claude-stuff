@@ -71,11 +71,14 @@ defined in `~/.claude/agents/` with their model, effort and isolation, so spawni
 | Well-specified changes: a test to a written spec, a mechanical change across files, notes from a finished investigation, a diff review against a checklist | `chore` |
 | A worker's spec, built step by step in one worktree and build | `coder` (started by the worker, not the lead) |
 | A planned stage: implementation with its tests in a worktree | `worker` |
-| Something that isn't going well (the signs are in `AGENTS.md`), or a design question with no clear answer | `investigator`; `investigator-fallback` once the investigator's model has run out of usage |
-| What to do next, from the state and history, with no runs: a choice between directions, a milestone's end, or several merged items that haven't moved whatever the plan measures progress by | `strategist` (read-only); `strategist-fallback` once the strategist's model has run out of usage |
+| Something that isn't going well (the signs are in `AGENTS.md`), or a design question with no clear answer | `investigator` (Opus); `investigator-fable` (Fable) once an investigator has come back without an answer on it, or when the user asks |
+| What to do next, from the state and history, with no runs: a choice between directions, a milestone's end, or several merged items that haven't moved whatever the plan measures progress by | `strategist` (Fable, read-only); `strategist-opus` once Fable's budget has run out |
 
 - **Work goes to a role by its kind**, not by which model has usage left: spending the strongest model on
   scoped work leaves none for the hard faults later.
+- **Fable is for strategy and for escalation.** The `strategist` runs on Fable, and `investigator-fable` takes a
+  problem only after an `investigator` has come back without an answer on it, or when the user asks. Every other
+  role stays on its own model even when Fable has budget left: Opus costs less than half of Fable a token.
 - **Check-ins stay with the lead**: the `git status`, `git diff --name-only` and `git log` calls are cheap and
   its context holds them. Logs and large files go to `triage`, and slow tests and notes on a landing branch to
   a `chore`. So does a full poll for the user of what each agent is up to, which reads every worktree and
@@ -124,7 +127,7 @@ The lead's judgement, with no fixed number. It weighs:
 - **Fable is a budget of its own**: half of the weekly plan (renewed Thursdays 00:00 UTC), at about 2.3 times
   Opus's cost a token, so about a fifth of what the plan buys in Opus. Spread it to the renewal by the usage
   tool's Fable figures: in tandem its half once lasted about 23 agent-hours, spent in one day with several
-  running at once. Once it runs out, the `-fallback` roles take its briefs.
+  running at once. Once it runs out, `strategist-opus` takes the strategy briefs and `investigator` takes the rest.
 - **The shared resource's queue**, where there is one: agents whose answers come from runs add nothing once the
   resource is saturated. Add one when it sits idle between runs, hold when the job at the back waits long.
 - **Code-only work** doesn't compete for the resource: a ready item gets a worker whenever usage allows and its

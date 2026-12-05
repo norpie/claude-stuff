@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PreToolUse hook on Agent, set in the frontmatter of the agents that may delegate (worker, investigator,
-# strategist and their fallbacks): they may start only coder, chore and triage. A missing or unreadable type is
+# investigator-fable, strategist, strategist-opus): they may start only coder, chore and triage. A missing or unreadable type is
 # denied too.
 type=$(jq -r '.tool_input.subagent_type // empty' 2>/dev/null)
 case "$type" in

@@ -19,8 +19,10 @@ learned.
 2. **Rules by import (user, 12-05).** Generic rules go in `workflow/RULES.md` and a generic `LEAD.md`, linked
    at `~/.claude/workflow/`. Each repo's `AGENTS.md` keeps only its own part and starts with
    `@~/.claude/workflow/RULES.md`. Not in `~/.claude/CLAUDE.md`, so repos without the workflow don't load it.
-3. **Fallbacks are named `-fallback` (user, 12-05).** `investigator-fallback` and `strategist-fallback`, on
-   Opus at xhigh.
+3. **Fable for strategy and escalation (user, 12-05).** `strategist` stays on Fable. `investigator` is on Opus at
+   xhigh, and `investigator-fable` on Fable at high takes only what an `investigator` couldn't finish. `strategist-opus`
+   (Opus at xhigh) takes the strategist's briefs once Fable's budget is spent. This replaces the `-fallback` names,
+   which made Opus read as second best, so leads reached for Fable's agents by default.
 4. **`/install-workflow` (user, 12-05).** One skill installs the workflow in a repo, fresh or converting a copy,
    including the project-specific part.
 5. **Rule upkeep (user, 12-05).** `/reflect` labels each proposed rule shared or project and sends shared ones
@@ -28,7 +30,7 @@ learned.
    has a line budget.
 6. **Tandem's survey role (default).** `investigator-opus` is also tandem's role for surveys and measurements
    at Opus xhigh. It stays a tandem project agent under a name of its own (`surveyor`), and its stand-in
-   part goes to `investigator-fallback` (user, 12-05).
+   part goes to `investigator` (user, 12-05; see decision 3).
 7. **Other tools (default).** No flat `AGENTS.md` rendered for tools that don't follow `@` imports, until one
    is needed.
 
@@ -94,3 +96,8 @@ learned.
   and claimed no known skips without running the tests; the skill now says otherwise for both. Sessions started
   from tmux need `--verbose --dangerously-skip-permissions` spelled out: the user's `claude` alias is in fish's
   interactive config, which `fish -c` doesn't load.
+- 2026-12-05 01:15 Decision 3 changed after the user saw leads reach for the Fable agents by default. Agents in
+  `claude-config/agents/`: `investigator` (Opus, xhigh), `investigator-fable` (Fable, high; the old investigator
+  body), `strategist` (Fable, high, unchanged), `strategist-opus` (was `strategist-fallback`). `investigator-fallback`
+  removed. Hook header and `workflow/` tables updated. Project agents named `investigator-fallback` in other repos
+  (dc, Leonida) are not changed here.
