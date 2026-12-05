@@ -59,9 +59,15 @@ Proposed by the lead, 2026-12-05.
    - [x] inbox and answers
    - [x] prompts, slash commands, stop, `/clear`
    - [x] new session from a folder, resume
-4. **The rest of the app.** The review queue, notifications, the git view, usage and spend. Exit: nothing the
+4. **Components.** The TUI's hand-drawn pieces rebuilt on tuidom's components (dialogs, forms, lists, the
+   tree, markdown, toasts), gaps filed in tuidom. Added 12-05 at the user's question why the TUI doesn't use
+   the library's components. Exit: every piece with a fitting component uses it, no stage 3 behaviour lost.
+   - [ ] dialogs, answer form, `/` menu
+   - [ ] start screen, project list, inbox, board
+   - [ ] agent tree, transcript markdown, toasts
+5. **The rest of the app.** The review queue, notifications, the git view, usage and spend. Exit: nothing the
    user does in the app is missing from the TUI.
-5. **A day through the TUI.** The user works through it alone for a day, and what's missing or wrong is fixed
+6. **A day through the TUI.** The user works through it alone for a day, and what's missing or wrong is fixed
    as in `polish`. Exit: decision 1.
 
 ## Left open
@@ -115,3 +121,6 @@ Proposed by the lead, 2026-12-05.
   running), ended by hand. b1bd033's inline-flush warning fired once per run: a tuidom race on screen
   switch, filed there. Untested headless: a refused answer, a second client answering, several hubs on the
   start screen, picking an agent for a start.
+- 2026-12-05 15:57 Stage 4 added (components): stages 1–3 used only `CommandPalette`, `KeyHelp`, `StatusBar`,
+  `KeyHint`, `TextArea` and `virtual_list`, and drew the rest as text lines with one key dispatcher. The user
+  asked for the rework before the rest of the app (`briefs/tui-s4-components.md`).
