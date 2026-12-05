@@ -316,3 +316,11 @@ the worker.
   from the spec: `waiting_prompts` takes the agent; `ask` takes `fresh_ms`; an answer is stamped with
   the latest clock `ask`/`expire` saw. Checked: an `Item::Question`'s id is the question id (the key of
   `open`/`settled`), so the inbox can select it by `question_id`.
+- Step 4 done by the coder (17ba15b, docs 193f260): open-question count on the board, inbox screen
+  (`i`), answer panel in the transcript (`answer.rs` `answer_of`/`AnswerForm`), settled questions
+  worded as the app. 134 claude-tui tests in each of 3 runs, 888 full workspace. Changes from the spec:
+  Other's text is edited by the key handler, not a `TextInput` (the root handler skips keys while an
+  input has focus); Enter on a multi-select Other flips it. Not covered headless: a `stale` refusal (it
+  needs an answer racing the hub's close; the wording is unit-tested) and a second client answering
+  (the TUI sees the same `QuestionClosed` as in the mod's `question_done` test). A settled question
+  shows only with its call row, so the tests post one first.
