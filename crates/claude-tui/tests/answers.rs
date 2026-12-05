@@ -9,7 +9,7 @@ use tokio::task::JoinHandle;
 use tuidom::event::KeyCode;
 use tuidom_ui::testing::Harness;
 
-const WIDTH: u16 = 120;
+const WIDTH: u16 = 160;
 const HEIGHT: u16 = 36;
 
 async fn pair_with(dir: &Path, hub: &common::TempHub) {
@@ -167,6 +167,7 @@ async fn a_single_select_answer_reaches_the_mod_and_closes_the_question() {
     h.type_text(" ");
     wait_for(&mut h, "(•) Red", true).await;
     h.press(KeyCode::Tab);
+    h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
 
     let reply = reply_of(held).await;
@@ -199,8 +200,9 @@ async fn a_multi_select_answer_joins_the_picked_labels() {
     h.type_text("jj");
     h.type_text(" ");
     wait_for(&mut h, "[✓] C", true).await;
-    // Other, then Send.
+    // Other, Cancel, then Tab to Send.
     h.type_text("jj");
+    h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
 
     let reply = reply_of(held).await;
@@ -225,6 +227,7 @@ async fn other_text_is_the_answer() {
     h.type_text("Green");
     wait_for(&mut h, "Green", true).await;
     h.press(KeyCode::Tab);
+    h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
 
     let reply = reply_of(held).await;
@@ -241,8 +244,9 @@ async fn other_text_is_the_answer() {
 async fn an_incomplete_answer_is_not_sent() {
     let (hub, _dir, mut h, held) = board_with_question(colour()).await;
     open_panel(&mut h).await;
-    // Blue, Other, Send: j moves focus only.
+    // Blue, Other, Cancel, then Tab to Send: j moves focus only.
     h.type_text("jjj");
+    h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Answer every question", true).await;
     // The form keeps what was picked when it is closed and opened again.
@@ -355,6 +359,7 @@ async fn a_send_that_cannot_go_is_a_toast_and_the_modal_stays() {
     wait_for(&mut h, "(•) Red", true).await;
     hub.handle.stop().await;
     h.press(KeyCode::Tab);
+    h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Machine offline", true).await;
     assert!(h.screen().contains("Send answer"), "{}", h.screen());
@@ -366,7 +371,7 @@ async fn open_panel_short(h: &mut Harness) {
     h.type_text("i");
     wait_for(h, "Inbox", true).await;
     h.press(KeyCode::Enter);
-    wait_for(h, "Transcript", true).await;
+    wait_for(h, "Agents", true).await;
     h.press(KeyCode::Enter);
     wait_for(h, "Send answer", true).await;
 }
@@ -385,6 +390,7 @@ async fn a_tall_form_scrolls_and_the_button_stays_reachable_on_a_short_screen() 
     wait_for(&mut h, "(•) Opt01", true).await;
     h.press(KeyCode::Tab);
     wait_for(&mut h, "Send answer", true).await;
+    h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
     let reply = reply_of(held).await;
     assert_eq!(reply["answers"], json!({"Which one?": "Opt01"}), "{reply}");

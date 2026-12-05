@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom_ui::testing::Harness;
 
-const WIDTH: u16 = 120;
+const WIDTH: u16 = 160;
 const HEIGHT: u16 = 36;
 
 async fn pair_with(dir: &Path, hub: &common::TempHub) {
@@ -125,7 +125,7 @@ async fn esc_leaves_the_box_and_keeps_the_draft() {
     h.type_text("half a thought");
     h.press(KeyCode::Esc);
     // Still on the session, not the board.
-    wait_for(&mut h, "Transcript", true).await;
+    wait_for(&mut h, "Agents", true).await;
     assert!(h.screen().contains("half a thought"), "{}", h.screen());
     h.type_text("i");
     h.press(KeyCode::Enter);
@@ -143,9 +143,9 @@ async fn the_slash_menu_filters_completes_and_runs_a_command() {
     .await;
     h.type_text("i");
     h.type_text("/");
-    wait_for(&mut h, "/dataviz  Charts  skill", true).await;
+    wait_for(&mut h, "Charts", true).await;
     h.type_text("pi");
-    wait_for(&mut h, "/ping  Pings", true).await;
+    wait_for(&mut h, "Pings", true).await;
     assert!(!h.screen().contains("dataviz"), "{}", h.screen());
 
     h.press(KeyCode::Enter);
@@ -158,13 +158,13 @@ async fn the_slash_menu_filters_completes_and_runs_a_command() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn tab_completes_from_the_menu() {
+async fn enter_completes_from_the_menu() {
     let (hub, _dir, mut h) = open_session(Value::Null).await;
     hub.slash_commands("s1", &[("ping", "Pings", false)]).await;
     h.type_text("i");
     h.type_text("/p");
-    wait_for(&mut h, "/ping  Pings", true).await;
-    h.press(KeyCode::Tab);
+    wait_for(&mut h, "Pings", true).await;
+    h.press(KeyCode::Enter);
     h.type_text("now");
     h.press(KeyCode::Enter);
     let command = only(hub.poll_commands("s1").await);
@@ -218,7 +218,7 @@ async fn clearing_asks_in_a_dialog_and_sends_slash_clear_on_y() {
     h.press(KeyCode::Esc);
     wait_for(&mut h, "Clear the conversation?", false).await;
     // Esc closed the dialog only: the session is still on screen.
-    assert!(h.screen().contains("Transcript"), "{}", h.screen());
+    assert!(h.screen().contains("Agents"), "{}", h.screen());
     hub.poll_empty("s1").await;
 
     h.type_text("C");
@@ -271,15 +271,18 @@ async fn j_and_k_are_typed_in_the_box() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_prompt_to_a_hub_that_is_down_shows_a_toast() {
+async fn a_prompt_to_a_hub_that_is_down_shows_why_under_the_box() {
     let (hub, _dir, mut h) = open_session(Value::Null).await;
     hub.handle.stop().await;
     wait_for(&mut h, "Machine offline", true).await;
     h.type_text("i");
     h.type_text("hello?");
     h.press(KeyCode::Enter);
-    common::wait_toast(&mut h, "Not sent").await;
+    wait_for(&mut h, "Not sent", true).await;
     assert!(h.screen().contains("hello?"), "{}", h.screen());
+    // The reason goes on the next edit.
+    h.type_text("!");
+    wait_for(&mut h, "Not sent", false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -302,7 +305,7 @@ async fn down_then_enter_runs_the_second_command_and_the_box_keeps_the_keyboard(
         .await;
     h.type_text("i");
     h.type_text("/p");
-    wait_for(&mut h, "/pong  Pongs", true).await;
+    wait_for(&mut h, "Pongs", true).await;
     h.press(KeyCode::Down);
     h.press(KeyCode::Enter);
     h.press(KeyCode::Enter);
@@ -316,14 +319,38 @@ async fn the_menu_shows_only_while_the_box_has_the_keyboard() {
     hub.slash_commands("s1", &[("ping", "Pings", false)]).await;
     h.type_text("i");
     h.type_text("/p");
-    wait_for(&mut h, "/ping  Pings", true).await;
+    wait_for(&mut h, "Pings", true).await;
+    // The first Esc closes the menu and the box keeps the keyboard; the second leaves the box.
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "/ping  Pings", false).await;
+    wait_for(&mut h, "Pings", false).await;
+    h.press(KeyCode::Esc);
     assert!(
         h.screen().contains("/p"),
         "the draft stays:\n{}",
         h.screen()
     );
     h.type_text("i");
-    wait_for(&mut h, "/ping  Pings", true).await;
+    wait_for(&mut h, "Pings", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_menu_ranks_a_prefix_first_and_esc_closes_it() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    hub.slash_commands(
+        "s1",
+        &[
+            ("reconfig", "Redoes it", false),
+            ("context", "Shows it", false),
+        ],
+    )
+    .await;
+    h.type_text("i");
+    h.type_text("/con");
+    wait_for(&mut h, "Shows it", true).await;
+    let screen = h.screen();
+    let row = |text: &str| screen.lines().position(|l| l.contains(text)).unwrap();
+    assert!(row("/context") < row("/reconfig"), "{screen}");
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "Shows it", false).await;
+    assert!(h.screen().contains("/con"), "{}", h.screen());
 }

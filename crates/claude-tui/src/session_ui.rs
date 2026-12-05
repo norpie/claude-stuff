@@ -11,17 +11,19 @@ use jiff::tz::TimeZone;
 use tuidom::Document;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::Span;
-use tuidom::style::{Color, FlexGap, Length, Overflow, Style};
+use tuidom::style::{
+    Color, EdgeInsets, FlexDirection, FlexGap, JustifyContent, Length, Overflow, Style,
+};
 use tuidom_components::{
-    Button, ButtonProps, Checkbox, CheckboxProps, ConfirmDialog, ConfirmDialogProps, KeyHint,
-    KeyHintProps, Label, LabelProps, LabelTone, List, ListProps, Modal, ModalProps, Popover,
-    PopoverPlacement, PopoverProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps,
-    StatusBar, StatusBarProps, TextArea, TextAreaProps, TextInput, TextInputProps, Tree, TreeNode,
-    TreeProps,
+    Button, ButtonProps, ButtonVariant, Checkbox, CheckboxProps, ConfirmDialog, ConfirmDialogProps,
+    Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, MenuItem,
+    Modal, ModalProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps, StatusBar,
+    StatusBarProps, Suggestions, SuggestionsProps, TextArea, TextAreaProps, TextInput,
+    TextInputProps, Tree, TreeNode, TreeProps,
 };
 use tuidom_ui::{
-    NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount, state,
-    untracked, view,
+    Derived, NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount,
+    state, untracked, view,
 };
 
 use crate::answer::AnswerForm;
@@ -31,14 +33,17 @@ use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
 use crate::sessions::TreeRow;
 use crate::toasts::Toasts;
-use crate::ui::{bold, cell, column, fixed, grow, muted, state_word};
+use crate::ui::{bold, cell, grow, main_column, no_padding, state_word};
 use crate::viewport::Viewport;
 
 /// The tree's id for the session's own conversation.
 const MAIN: &str = "main";
 
 /// The width of the agent tree, with its selection bar.
-pub const TREE_WIDTH: usize = 40;
+const SIDEBAR_WIDTH: u16 = 40;
+
+/// The room in the sidebar for a tree row, which its padding takes four cells from.
+pub const TREE_WIDTH: usize = SIDEBAR_WIDTH as usize - 4;
 
 /// The session on screen.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -124,7 +129,7 @@ impl Session {
     ) -> Session {
         let session = Session {
             viewport: Arc::new(Mutex::new(Viewport::new((*tz).clone()))),
-            prompt: PromptBox::new(sessions.clone(), links.clone(), doc, toasts),
+            prompt: PromptBox::new(sessions.clone(), links.clone(), doc),
             toasts,
             confirm: state(None),
             confirm_open: state(false),
@@ -411,7 +416,8 @@ impl Session {
                 s.answer_not_sent(hub, session, question);
                 (true, ())
             });
-            self.toasts.fail("Not sent", "machine offline");
+            self.answer_error
+                .set("Not sent · machine offline".to_string());
         }
     }
 
@@ -573,6 +579,7 @@ impl Session {
                 nav::focus_in(&doc, node);
             }
         });
+        let closer = self.clone();
         view! {
             box {
                 style: answer_body_style(),
@@ -589,15 +596,31 @@ impl Session {
                         },
                     },
                 },
-                Button {
-                    label: "Send answer".to_string(),
-                    on_press: move |_| sender.send_answer(),
-                },
                 if !error.get().is_empty() {
                     Label { text: error.get(), style: destructive() }
                 },
                 if !sent.get().is_empty() {
                     Label { text: sent.get(), tone: LabelTone::Muted }
+                },
+                box {
+                    style: actions_row(),
+                    box {
+                        style: hints_row(),
+                        KeyHint { key: "enter".to_string(), label: "send".to_string() },
+                        KeyHint { key: "esc".to_string(), label: "close".to_string() },
+                    },
+                    box {
+                        style: hints_row(),
+                        Button {
+                            label: "Cancel".to_string(),
+                            variant: ButtonVariant::Secondary,
+                            on_press: move |_| closer.close_panel(),
+                        },
+                        Button {
+                            label: "Send answer".to_string(),
+                            on_press: move |_| sender.send_answer(),
+                        },
+                    },
                 },
             }
         }
@@ -647,10 +670,11 @@ impl Session {
             .unwrap_or(0)
     }
 
-    fn head_text(&self) -> String {
+    /// The session's name (its project when unnamed) and the facts under it.
+    fn head_facts(&self) -> (String, Vec<Fact>, Vec<Fact>) {
         self.sessions.revision().get();
         let Some(t) = self.open.get() else {
-            return String::new();
+            return (String::new(), Vec::new(), Vec::new());
         };
         let cleared = self
             .sessions
@@ -658,23 +682,36 @@ impl Session {
             .is_some();
         match self.sessions.read(|s| s.head(&t.hub_id, &t.session_id)) {
             Some(h) => {
-                let mut line = format!(
-                    "{}  {}  {}  {}  {}",
-                    h.project,
-                    h.branch.as_deref().unwrap_or("-"),
-                    h.machine,
-                    state_word(h.state),
-                    h.name.as_deref().unwrap_or("")
-                )
-                .trim_end()
-                .to_string();
-                if cleared {
-                    line.push_str("  cleared: o opens the new session");
-                }
-                line
+                let facts = vec![
+                    Fact::new(h.project.clone()),
+                    Fact::new(h.branch.clone().unwrap_or_else(|| "-".to_string())),
+                    Fact::new(h.machine.clone()),
+                    Fact::new(state_word(h.state)),
+                ];
+                let cleared = if cleared {
+                    vec![Fact::new("cleared: o opens the new session").tone(LabelTone::Warning)]
+                } else {
+                    Vec::new()
+                };
+                (h.name.clone().unwrap_or(h.project), facts, cleared)
             }
-            None => "Session not on this hub".to_string(),
+            None => (
+                "Session not on this hub".to_string(),
+                Vec::new(),
+                Vec::new(),
+            ),
         }
+    }
+
+    /// Whether the session waits on the user.
+    fn main_waiting(&self) -> bool {
+        self.sessions.revision().get();
+        let Some(t) = self.open.get() else {
+            return false;
+        };
+        self.sessions
+            .read(|s| s.head(&t.hub_id, &t.session_id))
+            .is_some_and(|h| h.state == crate::board::State::Waiting)
     }
 
     /// `Loading older…`, `Start of the conversation`, why older rows can't come, or nothing.
@@ -698,25 +735,85 @@ impl Session {
         }
     }
 
-    fn transcript_title(&self) -> String {
+    /// The footer's left: where the view is, what is queued and what the older rows are doing.
+    fn place_facts(&self) -> Vec<Fact> {
         self.paint.get();
-        let rows = self.tree();
-        let at = Self::agent_index(&rows, self.agent.get().as_deref());
-        let who = rows.get(at).map_or_else(String::new, tree_title);
         let vp = self.viewport.lock().unwrap_or_else(|e| e.into_inner());
         let place = if vp.following() {
             "following".to_string()
         } else {
             format!("line {}/{}", vp.top_line() + 1, vp.total_lines())
         };
+        drop(vp);
         let queued = self.open.get().map_or(0, |t| {
             self.sessions
                 .read(|s| s.waiting_prompts(&t.hub_id, &t.session_id, self.agent.get().as_deref()))
         });
+        let mut facts = vec![Fact::new(place)];
         if queued > 0 {
-            format!("Transcript  {who}  {place}  {queued} queued")
+            facts.push(Fact::new(format!("{queued} queued")));
+        }
+        facts.push(Fact::new(self.older_text()));
+        facts
+    }
+
+    /// The box's footer: the conversation, its state, and what the `/` menu lacks.
+    fn box_facts(&self, menu: &Menu) -> Vec<Fact> {
+        self.sessions.revision().get();
+        let rows = self.tree();
+        let row = rows.get(Self::agent_index(&rows, self.agent.get().as_deref()));
+        let mut facts = vec![
+            Fact::new(match row {
+                Some(r) if r.agent_id.is_some() => r.agent_type.clone(),
+                _ => MAIN.to_string(),
+            })
+            .tone(LabelTone::Accent),
+        ];
+        if let Some(r) = row {
+            facts.push(Fact::new(if r.ended {
+                "ended"
+            } else if r.busy {
+                "busy"
+            } else {
+                "idle"
+            }));
+        }
+        if let Some(fact) = menu.fact() {
+            facts.push(Fact::new(fact));
+        }
+        facts
+    }
+
+    /// The `/` menu's rows, when the commands are known.
+    fn menu_items(menu: &Menu) -> Vec<MenuItem> {
+        match menu {
+            Menu::Items(list) => list.iter().map(crate::slash_menu::item).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A menu row was picked: `/name ` goes in the box, or the command is sent when the box
+    /// already holds exactly `/name`.
+    fn choose_command(&self, menu: &Menu, at: usize) {
+        let (Menu::Items(list), Some(t)) = (menu, untracked(|| self.open.get())) else {
+            return;
+        };
+        let Some(command) = list.get(at) else {
+            return;
+        };
+        let typed = untracked(|| self.prompt.text.get());
+        if typed.trim_end() == format!("/{}", command.name) {
+            self.prompt.send_text(&t, None);
         } else {
-            format!("Transcript  {who}  {place}")
+            self.prompt.text.set(format!("/{} ", command.name));
+        }
+    }
+
+    /// Sends the box's text to the open conversation.
+    fn send_from_box(&self) {
+        if let Some(t) = untracked(|| self.open.get()) {
+            let agent = untracked(|| self.agent.get());
+            self.prompt.send_text(&t, agent.as_deref());
         }
     }
 
@@ -801,11 +898,10 @@ impl Session {
         if !self.prompt.has_focus() {
             return false;
         }
-        let Some(t) = untracked(|| self.open.get()) else {
+        if untracked(|| self.open.get()).is_none() {
             return false;
-        };
-        let agent = untracked(|| self.agent.get());
-        let mut took = self.prompt.key(key, &t, agent.as_deref());
+        }
+        let mut took = self.prompt.key(key);
         if !took && matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
             // The input would take Tab as text: leave the box for the next or previous pane.
             key.prevent_default();
@@ -945,40 +1041,26 @@ impl Session {
         self.repaint();
     }
 
-    /// The screen: the head, the two panes and the status bar.
+    /// The screen: the agents' sidebar, and beside it the transcript, the prompt box and a footer.
     pub fn view(&self) -> View {
         let this = self.clone();
         let size = self.size;
         let head = {
             let this = this.clone();
-            derived(move || this.head_text())
+            derived(move || this.head_facts())
         };
         let tree_nodes = {
             let this = this.clone();
-            derived(move || nodes_from(&this.tree(), &mut 0, 0))
+            derived(move || nodes_from(&this.tree(), &mut 0, 0, this.main_waiting()))
         };
         let tree_wrap = self.tree_wrap;
         let transcript_ref = self.transcript_ref;
         let tree_selected = self.tree_selected;
         let tree_open = self.tree_open;
         let rows = derived(move || (0..usize::from(size.get().1)).collect::<Vec<_>>());
-        let tree_title = {
+        let place = {
             let this = this.clone();
-            derived(move || {
-                if this.focus.get() == Pane::Tree {
-                    "Agents  (focused)".to_string()
-                } else {
-                    "Agents".to_string()
-                }
-            })
-        };
-        let title = {
-            let this = this.clone();
-            derived(move || this.transcript_title())
-        };
-        let older = {
-            let this = this.clone();
-            derived(move || this.older_text())
+            derived(move || this.place_facts())
         };
         let visible = {
             let this = this.clone();
@@ -995,9 +1077,12 @@ impl Session {
             move || Some(this.clone())
         });
         let answer_closer = this.clone();
+        let answer_submitter = this.clone();
         let focus = self.focus;
         let box_focused = self.prompt.focused;
         let text = self.prompt.text;
+        let box_error = self.prompt.error;
+        let dismissed = self.prompt.dismissed;
         let placeholder = {
             let this = this.clone();
             derived(move || {
@@ -1021,12 +1106,43 @@ impl Session {
                 }
             })
         };
-        let menu_lines = derived(move || menu.with(Menu::lines));
-        let menu_shown = derived(move || menu.with(|m| *m != Menu::Hidden));
-        let menu_items = derived(move || menu.with(|m| matches!(m, Menu::Items(_))));
-        let menu_sel = self.prompt.menu_signal();
+        let menu_items = derived(move || menu.with(Session::menu_items));
+        let query = derived(move || {
+            let typed = text.get();
+            if menu.with(|m| *m == Menu::Hidden) {
+                String::new()
+            } else {
+                typed
+            }
+        });
+        let menu_open = derived(move || {
+            menu.with(|m| matches!(m, Menu::Items(_)))
+                && box_focused.get()
+                && dismissed.get() != Some(text.get())
+        });
+        let box_facts = {
+            let this = this.clone();
+            derived(move || this.box_facts(&menu.get()))
+        };
+        effect(move || {
+            text.get();
+            box_error.set(String::new());
+        });
+        effect(move || {
+            if !box_focused.get() {
+                dismissed.set(None);
+            }
+        });
+        let bar_kind = derived(move || {
+            if box_focused.get() {
+                2
+            } else if focus.get() == Pane::Tree {
+                1
+            } else {
+                0
+            }
+        });
         let prompt_wrap = self.prompt.wrap;
-        let menu_box = node_ref();
         let confirm = self.confirm;
         let confirm_open = self.confirm_open;
         let asked = derived(move || match confirm.get() {
@@ -1045,18 +1161,20 @@ impl Session {
         }
         view! {
             box {
-                style: grow(),
+                style: shell(),
                 box {
-                    style: fixed(),
-                    text(head.get()) { style: bold() },
-                },
-                box {
-                    style: panes(),
+                    style: sidebar(),
                     box {
-                        style: tree_pane(),
-                        text(tree_title.get()) {
-                            style: pane_title(focus.get() == Pane::Tree),
+                        style: group(),
+                        text(head.with(|h| h.0.clone())) { style: bold() },
+                        FactLine { facts: head.with(|h| h.1.clone()) },
+                        if head.with(|h| !h.2.is_empty()) {
+                            FactLine { facts: head.with(|h| h.2.clone()) }
                         },
+                    },
+                    box {
+                        style: sidebar_tree(),
+                        text("Agents") { style: bold() },
                         box {
                             ref: tree_wrap,
                             style: lines_area(),
@@ -1075,69 +1193,58 @@ impl Session {
                             },
                         },
                     },
+                },
+                box {
+                    style: main_column(),
                     box {
-                        style: grow(),
-                        text(title.get()) {
-                            style: pane_title(focus.get() == Pane::Transcript),
-                        },
-                        text(older.get()) { style: muted() },
-                        box {
-                            ref: transcript_ref,
-                            focusable: true,
-                            style: lines_area(),
-                            on_focus: move |_| focus.set(Pane::Transcript),
-                            on_size_change: move |ev| size.set((ev.width, ev.height)),
-                            each _, i in rows.get() key = i {
-                                box {
-                                    style: one_line(),
-                                    { dyn_spans(move || visible.with(|v| v.get(i).cloned().unwrap_or_default())) },
-                                }
-                            },
-                        },
-                        box {
-                            ref: prompt_wrap,
-                            style: panel_area(),
-                            on_focus: move |_| box_focused.set(true),
-                            on_blur: move |_| box_focused.set(false),
-                            TextArea {
-                                value: text,
-                                rows: 3,
-                                placeholder: placeholder.get(),
-                            },
-                        },
-                        if menu_shown.get() && box_focused.get() && prompt_wrap.node().is_some() {
-                            Popover {
-                                placement: PopoverPlacement::Above(
-                                    prompt_wrap.node().expect("the prompt box is mounted"),
-                                ),
-                                trap_focus: false,
-                                box {
-                                    ref: menu_box,
-                                    style: menu_style(),
-                                    if menu_items.get() {
-                                        List {
-                                            count: menu_lines.with(Vec::len),
-                                            render: move |i: usize| {
-                                                let row = menu_lines
-                                                    .with(|l| l.get(i).cloned().unwrap_or_default());
-                                                view! { text(row) }
-                                            },
-                                            selected: menu_sel,
-                                            style: menu_list_style(
-                                                menu_lines.with(Vec::len),
-                                                menu_lines.with(|l| widest(l)),
-                                            ),
-                                        }
-                                    },
-                                    if !menu_items.get() {
-                                        Label {
-                                            text: menu_lines.with(|l| l.first().cloned().unwrap_or_default()),
-                                            tone: LabelTone::Muted,
-                                        }
-                                    },
-                                },
+                        ref: transcript_ref,
+                        focusable: true,
+                        style: lines_area(),
+                        on_focus: move |_| focus.set(Pane::Transcript),
+                        on_size_change: move |ev| size.set((ev.width, ev.height)),
+                        each _, i in rows.get() key = i {
+                            box {
+                                style: one_line(),
+                                { dyn_spans(move || visible.with(|v| v.get(i).cloned().unwrap_or_default())) },
                             }
                         },
+                    },
+                    box {
+                        ref: prompt_wrap,
+                        style: panel_area(),
+                        on_focus: move |_| box_focused.set(true),
+                        on_blur: move |_| box_focused.set(false),
+                        TextArea {
+                            value: text,
+                            rows: 1,
+                            max_rows: 6,
+                            placeholder: placeholder.get(),
+                            submit_on_enter: !menu_open.get(),
+                            on_submit: move |_| {
+                                answer_host.get().expect("the screen handle is set").send_from_box()
+                            },
+                            error: box_error.get(),
+                            footer: view! { FactLine { facts: box_facts.get() } },
+                        },
+                        Suggestions {
+                            items: menu_items.get(),
+                            query: query.get(),
+                            open: menu_open.get(),
+                            anchor: prompt_wrap,
+                            input: prompt_wrap,
+                            on_choose: move |i: usize| {
+                                answer_host
+                                    .get()
+                                    .expect("the screen handle is set")
+                                    .choose_command(&menu.get(), i)
+                            },
+                            on_dismiss: move |()| dismissed.set(Some(text.get())),
+                        },
+                    },
+                    match bar_kind.get() {
+                        0 => { session_bar(place, 0) },
+                        1 => { session_bar(place, 1) },
+                        _ => { session_bar(place, 2) },
                     },
                 },
                 Modal {
@@ -1145,6 +1252,7 @@ impl Session {
                     title: answer_title.get(),
                     style: answer_panel(),
                     on_dismiss: move |_| answer_closer.close_panel(),
+                    on_submit: move |_| answer_submitter.send_answer(),
                     match answer_key.get() {
                         Some(_) => { answer_host.get().expect("the screen handle is set").answer_body() },
                         None => { fragment(Vec::new()) },
@@ -1162,10 +1270,6 @@ impl Session {
                         }
                     },
                 },
-                match box_focused.get() {
-                    true => { box_bar() },
-                    false => { pane_bar() },
-                },
             }
         }
     }
@@ -1177,20 +1281,23 @@ fn node_id(row: &TreeRow) -> String {
 }
 
 /// The nodes of the rows from `at` that are at `depth`, with the deeper rows under them.
-fn nodes_from(rows: &[TreeRow], at: &mut usize, depth: usize) -> Vec<TreeNode> {
+fn nodes_from(rows: &[TreeRow], at: &mut usize, depth: usize, waiting: bool) -> Vec<TreeNode> {
     let mut nodes = Vec::new();
     while let Some(row) = rows.get(*at) {
         if row.depth < depth {
             break;
         }
         *at += 1;
-        nodes.push(
-            TreeNode::new(node_id(row), tree_label(row, depth)).with_children(nodes_from(
-                rows,
-                at,
-                depth + 1,
-            )),
-        );
+        let mut node = TreeNode::new(node_id(row), tree_label(row, depth))
+            .with_children(nodes_from(rows, at, depth + 1, waiting));
+        node.tone = if row.ended {
+            LabelTone::Muted
+        } else if waiting && row.agent_id.is_none() {
+            LabelTone::Warning
+        } else {
+            LabelTone::Default
+        };
+        nodes.push(node);
     }
     nodes
 }
@@ -1215,30 +1322,6 @@ fn tree_text(row: &TreeRow) -> String {
     }
 }
 
-fn tree_title(row: &TreeRow) -> String {
-    match row.agent_id {
-        None => "main".to_string(),
-        Some(_) => format!("{}  {}", row.agent_type, row.description),
-    }
-}
-
-fn panes() -> Style {
-    let mut style = Style::new();
-    style.flex_grow(1.0);
-    style.flex_basis(Length::Cells(0));
-    style.min_height(Length::Cells(0));
-    style.gap(FlexGap::new(2, 0));
-    style.padding(tuidom::style::EdgeInsets::symmetric(1, 0));
-    style
-}
-
-fn tree_pane() -> Style {
-    let mut style = column();
-    style.width(Length::Cells(TREE_WIDTH as u16));
-    style.flex_shrink(0.0);
-    style
-}
-
 fn lines_area() -> Style {
     let mut style = Style::new();
     style.flex_grow(1.0);
@@ -1247,24 +1330,6 @@ fn lines_area() -> Style {
     style.min_width(Length::Cells(0));
     style.flex_direction(tuidom::style::FlexDirection::Column);
     style.overflow(Overflow::Clip);
-    style
-}
-
-fn menu_style() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(tuidom::style::FlexDirection::Column);
-    style
-}
-
-fn widest(lines: &[String]) -> usize {
-    lines.iter().map(|l| l.chars().count()).max().unwrap_or(0)
-}
-
-/// The `/` menu's list: a row per command and wide enough for the longest line.
-fn menu_list_style(rows: usize, width: usize) -> Style {
-    let mut style = Style::new();
-    style.height(Length::Cells(rows.clamp(1, 12) as u16));
-    style.width(Length::Cells((width + 2).clamp(20, 100) as u16));
     style
 }
 
@@ -1329,43 +1394,95 @@ fn one_line() -> Style {
     style
 }
 
-fn pane_title(focused: bool) -> Style {
-    let mut style = Style::new();
-    style.bold(true);
-    if focused {
-        style.color(Color::var("--primary"));
-    } else {
-        style.color(Color::var("--muted-foreground"));
+/// The footer: where the view is at the left, the keys that matter at the right.
+fn session_bar(place: Derived<Vec<Fact>>, kind: u8) -> View {
+    view! {
+        StatusBar {
+            left: view! { FactLine { facts: place.get() } },
+            right: hints(kind),
+            style: no_padding(),
+        }
     }
+}
+
+/// The hints for the transcript (0), the tree (1) or the box (2) having the keyboard.
+fn hints(kind: u8) -> View {
+    let pairs: &[(&str, &str)] = match kind {
+        2 => &[
+            ("enter", "send"),
+            ("alt+enter", "new line"),
+            ("esc", "leave"),
+        ],
+        1 => &[
+            ("enter", "show"),
+            ("i", "message"),
+            ("tab", "pane"),
+            ("esc", "board"),
+            ("?", "keys"),
+        ],
+        _ => &[
+            ("i", "message"),
+            ("s", "stop"),
+            ("tab", "pane"),
+            ("esc", "board"),
+            ("?", "keys"),
+        ],
+    };
+    fragment(
+        pairs
+            .iter()
+            .map(|(key, label)| {
+                view! { KeyHint { key: key.to_string(), label: label.to_string() } }
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// The screen: the sidebar and the main column side by side.
+fn shell() -> Style {
+    let mut style = Style::new();
+    style.width(Length::Percent(100.0));
+    style.height(Length::Percent(100.0));
+    style.flex_direction(FlexDirection::Row);
     style
 }
 
-fn box_bar() -> View {
-    view! {
-        StatusBar {
-            left: fragment([
-                view! { KeyHint { key: "Enter".to_string(), label: "send".to_string() } },
-                view! { KeyHint { key: "Alt-Enter".to_string(), label: "new line".to_string() } },
-                view! { KeyHint { key: "Esc".to_string(), label: "leave".to_string() } },
-                view! { KeyHint { key: "Tab".to_string(), label: "complete".to_string() } },
-            ]),
-        }
-    }
+/// The navigation sidebar: on `--card`, padded `1 2`, its groups a row apart.
+fn sidebar() -> Style {
+    let mut style = Style::new();
+    style.width(Length::Cells(SIDEBAR_WIDTH));
+    style.flex_shrink(0.0);
+    style.flex_direction(FlexDirection::Column);
+    style.background(Color::var("--card"));
+    style.padding(EdgeInsets::symmetric(2, 1));
+    style.gap(FlexGap::new(1, 0));
+    style
 }
 
-fn pane_bar() -> View {
-    view! {
-        StatusBar {
-            left: fragment([
-                view! { KeyHint { key: "j/k".to_string(), label: "move".to_string() } },
-                view! { KeyHint { key: "Enter".to_string(), label: "expand/answer".to_string() } },
-                view! { KeyHint { key: "i".to_string(), label: "message".to_string() } },
-                view! { KeyHint { key: "s".to_string(), label: "stop".to_string() } },
-                view! { KeyHint { key: "Tab".to_string(), label: "pane".to_string() } },
-                view! { KeyHint { key: "h/l".to_string(), label: "tree/transcript".to_string() } },
-                view! { KeyHint { key: "Esc".to_string(), label: "board".to_string() } },
-                view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-            ]),
-        }
-    }
+fn group() -> Style {
+    let mut style = Style::new();
+    style.flex_shrink(0.0);
+    style.flex_direction(FlexDirection::Column);
+    style
+}
+
+fn sidebar_tree() -> Style {
+    let mut style = grow();
+    style.flex_direction(FlexDirection::Column);
+    style
+}
+
+fn actions_row() -> Style {
+    let mut style = Style::new();
+    style.flex_direction(FlexDirection::Row);
+    style.justify_content(JustifyContent::SpaceBetween);
+    style.margin(EdgeInsets::new(1, 0, 0, 0));
+    style
+}
+
+fn hints_row() -> Style {
+    let mut style = Style::new();
+    style.flex_direction(FlexDirection::Row);
+    style.gap(FlexGap::new(0, 2));
+    style
 }

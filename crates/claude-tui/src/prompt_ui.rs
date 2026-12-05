@@ -9,15 +9,14 @@ use claude_hub::protocol::{Action, ClientMsg, ServerMsg, SlashCommand};
 use claude_transcript::commands::check_text;
 use claude_transcript::starts::Want;
 use tuidom::Document;
-use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
+use tuidom::event::{KeyCode, KeyEvent};
 use tuidom_ui::{NodeRef, Signal, node_ref, state, untracked};
 
 use crate::hubs::{self, Links, SharedSessions};
 use crate::nav;
 use crate::requests::Reply;
 use crate::session_ui::Target;
-use crate::slash_menu::{line, query_of, rank};
-use crate::toasts::Toasts;
+use crate::slash_menu::query_of;
 
 /// How long to wait before asking again for a session's commands that failed or weren't there.
 const RETRY_MS: u64 = 30_000;
@@ -25,7 +24,7 @@ const RETRY_MS: u64 = 30_000;
 /// A conversation's draft is kept under its hub, session and agent.
 type DraftKey = (String, String, Option<String>);
 
-/// What the `/` menu shows above the box.
+/// What the `/` menu has: the session's commands once they are known, else why not.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Menu {
     #[default]
@@ -36,12 +35,12 @@ pub enum Menu {
 }
 
 impl Menu {
-    pub fn lines(&self) -> Vec<String> {
+    /// What the box's footer says while the menu has no items.
+    pub fn fact(&self) -> Option<&str> {
         match self {
-            Menu::Hidden => Vec::new(),
-            Menu::Loading => vec!["Loading commands…".to_string()],
-            Menu::Message(m) => vec![m.clone()],
-            Menu::Items(items) => items.iter().map(line).collect(),
+            Menu::Loading => Some("Loading commands…"),
+            Menu::Message(m) => Some(m),
+            _ => None,
         }
     }
 }
@@ -57,23 +56,19 @@ pub struct PromptBox {
     pub focused: Signal<bool>,
     /// The box's wrapper; the keyboard is the box's while it is somewhere under it.
     pub wrap: NodeRef,
-    toasts: Toasts,
-    menu_sel: Signal<usize>,
+    /// Why the last send didn't go, shown under the box until the next edit or send.
+    pub error: Signal<String>,
+    /// The text the menu was dismissed at, which keeps it closed until the text changes.
+    pub dismissed: Signal<Option<String>>,
     drafts: Arc<Mutex<BTreeMap<DraftKey, String>>>,
     current: Arc<Mutex<Option<DraftKey>>>,
-    last_query: Arc<Mutex<Option<String>>>,
     counter: Arc<AtomicU64>,
     /// When each session's commands were last asked for.
     asked: Arc<Mutex<BTreeMap<(String, String), u64>>>,
 }
 
 impl PromptBox {
-    pub fn new(
-        sessions: SharedSessions,
-        links: Links,
-        doc: Option<Document>,
-        toasts: Toasts,
-    ) -> PromptBox {
+    pub fn new(sessions: SharedSessions, links: Links, doc: Option<Document>) -> PromptBox {
         PromptBox {
             sessions,
             links,
@@ -81,11 +76,10 @@ impl PromptBox {
             text: state(String::new()),
             focused: state(false),
             wrap: node_ref(),
-            toasts,
-            menu_sel: state(0),
+            error: state(String::new()),
+            dismissed: state(None),
             drafts: Arc::new(Mutex::new(BTreeMap::new())),
             current: Arc::new(Mutex::new(None)),
-            last_query: Arc::new(Mutex::new(None)),
             counter: Arc::new(AtomicU64::new(0)),
             asked: Arc::new(Mutex::new(BTreeMap::new())),
         }
@@ -159,6 +153,7 @@ impl PromptBox {
     /// Sends the box's text: a prompt to the main conversation, a note to an agent. The box is
     /// cleared once the command is handed over.
     pub fn send_text(&self, target: &Target, agent: Option<&str>) {
+        self.error.set(String::new());
         let text = untracked(|| self.text.get());
         let text = text.trim_end();
         if text.trim().is_empty() {
@@ -175,7 +170,7 @@ impl PromptBox {
             },
         };
         if let Err(e) = check_text(text) {
-            self.toasts.fail("Not sent", &e);
+            self.error.set(format!("Not sent · {e}"));
             return;
         }
         if self.act(target, agent, action) {
@@ -183,12 +178,12 @@ impl PromptBox {
         }
     }
 
-    /// Sends an action to the session (to an agent's note when `agent` is set). False, with a
-    /// toast saying why, when it wasn't handed over.
+    /// Sends an action to the session (to an agent's note when `agent` is set). False, with the
+    /// reason in `error`, when it wasn't handed over.
     pub fn act(&self, target: &Target, agent: Option<&str>, action: Action) -> bool {
         let (hub, session) = (target.hub_id.as_str(), target.session_id.as_str());
         if let Err(reason) = self.sessions.read(|s| s.can_send(hub, session, agent)) {
-            self.toasts.fail("Not sent", reason);
+            self.error.set(format!("Not sent · {reason}"));
             return false;
         }
         let n = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
@@ -210,7 +205,7 @@ impl PromptBox {
                 s.command_not_sent(hub, session, &id);
                 (true, ())
             });
-            self.toasts.fail("Not sent", "machine offline");
+            self.error.set("Not sent · machine offline".to_string());
             return false;
         }
         true
@@ -225,13 +220,6 @@ impl PromptBox {
         } else {
             None
         };
-        {
-            let mut last = self.last_query.lock().unwrap_or_else(|e| e.into_inner());
-            if last.as_deref() != query {
-                *last = query.map(str::to_string);
-                self.menu_sel.set(0);
-            }
-        }
         if query.is_none() {
             return;
         }
@@ -280,9 +268,9 @@ impl PromptBox {
     pub fn menu(&self, target: &Target, agent: Option<&str>) -> Menu {
         self.sessions.revision().get();
         let text = self.text.get();
-        let Some(query) = query_of(&text).filter(|_| agent.is_none()) else {
+        if query_of(&text).is_none() || agent.is_some() {
             return Menu::Hidden;
-        };
+        }
         let want = Want::SlashCommands {
             session_id: target.session_id.clone(),
         };
@@ -295,94 +283,26 @@ impl PromptBox {
             Some(Reply::Answered(msg)) => match *msg {
                 ServerMsg::SlashCommands(list) => match list.reason {
                     Some(reason) => Menu::Message(format!("No commands ({reason})")),
-                    None => {
-                        let items: Vec<SlashCommand> =
-                            rank(&list.commands, query).into_iter().cloned().collect();
-                        if items.is_empty() {
-                            Menu::Message("No matching commands".to_string())
-                        } else {
-                            Menu::Items(items)
-                        }
-                    }
+                    None if list.commands.is_empty() => Menu::Message("No commands".to_string()),
+                    None => Menu::Items(list.commands),
                 },
                 _ => Menu::Hidden,
             },
         }
     }
 
-    /// The menu's selection, which the menu's list shows and picks a row into.
-    pub fn menu_signal(&self) -> Signal<usize> {
-        self.menu_sel
-    }
-
-    /// The menu's selected line, kept within its items.
-    pub fn selected(&self, menu: &Menu) -> usize {
-        match menu {
-            Menu::Items(items) => self.menu_sel.get().min(items.len() - 1),
-            _ => 0,
+    /// Handles a key while the box has the keyboard: Esc leaves it, keeping the draft. True when
+    /// it was taken here; the rest goes to the input (typing, newlines, the cursor, Enter's send)
+    /// or on to the screen's own keys.
+    pub fn key(&self, key: &mut KeyEvent) -> bool {
+        if key.code != KeyCode::Esc {
+            return false;
         }
-    }
-
-    /// Handles a key while the box has the keyboard. True when it was taken here; the rest goes to
-    /// the input (typing, newlines, the cursor) or on to the screen's own keys.
-    pub fn key(&self, key: &mut KeyEvent, target: &Target, agent: Option<&str>) -> bool {
-        let menu = untracked(|| self.menu(target, agent));
-        let items = match &menu {
-            Menu::Items(items) => Some(items),
-            _ => None,
-        };
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let selected = items.map(|i| i[untracked(|| self.selected(&menu))].clone());
-        match key.code {
-            KeyCode::Esc => {
-                key.prevent_default();
-                self.focused.set(false);
-                if let Some(doc) = &self.doc {
-                    doc.blur();
-                }
-                true
-            }
-            KeyCode::Enter
-                if !key
-                    .modifiers
-                    .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT) =>
-            {
-                key.prevent_default();
-                let text = untracked(|| self.text.get());
-                match selected {
-                    Some(c) if text.trim_end() != format!("/{}", c.name) => {
-                        self.text.set(format!("/{} ", c.name));
-                    }
-                    _ => self.send_text(target, agent),
-                }
-                true
-            }
-            KeyCode::Tab => {
-                let Some(c) = selected else {
-                    return false;
-                };
-                key.prevent_default();
-                self.text.set(format!("/{} ", c.name));
-                true
-            }
-            KeyCode::Down | KeyCode::Char('n')
-                if items.is_some() && (ctrl || key.code == KeyCode::Down) =>
-            {
-                key.prevent_default();
-                let max = items.map_or(0, |i| i.len() - 1);
-                self.menu_sel
-                    .set((untracked(|| self.menu_sel.get()) + 1).min(max));
-                true
-            }
-            KeyCode::Up | KeyCode::Char('p')
-                if items.is_some() && (ctrl || key.code == KeyCode::Up) =>
-            {
-                key.prevent_default();
-                self.menu_sel
-                    .set(untracked(|| self.menu_sel.get()).saturating_sub(1));
-                true
-            }
-            _ => false,
+        key.prevent_default();
+        self.focused.set(false);
+        if let Some(doc) = &self.doc {
+            doc.blur();
         }
+        true
     }
 }

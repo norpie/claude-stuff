@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom_ui::testing::Harness;
 
-const WIDTH: u16 = 120;
+const WIDTH: u16 = 160;
 const HEIGHT: u16 = 36;
 
 async fn pair_with(dir: &Path, hub: &common::TempHub) {
@@ -65,7 +65,7 @@ async fn enter_opens_a_session_and_escape_goes_back() {
     wait_for(&mut h, "the board is fixed", true).await;
     let screen = h.screen();
     println!("{screen}");
-    assert!(screen.contains("alpha  main  testbox"), "{screen}");
+    assert!(screen.contains("alpha · main · testbox"), "{screen}");
     assert!(screen.contains("Agents"), "{screen}");
     assert!(screen.contains("main  idle"), "{screen}");
     assert!(screen.contains("You"), "{screen}");
@@ -311,27 +311,25 @@ async fn tab_walks_the_tree_the_transcript_and_the_box() {
     h.press(KeyCode::Enter);
     wait_for(&mut h, "the board is fixed", true).await;
     // The transcript has the keyboard to start with.
-    wait_for(&mut h, "expand/answer", true).await;
-    assert!(!h.screen().contains("(focused)"), "{}", h.screen());
+    wait_for(&mut h, "s stop", true).await;
 
     h.press(KeyCode::Tab);
     wait_for(&mut h, "new line", true).await;
     h.press(KeyCode::Tab);
-    wait_for(&mut h, "Agents  (focused)", true).await;
+    wait_for(&mut h, "enter show", true).await;
     h.press(KeyCode::Tab);
-    wait_for(&mut h, "expand/answer", true).await;
-    assert!(!h.screen().contains("(focused)"), "{}", h.screen());
+    wait_for(&mut h, "s stop", true).await;
 
     // `i` takes the box and Esc leaves it for the transcript, not the board.
     h.type_text("i");
     wait_for(&mut h, "new line", true).await;
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "expand/answer", true).await;
+    wait_for(&mut h, "s stop", true).await;
     assert!(h.screen().contains("the board is fixed"), "{}", h.screen());
     h.type_text("h");
-    wait_for(&mut h, "Agents  (focused)", true).await;
+    wait_for(&mut h, "enter show", true).await;
     h.type_text("l");
-    wait_for(&mut h, "(focused)", false).await;
+    wait_for(&mut h, "s stop", true).await;
     hub.handle.stop().await;
 }
 
@@ -364,7 +362,7 @@ async fn the_trees_right_and_left_walk_to_a_child_and_back() {
     // Enter on a row hands the keyboard to the transcript.
     h.press(KeyCode::Right);
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "(focused)", false).await;
+    wait_for(&mut h, "s stop", true).await;
     hub.handle.stop().await;
 }
 
