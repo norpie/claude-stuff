@@ -243,6 +243,12 @@
     from `HubBoard::live_projects`).
   - `src/settings.rs`: `<data>/settings.json`: `Quiet` (on, `HH:MM` start and end, wrapping midnight; default
     on, 23:00–08:00), `Held` (review notifications held in the window, the count post at its end).
+  - `src/git.rs`: the git page's pure parts: `Graph` (lanes carried across pages; a first parent awaited
+    further right is pulled into the node's column), `GraphRow`, `Seg`; `parse_diff` into `DiffLine`s;
+    `GitLogView`, `GitDiffView`. `starts.rs` `Want::GitLog`/`GitCommit`/`GitStatus`/`GitDiff`, matched on what
+    the reply echoes; `hubs.rs` `git_log` (the one open log: tips, commits held, lanes, an epoch; `more`
+    continues, `reset` when it can't), `git_commit`, `git_status`, `git_diff`, `set_git_page` (tests),
+    `git_hub` (connected and feature `git`); the four Tauri commands in `lib.rs`.
   - `ui/`: the static page (the usage window's palette and fonts, copied); `app.js` home (inbox, board,
     machines), pairing (scan on Android, paste everywhere), routes and links, screens by URL hash for Android's
     back; `sessionState` gives `stale` for a session whose hub is unreachable (`since`, `unreachable`);
@@ -272,6 +278,11 @@
     (default model, the progress screen replacing the current one); `transcript.js` the End confirm's End + new
     (`#t-end-new`), shown when a root holds the session's folder: it stops, then starts. The home title's
     `.mark` is the logo as inline SVG.
+    `git.js` the repo page: `#git/<hub>/<session>[/a/<agent>]` the log (uncommitted card, rows with an SVG of
+    the lanes, labels by kind, HEAD a ring, paging near the bottom, pull and button refresh), `#gc/...` a commit
+    (labels from the log's row, "merge of" links), `#gd/.../<source>/<oid|->/<path>` a diff (wrap toggle kept
+    in `localStorage`, cut band, binary tag); the swipes (left on the transcript's body to the log, right on the
+    log back to the chat), `#t-git` in the transcript bar; refusals in words.
   - `tests/fixtures/agents.jsonl`: a recorded supervisor-and-sub session for the speaker tests.
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
     recorded session's events for the transcript tests; also browsing, a folder and a start against a hub with

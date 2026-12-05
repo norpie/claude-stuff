@@ -1,7 +1,8 @@
-# Status (2026-12-05 03:31)
+# Status (2026-12-05 03:56)
 
 ## Finished
 
+- 12-05 03:55 `git` stage 2: swipe left from a chat (or the branch button) to the repo: the log drawn as a graph, commits and their diffs, the uncommitted changes; from an agent's transcript, its worktree; checked on the Note20 (`briefs/done/git-s2-app.md`, `briefs/done/git-s2-app/31-log-fixed.png`).
 - 12-05 03:30 `git` stage 1: the hub reads a session's or agent's repo read-only (log as a graph, commits, uncommitted changes, diffs); mod 0.11.0 sends agents' folders (`briefs/done/git-s1-hub.md`).
 - 12-05 03:20 `polish` 24–25: End + new ends a session and starts a new one in its folder; a new logo (nine rays and two necked worker splotches, white on terracotta) for the launcher and the home title; yours to accept by eye (`briefs/done/polish-end-logo/7-launcher-icon.png`).
 - 12-05 02:57 `queue` stage 2: the app's home has a review section under the questions (swipe right seen, left to the back), an Open list, 48 h history, answers to decisions, review notifications and quiet hours on the phone (23:00–08:00); checked on the Note20 (`briefs/done/queue-s2-app.md`).
@@ -24,7 +25,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `git` stage 2, the app (`briefs/git-s2-app.md`), from 03:31.
+- Workers: none.
 
 ## Problems
 
@@ -62,7 +63,7 @@
 - `polish` the app from use: active; items 1–23 done; open bits in its log; items 1–25 done; the logo waits on your look; waits on you to call it done or add more (`plans/polish.md`)
 - `spend` expected usage and per-session cost: active; stages 1–2 done; its exit is you reading the figures on the phone and in the window after the deploy (`plans/spend.md`)
 - `queue` review queue in the hub and app: active, stages 1–2 (hub, app) done; stage 3 (notes) waits on the deploy (`plans/queue.md`)
-- `git` read-only git log and diffs in the app: active, stage 1 (hub) done, stage 2 (app) in progress; decisions 5–7 defaults (`plans/git.md`)
+- `git` read-only git log and diffs in the app: active, stages 1–2 done; its exit is you on the S24 after the deploy; decisions 5–7 defaults (`plans/git.md`)
 - `global` one workflow for every repo: active; stage 1 done but for the deploy, stage 2 (shared rules by import) next (`plans/global.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)

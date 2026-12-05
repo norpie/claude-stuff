@@ -36,7 +36,7 @@ tree (branches and merges drawn), with each commit's diff viewable, and the unco
    (log with parents and refs, paged; a commit's files and a file's diff; the working tree's status and its
    diffs), client messages and replies, the limits, `watch` commands. Exit: `watch` pages a real repo's log,
    reads a commit's and an uncommitted diff, for a session and for an agent in a worktree, on a temp hub.
-2. **App** (in progress). A page swiped to from the chat (and from an agent's transcript), the commit graph
+2. **App** (done on the Note20; the user's try on the S24 waits on the deploy). A page swiped to from the chat (and from an agent's transcript), the commit graph
    with branches and merges drawn, a commit's files and diffs, the uncommitted changes. Exit: the plan's exit,
    on the Note20 against a temp hub; then the user on the S24.
 
@@ -47,3 +47,4 @@ tree (branches and merges drawn), with each commit's diff viewable, and the unco
 - 2026-12-05 03:15 Plan written from PLAN.md's entry and the user's decisions; 5–7 are defaults.
 - 2026-12-05 03:30 Stage 1 landed (`briefs/done/git-s1-hub.md`), 722 tests on `main`: mod 0.11.0 sends each agent's cwd (a worktree agent's is its worktree); `server/git.rs` reads the log (200 a page, parents and labels, later pages by the first page's tips and `skip`), a commit's files, the working tree's status, and one file's diff (cut at 2000 lines or 512 KB, binaries listed); four client messages with refusals; `watch` commands. Checked live on a temp hub with a haiku session and an agent in a worktree. Open: the 10 s limit not hit in a test; `watch git-diff` can't name a path with spaces; a merge seen only in unit tests.
 - 2026-12-05 03:31 Stage 2 to a worker (`briefs/git-s2-app.md`).
+- 2026-12-05 03:55 Stage 2 landed (`briefs/done/git-s2-app.md`, screenshots in `briefs/done/git-s2-app/`), 739 tests on `main`. Checked on the Note20 against a temp hub with a 242-commit test repo (a merge, branches, tags, a tracked remote, staged, unstaged and untracked changes) and an agent in a worktree: a left swipe on the chat (or `#t-git`) opens the log with lanes drawn, a right swipe goes back; paging to the root; a commit's files and diffs; uncommitted diffs; the agent's worktree and branch; wrap toggle, a binary, a cut diff, pull and button refresh; "Not a git repository" after the worktree went. The first APK's four faults (main's lane jumping at a merge, indented context lines from a clashing `ctx` class, no labels on the commit screen, sideways row colours) fixed and re-checked. Open: empty lanes on the left aren't compacted; going back to the log doesn't reload it; the swipe not tried with gesture navigation; `no_folder`, `no_git` and `timeout` not seen on the phone.

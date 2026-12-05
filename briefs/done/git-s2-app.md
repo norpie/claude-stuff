@@ -26,7 +26,7 @@ What has to exist (`plans/git.md` stage 2, decisions 1–6):
 
 Exit (the plan's): on the Note20 against a temp hub, from a session the user swipes to the log, follows the
 branches, and reads a commit's diff and the uncommitted changes; from an agent's transcript, the same for its
-worktree. Screenshots in a `briefs/git-s2-app/` folder.
+worktree. Screenshots in a `briefs/done/git-s2-app/` folder.
 
 ## The evidence
 
@@ -151,7 +151,7 @@ brief and decisions are silent:
 4. **On the phone (me).** Temp hub `/tmp/gstwo` (own socket, port, state dir, tmux server), a test repo
    under `/tmp` with branches, a merge, a tag and uncommitted changes, a haiku session in it with this
    worktree's mod (user's mod off) that runs an agent with `isolation: worktree`; the Note20 paired, under
-   `flock /tmp/note20.lock` per run. The exit's walk; screenshots to `briefs/git-s2-app/`.
+   `flock /tmp/note20.lock` per run. The exit's walk; screenshots to `briefs/done/git-s2-app/`.
 
 Builders: steps 1 to 3 write code, so a `coder` builds them, resumed per step in one worktree; step 4 stays
 with me (runs on the phone).
@@ -257,7 +257,7 @@ Clean-up (03:54): the session `/exit`ed, my tmux server killed, the hub stopped 
 removed, the app's data cleared (`pm clear`: unpaired), `~/.claude/projects/-tmp-gstwo-root-proj`
 deleted, the coder's worktree and branch removed. `screen_off_timeout` 600000 and `zen_mode` 1 as read
 at the start. The second APK stays installed on the Note20. Logs and all screenshots stay in
-`/tmp/gstwo/`; the ones that show each point are in `briefs/git-s2-app/`.
+`/tmp/gstwo/`; the ones that show each point are in `briefs/done/git-s2-app/`.
 
 ### Summary
 
