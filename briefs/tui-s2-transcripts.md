@@ -198,3 +198,12 @@ the worker.
   `CommandState`; `markdown_html` and its test stay in `claude-app/src/hubs.rs`. 139 tests in
   `-p claude-app -p claude-transcript` before and after (115 + 24 after). Lint clean, `nix build
   .#claude-hub .#claude-tui` built, and the Android `cargo check` of the lib passed.
+- Step 2 done by the coder (712b63f): `sessions.rs` (`Sessions`, `OlderAsk`, `TreeRow`, `Head`),
+  `SharedSessions`, and `connect` feeding both. 41 claude-tui tests pass (10 new). Notes from it:
+  - The main conversation's tree row reads `main`, at depth 0. An agent whose parent isn't known sits at
+    depth 1.
+  - `Refused` frees pending asks too.
+  - A question that closed before its `AskUserQuestion` call row was loaded doesn't show at all. This
+    comes from `transcript::items`, which appends only open questions without a call row. It is the
+    app's behaviour too, so it stays.
+  - `state_of` and `finished` were copied from `board.rs` (to be made shared in step 3).
