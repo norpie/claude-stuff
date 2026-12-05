@@ -292,3 +292,72 @@ phone's zone (jiff's system zone read right; the `getprop` fallback wasn't neede
   replacing the app; Back reloaded the app at home. Step 7 added for it.
 - I set the Note20's `screen_off_timeout` to 600000 without reading the old value first; to restore by
   hand if it matters (noted under Open).
+- **Quiet hours** (02:50 to 02:55, `40`, `41`): window set to 02:00–02:55 through the page's time pickers and
+  switched on, the app sent home. A problem posted at 02:50 (`queue q6 posted`) raised no Android
+  notification (nothing in logcat or the shade). At 02:55:08 one notification "3 items to review" (tag
+  `queue/quiet`, channel `review`) came: every unseen item, the held one among them. Tapping it opened
+  `#queue`, and `queue_opened` cancelled it 14 s later.
+
+### Step 7 (coder) and phone run 2, from 02:55 (APK of `fbb6e73`)
+
+`fbb6e73` (cherry-picked here as `6e3d0b8`): `NotifierPlugin.open` (an `ACTION_VIEW` for http/https only),
+`notifier::open_url`, the `open_url` command, URL links drawn as buttons. Lint clean, 690 tests pass,
+`node --check` clean, APK built from that commit, which has my `b304e76` (coder's run; the code on this
+branch is that tree, only this brief differs). Installed over the first APK (pairing kept):
+
+- No "null" left on the home screen or the item screens (`43`).
+- The item screen says "posted 11 min ago · 1 update, the last 9 min ago" (`43`).
+- `https://example.com/report` opened in Firefox (`topResumedActivity` org.mozilla.firefox, `45`); the app
+  came back where it was.
+- Mid-swipe, both labels now show on the uncovered side: "✓ Seen" on green (`49`), "To the back ↻" on
+  amber at the right (`48`); both marks reached the hub (`queue q3 seen`, `queue q6 back`).
+
+Clean-up (02:57): app data cleared (`pm clear`, which also unpairs it and takes its notifications down),
+`adb reverse` removed, DND set back to priority (`zen_mode` 1), the logcat reader, both tmux servers and the
+hub stopped by PID, `~/.claude/projects/-tmp-queue-s2-root-proj` deleted. The second APK stays installed on
+the Note20. Logs and all screenshots stay in `/tmp/queue-s2/`; the ones that show each point are in
+`briefs/queue-s2-app/`.
+
+### Summary
+
+Exit met on the Note20 against a temp hub with a live haiku session posting through `review`: the section
+under the questions, both swipes, the Open list and Done, history, answers by option and by text that
+reached the session as prompts (the title quoted plainly), a greyed decision with a start link that resumed
+the session, a review notification on its own channel opening its item, and quiet hours holding one back and
+posting the count when they ended. Not seen on the phone (tests only): a `QueueResult` refusal shown on an
+item (the form is greyed whenever the app knows no session is live, so the refusal path needs a session the
+hub refuses, such as an older mod; `tests/hubs.rs` covers `no_session` and `not_action`).
+
+**For `docs/code.md`** (app section):
+- `src/queue.rs`: the review queue merged across hubs: `HubQueue` (each hub's items from `Queue` and
+  `QueueChanged`, this app's marks and answers in flight, the hub's refusals), `view` into `QueueView`
+  (`unseen` by `order_ms`, `open` actions, 48 h `history`; one project name per `project.id`; `can_answer`
+  from `HubBoard::live_projects`).
+- `src/settings.rs`: `<data>/settings.json`: `Quiet` (on, `HH:MM` start and end, wrapping midnight; default
+  on, 23:00–08:00), `Held` (review notifications held in the window, the count post at its end).
+- `src/hubs.rs`: + a `HubQueue` per hub, `BoardView.queue`, `queue_mark`, `queue_answer`, `queue_opened` (at
+  most once a minute, cancels the count), `settings`/`set_settings`, `quiet_tick`, `set_clock` (tests),
+  `local_minute` (jiff's system zone; on Android `persist.sys.timezone` when it reads UTC).
+- `src/notifications.rs`: + kind `review` with the link `claude-app://queue/<hub>/<item>`, the `hold`
+  argument of `Shown::apply`, `count_post` (tag `queue/quiet`).
+- `src/notifier.rs`: + `open_url` (the plugin's `open`: http/https in the browser).
+- `lib.rs`: + commands `queue_mark`, `queue_answer`, `queue_opened`, `settings`, `set_settings`,
+  `open_url`; the loop also wakes once a minute for `quiet_tick`; the zone logged at setup; deep link host
+  `queue`.
+- `src/board.rs`: + `HubBoard::live_projects`.
+- `ui/queue.js`: the review section on home (under the questions), swipe rows (right seen, left to the
+  back), `#queue[/open|/history]`, `#item/<hub>/<id>` (lines with the new ones marked, links, answer form,
+  greyed with the start link through `NewSession.startAt`), the Quiet hours card; `app.js` takes
+  `claude-app://queue[/<hub>/<item>]`.
+- `gen/android/`: + channel `review` in `Notices.kt`, `NotifierPlugin.open`, the manifest's `queue` host.
+- `tests/hubs.rs`: + the queue against a real hub (answers, marks, refusals, quiet hours with a fixed clock).
+- Hub: `src/server/clients.rs`'s answer prompt quotes the title plainly.
+
+**Open**:
+- Held review notifications live in memory: a process restart during quiet hours loses the count (the
+  items themselves stay on the hub).
+- A held notification is never posted on its own, even after the window; only the count is.
+- Android's back from an item opened by a notification leaves the app (no history), as session links do.
+- A refusal from the hub wasn't seen on the phone (see Summary).
+- The Note20's `screen_off_timeout` was set to 600000 (10 min) during the run; its earlier value wasn't
+  read first.
