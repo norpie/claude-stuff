@@ -90,16 +90,14 @@ pub struct Board {
 }
 
 impl Board {
-    /// Lists a hub as connecting, under the machine name saved with its credentials.
+    /// Lists a hub as connecting, under the machine name saved with its credentials. A hub
+    /// already listed is left as it is.
     pub fn add_hub(&mut self, hub_id: &str, machine: &str) {
-        self.hubs.insert(
-            hub_id.to_string(),
-            Hub {
-                machine: machine.to_string(),
-                status: HubStatus::Connecting,
-                sessions: BTreeMap::new(),
-            },
-        );
+        self.hubs.entry(hub_id.to_string()).or_insert_with(|| Hub {
+            machine: machine.to_string(),
+            status: HubStatus::Connecting,
+            sessions: BTreeMap::new(),
+        });
     }
 
     pub fn hubs(&self) -> impl Iterator<Item = (&str, &Hub)> {
