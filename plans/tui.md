@@ -40,14 +40,14 @@ orchestrates them all through the hubs.
 
 Proposed by the lead, 2026-12-05.
 
-1. **Crate, pairing and the board.** `crates/claude-tui` with the tuidom dependency and a nix package. It
+1. **Crate, pairing and the board** (done). `crates/claude-tui` with the tuidom dependency and a nix package. It
    pairs with a hub from the payload `claude-hub pair` prints, keeps credentials per hub and reconnects, and
    shows a live board of every session across hubs (project, branch, machine, state, running agents).
    Headless tests against a temp hub. Exit: on mars, the board shows mars's and jupiter's sessions and follows
    them live.
-   - [ ] crate, tuidom git dependency, flake package
-   - [ ] pairing and credentials for several hubs
-   - [ ] the board, live
+   - [x] crate, tuidom git dependency, flake package
+   - [x] pairing and credentials for several hubs
+   - [x] the board, live
 2. **Transcripts.** A session's agent tree and each agent's transcript (decision 6), virtualized, with history
    paged in on scroll. Exit: a long multi-agent session reads and scrolls without lag.
    - [ ] agent tree
@@ -70,3 +70,11 @@ Proposed by the lead, 2026-12-05.
 
 - 2026-12-05 12:17 Planned with the user: own view only, every paired hub, a first cut that can run a session,
   `crates/claude-tui` here. Stages proposed by the lead.
+- 2026-12-05 12:49 Stage 1 landed (83f45a7, `briefs/tui-s1-board.md`): `claude-tui` with `pair`, `hubs` and a
+  live board over every paired hub, headless tests against temp hubs, a nix package (the four packages now
+  share `nix/cargo-lock.nix` for tuidom's hashes). Real run on jupiter as `tui@jupiter` (mars offline): 4 live
+  sessions, agent lines within 20 s. Open: selection keyed by position, not id; Ctrl-d/u, "Reconnect all"
+  and a board taller than the screen untested.
+- 2026-12-05 13:05 Full runs on `main` flaky, 3 of 7 failed: `claude-tui` `two_hubs_both_show` (both hubs
+  connected, one hub's session never shown) and `claude-app` `an_unreachable_hub_is_marked_and_its_sessions_go_stale`.
+  Back to the stage 1 worker to fix.
