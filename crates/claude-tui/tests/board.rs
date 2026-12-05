@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use claude_tui::{hubs, ui};
 use serde_json::json;
-use tuidom::event::KeyCode;
+use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom_ui::testing::Harness;
 
 const WIDTH: u16 = 110;
@@ -225,5 +225,50 @@ async fn the_selection_stays_on_its_session_when_a_line_is_added_above() {
     hub.events("s3", json!([{"type": "end", "at_ms": 5}])).await;
     wait_for(&mut h, "alpha", false).await;
     assert!(selected_row(&mut h).unwrap().contains("beta"));
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_taller_than_the_screen_scrolls_to_keep_the_selection_in_view() {
+    let hub = common::start("testbox").await;
+    for i in 0..30 {
+        hub.hello(&format!("s{i:02}"), &format!("/work/p{i:02}"), "main")
+            .await;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "p00", true).await;
+    assert!(!h.screen().contains("p29"), "{}", h.screen());
+
+    h.type_text("G");
+    wait_for(&mut h, "p29", true).await;
+    assert!(selected_row(&mut h).unwrap().contains("p29"));
+    h.type_text("g");
+    wait_for(&mut h, "p00", true).await;
+    assert!(selected_row(&mut h).unwrap().contains("p00"));
+
+    // Past the fold one row at a time.
+    for _ in 0..14 {
+        h.type_text("j");
+    }
+    assert!(
+        selected_row(&mut h).is_some_and(|r| r.contains("p14")),
+        "{}",
+        h.screen()
+    );
+
+    // Half a page down and up; the arrows work as the list's own.
+    h.press_with(KeyCode::Char('d'), KeyModifiers::CONTROL);
+    let down = selected_row(&mut h).expect("the selection is on screen");
+    assert!(!down.contains("p14"), "{down}");
+    h.press_with(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    assert!(selected_row(&mut h).unwrap().contains("p14"));
+    h.press(KeyCode::End);
+    wait_for(&mut h, "p29", true).await;
+    assert!(selected_row(&mut h).unwrap().contains("p29"));
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Message the session", true).await;
     hub.handle.stop().await;
 }
