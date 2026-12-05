@@ -1,7 +1,7 @@
 //! The session screen: a head line, the session's agent tree and the selected conversation's
 //! transcript.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -10,16 +10,18 @@ use claude_transcript::transcript::{Item, Older, QuestionState};
 use jiff::tz::TimeZone;
 use tuidom::Document;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
-use tuidom::spans::{Span, SpanStyle};
+use tuidom::spans::Span;
 use tuidom::style::{Color, FlexGap, Length, Overflow, Style};
 use tuidom_components::{
     Button, ButtonProps, Checkbox, CheckboxProps, ConfirmDialog, ConfirmDialogProps, KeyHint,
     KeyHintProps, Label, LabelProps, LabelTone, List, ListProps, Modal, ModalProps, Popover,
     PopoverPlacement, PopoverProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps,
-    StatusBar, StatusBarProps, TextArea, TextAreaProps, TextInput, TextInputProps,
+    StatusBar, StatusBarProps, TextArea, TextAreaProps, TextInput, TextInputProps, Tree, TreeNode,
+    TreeProps,
 };
 use tuidom_ui::{
-    Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount, state, untracked, view,
+    NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount, state,
+    untracked, view,
 };
 
 use crate::answer::AnswerForm;
@@ -29,8 +31,11 @@ use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
 use crate::sessions::TreeRow;
 use crate::toasts::Toasts;
-use crate::ui::{bold, cell, column, fixed, grow, muted, state_word};
+use crate::ui::{bold, column, fixed, grow, muted, state_word};
 use crate::viewport::Viewport;
+
+/// The tree's id for the session's own conversation.
+const MAIN: &str = "main";
 
 /// The width of the agent tree, with its selection bar.
 pub const TREE_WIDTH: usize = 40;
@@ -79,9 +84,14 @@ pub struct Session {
     pub open: Signal<Option<Target>>,
     agent: Signal<Option<String>>,
     focus: Signal<Pane>,
-    /// The transcript pane's and the tree pane's size, in cells.
+    /// The transcript pane's size, in cells.
     size: Signal<(u16, u16)>,
-    tree_size: Signal<(u16, u16)>,
+    /// The tree's wrapper and the transcript pane; each takes the keyboard on its own.
+    tree_wrap: NodeRef,
+    transcript_ref: NodeRef,
+    /// The tree's selected node (`main` or an agent id) and its expanded nodes (all of them).
+    tree_selected: Signal<Option<String>>,
+    tree_open: Signal<HashSet<String>>,
     viewport: Arc<Mutex<Viewport>>,
     /// What the viewport was last fed with, to start a fresh one on another conversation.
     fed: Arc<Mutex<Option<Fed>>>,
@@ -125,7 +135,10 @@ impl Session {
             agent: state(None),
             focus: state(Pane::Transcript),
             size: state((0, 0)),
-            tree_size: state((0, 0)),
+            tree_wrap: node_ref(),
+            transcript_ref: node_ref(),
+            tree_selected: state(None),
+            tree_open: state(HashSet::new()),
             fed: Arc::new(Mutex::new(None)),
             paint: state(0),
             painted: Arc::new(AtomicU64::new(0)),
@@ -145,6 +158,30 @@ impl Session {
             drafts
                 .prompt
                 .switch(open.map(|t| (t.hub_id, t.session_id, agent)));
+        });
+        let to_agent = session.clone();
+        effect(move || {
+            if let Some(id) = to_agent.tree_selected.get() {
+                let agent = (id != MAIN).then_some(id);
+                if untracked(|| to_agent.agent.get()) != agent {
+                    to_agent.agent.set(agent);
+                }
+            }
+        });
+        let to_tree = session.clone();
+        effect(move || {
+            let id = to_tree.agent.get().unwrap_or_else(|| MAIN.to_string());
+            if untracked(|| to_tree.tree_selected.get()) != Some(id.clone()) {
+                to_tree.tree_selected.set(Some(id));
+            }
+        });
+        let opened = session.clone();
+        effect(move || {
+            let ids: Vec<String> = opened.tree().iter().map(node_id).collect();
+            let open = opened.tree_open.get();
+            if ids.iter().any(|id| !open.contains(id)) {
+                opened.tree_open.update(|open| open.extend(ids));
+            }
         });
         let menu = session.clone();
         effect(move || {
@@ -616,35 +653,6 @@ impl Session {
             .unwrap_or(0)
     }
 
-    /// The tree's lines at `height` rows, the selection kept in view.
-    fn tree_lines(&self, height: usize) -> Vec<Vec<Span>> {
-        let rows = self.tree();
-        let selected = Self::agent_index(&rows, self.agent.get().as_deref());
-        let focused = self.focus.get() == Pane::Tree;
-        let first = (selected + 1).saturating_sub(height.max(1));
-        rows.iter()
-            .enumerate()
-            .skip(first)
-            .take(height)
-            .map(|(i, row)| {
-                let mut style = SpanStyle::default();
-                if row.ended {
-                    style = style.color(Color::var("--muted-foreground"));
-                }
-                if i == selected {
-                    style =
-                        style.background(Color::var(if focused { "--accent" } else { "--muted" }));
-                }
-                let marker = if i == selected { "> " } else { "  " };
-                vec![Span::new(
-                    // Two cells short of the pane, so a long line never touches the transcript beside it.
-                    cell(&format!("{marker}{}", tree_text(row)), TREE_WIDTH - 2),
-                    style,
-                )]
-            })
-            .collect()
-    }
-
     fn head_text(&self) -> String {
         self.sessions.revision().get();
         let Some(t) = self.open.get() else {
@@ -729,18 +737,43 @@ impl Session {
             .collect()
     }
 
-    /// Handles a key on the session screen.
+    /// Takes the keyboard for a pane.
+    fn focus_pane(&self, pane: Pane) {
+        match pane {
+            Pane::Tree => nav::focus_wrapped(self.tree_wrap),
+            Pane::Transcript => {
+                if let (Some(doc), Some(node)) =
+                    (self.transcript_ref.document(), self.transcript_ref.node())
+                {
+                    let _ = doc.focus(node);
+                }
+            }
+        }
+    }
+
+    /// Handles a key on the session screen. Tab and Shift-Tab are left to the engine, which
+    /// moves focus between the tree, the transcript and the box.
     pub fn key(&self, key: &mut KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
-        // The screen takes every key itself; the default focus movement would walk into the box.
+        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+            return;
+        }
         key.prevent_default();
+        let pane = self.focus.get();
+        if self
+            .transcript_ref
+            .document()
+            .is_some_and(|d| d.focused().is_none())
+        {
+            self.focus_pane(pane);
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl {
             match key.code {
                 KeyCode::Char('p') => palette.set(true),
-                KeyCode::Char('d') if self.focus.get() == Pane::Transcript => {
+                KeyCode::Char('d') if pane == Pane::Transcript => {
                     self.on_viewport(Viewport::half_down)
                 }
-                KeyCode::Char('u') if self.focus.get() == Pane::Transcript => {
+                KeyCode::Char('u') if pane == Pane::Transcript => {
                     self.on_viewport(Viewport::half_up)
                 }
                 _ => {}
@@ -751,10 +784,6 @@ impl Session {
             KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => self.back(),
             KeyCode::Char(':') => palette.set(true),
             KeyCode::Char('?') => help.set(true),
-            KeyCode::Tab => self.focus.set(match self.focus.get() {
-                Pane::Tree => Pane::Transcript,
-                Pane::Transcript => Pane::Tree,
-            }),
             KeyCode::Char('i') | KeyCode::Char('p') => {
                 self.focus_prompt();
             }
@@ -762,10 +791,11 @@ impl Session {
             KeyCode::Char('C') => self.ask_confirm(Confirm::Clear),
             KeyCode::Char('E') => self.ask_confirm(Confirm::End),
             KeyCode::Char('o') => self.open_cleared(),
-            KeyCode::Char('h') | KeyCode::Left => self.focus.set(Pane::Tree),
-            KeyCode::Char('l') | KeyCode::Right => self.focus.set(Pane::Transcript),
-            code => match self.focus.get() {
-                Pane::Tree => self.tree_key(code),
+            KeyCode::Char('h') => self.focus_pane(Pane::Tree),
+            KeyCode::Char('l') => self.focus_pane(Pane::Transcript),
+            KeyCode::Left if pane == Pane::Transcript => self.focus_pane(Pane::Tree),
+            code => match pane {
+                Pane::Tree => self.tree_key(key),
                 Pane::Transcript => self.transcript_key(code),
             },
         }
@@ -780,7 +810,27 @@ impl Session {
             return false;
         };
         let agent = untracked(|| self.agent.get());
-        self.prompt.key(key, &t, agent.as_deref()) || key.edits_input()
+        let mut took = self.prompt.key(key, &t, agent.as_deref());
+        if !took && matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+            // The input would take Tab as text: leave the box for the next or previous pane.
+            key.prevent_default();
+            self.focus_pane(if key.code == KeyCode::Tab {
+                Pane::Tree
+            } else {
+                Pane::Transcript
+            });
+            took = true;
+        }
+        let took = took || key.edits_input();
+        if !self.prompt.has_focus()
+            && self
+                .transcript_ref
+                .document()
+                .is_some_and(|d| d.focused().is_none())
+        {
+            self.focus_pane(untracked(|| self.focus.get()));
+        }
+        took
     }
 
     pub fn focus_prompt(&self) {
@@ -879,24 +929,17 @@ impl Session {
         }
     }
 
-    fn tree_key(&self, code: KeyCode) {
+    /// `j`/`k`/`g`/`G` in the tree; the tree takes the arrows, Page keys, Home, End and Enter.
+    fn tree_key(&self, key: &KeyEvent) {
         let rows = self.tree();
         if rows.is_empty() {
             return;
         }
         let at = Self::agent_index(&rows, self.agent.get().as_deref());
-        let target = match code {
-            KeyCode::Char('j') | KeyCode::Down => (at + 1).min(rows.len() - 1),
-            KeyCode::Char('k') | KeyCode::Up => at.saturating_sub(1),
-            KeyCode::Char('g') | KeyCode::Home => 0,
-            KeyCode::Char('G') | KeyCode::End => rows.len() - 1,
-            KeyCode::Enter => {
-                self.focus.set(Pane::Transcript);
-                return;
-            }
-            _ => return,
-        };
-        self.agent.set(rows[target].agent_id.clone());
+        if let Some(to) = nav::vim_move(key.code, key.modifiers, at, rows.len() - 1, 10) {
+            self.agent.set(rows[to].agent_id.clone());
+            nav::scroll_wrapped(self.tree_wrap, to);
+        }
     }
 
     fn transcript_key(&self, code: KeyCode) {
@@ -924,19 +967,18 @@ impl Session {
     pub fn view(&self) -> View {
         let this = self.clone();
         let size = self.size;
-        let tree_size = self.tree_size;
         let head = {
             let this = this.clone();
             derived(move || this.head_text())
         };
-        let tree_rows = {
+        let tree_nodes = {
             let this = this.clone();
-            derived(move || (0..usize::from(this.tree_size.get().1)).collect::<Vec<_>>())
+            derived(move || nodes_from(&this.tree(), &mut 0, 0))
         };
-        let tree_lines = {
-            let this = this.clone();
-            derived(move || this.tree_lines(usize::from(this.tree_size.get().1)))
-        };
+        let tree_wrap = self.tree_wrap;
+        let transcript_ref = self.transcript_ref;
+        let tree_selected = self.tree_selected;
+        let tree_open = self.tree_open;
         let rows = derived(move || (0..usize::from(size.get().1)).collect::<Vec<_>>());
         let tree_title = {
             let this = this.clone();
@@ -1001,7 +1043,7 @@ impl Session {
         let menu_shown = derived(move || menu.with(|m| *m != Menu::Hidden));
         let menu_items = derived(move || menu.with(|m| matches!(m, Menu::Items(_))));
         let menu_sel = self.prompt.menu_signal();
-        let prompt_wrap = node_ref();
+        let prompt_wrap = self.prompt.wrap;
         let menu_box = node_ref();
         effect(move || {
             let at = menu_sel.get();
@@ -1023,6 +1065,10 @@ impl Session {
             None => ("", "", "Confirm"),
         });
         let confirmed = this.clone();
+        {
+            let first = this.clone();
+            on_mount(move || first.focus_pane(Pane::Transcript));
+        }
         view! {
             box {
                 style: grow(),
@@ -1038,15 +1084,20 @@ impl Session {
                             style: pane_title(focus.get() == Pane::Tree),
                         },
                         box {
+                            ref: tree_wrap,
                             style: lines_area(),
-                            on_size_change: move |ev| tree_size.set((ev.width, ev.height)),
-                            each _, i in tree_rows.get() key = i {
-                                box {
-                                    style: one_line(),
-                                    { dyn_spans(move || {
-                                        tree_lines.with(|l| l.get(i).cloned().unwrap_or_default())
-                                    }) },
-                                }
+                            on_focus: move |_| focus.set(Pane::Tree),
+                            Tree {
+                                nodes: tree_nodes.get(),
+                                expanded: tree_open,
+                                selected: tree_selected,
+                                on_activate: move |_: String| {
+                                    answer_host
+                                        .get()
+                                        .expect("the screen handle is set")
+                                        .focus_pane(Pane::Transcript)
+                                },
+                                style: grow(),
                             },
                         },
                     },
@@ -1057,7 +1108,10 @@ impl Session {
                         },
                         text(older.get()) { style: muted() },
                         box {
+                            ref: transcript_ref,
+                            focusable: true,
                             style: lines_area(),
+                            on_focus: move |_| focus.set(Pane::Transcript),
                             on_size_change: move |ev| size.set((ev.width, ev.height)),
                             each _, i in rows.get() key = i {
                                 box {
@@ -1143,6 +1197,30 @@ impl Session {
     }
 }
 
+/// The tree's id for a row: `main` or the agent's id.
+fn node_id(row: &TreeRow) -> String {
+    row.agent_id.clone().unwrap_or_else(|| MAIN.to_string())
+}
+
+/// The nodes of the rows from `at` that are at `depth`, with the deeper rows under them.
+fn nodes_from(rows: &[TreeRow], at: &mut usize, depth: usize) -> Vec<TreeNode> {
+    let mut nodes = Vec::new();
+    while let Some(row) = rows.get(*at) {
+        if row.depth < depth {
+            break;
+        }
+        *at += 1;
+        nodes.push(
+            TreeNode::new(node_id(row), tree_text(row)).with_children(nodes_from(
+                rows,
+                at,
+                depth + 1,
+            )),
+        );
+    }
+    nodes
+}
+
 fn tree_text(row: &TreeRow) -> String {
     let state = if row.ended {
         "ended"
@@ -1151,10 +1229,9 @@ fn tree_text(row: &TreeRow) -> String {
     } else {
         "idle"
     };
-    let indent = "  ".repeat(row.depth.saturating_sub(1));
     match row.agent_id {
         None => format!("main  {state}"),
-        Some(_) => format!("{indent}{}  {}  {state}", row.agent_type, row.description),
+        Some(_) => format!("{}  {}  {state}", row.agent_type, row.description),
     }
 }
 
@@ -1305,6 +1382,7 @@ fn pane_bar() -> View {
                 view! { KeyHint { key: "i".to_string(), label: "message".to_string() } },
                 view! { KeyHint { key: "s".to_string(), label: "stop".to_string() } },
                 view! { KeyHint { key: "Tab".to_string(), label: "pane".to_string() } },
+                view! { KeyHint { key: "h/l".to_string(), label: "tree/transcript".to_string() } },
                 view! { KeyHint { key: "Esc".to_string(), label: "board".to_string() } },
                 view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
             ]),

@@ -91,7 +91,7 @@ async fn a_note_to_a_running_agent_carries_its_id() {
                         "description": "look around", "status": "running"}]);
     let (hub, _dir, mut h) = open_session(agent).await;
     wait_for(&mut h, "look around", true).await;
-    h.press(KeyCode::Tab);
+    h.type_text("h");
     h.type_text("j");
     h.type_text("i");
     wait_for(&mut h, "Note to this agent", true).await;

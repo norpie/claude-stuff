@@ -304,3 +304,66 @@ async fn history_is_asked_for_only_once_the_top_is_near() {
     wait_for(&mut h, "reply number 59", true).await;
     hub.handle.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tab_walks_the_tree_the_transcript_and_the_box() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "the board is fixed", true).await;
+    // The transcript has the keyboard to start with.
+    wait_for(&mut h, "expand/answer", true).await;
+    assert!(!h.screen().contains("(focused)"), "{}", h.screen());
+
+    h.press(KeyCode::Tab);
+    wait_for(&mut h, "new line", true).await;
+    h.press(KeyCode::Tab);
+    wait_for(&mut h, "Agents  (focused)", true).await;
+    h.press(KeyCode::Tab);
+    wait_for(&mut h, "expand/answer", true).await;
+    assert!(!h.screen().contains("(focused)"), "{}", h.screen());
+
+    // `i` takes the box and Esc leaves it for the transcript, not the board.
+    h.type_text("i");
+    wait_for(&mut h, "new line", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "expand/answer", true).await;
+    assert!(h.screen().contains("the board is fixed"), "{}", h.screen());
+    h.type_text("h");
+    wait_for(&mut h, "Agents  (focused)", true).await;
+    h.type_text("l");
+    wait_for(&mut h, "(focused)", false).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_trees_right_and_left_walk_to_a_child_and_back() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    hub.events(
+        "s1",
+        json!([{"type": "agent", "id": "a1", "agent_type": "Explore",
+                "description": "look around", "status": "running"}]),
+    )
+    .await;
+    hub.say("s1", "r1", Some("a1"), "assistant", "agent found it")
+        .await;
+    wait_for(&mut h, "look around", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Explore  look around  idle", true).await;
+    h.type_text("h");
+    h.press(KeyCode::Right);
+    wait_for(&mut h, "agent found it", true).await;
+    h.press(KeyCode::Left);
+    wait_for(&mut h, "the board is fixed", true).await;
+    // Left on the open root doesn't hide the agents.
+    h.press(KeyCode::Left);
+    assert!(
+        h.screen().contains("Explore  look around"),
+        "{}",
+        h.screen()
+    );
+    // Enter on a row hands the keyboard to the transcript.
+    h.press(KeyCode::Right);
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "(focused)", false).await;
+    hub.handle.stop().await;
+}

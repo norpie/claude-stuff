@@ -10,9 +10,10 @@ use claude_transcript::commands::check_text;
 use claude_transcript::starts::Want;
 use tuidom::Document;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
-use tuidom_ui::{Signal, state, untracked};
+use tuidom_ui::{NodeRef, Signal, node_ref, state, untracked};
 
 use crate::hubs::{self, Links, SharedSessions};
+use crate::nav;
 use crate::requests::Reply;
 use crate::session_ui::Target;
 use crate::slash_menu::{line, query_of, rank};
@@ -54,6 +55,8 @@ pub struct PromptBox {
     pub text: Signal<String>,
     /// The box has the keyboard.
     pub focused: Signal<bool>,
+    /// The box's wrapper; the keyboard is the box's while it is somewhere under it.
+    pub wrap: NodeRef,
     toasts: Toasts,
     menu_sel: Signal<usize>,
     drafts: Arc<Mutex<BTreeMap<DraftKey, String>>>,
@@ -77,6 +80,7 @@ impl PromptBox {
             doc,
             text: state(String::new()),
             focused: state(false),
+            wrap: node_ref(),
             toasts,
             menu_sel: state(0),
             drafts: Arc::new(Mutex::new(BTreeMap::new())),
@@ -89,14 +93,17 @@ impl PromptBox {
 
     /// The box has the keyboard now (by the document, since a click or Tab can take it too).
     pub fn has_focus(&self) -> bool {
-        self.doc.as_ref().is_some_and(|d| d.focused().is_some())
+        let (Some(doc), Some(wrap)) = (&self.doc, self.wrap.node()) else {
+            return false;
+        };
+        doc.focused().is_some_and(|f| nav::within(doc, f, wrap))
     }
 
-    /// Gives the box the keyboard. The session screen's only focusable node is the input.
+    /// Gives the box the keyboard.
     pub fn focus(&self) {
         self.focused.set(true);
-        if let Some(doc) = &self.doc {
-            let _ = doc.focus_first();
+        if let (Some(doc), Some(wrap)) = (&self.doc, self.wrap.node()) {
+            nav::focus_in(doc, wrap);
         }
     }
 
@@ -351,16 +358,11 @@ impl PromptBox {
                 true
             }
             KeyCode::Tab => {
+                let Some(c) = selected else {
+                    return false;
+                };
                 key.prevent_default();
-                match selected {
-                    Some(c) => self.text.set(format!("/{} ", c.name)),
-                    None => {
-                        self.focused.set(false);
-                        if let Some(doc) = &self.doc {
-                            doc.blur();
-                        }
-                    }
-                }
+                self.text.set(format!("/{} ", c.name));
                 true
             }
             KeyCode::Down | KeyCode::Char('n')
