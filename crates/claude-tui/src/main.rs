@@ -1,4 +1,7 @@
 use std::path::PathBuf;
+use std::sync::Mutex;
+
+use anyhow::Context;
 
 use clap::{Parser, Subcommand};
 use claude_tui::{hubs, ui};
@@ -31,6 +34,7 @@ enum Command {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    log_to_file()?;
     let dir = cli.dir.unwrap_or_else(hubs::default_dir);
     match cli.command {
         Some(Command::Pair { payload, name }) => {
@@ -60,5 +64,28 @@ async fn main() -> anyhow::Result<()> {
             App::new(move || ui::root(dir)).run().await?;
         }
     }
+    Ok(())
+}
+
+/// With `CLAUDE_TUI_LOG` set, writes tracing events to that file (the screen is the terminal's, so
+/// they can't go to stderr). `CLAUDE_TUI_LOG_LEVEL` picks the level, `warn` by default.
+fn log_to_file() -> anyhow::Result<()> {
+    let Some(path) = std::env::var_os("CLAUDE_TUI_LOG") else {
+        return Ok(());
+    };
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .with_context(|| format!("can't open the log {}", PathBuf::from(&path).display()))?;
+    let level = std::env::var("CLAUDE_TUI_LOG_LEVEL")
+        .ok()
+        .and_then(|l| l.parse::<tracing::Level>().ok())
+        .unwrap_or(tracing::Level::WARN);
+    tracing_subscriber::fmt()
+        .with_writer(Mutex::new(file))
+        .with_ansi(false)
+        .with_max_level(level)
+        .init();
     Ok(())
 }
