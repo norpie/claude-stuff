@@ -334,3 +334,10 @@ the worker.
   after a root listener, so `i` typed an `i` into the box and Tab walked focus into it until
   `Session::key` called `prevent_default` on every key it handles; `tests/session.rs` `HEIGHT` 30 → 36
   since the box takes 6 rows; a prompt `Done` reads `Started` (the stage 2 wording).
+- Step 6 done by the coder (3f9ec92): `start_ui.rs` (`n`: hub, root, folder browser with `N` new
+  folder, form with model and agent, this client's starts with their states and output; opens the
+  session once its start is `ready` and on the board, either order) and `projects_ui.rs` (`P`: every
+  connected hub's projects merged, a machine column with more than one hub; past sessions; Enter resumes
+  or opens a live one). 160 claude-tui tests in each of 3 runs, 914 full workspace, `nix build
+  .#claude-tui .#claude-hub` built. Not tested: picking among several hubs or roots, an agent in a start,
+  the `ready`/`SessionUpdated` order (covered by `StartView::on_board`).
