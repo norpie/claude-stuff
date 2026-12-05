@@ -381,3 +381,26 @@ the worker.
     dead) the scope's nodes in the first lock, or have `schedule` drop dirtied effects whose scope is
     gone instead of running them. The TUI's stores already drop their locks before `set`, so this
     can't deadlock here; it only runs a dead view's bindings on the hub thread.
+- **Final checks:** the lint is clean; full `cargo nextest run --workspace --no-fail-fast`: 914/914 three
+  times on 3f9ec92, 915/915 twice after the start-screen fix and `tests/inline_flush.rs`. The first
+  `nix build .#claude-tui .#claude-hub` failed in `tests/lock.rs`
+  `a_second_lock_on_the_same_dir_fails_while_the_first_is_held`: re-locking right after `drop` was
+  refused. Nix runs the tests with `cargo test`, threads in one process, and another test there forks
+  the binary; until its exec the child shares the lock's open file. The re-lock now waits up to 5 s
+  (c.f. the commit); then both packages built, tests included.
+- Cleanup: device `tui-s3@jupiter` revoked, `~/repos/tui-s3-scratch` removed, the scratch session's
+  leftover hub window closed, the private tmux server and `/tmp/tui-s3-*` removed. The coder's
+  worktree is locked by the harness for its agent, so it's left for the lead (its branch is contained
+  in this one).
+- **What the protocol lacks:**
+  - Ending a session (`Action::Stop`) can stop at claude's own exit dialog (background tasks running);
+    the hub neither answers nor reports it, so the command ends `lost` and the session stays up. The hub
+    could answer it as it answers the trust dialog, or report it as a state with the choices.
+  - No way to clear a pending prompt or edit a queued one (not needed yet).
+  - Unchanged from stage 2: no permission checks; settled questions without their call row; the
+    `unknown_row` crawl; tool images.
+- **Open:**
+  - The inline-flush warning on screen changes: a tuidom `dispose_scope` race (above), to fix in tuidom.
+  - Not covered headless: a `stale` refusal, a second client answering, several hubs or roots in the
+    start screen, an agent chosen in a start.
+  - Stage 2's 491 → 623 line jump on reopening an agent is still unexplained.
