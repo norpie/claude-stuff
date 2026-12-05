@@ -324,3 +324,13 @@ the worker.
   needs an answer racing the hub's close; the wording is unit-tested) and a second client answering
   (the TUI sees the same `QuestionClosed` as in the mod's `question_done` test). A settled question
   shows only with its call row, so the tests post one first.
+- Step 5 done by the coder (ede5a5e): prompt box (`TextArea`; the root handler hands Esc, Enter, Tab,
+  Up/Down, Ctrl-n/p to `PromptBox::key` before its `edits_input` return, with `prevent_default`; Enter
+  sends, Alt-Enter or Shift-Enter is a newline), drafts per conversation, `/` menu (`slash_menu.rs`),
+  `s` abort, `C` `/clear` and `E` end behind a one-line y/n, `o` opens the session a `/clear` made,
+  `N queued`. 151 claude-tui tests in each of 3 runs, 905 full workspace. Poll JSON seen in the tests:
+  `{"command_id":"tui-…-1","text":"first\nsecond","type":"prompt"}`, a note with `agent_id`, `abort`,
+  `stop`, `/ping` and `/clear` as prompts. Notes: tuidom applies a key's default to whatever is focused
+  after a root listener, so `i` typed an `i` into the box and Tab walked focus into it until
+  `Session::key` called `prevent_default` on every key it handles; `tests/session.rs` `HEIGHT` 30 → 36
+  since the box takes 6 rows; a prompt `Done` reads `Started` (the stage 2 wording).
