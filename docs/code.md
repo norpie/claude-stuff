@@ -305,8 +305,20 @@
     `NotifierPlugin.kt`, `NotifierPlugin.open` (a URL in the browser), channel `review` in `Notices.kt`, `AnswerReceiver.kt` (a button or reply: "Sending…", then to Rust; with no Rust side in
     the process, "Open the app to answer"); `MainActivity` asks `POST_NOTIFICATIONS` once; the manifest's
     permission and receiver.
+- `crates/claude-tui/`: the terminal client (milestone `tui`), binary `claude-tui [--dir <hubs dir>]` with
+  `pair '<payload>' [--name]` and `hubs`; with no subcommand, the board. Built on tuidom (git dependency
+  pinned in the root `Cargo.toml`).
+  - `src/board.rs`: every paired hub's sessions folded from `client::Update`s (`Board::apply`), and the rows
+    the screen shows (`rows`: sessions not ended, with state and running agents; `ended_count`).
+  - `src/hubs.rs`: credentials, one file per hub in `~/.local/share/claude-tui/hubs/<hub id>.json`; `pair`,
+    `load_all`, `connect` (a task per hub writing into the board signal; `Link::reconnect`).
+  - `src/ui.rs`: the screen: title, hub strip, the board on a `virtual_list` with vim keys, the status bar,
+    the command palette and key help; line formatting as plain functions.
+  - `tests/common/mod.rs`: a temp hub (pairing and mod requests over its socket); `tests/hubs.rs`,
+    `tests/board.rs` (headless `Harness` against one and two temp hubs).
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by
-  `wrapGAppsHook3`; `claude-notify.nix`; `claude-hub.nix`, the hub alone), the home-manager modules
+  `wrapGAppsHook3`; `claude-notify.nix`; `claude-hub.nix`, the hub alone; `claude-tui.nix`; all four take
+  `cargoLock` from `cargo-lock.nix`, which holds the hash of the tuidom git dependencies), the home-manager modules
   (`home-manager.nix` for `services.claude-usage`, `home-manager-notify.nix` for `services.claude-notify`,
   `home-manager-hub.nix` for `services.claude-hub`, a user service running `claude-hub serve` (options
   `roots`, `models`, `defaultModel`, `tmuxSession`, `claudeArgs`, `autoTrust`, `usageDir`, `usageWindows`), all imported by
