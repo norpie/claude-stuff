@@ -762,15 +762,15 @@ html.scanning .screen { display: none; }
 .g-diff { font: 12.5px/1.45 ui-monospace, monospace; margin: 0 -16px; }
 .g-diff.nowrap { overflow-x: auto; touch-action: pan-x pan-y; }
 .dl { display: flex; min-width: 100%; }
-.g-diff.nowrap .dl { width: max-content; }
-.dl-n { flex: none; width: 3.2em; padding-right: 6px; text-align: right; color: var(--ink-3); user-select: none; }
-.dl-m { flex: none; width: 1.2em; text-align: center; color: var(--ink-3); user-select: none; }
+.g-diff.nowrap .g-lines { width: max-content; min-width: 100%; }
+.dl-n { flex: none; align-self: flex-start; width: 3.2em; padding-right: 6px; text-align: right; color: var(--ink-3); user-select: none; }
+.dl-m { flex: none; align-self: flex-start; width: 1.2em; text-align: center; color: var(--ink-3); user-select: none; }
 .dl-t { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 10px; }
 .g-diff.nowrap .dl-t { white-space: pre; overflow-wrap: normal; }
-.dl.add { background: var(--diff-add); }
-.dl.add .dl-m { color: var(--good); }
-.dl.del { background: var(--diff-del); }
-.dl.del .dl-m { color: var(--crit); }
-.dl.hunk { background: var(--accent-soft); color: var(--accent); }
-.dl.note { color: var(--ink-3); font-style: italic; }
+.dl.dl-add { background: var(--diff-add); }
+.dl.dl-add .dl-m { color: var(--good); }
+.dl.dl-del { background: var(--diff-del); }
+.dl.dl-del .dl-m { color: var(--crit); }
+.dl.dl-hunk { background: var(--accent-soft); color: var(--accent); }
+.dl.dl-note { color: var(--ink-3); font-style: italic; }
 .g-cut { margin-top: 8px; color: var(--warn); font-size: 12.5px; text-align: center; }

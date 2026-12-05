@@ -450,7 +450,10 @@ const Git = (() => {
       meta.push(h("span", { class: "g-age" }, new Date(c.time_ms).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })));
     }
     parts.push(h("div", { class: "g-l2 g-cmeta" }, ...meta));
-    if (c && c.refs && c.refs.length) parts.push(h("div", { class: "g-l1 g-crefs" }, ...labels(c.refs)));
+    // The hub's commit reply carries no labels; the log's row for it has them.
+    const row = L.rows.find((r) => r.oid === p.oid || (c && r.oid === c.oid));
+    const refs = c && c.refs && c.refs.length ? c.refs : row ? row.refs : [];
+    if (refs.length) parts.push(h("div", { class: "g-l1 g-crefs" }, ...labels(refs)));
     const nl = info.message.indexOf("\n");
     const bodyText = nl < 0 ? "" : info.message.slice(nl + 1).trim();
     if (bodyText) parts.push(h("div", { class: "g-msg" }, bodyText));
@@ -505,12 +508,12 @@ const Git = (() => {
     const rows = v.lines.map((l) => {
       const n = l.kind === "del" ? l.old : l.new;
       const mark = l.kind === "add" ? "+" : l.kind === "del" ? "−" : "";
-      return h("div", { class: `dl ${l.kind}` },
+      return h("div", { class: `dl dl-${l.kind}` },
         h("span", { class: "dl-n" }, l.kind === "hunk" || l.kind === "note" || n == null ? "" : n),
         h("span", { class: "dl-m" }, mark),
         h("span", { class: "dl-t" }, l.text));
     });
-    const box = h("div", { class: `g-diff${wrapping() ? "" : " nowrap"}`, id: "gd-lines" }, ...rows);
+    const box = h("div", { class: `g-diff${wrapping() ? "" : " nowrap"}`, id: "gd-lines" }, h("div", { class: "g-lines" }, ...rows));
     const parts = [box];
     if (v.cut) parts.push(h("div", { class: "g-cut" }, `cut at ${v.lines.length} of ${v.total} lines`));
     $("gd-body").replaceChildren(...parts);

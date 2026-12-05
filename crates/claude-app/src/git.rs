@@ -3,9 +3,9 @@
 use claude_hub::protocol::{GitCommit, GitDiffRef, GitHead, GitRefLabel};
 use serde::Serialize;
 
-/// One line of a graph row. For `up`, `from` is a column on the row's top edge and `to` the
-/// node's column; for `down`, `from` is the node's column and `to` a column on the bottom edge
-/// (passing lanes have `from == to`).
+/// One line of a graph row. `up` runs from a column on the row's top edge to one at its middle
+/// (the node's, or the same column for a passing lane); `down` from a column at the middle (the
+/// node's, or a passing lane's own) to one on the bottom edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Seg {
     pub from: u16,
@@ -120,7 +120,25 @@ impl Graph {
                 .lanes
                 .iter()
                 .position(|l| l.as_ref().is_some_and(|l| l.oid == **p));
-            if let Some(k) = awaited {
+            // A first parent already awaited further right is pulled into this column, so a
+            // branch's first-parent line stays straight and the other lane bends into it.
+            if let (0, Some(k)) = (i, awaited.filter(|&k| k > col)) {
+                let lane = self.lanes[k].take();
+                let k_color = lane.as_ref().map_or(color, |l| l.color);
+                if let Some(s) = down.iter_mut().find(|s| s.from == k as u16) {
+                    s.to = col as u16;
+                    s.color = k_color;
+                }
+                self.lanes[col] = Some(Lane {
+                    oid: (*p).clone(),
+                    color,
+                });
+                down.push(Seg {
+                    from: col as u16,
+                    to: col as u16,
+                    color,
+                });
+            } else if let Some(k) = awaited {
                 let seg_color = if i == 0 {
                     color
                 } else {
@@ -439,6 +457,25 @@ mod tests {
         ]);
         assert_eq!(r[1].col, 1);
         assert_eq!(r[1].down, vec![seg(0, 0, 0), seg(1, 0, 1), seg(1, 1, 2)]);
+    }
+
+    #[test]
+    fn a_merge_keeps_its_first_parent_in_its_column() {
+        // The fork point b is already awaited by fx's lane to the right: m's line goes straight
+        // down and fx's lane bends into it.
+        let r = rows(&[
+            commit("h", &["m"]),
+            commit("fx", &["b"]),
+            commit("m", &["b", "f"]),
+            commit("f", &["b"]),
+            commit("b", &[]),
+        ]);
+        assert_eq!(r[2].col, 0);
+        assert_eq!(r[2].down, vec![seg(1, 0, 1), seg(0, 0, 0), seg(0, 1, 2)]);
+        assert_eq!(r[3].col, 1);
+        assert_eq!(r[3].down, vec![seg(0, 0, 0), seg(1, 0, 2)]);
+        assert_eq!(r[4].col, 0);
+        assert_eq!(r[4].color, 0);
     }
 
     #[test]
