@@ -39,6 +39,18 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="claude-app" />
                 <data android:host="session" />
+                
+                
+                
+                
+            </intent-filter>
+            <intent-filter >
+                <action android:name="android.intent.action.VIEW" />
+                <!-- ChromeOS ARC++ uses a different action for deep links -->
+                <action android:name="org.chromium.arc.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="claude-app" />
                 <data android:host="queue" />
                 
                 

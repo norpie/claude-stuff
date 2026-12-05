@@ -7,7 +7,7 @@
 const { listen } = window.__TAURI__.event;
 const android = /Android/.test(navigator.userAgent);
 
-let board = { hubs: [], sessions: [], inbox: [], starts: [] };
+let board = { hubs: [], sessions: [], inbox: [], starts: [], queue: { unseen: [], open: [], history: [] } };
 let earlierOpen = false;
 let scanning = false;
 // A link waiting for its session to show up on the board: { session_id, question, until }.
@@ -92,7 +92,8 @@ function renderInbox() {
   $("inbox-count").textContent = list.length ? String(list.length) : "";
   $("inbox-card").classList.toggle("has", list.length > 0);
   if (!list.length) {
-    $("inbox").replaceChildren(h("p", { class: "empty" }, "No open questions."));
+    // With review items below, the empty line would only be noise.
+    $("inbox").replaceChildren(Queue.hasItems() ? "" : h("p", { class: "empty" }, "No open questions."));
     return;
   }
   $("inbox").replaceChildren(h("div", { class: "asks" }, list.map((q) => {
@@ -305,6 +306,7 @@ function render() {
     renderBoard();
     renderMachines();
   }
+  Queue.onBoard(board.queue, board.hubs);
   NewSession.onBoard();
   Usage.tick();
   Agents.render();
@@ -355,6 +357,7 @@ function route() {
   NewSession.routed(hash);
   Usage.routed(hash);
   Agents.routed(hash);
+  Queue.routed(hash);
   $("home").hidden = !(hash === "" || hash === "#");
   $("pair").hidden = !(hash === "#pair" || hash === "#scan");
   $("session").hidden = !transcript;
@@ -369,11 +372,15 @@ function route() {
   }
 }
 
-// ---- links: claude-app://session/<session id>[?q=<question id>] ----
+// ---- links: claude-app://session/<session id>[?q=<question id>], claude-app://queue[/<hub>/<item>] ----
 
 function takeLink(link) {
   let url;
   try { url = new URL(link); } catch { return; }
+  if (url.protocol === "claude-app:" && url.hostname === "queue") {
+    location.hash = Queue.linkHash(url);
+    return;
+  }
   if (url.protocol !== "claude-app:" || url.hostname !== "session") return;
   const sessionId = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
   if (!sessionId) return;
@@ -482,6 +489,7 @@ document.addEventListener("visibilitychange", () => {
 // Relative times ("5 min ago", how long a question has waited) age without an update.
 setInterval(() => {
   if (location.hash === "" || location.hash === "#") { renderInbox(); renderBoard(); }
+  Queue.tick();
   Usage.tick();
   Agents.tick();
 }, 30000);

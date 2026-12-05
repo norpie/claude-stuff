@@ -9,6 +9,7 @@
 <script src="transcript.js" defer></script>
 <script src="start.js" defer></script>
 <script src="usage.js" defer></script>
+<script src="queue.js" defer></script>
 <script src="agents.js" defer></script>
 <script src="app.js" defer></script>
 </head>
@@ -28,6 +29,7 @@
       <span class="count" id="inbox-count"></span>
     </div>
     <div id="inbox"></div>
+    <div class="review" id="review"></div>
   </section>
 
   <section class="card board">
@@ -46,6 +48,36 @@
     </div>
     <div id="machines"></div>
   </section>
+
+  <section class="card" id="quiet-card">
+    <div class="card-head">
+      <h2>Quiet hours</h2>
+      <label class="quiet-on"><input type="checkbox" id="quiet-on"> On</label>
+    </div>
+    <div class="quiet-times">
+      <input type="time" id="quiet-start" aria-label="Quiet hours start">
+      <span>to</span>
+      <input type="time" id="quiet-end" aria-label="Quiet hours end">
+    </div>
+    <p class="hint">Review notifications wait until the end; then one says how many are waiting.</p>
+  </section>
+</main>
+
+<main class="screen sheet" id="queue" hidden>
+  <header class="titlebar">
+    <button class="back" data-back aria-label="Back">&#8249;</button>
+    <h1>Review</h1>
+  </header>
+  <nav class="u-tabs" id="rq-tabs"></nav>
+  <div class="rq-body" id="rq-body"></div>
+</main>
+
+<main class="screen sheet" id="item" hidden>
+  <header class="titlebar">
+    <button class="back" data-back aria-label="Back">&#8249;</button>
+    <h1>Review item</h1>
+  </header>
+  <div class="item-body" id="item-body"></div>
 </main>
 
 <main class="screen sheet" id="pair" hidden>

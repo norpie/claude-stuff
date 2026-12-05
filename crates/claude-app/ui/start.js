@@ -489,6 +489,25 @@ const NewSession = (() => {
     }
   }
 
+  // Opens the project screen for an absolute folder on the hub's machine: the longest root that is
+  // the folder or a parent of it. False when no root holds it.
+  async function startAt(hub, path) {
+    const opts = await optionsOf(hub, true);
+    const folder = path.replace(/\/+$/, "");
+    let best = -1;
+    let bestRoot = "";
+    opts.roots.forEach((root, i) => {
+      const r = root.replace(/\/+$/, "");
+      if ((folder === r || folder.startsWith(r + "/")) && r.length >= bestRoot.length) {
+        best = i;
+        bestRoot = r;
+      }
+    });
+    if (best < 0) return false;
+    push(projectHash(hub, best, folder.slice(bestRoot.length).replace(/^\/+/, "")));
+    return true;
+  }
+
   // Called on every route: true when this module took it.
   function routed(hash) {
     if (afterFlow && !parse(hash)) {
@@ -509,5 +528,5 @@ const NewSession = (() => {
     else if (current.step === "machine") machines();
   }
 
-  return { routed, onBoard, push };
+  return { routed, onBoard, push, startAt };
 })();
