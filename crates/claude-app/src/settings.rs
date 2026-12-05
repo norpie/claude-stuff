@@ -1,7 +1,7 @@
 //! The app's own settings, kept in `settings.json` beside the other stores: the quiet hours for
 //! review notifications, and the count of what they held back.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -95,15 +95,39 @@ impl Settings {
     }
 }
 
-/// Review notifications held back by the quiet hours. Kept in memory only: a restart during the
-/// night loses the count.
-#[derive(Debug, Default)]
+/// Review notifications held back by the quiet hours. Kept in `held.json` beside the settings, so
+/// a restart during the night keeps the count.
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Held {
     count: usize,
     inside: bool,
+    #[serde(skip)]
+    path: Option<PathBuf>,
 }
 
 impl Held {
+    /// A missing or unreadable file is the default. Changes are saved to `path`.
+    pub fn load(path: &Path) -> Held {
+        let mut held: Held = std::fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        held.path = Some(path.to_path_buf());
+        held
+    }
+
+    fn save(&self) {
+        let Some(path) = &self.path else { return };
+        let tmp = path.with_extension("json.tmp");
+        let written = serde_json::to_vec(self)
+            .map_err(std::io::Error::from)
+            .and_then(|bytes| std::fs::write(&tmp, bytes))
+            .and_then(|()| std::fs::rename(&tmp, path));
+        if let Err(e) = written {
+            crate::keepalive::log(&format!("saving {}: {e}", path.display()));
+        }
+    }
+
     /// A review notification arrived at `minute`: true (and counted) when the quiet hours hold it.
     pub fn hold(&mut self, quiet: &Quiet, minute: u32) -> bool {
         if !quiet.contains(minute) {
@@ -111,15 +135,21 @@ impl Held {
         }
         self.count += 1;
         self.inside = true;
+        self.save();
         true
     }
 
     /// The once-a-minute check. The first tick outside the window after one inside returns the
     /// post that counts `unseen` items, when something was held and `unseen > 0`; either way the
-    /// held count is reset.
-    pub fn tick(&mut self, quiet: &Quiet, minute: u32, unseen: usize) -> Option<Post> {
+    /// held count is reset. `unseen` is `None` while no hub's queue has arrived: the state is left
+    /// alone, so a restart after the window doesn't spend the count on an empty queue.
+    pub fn tick(&mut self, quiet: &Quiet, minute: u32, unseen: Option<usize>) -> Option<Post> {
+        let unseen = unseen?;
         if quiet.contains(minute) {
-            self.inside = true;
+            if !self.inside {
+                self.inside = true;
+                self.save();
+            }
             return None;
         }
         if !self.inside {
@@ -127,6 +157,7 @@ impl Held {
         }
         self.inside = false;
         let held = std::mem::take(&mut self.count);
+        self.save();
         (held > 0 && unseen > 0).then(|| count_post(unseen))
     }
 }
@@ -221,13 +252,13 @@ mod tests {
         let q = quiet(true, "22:00", "06:00");
         let mut held = Held::default();
         assert!(held.hold(&q, at(23, 0)));
-        assert!(held.tick(&q, at(5, 59), 4).is_none());
-        let post = held.tick(&q, at(6, 0), 4).unwrap();
+        assert!(held.tick(&q, at(5, 59), Some(4)).is_none());
+        let post = held.tick(&q, at(6, 0), Some(4)).unwrap();
         assert_eq!(post.tag, "queue/quiet");
         assert_eq!(post.kind, "review");
         assert_eq!(post.title, "4 items to review");
         assert_eq!(post.link, "claude-app://queue");
-        assert!(held.tick(&q, at(6, 1), 4).is_none());
+        assert!(held.tick(&q, at(6, 1), Some(4)).is_none());
         assert_eq!(held.count, 0);
         assert_eq!(count_post(1).title, "1 item to review");
     }
@@ -236,13 +267,40 @@ mod tests {
     fn no_count_without_held_or_unseen() {
         let q = quiet(true, "22:00", "06:00");
         let mut held = Held::default();
-        assert!(held.tick(&q, at(23, 0), 3).is_none());
-        assert!(held.tick(&q, at(6, 0), 3).is_none());
+        assert!(held.tick(&q, at(23, 0), Some(3)).is_none());
+        assert!(held.tick(&q, at(6, 0), Some(3)).is_none());
 
         assert!(held.hold(&q, at(23, 0)));
-        assert!(held.tick(&q, at(6, 0), 0).is_none());
+        assert!(held.tick(&q, at(6, 0), Some(0)).is_none());
         assert_eq!(held.count, 0);
-        assert!(held.tick(&q, at(6, 1), 3).is_none());
+        assert!(held.tick(&q, at(6, 1), Some(3)).is_none());
+    }
+
+    #[test]
+    fn the_count_survives_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("held.json");
+        let q = quiet(true, "22:00", "06:00");
+        let mut held = Held::load(&path);
+        assert!(held.hold(&q, at(23, 0)));
+        assert!(held.hold(&q, at(1, 0)));
+        let mut held = Held::load(&path);
+        assert_eq!((held.count, held.inside), (2, true));
+        assert!(held.tick(&q, at(6, 0), Some(2)).is_some());
+        let held = Held::load(&path);
+        assert_eq!((held.count, held.inside), (0, false));
+        std::fs::write(&path, b"{nope").unwrap();
+        assert_eq!(Held::load(&path).count, 0);
+    }
+
+    #[test]
+    fn a_tick_without_a_queue_changes_nothing() {
+        let q = quiet(true, "22:00", "06:00");
+        let mut held = Held::default();
+        assert!(held.hold(&q, at(23, 0)));
+        assert!(held.tick(&q, at(6, 0), None).is_none());
+        assert_eq!((held.count, held.inside), (1, true));
+        assert!(held.tick(&q, at(6, 1), Some(3)).is_some());
     }
 
     #[test]
@@ -251,6 +309,6 @@ mod tests {
         let mut held = Held::default();
         assert!(held.hold(&q, at(23, 0)));
         let off = quiet(false, "22:00", "06:00");
-        assert!(held.tick(&off, at(23, 1), 2).is_some());
+        assert!(held.tick(&off, at(23, 1), Some(2)).is_some());
     }
 }

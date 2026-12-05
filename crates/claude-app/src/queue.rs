@@ -24,13 +24,20 @@ pub struct HubQueue {
     last_opened_ms: Option<u64>,
     pending: BTreeMap<String, Pending>,
     refused: BTreeMap<String, String>,
+    loaded: bool,
 }
 
 impl HubQueue {
+    /// Whether a `Queue` message has arrived.
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
     /// Applies a message from the hub; true when the view may have changed.
     pub fn apply(&mut self, msg: &ServerMsg) -> bool {
         match msg {
             ServerMsg::Queue(list) => {
+                self.loaded = true;
                 let mut old = std::mem::take(&mut self.items);
                 for item in &list.items {
                     if old.remove(&item.id).as_ref() != Some(item) {

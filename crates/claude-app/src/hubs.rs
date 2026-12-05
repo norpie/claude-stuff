@@ -214,6 +214,7 @@ impl Hubs {
     pub fn new(dir: PathBuf, device_name: String) -> Arc<Hubs> {
         let shown = Shown::load(&dir.with_file_name("notifications.json"));
         let settings = Settings::load(&dir.with_file_name("settings.json"));
+        let held = Held::load(&dir.with_file_name("held.json"));
         Arc::new(Hubs {
             dir,
             device_name,
@@ -229,7 +230,7 @@ impl Hubs {
             foreground: AtomicBool::new(true),
             command_counter: AtomicU64::new(0),
             settings: Mutex::new(settings),
-            held: Mutex::new(Held::default()),
+            held: Mutex::new(held),
             clock: Mutex::new(None),
             opened_sent_ms: Mutex::new(None),
             quiet_standing: AtomicBool::new(false),
@@ -387,7 +388,13 @@ impl Hubs {
     /// The once-a-minute check at `minute`: when the quiet hours have just ended after holding a
     /// review notification and items are still unseen, queues one notification with their count.
     pub fn quiet_tick(&self, minute: u32) {
-        let unseen = self.view().queue.unseen.len();
+        let loaded = self
+            .hubs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|h| h.queue.loaded());
+        let unseen = loaded.then(|| self.view().queue.unseen.len());
         let quiet = self.settings().quiet;
         let post = self
             .held

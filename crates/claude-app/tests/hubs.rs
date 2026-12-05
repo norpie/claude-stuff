@@ -1524,6 +1524,40 @@ async fn a_hub_restart_neither_reposts_nor_cancels_a_standing_review() {
     hub.handle.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_count_survives_an_app_restart_and_waits_for_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, hubs, _) = paired_with_queue(dir.path()).await;
+    post(&hub.socket, "/mod/hello", queue_hello("s1", REMOTE)).await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+    // Inside the default window (23:00 to 08:00): held, not posted.
+    hubs.set_clock(Some(23 * 60));
+    post_item(&hub, "s1", "d1", "decision").await;
+    wait_for(&hubs, "the item", |v| v.queue.unseen.len() == 1).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(posts(&hubs.take_notification_changes()).is_empty());
+    assert!(dir.path().join("held.json").is_file());
+
+    drop(hubs);
+    let again = Hubs::new(dir.path().join("app"), "test".into());
+    // Past the window, but no queue has arrived: the count isn't spent.
+    again.quiet_tick(9 * 60);
+    assert!(again.take_notification_changes().is_empty());
+    assert!(again.start_saved().is_empty());
+    wait_for(&again, "the queue", |v| {
+        connected(v) && v.queue.unseen.len() == 1
+    })
+    .await;
+    again.quiet_tick(9 * 60);
+    let changes = again.take_notification_changes();
+    let [Change::Post(count)] = changes.as_slice() else {
+        panic!("{changes:#?}");
+    };
+    assert_eq!(count.tag, "queue/quiet");
+    assert_eq!(count.title, "1 item to review");
+    hub.handle.stop().await;
+}
+
 fn run_git(dir: &Path, args: &[&str], time: u64) {
     let date = format!("{} +0000", 1_600_000_000 + time);
     let out = std::process::Command::new("git")
