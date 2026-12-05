@@ -252,3 +252,42 @@ the worker.
     timeout.
   - Its history test only shows a page loaded when the live rows are shorter than the pane, not paging
     triggered by scrolling up. A test that scrolls up through several screens went back to the coder.
+- 287e488 (the coder): `history_is_asked_for_only_once_the_top_is_near` posts 122 live rows, several
+  screens tall. At the bottom no page is asked for; Ctrl-u to the top brings in the fixture's first
+  prompt and `Start of the conversation`, and the hub logged one request. 87/87 passed in 3 runs.
+  The coder found that when the first kept rows aren't in the transcript file, the `unknown_row` retry
+  steps back one row per request (over 100 round trips in its first attempt). That only happens when
+  the live rows' uuids are missing from the file, which may not occur with real sessions; it goes
+  in the protocol report.
+- 14:03 **Real run on jupiter.** The lead agreed to a separate device, because `tui@jupiter` is in use by
+  the user's own claude-tui. The hub rotates a device's token on each connect
+  (`claude-hub/src/server/devices.rs`), so two clients on one credentials file break each other: the
+  one that connects with the pending token kills the other's current token, and the other is refused
+  on its next reconnect. The TUI doesn't guard against this yet; it should warn, or refuse a credentials
+  file another running client holds. Paired as `tui-s2@jupiter` (03e5c71e) into `/tmp/tui-s2-run/hubs`,
+  ran the debug build in a private tmux (`-L tui-s2`, 160x45), then revoked that device alone and
+  deleted the dir.
+  - The board showed 4 sessions with the lead's agents. Enter on the lead's session showed the tree (main,
+    worker, coder ended) and the lead's transcript following live.
+  - Scrolling up 30 half-pages on the lead's conversation paged in three pages (100, 100 and 95 rows,
+    2-3 ms each at the hub, all in the same second) and reached `Start of the conversation`: 812 lines
+    in all. `G` was back at the bottom with `following` within 10 ms (two polls of `capture-pane`).
+    The process used no measurable CPU time (`ps` TIME 00:00:00 after the scrolling) and had 35 MB RSS.
+  - Tab and `j` in the tree switched to the worker's own conversation, and its rows appeared live as this
+    session worked. `g` went to the top, which asked for the one page (76 rows, the start). The page
+    landed above, with the anchor item kept on its screen line (`line 69`), and `g` again showed the
+    lead's first prompt to the worker. Enter on a Bash line expanded its input and output.
+  - Esc returned to the board, and Enter on the worker's agent line reopened that agent.
+  - **Faults seen:**
+    - Report summaries showed `&amp;&amp;`, `2&gt;&amp;1`. Claude Code escapes a `<task-notification>`'s
+      fields as XML (136 summaries in the lead's file), and `transcript::Notification::parse` didn't
+      unescape them, so the app shows the same text. Fixed in `claude-transcript` (unescape the fields,
+      with a test). This changes the app's text too.
+    - A tree line filled the whole 40-cell pane and ran into the transcript gutter (`busy▌`); now cut
+      2 cells short.
+  - **Not faults, but noted:**
+    - `k` on a long transcript moves the selection without leaving `following` while the selected item
+      is still on screen, so new rows can push it off. Vim-like enough for now.
+    - After Esc and reopening the same agent, the total went from 491 to 623 lines in a few seconds,
+      which is more than this session's new rows explain. Not looked into.
+    - The tree's `main` row reads `idle` while the head reads `busy` (the head counts busy agents).
