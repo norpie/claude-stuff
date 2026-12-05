@@ -63,6 +63,91 @@ that behaves unlike tuidom; this stage doesn't add more.
 
 ## Steps
 
-(The worker writes these before any code.)
+Written 00:50 by the worker. Each step ends with lint clean and `nix develop -c cargo nextest run -p claude-tui`
+passing; the step's own check is named. Headless look tests go in a new `crates/claude-tui/tests/look.rs`
+(80 and 120 columns, a session with long slash commands).
+
+1. **Look fixes that need no workaround.** Files: `session_ui.rs`, `slash_menu.rs`, `tests/look.rs`.
+   - The gap under the prompt box is `main_column()`'s `gap: 1 0` between the box and the footer: put the
+     box and the footer together so no blank row sits between them (the row between transcript and box
+     stays).
+   - The prompt box's bar always on: merge `accent_bar()` with `border_color: --ring` (what `TextArea`
+     draws when focused) into the `TextArea`'s `style`, so the unfocused box shows the same bar.
+   - A command's description in the `/` menu is its first line only (the hub sends multi-line ones).
+   - Check: look tests: no blank row between the box's `▀` row and the footer; the `┃` beside the box's
+     text with the transcript focused; the `/claude-api` row on one line.
+2. **Footer hints that fit** (after the lead's word on ISSUES "`StatusBar` content runs past its edge").
+   Files: `session_ui.rs`, `ui.rs` and the other screens' footers if they overflow at 80, `tests/look.rs`.
+   Each hint gets a rank; the footer keeps the best-ranked hints whose total width fits the main column
+   after the left facts, drawn in their usual order. Ranks: transcript `i message`, `s stop`, `? keys`,
+   `esc board`, `tab pane`; tree `enter show`, `i message`, `? keys`, `esc board`, `tab pane`; box
+   `enter send`, `esc leave`, `alt+enter new line`. The left facts give way first down to `following` /
+   `line N/M` alone, cut with `…` past that, and the hints keep at least their first two. The left
+   facts' room is what is left. Check: at 80 and 120 columns,
+   every footer row's text ends inside the screen and holds only whole hints.
+3. **The `/` menu that fits** (after the lead's word on ISSUES "`Suggestions` right-aligns long hints").
+   Files: `slash_menu.rs`, `session_ui.rs`, `tests/look.rs`. Interim: every hint cut with `…` and padded
+   to one width, the room the screen leaves after the widest label and the list's frame, so the
+   right-aligned column starts at one place and ends inside the screen. Check: at 80 and 120 columns the
+   descriptions start in one column and no menu row passes the screen's edge.
+4. **The transcript on tuidom's scrolling.** Files: `viewport.rs` (replaced by `transcript_pane.rs`),
+   `session_ui.rs`, `lib.rs`, `tests/session.rs`, `tests/look.rs`.
+   - Why not `virtual_list_measured`: it keys items and their measurements by index, so a history page put
+     in front rebinds every item and jumps the view (ISSUES "`virtual_list_measured` can't take items added
+     before its window"). The guide's transcript is a keyed `each` in a scroll container with
+     `scroll_follow_end`, which is what this step builds. Probe (`examples/scroll_probe.rs`, not kept):
+     one box per row, release, 160x45: 1 000 rows about 2 ms an append and 3 ms a wheel tick, 7 000 rows
+     14 ms and 12 ms, 21 000 rows 60 ms and 90 ms.
+   - The pane is the focusable transcript box itself made the scroll container: `overflow_y: Scroll`,
+     `overflow_x: Clip`, `gap: 1 0`, `scroll_follow_end` bound to a `following` signal, a scrollbar
+     (`WhenScrolling`, thin). It holds `each` over the entries keyed by `(id, version)`, where `version`
+     changes when an entry's lines change (new text, width, expansion), so an unchanged item keeps its
+     nodes. An item is a column of one-row boxes, one per pre-rendered line (`render::item_lines`, as now);
+     its 2-cell selection gutter is one style binding per item (`┃` in `--primary` while the pane has
+     focus, `--muted-foreground` when not, blank when unselected), not a span on every line.
+   - `transcript_pane.rs` (pure) keeps from `viewport.rs` what tuidom has no equivalent for: entries and
+     their lines per width, each entry's first row (`starts`, with the 1-row gap), the selection and its
+     fallbacks, expansion, `at_start`, and the key moves as functions of `(offset, viewport height)`
+     returning the new offset (`down`, `up`, `first`, `last`, `half_down`, `half_up`, `select_id`,
+     `reveal_selected`, `toggle`). It also gives `anchor_at(offset) -> (id, rows into it)` and
+     `offset_of(anchor)`. The hand-cut window (`visible`, `Pos`, `top_hint`) goes.
+   - Session wiring: `feed` notes the anchor at the current offset before `set_items`, and when not
+     following calls `doc.scroll_to` with the anchor's new offset (tuidom re-asks a clamped offset on the
+     next layout). `on_scroll` on the pane: `following` = offset ≥ the model's last row minus the height
+     (the model's, not the layout's, since a clamped anchor scroll reports the old end), the place fact's
+     offset signal, and `ask_older(user = true)` when the offset is within a screen of the top. Keys: `j`
+     /`k`/`g`/`G`/Enter/Space/Ctrl-d/Ctrl-u as now through the model, `k`, `g`, Ctrl-u and `select_id`
+     setting `following` false, `G` true, `j`/Ctrl-d true when they reach the end; PageUp/PageDown/Home/End
+     left to tuidom's keyboard scrolling (not `prevent_default`ed) except where they are bound now. The
+     wheel is tuidom's.
+   - Check: unit tests ported from `viewport.rs` for what stays; headless: the wheel over the pane scrolls
+     it and leaves following, a new reply while scrolled up leaves the view alone and while at the end
+     shows it, a history page arriving while scrolled up leaves the same line at the top, `k` then a new
+     reply doesn't move the view, Enter on a tool line expands it, the inbox's question opens selected
+     and on screen; and a timing test: 800+ lines fill and a wheel tick in under the bar stage 2 set.
+5. **The rest of the TUI checked for hand-rolled scrolling or list drawing.** Files: whatever a finding
+   moves; else none. A line each in the findings: the start screen's tail lines, the answer modal, the
+   `size` signals in inbox, projects and start. Check: the line each.
+6. **Notes and final checks.** `docs/code.md`; lint, `cargo nextest run --workspace` three times, the five
+   nix packages; the real run on jupiter (step list in "What a good answer looks like").
+
+Who builds: steps 1–5 write code, so a `coder` builds them, one step at a time, in its own worktree; the
+worker reviews each diff and check, files tuidom's gaps, does the runs (6) and keeps the notes.
 
 ## Findings
+
+- 00:30 Start. Branch `worktree-tui-s5b` at 4a79971; tuidom local `main` is the pin, 9794e12.
+- 00:45 All four look faults reproduced headless (`tests/look.rs` probe, 80 and 120 columns):
+  - The `/` menu: `ListBody` right-aligns each hint to the widest (`popup_list/mod.rs` `aligned_right`,
+    line 385) and has no width limit, so descriptions start at different columns and run off screen; a
+    description with a newline draws two rows. `Suggestions`' own layout: filed.
+  - The gap: `ui::main_column()`'s `gap: 1 0` puts a blank row between every child, the box and the footer
+    included.
+  - The hints: `StatusBar` neither shrinks nor drops; at 120 columns with the left fact `following · Older
+    history unavailable (unknown_session)` the right side is cut at `alt+en`, at 80 it is off screen.
+  - The bar: `TextArea` draws it only while focused (`field.rs` `frame_of`, the bar is `FieldLook::mark`).
+- 00:48 Filed in `~/repos/tuidom/.plans/ISSUES.md`: `virtual_list_measured` can't take items added before
+  its window; a scroll container doesn't keep its place when content above changes; `Suggestions`
+  right-aligns long hints and has no width limit; `StatusBar` content runs past its edge; `TextArea`'s bar
+  is only a focus mark. The probe timings are in step 4.
+
