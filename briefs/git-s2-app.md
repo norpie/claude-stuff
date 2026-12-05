@@ -232,3 +232,65 @@ payload. Read first: `screen_off_timeout` 600000, `zen_mode` 1 (neither changed)
   width once scrolled; fixed in `6e2a03c` (one inner block as wide as the longest line).
 - **Pull to refresh** (`26`): with `PULLED.txt` written into the agent's worktree, a pull at the top
   reloaded status and log (`2 untracked`). Going back to the log from a commit doesn't reload it.
+
+### Fixes and phone run 2, 03:51 to 03:54 (APK of `6e2a03c`)
+
+`6e2a03c` (mine): the lane rule above, diff classes `dl-<kind>`, wrapped lines' number at the top, the
+sideways block one width, commit labels from the log's row. Lint clean, 739 tests pass (my run), `node
+--check` clean; APK built by the coder from `6e2a03c` (no file under `crates/claude-app` newer).
+Installed over the first (pairing kept).
+
+- **Bar button** (`31`): the branch button opened the log. Main stays in column 0 in one colour through
+  the merge; `fix` and `feature-two` bend into it above their fork points; the merge row has crossings
+  (`fix` and `feature` pass `feature-two`'s lane).
+- **Commit labels** (`32`): `feature` on "Use the greeting in main"; `origin/main` and `v0.2` on the
+  binary commit (`34`). Context lines aligned (`33`).
+- **Binary** (`35`): `logo.bin` listed with a "binary" tag, its diff screen the tag alone.
+- **Refresh button** (`36`): with `big.txt` (2500 lines) written, the button reloaded: `big.txt +2500`.
+  Its diff (`37`): lines to 1999 and a band "cut at 2000 of 2501 lines" (the hub cuts at 2000 lines; both
+  counts include the hunk header).
+- **Sideways** (`39`): the README's long line scrolled with every row's background the full width.
+- **Refusal** (`41`): after `git worktree remove` of the agent's worktree, its log: "Not a git
+  repository" under the title "Repo"; the hub answered `no_repo` to both requests.
+
+Clean-up (03:54): the session `/exit`ed, my tmux server killed, the hub stopped by PID, `adb reverse`
+removed, the app's data cleared (`pm clear`: unpaired), `~/.claude/projects/-tmp-gstwo-root-proj`
+deleted, the coder's worktree and branch removed. `screen_off_timeout` 600000 and `zen_mode` 1 as read
+at the start. The second APK stays installed on the Note20. Logs and all screenshots stay in
+`/tmp/gstwo/`; the ones that show each point are in `briefs/git-s2-app/`.
+
+### Summary
+
+Exit met on the Note20 against a temp hub: from a session, a swipe (and the bar button) to the log, the
+branches drawn (a merge, two unmerged branches, a worktree agent's branch, tags, the tracked remote),
+paging to the root, a commit's files and diffs, the uncommitted changes (staged, unstaged, untracked) with
+their diffs, pull and button refresh, swipe back; from the agent's transcript, the same for its worktree
+and branch; binary, cut and a refusal shown by look.
+
+**For `docs/code.md`** (app section):
+- `src/git.rs`: the git page's pure parts: `Graph` (lanes carried across pages; a first parent awaited
+  further right is pulled into the node's column), `GraphRow`, `Seg`; `parse_diff` into `DiffLine`s;
+  `GitLogView`, `GitDiffView`.
+- `src/starts.rs`: + `Want::GitLog`/`GitCommit`/`GitStatus`/`GitDiff`, matched on what the reply echoes
+  (a first page's tips whatever they are).
+- `src/hubs.rs`: + `git_log` (the one open log: tips, commits held, lanes, an epoch; `more` continues,
+  `reset` when it can't), `git_commit`, `git_status`, `git_diff`, `set_git_page` (tests), `git_hub`
+  (connected and feature `git`).
+- `src/lib.rs`: + commands `git_log`, `git_commit`, `git_status`, `git_diff`.
+- `ui/git.js`: the repo page: `#git/<hub>/<session>[/a/<agent>]` the log (uncommitted card, rows with an
+  SVG of the lanes, labels by kind, HEAD a ring, paging near the bottom, pull and button refresh),
+  `#gc/...` a commit (labels from the log's row, "merge of" links), `#gd/.../<source>/<oid|->/<path>`
+  a diff (wrap toggle kept in `localStorage`, cut band, binary tag); the swipes (left on the
+  transcript's body to the log, right on the log back to the chat); refusals in words. `index.html`:
+  screens `#git-log`, `#git-commit`, `#git-diff`, `#t-git` in the transcript bar.
+- `tests/hubs.rs`: + `the_repo_log_commits_status_and_diffs_go_through_the_app`.
+
+**Open**:
+- Lanes aren't compacted: a column freed on the left stays empty until a new branch reuses it, so a long
+  single line can sit in column 1 (seen before the fix; after it, main stays in column 0 here).
+- Going back to the log from a commit or diff doesn't reload it (only opening from the chat, a pull or
+  the button do).
+- The swipe from the transcript wasn't tried against Android's gesture navigation (the Note20 uses
+  buttons); it skips 24 px at each edge.
+- Not seen on the phone: `no_folder` (an agent from an older mod), `no_git`, `timeout`; the app's
+  "superseded" path (a refresh while a page is out) is in the code, not exercised.
