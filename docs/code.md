@@ -178,19 +178,24 @@
     before stale ones. The queued notification changes (`take_notification_changes`), `Opened` on
     `open_transcript` and on coming to the foreground with a transcript open (`set_foreground`),
     `answer_choice` (`Choice`: a label or typed text, for a one-question ask), `repost`, `watch` and each hub's
-    `watching` (`SessionView.watched`), sent again after a hub restart (new `run_id`).
+    `watching` (`SessionView.watched`), sent again after a hub restart (new `run_id`). The queue: a `HubQueue` per hub,
+    `BoardView.queue`, `queue_mark`, `queue_answer`, `queue_opened` (at most once a minute, cancels the count),
+    `settings`/`set_settings`, `quiet_tick`, `set_clock` (tests), `local_minute` (jiff's system zone; on Android
+    `persist.sys.timezone` when it reads UTC).
   - `src/notifications.rs`: what the app shows as Android notifications: `Post` (tag `<hub>/<id>`, kind, link,
     `buttons` for one to three options of a single-select question, `reply` when under three), `Change`,
     `Shown` (the shown ones in `<data>/notifications.json`, 200 kept; `apply` per hub message: new, withdrawn,
     session removed, a snapshot's standing set; `looking`, the session on screen, isn't posted and its turn and
-    notify ones get `Opened`), `forget_hub`, `repost` (with an error).
+    notify ones get `Opened`), `forget_hub`, `repost` (with an error). Kind `review` with the link
+    `claude-app://queue/<hub>/<item>`, the `hold` argument of `Shown::apply`, `count_post` (tag `queue/quiet`).
   - `src/notifier.rs`: the `notifier` plugin (Android: `NotifierPlugin`): posts and cancels (logged as
-    `notification post|cancel <tag>`), and its events: foreground, answers (an error reposts).
+    `notification post|cancel <tag>`), and its events: foreground, answers (an error reposts). `open_url` (the plugin's `open`:
+    http/https in the browser).
   - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
     settled questions and this app's answers; the session, agent, inbox and transcript views (project name,
     agent tree, finished agents folded; `SessionView.cleared_to` (via `view_of`), `HubView.features`; `SessionView.tree` with every agent, the model and context; an agent
     that reported but waits on a shell counts as running; `SessionView.spend`, `AgentView.spend`); routes `ServerMsg::History` to its conversation, `unknown_row`
-    retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes.
+    retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes. `HubBoard::live_projects` (project ids with a live session).
   - `src/commands.rs`: each session's commands (this app's from sending, every client's from
     `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
     reconnect. `check_prompt` (image limits) and `prompt_row_text`; `prompt_image` (a data URL) and `Action::Stop`. `place` also marks a `Slash` row;
@@ -216,6 +221,12 @@
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
     the default network, and the logcat lines (tag `claude-app`).
+  - `src/queue.rs`: the review queue merged across hubs: `HubQueue` (each hub's items from `Queue` and
+    `QueueChanged`, this app's marks and answers in flight, the hub's refusals), `view` into `QueueView`
+    (`unseen` by `order_ms`, `open` actions, 48 h `history`; one project name per `project.id`; `can_answer`
+    from `HubBoard::live_projects`).
+  - `src/settings.rs`: `<data>/settings.json`: `Quiet` (on, `HH:MM` start and end, wrapping midnight; default
+    on, 23:00–08:00), `Held` (review notifications held in the window, the count post at its end).
   - `ui/`: the static page (the usage window's palette and fonts, copied); `app.js` home (inbox, board,
     machines), pairing (scan on Android, paste everywhere), routes and links, screens by URL hash for Android's
     back; `sessionState` gives `stale` for a session whose hub is unreachable (`since`, `unreachable`);
@@ -237,6 +248,10 @@
     `thumbNode`, `toolImages` (thumbnails under a tool's line, opening the viewer); the bell (`#t-watch`,
     `renderSessionControls`) watches a session for turn-end notifications. Each screen scrolls inside
     its own element, since the WebView draws a scrollbar for page scrolling.
+    `queue.js` the review section on home (under the questions), swipe rows (right seen, left to the back),
+    `#queue[/open|/history]`, `#item/<hub>/<id>` (lines with the new ones marked, links as `open_url` buttons,
+    the answer form, greyed with the start link through `NewSession.startAt`), the Quiet hours card; `app.js`
+    takes `claude-app://queue[/<hub>/<item>]`.
   - `tests/fixtures/agents.jsonl`: a recorded supervisor-and-sub session for the speaker tests.
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
     recorded session's events for the transcript tests; also browsing, a folder and a start against a hub with
@@ -246,7 +261,7 @@
     `gradle.properties`, the manifest's permissions, ML Kit keep rules in `app/proguard-rules.pro` (R8 broke
     the scanner). `capabilities/android.json` grants the scanner on Android only. `Notices.kt` (channels
     `questions`, `turns`, `notify`; drawing; `restate` of a shown one through `recoverBuilder`),
-    `NotifierPlugin.kt`, `AnswerReceiver.kt` (a button or reply: "Sending…", then to Rust; with no Rust side in
+    `NotifierPlugin.kt`, `NotifierPlugin.open` (a URL in the browser), channel `review` in `Notices.kt`, `AnswerReceiver.kt` (a button or reply: "Sending…", then to Rust; with no Rust side in
     the process, "Open the app to answer"); `MainActivity` asks `POST_NOTIFICATIONS` once; the manifest's
     permission and receiver.
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by

@@ -1,7 +1,8 @@
-# Status (2026-12-05 02:26)
+# Status (2026-12-05 03:00)
 
 ## Finished
 
+- 12-05 02:57 `queue` stage 2: the app's home has a review section under the questions (swipe right seen, left to the back), an Open list, 48 h history, answers to decisions, review notifications and quiet hours on the phone (23:00–08:00); checked on the Note20 (`briefs/done/queue-s2-app.md`).
 - 12-05 02:23 `queue` stage 1: the hub keeps a review queue per project (git remote) on disk; sessions post and read it with the `review` tool (mod 0.10.0), clients mark, reorder and answer; checked on a temp hub (`briefs/done/queue-s1-hub.md`).
 - 12-05 01:15 `global`: Fable is for the strategist and for escalation; `investigator` runs on Opus, `investigator-fable` takes what it can't finish, `strategist-opus` replaces `strategist-fallback` (`plans/global.md`).
 - 12-05 00:15 `global` stage 1: the roles, the spawn hook and `/reflect` are user-level, linked from `claude-config/`; `strategist-fallback` added; `workflow-checkin` and `workflow-lock` packaged (`plans/global.md`).
@@ -21,7 +22,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `queue` stage 2, the app (`briefs/queue-s2-app.md`), from 02:26.
+- Workers: none.
 
 ## Problems
 
@@ -56,7 +57,7 @@
 - `notify2` notifications through the app: active; stages 1–3 done (S24 checks wait on you), stage 4 next (`plans/notify2.md`)
 - `polish` the app from use: active; items 1–23 done; open bits in its log; item 24 (new session from End) waits for `queue`; otherwise waits on you to call it done or add more (`plans/polish.md`)
 - `spend` expected usage and per-session cost: active; stages 1–2 done; its exit is you reading the figures on the phone and in the window after the deploy (`plans/spend.md`)
-- `queue` review queue in the hub and app: active, stage 1 (hub) done, stage 2 (app) in progress (`plans/queue.md`)
+- `queue` review queue in the hub and app: active, stages 1–2 (hub, app) done; stage 3 (notes) waits on the deploy (`plans/queue.md`)
 - `git` read-only git log and diffs in the app: draft, after `queue` (`plans/PLAN.md`)
 - `global` one workflow for every repo: active; stage 1 done but for the deploy, stage 2 (shared rules by import) next (`plans/global.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)

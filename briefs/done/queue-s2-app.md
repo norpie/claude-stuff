@@ -193,7 +193,7 @@ this worktree). The design, where the brief and decisions are silent:
    `review`: the section, both swipes, the Open list and Done, history, an answer reaching the session, a
    greyed decision with its start link after the session ends, a review notification opening its item, quiet
    hours set around now holding one back and posting the count at their end. Screenshots in
-   `/tmp/queue-s2/shots/`, the ones that show each point copied to `briefs/queue-s2-app/`.
+   `/tmp/queue-s2/shots/`, the ones that show each point copied to `briefs/done/queue-s2-app/`.
 
 7. **Links leave the app** (added 02:52 from the phone run: an `https` link with `target=_blank` loaded the
    page inside the app's WebView, replacing the app until Back reloaded it). `NotifierPlugin.kt`: a command
@@ -316,7 +316,7 @@ Clean-up (02:57): app data cleared (`pm clear`, which also unpairs it and takes 
 `adb reverse` removed, DND set back to priority (`zen_mode` 1), the logcat reader, both tmux servers and the
 hub stopped by PID, `~/.claude/projects/-tmp-queue-s2-root-proj` deleted. The second APK stays installed on
 the Note20. Logs and all screenshots stay in `/tmp/queue-s2/`; the ones that show each point are in
-`briefs/queue-s2-app/`.
+`briefs/done/queue-s2-app/`.
 
 ### Summary
 
