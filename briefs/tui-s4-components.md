@@ -362,7 +362,9 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
 ### Captures, before (`main`) and after (this branch), 160x45, blank lines dropped
 
 Colours, selection fills and the dimmed backdrop behind modals don't show in text captures. The board and
-projects include the user's own sessions (read only).
+projects include the user's own sessions (read only). The after start-form and new-folder captures are from
+after the look fixes; the after answer and transcript ones from before them (the header shown twice, the
+long tree label).
 
 ```
 #### before-board
