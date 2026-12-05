@@ -53,18 +53,23 @@ Proposed by the lead, 2026-12-05.
    - [x] agent tree
    - [x] transcript view, expandable tool lines
    - [x] history paging
-3. **Acting.** An inbox of open questions, each opening in its transcript to be answered there (no
+3. **Acting** (built; the exit is your run). An inbox of open questions, each opening in its transcript to be answered there (no
    permission checks: the sessions run in bypass mode, `hub.md` decision 5); a prompt box with the `/` command menu; stop and `/clear`; starting a session from a folder and
    resuming a past one. Exit: the user runs a multi-agent session start to finish from the TUI.
-   - [ ] inbox and answers
-   - [ ] prompts, slash commands, stop, `/clear`
-   - [ ] new session from a folder, resume
+   - [x] inbox and answers
+   - [x] prompts, slash commands, stop, `/clear`
+   - [x] new session from a folder, resume
 4. **The rest of the app.** The review queue, notifications, the git view, usage and spend. Exit: nothing the
    user does in the app is missing from the TUI.
 5. **A day through the TUI.** The user works through it alone for a day, and what's missing or wrong is fixed
    as in `polish`. Exit: decision 1.
 
 ## Left open
+
+- tuidom: a write during `dispose_scope` runs a dead view's effects inline on the writer (issue 3 in
+  `~/repos/tuidom/.plans/ISSUES.md`); harmless in the TUI.
+- The hub neither reports nor answers claude's exit dialog ("background work is running"), so `E` can leave a
+  session lost (`briefs/done/tui-s3-acting.md`).
 
 ## Log
 
@@ -98,3 +103,15 @@ Proposed by the lead, 2026-12-05.
   asks have no timeout; `unknown_row` paging steps one row per ask; tool images not drawn.
 - 2026-12-05 14:27 tuidom: `Signal::update` from several threads fixed upstream (f9f2e36), and which thread runs
   effects documented with a warning on inline off-task flushes (b1bd033). Stage 3 moves the pin there.
+- 2026-12-05 15:32 Stage 3 landed (c778107, `briefs/done/tui-s3-acting.md`): inbox (`i`) and a question
+  count on the board, answering in the transcript (single, multi, Other), a multi-line prompt box (Enter
+  sends, Alt-Enter newline; a note in an agent's view), the `/` menu, `s` stop, `C` `/clear` and `E` end
+  behind y/n, starts from a folder (`n`, browse, make one, model and agent) and resume from the project list
+  (`P`). Also: tuidom pinned at b1bd033, `k` leaves following, history asks give up after 20 s, a lock on
+  the credentials dir, `CLAUDE_TUI_LOG`. The app's command and start rules moved to `claude-transcript`
+  (pure move, 140 tests either side). 915/915 on `main`, lint clean, all nix packages build. Real run as
+  `tui-s3@jupiter` (revoked) in `~/repos/tui-s3-scratch` (removed): start, prompt, an agent, a question
+  answered from the TUI, stop, all worked; ending stuck at claude's exit dialog (a background task was
+  running), ended by hand. b1bd033's inline-flush warning fired once per run: a tuidom race on screen
+  switch, filed there. Untested headless: a refused answer, a second client answering, several hubs on the
+  start screen, picking an agent for a start.

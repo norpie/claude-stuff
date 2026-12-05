@@ -1,11 +1,10 @@
-# Status (2026-12-05 14:15)
+# Status (2026-12-05 15:32)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
 - Lead: with the user, going through the queue.
-- Worker `tui-s3`: answers, prompts, stop, new sessions (`briefs/tui-s3-acting.md`), from 14:27.
 
 ## Next
 
@@ -22,5 +21,5 @@
 - `global` one workflow: active; stages 1–3 done, stage 4 needs you (`plans/global.md`)
 - `usage` usage monitor: active; stage 4's backtest waits on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 4 from your use (`plans/desktop.md`)
-- `tui` orchestrating TUI: active; planned 12-05, stages 1–2 done, stage 3 (acting) in progress (`plans/tui.md`)
+- `tui` orchestrating TUI: active; planned 12-05, stages 1–3 built, stage 3's exit is your run; stage 4 next (`plans/tui.md`)
 - `hub`, `app` closed 12-03; `notify` closed 11-30; `setup` closed 11-29
