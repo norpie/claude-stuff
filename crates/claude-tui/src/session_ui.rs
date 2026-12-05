@@ -194,7 +194,8 @@ impl Session {
                 }
                 let marker = if i == selected { "> " } else { "  " };
                 vec![Span::new(
-                    cell(&format!("{marker}{}", tree_text(row)), TREE_WIDTH),
+                    // Two cells short of the pane, so a long line never touches the transcript beside it.
+                    cell(&format!("{marker}{}", tree_text(row)), TREE_WIDTH - 2),
                     style,
                 )]
             })
