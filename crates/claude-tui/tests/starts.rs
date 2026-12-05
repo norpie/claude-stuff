@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use claude_tui::{hubs, ui};
-use tuidom::event::KeyCode;
+use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom_ui::testing::Harness;
 
 const WIDTH: u16 = 120;
@@ -188,4 +188,14 @@ async fn the_new_folder_dialog_is_cancelled_with_escape_and_the_screen_keeps_its
     h.type_text("j");
     h.press(KeyCode::Enter);
     wait_for(&mut h, "proj/  dev", false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_s_starts_from_the_model_bar() {
+    let (_hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    browse(&mut h).await;
+    h.type_text("s");
+    wait_for(&mut h, "Model", true).await;
+    h.press_with(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    wait_for(&mut h, "launched", true).await;
 }

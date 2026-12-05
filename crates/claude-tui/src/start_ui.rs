@@ -598,6 +598,9 @@ impl Starter {
             if key.code == KeyCode::Char('p') {
                 key.prevent_default();
                 palette.set(true);
+            } else if key.code == KeyCode::Char('s') && stage == Stage::Form {
+                key.prevent_default();
+                self.start_from_form();
             }
             return;
         }
@@ -1038,6 +1041,7 @@ impl Starter {
                         view! { KeyHint { key: "h".to_string(), label: "up".to_string() } },
                         view! { KeyHint { key: "N".to_string(), label: "new folder".to_string() } },
                         view! { KeyHint { key: "s".to_string(), label: "start here".to_string() } },
+                        view! { KeyHint { key: "Ctrl-s".to_string(), label: "start (form)".to_string() } },
                         view! { KeyHint { key: "Esc".to_string(), label: "back".to_string() } },
                     ]),
                 },

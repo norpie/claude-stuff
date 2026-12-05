@@ -334,6 +334,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("h  Backspace", "up a folder"),
                 ("N", "make a folder here"),
                 ("s", "the start form for this folder"),
+                ("Ctrl-s", "start, from any control of the form"),
                 ("(form) Tab  j k  Enter", "other list, move, start"),
                 ("r", "ask again when loading failed"),
                 ("Esc", "back"),
