@@ -162,3 +162,23 @@ and the run stay with the worker.
 - The selection is an index into the lines, so a line added above it moves it to another session (seen
   live: the coder's line took the selection). Stage 2, when Enter opens something, should key the
   selection by session and agent id.
+- 13:00 Layout fix c79e02f. Rerun on jupiter (same tmux setup, after `nix build`):
+
+  ```
+   claude-tui  4 sessions  1 ended
+   jupiter  connected
+    PROJECT         BRANCH            MACHINE   STATE    NAME
+  > claude          main              jupiter   busy     TUI planning
+        worker        TUI stage 1: board                                busy
+    claude          main              jupiter   idle
+    ky-asset-manag… main              jupiter   idle     TSE service and paper trading
+    tandem          main              jupiter   idle     tandem-lead
+  ```
+
+- Final checks: the lint is clean; `cargo nextest run --workspace` passed 783 of 783 (30 in claude-tui);
+  `nix build .#claude-tui .#claude-hub .#claude-usage .#claude-notify` succeeded (tests included).
+- What the protocol lacks for the board: nothing found in stage 1. The hub keeps an ended session for an
+  hour before `SessionRemoved`, so the board hides ended ones itself and counts them.
+- Open: the selection is by index (above); Ctrl-d/Ctrl-u, "Reconnect all" and scrolling a board longer than
+  the screen are untested; pairing with mars is left to the lead and the user (`claude-tui pair` with the
+  payload from mars's `claude-hub pair`).
