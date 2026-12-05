@@ -104,3 +104,57 @@ async fn a_multi_line_description_stays_on_one_menu_row() {
         assert!(!screen.contains("TRIGGER"), "{screen}");
     }
 }
+
+/// The footer's row: the one under the box's half row.
+fn footer_row(screen: &str) -> String {
+    let lines: Vec<&str> = screen.lines().collect();
+    let end = lines.iter().rposition(|l| l.contains('▀')).unwrap();
+    lines[end + 1].to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_footer_keeps_whole_hints_inside_the_width() {
+    for width in [80u16, 120] {
+        for box_focused in [false, true] {
+            let (_hub, _dir, mut h) = open_session(width).await;
+            let (first, last) = if box_focused {
+                h.type_text("i");
+                wait_for(&mut h, "enter send", true).await;
+                ("enter send", ["send", "new line", "leave"])
+            } else {
+                ("i message", ["message", "stop", "keys"])
+            };
+            let screen = h.screen();
+            let row = footer_row(&screen);
+            eprintln!("{width} columns, box focused {box_focused}:\n{row}");
+            assert!(row.chars().count() <= usize::from(width), "{row}\n{screen}");
+            assert!(
+                last.iter().any(|l| row.trim_end().ends_with(l)),
+                "a hint cut short: {row:?}"
+            );
+            let at = row
+                .find(first)
+                .unwrap_or_else(|| panic!("no {first:?}: {row:?}"));
+            assert!(
+                row[..at].ends_with("  ") && !row[..at].trim().is_empty(),
+                "the left text and the hints are not two apart: {row:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_boards_footer_fits_at_80_columns() {
+    let hub = common::start("testbox").await;
+    hub.hello_runs_commands("s1", "/work/alpha", "main").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path(), 80);
+    wait_for(&mut h, "alpha", true).await;
+    let screen = h.screen();
+    let row = screen
+        .lines()
+        .rfind(|l| l.contains("enter open"))
+        .unwrap_or_else(|| panic!("{screen}"));
+    assert!(row.trim_end().ends_with("? keys"), "{row:?}");
+}

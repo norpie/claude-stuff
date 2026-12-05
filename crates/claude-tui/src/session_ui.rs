@@ -22,11 +22,12 @@ use tuidom_components::{
     TextInputProps, Tree, TreeNode, TreeProps, accent_bar,
 };
 use tuidom_ui::{
-    Derived, NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount,
-    state, untracked, view,
+    NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount, state,
+    untracked, view,
 };
 
 use crate::answer::AnswerForm;
+use crate::footer::{Hint, fit_footer};
 use crate::hubs::{self, Links, SharedSessions};
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
@@ -1137,6 +1138,21 @@ impl Session {
                 0
             }
         });
+        let main_width = state(0u16);
+        let footer = derived(move || {
+            let (hints, ranks) = hints(bar_kind.get());
+            let width = match main_width.get() {
+                0 => usize::MAX,
+                w => usize::from(w),
+            };
+            let (facts, kept) = fit_footer(&place.get(), hints, ranks, width);
+            (
+                facts,
+                kept.into_iter().map(|i| hints[i]).collect::<Vec<_>>(),
+            )
+        });
+        let footer_facts = derived(move || footer.get().0);
+        let footer_hints = derived(move || footer.get().1);
         let prompt_wrap = self.prompt.wrap;
         let confirm = self.confirm;
         let confirm_open = self.confirm_open;
@@ -1190,7 +1206,7 @@ impl Session {
                     },
                 },
                 box {
-                    style: main_column(),
+                    style: session_column(),
                     box {
                         ref: transcript_ref,
                         focusable: true,
@@ -1205,7 +1221,8 @@ impl Session {
                         },
                     },
                     box {
-                        style: panel_area(),
+                        style: panel_wrap(),
+                        on_size_change: move |ev| main_width.set(ev.width),
                         box {
                             ref: prompt_wrap,
                             style: panel_area(),
@@ -1221,7 +1238,7 @@ impl Session {
                                     answer_host.get().expect("the screen handle is set").send_from_box()
                                 },
                                 style: prompt_bar(),
-                            error: box_error.get(),
+                                error: box_error.get(),
                                 footer: view! { FactLine { facts: box_facts.get() } },
                             },
                             Suggestions {
@@ -1239,10 +1256,17 @@ impl Session {
                                 on_dismiss: move |()| dismissed.set(Some(text.get())),
                             },
                         },
-                        match bar_kind.get() {
-                            0 => { session_bar(place, 0) },
-                            1 => { session_bar(place, 1) },
-                            _ => { session_bar(place, 2) },
+                        StatusBar {
+                            left: view! { FactLine { facts: footer_facts.get() } },
+                            right: view! {
+                                box {
+                                    style: hints_row(),
+                                    each _, h in footer_hints.get() key = format!("{}{}", h.0, h.1) {
+                                        KeyHint { key: h.0.to_string(), label: h.1.to_string() }
+                                    },
+                                }
+                            },
+                            style: no_padding(),
                         },
                     },
                 },
@@ -1413,6 +1437,21 @@ fn prompt_bar() -> Style {
     style
 }
 
+/// The main column, held to the room the sidebar leaves it however wide its content is.
+fn session_column() -> Style {
+    let mut style = main_column();
+    style.min_width(Length::Cells(0));
+    style
+}
+
+/// The box and the footer together, as wide as the main column whatever their text is.
+fn panel_wrap() -> Style {
+    let mut style = panel_area();
+    style.width(Length::Percent(100.0));
+    style.min_width(Length::Cells(0));
+    style
+}
+
 fn one_line() -> Style {
     let mut style = Style::new();
     style.height(Length::Cells(1));
@@ -1421,48 +1460,39 @@ fn one_line() -> Style {
     style
 }
 
-/// The footer: where the view is at the left, the keys that matter at the right.
-fn session_bar(place: Derived<Vec<Fact>>, kind: u8) -> View {
-    view! {
-        StatusBar {
-            left: view! { FactLine { facts: place.get() } },
-            right: hints(kind),
-            style: no_padding(),
-        }
+/// The hints for the transcript (0), the tree (1) or the box (2) having the keyboard, in the
+/// order they are drawn, and their indexes best first.
+fn hints(kind: u8) -> (&'static [Hint], &'static [usize]) {
+    match kind {
+        2 => (
+            &[
+                ("enter", "send"),
+                ("alt+enter", "new line"),
+                ("esc", "leave"),
+            ],
+            &[0, 2, 1],
+        ),
+        1 => (
+            &[
+                ("enter", "show"),
+                ("i", "message"),
+                ("tab", "pane"),
+                ("esc", "board"),
+                ("?", "keys"),
+            ],
+            &[0, 1, 4, 3, 2],
+        ),
+        _ => (
+            &[
+                ("i", "message"),
+                ("s", "stop"),
+                ("tab", "pane"),
+                ("esc", "board"),
+                ("?", "keys"),
+            ],
+            &[0, 1, 4, 3, 2],
+        ),
     }
-}
-
-/// The hints for the transcript (0), the tree (1) or the box (2) having the keyboard.
-fn hints(kind: u8) -> View {
-    let pairs: &[(&str, &str)] = match kind {
-        2 => &[
-            ("enter", "send"),
-            ("alt+enter", "new line"),
-            ("esc", "leave"),
-        ],
-        1 => &[
-            ("enter", "show"),
-            ("i", "message"),
-            ("tab", "pane"),
-            ("esc", "board"),
-            ("?", "keys"),
-        ],
-        _ => &[
-            ("i", "message"),
-            ("s", "stop"),
-            ("tab", "pane"),
-            ("esc", "board"),
-            ("?", "keys"),
-        ],
-    };
-    fragment(
-        pairs
-            .iter()
-            .map(|(key, label)| {
-                view! { KeyHint { key: key.to_string(), label: label.to_string() } }
-            })
-            .collect::<Vec<_>>(),
-    )
 }
 
 /// The screen: the sidebar and the main column side by side.
