@@ -194,3 +194,6 @@ Steps 1–6 write code, so a `coder` builds them one at a time; step 7 is runs a
   - `Table::row_tone`, `TreeNode::tone`; `markdown_lines(source, width)` (code lines dropped upstream).
   - `TextArea` has `max_rows`, `footer`, `submit_on_enter`/`on_submit`, `error`; `FactLine`/`Fact` draw
     status lines; `Modal::on_submit`; `LabelTone::{Faint, Accent, Success, Warning, Destructive}`.
+- 23:02 Lead's call on the `/` menu (asked 23:00): go with `Suggestions`; Enter completes `/name ` (or
+  sends when the box already holds it); Tab and Ctrl-n/p no longer act on the menu (Tab in the box moves to
+  the next pane, as it does with no menu); the gap goes into ISSUES.md. Coder started on step 1.
