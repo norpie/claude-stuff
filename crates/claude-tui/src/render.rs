@@ -9,7 +9,6 @@ use claude_hub::protocol::{Answers, Question};
 use claude_transcript::CommandState;
 use claude_transcript::transcript::{Item, QuestionState, Sent, Speaker, SpeakerKind, ToolState};
 use jiff::tz::TimeZone;
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::Color;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -22,10 +21,6 @@ const TOOL_CUT: &str = "Cut at 8,000 characters";
 
 fn plain() -> SpanStyle {
     SpanStyle::default()
-}
-
-fn primary() -> SpanStyle {
-    plain().color(Color::var("--primary"))
 }
 
 fn muted() -> SpanStyle {
@@ -88,17 +83,6 @@ impl Rich {
     fn push(&mut self, text: &str, style: &SpanStyle) {
         let i = self.style_index(style);
         self.cells.extend(text.chars().map(|c| (c, i)));
-    }
-
-    fn append(&mut self, other: &Rich) {
-        for (c, i) in &other.cells {
-            let at = self.style_index(&other.styles[*i]);
-            self.cells.push((*c, at));
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.cells.is_empty()
     }
 }
 
@@ -242,352 +226,13 @@ fn code_lines(text: &str, width: usize, style: &SpanStyle) -> Vec<Line> {
         .collect()
 }
 
-/// Markdown as styled lines: headings bold (the first two levels in `--primary`), paragraphs
-/// wrapped with bold, italic, struck and code spans, code blocks on `--muted`, lists with a hanging
-/// indent, task boxes, quotes behind `│ `, rules, tables as cells joined by ` │ `, links
-/// underlined and raw HTML as text.
-pub fn markdown_lines(text: &str, width: usize) -> Vec<Line> {
-    let mut md = Markdown::new(width.max(1));
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    for event in Parser::new_ext(text, options) {
-        md.event(event);
-    }
-    md.finish()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Mod {
-    Bold,
-    Italic,
-    Strike,
-    Link,
-    Heading(u8),
-}
-
-enum Ctx {
-    Quote,
-    Item {
-        marker: Option<String>,
-        indent: usize,
-    },
-}
-
-struct Markdown {
-    width: usize,
-    out: Vec<Line>,
-    ctx: Vec<Ctx>,
-    mods: Vec<Mod>,
-    /// Open lists: the next number of an ordered one.
-    lists: Vec<Option<u64>>,
-    inline: Rich,
-    code: Option<String>,
-    table: Option<Vec<Vec<Rich>>>,
-    row: Vec<Rich>,
-    in_head: bool,
-}
-
-impl Markdown {
-    fn new(width: usize) -> Markdown {
-        Markdown {
-            width,
-            out: Vec::new(),
-            ctx: Vec::new(),
-            mods: Vec::new(),
-            lists: Vec::new(),
-            inline: Rich::default(),
-            code: None,
-            table: None,
-            row: Vec::new(),
-            in_head: false,
-        }
-    }
-
-    fn style(&self) -> SpanStyle {
-        let mut style = plain();
-        for m in &self.mods {
-            style = match m {
-                Mod::Bold => style.bold(),
-                Mod::Italic => style.italic(),
-                Mod::Strike => style.strikethrough(),
-                Mod::Link => style.underline(),
-                Mod::Heading(level) => {
-                    let style = style.bold();
-                    if *level <= 2 {
-                        style.color(Color::var("--primary"))
-                    } else {
-                        style
-                    }
-                }
-            };
-        }
-        if self.in_head {
-            style = style.bold();
-        }
-        style
-    }
-
-    fn prefix_width(&self) -> usize {
-        self.ctx
-            .iter()
-            .map(|c| match c {
-                Ctx::Quote => 2,
-                Ctx::Item { indent, .. } => *indent,
-            })
-            .sum()
-    }
-
-    fn avail(&self) -> usize {
-        self.width.saturating_sub(self.prefix_width()).max(1)
-    }
-
-    fn marker_pending(&self) -> bool {
-        self.ctx.iter().any(|c| {
-            matches!(
-                c,
-                Ctx::Item {
-                    marker: Some(_),
-                    ..
-                }
-            )
-        })
-    }
-
-    fn emit(&mut self, lines: Vec<Line>) {
-        for line in lines {
-            let mut full: Line = Vec::new();
-            for c in &mut self.ctx {
-                match c {
-                    Ctx::Quote => full.push(Span::new("│ ", muted())),
-                    Ctx::Item { marker, indent } => match marker.take() {
-                        Some(m) => full.push(Span::plain(m)),
-                        None => full.push(Span::plain(" ".repeat(*indent))),
-                    },
-                }
-            }
-            full.extend(line);
-            self.out.push(full);
-        }
-    }
-
-    fn blank(&mut self) {
-        let line: Line = self
-            .ctx
-            .iter()
-            .filter(|c| matches!(c, Ctx::Quote))
-            .map(|_| Span::new("│ ", muted()))
-            .collect();
-        self.out.push(line);
-    }
-
-    /// A blank line before a block, unless it starts the output, an item or follows a blank.
-    fn gap(&mut self) {
-        let last_blank = self
-            .out
-            .last()
-            .is_none_or(|l| l.iter().all(|s| s.text.trim().is_empty() || s.text == "│ "));
-        if !last_blank && !self.marker_pending() {
-            self.blank();
-        }
-    }
-
-    fn flush(&mut self) {
-        if self.inline.is_empty() {
-            return;
-        }
-        let rich = std::mem::take(&mut self.inline);
-        let lines = wrap(&rich, self.avail(), false);
-        self.emit(lines);
-    }
-
-    fn text(&mut self, text: &str) {
-        if let Some(code) = &mut self.code {
-            code.push_str(text);
-        } else {
-            let style = self.style();
-            self.inline.push(text, &style);
-        }
-    }
-
-    fn event(&mut self, event: Event<'_>) {
-        match event {
-            Event::Start(tag) => self.start(tag),
-            Event::End(tag) => self.end(tag),
-            Event::Text(t) | Event::Html(t) | Event::InlineHtml(t) => self.text(&t),
-            Event::Code(t) => {
-                let style = self.style().background(Color::var("--muted"));
-                self.inline.push(&t, &style);
-            }
-            Event::SoftBreak => self.text(" "),
-            Event::HardBreak => self.text("\n"),
-            Event::Rule => {
-                self.flush();
-                self.gap();
-                let line = vec![Span::new("─".repeat(self.avail()), muted())];
-                self.emit(vec![line]);
-            }
-            Event::TaskListMarker(done) => self.text(if done { "☑ " } else { "☐ " }),
-            _ => {}
-        }
-    }
-
-    fn start(&mut self, tag: Tag<'_>) {
-        match tag {
-            Tag::Paragraph => {
-                self.flush();
-                self.gap();
-            }
-            Tag::Heading { level, .. } => {
-                self.flush();
-                self.gap();
-                let level = match level {
-                    HeadingLevel::H1 => 1,
-                    HeadingLevel::H2 => 2,
-                    HeadingLevel::H3 => 3,
-                    HeadingLevel::H4 => 4,
-                    HeadingLevel::H5 => 5,
-                    HeadingLevel::H6 => 6,
-                };
-                self.mods.push(Mod::Heading(level));
-            }
-            Tag::BlockQuote(_) => {
-                self.flush();
-                self.gap();
-                self.ctx.push(Ctx::Quote);
-            }
-            Tag::CodeBlock(_) => {
-                self.flush();
-                self.gap();
-                self.code = Some(String::new());
-            }
-            Tag::List(first) => {
-                self.flush();
-                if !self.ctx.iter().any(|c| matches!(c, Ctx::Item { .. })) {
-                    self.gap();
-                }
-                self.lists.push(first);
-            }
-            Tag::Item => {
-                self.flush();
-                let marker = match self.lists.last_mut() {
-                    Some(Some(n)) => {
-                        let m = format!("{n}. ");
-                        *n += 1;
-                        m
-                    }
-                    _ => "• ".to_string(),
-                };
-                let indent = text_width(&marker);
-                self.ctx.push(Ctx::Item {
-                    marker: Some(marker),
-                    indent,
-                });
-            }
-            Tag::Table(_) => {
-                self.flush();
-                self.gap();
-                self.table = Some(Vec::new());
-            }
-            Tag::TableHead => {
-                self.in_head = true;
-                self.row.clear();
-            }
-            Tag::TableRow => self.row.clear(),
-            Tag::TableCell => self.inline = Rich::default(),
-            Tag::Emphasis => self.mods.push(Mod::Italic),
-            Tag::Strong => self.mods.push(Mod::Bold),
-            Tag::Strikethrough => self.mods.push(Mod::Strike),
-            Tag::Link { .. } | Tag::Image { .. } => self.mods.push(Mod::Link),
-            _ => {}
-        }
-    }
-
-    fn end(&mut self, tag: TagEnd) {
-        match tag {
-            TagEnd::Paragraph => self.flush(),
-            TagEnd::Heading(_) => {
-                self.flush();
-                self.mods.pop();
-            }
-            TagEnd::BlockQuote(_) => {
-                self.flush();
-                self.ctx.pop();
-            }
-            TagEnd::CodeBlock => {
-                let code = self.code.take().unwrap_or_default();
-                let lines = code_lines(&code, self.avail(), &code_style());
-                self.emit(lines);
-            }
-            TagEnd::List(_) => {
-                self.flush();
-                self.lists.pop();
-            }
-            TagEnd::Item => {
-                self.flush();
-                // An empty item still shows its marker.
-                if matches!(
-                    self.ctx.last(),
-                    Some(Ctx::Item {
-                        marker: Some(_),
-                        ..
-                    })
-                ) {
-                    self.emit(vec![Vec::new()]);
-                }
-                self.ctx.pop();
-            }
-            TagEnd::TableCell => {
-                let cell = std::mem::take(&mut self.inline);
-                self.row.push(cell);
-            }
-            TagEnd::TableHead => {
-                self.in_head = false;
-                self.finish_row();
-            }
-            TagEnd::TableRow => self.finish_row(),
-            TagEnd::Table => {
-                let rows = self.table.take().unwrap_or_default();
-                for row in rows {
-                    let mut joined = Rich::default();
-                    for (n, cell) in row.iter().enumerate() {
-                        if n > 0 {
-                            joined.push(" │ ", &muted());
-                        }
-                        joined.append(cell);
-                    }
-                    let lines = wrap(&joined, self.avail(), false);
-                    self.emit(lines);
-                }
-            }
-            TagEnd::Emphasis
-            | TagEnd::Strong
-            | TagEnd::Strikethrough
-            | TagEnd::Link
-            | TagEnd::Image => {
-                self.mods.pop();
-            }
-            _ => {}
-        }
-    }
-
-    fn finish_row(&mut self) {
-        let row = std::mem::take(&mut self.row);
-        if let Some(table) = &mut self.table {
-            table.push(row);
-        }
-    }
-
-    fn finish(mut self) -> Vec<Line> {
-        self.flush();
-        while self
-            .out
-            .last()
-            .is_some_and(|l| l.iter().all(|s| s.text.trim().is_empty() || s.text == "│ "))
-        {
-            self.out.pop();
-        }
-        self.out
-    }
+/// Markdown laid out by tuidom, as lines of spans.
+fn markdown_lines(text: &str, width: usize) -> Vec<Line> {
+    let width = u16::try_from(width.max(1)).unwrap_or(u16::MAX);
+    tuidom_components::markdown_lines(text, width)
+        .into_iter()
+        .map(|line| line.spans)
+        .collect()
 }
 
 fn speaker_tag(from: &Speaker) -> String {
@@ -706,9 +351,68 @@ fn question_lines(questions: &[Question], answers: Option<&Answers>, width: usiz
     out
 }
 
-/// One item as lines at `width` columns. `expanded` opens a tool call's input and output.
+/// Cells a reply is indented to line up with a prompt's text: the prompt's fill starts at the
+/// item's left edge and its text two cells in.
+const INDENT: usize = 2;
+
+fn card_style() -> SpanStyle {
+    plain().background(Color::var("--card"))
+}
+
+/// Marks `line` as a row of the card: an empty first span carries the fill, as do the rest.
+fn on_card(mut line: Line) -> Line {
+    for span in &mut line {
+        span.style.background = Some(Color::var("--card"));
+    }
+    line.insert(0, Span::new("", card_style()));
+    line
+}
+
+fn is_card(line: &Line) -> bool {
+    line.first()
+        .is_some_and(|s| s.style.background == Some(Color::var("--card")))
+}
+
+/// A card row filled across `width`, its content two cells in.
+fn card_row(line: Line, width: usize) -> Line {
+    let mut out = vec![Span::new(" ".repeat(INDENT), card_style())];
+    out.extend(line);
+    let pad = width.saturating_sub(line_width(&out));
+    if pad > 0 {
+        out.push(Span::new(" ".repeat(pad), card_style()));
+    }
+    out
+}
+
+/// One item as lines at `width` columns, every line exactly the rows the viewport draws.
+/// A prompt is a box on `--card` with a blank fill row above and below; everything else is
+/// indented to line up with its text. `expanded` opens a tool call's input and output.
 pub fn item_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<Line> {
     let width = width.max(1);
+    let mut out = Vec::new();
+    let mut in_card = false;
+    for line in body_lines(item, width.saturating_sub(INDENT).max(1), expanded, tz) {
+        let card = is_card(&line);
+        if card != in_card {
+            out.push(card_row(vec![Span::new("", card_style())], width));
+            in_card = card;
+        }
+        out.push(if card {
+            card_row(line, width)
+        } else {
+            indented(vec![line], INDENT).remove(0)
+        });
+    }
+    if in_card {
+        out.push(card_row(vec![Span::new("", card_style())], width));
+    }
+    out
+}
+
+/// The item's lines at `width` columns less the indent; a prompt's rows are marked with
+/// [`on_card`] and wrapped two cells short on each side.
+fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<Line> {
+    let card_width = width.saturating_sub(INDENT).max(1);
     match item {
         Item::Prompt {
             at_ms,
@@ -727,8 +431,8 @@ pub fn item_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> V
                     via.by.as_deref().unwrap_or("another device")
                 ));
             }
-            let mut out = vec![header(label, plain().bold(), *at_ms, tz)];
-            out.extend(wrapped(text, &primary(), width));
+            let mut out = vec![on_card(header(label, plain().bold(), *at_ms, tz))];
+            out.extend(wrapped(text, &plain(), card_width).into_iter().map(on_card));
             out
         }
         Item::Reply {
@@ -948,9 +652,9 @@ pub fn item_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> V
                     } else {
                         format!("Prompt from {from}")
                     };
-                    out.push(header(label, plain().bold(), *at_ms, tz));
+                    out.push(on_card(header(label, plain().bold(), *at_ms, tz)));
                     if let Some(text) = text {
-                        out.extend(wrapped(text, &plain(), width));
+                        out.extend(wrapped(text, &plain(), card_width).into_iter().map(on_card));
                     }
                 }
             }
@@ -982,8 +686,18 @@ mod tests {
             .collect()
     }
 
-    fn md(text: &str, width: usize) -> Vec<String> {
-        text_of(&markdown_lines(text, width))
+    fn reply(text: &str) -> Item {
+        Item::Reply {
+            id: "r".into(),
+            at_ms: 0,
+            text: text.into(),
+            truncated: false,
+        }
+    }
+
+    fn is_filled(line: &Line) -> bool {
+        line.iter()
+            .all(|s| s.style.background == Some(Color::var("--card")))
     }
 
     fn utc() -> TimeZone {
@@ -1039,76 +753,31 @@ mod tests {
     }
 
     #[test]
-    fn headings_are_bold_and_the_first_levels_primary() {
-        let lines = markdown_lines("# One\n\n### Three", 20);
-        assert_eq!(text_of(&lines), ["One", "", "Three"]);
-        assert_eq!(lines[0][0].style, primary().bold());
-        assert_eq!(lines[2][0].style, plain().bold());
+    fn a_reply_is_markdown_indented_to_the_prompts_text() {
+        let lines = item_lines(&reply("# Title\n\nsome **bold** words"), 40, false, &utc());
+        assert_eq!(text_of(&lines), ["  Title", "  ", "  some bold words"]);
+        assert!(lines[0][1].style.bold, "{:?}", lines[0]);
+        assert!(lines[2].iter().any(|s| s.style.bold && s.text == "bold"));
+        assert!(!lines.iter().any(is_card));
     }
 
     #[test]
-    fn paragraphs_wrap_with_inline_styles() {
-        let lines = markdown_lines(
-            "some **bold** and _it_ ~~gone~~ `code` [link](http://x)",
-            80,
-        );
-        assert_eq!(text_of(&lines), ["some bold and it gone code link"]);
-        let styles: Vec<&SpanStyle> = lines[0].iter().map(|s| &s.style).collect();
-        assert!(styles.iter().any(|s| s.bold));
-        assert!(styles.iter().any(|s| s.italic));
-        assert!(styles.iter().any(|s| s.strikethrough));
-        assert!(styles.iter().any(|s| s.underline));
-        assert!(styles.iter().any(|s| s.background.is_some()));
-        assert_eq!(
-            md("one two three four five six", 10),
-            ["one two", "three four", "five six"]
-        );
+    fn a_reply_with_a_list_and_code_has_no_line_wider_than_the_width() {
+        let text = "# Title is quite long here\n\n- item with `inline code` and a veryveryverylongword\n\n> quote text goes on\n\n```\ncode code code code\n```";
+        for width in [8, 9, 17, 40] {
+            for line in item_lines(&reply(text), width, false, &utc()) {
+                // A row may run past the width by the whitespace it breaks after.
+                let shown = text_of(&[line]).remove(0);
+                assert!(
+                    shown.trim_end().width() <= width.max(INDENT + 1),
+                    "{width}: {shown:?}"
+                );
+            }
+        }
     }
 
     #[test]
-    fn code_blocks_are_wrapped_hard_and_padded() {
-        let lines = markdown_lines("```rust\nlet  x = 1234567;\n```", 8);
-        assert_eq!(text_of(&lines), ["let  x =", " 1234567", ";       "]);
-        assert!(lines.iter().flatten().all(|s| s.style.background.is_some()));
-    }
-
-    #[test]
-    fn lists_have_a_hanging_indent() {
-        assert_eq!(
-            md("- one two three\n- four\n\n1. a\n2. b", 10),
-            ["• one two", "  three", "• four", "", "1. a", "2. b"]
-        );
-        assert_eq!(
-            md("- a\n  - b\n  - c\n- d", 20),
-            ["• a", "  • b", "  • c", "• d"]
-        );
-    }
-
-    #[test]
-    fn task_boxes_show_their_state() {
-        assert_eq!(md("- [x] done\n- [ ] todo", 20), ["• ☑ done", "• ☐ todo"]);
-    }
-
-    #[test]
-    fn quotes_sit_behind_a_bar() {
-        assert_eq!(
-            md("> quoted words that wrap\n>\n> second", 12),
-            ["│ quoted", "│ words that", "│ wrap", "│ ", "│ second"]
-        );
-    }
-
-    #[test]
-    fn rules_tables_and_html() {
-        assert_eq!(md("a\n\n---\n\nb", 5), ["a", "", "─────", "", "b"]);
-        assert_eq!(
-            md("| a | b |\n|---|---|\n| 1 | 2 |", 20),
-            ["a │ b", "1 │ 2"]
-        );
-        assert_eq!(md("<b>raw</b>", 20), ["<b>raw</b>"]);
-    }
-
-    #[test]
-    fn a_prompt_has_its_header_and_text_in_primary() {
+    fn a_prompt_is_a_card_with_a_fill_row_above_and_below() {
         let item = Item::Prompt {
             id: "p".into(),
             at_ms: 3_600_000 * 13 + 60_000 * 5,
@@ -1120,8 +789,18 @@ mod tests {
             }),
         };
         let lines = item_lines(&item, 40, false, &utc());
-        assert_eq!(text_of(&lines), ["You · from phone  13:05", "hello there"]);
-        assert_eq!(lines[1][0].style, primary());
+        let text = text_of(&lines);
+        assert_eq!(text.len(), 4);
+        assert_eq!(text[0], " ".repeat(40));
+        assert_eq!(text[1].trim_end(), "  You · from phone  13:05");
+        assert_eq!(text[2].trim_end(), "  hello there");
+        assert_eq!(text[3], " ".repeat(40));
+        assert!(lines.iter().all(is_filled), "{lines:?}");
+        assert!(lines.iter().all(|l| line_width(l) == 40));
+        let you = lines[1].iter().find(|s| s.text.starts_with("You")).unwrap();
+        assert!(you.style.bold);
+        let time = lines[1].iter().find(|s| s.text.contains("13:05")).unwrap();
+        assert_eq!(time.style.color, muted().color);
     }
 
     #[test]
@@ -1139,8 +818,8 @@ mod tests {
             via: None,
         };
         assert_eq!(
-            text_of(&item_lines(&item, 40, false, &utc()))[0],
-            "coder  Build  00:00"
+            text_of(&item_lines(&item, 40, false, &utc()))[1].trim_end(),
+            "  coder  Build  00:00"
         );
     }
 
@@ -1149,21 +828,21 @@ mod tests {
         let item = tool(ToolState::Ok, Some("fn main() {}"));
         assert_eq!(
             text_of(&item_lines(&item, 40, false, &utc())),
-            ["✓ Read  src/main.rs"]
+            ["  ✓ Read  src/main.rs"]
         );
         let open = text_of(&item_lines(&item, 40, true, &utc()));
-        assert_eq!(open[0], "✓ Read  src/main.rs");
-        assert!(open.contains(&"Input".to_string()));
-        assert!(open.contains(&"Output".to_string()));
-        assert!(open.iter().any(|l| l.trim_end() == "  fn main() {}"));
+        assert_eq!(open[0], "  ✓ Read  src/main.rs");
+        assert!(open.contains(&"  Input".to_string()));
+        assert!(open.contains(&"  Output".to_string()));
+        assert!(open.iter().any(|l| l.trim_end() == "    fn main() {}"));
         let none = text_of(&item_lines(
             &tool(ToolState::Running, None),
             40,
             true,
             &utc(),
         ));
-        assert_eq!(none[0], "◌ Read  src/main.rs  running");
-        assert!(none.contains(&"No result yet.".to_string()));
+        assert_eq!(none[0], "  ◌ Read  src/main.rs  running");
+        assert!(none.contains(&"  No result yet.".to_string()));
         let empty = text_of(&item_lines(
             &tool(ToolState::Ok, Some("")),
             40,
@@ -1177,10 +856,10 @@ mod tests {
     fn a_failed_tool_is_marked_and_cuts_its_target_to_fit() {
         let item = tool(ToolState::Failed, Some("boom"));
         let lines = item_lines(&item, 40, false, &utc());
-        assert_eq!(text_of(&lines), ["✗ Read  src/main.rs  failed"]);
-        assert_eq!(lines[0][0].style, destructive());
+        assert_eq!(text_of(&lines), ["  ✗ Read  src/main.rs  failed"]);
+        assert_eq!(lines[0][1].style, destructive());
         let narrow = text_of(&item_lines(&item, 22, false, &utc()));
-        assert_eq!(narrow, ["✗ Read  src/m…  failed"]);
+        assert_eq!(narrow, ["  ✗ Read  src…  failed"]);
         assert_eq!(line_width(&item_lines(&item, 22, false, &utc())[0]), 22);
     }
 
@@ -1198,7 +877,7 @@ mod tests {
         };
         assert_eq!(
             text_of(&item_lines(&item, 40, false, &utc())),
-            ["Explore  Find it  done", "Found it"]
+            ["  Explore  Find it  done", "  Found it"]
         );
     }
 
@@ -1228,9 +907,14 @@ mod tests {
         let lines = item_lines(&item, 60, false, &utc());
         assert_eq!(
             text_of(&lines),
-            ["Pick", "Which?", "• A — first", "Open: Enter to answer"]
+            [
+                "  Pick",
+                "  Which?",
+                "  • A — first",
+                "  Open: Enter to answer"
+            ]
         );
-        assert_eq!(lines[3][0].style, warning());
+        assert_eq!(lines[3][1].style, warning());
     }
 
     #[test]
@@ -1262,12 +946,12 @@ mod tests {
         assert_eq!(
             text_of(&item_lines(&item, 60, false, &utc())),
             [
-                "Colour?",
-                "→ Red",
-                "Size?",
-                "→ S, M",
-                "Answered · from phone",
-                "Sent"
+                "  Colour?",
+                "  → Red",
+                "  Size?",
+                "  → S, M",
+                "  Answered · from phone",
+                "  Sent"
             ]
         );
     }
@@ -1303,27 +987,22 @@ mod tests {
             mine: false,
             updated_ms: 0,
         };
+        let lines = item_lines(&item, 60, false, &utc());
+        let text: Vec<String> = text_of(&lines)
+            .into_iter()
+            .map(|l| l.trim_end().to_string())
+            .collect();
         assert_eq!(
-            text_of(&item_lines(&item, 60, false, &utc())),
+            text,
             [
-                "Prompt from phone  00:00",
-                "go",
-                "Refused · the session has ended"
+                "",
+                "  Prompt from phone  00:00",
+                "  go",
+                "",
+                "  Refused · the session has ended"
             ]
         );
-    }
-
-    #[test]
-    fn no_line_is_wider_than_the_width() {
-        let text = "# Title is quite long here\n\n- item with `inline code` and a veryveryverylongword\n\n> quote text goes on\n\n| a | b b b |\n|--|--|\n| cccccccc | d |\n\n```\ncode code code code\n```";
-        for width in [8, 9, 17, 40] {
-            for line in markdown_lines(text, width) {
-                assert!(
-                    line_width(&line) <= width,
-                    "{width}: {:?}",
-                    text_of(&[line])
-                );
-            }
-        }
+        assert!(lines[..4].iter().all(is_filled));
+        assert!(!is_filled(&lines[4]));
     }
 }

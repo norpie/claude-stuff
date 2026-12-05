@@ -145,7 +145,7 @@ async fn an_open_question_shows_in_the_count_the_inbox_and_its_transcript() {
     let screen = h.screen();
     assert!(screen.contains("Which colour?"), "{screen}");
     assert!(screen.contains("• Red — warm"), "{screen}");
-    assert!(screen.contains("▌"), "the question is selected:\n{screen}");
+    assert!(screen.contains("┃"), "the question is selected:\n{screen}");
 
     // Esc leaves the session for the board, whose count is still there.
     h.press(KeyCode::Esc);
@@ -418,7 +418,7 @@ async fn a_single_question_shows_its_header_once() {
     // The transcript behind the modal has its own copy, marked with a bar.
     let in_modal = screen
         .lines()
-        .filter(|l| l.contains("Colour") && !l.contains('▌'));
+        .filter(|l| l.contains("Colour") && !l.contains('┃'));
     assert_eq!(in_modal.count(), 1, "{screen}");
     hub.handle.stop().await;
 }

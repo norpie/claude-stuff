@@ -722,10 +722,11 @@ impl Session {
 
     fn visible_lines(&self) -> Vec<Vec<Span>> {
         self.paint.get();
+        let focused = self.focus.get() == Pane::Transcript;
         self.viewport
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .visible()
+            .visible(focused)
             .into_iter()
             .map(|(line, _)| line)
             .collect()

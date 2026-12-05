@@ -388,3 +388,95 @@ async fn a_long_agent_label_is_cut_before_the_transcript() {
     assert!(!line.contains("everything"), "{screen}");
     hub.handle.stop().await;
 }
+
+/// A session whose transcript holds a prompt, a Markdown reply, a tool line and an open question.
+async fn transcript_screen() -> (common::TempHub, tempfile::TempDir, Harness) {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    hub.say("s1", "u1", None, "user", "please fix the board")
+        .await;
+    hub.say(
+        "s1",
+        "u2",
+        None,
+        "assistant",
+        "# Fixed\n\nThe board now:\n\n- scrolls\n- **keeps** the row\n\n```rust\nlet x = 1;\n```",
+    )
+    .await;
+    hub.events(
+        "s1",
+        json!([
+            {"type": "row", "uuid": "t1", "at_ms": 3, "role": "assistant", "door": "response",
+             "blocks": [{"type": "tool_use", "id": "tool1", "name": "Read",
+                         "input": {"file_path": "/work/alpha/notes.txt"}}]},
+            {"type": "row", "uuid": "t2", "at_ms": 4, "role": "user", "door": "tool-result",
+             "blocks": [{"type": "tool_result", "tool_use_id": "tool1", "is_error": false,
+                         "text": "file contents here"}]},
+            {"type": "row", "uuid": "q-row", "agent_id": null, "at_ms": 5, "role": "assistant",
+             "door": "response",
+             "blocks": [{"type": "tool_use", "id": "q1", "name": "AskUserQuestion",
+                         "input": {"questions": [{"question": "Which?", "header": "Pick",
+                             "options": [{"label": "a", "description": "first"},
+                                         {"label": "b", "description": "second"}],
+                             "multiSelect": false}]}}]}
+        ]),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "alpha", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "please fix the board", true).await;
+    wait_for(&mut h, "Read", true).await;
+    let questions = json!([{"question": "Which?", "header": "Pick",
+        "options": [{"label": "a", "description": "first"},
+                    {"label": "b", "description": "second"}],
+        "multi_select": false}]);
+    drop(hub.ask("s1", "q1", questions));
+    wait_for(&mut h, "Open: Enter to answer", true).await;
+    (hub, dir, h)
+}
+
+/// The colour of the transcript's selection bar on the row holding `text`.
+fn bar_colour(h: &mut Harness, text: &str) -> Option<String> {
+    let (_, y) = h.find_text(text)?;
+    (0..i32::from(WIDTH))
+        .rev()
+        .filter_map(|x| h.cell(x, y))
+        .find(|c| c.text == "┃")
+        .map(|c| format!("{:?}", c.fg))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_is_a_card_a_reply_is_plain_markdown_and_the_bar_follows_focus() {
+    let (hub, _dir, mut h) = transcript_screen().await;
+    let (x, y) = h.find_text("please fix the board").unwrap();
+    let fill = |h: &mut Harness, x: i32, y: i32| h.cell(x, y).and_then(|c| c.bg);
+    assert!(
+        fill(&mut h, x, y).is_some(),
+        "the prompt's text is on a fill"
+    );
+    assert_eq!(fill(&mut h, x, y), fill(&mut h, x, y - 1), "fill row above");
+    assert_eq!(fill(&mut h, x, y), fill(&mut h, x, y + 1), "fill row below");
+    assert_eq!(
+        fill(&mut h, x - 2, y),
+        fill(&mut h, x, y),
+        "text 2 cells in"
+    );
+
+    let (hx, hy) = h.find_text("Fixed").unwrap();
+    assert!(h.cell(hx, hy).unwrap().bold, "the reply's heading is bold");
+    assert_eq!(hx, x, "the reply lines up with the prompt's text");
+    assert_ne!(
+        fill(&mut h, hx, hy),
+        fill(&mut h, x, y),
+        "the reply is on the base"
+    );
+
+    let focused = bar_colour(&mut h, "Open: Enter to answer").expect("a bar on the question");
+    h.type_text("h");
+    let unfocused = bar_colour(&mut h, "Open: Enter to answer").expect("a bar on the question");
+    assert_ne!(focused, unfocused, "the bar changes with the pane's focus");
+    hub.handle.stop().await;
+}

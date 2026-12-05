@@ -258,8 +258,9 @@ impl Viewport {
         self.expanded.contains(id)
     }
 
-    /// The lines on screen, each with a gutter and whether it belongs to the selected item.
-    pub fn visible(&self) -> Vec<(Line, bool)> {
+    /// The lines on screen, each with a gutter and whether it belongs to the selected item. The
+    /// selected item's bar is `--primary` while the pane has the keyboard (`focused`), else muted.
+    pub fn visible(&self, focused: bool) -> Vec<(Line, bool)> {
         let top = self.top_line();
         let end = (top + self.height).min(self.total);
         let mut out = Vec::with_capacity(end.saturating_sub(top));
@@ -270,8 +271,12 @@ impl Viewport {
                 at < entry.lines.len() && self.selected.as_deref() == Some(entry.item.id());
             let mut full: Line = vec![if selected {
                 Span::new(
-                    "▌ ",
-                    tuidom::spans::SpanStyle::default().color(Color::var("--primary")),
+                    "┃ ",
+                    tuidom::spans::SpanStyle::default().color(Color::var(if focused {
+                        "--primary"
+                    } else {
+                        "--muted-foreground"
+                    })),
                 )
             } else {
                 Span::plain("  ")
@@ -496,7 +501,7 @@ mod tests {
     }
 
     fn texts(v: &Viewport) -> Vec<String> {
-        v.visible()
+        v.visible(true)
             .into_iter()
             .map(|(l, _)| l.iter().map(|s| s.text.as_str()).collect::<String>())
             .collect()
@@ -516,16 +521,16 @@ mod tests {
         assert_eq!(v.selected_id(), Some("n4"));
         let t = texts(&v);
         assert_eq!(t.len(), 6);
-        assert_eq!(t[5], "▌ n4 line 1");
+        assert_eq!(t[5], "┃   n4 line 1");
         assert_eq!(t[3], "  ");
-        assert_eq!(t[4], "▌ n4 line 0");
+        assert_eq!(t[4], "┃   n4 line 0");
     }
 
     #[test]
     fn short_content_is_top_aligned_and_a_gap_is_never_selected() {
         let v = view(notes(2, 1), 10);
         assert_eq!(v.top_line(), 0);
-        let rows = v.visible();
+        let rows = v.visible(true);
         assert_eq!(rows.len(), 3);
         assert_eq!(
             rows.iter().map(|(_, s)| *s).collect::<Vec<_>>(),
@@ -542,7 +547,7 @@ mod tests {
         assert!(v.following());
         assert_eq!(v.top_line(), v.total_lines() - 6);
         assert_eq!(v.selected_id(), Some("n5"));
-        assert_eq!(texts(&v).last().unwrap(), "▌ n5 line 2");
+        assert_eq!(texts(&v).last().unwrap(), "┃   n5 line 2");
     }
 
     #[test]
@@ -637,14 +642,14 @@ mod tests {
         // Near the end the view can't scroll further: the item is still on screen.
         assert!(v.select_id("n9"));
         assert_eq!(v.top_line(), v.total_lines() - 6);
-        assert_eq!(texts(&v).last().unwrap(), "▌ n9 line 1");
+        assert_eq!(texts(&v).last().unwrap(), "┃   n9 line 1");
     }
 
     #[test]
     fn reveal_selected_brings_the_item_back_when_the_view_shrinks() {
         let mut v = view(notes(10, 3), 12);
         v.select_id("n5");
-        assert!(v.visible().iter().any(|(_, s)| *s));
+        assert!(v.visible(true).iter().any(|(_, s)| *s));
         v.set_size(42, 4);
         v.reveal_selected();
         let top = v.top_line();
@@ -674,7 +679,7 @@ mod tests {
         let id = v.selected_id().unwrap().to_string();
         let top = v.top_line();
         // The selected item is in view.
-        let visible = v.visible();
+        let visible = v.visible(true);
         assert!(visible.iter().any(|(_, s)| *s), "{id} at top {top}");
         for _ in 0..20 {
             v.half_down();
@@ -682,7 +687,7 @@ mod tests {
         assert!(v.following());
         v.half_up();
         assert!(!v.following());
-        assert!(v.visible().iter().any(|(_, s)| *s));
+        assert!(v.visible(true).iter().any(|(_, s)| *s));
     }
 
     #[test]
@@ -810,7 +815,7 @@ mod tests {
         more.push(note("new", 3));
         let start = Instant::now();
         v.set_items(more);
-        let rows = v.visible();
+        let rows = v.visible(true);
         let took = start.elapsed();
         println!("5,000 items: set_items and visible took {took:?}");
         assert_eq!(rows.len(), 40);
