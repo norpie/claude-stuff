@@ -182,3 +182,12 @@ when moved or the check fails); test `the_log_says_whether_the_repo_moved_since_
 lint clean, `node --check` clean (coder's run). Reviewed. Found by the test: a new branch at a commit that is
 already a tip leaves the tip set as it was, so a ref added (or deleted) without a commit moving doesn't
 reload the log; its label shows after a pull or the refresh button. Noted under Open.
+
+### Step 5 (coder)
+
+`536dd29`: lane compaction at each row's end (lanes squeezed left over free columns, the row's `down`
+segments mapped to the new columns, so the shift draws as a diagonal); the gap-reuse tests now expect the
+closed-up columns; new tests for a long line shifted to column 0, a merge's closing lane shifting the one to
+its right, and every page cut through those shifts. No test closes two gaps in one row: under these rules a
+row frees at most one lane, so with compaction there is never more than one gap. 753 pass, lint clean
+(coder's run). Reviewed. APK and the debug `claude-hub` built from `536dd29` in the coder's worktree.
