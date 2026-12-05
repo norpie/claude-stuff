@@ -230,3 +230,10 @@ run). Reviewed. Its choices: an update also takes the new poster's `session_id`,
 `order_ms`, `posted_ms`, id; `load(path, now)`; over-limit keys, links, options and empty title/target are
 `bad_request`, the rest cut; `Done`/`close` keep the first `done_by`; seeing clears `new_lines`; an
 answer marks seen; a file that can't be read (not corrupt) gives an empty queue and is left alone.
+
+### Step 3 (coder), 02:22
+
+`1e4da2d`: `review_raise`, `review_withdraw`, `session_info`, `answer_target`, `opened` keeping review
+notifications; 8 tests, 659 pass, lint clean (coder's run). Reviewed. Title and text cut with the notify
+limits; the poster is the target whenever live (its project not re-checked); ties on `first_seen_ms` go to
+the larger session id; an update to done or action withdraws the old notification and raises none.
