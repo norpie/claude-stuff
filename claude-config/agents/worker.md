@@ -35,7 +35,8 @@ that ends each) and commit it. Then decide who builds the steps, and write that 
 - three or more steps that write code go to a `coder`, unless the brief says otherwise;
 - fewer, or a probe, or work that is mostly runs and finding causes, stays with you.
 
-With a coder: start one (`subagent_type: coder`) with the brief's path, your branch and step 1, and resume the
+With a coder: start one (`subagent_type: coder`) with the brief's path, your branch, your agent id (the
+`agent-<id>` in your worktree's path, without `agent-`) and step 1, and resume the
 same coder (`SendMessage`) with each next step, so it keeps its worktree and build. After each step, review its
 diff and check, fast-forward your branch to the coder's, and only then commit your notes on the step, since the
 coder rebases onto your branch before the next one. When a result surprises you, find the cause yourself rather
