@@ -131,6 +131,19 @@ User's decisions (12-04):
 - Exit: after a night of work the user clears the queue on the phone, and the next morning's lead knows from
   it what they've seen and answered without asking again.
 
+## `git`: the session's repo, read-only, in the app
+
+From the user (12-05), for after `queue`: a page swiped to from a session's chat that shows the git log of the
+session's project as a tree (branches and merges drawn), with each commit's diff viewable. Read-only: no
+checkout, commit or any other change. The hub runs git in the session's folder. Not yet settled: whether the
+working tree's uncommitted changes and the agents' worktree branches show too.
+
+- State: draft
+- Needs: `queue` (the user's order)
+- Optional: none
+- Exit: from a session on the phone, the user swipes to the log, follows the branches, and reads a commit's
+  diff.
+
 ## `global`: one workflow for every repo
 
 The lead-and-workers workflow kept here once and imported by every repo that uses it: roles, hook and skills at

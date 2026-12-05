@@ -68,12 +68,15 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - [x] 23. **Images Claude reads show.** A `Read` of an image shows `(empty)` as its output in the app; it
   should show the image, as the terminal gives it to Claude (the transcript's tool result holds it as base64).
   The same for files sent with `SendUserFile`. Before `spend` (user, 12-04). Hub and app.
+- [ ] 24. **A new session from End.** The End button also offers to start a new session in the same project.
+  After `queue` (user, 12-05). App, maybe the hub.
 
 ## Left open
 
 ## Log
 
 - 2026-12-04 The first eight items from the user.
+- 2026-12-05 01:39 Item 24 from the user, for after `queue`.
 - 2026-12-04 00:32 Test phone: Note20 Ultra (Android 13), `adb -s R5CN807MWEY`; package lists need `--user 0` (a Secure Folder is user 150).
 - 2026-12-04 01:10 Items 1, 4, 8 landed (`briefs/done/polish-quick.md`): hint sentences are short tags (full list in the brief; the stop confirmation no longer warns that a running Bash keeps going); no scrollbar anywhere, which needed each screen to scroll inside its own element since the WebView draws its own bar for page scrolling; a queued prompt gives way to its row whatever the hub's state. On the Note20 the queued case showed once each time, but the user's ordering (row before `done`) didn't reproduce, so #8 rests on its unit test; a prompt whose text Claude Code changes (merged or rewritten) would still show twice.
 - 2026-12-04 01:41 Items 2 and 6 landed (`briefs/done/polish-agents.md`): the hub carries each agent's context and tokens and the lead's context with its compaction point (mod 0.4.0; older hubs still take its batches); the app has an agent tree screen from the transcript header, the lead's context bar against the compaction point, nesting checked live two levels deep. The compaction point: the user's settings cap it at 350k (500k for opus) less a 33k buffer, so a haiku lead shows 317k; an agent's is estimated. Open: a running agent the app hasn't seen busy shows no state word; a note to a waiting agent is refused `agent_gone` (the hub ends it at its report); an agent still waiting when its session ends stays `waiting`.
