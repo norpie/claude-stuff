@@ -1,11 +1,12 @@
-# Status (2026-12-06 00:42)
+# Status (2026-12-06 00:50)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- Lead: with the user, going through the queue.
+- Lead: supervising overnight (the user asleep).
 - Worker: `tui` stage 5b, the transcript on tuidom's scrolling and the session screen's look faults (`briefs/tui-s5b-fixes.md`), from 00:42.
+- Worker: the hub ends a session stuck at claude's exit dialog (`briefs/hub-exit-dialog.md`), from 00:50.
 
 ## Next
 

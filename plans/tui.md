@@ -159,3 +159,5 @@ Proposed by the lead, 2026-12-05.
   under the prompt box, footer hints off screen, the prompt bar should stay purple, and the transcript has no
   wheel scrolling because it is still stage 2's own viewport. Stage 5b brief (`briefs/tui-s5b-fixes.md`), worker
   started.
+- 2026-12-06 00:50 The user, to bed: finish the rest. The hub's exit-dialog gap briefed (`briefs/hub-exit-dialog.md`)
+  and started alongside 5b (hub crate only); stage 6 after 5b lands.
