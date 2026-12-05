@@ -291,3 +291,24 @@ the worker.
     - After Esc and reopening the same agent, the total went from 491 to 623 lines in a few seconds,
       which is more than this session's new rows explain. Not looked into.
     - The tree's `main` row reads `idle` while the head reads `busy` (the head counts busy agents).
+- **Final checks** (on 6d4b9e7 plus notes): the lint is clean, and four full `cargo nextest run
+  --workspace --no-fail-fast` runs each passed 841 of 841. `nix build .#claude-tui .#claude-hub`
+  built, tests included.
+- **What the protocol lacks for transcripts:**
+  - Permission checks. There is no type or event for one, so only `AskUserQuestion` questions can show
+    as open. Stage 3 needs them in the protocol.
+  - A question that closed before its call row was loaded doesn't show at all, because only open
+    questions are appended without a call row. Seeing it would need the settled question
+    (`QuestionClosed` with its questions) or the call row from the hub.
+  - Paging can't jump past rows the transcript file doesn't hold: each `unknown_row` costs a round
+    trip. A `History` that took "the newest row before time T", or skipped unknown rows itself, would
+    avoid the crawl.
+  - Tool images and prompt `[Image: path]` chips aren't drawn (`ClientMsg::ToolImage` exists; a
+    terminal would need sixel or kitty graphics, or a "saved to a file" action).
+- **Open:**
+  - The TUI doesn't guard against two clients on one credentials file.
+  - The 491 → 623 line jump on reopening an agent wasn't explained.
+  - `k` doesn't leave `following` while the selected item is still on screen.
+  - The tree's `main` row shows the main turn's busy flag alone.
+  - A history request has no timeout; a request out is freed only by a disconnect. The app gives up
+    after 20 s.
