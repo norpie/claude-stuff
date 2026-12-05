@@ -348,6 +348,15 @@
     ids `tui-<ms>-<n>`), `ensure_commands` (asks the hub for the slash list once, again after 30 s on a failure or
     `unsupported`), `menu`/`Menu`, and `key` (Esc, Enter, Tab, Up/Down, Ctrl-n/p, run from the root key handler
     through `Session::prompt_key` before the input's own default, with `prevent_default`).
+  - `src/start_ui.rs`: the start screen (`Starter`; `n` on the board, palette `New session`): `Stage` hub, root,
+    folder browser (`folder_rows`, `join`, `parent`; `N` types a name and sends `CreateFolder`), form (model and
+    agent lists) and this client's starts under it (`state_text`). `drive` is an effect that asks for the roots and
+    the folder once, picks a lone root, notes a made folder and opens the session of a watched start once it is
+    `ready` and `on_board` (either order). `send_start` is shared with the project list; `begin_at` opens it in a
+    folder.
+  - `src/projects_ui.rs`: the project list (`Projects`; `P`, palette `Projects`): every connected hub's known
+    projects in one list (machine column when more than one hub), Enter lists the past sessions (`live` opens,
+    another resumes through `Starter::send_start`), `n` opens the start form in that folder.
   - `src/render.rs`: pure; an `Item` as styled lines at a width (`item_lines(item, width, expanded, tz)`, no blank
     line before or after) and `markdown_lines(text, width)` (pulldown-cmark: headings, inline styles, code blocks,
     lists, task boxes, quotes, rules, tables, raw HTML as text). Wrapping breaks long words and counts wide glyphs.
@@ -377,7 +386,8 @@
     (headless `Harness` against one and two temp hubs), `tests/session.rs` (opening a session, the tree, live
     rows, tool lines, thinking, history paging), `tests/lock.rs` (the credentials-dir guard, with the binary),
     `tests/answers.rs` (the inbox and answering single, multi and `Other`, and a question settled elsewhere),
-    `tests/prompts.rs` (prompts, notes, the `/` menu, stop, clear, end, `o` after a clear, against a mod that runs
+    `tests/starts.rs` (folders, a made folder, a start reaching ready and opening, a failed start, resume and a live
+    past session; a hub with the fake tmux from `claude-hub`'s tests, `start_with_starts`), `tests/prompts.rs` (prompts, notes, the `/` menu, stop, clear, end, `o` after a clear, against a mod that runs
     commands and holds `/mod/poll`).
   - `.config/nextest.toml`: a `claude-tui` test that hangs is killed after two minutes.
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by

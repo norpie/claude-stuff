@@ -14,6 +14,10 @@ pub struct TempHub {
     pub handle: Handle,
     pub socket: PathBuf,
     pub dir: PathBuf,
+    /// The folder a start-capable hub starts sessions under (empty for a plain one).
+    pub root: PathBuf,
+    /// Where the fake tmux logs its calls (empty for a plain hub).
+    pub tools: PathBuf,
     _dir: tempfile::TempDir,
 }
 
@@ -38,6 +42,8 @@ pub async fn start(machine: &str) -> TempHub {
         handle,
         socket,
         dir: dir.path().to_path_buf(),
+        root: PathBuf::new(),
+        tools: PathBuf::new(),
         _dir: dir,
     }
 }
@@ -249,5 +255,143 @@ impl TempHub {
             json!([{"type": "slash_commands", "commands": list}]),
         )
         .await;
+    }
+}
+
+/// A stand-in for tmux: logs each call's arguments, a line each, and answers as tmux would.
+const FAKE_TMUX: &str = r#"#!/bin/sh
+dir=$(dirname "$0")
+printf '%s\n' "$*" >> "$dir/tmux.log"
+case "$1" in
+  has-session) test -e "$dir/has-session" ;;
+  new-session) touch "$dir/has-session"; echo '%7' ;;
+  new-window) echo '%8' ;;
+  send-keys) ;;
+  capture-pane) printf 'fish: Unknown command: claude\n\n$ \n' ;;
+  *) echo "unknown command $1" >&2; exit 1 ;;
+esac
+"#;
+
+/// Starts a hub that can start sessions: one root holding `proj` (a git repo on `dev` with a
+/// project agent `helper`) and `plain`, the models `opus` and `haiku`, the fake tmux, and a
+/// session that doesn't say hello within `hello_timeout` fails its start.
+pub async fn start_with_starts(machine: &str, hello_timeout: Duration) -> TempHub {
+    use claude_hub::server::start::StartConfig;
+    use claude_hub::server::{Options, serve_with};
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    std::fs::create_dir_all(root.join("proj/.git")).unwrap();
+    std::fs::write(root.join("proj/.git/HEAD"), "ref: refs/heads/dev\n").unwrap();
+    std::fs::create_dir_all(root.join("proj/.claude/agents")).unwrap();
+    std::fs::write(
+        root.join("proj/.claude/agents/helper.md"),
+        "---\nname: helper\ndescription: Helps.\n---\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("plain")).unwrap();
+    let tools = dir.path().join("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    let tmux = tools.join("tmux");
+    std::fs::write(&tmux, FAKE_TMUX).unwrap();
+    std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let socket = dir.path().join("mod.sock");
+    let config = Config {
+        socket: socket.clone(),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        machine: machine.into(),
+        poll_hold: Duration::from_millis(200),
+        state_dir: dir.path().join("state"),
+        addresses: vec!["127.0.0.1".into()],
+        pair_ttl: Duration::from_secs(300),
+        refuse_delay: Duration::from_millis(20),
+        first_message_timeout: Duration::from_millis(300),
+    };
+    let start = StartConfig {
+        roots: vec![root.clone()],
+        models: vec!["opus".into(), "haiku".into()],
+        tmux: tmux.display().to_string(),
+        tmux_session: "hub-test".into(),
+        hello_timeout,
+        ..StartConfig::default()
+    };
+    let handle = serve_with(
+        config,
+        Options {
+            projects_dir: Some(dir.path().join("projects")),
+            start,
+            usage: Default::default(),
+            images_dir: None,
+        },
+    )
+    .await
+    .unwrap();
+    TempHub {
+        handle,
+        socket,
+        dir: dir.path().to_path_buf(),
+        root: root.canonicalize().unwrap(),
+        tools,
+        _dir: dir,
+    }
+}
+
+impl TempHub {
+    /// The tmux calls the hub made so far, a line each.
+    pub fn tmux_log(&self) -> Vec<String> {
+        std::fs::read_to_string(self.tools.join("tmux.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The session id the hub gave a start, from the `claude` command it typed (`--session-id`
+    /// for a new session, `--resume` for a resumed one). Waits for it, bounded.
+    pub async fn started_session_id(&self) -> String {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            for line in self.tmux_log() {
+                for flag in ["--session-id ", "--resume "] {
+                    if let Some((_, rest)) = line.split_once(flag) {
+                        return rest.split(' ').next().unwrap().to_string();
+                    }
+                }
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no claude was typed into tmux"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// The hello of the session a start launched: its id and folder.
+    pub async fn hello_started(&self, session_id: &str, cwd: &Path) {
+        let body = json!({"session_id": session_id, "cwd": cwd, "branch": "dev",
+                          "mod_version": "0.1.0", "started_ms": 1, "tmux_pane": "%7"});
+        let (status, reply) = post(&self.socket, "/mod/hello", body).await;
+        assert_eq!((status, &reply["known"]), (200, &json!(true)));
+    }
+
+    /// `<projects>/-p/<id>.jsonl`: a past session in `cwd` with a first prompt.
+    pub fn past_session(&self, id: &str, cwd: &Path, prompt: &str, age_secs: u64) {
+        let dir = self.dir.join("projects/-p");
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = format!(
+            "{{\"type\":\"mode\",\"mode\":\"normal\"}}\n{{\"type\":\"attachment\",\"cwd\":{:?}}}\n{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":{prompt:?}}}}}\n",
+            cwd.display().to_string()
+        );
+        let path = dir.join(format!("{id}.jsonl"));
+        std::fs::write(&path, text).unwrap();
+        let at = std::time::SystemTime::now() - Duration::from_secs(age_secs);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
     }
 }

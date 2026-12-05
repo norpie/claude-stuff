@@ -19,7 +19,9 @@ use unicode_width::UnicodeWidthChar;
 use crate::board::{Board, HubStatus, SessionRow, State};
 use crate::hubs::{self, Links};
 use crate::inbox_ui::{Inbox, questions_text};
+use crate::projects_ui::Projects;
 use crate::session_ui::Session;
+use crate::start_ui::Starter;
 
 const PROJECT_WIDTH: usize = 16;
 const BRANCH_WIDTH: usize = 18;
@@ -291,6 +293,8 @@ fn commands() -> Vec<MenuItem> {
         MenuItem::new("Clear the conversation").hint("C"),
         MenuItem::new("End the session").hint("E"),
         MenuItem::new("Message the session").hint("i"),
+        MenuItem::new("New session").hint("n"),
+        MenuItem::new("Projects").hint("P"),
     ]
 }
 
@@ -313,6 +317,8 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("Ctrl-u", "half a page up"),
                 ("Enter", "open the session or agent"),
                 ("i", "the inbox of open questions"),
+                ("n", "start a new session"),
+                ("P", "projects and their past sessions"),
             ]),
         ),
         (
@@ -322,6 +328,19 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("g / G", "first or last"),
                 ("Enter", "open the question in its transcript"),
                 ("Esc  q", "back to the board"),
+            ]),
+        ),
+        (
+            "Start".to_string(),
+            keys(&[
+                ("j / k", "move"),
+                ("Enter  l", "go into a folder or pick"),
+                ("h  Backspace", "up a folder"),
+                ("N", "make a folder here"),
+                ("s", "the start form for this folder"),
+                ("(form) Tab  j k  Enter", "other list, move, start"),
+                ("r", "ask again when loading failed"),
+                ("Esc", "back"),
             ]),
         ),
         (
@@ -404,7 +423,25 @@ pub fn root(dir: PathBuf) -> View {
         }
     });
     let questions = derived(move || questions_text(question_count.get()));
-    let session = Session::new(sessions, links_for_session, Arc::clone(&tz), use_document());
+    let session = Session::new(
+        sessions.clone(),
+        links_for_session.clone(),
+        Arc::clone(&tz),
+        use_document(),
+    );
+    let starter = Starter::new(
+        sessions.clone(),
+        shared.clone(),
+        links_for_session.clone(),
+        session.clone(),
+    );
+    let projects = Projects::new(
+        sessions,
+        shared.clone(),
+        links_for_session,
+        session.clone(),
+        starter.clone(),
+    );
     let lines = derived({
         let board = shared.clone();
         move || board.read(board_lines)
@@ -468,6 +505,8 @@ pub fn root(dir: PathBuf) -> View {
     };
     let keyed = session.clone();
     let keys_inbox = inbox.clone();
+    let keys_starter = starter.clone();
+    let keys_projects = projects.clone();
     doc.on_key_press(doc.root(), move |key| {
         if palette.get() || help.get() {
             return;
@@ -480,6 +519,14 @@ pub fn root(dir: PathBuf) -> View {
         }
         if keyed.is_open() {
             keyed.key(key, palette, help);
+            return;
+        }
+        if keys_starter.is_open() {
+            keys_starter.key(key, palette, help);
+            return;
+        }
+        if keys_projects.is_open() {
+            keys_projects.key(key, palette, help);
             return;
         }
         if keys_inbox.is_open() {
@@ -514,6 +561,8 @@ pub fn root(dir: PathBuf) -> View {
             KeyCode::Char(':') => palette.set(true),
             KeyCode::Char('?') => help.set(true),
             KeyCode::Char('i') => keys_inbox.show(),
+            KeyCode::Char('n') => keys_starter.begin(),
+            KeyCode::Char('P') => keys_projects.show(),
             KeyCode::Char('j') | KeyCode::Down => go(cur + 1),
             KeyCode::Char('k') | KeyCode::Up => go(cur - 1),
             KeyCode::Char('g') | KeyCode::Home => go(0),
@@ -531,6 +580,8 @@ pub fn root(dir: PathBuf) -> View {
     let quit_doc = doc.clone();
     let back = session.clone();
     let palette_inbox = inbox.clone();
+    let palette_starter = starter.clone();
+    let palette_projects = projects.clone();
     let run_command = Callback::new(move |i: usize| match i {
         0 => quit_doc.quit(),
         1 => {
@@ -549,13 +600,31 @@ pub fn root(dir: PathBuf) -> View {
         4 => back.stop_turn(),
         5 => back.ask_clear(),
         6 => back.ask_end(),
-        _ => back.focus_prompt(),
+        7 => back.focus_prompt(),
+        8 => {
+            back.back();
+            palette_inbox.open.set(false);
+            palette_projects.open.set(false);
+            palette_starter.begin();
+        }
+        _ => {
+            back.back();
+            palette_inbox.open.set(false);
+            palette_starter.close();
+            palette_projects.show();
+        }
     });
     let open = session.open;
     let inbox_open = inbox.open;
+    let start_open = starter.open;
+    let projects_open = projects.open;
     let screen_kind = derived(move || {
         if open.get().is_some() {
             2
+        } else if start_open.get() {
+            3
+        } else if projects_open.get() {
+            4
         } else if inbox_open.get() {
             1
         } else {
@@ -563,6 +632,8 @@ pub fn root(dir: PathBuf) -> View {
         }
     });
     let inbox_screen = derived(move || Some(inbox.clone()));
+    let start_screen = derived(move || Some(starter.clone()));
+    let projects_screen = derived(move || Some(projects.clone()));
     // The arms of the `match` below are rebuilt from `Fn` closures, so the screen is reached through a handle that is `Copy`.
     let screen = derived({
         let session = session.clone();
@@ -613,6 +684,8 @@ pub fn root(dir: PathBuf) -> View {
                         view! { KeyHint { key: "j/k".to_string(), label: "move".to_string() } },
                         view! { KeyHint { key: "Enter".to_string(), label: "open".to_string() } },
                         view! { KeyHint { key: "i".to_string(), label: "inbox".to_string() } },
+                        view! { KeyHint { key: "n".to_string(), label: "new session".to_string() } },
+                        view! { KeyHint { key: "P".to_string(), label: "projects".to_string() } },
                         view! { KeyHint { key: ":".to_string(), label: "commands".to_string() } },
                         view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
                         view! { KeyHint { key: "q".to_string(), label: "quit".to_string() } },
@@ -628,6 +701,8 @@ pub fn root(dir: PathBuf) -> View {
             match screen_kind.get() {
                 0 => { board_view() },
                 1 => { inbox_screen.get().expect("the inbox handle is set").view() },
+                3 => { start_screen.get().expect("the start handle is set").view() },
+                4 => { projects_screen.get().expect("the projects handle is set").view() },
                 _ => { screen.get().expect("the screen handle is set").view() },
             },
             CommandPalette {

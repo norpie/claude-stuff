@@ -1,0 +1,147 @@
+mod common;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use claude_tui::{hubs, ui};
+use tuidom::event::KeyCode;
+use tuidom_ui::testing::Harness;
+
+const WIDTH: u16 = 120;
+const HEIGHT: u16 = 36;
+
+async fn pair_with(dir: &Path, hub: &common::TempHub) {
+    drop(
+        hubs::pair(dir, &hub.payload().await, "tui@test")
+            .await
+            .unwrap(),
+    );
+}
+
+fn mount(dir: &Path) -> Harness {
+    let dir = dir.to_path_buf();
+    Harness::new(WIDTH, HEIGHT, move || ui::root(dir))
+}
+
+/// Waits until the screen has `needle` (or, with `present` false, no longer has it).
+async fn wait_for(h: &mut Harness, needle: &str, present: bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let screen = h.screen();
+        if screen.contains(needle) == present {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waiting for {needle:?} to be {}:\n{screen}",
+            if present { "shown" } else { "gone" }
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A paired start-capable hub and the screen on its (empty) board.
+async fn board(hello_timeout: Duration) -> (common::TempHub, tempfile::TempDir, Harness) {
+    let hub = common::start_with_starts("testbox", hello_timeout).await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "testbox  connected", true).await;
+    (hub, dir, h)
+}
+
+/// On the folder list of the hub's only root.
+async fn browse(h: &mut Harness) {
+    h.type_text("n");
+    wait_for(h, "proj/  dev", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_is_made_and_a_session_started_there_opens_when_ready() {
+    let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    browse(&mut h).await;
+    assert!(h.screen().contains("plain/"), "{}", h.screen());
+
+    // A name the hub refuses is shown; a good one makes the folder and lists it.
+    h.type_text("N");
+    h.type_text("bad/name");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Couldn't make bad/name (bad_name)", true).await;
+    h.type_text("N");
+    h.type_text("fresh");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "fresh/", true).await;
+    assert!(hub.root.join("fresh").is_dir());
+
+    // fresh, plain, proj: into proj, then its form with a model.
+    h.type_text("jj");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "/proj  dev", true).await;
+    h.type_text("s");
+    wait_for(&mut h, "helper  (project)", true).await;
+    h.type_text("jj");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "launched", true).await;
+    let id = hub.started_session_id().await;
+    assert!(
+        hub.tmux_log()
+            .iter()
+            .any(|l| l.contains(&format!("--session-id {id} --model haiku"))),
+        "{:?}",
+        hub.tmux_log()
+    );
+
+    hub.hello_started(&id, &hub.root.join("proj")).await;
+    wait_for(&mut h, "Message the session", true).await;
+    assert!(h.screen().contains("proj"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_that_never_says_hello_shows_why_it_failed() {
+    let (_hub, _dir, mut h) = board(Duration::from_millis(500)).await;
+    browse(&mut h).await;
+    h.type_text("s");
+    wait_for(&mut h, "Model", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "failed: no_hello", true).await;
+    wait_for(&mut h, "Unknown command: claude", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_past_session_is_resumed_from_the_project_list_and_opens_on_its_hello() {
+    let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    let proj = hub.root.join("proj");
+    hub.past_session("res-1", &proj, "Earlier work", 60);
+    h.type_text("P");
+    wait_for(&mut h, "1 sessions", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Earlier work", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "resume", true).await;
+    let id = hub.started_session_id().await;
+    assert_eq!(id, "res-1");
+    assert!(
+        hub.tmux_log().iter().any(|l| l.contains("--resume res-1")),
+        "{:?}",
+        hub.tmux_log()
+    );
+
+    hub.hello_started("res-1", &proj).await;
+    wait_for(&mut h, "Message the session", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_past_session_opens_instead_of_resuming() {
+    let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    let proj = hub.root.join("proj");
+    hub.past_session("live-1", &proj, "Still going", 60);
+    hub.hello_started("live-1", &proj).await;
+    wait_for(&mut h, "proj", true).await;
+    h.type_text("P");
+    wait_for(&mut h, "1 live", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Still going", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Message the session", true).await;
+    assert!(hub.tmux_log().is_empty(), "{:?}", hub.tmux_log());
+}
