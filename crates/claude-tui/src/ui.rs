@@ -353,7 +353,11 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("Ctrl-d  Ctrl-u", "half a page down or up"),
                 ("Enter  Space", "open or fold a tool call"),
                 ("Enter  a", "answer an open question"),
-                ("(answer) j k Space Enter", "move, pick, edit Other, send"),
+                (
+                    "(answer) Tab  j k  Space",
+                    "move between options, pick, type in Other",
+                ),
+                ("(answer) Enter", "pick, or press Send answer"),
                 ("(answer) Esc", "close the answer, keeping what was picked"),
                 ("Esc  q  Backspace", "back to the board"),
                 ("i  p", "write a message (a note on an agent)"),
@@ -526,6 +530,9 @@ pub fn root(dir: PathBuf) -> View {
         }
         if keyed.is_open() && keyed.dialog_open() {
             keyed.dialog_key(key);
+            return;
+        }
+        if keyed.is_open() && keyed.answer_open() {
             return;
         }
         if keyed.is_open() && keyed.prompt_key(key) {

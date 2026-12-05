@@ -1,5 +1,5 @@
-//! Answering an `AskUserQuestion` card: what each question's answer is, and the form a user moves
-//! through to give them. Pure.
+//! Answering an `AskUserQuestion` card: what each question's answer is, and what the form holds
+//! for them. Pure.
 
 use std::collections::BTreeSet;
 
@@ -28,14 +28,6 @@ pub fn answer_of(q: &Question, picked: &BTreeSet<String>, other: Option<&str>) -
     labels.first().map(|l| l.to_string()).unwrap_or_default()
 }
 
-/// A line of the form the cursor can stand on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Row {
-    Option { question: usize, option: usize },
-    Other { question: usize },
-    Send,
-}
-
 #[derive(Debug, Clone, Default)]
 struct Pick {
     picked: BTreeSet<String>,
@@ -48,7 +40,6 @@ struct Pick {
 pub struct AnswerForm {
     questions: Vec<Question>,
     picks: Vec<Pick>,
-    cursor: usize,
 }
 
 impl AnswerForm {
@@ -56,7 +47,6 @@ impl AnswerForm {
         AnswerForm {
             questions: questions.to_vec(),
             picks: vec![Pick::default(); questions.len()],
-            cursor: 0,
         }
     }
 
@@ -64,63 +54,38 @@ impl AnswerForm {
         &self.questions
     }
 
-    /// Every line the cursor can stand on: each question's options and its `Other`, then `Send`.
-    pub fn rows(&self) -> Vec<Row> {
-        let mut rows = Vec::new();
-        for (question, q) in self.questions.iter().enumerate() {
-            for option in 0..q.options.len() {
-                rows.push(Row::Option { question, option });
-            }
-            rows.push(Row::Other { question });
+    /// Picks `option` of a single-select question, replacing its pick and turning `Other` off.
+    pub fn pick_one(&mut self, question: usize, option: usize) {
+        let label = self.questions[question].options[option].label.clone();
+        let pick = &mut self.picks[question];
+        pick.picked.clear();
+        pick.picked.insert(label);
+        pick.other_on = false;
+    }
+
+    /// Picks or unpicks `option` of a multi-select question.
+    pub fn set_picked(&mut self, question: usize, option: usize, on: bool) {
+        let label = self.questions[question].options[option].label.clone();
+        let picked = &mut self.picks[question].picked;
+        if on {
+            picked.insert(label);
+        } else {
+            picked.remove(&label);
         }
-        rows.push(Row::Send);
-        rows
     }
 
-    pub fn cursor(&self) -> Row {
-        let rows = self.rows();
-        rows[self.cursor.min(rows.len() - 1)]
-    }
-
-    pub fn down(&mut self) {
-        self.cursor = (self.cursor + 1).min(self.rows().len() - 1);
-    }
-
-    pub fn up(&mut self) {
-        self.cursor = self.cursor.saturating_sub(1);
-    }
-
-    /// Picks or unpicks what the cursor is on. A single-select question keeps one pick, and
-    /// picking an option turns its `Other` off; `Other` turned on clears the picks of a
-    /// single-select question. On a multi-select question each row flips. `Send` does nothing.
-    pub fn toggle(&mut self) {
-        match self.cursor() {
-            Row::Option { question, option } => {
-                let label = self.questions[question].options[option].label.clone();
-                let multi = self.questions[question].multi_select;
-                let pick = &mut self.picks[question];
-                if multi {
-                    if !pick.picked.remove(&label) {
-                        pick.picked.insert(label);
-                    }
-                } else {
-                    pick.picked.clear();
-                    pick.picked.insert(label);
-                    pick.other_on = false;
-                }
-            }
-            Row::Other { question } => {
-                let multi = self.questions[question].multi_select;
-                let pick = &mut self.picks[question];
-                if multi {
-                    pick.other_on = !pick.other_on;
-                } else {
-                    pick.other_on = true;
-                    pick.picked.clear();
-                }
-            }
-            Row::Send => {}
+    /// Turns `Other` on or off. On a single-select question, turning it on clears the pick.
+    pub fn set_other_on(&mut self, question: usize, on: bool) {
+        let multi = self.questions[question].multi_select;
+        let pick = &mut self.picks[question];
+        pick.other_on = on;
+        if on && !multi {
+            pick.picked.clear();
         }
+    }
+
+    pub fn set_other_text(&mut self, question: usize, text: &str) {
+        self.picks[question].other = text.to_string();
     }
 
     pub fn is_picked(&self, question: usize, option: usize) -> bool {
@@ -135,18 +100,6 @@ impl AnswerForm {
 
     pub fn other_text(&self, question: usize) -> &str {
         &self.picks[question].other
-    }
-
-    pub fn other_text_mut(&mut self, question: usize) -> &mut String {
-        &mut self.picks[question].other
-    }
-
-    /// Whether the cursor is on an `Other` that is on.
-    pub fn on_other(&self) -> Option<usize> {
-        match self.cursor() {
-            Row::Other { question } if self.picks[question].other_on => Some(question),
-            _ => None,
-        }
     }
 
     /// The answers keyed by question text, or why they can't be sent yet.
@@ -210,67 +163,21 @@ mod tests {
     }
 
     #[test]
-    fn the_cursor_walks_every_option_each_other_and_send() {
-        let form = AnswerForm::new(&[
-            question("One?", false, &["a", "b"]),
-            question("Two?", true, &["c"]),
-        ]);
-        assert_eq!(
-            form.rows(),
-            [
-                Row::Option {
-                    question: 0,
-                    option: 0
-                },
-                Row::Option {
-                    question: 0,
-                    option: 1
-                },
-                Row::Other { question: 0 },
-                Row::Option {
-                    question: 1,
-                    option: 0
-                },
-                Row::Other { question: 1 },
-                Row::Send,
-            ]
-        );
-        let mut form = form;
-        for _ in 0..10 {
-            form.down();
-        }
-        assert_eq!(form.cursor(), Row::Send);
-        for _ in 0..10 {
-            form.up();
-        }
-        assert_eq!(
-            form.cursor(),
-            Row::Option {
-                question: 0,
-                option: 0
-            }
-        );
-    }
-
-    #[test]
     fn a_single_select_question_keeps_one_pick_and_other_replaces_it() {
         let mut form = AnswerForm::new(&[question("One?", false, &["a", "b"])]);
-        form.toggle();
-        form.down();
-        form.toggle();
+        form.pick_one(0, 0);
+        form.pick_one(0, 1);
         assert!(!form.is_picked(0, 0));
         assert!(form.is_picked(0, 1));
-        form.down();
-        form.toggle();
+        form.set_other_on(0, true);
         assert!(form.other_on(0));
         assert!(
             !form.is_picked(0, 1),
             "other clears a single question's pick"
         );
-        *form.other_text_mut(0) = "mine".into();
+        form.set_other_text(0, "mine");
         assert_eq!(form.answers().unwrap()["One?"], "mine");
-        form.up();
-        form.toggle();
+        form.pick_one(0, 1);
         assert!(!form.other_on(0), "an option turns other off");
         assert_eq!(form.answers().unwrap()["One?"], "b");
     }
@@ -278,17 +185,15 @@ mod tests {
     #[test]
     fn a_multi_select_question_flips_each_row() {
         let mut form = AnswerForm::new(&[question("Any?", true, &["a", "b"])]);
-        form.toggle();
-        form.down();
-        form.toggle();
-        form.toggle();
+        form.set_picked(0, 0, true);
+        form.set_picked(0, 1, true);
+        form.set_picked(0, 1, false);
         assert!(form.is_picked(0, 0));
         assert!(!form.is_picked(0, 1));
-        form.down();
-        form.toggle();
-        *form.other_text_mut(0) = "x".into();
+        form.set_other_on(0, true);
+        form.set_other_text(0, "x");
         assert_eq!(form.answers().unwrap()["Any?"], "a, x");
-        form.toggle();
+        form.set_other_on(0, false);
         assert_eq!(form.answers().unwrap()["Any?"], "a");
     }
 
@@ -298,29 +203,18 @@ mod tests {
             question("One?", false, &["a"]),
             question("Two?", false, &["b"]),
         ]);
-        form.toggle();
+        form.pick_one(0, 0);
         assert_eq!(form.answers(), Err("Answer every question".to_string()));
-        form.down();
-        form.down();
-        form.toggle();
+        form.pick_one(1, 0);
         let answers = form.answers().unwrap();
         assert_eq!(answers["One?"], "a");
         assert_eq!(answers["Two?"], "b");
-        assert_eq!(
-            form.cursor(),
-            Row::Option {
-                question: 1,
-                option: 0
-            }
-        );
     }
 
     #[test]
     fn an_other_that_is_on_but_empty_is_no_answer() {
         let mut form = AnswerForm::new(&[question("One?", false, &["a"])]);
-        form.down();
-        form.toggle();
-        assert_eq!(form.on_other(), Some(0));
+        form.set_other_on(0, true);
         assert!(form.answers().is_err());
     }
 }

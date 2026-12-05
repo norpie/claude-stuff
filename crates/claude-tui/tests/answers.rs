@@ -101,7 +101,7 @@ async fn board_with_question(
     (hub, dir, h, held)
 }
 
-/// From the board through the inbox to the answer panel on the question.
+/// From the board through the inbox to the answer modal on the question.
 async fn open_panel(h: &mut Harness) {
     h.type_text("i");
     wait_for(h, "Inbox", true).await;
@@ -150,8 +150,7 @@ async fn a_single_select_answer_reaches_the_mod_and_closes_the_question() {
 
     h.type_text(" ");
     wait_for(&mut h, "(•) Red", true).await;
-    // Blue, Other, Send.
-    h.type_text("jjj");
+    h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
 
     let reply = reply_of(held).await;
@@ -174,12 +173,17 @@ async fn a_multi_select_answer_joins_the_picked_labels() {
     let screen = h.screen();
     assert!(screen.contains("Choose any"), "{screen}");
     assert!(screen.contains("[ ] A"), "{screen}");
+    assert!(
+        screen.contains("Letters"),
+        "the header titles the modal:\n{screen}"
+    );
 
     // A and C, not B.
     h.type_text(" ");
     h.type_text("jj");
     h.type_text(" ");
-    wait_for(&mut h, "[x] C", true).await;
+    wait_for(&mut h, "[✓] C", true).await;
+    // Other, then Send.
     h.type_text("jj");
     h.press(KeyCode::Enter);
 
@@ -197,14 +201,14 @@ async fn a_multi_select_answer_joins_the_picked_labels() {
 async fn other_text_is_the_answer() {
     let (hub, _dir, mut h, held) = board_with_question(colour()).await;
     open_panel(&mut h).await;
-    // Red, Blue, then Other: Enter turns it on and edits its text.
-    h.type_text("jj");
-    h.press(KeyCode::Enter);
+    // Down moves focus and the pick together: Blue, then Other, which shows its input.
+    h.press(KeyCode::Down);
+    h.press(KeyCode::Down);
     wait_for(&mut h, "(•) Other", true).await;
+    h.press(KeyCode::Tab);
     h.type_text("Green");
-    wait_for(&mut h, "Other: Green", true).await;
-    h.press(KeyCode::Enter);
-    h.type_text("j");
+    wait_for(&mut h, "Green", true).await;
+    h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
 
     let reply = reply_of(held).await;
@@ -221,10 +225,11 @@ async fn other_text_is_the_answer() {
 async fn an_incomplete_answer_is_not_sent() {
     let (hub, _dir, mut h, held) = board_with_question(colour()).await;
     open_panel(&mut h).await;
+    // Blue, Other, Send: j moves focus only.
     h.type_text("jjj");
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Answer every question", true).await;
-    // The panel keeps what was picked when it is closed and opened again.
+    // The form keeps what was picked when it is closed and opened again.
     h.type_text("kkk");
     h.type_text(" ");
     wait_for(&mut h, "(•) Red", true).await;
@@ -238,7 +243,7 @@ async fn an_incomplete_answer_is_not_sent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_question_answered_in_the_terminal_leaves_the_inbox_and_closes_the_panel() {
+async fn a_question_answered_in_the_terminal_leaves_the_inbox_and_closes_the_modal() {
     let (hub, _dir, mut h, held) = board_with_question(colour()).await;
     open_panel(&mut h).await;
     hub.answered_in_terminal("s1", "q1", json!({"Which colour?": "Blue"}))
@@ -300,4 +305,42 @@ async fn a_question_asked_by_an_agent_opens_in_the_agents_conversation() {
     hub.answered_in_terminal("s1", "qa", json!({})).await;
     reply_of(held).await;
     hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tab_j_and_k_move_focus_between_the_options_the_input_and_the_button() {
+    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
+    open_panel(&mut h).await;
+    // Focus starts on Red. j, j: Blue, Other (focus only, nothing picked).
+    h.type_text("jj");
+    assert!(!h.screen().contains("(•)"), "{}", h.screen());
+    h.type_text(" ");
+    wait_for(&mut h, "(•) Other", true).await;
+    wait_for(&mut h, "Other answer", true).await;
+    // Tab goes to the input, where typing is its own.
+    h.press(KeyCode::Tab);
+    h.type_text("jk");
+    wait_for(&mut h, "jk", true).await;
+    // Tab goes to the button; k goes back up to the input.
+    h.press(KeyCode::Tab);
+    h.type_text("k");
+    h.type_text("z");
+    wait_for(&mut h, "jkz", true).await;
+    hub.answered_in_terminal("s1", "q1", json!({})).await;
+    reply_of(held).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_that_cannot_go_is_a_toast_and_the_modal_stays() {
+    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
+    open_panel(&mut h).await;
+    h.type_text(" ");
+    wait_for(&mut h, "(•) Red", true).await;
+    hub.handle.stop().await;
+    h.press(KeyCode::Tab);
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Machine offline", true).await;
+    assert!(h.screen().contains("Send answer"), "{}", h.screen());
+    held.abort();
 }

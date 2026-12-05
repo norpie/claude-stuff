@@ -13,13 +13,17 @@ use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::{Color, FlexGap, Length, Overflow, Style};
 use tuidom_components::{
-    ConfirmDialog, ConfirmDialogProps, KeyHint, KeyHintProps, StatusBar, StatusBarProps, TextArea,
-    TextAreaProps,
+    Button, ButtonProps, Checkbox, CheckboxProps, ConfirmDialog, ConfirmDialogProps, KeyHint,
+    KeyHintProps, Label, LabelProps, LabelTone, Modal, ModalProps, RadioGroup, RadioGroupProps,
+    StatusBar, StatusBarProps, TextArea, TextAreaProps, TextInput, TextInputProps,
 };
-use tuidom_ui::{Signal, View, derived, dyn_spans, effect, fragment, state, untracked, view};
+use tuidom_ui::{
+    Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount, state, untracked, view,
+};
 
-use crate::answer::{AnswerForm, Row};
+use crate::answer::AnswerForm;
 use crate::hubs::{self, Links, SharedSessions};
+use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
 use crate::sessions::TreeRow;
@@ -47,18 +51,11 @@ pub enum Pane {
 /// The session and agent the viewport was last fed with.
 type Fed = (Target, Option<String>);
 
-/// The most lines the answer panel takes.
-const PANEL_MAX: usize = 10;
-
-/// The answer panel: which question it answers and where the user is in it.
+/// The answer form's question.
 #[derive(Debug, Clone)]
 struct Panel {
     target: Target,
     question_id: String,
-    /// The cursor is on an `Other` whose text is being typed.
-    editing: bool,
-    /// Why the answer wasn't sent, from this client's side.
-    error: String,
 }
 
 /// A question's form is kept per hub, session and question.
@@ -91,6 +88,11 @@ pub struct Session {
     paint: Signal<u64>,
     painted: Arc<AtomicU64>,
     panel: Arc<Mutex<Option<Panel>>>,
+    /// The answer modal is shown while `answer_open`, for the form `answer_key` names.
+    answer_open: Signal<bool>,
+    answer_key: Signal<Option<FormKey>>,
+    /// Why the answer wasn't sent, from this client's side.
+    answer_error: Signal<String>,
     forms: Arc<Mutex<BTreeMap<FormKey, AnswerForm>>>,
     /// An item to select once the open conversation has it (from the inbox).
     pending_select: Arc<Mutex<Option<String>>>,
@@ -127,6 +129,9 @@ impl Session {
             paint: state(0),
             painted: Arc::new(AtomicU64::new(0)),
             panel: Arc::new(Mutex::new(None)),
+            answer_open: state(false),
+            answer_key: state(None),
+            answer_error: state(String::new()),
             forms: Arc::new(Mutex::new(BTreeMap::new())),
             pending_select: Arc::new(Mutex::new(None)),
         };
@@ -198,6 +203,13 @@ impl Session {
 
     fn close_panel(&self) {
         *self.panel.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.answer_open.set(false);
+        self.answer_key.set(None);
+    }
+
+    /// The answer modal is showing.
+    pub fn answer_open(&self) -> bool {
+        untracked(|| self.answer_open.get())
     }
 
     fn repaint(&self) {
@@ -246,8 +258,8 @@ impl Session {
         self.repaint();
     }
 
-    /// Closes the panel when its question is no longer open, and keeps the question on screen
-    /// while it is.
+    /// Closes the answer modal when its question is no longer open, and keeps the question on
+    /// screen while it is.
     fn sync_panel(&self, target: &Target) {
         let question = {
             let panel = self.panel.lock().unwrap_or_else(|e| e.into_inner());
@@ -273,7 +285,7 @@ impl Session {
         }
     }
 
-    /// Opens the answer panel on the selected item when it is an open question.
+    /// Opens the answer modal on the selected item when it is an open question.
     fn open_panel(&self) -> bool {
         let Some(target) = untracked(|| self.open.get()) else {
             return false;
@@ -298,12 +310,14 @@ impl Session {
             .unwrap_or_else(|e| e.into_inner())
             .entry((target.hub_id.clone(), target.session_id.clone(), id.clone()))
             .or_insert_with(|| AnswerForm::new(&questions));
+        let key = (target.hub_id.clone(), target.session_id.clone(), id.clone());
         *self.panel.lock().unwrap_or_else(|e| e.into_inner()) = Some(Panel {
             target,
             question_id: id,
-            editing: false,
-            error: String::new(),
         });
+        self.answer_error.set(String::new());
+        self.answer_key.set(Some(key));
+        self.answer_open.set(true);
         self.repaint();
         true
     }
@@ -316,95 +330,22 @@ impl Session {
         )
     }
 
-    /// Handles a key while the panel is open. True when it was taken.
-    fn panel_key(&self, key: &KeyEvent) -> bool {
-        let Some(mut panel) = self.panel.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
-            return false;
-        };
-        let form_key = Self::panel_form_key(&panel);
-        let mut send = false;
-        {
-            let mut forms = self.forms.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(form) = forms.get_mut(&form_key) else {
-                return false;
-            };
-            if panel.editing {
-                let Some(q) = form.on_other() else {
-                    panel.editing = false;
-                    return true;
-                };
-                match key.code {
-                    KeyCode::Esc | KeyCode::Enter => panel.editing = false,
-                    KeyCode::Backspace => {
-                        form.other_text_mut(q).pop();
-                    }
-                    KeyCode::Char(c) => form.other_text_mut(q).push(c),
-                    _ => {}
-                }
-            } else {
-                match key.code {
-                    KeyCode::Esc => {
-                        drop(forms);
-                        self.close_panel();
-                        self.repaint();
-                        return true;
-                    }
-                    KeyCode::Char('?') | KeyCode::Char(':') => return false,
-                    KeyCode::Char('j') | KeyCode::Down => form.down(),
-                    KeyCode::Char('k') | KeyCode::Up => form.up(),
-                    KeyCode::Char(' ') | KeyCode::Enter => match form.cursor() {
-                        Row::Send => send = true,
-                        Row::Other { .. } => {
-                            if form.on_other().is_some() && key.code == KeyCode::Enter {
-                                panel.editing = true;
-                            } else {
-                                form.toggle();
-                                panel.editing = form.on_other().is_some();
-                            }
-                        }
-                        Row::Option { .. } => form.toggle(),
-                    },
-                    KeyCode::Char(c) if form.on_other().is_some() => {
-                        if let Some(q) = form.on_other() {
-                            form.other_text_mut(q).push(c);
-                            panel.editing = true;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        panel.error.clear();
-        *self.panel.lock().unwrap_or_else(|e| e.into_inner()) = Some(panel.clone());
-        if send {
-            self.send_answer(&panel);
-        }
-        self.repaint();
-        true
-    }
-
     /// Sends the form's answers, unless the hub can't take them or the form isn't complete.
-    fn send_answer(&self, panel: &Panel) {
-        let form_key = Self::panel_form_key(panel);
+    fn send_answer(&self) {
+        let Some(panel) = self.panel.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+            return;
+        };
+        self.answer_error.set(String::new());
+        let form_key = Self::panel_form_key(&panel);
         let answers = self
             .forms
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&form_key)
             .map(AnswerForm::answers);
-        let fail = |text: String| {
-            if let Some(p) = self
-                .panel
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_mut()
-            {
-                p.error = text;
-            }
-        };
         let answers = match answers {
             Some(Ok(a)) => a,
-            Some(Err(e)) => return fail(e),
+            Some(Err(e)) => return self.answer_error.set(e),
             None => return,
         };
         let (hub, session, question) = (
@@ -413,7 +354,7 @@ impl Session {
             panel.question_id.as_str(),
         );
         if let Err(reason) = self.sessions.read(|s| s.can_send(hub, session, None)) {
-            return fail(reason.to_string());
+            return self.answer_error.set(reason.to_string());
         }
         self.sessions.change(|s| {
             s.answering(hub, session, question);
@@ -432,108 +373,184 @@ impl Session {
                 s.answer_not_sent(hub, session, question);
                 (true, ())
             });
-            fail("Not sent · machine offline".to_string());
+            self.toasts.fail("Not sent", "machine offline");
         }
     }
 
-    /// The panel's lines at `width` cells, none when it is closed.
-    fn panel_lines(&self) -> Vec<Vec<Span>> {
-        self.paint.get();
-        self.sessions.revision().get();
-        let width = usize::from(self.size.get().0).max(8);
-        let Some(panel) = self.panel.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
-            return Vec::new();
+    fn edit_form(&self, key: &FormKey, edit: impl FnOnce(&mut AnswerForm)) {
+        if let Some(form) = self
+            .forms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(key)
+        {
+            edit(form);
+        }
+    }
+
+    /// The modal's title: the first question's header.
+    fn answer_title(&self) -> String {
+        let Some(key) = self.answer_key.get() else {
+            return String::new();
         };
         let forms = self.forms.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(form) = forms.get(&Self::panel_form_key(&panel)) else {
-            return Vec::new();
+        forms
+            .get(&key)
+            .and_then(|f| f.questions().first())
+            .map(|q| q.header.clone())
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| "Answer".to_string())
+    }
+
+    /// One question's fields, built when the modal opens from what the form holds. Each field's
+    /// signal writes back to the form, which outlives the modal.
+    fn question_fields(&self, key: &FormKey, form: &AnswerForm, qi: usize) -> View {
+        let q = &form.questions()[qi];
+        let n = q.options.len();
+        let other_on = state(form.other_on(qi));
+        let other_text = state(form.other_text(qi).to_string());
+        {
+            let this = self.clone();
+            let key = key.clone();
+            effect(move || {
+                let text = other_text.get();
+                this.edit_form(&key, |f| f.set_other_text(qi, &text));
+            });
+        }
+        let multi = q.multi_select;
+        let (header, question) = (state(q.header.clone()), state(q.question.clone()));
+        let labels: Vec<String> = q.options.iter().map(option_text).collect();
+        let mut radio = labels.clone();
+        radio.push("Other".to_string());
+        let radio = state(radio);
+        let ons: Vec<Signal<bool>> = (0..n).map(|oi| state(form.is_picked(qi, oi))).collect();
+        let labels = state(
+            labels
+                .into_iter()
+                .zip(ons.iter().copied())
+                .collect::<Vec<_>>(),
+        );
+        for (oi, on) in ons.iter().copied().enumerate() {
+            let this = self.clone();
+            let key = key.clone();
+            effect(move || {
+                let on = on.get();
+                this.edit_form(&key, |f| f.set_picked(qi, oi, on));
+            });
+        }
+        let start = if form.other_on(qi) {
+            n
+        } else {
+            (0..n)
+                .find(|&oi| form.is_picked(qi, oi))
+                .unwrap_or(usize::MAX)
         };
-        let sent = self.sessions.read(|s| {
-            s.sent(
-                &panel.target.hub_id,
-                &panel.target.session_id,
-                &panel.question_id,
-            )
-        });
-        let plain = SpanStyle::default();
-        let muted_style = plain.clone().color(Color::var("--muted-foreground"));
-        let at = |text: String, style: SpanStyle| vec![Span::new(cell(&text, width), style)];
-        let cursor = form.cursor();
-        let mut lines: Vec<Vec<Span>> = Vec::new();
-        let mut cursor_line = 0;
-        let mut row_line = |lines: &mut Vec<Vec<Span>>, row: Row, text: String| {
-            let on = row == cursor;
-            if on {
-                cursor_line = lines.len();
-            }
-            let style = if on {
-                plain.clone().background(Color::var("--accent"))
-            } else {
-                plain.clone()
-            };
-            let marker = if on { "> " } else { "  " };
-            lines.push(at(format!("{marker}{text}"), style));
-        };
-        for (qi, q) in form.questions().iter().enumerate() {
-            if !q.header.is_empty() {
-                lines.push(at(q.header.clone(), plain.clone().bold()));
-            }
-            lines.push(at(q.question.clone(), plain.clone()));
-            if q.multi_select {
-                lines.push(at("Choose any".to_string(), muted_style.clone()));
-            }
-            for (oi, o) in q.options.iter().enumerate() {
-                let mark = match (q.multi_select, form.is_picked(qi, oi)) {
-                    (false, false) => "( )",
-                    (false, true) => "(•)",
-                    (true, false) => "[ ]",
-                    (true, true) => "[x]",
-                };
-                let mut text = format!("{mark} {}", o.label);
-                if let Some(d) = o.description.as_deref().filter(|d| !d.is_empty()) {
-                    text.push_str(&format!("  {d}"));
+        let selected = state(start);
+        {
+            let this = self.clone();
+            let key = key.clone();
+            effect(move || {
+                if multi {
+                    let on = other_on.get();
+                    this.edit_form(&key, |f| f.set_other_on(qi, on));
+                    return;
                 }
-                row_line(
-                    &mut lines,
-                    Row::Option {
-                        question: qi,
-                        option: oi,
+                let at = selected.get();
+                if at < n {
+                    this.edit_form(&key, |f| f.pick_one(qi, at));
+                } else if at == n {
+                    this.edit_form(&key, |f| f.set_other_on(qi, true));
+                }
+                other_on.set(at == n);
+            });
+        }
+        view! {
+            box {
+                style: answer_style(),
+                if !header.get().is_empty() {
+                    Label { text: header.get(), style: bold() }
+                },
+                Label { text: question.get(), style: wrapping() },
+                if multi {
+                    Label { text: "Choose any".to_string(), tone: LabelTone::Muted },
+                    each oi, (label, on) in labels.get() key = oi {
+                        Checkbox { checked: on, label: label.clone() }
                     },
-                    text,
-                );
+                    Checkbox { checked: other_on, label: "Other".to_string() },
+                },
+                if !multi {
+                    RadioGroup { options: radio.get(), selected: selected },
+                },
+                if other_on.get() {
+                    TextInput { value: other_text, placeholder: "Other answer".to_string() }
+                },
             }
-            let mark = match (q.multi_select, form.other_on(qi)) {
-                (false, false) => "( )",
-                (false, true) => "(•)",
-                (true, false) => "[ ]",
-                (true, true) => "[x]",
-            };
-            let mut text = format!("{mark} Other");
-            if form.other_on(qi) {
-                text.push_str(&format!(": {}", form.other_text(qi)));
-                if panel.editing && cursor == (Row::Other { question: qi }) {
-                    text.push('▏');
-                }
+        }
+    }
+
+    /// The form's fields and its send button.
+    fn answer_body(&self) -> View {
+        let Some(key) = untracked(|| self.answer_key.get()) else {
+            return view! { box {} };
+        };
+        let Some(form) = self
+            .forms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned()
+        else {
+            return view! { box {} };
+        };
+        let indexes = state((0..form.questions().len()).collect::<Vec<_>>());
+        let error = self.answer_error;
+        let sent = {
+            let this = self.clone();
+            let key = key.clone();
+            derived(move || {
+                this.sessions.revision().get();
+                this.sessions
+                    .read(|s| s.sent(&key.0, &key.1, &key.2))
+                    .map(|sent| sent_text(&sent))
+                    .unwrap_or_default()
+            })
+        };
+        let sender = self.clone();
+        // Reached through a `Copy` handle, since the `each` body is rebuilt from an `FnMut` closure.
+        let fields = derived({
+            let this = self.clone();
+            let key = key.clone();
+            let form = form.clone();
+            move || Some((this.clone(), key.clone(), form.clone()))
+        });
+        let wrapper = node_ref();
+        on_mount(move || {
+            if let (Some(doc), Some(node)) = (wrapper.document(), wrapper.node()) {
+                nav::focus_in(&doc, node);
             }
-            row_line(&mut lines, Row::Other { question: qi }, text);
+        });
+        view! {
+            box {
+                ref: wrapper,
+                style: answer_style(),
+                each _, qi in indexes.get() key = qi {
+                    { {
+                        let (this, key, form) = fields.get().expect("the form is set");
+                        this.question_fields(&key, &form, qi)
+                    } }
+                },
+                Button {
+                    label: "Send answer".to_string(),
+                    on_press: move |_| sender.send_answer(),
+                },
+                if !error.get().is_empty() {
+                    Label { text: error.get(), style: destructive() }
+                },
+                if !sent.get().is_empty() {
+                    Label { text: sent.get(), tone: LabelTone::Muted }
+                },
+            }
         }
-        row_line(&mut lines, Row::Send, "Send answer".to_string());
-        if !panel.error.is_empty() {
-            lines.push(at(
-                panel.error.clone(),
-                plain.clone().color(Color::var("--destructive")),
-            ));
-        }
-        if let Some(sent) = sent {
-            lines.push(at(sent_text(&sent), muted_style));
-        }
-        if lines.len() > PANEL_MAX {
-            let first = cursor_line
-                .saturating_sub(PANEL_MAX / 2)
-                .min(lines.len() - PANEL_MAX);
-            lines = lines.into_iter().skip(first).take(PANEL_MAX).collect();
-        }
-        lines
     }
 
     /// Asks the hub for older rows when the view is near the top and there may be some. After an
@@ -709,15 +726,6 @@ impl Session {
                 }
                 _ => {}
             }
-            return;
-        }
-        if self
-            .panel
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some()
-            && self.panel_key(key)
-        {
             return;
         }
         match key.code {
@@ -933,11 +941,17 @@ impl Session {
             let this = this.clone();
             derived(move || this.visible_lines())
         };
-        let panel_lines = {
+        let answer_title = {
             let this = this.clone();
-            derived(move || this.panel_lines())
+            derived(move || this.answer_title())
         };
-        let panel_rows = derived(move || (0..panel_lines.with(Vec::len)).collect::<Vec<_>>());
+        let answer_open = self.answer_open;
+        let answer_key = self.answer_key;
+        let answer_host = derived({
+            let this = this.clone();
+            move || Some(this.clone())
+        });
+        let answer_closer = this.clone();
         let focus = self.focus;
         let box_focused = self.prompt.focused;
         let text = self.prompt.text;
@@ -1042,15 +1056,6 @@ impl Session {
                         },
                         box {
                             style: panel_area(),
-                            each _, i in panel_rows.get() key = i {
-                                box {
-                                    style: one_line(),
-                                    { dyn_spans(move || panel_lines.with(|l| l.get(i).cloned().unwrap_or_default())) },
-                                }
-                            },
-                        },
-                        box {
-                            style: panel_area(),
                             each _, i in menu_rows.get() key = i {
                                 box {
                                     style: one_line(),
@@ -1063,6 +1068,16 @@ impl Session {
                             rows: 3,
                             placeholder: placeholder.get(),
                         },
+                    },
+                },
+                Modal {
+                    open: answer_open,
+                    title: answer_title.get(),
+                    style: answer_panel(),
+                    on_dismiss: move |_| answer_closer.close_panel(),
+                    match answer_key.get() {
+                        Some(_) => { answer_host.get().expect("the screen handle is set").answer_body() },
+                        None => { fragment(Vec::new()) },
                     },
                 },
                 ConfirmDialog {
@@ -1134,6 +1149,38 @@ fn lines_area() -> Style {
     style.flex_direction(tuidom::style::FlexDirection::Column);
     style.overflow(Overflow::Clip);
     style
+}
+
+fn answer_panel() -> Style {
+    let mut style = Style::new();
+    style.width(Length::Cells(70));
+    style
+}
+
+fn answer_style() -> Style {
+    let mut style = Style::new();
+    style.flex_direction(tuidom::style::FlexDirection::Column);
+    style
+}
+
+fn wrapping() -> Style {
+    let mut style = Style::new();
+    style.text_wrap(tuidom::style::TextWrap::Wrap);
+    style
+}
+
+fn destructive() -> Style {
+    let mut style = Style::new();
+    style.color(Color::var("--destructive"));
+    style
+}
+
+/// An option's row text: its label, then its description.
+fn option_text(option: &claude_hub::protocol::QuestionOption) -> String {
+    match option.description.as_deref().filter(|d| !d.is_empty()) {
+        Some(d) => format!("{}  {d}", option.label),
+        None => option.label.clone(),
+    }
 }
 
 fn panel_area() -> Style {
