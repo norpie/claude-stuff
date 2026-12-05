@@ -51,4 +51,100 @@ The exit above.
 
 ## Steps
 
+Written 04:00 from the code at `d171134`. Branch: `worktree-agent-a03f568d4f8682d91` (the harness's name for
+this worktree). The design, where the brief is silent:
+
+- **Review notifications are the hub's, not a session's.** Today they live in the posting session's
+  `notifications`, so they go with the hub's memory on a restart and with the session when it is removed (an
+  hour after it ends; the app cancels a removed session's notifications). A restarted hub knows no sessions
+  until the mods hello again, and the app's client often reconnects first: its snapshot would cancel the old
+  notification and the re-raise would post it again. So: `State.reviews: Vec<Notification>`, one list for
+  the hub. A review notification's id is stable, `review-<item id>-<updates>` (item ids are kept across
+  restarts in `queue.json`; `updates` changes on each update, which raises anew as now), so the same item
+  version gets the same id before and after a restart and the app's `Shown` (keyed by `<hub>/<id>`) sees it
+  as already shown. Raised and withdrawn through the same events as now; a session's removal leaves them.
+  **On start**, after `Queue::load`, the hub raises one for every item that is a decision or problem with
+  `seen_ms` and `cleared_ms` unset, oldest `order_ms` first, `at_ms` the item's `updated_ms`, whether or not
+  its poster is known. **Snapshot**: a review notification goes in its poster's `SessionState.notifications`
+  when that session is in the snapshot (so an older app still sees it), else in a new hub-level
+  `ServerMsg::Snapshot.notifications` (`serde(default)`, skipped when empty; older apps ignore it, and lose
+  such a notification on a snapshot, which they also do today on a restart). Cap: 32 hub-wide
+  (`REVIEW_NOTIFICATIONS`), the oldest withdrawn `dropped`, as the per-session cap does.
+- **The app**: `Shown::apply` reads the snapshot's hub-level list beside the sessions' (both count as
+  listed); `SessionRemoved` no longer cancels a `review` post (the hub withdraws those itself). A new app on
+  an older hub: a removed session's review notification stays until the next snapshot or a swipe (noted).
+- **Held on disk**: `Held` serialised to `<data>/held.json` beside `settings.json` (`{count, inside}`),
+  saved whenever it changes; a missing or unreadable file is the default. `Held::tick` takes `unseen:
+  Option<usize>`: `None` (no hub's queue has arrived since the app started) leaves the state alone, so a
+  restart after the window doesn't spend the count on an empty queue. `HubQueue` gains `loaded()` (a
+  `Queue` message has arrived); `Hubs::quiet_tick` passes `None` until some hub's queue is loaded.
+- **The git log on coming back**: `OpenLog` keeps the first page's `head`. `Hubs::git_log_moved(hub,
+  session, agent) -> Result<bool>` asks a first page with `limit: Some(1)` and compares its tips (as a set)
+  and head (branch and oid) with the open log's; no open log for that key, an open log with no tips, or a
+  refusal: `true`. It never touches the open log (paging continues). A reply crossed with a real first page
+  in flight is harmless (a 1-commit page pages on from `skip` 1; the check only reads tips). Command
+  `git_log_moved`. The page: when it shows the log again with the same key (back from a commit or diff), it
+  restores the scroll, reloads the status (redrawing the card) and calls `git_log_moved`; `true` runs the
+  usual `loadLog()`.
+- **Lane compaction**: at the end of each row, after the parents are placed, the free columns are squeezed
+  out (every lane moves left over the gaps, order kept), and each `down` segment's `to` is mapped to its
+  lane's new column, so the shift is drawn in the row's lower half as a diagonal (the page already curves a
+  segment whose columns differ). Colours stay with lanes. With no gaps left, a new tip always takes the
+  column after the last. The state carries over pages as now, so two `add` calls still give the rows of one.
+
+1. **Hub: review notifications on the hub.** `protocol.rs`: `ServerMsg::Snapshot.notifications`
+   (`Vec<Notification>`, default, skipped when empty), round trip with and without it. `state.rs`:
+   `reviews`, `review_raise` (stable id, into `reviews`, withdraws the item's earlier one `replaced`, hub-wide
+   cap), `review_withdraw` on `reviews`, snapshot placement as designed (per-device filter as for the
+   others), `REVIEW_NOTIFICATIONS`; the existing review tests moved to the new home (a review raised with
+   no known session is now kept; session removal leaves it; the cap is hub-wide; the id is
+   `review-q1-0`). `server/mod.rs`: the raise on start for each unseen decision or problem. `watch.rs`: the
+   snapshot's hub-level notifications as `standing` lines too. `tests/serve.rs`: a decision posted, a
+   client sees its notification; the hub stopped and started on the same state dir; a new login's snapshot
+   has a notification with the same id (hub-level); a session's hello afterwards raises no second one; a
+   problem seen before the restart isn't raised. Forced edits only elsewhere (`Snapshot` literals in
+   `client.rs`, `crates/claude-app/src/{board,hubs,notifications}.rs`). Files:
+   `crates/claude-hub/src/{protocol,state,watch,client}.rs`, `crates/claude-hub/src/server/mod.rs`,
+   `crates/claude-hub/tests/serve.rs`, literals in `crates/claude-app/src/`. Check: lint, all tests.
+2. **App: shown across a hub restart.** `notifications.rs`: the snapshot's hub-level list read as designed;
+   `SessionRemoved` skips `review` posts. Tests: a review shown from an event, then a snapshot listing it
+   only hub-level: no post, no cancel; a snapshot without it cancels it; a session's removal leaves a
+   review post and cancels its other kinds. `tests/hubs.rs`: paired with a queue hub, a decision posted
+   (one post queued), the hub restarted on the same port and state dir, the app reconnected: no second post
+   and no cancel of that tag (wait for the reconnect, then for the `Queue` to arrive, then check the
+   changes). Files: `crates/claude-app/src/notifications.rs`, `crates/claude-app/tests/hubs.rs`. Check:
+   lint, all tests.
+3. **App: the held count on disk.** `settings.rs`: `Held` with `load(path)`, saved on each change, `tick`
+   taking `Option<usize>` as designed. `queue.rs`: `HubQueue::loaded()`. `hubs.rs`: `Held::load` from
+   `held.json` beside `settings.json`; `quiet_tick` passing `None` until a hub's queue is loaded. Tests in
+   `settings.rs`: hold, reload, the count kept; a tick with `None` changes nothing and the next with a
+   count posts; the old ones adjusted. `tests/hubs.rs`: quiet hours around a fixed clock, a review held, the
+   `Hubs` dropped and a new one made on the same data dir (re-paired by its saved credentials), the clock
+   moved past the window, `quiet_tick` before the queue arrives posts nothing, after it the count post.
+   Files: `crates/claude-app/src/{settings,queue,hubs}.rs`, `crates/claude-app/tests/hubs.rs`. Check: lint,
+   all tests.
+4. **App: the log on coming back.** `hubs.rs`: `OpenLog.head`, `git_log_moved` as designed; `lib.rs`: the
+   command; `ui/git.js`: the return path as designed. `tests/hubs.rs` (in or beside
+   `the_repo_log_commits_status_and_diffs_go_through_the_app`): after a first page, `false`; a commit made
+   in the repo: `true`; a fresh first page, then `false`; a checkout of another branch (tips the same,
+   HEAD moved): `true`; after a `false` check `more` still continues the open log; another session's key:
+   `true`. Files: `crates/claude-app/src/{hubs,lib}.rs`, `crates/claude-app/ui/git.js`,
+   `crates/claude-app/tests/hubs.rs`. Check: lint, all tests, `node --check ui/git.js`.
+5. **App: lane compaction.** `git.rs` as designed. Tests: a branch whose lane ends left of a long line
+   shifts it to column 0 with one diagonal `down` segment (`from` the old column, `to` the new) and the
+   rows below in column 0; two gaps closed at once; a merge whose second-parent lane closes then shifts
+   the lanes right of it; a page boundary right after a shift (two `add` calls give the rows of one); the
+   tests that relied on gap reuse updated to the new columns. Files: `crates/claude-app/src/git.rs`.
+   Check: lint, all tests; then the APK builds (`nix develop .#android -c claude-app-apk`).
+6. **On the Note20 (me).** Temp hub `/tmp/qgf` (own socket, port, state dir, tmux server), the Note20 paired;
+   1: a decision posted by a test session, its notification shown, the hub restarted on the same state dir:
+   still one notification (`dumpsys notification`, logcat `notification post` lines); 2: a quiet window of
+   a few minutes around now, a problem posted (held), the app force-stopped inside the window and started
+   again, the count posted at the window's end; 3: a test repo, a commit opened from the log, a commit made
+   meanwhile, back: the card and the new commit; back again with nothing changed: the scroll kept; 4: a repo
+   where a branch's lane frees left of a long line, by eye. Screenshots to `briefs/queue-git-followups/`.
+
+Builders: steps 1 to 5 write code, so a `coder` builds them, resumed per step in one worktree; step 6 stays
+with me (runs on the phone).
+
 ## Findings
