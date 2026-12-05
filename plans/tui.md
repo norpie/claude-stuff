@@ -65,9 +65,15 @@ Proposed by the lead, 2026-12-05.
    - [x] dialogs, answer form, `/` menu
    - [x] start screen, project list, inbox, board
    - [x] agent tree, transcript markdown, toasts
-5. **The rest of the app.** The review queue, notifications, the git view, usage and spend. Exit: nothing the
+5. **tuidom's fixes and its guide** (in progress, `briefs/tui-s5-guide.md`). The pin moved past tuidom's fixes
+   for stage 4's gaps, each workaround replaced by the fixed component, every screen restyled to tuidom's
+   `docs/look-and-feel.md`. Added 12-05 at the user's word. Exit: no stage 4 workaround left, each screen
+   checked against the guide, nothing from stages 3–4 lost.
+   - [ ] pin moved, workarounds replaced
+   - [ ] screens to the guide
+6. **The rest of the app.** The review queue, notifications, the git view, usage and spend. Exit: nothing the
    user does in the app is missing from the TUI.
-6. **A day through the TUI.** The user works through it alone for a day, and what's missing or wrong is fixed
+7. **A day through the TUI.** The user works through it alone for a day, and what's missing or wrong is fixed
    as in `polish`. Exit: decision 1.
 
 ## Left open
@@ -138,3 +144,5 @@ Proposed by the lead, 2026-12-05.
   faults found and fixed with tests. Six tuidom gaps filed (entries 4–9).
 - 2026-12-05 22:53 The user fixed tuidom's issues 3–9 (9794e12, on GitHub) and added a
   look-and-feel guide; `Split`'s Tab stop is intended.
+- 2026-12-05 22:55 Stage 5 added (tuidom's fixes and its guide) before the rest of the app, so the new
+  views are built to the guide; worker started (`briefs/tui-s5-guide.md`).
