@@ -32,6 +32,7 @@ pub mod devices;
 pub mod folders;
 pub mod images;
 pub mod projects;
+pub mod queue;
 mod spend;
 pub mod start;
 pub mod tls;
