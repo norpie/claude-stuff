@@ -213,3 +213,14 @@ Steps 1–6 write code, so a `coder` builds them one at a time; step 7 is runs a
   the transcript on `line 1/34` (focus wasn't on the transcript). claude's exited shell is left in window 1
   of the hub's `claude-hub` tmux session, its only window; it isn't closed, since closing it ends that
   session (stage 4's mistake), and goes to the lead at the end.
+- 23:12 Step 1 done by the coder (18f3afa): pin at 9794e12, nix hash
+  `sha256-gtR7L+H7GJMTiVoIMH9aSzRICxjg88F6vh2rbZv148o=`; `ui::vim_list_keys` (`k`/`j`/`g`/`G`, Ctrl-d/u
+  added to `ListKeys`' defaults) provided at the root; `nav.rs` keeps only `within`, `focus_in`,
+  `focus_wrapped` (148 lines gone); the screens' own selection moves and the answer form's reveal went.
+  The new-folder modal makes through `Modal::on_submit`. 177/177 (181 less the four `vim_move` unit tests),
+  lint clean, `nix build .#claude-tui` built. Test changes: `board.rs`'s `selected_row` reads tuidom's `┃`
+  bar (was the TUI's `> `); `j_and_k_move_the_selection` also checks `k` on the first row keeps the list's
+  focus (it does: `ListKeys` leaves the end to focus movement, but nothing focusable is above). The 30-row
+  board and 12-option form scroll tests pass with the workarounds gone. Not yet tested: `j`/`k` in the agent
+  tree (now the `Tree`'s, through the context); sent with step 2. `root`'s doc comment landed above
+  `vim_list_keys`; fixed in step 2.
