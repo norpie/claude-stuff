@@ -88,7 +88,8 @@ passing; the step's own check is named. Headless look tests go in a new `crates/
 3. **The `/` menu that fits** (after the lead's word on ISSUES "`Suggestions` right-aligns long hints").
    Files: `slash_menu.rs`, `session_ui.rs`, `tests/look.rs`. Interim: every hint cut with `…` and padded
    to one width, the room the screen leaves after the widest label and the list's frame, so the
-   right-aligned column starts at one place and ends inside the screen. Check: at 80 and 120 columns the
+   right-aligned column starts at one place and ends inside the screen; the list's whole width is kept to
+   the box's (its anchor's) width, so it isn't moved left over the sidebar. Check: at 80 and 120 columns the
    descriptions start in one column and no menu row passes the screen's edge.
 4. **The transcript on tuidom's scrolling.** Files: `viewport.rs` (replaced by `transcript_pane.rs`),
    `session_ui.rs`, `lib.rs`, `tests/session.rs`, `tests/look.rs`.
@@ -165,4 +166,14 @@ worker reviews each diff and check, files tuidom's gaps, does the runs (6) and k
   - The transcript's `rows`/`visible` window in `session_ui` is step 4.
 - Before-run binary: `main`'s debug build at 0e606b1 (no code change yet) copied to
   `/tmp/tui-s5b-run/claude-tui-before`.
+- 01:10 Step 1 done by the coder (afae3dd, cherry-picked from its dbf50fa). The box and the footer now
+  share a wrapper with no gap. The bar is `accent_bar()` with `--ring` in the `TextArea`'s `style` and
+  shows unfocused. Descriptions keep their first line only. 180/180 `claude-tui` tests pass (new:
+  `tests/look.rs`, two tests at 80 and 120 columns, plus a unit test), and lint is clean. Seen in its
+  captures:
+  - At 120 columns the menu, wider than the box, is moved left onto the sidebar (rows start at column
+    19).
+  - At 80 columns the menu shows no descriptions at all.
+  
+  Step 3 therefore sizes the hints so the whole list is as wide as the box (the anchor), not the screen.
 
