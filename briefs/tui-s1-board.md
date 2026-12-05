@@ -67,6 +67,9 @@ Written 2026-12-05 by the worker. The facts each step rests on are in "Findings"
    with `cargoLock.outputHashes` for the tuidom git crates; `flake.nix` gains `claude-tui` in `packages` and
    `checks`. Files: `Cargo.toml`, `Cargo.lock`, `crates/claude-tui/**`, `nix/claude-tui.nix`, `flake.nix`.
    Check: the lint, `cargo build -p claude-tui`, `nix build .#claude-tui`.
+   Corrected 12:55: the other packages vendor the same `Cargo.lock`, so they need the outputHashes too
+   (`nix build .#claude-hub.cargoDeps` failed). The `cargoLock` attrset moves to `nix/cargo-lock.nix`, used
+   by `nix/claude-{tui,hub,notify,usage}.nix`; check `nix build` of all four.
 2. **The board model.** `src/board.rs`, pure (no tuidom, no tokio): `Board` holds every hub by hub id
    (`machine`, `status`: connecting / connected(address) / down { since_ms, error } / refused(reason), its
    sessions). `Board::apply(hub_id, &Update, now_ms)` folds `claude_hub::client::Update`s in: `Snapshot`
