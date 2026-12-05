@@ -306,3 +306,18 @@ Steps 1–6 write code, so a `coder` builds them one at a time; step 7 is runs a
   matches); `FilePicker`'s selection is private, `FileEntry` has no detail, listings can't be refreshed and
   Backspace leaves the root; `Table` columns can't grow; the guide's transcript has no word on a
   selectable transcript (bar for the selection vs bar on user messages).
+- 01:35 Step 6 done (7c5e16b `async-trait` as a workspace dependency, `HubFolders` a plain `#[async_trait]`
+  impl in the next commit; f8043c0): inbox and projects as the shell (bold title, a `FactLine` of counts,
+  `N open questions` and `N live` in `Warning`), empty panes centered (`No open questions` / `esc back to
+  the board`; the projects' loading, failure and empty notes likewise); the palette in three headed groups
+  (Suggested: new session, inbox, projects; Session: message, stop, clear, end, back; App: reconnect all,
+  quit), `run_command` reordered with it; `KeyHelp` spelled lowercase with a Projects group, the `/` menu's
+  keys now up, down, enter, esc. Footers trimmed to the guide's two to four plus `? keys`:
+  board `enter open  n new session  ctrl+p commands  ? keys`; start hub `enter select  esc cancel`, root
+  `enter select  r reload  esc cancel`, folders `enter pick  N new folder  esc back`, form `ctrl+s start
+  tab next  esc back`; session transcript `i message  s stop  tab pane  esc board`, tree `enter show  i
+  message  tab pane  esc board`, box `enter send  alt+enter new line  esc leave` (no `? keys`, since `?`
+  types). Test changes: the palette test checks the headings and `esc` (`Reconnect all` is now below the
+  fold at the test's height); the empty inbox reads `0 open questions`; the project list `1 project`.
+  Coder's final checks: lint clean; `nextest --workspace --no-fail-fast` 929/929 three times; `nix build
+  .#claude-tui .#claude-hub .#claude-notify .#claude-usage .#claude-workflow` built.
