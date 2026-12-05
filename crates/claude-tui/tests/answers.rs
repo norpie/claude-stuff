@@ -21,8 +21,12 @@ async fn pair_with(dir: &Path, hub: &common::TempHub) {
 }
 
 fn mount(dir: &Path) -> Harness {
+    mount_at(dir, HEIGHT)
+}
+
+fn mount_at(dir: &Path, height: u16) -> Harness {
     let dir = dir.to_path_buf();
-    Harness::new(WIDTH, HEIGHT, move || ui::root(dir))
+    Harness::new(WIDTH, height, move || ui::root(dir))
 }
 
 /// Waits until the screen has `needle` (or, with `present` false, no longer has it).
@@ -70,6 +74,18 @@ async fn board_with_question(
     Harness,
     JoinHandle<Value>,
 ) {
+    board_with_question_at(questions, HEIGHT).await
+}
+
+async fn board_with_question_at(
+    questions: Value,
+    height: u16,
+) -> (
+    common::TempHub,
+    tempfile::TempDir,
+    Harness,
+    JoinHandle<Value>,
+) {
     let hub = common::start("testbox").await;
     hub.hello("s1", "/work/alpha", "main").await;
     hub.say("s1", "u1", None, "user", "pick something").await;
@@ -94,7 +110,7 @@ async fn board_with_question(
     .await;
     let dir = tempfile::tempdir().unwrap();
     pair_with(dir.path(), &hub).await;
-    let mut h = mount(dir.path());
+    let mut h = mount_at(dir.path(), height);
     wait_for(&mut h, "alpha", true).await;
     let held = hub.ask("s1", "q1", questions);
     wait_for(&mut h, "1 open question", true).await;
@@ -343,4 +359,53 @@ async fn a_send_that_cannot_go_is_a_toast_and_the_modal_stays() {
     wait_for(&mut h, "Machine offline", true).await;
     assert!(h.screen().contains("Send answer"), "{}", h.screen());
     held.abort();
+}
+
+/// Like `open_panel` on a screen too short to show the question's hint line.
+async fn open_panel_short(h: &mut Harness) {
+    h.type_text("i");
+    wait_for(h, "Inbox", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(h, "Transcript", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(h, "Send answer", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tall_form_scrolls_and_the_button_stays_reachable_on_a_short_screen() {
+    let options: Vec<Value> = (1..=12)
+        .map(|i| json!({"label": format!("Opt{i:02}")}))
+        .collect();
+    let questions = json!([{"question": "Which one?", "header": "Pick", "multi_select": false,
+                            "options": options}]);
+    let (hub, _dir, mut h, held) = board_with_question_at(questions, 16).await;
+    open_panel_short(&mut h).await;
+    assert!(!h.screen().contains("Opt12"), "{}", h.screen());
+    h.type_text(" ");
+    wait_for(&mut h, "(•) Opt01", true).await;
+    h.press(KeyCode::Tab);
+    wait_for(&mut h, "Send answer", true).await;
+    h.press(KeyCode::Enter);
+    let reply = reply_of(held).await;
+    assert_eq!(reply["answers"], json!({"Which one?": "Opt01"}), "{reply}");
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_focus_below_the_fold_scrolls_the_option_into_view() {
+    let options: Vec<Value> = (1..=12)
+        .map(|i| json!({"label": format!("Opt{i:02}")}))
+        .collect();
+    let questions = json!([{"question": "Which one?", "header": "Pick", "multi_select": true,
+                            "options": options}]);
+    let (hub, _dir, mut h, held) = board_with_question_at(questions, 16).await;
+    open_panel_short(&mut h).await;
+    assert!(!h.screen().contains("Opt12"), "{}", h.screen());
+    for _ in 0..11 {
+        h.press(KeyCode::Tab);
+    }
+    wait_for(&mut h, "Opt12", true).await;
+    hub.answered_in_terminal("s1", "q1", json!({})).await;
+    reply_of(held).await;
+    hub.handle.stop().await;
 }

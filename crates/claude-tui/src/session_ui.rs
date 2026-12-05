@@ -15,7 +15,8 @@ use tuidom::style::{Color, FlexGap, Length, Overflow, Style};
 use tuidom_components::{
     Button, ButtonProps, Checkbox, CheckboxProps, ConfirmDialog, ConfirmDialogProps, KeyHint,
     KeyHintProps, Label, LabelProps, LabelTone, Modal, ModalProps, RadioGroup, RadioGroupProps,
-    StatusBar, StatusBarProps, TextArea, TextAreaProps, TextInput, TextInputProps,
+    Scrollable, ScrollableProps, StatusBar, StatusBarProps, TextArea, TextAreaProps, TextInput,
+    TextInputProps,
 };
 use tuidom_ui::{
     Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount, state, untracked, view,
@@ -531,13 +532,31 @@ impl Session {
         });
         view! {
             box {
-                ref: wrapper,
-                style: answer_style(),
-                each _, qi in indexes.get() key = qi {
-                    { {
-                        let (this, key, form) = fields.get().expect("the form is set");
-                        this.question_fields(&key, &form, qi)
-                    } }
+                style: answer_body_style(),
+                Scrollable {
+                    style: answer_scroll(),
+                    box {
+                        ref: wrapper,
+                        style: answer_style(),
+                        on_focus: move |ev| {
+                            let Some(doc) = wrapper.document() else {
+                                return;
+                            };
+                            let container = wrapper
+                                .node()
+                                .and_then(|n| doc.get_node(n))
+                                .and_then(|n| n.parent);
+                            if let Some(container) = container {
+                                nav::reveal(&doc, container, ev.target());
+                            }
+                        },
+                        each _, qi in indexes.get() key = qi {
+                            { {
+                                let (this, key, form) = fields.get().expect("the form is set");
+                                this.question_fields(&key, &form, qi)
+                            } }
+                        },
+                    },
                 },
                 Button {
                     label: "Send answer".to_string(),
@@ -1154,6 +1173,20 @@ fn lines_area() -> Style {
 fn answer_panel() -> Style {
     let mut style = Style::new();
     style.width(Length::Cells(70));
+    style.min_height(Length::Cells(0));
+    style
+}
+
+fn answer_body_style() -> Style {
+    let mut style = Style::new();
+    style.flex_direction(tuidom::style::FlexDirection::Column);
+    style.min_height(Length::Cells(0));
+    style
+}
+
+fn answer_scroll() -> Style {
+    let mut style = Style::new();
+    style.min_height(Length::Cells(0));
     style
 }
 

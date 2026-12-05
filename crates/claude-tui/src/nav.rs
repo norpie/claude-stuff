@@ -66,6 +66,31 @@ pub fn scroll_row_into_view(doc: &Document, frame: NodeId, index: usize) {
     let _ = doc.scroll_to(container, offset.x, u16::try_from(y).unwrap_or(u16::MAX));
 }
 
+/// Scrolls `container` the least that shows `node`, which is inside it. The engine doesn't scroll
+/// a node into view when focus moves onto it.
+pub fn reveal(doc: &Document, container: NodeId, node: NodeId) {
+    let (Some(frame), Some(rect)) = (doc.screen_rect(container), doc.screen_rect(node)) else {
+        return;
+    };
+    let Some(viewport) = doc
+        .get_node(container)
+        .and_then(|n| n.layout)
+        .map(|l| i32::from(l.scrollport.height))
+    else {
+        return;
+    };
+    let top = rect.y - frame.y;
+    let bottom = top + i32::from(rect.height);
+    let dy = if top < 0 {
+        top
+    } else if bottom > viewport {
+        (bottom - viewport).min(top)
+    } else {
+        return;
+    };
+    let _ = doc.scroll_by(container, 0, dy);
+}
+
 /// Whether `node` is `ancestor` or below it.
 pub fn within(doc: &Document, node: NodeId, ancestor: NodeId) -> bool {
     let mut at = Some(node);
