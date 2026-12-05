@@ -287,3 +287,8 @@ Steps 1–6 write code, so a `coder` builds them one step at a time; step 7 is r
   never-says-hello start is Tab Tab Enter (was Enter). New: `j`/`k` between model and agent; the new-folder
   dialog cancelled with Esc keeps the screen's keys (`q` typed in it doesn't leave). Also found: an `each`
   keyed by index reuses its row and its captured text doesn't update, so the head lines are keyed by text.
+- 18:00 Six entries added to `~/repos/tuidom/.plans/ISSUES.md` (entries 4-9): `List`/`Table`/`Tree` don't
+  scroll to an app-written selection and take no other keys; `Scrollable` doesn't follow focus and spatial
+  focus skips clipped nodes; no filtered popup list for an outside input (`FilteredList`, `PopupList`,
+  `fuzzy` crate-private); `FilePicker` local only; `Table`/`Tree` rows can't be styled; `MarkdownView` and
+  `CodeView` can't give lines for an app's own list. Each names the workaround here.
