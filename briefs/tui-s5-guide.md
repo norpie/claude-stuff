@@ -240,3 +240,18 @@ Steps 1–6 write code, so a `coder` builds them one at a time; step 7 is runs a
   reads both hubs on one line; the empty-board test reads the two centered lines. New:
   `a_waiting_row_an_agent_row_and_the_footer_show`. `j`/`k` in the agent tree were already covered by
   `the_tree_lists_agents_and_switching_changes_the_transcript`, which passes through `ListKeys`.
+- 23:48 Step 3 done (a9e01fd): render.rs's pulldown renderer went for `tuidom_components::markdown_lines`
+  (replies, agent reports, report texts); tool input/output stay on `code_lines`; `pulldown-cmark` left
+  `claude-tui`'s dependencies (`claude-app` still uses it). `item_lines` returns every row drawn: a prompt
+  (and a `Command`'s prompt or note) is a `--card` box with a fill row above and below, its text two cells
+  into the fill and wrapped two short of each edge; every other line is indented two cells to that text.
+  The prompt's text is plain foreground (was `--primary`), its header the speaker bold and the time muted.
+  The viewport's gutter is `┃ ` (was `▌ `), `--primary` while the transcript has focus and muted when not.
+  174/174, lint clean. Test changes: render's own Markdown tests (headings, paragraphs, code blocks,
+  lists, task boxes, quotes, rules/tables/html, line width) went with the renderer, since tuidom owns that
+  now; two new ones cover a reply indented as Markdown and no row past the width (ignoring the trailing
+  whitespace tuidom lets a row break after); the prompt test is now the card's four rows; the tool, agent,
+  question and command tests expect the same rows indented by two (a failed tool's target cut two cells
+  sooner); viewport strings `┃   n4 line 1`; `answers.rs` reads `┃` for `▌`. New headless test: the card's
+  fill rows and text offset, a reply's heading bold on the base, the bar's colour following focus. A blank
+  row inside a reply is now the two-cell indent, not empty.
