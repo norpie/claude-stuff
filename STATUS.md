@@ -1,15 +1,15 @@
-# Status (2026-12-05 01:39)
+# Status (2026-12-05 02:26)
 
 ## Finished
 
+- 12-05 02:23 `queue` stage 1: the hub keeps a review queue per project (git remote) on disk; sessions post and read it with the `review` tool (mod 0.10.0), clients mark, reorder and answer; checked on a temp hub (`briefs/done/queue-s1-hub.md`).
 - 12-05 01:15 `global`: Fable is for the strategist and for escalation; `investigator` runs on Opus, `investigator-fable` takes what it can't finish, `strategist-opus` replaces `strategist-fallback` (`plans/global.md`).
 - 12-05 00:15 `global` stage 1: the roles, the spawn hook and `/reflect` are user-level, linked from `claude-config/`; `strategist-fallback` added; `workflow-checkin` and `workflow-lock` packaged (`plans/global.md`).
 - 12-04 20:56 `usage`: the daemon's elsewhere fit walked its scales down; Fable's had reached 1/100 of the right value, so its limit read 99% "elsewhere" and a session's Fable share near 0. Fixed; your forecasts move after the deploy (Fable at reset 56% → 70%) (`briefs/done/usage-fable-scale.md`).
 - 12-04 20:28–20:43 `spend` stages 1–2: the hub works out each session's and agent's share of the weekly limits; the app's session header shows Context and Plan side by side (B), the tree each agent's share, and the usage bars here and in the window an even-pace mark (`briefs/done/spend-s1-data.md`, `spend-s2-app.md`).
 - 12-04 20:27 `notify2` stage 3: Android notifications for questions (answer buttons and a reply field), turn ends and `notify`, with the screen off on the Note20; a bell in the session header watches it (`briefs/done/notify2-s3-app.md`).
-- 12-04 19:52 `polish` item 23: images Claude reads or sends show as thumbnails in the app (`briefs/done/polish-images.md`).
 - 12-04 19:43 `notify2` stage 2: the hub sends notifications (questions, turn ends in watched or phone-prompted sessions, Claude's `notify`) and withdraws them when settled (`briefs/done/notify2-s2-hub.md`).
-- 12-04 18:23–19:15 `polish` items 14–22: repeats show, unreachable hubs, sent commands as events, finished agents fold, busy after a reconnect, `/clear`, thumbnails, abort stops its Bash, End a session; `/compact`'s summary (`briefs/done/polish-app.md`, `polish-hub.md`).
+- 12-04 18:23–19:52 `polish` items 14–23: images as thumbnails, repeats show, unreachable hubs, sent commands as events, finished agents fold, busy after a reconnect, `/clear`, thumbnails, abort stops its Bash, End a session; `/compact`'s summary (`briefs/done/polish-app.md`, `polish-hub.md`).
 - 12-04 01:10–12:21 `polish` items 1–13: the agent tree with context and tokens, projects and resume, images in a prompt, the `/` menu, who each message is from, and smaller fixes (`plans/polish.md`).
 - 12-04 11:01 Reflection on the hub and app session landed with its rules: workers spec stages and hand three or more coding steps to a Sonnet `coder`; usage is held back only against the headroom, not the forecast alone (`reflections/2026-12-03-hub-and-app.md`).
 - 12-04 02:44 `notify2` stage 1: the app holds its hub links in the background with a foreground service and the battery exemption; an hour screen-off on the Note20 with events within a second (`briefs/done/notify2-s1-background.md`).
@@ -21,7 +21,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `queue` stage 1, the hub (`briefs/queue-s1-hub.md`), from 02:00.
+- Workers: `queue` stage 2, the app (`briefs/queue-s2-app.md`), from 02:26.
 
 ## Problems
 
@@ -37,13 +37,15 @@
 
 ## Waiting on you
 
-- Deploy the hub and the usage daemon again for polish 9–23, notify2 stage 2, spend and the scale fix (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service runs 3, 5 and 7. Sessions pick up mod 0.9.0 from this checkout when they start or reload plugins. Until then the app's new parts (thumbnails, End, busy after reconnect, notifications) aren't offered by your hubs, and the usage window has no even-pace mark.
+- Deploy the hub and the usage daemon again for polish 9–23, notify2 stage 2, spend, the scale fix and the queue's hub (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service runs 3, 5 and 7. Sessions pick up mod 0.10.0 from this checkout when they start or reload plugins. Until then the app's new parts (thumbnails, End, busy after reconnect, notifications) aren't offered by your hubs, and the usage window has no even-pace mark.
 - The APK from `main` at 20:43 (notifications, header B) is on your S24 (installed over Wi-Fi). Check: the polish items, notification permission and Do Not Disturb (DND hid them on the Note20), and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off).
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
 - Restart Claude sessions in this repo that started before 12-05 00:11: they hold the old agent definitions, so their workers aren't limited to coder, chore and triage.
 - `global`: add `programs.claude-workflow.enable = true;` beside `services.claude-usage` in `~/repos/nix/hosts/common/optional/claude-usage.nix`, with the next deploy, to put `workflow-checkin` and `workflow-lock` on PATH.
 - `desktop`: Tauri with a web frontend, and Claude's palette (decisions 9–11 in `plans/desktop.md`) are defaults.
+
+- The worktree `.claude/worktrees/approve-import` has uncommitted changes to the install-workflow skill (`approve.py` new); left as it is until you say.
 
 ## Milestones
 
@@ -54,7 +56,7 @@
 - `notify2` notifications through the app: active; stages 1–3 done (S24 checks wait on you), stage 4 next (`plans/notify2.md`)
 - `polish` the app from use: active; items 1–23 done; open bits in its log; item 24 (new session from End) waits for `queue`; otherwise waits on you to call it done or add more (`plans/polish.md`)
 - `spend` expected usage and per-session cost: active; stages 1–2 done; its exit is you reading the figures on the phone and in the window after the deploy (`plans/spend.md`)
-- `queue` review queue in the hub and app: active, stage 1 (hub) in progress (`plans/queue.md`)
+- `queue` review queue in the hub and app: active, stage 1 (hub) done, stage 2 (app) in progress (`plans/queue.md`)
 - `git` read-only git log and diffs in the app: draft, after `queue` (`plans/PLAN.md`)
 - `global` one workflow for every repo: active; stage 1 done but for the deploy, stage 2 (shared rules by import) next (`plans/global.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)

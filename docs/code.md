@@ -55,6 +55,7 @@
   terminal-only commands from the slash list.
   Mod 0.8.0: the `notify` tool (`mcp__hub__notify`), posting to `/mod/notify`. Mod 0.9.0: a tool result's
   `images` (media type and size) in its rows.
+  Mod 0.10.0: the `review` tool (`mcp__hub__review`: post, list, close), posting to `/mod/review`.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
@@ -69,6 +70,10 @@
     `ClientMsg::Watch`/`Opened`, `ServerMsg::Watching`, `NotifyRequest`/`NotifyReply`. Tool images: `Block::ToolResult.images`
     (`ResultImage`: media type, decoded bytes), `ToolImageRef`, `ClientMsg::ToolImage` answered by
     `ServerMsg::Image` with `ImageData.tool`; feature `tool_image`.
+    The review queue: `QueueItem` (`QueueKind`, `QueueProject` with `of(&SessionInfo)` and `normalize_remote`,
+    `QueueLink`, `QueueAnswer`), `QueueList`, `QueueMark`; `ClientMsg::QueueMark`, `QueueOpened`, `QueueAnswer`;
+    `ServerMsg::Queue`, `QueueChanged`, `QueueResult`; `NotificationKind::Review` and `Notification.item_id`;
+    the mod's `ReviewRequest`/`ReviewAction`/`ReviewReply`; feature `queue`.
   - `src/state.rs`: sessions, agents, rows (200 per conversation, deduplicated by uuid), the numbered event
     buffer (2000), liveness sweep; no I/O, every call takes `now_ms`. Each session's standing notifications (`notify`, `opened`;
     raised on a question opened and on a main turn end for devices that `prompted` or `watch`; withdrawn on the
@@ -79,7 +84,9 @@
     last 64 commands (`command`, `take_commands`, `take_command_changes`, `recent_commands`); `sweep` refuses
     ones not taken in 30 s and loses ones taken with no word in 60 s. Each session's last slash command list; `live_sessions`. A turn start reopens an agent that had ended (a resume: `ended_ms` and
     `report_status` cleared, status `running`); a note is refused `agent_gone` only for a final status; a
-    session's end marks its open agents `ended`.
+    session's end marks its open agents `ended`. `review_raise`/`review_withdraw` (a decision's or problem's notification in the
+    posting session, withdrawn on seen, done, answer, close or expiry; `opened` keeps them), `answer_target`
+    (the poster if live, else the project's newest live session), `session_info`.
   - The library's `server` feature (default) gates the daemon, `watch` and the binary; without it the library
     is `protocol`, `pairing` and `client`, and builds for Android.
   - `src/pairing.rs`: the pairing payload (`claude-hub://pair?...`), `Pairing::parse`/`to_uri`, `Fingerprint`.
@@ -92,6 +99,11 @@
     `Handle::stop` closes client connections; each session's transcript path from its hellos (kept after
     it ends), `serve_with_projects` (`serve` uses `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`). `/mod/poll` answers at once with pending commands
     (woken by `commands_ready`); command changes go out on their own broadcast (`publish_commands`).
+    `/mod/review` (post, list, close for the calling session's project); `Shared.queue`/`queue_tx`,
+    `publish_queue` (saves, sends `QueueChanged`; lock order state, then queue); the sweep's `expire_queue`.
+  - `src/server/queue.rs`: the review queue store: items by project and the poster's key, `q<n>` ids, the
+    user's marks (seen, back, done), the last look, answers, lines new since the last seen, 48 h history of
+    cleared items; `queue.json` in the state dir (a corrupt one moved to `queue.json.bad`).
   - `src/server/folders.rs`: folders under the roots: `resolve` (a client's path, each step checked to stay
     under the root), `list` (subfolders with their git state), `create` (one plain name, never over
     anything), `git_state`, `agents` (`.claude/agents/*.md` from the folder up to the root, then the user's).
@@ -121,7 +133,9 @@
     notifications filtered per device, `Watching` after the catch-up; `conversation_file` (a session's or agent's transcript, for history and
     tool images), `ToolImage` on a blocking thread); `roots`, `folder`, `create_folder` (blocking threads)
     and `start`, with start changes forwarded to every client; the usage after the catch-up and on each change, and
-    `usage` answered.
+    `usage` answered. `QueueMark`, `QueueOpened`, `QueueAnswer` (routed as a prompt command `queue-<item>-<ms>`),
+    each but `QueueOpened` answered by `QueueResult`; `Queue` after `Watching` in the catch-up and after a lag,
+    `QueueChanged` forwarded.
   - `src/server/admin.rs`: `/admin/pair`, `/admin/clients`, `/admin/revoke` on the local socket;
     `src/server/ctl.rs` the CLI side of `pair` and `clients` (requests, table, QR text).
   - `src/server/devices.rs`: devices, pairing codes and token rotation; `clients.json`.
@@ -143,7 +157,9 @@
     `mkdir <root> <path>|- <name>`, `start <root> <path>|- [<model>|-] [<agent>]`;
     `lines()` formats messages. Also `projects`, `sessions <root> <path>|-`,
     `resume <root> <path>|- <id> [<model>]`, `slash <session>`, `image <session> <file> [<text>]`, `image-get <session> <path>`, `stop <session>`, `watch <session> [off]`,
-    `opened <session>`, `tool-image <session> <tool_use_id> [<index>] [<agent>]`; it prints notification, withdrawn and standing lines.
+    `opened <session>`, `tool-image <session> <tool_use_id> [<index>] [<agent>]`; it prints notification, withdrawn and standing lines. The
+    queue: `queue`, `item`, `item removed`, `queue opened` and result lines; `seen|back|done <item>`,
+    `queue-opened`, `decide <item> <text>`.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `icons/icon.png` the source of the icons. `tests/fixtures/resumed-agent.jsonl` the mod's hello and batches from a

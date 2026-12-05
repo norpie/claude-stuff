@@ -49,12 +49,12 @@ and Waiting on you.
 
 ## Stages
 
-1. **Hub** (in progress). Items stored on disk in the state dir, keyed by project and the poster's key; the
+1. **Hub** (done). Items stored on disk in the state dir, keyed by project and the poster's key; the
    `review` tool in the mod beside `notify` (post or update an item, list the project's items with their seen
    and answered state and the user's last look); the client protocol for the queue (snapshot, changes, seen,
    to the back, done, answer); answers routed to a live session; notifications for decisions and problems, at any hour.
    Exit: a temp hub survives a restart with its items, and `watch` goes through a queue a session posted.
-2. **App** (not started). The home section with questions first and the queue after it, merged across hubs;
+2. **App** (in progress). The home section with questions first and the queue after it, merged across hubs;
    swipes; the Open list; the 48-hour history; answering a decision, greyed out with a start link when its
    project has no session; quiet hours in the settings, with the one count notification at their end. Exit: checked on the Note20 against a temp hub.
 3. **Notes** (not started). LEAD.md's rules for posting to the queue; STATUS.md cut to milestones and work in
@@ -67,3 +67,5 @@ and Waiting on you.
 - 2026-12-05 01:52 Plan written from PLAN.md's entry and the user's answers (decisions 12–16).
 - 2026-12-05 01:55 Decision 17: quiet hours set on the phone, with a count notification at their end.
 - 2026-12-05 02:00 Stage 1 to a worker (`briefs/queue-s1-hub.md`).
+- 2026-12-05 02:23 Stage 1 landed (`briefs/done/queue-s1-hub.md`), 667 tests on `main`: items in `queue.json`, project by normalised `origin` (else `path:<machine>:<folder>`), mod 0.10.0's `review` tool, the client messages, answers as prompts to the poster or the project's newest live session (`no_session` otherwise), notifications for decisions and problems withdrawn when seen. Checked live on a temp hub with a haiku session, a restart and older peers. Open: no item cap; each hub sees only its own sessions' items; review notifications are lost on a hub restart (items kept); the answer prompt quotes the title Rust-style (to stage 2).
+- 2026-12-05 02:25 Stage 2 to a worker (`briefs/queue-s2-app.md`).
