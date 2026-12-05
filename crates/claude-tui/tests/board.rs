@@ -197,3 +197,33 @@ async fn the_palette_and_help_open_and_the_empty_board_says_so() {
     h.type_text(":");
     assert!(h.screen().contains("Reconnect all"), "{}", h.screen());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_selection_stays_on_its_session_when_a_line_is_added_above() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/beta", "main").await;
+    hub.hello("s2", "/work/gamma", "main").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "gamma", true).await;
+    h.type_text("j");
+    assert!(selected_row(&mut h).unwrap().contains("gamma"));
+
+    // A session that sorts above both takes the first line; the selection stays on gamma.
+    hub.hello("s3", "/work/alpha", "main").await;
+    wait_for(&mut h, "alpha", true).await;
+    let row = selected_row(&mut h).unwrap();
+    assert!(row.contains("gamma"), "{row}\n{}", h.screen());
+    h.type_text("k");
+    assert!(selected_row(&mut h).unwrap().contains("beta"));
+    h.type_text("k");
+    assert!(selected_row(&mut h).unwrap().contains("alpha"));
+
+    // When the selected line goes away the selection falls to the line now at its index.
+    hub.events("s3", json!([{"type": "end", "at_ms": 5}])).await;
+    wait_for(&mut h, "alpha", false).await;
+    assert!(selected_row(&mut h).unwrap().contains("beta"));
+    hub.handle.stop().await;
+}

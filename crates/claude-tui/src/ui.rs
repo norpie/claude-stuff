@@ -11,13 +11,14 @@ use tuidom_components::{
     StatusBar, StatusBarProps, Theme, install_theme,
 };
 use tuidom_ui::{
-    Callback, View, derived, fragment, node_ref, on_cleanup, state, use_document, view,
+    Callback, View, derived, effect, fragment, node_ref, on_cleanup, state, use_document, view,
     virtual_list, virtual_list_ref,
 };
 use unicode_width::UnicodeWidthChar;
 
 use crate::board::{Board, HubStatus, SessionRow, State};
 use crate::hubs::{self, Link};
+use crate::session_ui::Session;
 
 const PROJECT_WIDTH: usize = 16;
 const BRANCH_WIDTH: usize = 18;
@@ -44,6 +45,19 @@ pub struct Line {
     pub agent_id: Option<String>,
     pub text: String,
     pub tone: Tone,
+}
+
+/// What identifies a board line: its hub, session and agent.
+pub type LineKey = (String, String, Option<String>);
+
+impl Line {
+    pub fn key(&self) -> LineKey {
+        (
+            self.hub_id.clone(),
+            self.session_id.clone(),
+            self.agent_id.clone(),
+        )
+    }
 }
 
 /// `text` cut to `width` display cells (with an ellipsis when it was longer) and padded to it.
@@ -210,7 +224,7 @@ fn line_style(tone: Option<Tone>, selected: bool) -> Style {
     style
 }
 
-fn column() -> Style {
+pub(crate) fn column() -> Style {
     let mut style = Style::new();
     style.width(Length::Percent(100.0));
     style.height(Length::Percent(100.0));
@@ -218,7 +232,7 @@ fn column() -> Style {
     style
 }
 
-fn grow() -> Style {
+pub(crate) fn grow() -> Style {
     let mut style = Style::new();
     style.flex_grow(1.0);
     style.flex_basis(Length::Cells(0));
@@ -234,7 +248,7 @@ fn flat() -> Style {
     style
 }
 
-fn fixed() -> Style {
+pub(crate) fn fixed() -> Style {
     let mut style = Style::new();
     style.flex_shrink(0.0);
     style.padding(EdgeInsets::symmetric(1, 0));
@@ -247,13 +261,13 @@ fn strip() -> Style {
     style
 }
 
-fn bold() -> Style {
+pub(crate) fn bold() -> Style {
     let mut style = Style::new();
     style.bold(true);
     style
 }
 
-fn muted() -> Style {
+pub(crate) fn muted() -> Style {
     let mut style = Style::new();
     style.color(Color::var("--muted-foreground"));
     style
@@ -263,6 +277,7 @@ fn commands() -> Vec<MenuItem> {
     vec![
         MenuItem::new("Quit").hint("q"),
         MenuItem::new("Reconnect all"),
+        MenuItem::new("Back to the board").hint("Esc"),
     ]
 }
 
@@ -283,6 +298,18 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("G / End", "last line"),
                 ("Ctrl-d", "half a page down"),
                 ("Ctrl-u", "half a page up"),
+                ("Enter", "open the session or agent"),
+            ]),
+        ),
+        (
+            "Session".to_string(),
+            keys(&[
+                ("Tab  h  l", "switch between agents and transcript"),
+                ("j / k", "next or previous (agent or item)"),
+                ("g / G", "first or last (G follows the end)"),
+                ("Ctrl-d  Ctrl-u", "half a page down or up"),
+                ("Enter  Space", "open or fold a tool call"),
+                ("Esc  q  Backspace", "back to the board"),
             ]),
         ),
         (
@@ -318,14 +345,33 @@ pub fn root(dir: PathBuf) -> View {
     });
 
     let tz = Arc::new(TimeZone::system());
+    let links_for_session = Arc::clone(&links);
+    let session = Session::new(sessions, links_for_session, Arc::clone(&tz));
     let lines = derived({
         let board = shared.clone();
         move || board.read(board_lines)
     });
     let count = derived(move || lines.with(Vec::len));
-    let selected = state(0usize);
-    // The selection is clamped where it is read, so a board that shrinks never leaves it past the end.
-    let sel = derived(move || selected.get().min(count.get().saturating_sub(1)));
+    // The selection is a line's key, so a line added above it doesn't move it onto another row. The
+    // index is where it was last seen, for when its line is gone.
+    let selected_key = state(None::<LineKey>);
+    let last_index = state(0usize);
+    let sel = derived(move || {
+        let key = selected_key.get();
+        let at = lines.with(|l| {
+            key.as_ref()
+                .and_then(|k| l.iter().position(|line| line.key() == *k))
+        });
+        at.unwrap_or_else(|| last_index.get().min(count.get().saturating_sub(1)))
+    });
+    effect(move || {
+        let at = sel.get();
+        let key = lines.with(|l| l.get(at).map(Line::key));
+        last_index.set(at);
+        if key != selected_key.get() {
+            selected_key.set(key);
+        }
+    });
     let hub_ids = derived({
         let board = shared.clone();
         move || board.read(|b| b.hubs().count())
@@ -362,8 +408,13 @@ pub fn root(dir: PathBuf) -> View {
             .map_or(10, |l| usize::from(l.scrollport.height))
             .max(2)
     };
+    let keyed = session.clone();
     doc.on_key_press(doc.root(), move |key| {
         if palette.get() || help.get() || key.edits_input() {
+            return;
+        }
+        if keyed.is_open() {
+            keyed.key(key, palette, help);
             return;
         }
         let n = count.get();
@@ -372,7 +423,10 @@ pub fn root(dir: PathBuf) -> View {
                 return;
             }
             let target = target.clamp(0, n as isize - 1) as usize;
-            selected.set(target);
+            if let Some(key) = lines.with(|l| l.get(target).map(Line::key)) {
+                selected_key.set(Some(key));
+            }
+            last_index.set(target);
             list.scroll_into_view(target);
         };
         let cur = sel.get() as isize;
@@ -394,65 +448,91 @@ pub fn root(dir: PathBuf) -> View {
             KeyCode::Char('k') | KeyCode::Up => go(cur - 1),
             KeyCode::Char('g') | KeyCode::Home => go(0),
             KeyCode::Char('G') | KeyCode::End => go(n as isize - 1),
+            KeyCode::Enter => {
+                if let Some(line) = lines.with(|l| l.get(cur as usize).cloned()) {
+                    keyed.show(&line.hub_id, &line.session_id, line.agent_id);
+                }
+            }
             _ => {}
         }
     })
     .expect("registering the key handler");
 
     let quit_doc = doc.clone();
+    let back = session.clone();
     let run_command = Callback::new(move |i: usize| match i {
         0 => quit_doc.quit(),
-        _ => {
+        1 => {
             for link in links.iter() {
                 link.reconnect();
             }
         }
+        _ => back.back(),
     });
+    let open = session.open;
+    // The arms of the `match` below are rebuilt from `Fn` closures, so the screen is reached through a handle that is `Copy`.
+    let screen = derived({
+        let session = session.clone();
+        move || Some(session.clone())
+    });
+
+    let board_view = move || {
+        view! {
+            box {
+                style: grow(),
+                box {
+                    style: fixed(),
+                    text(title.get()) { style: bold() },
+                },
+                box {
+                    style: strip(),
+                    each _, hub in hub_texts.get() key = hub.clone() {
+                        text(hub.1.clone())
+                    },
+                },
+                box {
+                    style: flat(),
+                    text(header_line()) { style: muted() },
+                },
+                box {
+                    style: grow(),
+                    ref: body,
+                    text(empty.get()) { style: muted() },
+                    { virtual_list(grow(), 1, 4, move || count.get(), move |i| {
+                        view! {
+                            box {
+                                style: line_style(
+                                    lines.with(|l| l.get(i).map(|l| l.tone)),
+                                    sel.get() == i,
+                                ),
+                                text(format!(
+                                    "{}{}",
+                                    if sel.get() == i { "> " } else { "  " },
+                                    lines.with(|l| l.get(i).map(|l| l.text.clone()).unwrap_or_default()),
+                                )),
+                            }
+                        }
+                    }).list_ref(list) },
+                },
+                StatusBar {
+                    left: fragment([
+                        view! { KeyHint { key: "j/k".to_string(), label: "move".to_string() } },
+                        view! { KeyHint { key: "Enter".to_string(), label: "open".to_string() } },
+                        view! { KeyHint { key: ":".to_string(), label: "commands".to_string() } },
+                        view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
+                        view! { KeyHint { key: "q".to_string(), label: "quit".to_string() } },
+                    ]),
+                },
+            }
+        }
+    };
 
     view! {
         box {
             style: column(),
-            box {
-                style: fixed(),
-                text(title.get()) { style: bold() },
-            },
-            box {
-                style: strip(),
-                each _, hub in hub_texts.get() key = hub.clone() {
-                    text(hub.1.clone())
-                },
-            },
-            box {
-                style: flat(),
-                text(header_line()) { style: muted() },
-            },
-            box {
-                style: grow(),
-                ref: body,
-                text(empty.get()) { style: muted() },
-                { virtual_list(grow(), 1, 4, move || count.get(), move |i| {
-                    view! {
-                        box {
-                            style: line_style(
-                                lines.with(|l| l.get(i).map(|l| l.tone)),
-                                sel.get() == i,
-                            ),
-                            text(format!(
-                                "{}{}",
-                                if sel.get() == i { "> " } else { "  " },
-                                lines.with(|l| l.get(i).map(|l| l.text.clone()).unwrap_or_default()),
-                            )),
-                        }
-                    }
-                }).list_ref(list) },
-            },
-            StatusBar {
-                left: fragment([
-                    view! { KeyHint { key: "j/k".to_string(), label: "move".to_string() } },
-                    view! { KeyHint { key: ":".to_string(), label: "commands".to_string() } },
-                    view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-                    view! { KeyHint { key: "q".to_string(), label: "quit".to_string() } },
-                ]),
+            match open.get().is_some() {
+                false => { board_view() },
+                true => { screen.get().expect("the screen handle is set").view() },
             },
             CommandPalette {
                 open: palette,

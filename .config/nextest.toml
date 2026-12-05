@@ -1,0 +1,4 @@
+# A test that hangs fails after two minutes instead of stalling the run.
+[[profile.default.overrides]]
+filter = 'package(claude-tui)'
+slow-timeout = { period = "30s", terminate-after = 4 }

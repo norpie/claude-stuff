@@ -165,6 +165,7 @@ impl SharedBoard {
 pub struct SharedSessions {
     sessions: Arc<Mutex<Sessions>>,
     revision: Signal<u64>,
+    counter: Arc<AtomicU64>,
 }
 
 impl SharedSessions {
@@ -172,15 +173,20 @@ impl SharedSessions {
         SharedSessions {
             sessions: Arc::new(Mutex::new(Sessions::default())),
             revision,
+            counter: Arc::new(AtomicU64::new(0)),
         }
     }
 
-    /// Changes the store; `f` says whether it changed anything a view shows.
+    /// Changes the store; `f` says whether it changed anything a view shows. The lock is let go
+    /// before the revision is set, since setting it runs the screen's readers right here.
     pub fn change<R>(&self, f: impl FnOnce(&mut Sessions) -> (bool, R)) -> R {
-        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        let (changed, out) = f(&mut sessions);
+        let (changed, out) = {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            f(&mut sessions)
+        };
         if changed {
-            self.revision.set(self.revision.get().wrapping_add(1));
+            let n = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
+            self.revision.set(n);
         }
         out
     }

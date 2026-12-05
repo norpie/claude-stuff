@@ -13,6 +13,7 @@ use tokio::net::UnixStream;
 pub struct TempHub {
     pub handle: Handle,
     pub socket: PathBuf,
+    pub dir: PathBuf,
     _dir: tempfile::TempDir,
 }
 
@@ -36,6 +37,7 @@ pub async fn start(machine: &str) -> TempHub {
     TempHub {
         handle,
         socket,
+        dir: dir.path().to_path_buf(),
         _dir: dir,
     }
 }
@@ -82,5 +84,53 @@ impl TempHub {
         let body = json!({"session_id": id, "events": events});
         let (_, reply) = post(&self.socket, "/mod/events", body).await;
         assert_eq!(reply["known"], json!(true));
+    }
+}
+
+/// The session the hub's history fixtures record (its main transcript is `<id>.jsonl`).
+pub const FIXTURE_SESSION: &str = "b974c87d-cfc5-4df4-988b-4dca0231eef1";
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+impl TempHub {
+    /// Copies the hub's recorded session files under this hub's directory; returns the main
+    /// transcript's path.
+    pub fn place_history_fixture(&self) -> PathBuf {
+        let from =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude-hub/tests/fixtures/history");
+        let to = self.dir.join("history");
+        copy_dir(&from, &to);
+        to.join(format!("{FIXTURE_SESSION}.jsonl"))
+    }
+
+    /// A session's first request naming its transcript file, as the mod sends it.
+    pub async fn hello_with_transcript(&self, id: &str, cwd: &str, transcript: &Path) {
+        let body = json!({"session_id": id, "cwd": cwd, "branch": "main",
+                          "mod_version": "0.1.0", "started_ms": 1,
+                          "transcript_path": transcript});
+        let (status, reply) = post(&self.socket, "/mod/hello", body).await;
+        assert_eq!((status, &reply["known"]), (200, &json!(true)));
+    }
+
+    /// A text row of the main conversation (or of `agent`'s).
+    pub async fn say(&self, id: &str, uuid: &str, agent: Option<&str>, role: &str, text: &str) {
+        self.events(
+            id,
+            json!([{"type": "row", "uuid": uuid, "agent_id": agent, "at_ms": 1, "role": role,
+                    "door": if role == "user" { "prompt" } else { "response" },
+                    "blocks": [{"type": "text", "text": text}]}]),
+        )
+        .await;
     }
 }

@@ -331,9 +331,19 @@
     at a time through an item taller than the view), `first`/`last`, `half_down`/`half_up`, `toggle`,
     `wants_older`, `total_lines`, `top_line`, `following`.
   - `src/ui.rs`: the screen: title, hub strip, the board on a `virtual_list` with vim keys, the status bar,
-    the command palette and key help; line formatting as plain functions.
-  - `tests/common/mod.rs`: a temp hub (pairing and mod requests over its socket); `tests/hubs.rs`,
-    `tests/board.rs` (headless `Harness` against one and two temp hubs).
+    the command palette and key help; line formatting as plain functions. The board's selection is a line key
+    (hub, session, agent) with the last index as the fallback; Enter opens the session (or the agent) on the
+    session screen, through a `match` on `Session::open`.
+  - `src/session_ui.rs`: the session screen (`Session`): head line, the agent tree (40 cells) and the
+    transcript pane, each drawn as plain lines of spans over the pane's measured height; the `Viewport` is fed
+    on every store revision, agent switch and resize (a new agent starts a fresh viewport) and asks the hub
+    for older rows through the hub's `Link.outbox` when `wants_older()` and `Older::More`. Keys: Tab/h/l focus,
+    j/k/g/G (tree: switch agent; transcript: viewport), Ctrl-d/u, Enter or Space to expand, Esc/q/Backspace back.
+    Rule: no signal read or write while the store or viewport mutex is held.
+  - `tests/common/mod.rs`: a temp hub (pairing and mod requests over its socket, the hub's history fixtures
+    placed under it); `tests/hubs.rs`, `tests/board.rs` (headless `Harness` against one and two temp hubs),
+    `tests/session.rs` (opening a session, the tree, live rows, tool lines, thinking, history paging).
+  - `.config/nextest.toml`: a `claude-tui` test that hangs is killed after two minutes.
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by
   `wrapGAppsHook3`; `claude-notify.nix`; `claude-hub.nix`, the hub alone; `claude-tui.nix`; all four take
   `cargoLock` from `cargo-lock.nix`, which holds the hash of the tuidom git dependencies), the home-manager modules

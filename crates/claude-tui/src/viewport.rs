@@ -6,7 +6,7 @@
 //! dropped from the front don't move what is on screen.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use claude_transcript::transcript::Item;
 use jiff::tz::TimeZone;
@@ -30,8 +30,14 @@ struct Entry {
     item: Item,
     width: usize,
     expanded: bool,
-    lines: Rc<Vec<Line>>,
+    lines: Arc<Vec<Line>>,
 }
+
+/// The view's closures run on tuidom's threads, so a viewport must be `Send`.
+const _: fn() = || {
+    fn send<T: Send>() {}
+    send::<Viewport>();
+};
 
 pub struct Viewport {
     tz: TimeZone,
@@ -123,7 +129,7 @@ impl Viewport {
                             item,
                             width: text_width,
                             expanded,
-                            lines: Rc::new(lines),
+                            lines: Arc::new(lines),
                         }
                     }
                 }

@@ -1,0 +1,232 @@
+mod common;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use claude_tui::{hubs, ui};
+use serde_json::{Value, json};
+use tuidom::event::KeyCode;
+use tuidom_ui::testing::Harness;
+
+const WIDTH: u16 = 120;
+const HEIGHT: u16 = 30;
+
+async fn pair_with(dir: &Path, hub: &common::TempHub) {
+    drop(
+        hubs::pair(dir, &hub.payload().await, "tui@test")
+            .await
+            .unwrap(),
+    );
+}
+
+fn mount(dir: &Path) -> Harness {
+    let dir = dir.to_path_buf();
+    Harness::new(WIDTH, HEIGHT, move || ui::root(dir))
+}
+
+/// Waits until the screen has `needle` (or, with `present` false, no longer has it).
+async fn wait_for(h: &mut Harness, needle: &str, present: bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let screen = h.screen();
+        if screen.contains(needle) == present {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waiting for {needle:?} to be {}:\n{screen}",
+            if present { "shown" } else { "gone" }
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A paired temp hub with one session `s1` in `/work/alpha` that has a prompt and a reply, and the
+/// screen on the board with it.
+async fn board_with_session() -> (common::TempHub, tempfile::TempDir, Harness) {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    hub.say("s1", "u1", None, "user", "please fix the board")
+        .await;
+    hub.say("s1", "u2", None, "assistant", "the board is fixed")
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "alpha", true).await;
+    (hub, dir, h)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enter_opens_a_session_and_escape_goes_back() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "please fix the board", true).await;
+    wait_for(&mut h, "the board is fixed", true).await;
+    let screen = h.screen();
+    println!("{screen}");
+    assert!(screen.contains("alpha  main  testbox"), "{screen}");
+    assert!(screen.contains("Agents"), "{screen}");
+    assert!(screen.contains("main  idle"), "{screen}");
+    assert!(screen.contains("You"), "{screen}");
+
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "please fix the board", false).await;
+    assert!(h.screen().contains("PROJECT"), "{}", h.screen());
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tree_lists_agents_and_switching_changes_the_transcript() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    hub.events(
+        "s1",
+        json!([{"type": "agent", "id": "a1", "agent_type": "Explore",
+                "description": "look around", "status": "running"}]),
+    )
+    .await;
+    hub.say("s1", "r1", Some("a1"), "assistant", "agent found it")
+        .await;
+    wait_for(&mut h, "look around", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "the board is fixed", true).await;
+    wait_for(&mut h, "Explore  look around  idle", true).await;
+    assert!(!h.screen().contains("agent found it"));
+
+    h.type_text("h");
+    h.type_text("j");
+    wait_for(&mut h, "agent found it", true).await;
+    assert!(!h.screen().contains("the board is fixed"), "{}", h.screen());
+    h.type_text("k");
+    wait_for(&mut h, "the board is fixed", true).await;
+    assert!(!h.screen().contains("agent found it"));
+
+    // An agent is opened straight from its line on the board.
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "PROJECT", true).await;
+    h.type_text("j");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "agent found it", true).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_row_appears_while_the_session_is_open() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "the board is fixed", true).await;
+    hub.say("s1", "u3", None, "assistant", "and now a new reply")
+        .await;
+    wait_for(&mut h, "and now a new reply", true).await;
+    assert!(h.screen().contains("the board is fixed"));
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_line_expands_and_folds() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    hub.events(
+        "s1",
+        json!([
+            {"type": "row", "uuid": "t1", "at_ms": 3, "role": "assistant", "door": "response",
+             "blocks": [{"type": "tool_use", "id": "tool1", "name": "Read",
+                         "input": {"file_path": "/work/alpha/notes.txt"}}]},
+            {"type": "row", "uuid": "t2", "at_ms": 4, "role": "user", "door": "tool-result",
+             "blocks": [{"type": "tool_result", "tool_use_id": "tool1", "is_error": false,
+                         "text": "file contents here"}]}
+        ]),
+    )
+    .await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "notes.txt", true).await;
+    assert!(!h.screen().contains("file contents here"), "{}", h.screen());
+
+    // The tool line is the last item, which is selected.
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "file contents here", true).await;
+    assert!(h.screen().contains("Output"), "{}", h.screen());
+    h.type_text(" ");
+    wait_for(&mut h, "file contents here", false).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn thinking_is_hidden() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    hub.events(
+        "s1",
+        json!([{"type": "row", "uuid": "k1", "at_ms": 3, "role": "assistant",
+                "door": "response", "blocks": [{"type": "thinking"}]}]),
+    )
+    .await;
+    hub.say("s1", "k2", None, "assistant", "after the thinking")
+        .await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "after the thinking", true).await;
+    let screen = h.screen();
+    assert_eq!(
+        screen.to_lowercase().matches("thinking").count(),
+        1,
+        "only the reply's own words:\n{screen}"
+    );
+    let lines: Vec<&str> = screen.lines().collect();
+    let reply = lines
+        .iter()
+        .position(|l| l.contains("after the thinking"))
+        .unwrap();
+    let before = lines
+        .iter()
+        .position(|l| l.contains("the board is fixed"))
+        .unwrap();
+    assert_eq!(
+        reply - before,
+        2,
+        "only a blank line between them:\n{screen}"
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn older_history_is_paged_in_when_scrolling_up() {
+    let hub = common::start("testbox").await;
+    let transcript = hub.place_history_fixture();
+    hub.hello_with_transcript(common::FIXTURE_SESSION, "/work/alpha", &transcript)
+        .await;
+    // Two live rows the transcript file has too: what lies before them is history.
+    let rows: Vec<Value> = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../claude-hub/tests/fixtures/history/live-rows.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let live: Vec<Value> = rows
+        .into_iter()
+        .filter(|r| {
+            r["blocks"][0]["text"].as_str().is_some_and(|t| {
+                t.starts_with("The subagent reports") || t.starts_with("numbers.txt has")
+            })
+        })
+        .map(|mut r| {
+            r["type"] = json!("row");
+            r
+        })
+        .collect();
+    assert_eq!(live.len(), 2);
+    hub.events(common::FIXTURE_SESSION, json!(live)).await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "alpha", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "The subagent reports", true).await;
+    wait_for(&mut h, "Start of the conversation", true).await;
+    wait_for(&mut h, "Think briefly", true).await;
+    // Older pages come in on their own as the top is near, so the first prompt is up there.
+    h.type_text("G");
+    wait_for(&mut h, "The subagent reports", true).await;
+    h.type_text("g");
+    wait_for(&mut h, "Think briefly", true).await;
+    hub.handle.stop().await;
+}
