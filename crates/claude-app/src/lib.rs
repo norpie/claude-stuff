@@ -3,6 +3,7 @@
 
 pub mod board;
 pub mod commands;
+pub mod git;
 pub mod hubs;
 pub mod keepalive;
 pub mod notifications;
