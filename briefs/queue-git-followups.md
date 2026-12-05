@@ -148,3 +148,12 @@ Builders: steps 1 to 5 write code, so a `coder` builds them, resumed per step in
 with me (runs on the phone).
 
 ## Findings
+
+### Step 1 (coder)
+
+`de7e582`: `State.reviews` (hub-wide, cap 32), ids `review-<item>-<updates>`, raised on start for unseen
+decisions and problems (`at_ms` = `updated_ms`), snapshot placement (the poster's session when listed, else
+`Snapshot.notifications`), `watch` prints the hub-level ones as `standing`; test
+`review_notifications_survive_a_hub_restart_with_the_same_ids` (same id after a restart, hub-level until the
+poster's hello, no second raise on that hello, a seen problem not raised). 743 pass, lint clean (coder's
+run). Reviewed.
