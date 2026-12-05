@@ -14,10 +14,11 @@ use crate::client::{self, Client, Credentials, Update};
 use crate::pairing::Pairing;
 use crate::protocol::{
     Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, FolderCreated,
-    FolderListing, HistoryPage, HubInfo, Notification, OpenQuestion, ProjectList, ProjectSessions,
-    PromptImage, Question, QuestionOutcome, QueueItem, QueueKind, QueueMark, ServerMsg,
-    SessionInfo, SessionState, SlashCommandList, SpendInfo, StartInfo, StartOptions, StartStatus,
-    ToolImageRef, UsageInfo,
+    FolderListing, GitCommitInfo, GitDiffRef, GitDiffSource, GitDiffText, GitFile, GitLogPage,
+    GitRefKind, GitStatusInfo, HistoryPage, HubInfo, Notification, OpenQuestion, ProjectList,
+    ProjectSessions, PromptImage, Question, QuestionOutcome, QueueItem, QueueKind, QueueMark,
+    ServerMsg, SessionInfo, SessionState, SlashCommandList, SpendInfo, StartInfo, StartOptions,
+    StartStatus, ToolImageRef, UsageInfo,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -663,6 +664,189 @@ fn history_lines(page: &HistoryPage, tz: &TimeZone) -> Vec<String> {
     out
 }
 
+fn git_target(session_id: &str, agent_id: Option<&str>) -> String {
+    format!("{} {}", short(session_id), agent_id.map_or("main", short))
+}
+
+fn git_refused(what: &str, target: String, reason: &str) -> Vec<String> {
+    vec![format!("git {what} {target} refused: {reason}")]
+}
+
+fn git_head_name(branch: Option<&str>, oid: Option<&str>) -> String {
+    match (branch, oid) {
+        (Some(b), Some(o)) => format!("{b}@{}", &o[..o.len().min(10)]),
+        (Some(b), None) => format!("{b} (no commits)"),
+        (None, Some(o)) => format!("detached@{}", &o[..o.len().min(10)]),
+        (None, None) => "-".to_string(),
+    }
+}
+
+fn git_file_line(f: &GitFile) -> String {
+    let counts = if f.binary {
+        "binary".to_string()
+    } else {
+        match (f.additions, f.deletions) {
+            (Some(a), Some(d)) => format!("+{a} -{d}"),
+            (Some(a), None) => format!("+{a}"),
+            (None, Some(d)) => format!("-{d}"),
+            (None, None) => String::new(),
+        }
+    };
+    let path = match &f.old_path {
+        Some(old) => format!("{old} -> {}", f.path),
+        None => f.path.clone(),
+    };
+    let counts = if counts.is_empty() {
+        counts
+    } else {
+        format!("{counts} ")
+    };
+    format!("{} {counts}{path}", f.status)
+}
+
+fn git_log_lines(page: &GitLogPage, tz: &TimeZone) -> Vec<String> {
+    let target = git_target(&page.session_id, page.agent_id.as_deref());
+    if let Some(reason) = &page.reason {
+        return git_refused("log", target, reason);
+    }
+    let head = page.head.as_ref().map_or("-".to_string(), |h| {
+        git_head_name(h.branch.as_deref(), h.oid.as_deref())
+    });
+    let mut out = vec![format!(
+        "git log {target} {} head {head}: {} commits from {}{}",
+        page.folder.as_deref().unwrap_or("-"),
+        page.commits.len(),
+        page.skip,
+        if page.more { ", more" } else { "" }
+    )];
+    for c in &page.commits {
+        let parents = if c.parents.is_empty() {
+            "-".to_string()
+        } else {
+            c.parents
+                .iter()
+                .map(|p| &p[..p.len().min(7)])
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let refs = if c.refs.is_empty() {
+            String::new()
+        } else {
+            let names: Vec<String> = c
+                .refs
+                .iter()
+                .map(|r| match r.kind {
+                    GitRefKind::Tag => format!("tag:{}", r.name),
+                    _ if r.current => format!("*{}", r.name),
+                    _ => r.name.clone(),
+                })
+                .collect();
+            format!(" [{}]", names.join(", "))
+        };
+        out.push(format!(
+            "{} {parents} {} {}{refs} {}",
+            &c.oid[..c.oid.len().min(10)],
+            clock(c.time_ms, tz, "%Y-%m-%d"),
+            c.author,
+            c.subject
+        ));
+    }
+    out
+}
+
+fn git_commit_lines(info: &GitCommitInfo, tz: &TimeZone) -> Vec<String> {
+    let target = git_target(&info.session_id, info.agent_id.as_deref());
+    let what = format!("commit {}", &info.oid[..info.oid.len().min(10)]);
+    if let Some(reason) = &info.reason {
+        return git_refused(&what, target, reason);
+    }
+    let by = info.commit.as_ref().map_or(String::new(), |c| {
+        format!(" {} {}", c.author, clock(c.time_ms, tz, "%Y-%m-%d %H:%M"))
+    });
+    let mut out = vec![format!(
+        "git {what} {target}{by}: {} files",
+        info.files.len()
+    )];
+    out.extend(info.message.lines().map(|l| format!("  {l}")));
+    out.extend(info.files.iter().map(|f| format!("  {}", git_file_line(f))));
+    if info.files_cut {
+        out.push("  (more files than listed)".to_string());
+    }
+    out
+}
+
+fn git_status_lines(info: &GitStatusInfo) -> Vec<String> {
+    let target = git_target(&info.session_id, info.agent_id.as_deref());
+    if let Some(reason) = &info.reason {
+        return git_refused("status", target, reason);
+    }
+    let mut head = format!(
+        "git status {target} {} {}",
+        info.folder.as_deref().unwrap_or("-"),
+        git_head_name(info.branch.as_deref(), info.oid.as_deref())
+    );
+    if let Some(up) = &info.upstream {
+        head.push_str(&format!(
+            " upstream {up} +{} -{}",
+            info.ahead.unwrap_or(0),
+            info.behind.unwrap_or(0)
+        ));
+    }
+    let mut out = vec![head];
+    for (name, list) in [
+        ("staged", &info.staged),
+        ("unstaged", &info.unstaged),
+        ("untracked", &info.untracked),
+    ] {
+        if list.is_empty() {
+            continue;
+        }
+        out.push(format!("  {name} {}:", list.len()));
+        out.extend(list.iter().map(|f| format!("    {}", git_file_line(f))));
+    }
+    if out.len() == 1 {
+        out.push("  clean".to_string());
+    }
+    if info.files_cut {
+        out.push("  (more files than listed)".to_string());
+    }
+    out
+}
+
+fn git_diff_lines(d: &GitDiffText) -> Vec<String> {
+    let r = &d.diff;
+    let source = match r.source {
+        GitDiffSource::Commit => format!(
+            "commit {}",
+            r.oid.as_deref().map_or("-", |o| &o[..o.len().min(10)])
+        ),
+        GitDiffSource::Staged => "staged".to_string(),
+        GitDiffSource::Unstaged => "unstaged".to_string(),
+        GitDiffSource::Untracked => "untracked".to_string(),
+    };
+    let target = git_target(&r.session_id, r.agent_id.as_deref());
+    let what = format!("diff {source} {}", r.path);
+    if let Some(reason) = &d.reason {
+        return git_refused(&what, target, reason);
+    }
+    let mut out = vec![format!("git {what} {target}")];
+    out.extend(d.text.lines().map(str::to_string));
+    if d.binary {
+        out.push("binary".to_string());
+    } else if d.text.is_empty() {
+        out.push("(empty diff)".to_string());
+    }
+    if d.cut {
+        let shown = d.text.lines().count();
+        out.push(if d.lines > 0 {
+            format!("cut at {shown} of {} lines", d.lines)
+        } else {
+            format!("cut at {shown} lines")
+        });
+    }
+    out
+}
+
 fn queue_state(item: &QueueItem) -> &'static str {
     if item.done_ms.is_some() {
         "done"
@@ -773,10 +957,10 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
                 },
             ..
         } => vec![format!("withdrawn {notification_id} {reason}")],
-        ServerMsg::GitLog(_)
-        | ServerMsg::GitCommit(_)
-        | ServerMsg::GitStatus(_)
-        | ServerMsg::GitDiff(_) => Vec::new(),
+        ServerMsg::GitLog(page) => git_log_lines(page, tz),
+        ServerMsg::GitCommit(info) => git_commit_lines(info, tz),
+        ServerMsg::GitStatus(info) => git_status_lines(info),
+        ServerMsg::GitDiff(d) => git_diff_lines(d),
         ServerMsg::Queue(_) | ServerMsg::QueueChanged { .. } | ServerMsg::QueueResult { .. } => {
             queue_lines(msg, tz)
         }
@@ -862,6 +1046,8 @@ pub struct Known {
     roots: Vec<String>,
     /// The file each `image-get` writes its image to, by the stored path asked for.
     image_out: std::cell::RefCell<BTreeMap<String, String>>,
+    /// The tips and next `skip` of the last `git-log` page of each session and agent, for `more`.
+    git_pages: BTreeMap<(String, Option<String>), (Vec<String>, u32)>,
 }
 
 /// The one id that is `id`, or starts or ends with it.
@@ -889,6 +1075,13 @@ impl Known {
     pub fn note(&mut self, msg: &ServerMsg) {
         match msg {
             ServerMsg::Roots(options) => self.roots = options.roots.clone(),
+            ServerMsg::GitLog(page) if page.reason.is_none() => {
+                let next = page.skip + u32::try_from(page.commits.len()).unwrap_or(u32::MAX);
+                self.git_pages.insert(
+                    (page.session_id.clone(), page.agent_id.clone()),
+                    (page.tips.clone(), next),
+                );
+            }
             ServerMsg::Image(image) => {
                 let out = self.image_out.borrow_mut().remove(&image.path);
                 let bytes = image
@@ -939,6 +1132,9 @@ impl Known {
         let (verb, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         match verb {
             "history" => return Some(self.parse_history(rest)),
+            "git-log" | "git-commit" | "git-status" | "git-diff" => {
+                return Some(self.parse_git(verb, rest));
+            }
             "image" => return Some(self.parse_image(rest, command_id)),
             "slash" => {
                 let session = rest.trim();
@@ -1143,6 +1339,101 @@ impl Known {
             tool_use_id: words[1].to_string(),
             index,
         }))
+    }
+
+    /// The session and agent a git command names; the agent is `main` (or absent) for the session's own.
+    fn git_target(
+        &self,
+        session: &str,
+        agent: Option<&str>,
+    ) -> Result<(String, Option<String>), String> {
+        let session_id = resolve(self.sessions.keys(), session, "session")?;
+        let agent_id = match agent {
+            None | Some("main") | Some("-") => None,
+            Some(agent) => {
+                let agents = self.sessions.get(&session_id);
+                Some(resolve(agents.into_iter().flatten(), agent, "agent")?)
+            }
+        };
+        Ok((session_id, agent_id))
+    }
+
+    fn parse_git(&self, verb: &str, rest: &str) -> Result<ClientMsg, String> {
+        const LOG: &str = "usage: git-log <session> [<agent>|main] [more]";
+        const COMMIT: &str = "usage: git-commit <session> <agent>|main <oid>";
+        const STATUS: &str = "usage: git-status <session> [<agent>|main]";
+        const DIFF: &str = "usage: git-diff <session> <agent>|main <oid>|staged|unstaged|untracked <path> [<old_path>]";
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        match verb {
+            "git-log" => {
+                let more = words.last() == Some(&"more") && words.len() > 1;
+                let words = if more {
+                    &words[..words.len() - 1]
+                } else {
+                    &words[..]
+                };
+                if words.is_empty() || words.len() > 2 {
+                    return Err(LOG.to_string());
+                }
+                let (session_id, agent_id) = self.git_target(words[0], words.get(1).copied())?;
+                let (skip, tips) = if more {
+                    match self.git_pages.get(&(session_id.clone(), agent_id.clone())) {
+                        Some((tips, next)) => (*next, tips.clone()),
+                        None => return Err("no earlier git-log page to continue".to_string()),
+                    }
+                } else {
+                    (0, Vec::new())
+                };
+                Ok(ClientMsg::GitLog {
+                    session_id,
+                    agent_id,
+                    skip,
+                    tips,
+                    limit: None,
+                })
+            }
+            "git-commit" => {
+                let [session, agent, oid] = words.as_slice() else {
+                    return Err(COMMIT.to_string());
+                };
+                let (session_id, agent_id) = self.git_target(session, Some(agent))?;
+                Ok(ClientMsg::GitCommit {
+                    session_id,
+                    agent_id,
+                    oid: (*oid).to_string(),
+                })
+            }
+            "git-status" => {
+                if words.is_empty() || words.len() > 2 {
+                    return Err(STATUS.to_string());
+                }
+                let (session_id, agent_id) = self.git_target(words[0], words.get(1).copied())?;
+                Ok(ClientMsg::GitStatus {
+                    session_id,
+                    agent_id,
+                })
+            }
+            _ => {
+                if !(4..=5).contains(&words.len()) {
+                    return Err(DIFF.to_string());
+                }
+                let (session_id, agent_id) = self.git_target(words[0], Some(words[1]))?;
+                let (source, oid) = match words[2] {
+                    "staged" => (GitDiffSource::Staged, None),
+                    "unstaged" => (GitDiffSource::Unstaged, None),
+                    "untracked" => (GitDiffSource::Untracked, None),
+                    oid => (GitDiffSource::Commit, Some(oid.to_string())),
+                };
+                Ok(ClientMsg::GitDiff(GitDiffRef {
+                    session_id,
+                    agent_id,
+                    source,
+                    oid,
+                    path: words[3].to_string(),
+                    old_path: words.get(4).map(|p| (*p).to_string()),
+                }))
+            }
+        }
     }
 
     fn parse_history(&self, rest: &str) -> Result<ClientMsg, String> {
@@ -2240,6 +2531,338 @@ mod tests {
         assert!(parse("watch cdef on").unwrap_err().contains("usage"));
         assert!(parse("opened").unwrap_err().contains("usage"));
         assert!(parse("opened zz").unwrap_err().contains("no session"));
+    }
+
+    fn git_known() -> Known {
+        let mut known = Known::default();
+        let mut i = info();
+        i.session_id = "0123456789abcdef".into();
+        known.note(&ServerMsg::Event {
+            seq: 1,
+            event: Event::SessionUpdated(i),
+        });
+        known.note(&ServerMsg::Event {
+            seq: 2,
+            event: Event::AgentUpdated {
+                session_id: "0123456789abcdef".into(),
+                agent: agent("agent-wt-1", None, "running", None),
+            },
+        });
+        known
+    }
+
+    fn git_commit_data(oid: &str, parents: &[&str]) -> crate::protocol::GitCommit {
+        crate::protocol::GitCommit {
+            oid: oid.into(),
+            parents: parents.iter().map(|p| (*p).to_string()).collect(),
+            author: "Ann".into(),
+            email: "a@x".into(),
+            time_ms: 1_600_000_000_000,
+            subject: "fix: x".into(),
+            refs: Vec::new(),
+        }
+    }
+
+    fn gfile(status: &str, path: &str, a: Option<u32>, d: Option<u32>) -> GitFile {
+        GitFile {
+            path: path.into(),
+            old_path: None,
+            status: status.into(),
+            additions: a,
+            deletions: d,
+            binary: false,
+        }
+    }
+
+    #[test]
+    fn git_commands_parse_and_resolve() {
+        let mut known = git_known();
+        let parse = |known: &Known, line: &str| known.parse(line, "c1").unwrap();
+        assert_eq!(
+            parse(&known, "git-log cdef"),
+            Ok(ClientMsg::GitLog {
+                session_id: "0123456789abcdef".into(),
+                agent_id: None,
+                skip: 0,
+                tips: vec![],
+                limit: None
+            })
+        );
+        assert!(matches!(
+            parse(&known, "git-log cdef agent-wt"),
+            Ok(ClientMsg::GitLog { agent_id: Some(a), .. }) if a == "agent-wt-1"
+        ));
+        assert!(
+            parse(&known, "git-log cdef more")
+                .unwrap_err()
+                .contains("no earlier")
+        );
+        let mut page = GitLogPage {
+            session_id: "0123456789abcdef".into(),
+            agent_id: None,
+            skip: 0,
+            tips: vec!["t1".into()],
+            folder: None,
+            head: None,
+            commits: vec![git_commit_data("c1", &[]), git_commit_data("c2", &[])],
+            more: true,
+            reason: None,
+        };
+        known.note(&ServerMsg::GitLog(page.clone()));
+        assert_eq!(
+            parse(&known, "git-log cdef main more"),
+            Ok(ClientMsg::GitLog {
+                session_id: "0123456789abcdef".into(),
+                agent_id: None,
+                skip: 2,
+                tips: vec!["t1".into()],
+                limit: None
+            })
+        );
+        page.skip = 2;
+        page.commits.pop();
+        known.note(&ServerMsg::GitLog(page));
+        assert!(matches!(
+            parse(&known, "git-log cdef more"),
+            Ok(ClientMsg::GitLog { skip: 3, .. })
+        ));
+        assert!(matches!(
+            parse(&known, "git-log cdef agent-wt more"),
+            Err(e) if e.contains("no earlier")
+        ));
+        assert_eq!(
+            parse(&known, "git-commit cdef main abc123"),
+            Ok(ClientMsg::GitCommit {
+                session_id: "0123456789abcdef".into(),
+                agent_id: None,
+                oid: "abc123".into()
+            })
+        );
+        assert!(
+            parse(&known, "git-commit cdef abc123")
+                .unwrap_err()
+                .contains("usage")
+        );
+        assert_eq!(
+            parse(&known, "git-status cdef agent-wt"),
+            Ok(ClientMsg::GitStatus {
+                session_id: "0123456789abcdef".into(),
+                agent_id: Some("agent-wt-1".into())
+            })
+        );
+        assert!(parse(&known, "git-status").unwrap_err().contains("usage"));
+        assert!(
+            parse(&known, "git-status zz")
+                .unwrap_err()
+                .contains("no session")
+        );
+        let Ok(ClientMsg::GitDiff(d)) = parse(&known, "git-diff cdef main staged src/a.rs old.rs")
+        else {
+            panic!()
+        };
+        assert_eq!(d.source, GitDiffSource::Staged);
+        assert_eq!(
+            (d.path.as_str(), d.old_path.as_deref()),
+            ("src/a.rs", Some("old.rs"))
+        );
+        let Ok(ClientMsg::GitDiff(d)) = parse(&known, "git-diff cdef agent-wt abc123 a") else {
+            panic!()
+        };
+        assert_eq!(d.source, GitDiffSource::Commit);
+        assert_eq!(d.oid.as_deref(), Some("abc123"));
+        assert_eq!(d.agent_id.as_deref(), Some("agent-wt-1"));
+        assert!(
+            parse(&known, "git-diff cdef main staged")
+                .unwrap_err()
+                .contains("usage")
+        );
+    }
+
+    #[test]
+    fn git_log_lines_show_the_head_commits_refs_and_more() {
+        use crate::protocol::{GitHead, GitRefLabel};
+        let tz = TimeZone::UTC;
+        let mut merge = git_commit_data("0123456789abcdef", &["aaaaaaaaaaaa", "bbbbbbbbbbbb"]);
+        merge.refs = vec![
+            GitRefLabel {
+                name: "main".into(),
+                kind: GitRefKind::Branch,
+                current: true,
+            },
+            GitRefLabel {
+                name: "origin/main".into(),
+                kind: GitRefKind::Remote,
+                current: false,
+            },
+            GitRefLabel {
+                name: "v1".into(),
+                kind: GitRefKind::Tag,
+                current: false,
+            },
+        ];
+        let page = GitLogPage {
+            session_id: "0123456789abcdef".into(),
+            agent_id: Some("agent-wt-1".into()),
+            skip: 0,
+            tips: vec![],
+            folder: Some("/r".into()),
+            head: Some(GitHead {
+                branch: Some("main".into()),
+                oid: Some("0123456789abcdef".into()),
+            }),
+            commits: vec![merge, git_commit_data("fedcba9876543210", &[])],
+            more: true,
+            reason: None,
+        };
+        let out = lines(&ServerMsg::GitLog(page.clone()), T0, &tz);
+        assert_eq!(
+            out,
+            [
+                "git log 01234567 agent-wt /r head main@0123456789: 2 commits from 0, more",
+                "0123456789 aaaaaaa,bbbbbbb 2020-09-13 Ann [*main, origin/main, tag:v1] fix: x",
+                "fedcba9876 - 2020-09-13 Ann fix: x",
+            ]
+        );
+        let refused = GitLogPage {
+            commits: vec![],
+            reason: Some("no_repo".into()),
+            agent_id: None,
+            ..page
+        };
+        assert_eq!(
+            lines(&ServerMsg::GitLog(refused), T0, &tz),
+            ["git log 01234567 main refused: no_repo"]
+        );
+    }
+
+    #[test]
+    fn git_commit_status_and_diff_lines() {
+        let tz = TimeZone::UTC;
+        let mut renamed = gfile("R", "new.rs", Some(3), Some(1));
+        renamed.old_path = Some("old.rs".into());
+        let mut bin = gfile("M", "logo.png", None, None);
+        bin.binary = true;
+        let info = GitCommitInfo {
+            session_id: "0123456789abcdef".into(),
+            agent_id: None,
+            oid: "abcdef0123456789".into(),
+            folder: Some("/r".into()),
+            commit: Some(git_commit_data("abcdef0123456789", &[])),
+            committer: None,
+            committer_time_ms: None,
+            message: "fix: x\n\nbody".into(),
+            files: vec![gfile("M", "a.rs", Some(3), Some(1)), renamed, bin],
+            files_cut: true,
+            reason: None,
+        };
+        assert_eq!(
+            lines(&ServerMsg::GitCommit(info.clone()), T0, &tz),
+            [
+                "git commit abcdef0123 01234567 main Ann 2020-09-13 12:26: 3 files",
+                "  fix: x",
+                "  ",
+                "  body",
+                "  M +3 -1 a.rs",
+                "  R +3 -1 old.rs -> new.rs",
+                "  M binary logo.png",
+                "  (more files than listed)",
+            ]
+        );
+        let refused = GitCommitInfo {
+            reason: Some("unknown_commit".into()),
+            ..info
+        };
+        assert_eq!(
+            lines(&ServerMsg::GitCommit(refused), T0, &tz)[0],
+            "git commit abcdef0123 01234567 main refused: unknown_commit"
+        );
+
+        let status = GitStatusInfo {
+            session_id: "0123456789abcdef".into(),
+            agent_id: None,
+            folder: Some("/r".into()),
+            branch: Some("main".into()),
+            oid: Some("abcdef0123456789".into()),
+            upstream: Some("origin/main".into()),
+            ahead: Some(2),
+            behind: Some(0),
+            staged: vec![gfile("A", "s.rs", Some(1), Some(0))],
+            unstaged: vec![],
+            untracked: vec![gfile("A", "u.txt", Some(4), None)],
+            files_cut: false,
+            reason: None,
+        };
+        assert_eq!(
+            lines(&ServerMsg::GitStatus(status.clone()), T0, &tz),
+            [
+                "git status 01234567 main /r main@abcdef0123 upstream origin/main +2 -0",
+                "  staged 1:",
+                "    A +1 -0 s.rs",
+                "  untracked 1:",
+                "    A +4 u.txt",
+            ]
+        );
+        let clean = GitStatusInfo {
+            staged: vec![],
+            untracked: vec![],
+            upstream: None,
+            branch: None,
+            ..status.clone()
+        };
+        assert_eq!(
+            lines(&ServerMsg::GitStatus(clean), T0, &tz),
+            ["git status 01234567 main /r detached@abcdef0123", "  clean"]
+        );
+        let refused = GitStatusInfo {
+            reason: Some("no_folder".into()),
+            ..status
+        };
+        assert_eq!(
+            lines(&ServerMsg::GitStatus(refused), T0, &tz),
+            ["git status 01234567 main refused: no_folder"]
+        );
+
+        let diff = GitDiffText {
+            diff: GitDiffRef {
+                session_id: "0123456789abcdef".into(),
+                agent_id: Some("agent-wt-1".into()),
+                source: GitDiffSource::Unstaged,
+                oid: None,
+                path: "a.rs".into(),
+                old_path: None,
+            },
+            folder: None,
+            text: "@@ -1 +1 @@\n-a\n+b\n".into(),
+            lines: 2500,
+            cut: true,
+            binary: false,
+            reason: None,
+        };
+        assert_eq!(
+            lines(&ServerMsg::GitDiff(diff.clone()), T0, &tz),
+            [
+                "git diff unstaged a.rs 01234567 agent-wt",
+                "@@ -1 +1 @@",
+                "-a",
+                "+b",
+                "cut at 3 of 2500 lines",
+            ]
+        );
+        let binary = GitDiffText {
+            text: String::new(),
+            cut: false,
+            binary: true,
+            ..diff.clone()
+        };
+        assert_eq!(lines(&ServerMsg::GitDiff(binary), T0, &tz)[1], "binary");
+        let refused = GitDiffText {
+            reason: Some("not_found".into()),
+            ..diff
+        };
+        assert_eq!(
+            lines(&ServerMsg::GitDiff(refused), T0, &tz),
+            ["git diff unstaged a.rs 01234567 agent-wt refused: not_found"]
+        );
     }
 
     fn queue_item(id: &str, kind: QueueKind) -> QueueItem {
