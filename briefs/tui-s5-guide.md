@@ -201,3 +201,15 @@ Steps 1–6 write code, so a `coder` builds them one at a time; step 7 is runs a
   paired as device `tui-s5` (`4976d38e`) into `/tmp/tui-s5-run/hubs`, to revoke after. The user's
   `tui@jupiter` (`c99a1384`) and their running claude-tui (pid 931258) are left alone. Scratch folder
   `~/repos/tui-s5-scratch`; private tmux server `-L tui-s5`. No shared-device setting is changed.
+- 23:01-23:07 **Before run** (the `main` build, 160x45, `CLAUDE_TUI_LOG=/tmp/tui-s5-run/before.log`): `n`,
+  `N tui-s5-scratch` (toast `Made …`), `G` and `k` ×8 to reach it, Enter, `s`, Right Right (sonnet), Ctrl-s:
+  the session opened. A prompt asking for a heading, a markdown list, a rust block, an agent running `date`
+  and an `AskUserQuestion`; the inbox listed it, Enter Enter opened the answer modal, Down Down picked
+  `Blue`, Tab Enter sent it, `answer.txt` held `Blue`. `/con` showed the popover menu, `E` the dialog (`n`
+  closed it), `P` from the board the projects table, `E` `y` ended the session. Captures in
+  `/tmp/tui-s5-run/cap/before-*.txt` (board, start-browse, start-newfolder, start-form, transcript, inbox,
+  answer, slash, confirm, projects). The log stayed empty: the inline-flush warning (ISSUES 3) didn't fire
+  this time. Seen in passing: `P` inside a session does nothing (a board key), and `G` after answering left
+  the transcript on `line 1/34` (focus wasn't on the transcript). claude's exited shell is left in window 1
+  of the hub's `claude-hub` tmux session, its only window; it isn't closed, since closing it ends that
+  session (stage 4's mistake), and goes to the lead at the end.
