@@ -65,12 +65,12 @@ Proposed by the lead, 2026-12-05.
    - [x] dialogs, answer form, `/` menu
    - [x] start screen, project list, inbox, board
    - [x] agent tree, transcript markdown, toasts
-5. **tuidom's fixes and its guide** (in progress, `briefs/tui-s5-guide.md`). The pin moved past tuidom's fixes
+5. **tuidom's fixes and its guide** (done). The pin moved past tuidom's fixes
    for stage 4's gaps, each workaround replaced by the fixed component, every screen restyled to tuidom's
    `docs/look-and-feel.md`. Added 12-05 at the user's word. Exit: no stage 4 workaround left, each screen
    checked against the guide, nothing from stages 3–4 lost.
-   - [ ] pin moved, workarounds replaced
-   - [ ] screens to the guide
+   - [x] pin moved, workarounds replaced
+   - [x] screens to the guide
 6. **The rest of the app.** The review queue, notifications, the git view, usage and spend. Exit: nothing the
    user does in the app is missing from the TUI.
 7. **A day through the TUI.** The user works through it alone for a day, and what's missing or wrong is fixed
@@ -80,11 +80,12 @@ Proposed by the lead, 2026-12-05.
 
 - The hub neither reports nor answers claude's exit dialog ("background work is running"), so `E` can leave a
   session lost (`briefs/done/tui-s3-acting.md`).
-- tuidom's issues 3–9 are fixed upstream (9794e12) and it has a look-and-feel guide
-  (`~/repos/tuidom/docs/look-and-feel.md`); the TUI is still pinned at b1bd033 with stage 4's workarounds
-  (`nav.rs` scrolling by node layout, its own folder browser, board rows off `Table`, its own transcript
-  markdown and `/` ranking). `Split`'s divider being a Tab stop is intended (it's how the handle is reached to
-  resize).
+- tuidom gaps from stage 5, filed in its ISSUES.md: `Suggestions` takes no Tab or Ctrl-n/p (so the `/` menu
+  lost them); `FilePicker` hides its selection (so `N` and `s` act on the root), has no detail field and can't
+  refresh; its `loading…` row takes the first selection; `Table` columns can't grow (the board's name is fixed
+  at 30); the guide doesn't cover a transcript with selectable items.
+- Seen once each in stage 5 and not again: Enter on an inbox question did nothing (focus suspected); the
+  session screen hung mid-build with 43 tests timing out (none in nine full runs since).
 
 ## Log
 
@@ -145,4 +146,12 @@ Proposed by the lead, 2026-12-05.
 - 2026-12-05 22:53 The user fixed tuidom's issues 3–9 (9794e12, on GitHub) and added a
   look-and-feel guide; `Split`'s Tab stop is intended.
 - 2026-12-05 22:55 Stage 5 added (tuidom's fixes and its guide) before the rest of the app, so the new
-  views are built to the guide; worker started (`briefs/tui-s5-guide.md`).
+  views are built to the guide; worker started (`briefs/done/tui-s5-guide.md`).
+- 2026-12-06 00:28 Stage 5 landed (bbf3e00, `briefs/done/tui-s5-guide.md`): tuidom pinned at 9794e12, all six stage 4
+  workarounds replaced (`ListKeys` for vim keys, tuidom's scroll-to-focus, the `/` menu on `Suggestions` with
+  Enter to complete, `FilePicker` over the hub, the board a `Table` with toned rows, transcript markdown from
+  `markdown_lines` with prompt cards), and every screen to the look-and-feel guide (titles, count lines,
+  centred empty panes, short footer hints, a session sidebar, a growing prompt box, a grouped palette). 931/931
+  on `main`, lint clean, the five nix packages build. Real run as `tui-s5@jupiter` (revoked), captures before
+  and after in the brief; a cut-off sidebar line found and fixed. Two exited scratch windows left in the
+  `claude-hub` tmux session.
