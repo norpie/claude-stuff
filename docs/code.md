@@ -55,7 +55,8 @@
   terminal-only commands from the slash list.
   Mod 0.8.0: the `notify` tool (`mcp__hub__notify`), posting to `/mod/notify`. Mod 0.9.0: a tool result's
   `images` (media type and size) in its rows.
-  Mod 0.10.0: the `review` tool (`mcp__hub__review`: post, list, close), posting to `/mod/review`.
+  Mod 0.10.0: the `review` tool (`mcp__hub__review`: post, list, close), posting to `/mod/review`. Mod 0.11.0: each agent's
+  `cwd` from `$.agent.list()`.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
@@ -74,6 +75,10 @@
     `QueueLink`, `QueueAnswer`), `QueueList`, `QueueMark`; `ClientMsg::QueueMark`, `QueueOpened`, `QueueAnswer`;
     `ServerMsg::Queue`, `QueueChanged`, `QueueResult`; `NotificationKind::Review` and `Notification.item_id`;
     the mod's `ReviewRequest`/`ReviewAction`/`ReviewReply`; feature `queue`.
+    Git: `AgentInfo.cwd` (the agent's own folder, a worktree's when it has one); `ClientMsg::GitLog`/`GitCommit`/
+    `GitStatus`/`GitDiff(GitDiffRef)` answered by `ServerMsg::GitLog(GitLogPage)`, `GitCommit(GitCommitInfo)`,
+    `GitStatus(GitStatusInfo)`, `GitDiff(GitDiffText)`; `GitCommit`, `GitRefLabel` (`GitRefKind`), `GitHead`,
+    `GitFile`, `GitDiffSource`; feature `git`.
   - `src/state.rs`: sessions, agents, rows (200 per conversation, deduplicated by uuid), the numbered event
     buffer (2000), liveness sweep; no I/O, every call takes `now_ms`. Each session's standing notifications (`notify`, `opened`;
     raised on a question opened and on a main turn end for devices that `prompted` or `watch`; withdrawn on the
@@ -86,7 +91,8 @@
     `report_status` cleared, status `running`); a note is refused `agent_gone` only for a final status; a
     session's end marks its open agents `ended`. `review_raise`/`review_withdraw` (a decision's or problem's notification in the
     posting session, withdrawn on seen, done, answer, close or expiry; `opened` keeps them), `answer_target`
-    (the poster if live, else the project's newest live session), `session_info`.
+    (the poster if live, else the project's newest live session), `session_info`. `merge_agent` keeps an agent's last `cwd`;
+    `git_folder` (the session's or agent's cwd, or `unknown_session`/`unknown_agent`/`no_folder`).
   - The library's `server` feature (default) gates the daemon, `watch` and the binary; without it the library
     is `protocol`, `pairing` and `client`, and builds for Android.
   - `src/pairing.rs`: the pairing payload (`claude-hub://pair?...`), `Pairing::parse`/`to_uri`, `Fingerprint`.
@@ -104,6 +110,12 @@
   - `src/server/queue.rs`: the review queue store: items by project and the poster's key, `q<n>` ids, the
     user's marks (seen, back, done), the last look, answers, lines new since the last seen, 48 h history of
     cleared items; `queue.json` in the state dir (a corrupt one moved to `queue.json.bad`).
+  - `src/server/git.rs`: read-only git: `run` (byte cap, 10 s limit, `GIT_OPTIONAL_LOCKS=0`, literal pathspecs,
+    config overrides), `top`, `log` (tips: HEAD, local branches and their upstreams; later pages from the first
+    page's tips and `skip`), `commit` (files against the first parent or the empty tree), `status` (porcelain
+    v2), `diff` (commit, staged, unstaged, untracked after an `ls-files` check; cut at 2000 lines or 512 KB);
+    pure parsers `parse_log`, `parse_refs`, `parse_show`, `parse_name_status`, `parse_numstat`,
+    `parse_status_v2`, `cut_diff`.
   - `src/server/folders.rs`: folders under the roots: `resolve` (a client's path, each step checked to stay
     under the root), `list` (subfolders with their git state), `create` (one plain name, never over
     anything), `git_state`, `agents` (`.claude/agents/*.md` from the folder up to the root, then the user's).
@@ -135,7 +147,8 @@
     and `start`, with start changes forwarded to every client; the usage after the catch-up and on each change, and
     `usage` answered. `QueueMark`, `QueueOpened`, `QueueAnswer` (routed as a prompt command `queue-<item>-<ms>`),
     each but `QueueOpened` answered by `QueueResult`; `Queue` after `Watching` in the catch-up and after a lag,
-    `QueueChanged` forwarded.
+    `QueueChanged` forwarded. The four git messages on blocking threads (`git_read`: the folder from the state, then
+    `git::top`).
   - `src/server/admin.rs`: `/admin/pair`, `/admin/clients`, `/admin/revoke` on the local socket;
     `src/server/ctl.rs` the CLI side of `pair` and `clients` (requests, table, QR text).
   - `src/server/devices.rs`: devices, pairing codes and token rotation; `clients.json`.
@@ -159,7 +172,8 @@
     `resume <root> <path>|- <id> [<model>]`, `slash <session>`, `image <session> <file> [<text>]`, `image-get <session> <path>`, `stop <session>`, `watch <session> [off]`,
     `opened <session>`, `tool-image <session> <tool_use_id> [<index>] [<agent>]`; it prints notification, withdrawn and standing lines. The
     queue: `queue`, `item`, `item removed`, `queue opened` and result lines; `seen|back|done <item>`,
-    `queue-opened`, `decide <item> <text>`.
+    `queue-opened`, `decide <item> <text>`. Git: `git-log <session> [<agent>|main] [more]`, `git-commit`, `git-status`,
+    `git-diff <session> <agent>|main <oid>|staged|unstaged|untracked <path> [<old_path>]`.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `icons/icon.png` the source of the icons. `icons/logo.py` writes `logo.svg` (square tile),

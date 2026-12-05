@@ -32,11 +32,11 @@ tree (branches and merges drawn), with each commit's diff viewable, and the unco
 
 ## Stages
 
-1. **Hub** (not started). The agent's folder from the mod (cwd, worktree), git reading on a blocking thread
+1. **Hub** (done). The agent's folder from the mod (cwd, worktree), git reading on a blocking thread
    (log with parents and refs, paged; a commit's files and a file's diff; the working tree's status and its
    diffs), client messages and replies, the limits, `watch` commands. Exit: `watch` pages a real repo's log,
    reads a commit's and an uncommitted diff, for a session and for an agent in a worktree, on a temp hub.
-2. **App** (not started). A page swiped to from the chat (and from an agent's transcript), the commit graph
+2. **App** (in progress). A page swiped to from the chat (and from an agent's transcript), the commit graph
    with branches and merges drawn, a commit's files and diffs, the uncommitted changes. Exit: the plan's exit,
    on the Note20 against a temp hub; then the user on the S24.
 
@@ -45,3 +45,5 @@ tree (branches and merges drawn), with each commit's diff viewable, and the unco
 ## Log
 
 - 2026-12-05 03:15 Plan written from PLAN.md's entry and the user's decisions; 5–7 are defaults.
+- 2026-12-05 03:30 Stage 1 landed (`briefs/done/git-s1-hub.md`), 722 tests on `main`: mod 0.11.0 sends each agent's cwd (a worktree agent's is its worktree); `server/git.rs` reads the log (200 a page, parents and labels, later pages by the first page's tips and `skip`), a commit's files, the working tree's status, and one file's diff (cut at 2000 lines or 512 KB, binaries listed); four client messages with refusals; `watch` commands. Checked live on a temp hub with a haiku session and an agent in a worktree. Open: the 10 s limit not hit in a test; `watch git-diff` can't name a path with spaces; a merge seen only in unit tests.
+- 2026-12-05 03:31 Stage 2 to a worker (`briefs/git-s2-app.md`).

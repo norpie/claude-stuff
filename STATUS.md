@@ -1,7 +1,8 @@
-# Status (2026-12-05 03:20)
+# Status (2026-12-05 03:31)
 
 ## Finished
 
+- 12-05 03:30 `git` stage 1: the hub reads a session's or agent's repo read-only (log as a graph, commits, uncommitted changes, diffs); mod 0.11.0 sends agents' folders (`briefs/done/git-s1-hub.md`).
 - 12-05 03:20 `polish` 24–25: End + new ends a session and starts a new one in its folder; a new logo (nine rays and two necked worker splotches, white on terracotta) for the launcher and the home title; yours to accept by eye (`briefs/done/polish-end-logo/7-launcher-icon.png`).
 - 12-05 02:57 `queue` stage 2: the app's home has a review section under the questions (swipe right seen, left to the back), an Open list, 48 h history, answers to decisions, review notifications and quiet hours on the phone (23:00–08:00); checked on the Note20 (`briefs/done/queue-s2-app.md`).
 - 12-05 02:23 `queue` stage 1: the hub keeps a review queue per project (git remote) on disk; sessions post and read it with the `review` tool (mod 0.10.0), clients mark, reorder and answer; checked on a temp hub (`briefs/done/queue-s1-hub.md`).
@@ -23,7 +24,7 @@
 ## In progress
 
 - Lead: nothing running.
-- Workers: `git` stage 1, the hub (`briefs/git-s1-hub.md`), from 03:16.
+- Workers: `git` stage 2, the app (`briefs/git-s2-app.md`), from 03:31.
 
 ## Problems
 
@@ -39,7 +40,7 @@
 
 ## Waiting on you
 
-- Deploy the hub and the usage daemon again for polish 9–23, notify2 stage 2, spend, the scale fix and the queue's hub (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service runs 3, 5 and 7. Sessions pick up mod 0.10.0 from this checkout when they start or reload plugins. Until then the app's new parts (thumbnails, End, busy after reconnect, notifications) aren't offered by your hubs, and the usage window has no even-pace mark.
+- Deploy the hub and the usage daemon again for polish 9–23, notify2 stage 2, spend, the scale fix, the queue's hub and git reading (push, `nix flake update claude-stuff` in `~/repos/nix`, switch both machines); your service runs 3, 5 and 7. Sessions pick up mod 0.11.0 from this checkout when they start or reload plugins. Until then the app's new parts (thumbnails, End, busy after reconnect, notifications) aren't offered by your hubs, and the usage window has no even-pace mark.
 - The APK from `main` at 02:58 (the review queue; before it, notifications and header B) is on your S24 (installed over Wi-Fi). The queue shows once your hubs are deployed. The 03:20 APK (End + new, the new logo) didn't install: the S24 refused adb at 03:14; I'll try again later, or install `target/claude-app.apk` with `claude-app-install`. Check: the polish items, notification permission and Do Not Disturb (DND hid them on the Note20), and the notify2 checks in `briefs/done/notify2-s1-background.md` ("What the user should check on the S24": the battery prompt, no crash on start, a while screen-off).
 - `notify2` decisions 1, 3–5 (the exit, what notifies, withdrawal, `claude-notify`'s fate) are defaults.
 - Decision 9 in `plans/usage.md` is a default you may change.
@@ -61,7 +62,7 @@
 - `polish` the app from use: active; items 1–23 done; open bits in its log; items 1–25 done; the logo waits on your look; waits on you to call it done or add more (`plans/polish.md`)
 - `spend` expected usage and per-session cost: active; stages 1–2 done; its exit is you reading the figures on the phone and in the window after the deploy (`plans/spend.md`)
 - `queue` review queue in the hub and app: active, stages 1–2 (hub, app) done; stage 3 (notes) waits on the deploy (`plans/queue.md`)
-- `git` read-only git log and diffs in the app: active, stage 1 (hub) in progress; decisions 5–7 defaults (`plans/git.md`)
+- `git` read-only git log and diffs in the app: active, stage 1 (hub) done, stage 2 (app) in progress; decisions 5–7 defaults (`plans/git.md`)
 - `global` one workflow for every repo: active; stage 1 done but for the deploy, stage 2 (shared rules by import) next (`plans/global.md`)
 - `tui` orchestrating TUI: draft, ready to plan now `hub` is closed (`plans/PLAN.md`)
 - `notify` notifications to the phone: closed 11-30 (`plans/notify.md`)
