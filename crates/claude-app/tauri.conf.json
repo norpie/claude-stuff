@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Claude",
+  "productName": "Code Remote",
   "mainBinaryName": "claude-app",
   "version": "0.1.0",
   "identifier": "local.claude.app",
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Claude",
+        "title": "Code Remote",
         "width": 420,
         "height": 820
       }
