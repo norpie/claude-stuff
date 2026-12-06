@@ -350,3 +350,31 @@ async fn the_queue_fits_80_columns() {
         "a line is wider than the screen:\n{screen}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worktrees_item_is_named_by_its_repository_as_the_board_names_it() {
+    for width in [80u16, 120] {
+        let hub = common::start("testbox").await;
+        hub.hello_runs_commands(
+            "wt",
+            "/work/alpha/.claude/worktrees/agent-x1",
+            "worktree-agent-x1",
+        )
+        .await;
+        hub.review_post("wt", "k1", "done", "From the worktree", json!({}))
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        pair_with(dir.path(), &hub).await;
+        let mut h = mount(dir.path(), width);
+        open_queue(&mut h).await;
+        wait_for(&mut h, "From the", true).await;
+        let screen = h.screen();
+        eprintln!("{width} columns:\n{screen}");
+        let row = screen
+            .lines()
+            .find(|l| l.contains("From the"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(row.contains("alpha"), "{row:?}");
+        assert!(!screen.contains("agent-x1"), "{screen}");
+    }
+}

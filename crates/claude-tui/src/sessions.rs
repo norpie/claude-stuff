@@ -263,7 +263,21 @@ impl Sessions {
                 queue: &h.queue,
             })
             .collect();
-        queue::view(&sources, now_ms)
+        let mut view = queue::view(&sources, now_ms);
+        // The hub names a project by its remote or its folder, a worktree's own folder included;
+        // the board and the notifications name it by its repository's folder, as here.
+        for it in view
+            .unseen
+            .iter_mut()
+            .chain(&mut view.open)
+            .chain(&mut view.history)
+        {
+            let name = project_name(None, &it.item.project.path);
+            if !name.is_empty() {
+                it.project_name = name;
+            }
+        }
+        view
     }
 
     /// Marks a queue item: it applies to the view at once, and the message is for the caller to
