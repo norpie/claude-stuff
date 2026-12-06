@@ -354,8 +354,14 @@
   - `src/inbox_ui.rs`: the inbox screen (`Inbox`: a `Table` of open questions across hubs, `columns`,
     `cell_text`; Enter opens it in its transcript through `Session::show_question`), `age_text`,
     `questions_text` (the board title's count).
-  - `src/slash_menu.rs`: pure; the `/` menu: `query_of` (the text after `/` while it has no space) and `item` (a
-    command as a `MenuItem`, `/name` with the description as its hint). tuidom's `Suggestions` ranks them.
+  - `src/slash_menu.rs`: pure; the `/` menu: `query_of` (the text after `/` while it has no space) and
+    `items_for(commands, query, box_width)` (each command as a `MenuItem`, `/name` with the first line of its
+    description and its origin as the hint, every hint cut with `…` or padded to one width so the list is
+    the box's width and the hints start in one column; `Suggestions` right-aligns hints and has no width
+    limit, tuidom ISSUES). tuidom's `Suggestions` ranks them.
+  - `src/footer.rs`: pure; `fit_footer(facts, hints, ranks, width)`: the best-ranked key hints that fit (at
+    least two), drawn in their order, and the left facts dropped from the end, then cut with `…`, for the
+    room left (`StatusBar` doesn't fit its content, tuidom ISSUES).
   - `src/prompt_ui.rs`: `PromptBox`: the box's text, a draft per hub, session and agent (`switch`), `send_text`
     (a prompt, or a note on an agent) and `act` (any action: `sending_command`, `Links::send`, `command_not_sent`;
     ids `tui-<ms>-<n>`; a send that can't go sets `error`, shown as the `TextArea`'s error until the next edit),
@@ -379,18 +385,18 @@
     lists the past sessions in another (`past_columns`, `past_cells`; `live` opens, another resumes through
     `Starter::send_start`), `n` opens the start form in that folder.
   - `src/render.rs`: pure; an `Item` as styled lines at a width (`item_lines(item, width, expanded, tz)`, every
-    row the viewport draws, no blank line before or after): a prompt (or a prompt or note from elsewhere) is a
+    row the transcript pane draws, no blank line before or after): a prompt (or a prompt or note from elsewhere) is a
     `--card` box with a fill row above and below and its text two cells in; everything else is indented two
     cells to that text. Replies and reports are tuidom's `markdown_lines`; tool input and output are
     `code_lines`. Wrapping breaks long words and counts wide glyphs. Colours are theme variables.
-  - `src/viewport.rs`: pure; the scroll and selection over one conversation's items (`Viewport`): lines per item
-    cached by id (reused while item, width and expanded flag are equal) with a blank line between items, the top
-    either `Bottom` (follows) or an anchor (item id, line) so prepended or trimmed rows don't move the view.
-    `set_items`, `set_size`, `visible(focused)` (2-cell gutter, `┃ ` on the selected item, `--primary` while
-    the pane has focus, muted otherwise), `down`/`up` (by item, a line at a time through an item taller than
-    the view), `first`/`last`, `half_down`/`half_up`, `toggle`, `wants_older`, `total_lines`, `top_line`,
-    `following`. `up` leaves following; `select_id` selects an item and puts it at the top (leaving
-    following); `reveal_selected` brings the selected item on screen.
+  - `src/transcript_pane.rs`: pure; one conversation's items for the transcript pane (`Pane`): lines per item
+    at the width less the 2-cell `GUTTER` (reused while item, width and expanded flag are equal; `version`
+    bumped when rebuilt), each item's first row with a blank row between items, `rows()` (`Row`: id,
+    version, lines) for the view, the selection and expansion. The scroll offset itself is tuidom's: the key
+    moves take `(offset, height)` and return the offset to scroll to (`down`/`up` by item, a row at a time
+    through an item taller than the view; `first`/`last`, `half_down`/`half_up`, `select_id`,
+    `reveal_selected`); `toggle`, `wants_older`, `max_offset`, `total_lines`; `anchor_at(offset) -> Anchor`
+    (item id, rows into it) and `offset_of(&Anchor)` for keeping the place when rows change above.
   - `src/ui.rs`: the screen, inside a `Toaster`, laid out as tuidom's look-and-feel guide's app shell
     (`main_column`: padding `1 2 0 2`, a row between groups; `centered` empty panes): `claude-tui` and a
     `FactLine` of counts, the hubs' `FactLine` (`hub_text`, `hub_tone`), the board on a `Table` (`columns`,
@@ -404,15 +410,24 @@
   - `src/session_ui.rs`: the session screen (`Session`): a sidebar on `--card` (the session's name, a `FactLine`
     of project, branch, machine and state, `Agents` and the agent `Tree`: ids `main` and agent ids, kept
     expanded, ended agents muted; its `selected` and `agent` follow each other), and the main column: the
-    transcript pane (a focusable box drawn as plain lines of spans over its measured height), the prompt
-    `TextArea` (one row growing to six, Enter sends while the `/` menu is closed, a `FactLine` footer) with
-    `Suggestions` for the `/` menu (Enter completes or sends), and a footer (where the view is at the left,
-    hints by focus at the right). Three focus stops, Tab between them, `h`/`l` to the tree or transcript,
-    `Pane` following the document's focus. The `Viewport` is fed on every store revision, agent switch and
-    resize (a new agent starts a fresh viewport) and asks the hub for older rows through the hub's
-    `Link.outbox` when `wants_older()` and `Older::More`. Keys: j/k/g/G (tree: the `Tree`'s through
-    `ListKeys`; transcript: viewport), Ctrl-d/u, Enter or Space to expand, Esc/q/Backspace back. Rule: no
-    signal read or write while the store or viewport mutex is held. Enter or `a` on an open question opens the
+    transcript pane (the focusable box is a tuidom scroll container: a keyed `each` over the pane's
+    rows by `id:version`, each item a column of one-row lines with its gutter as one style binding (an
+    `accent_bar` in `--primary` when selected and focused, muted unfocused), `gap: 1 0`, a `WhenScrolling`
+    bar, `scroll_follow_end` bound to `following`; the wheel, PageUp/PageDown and the bar are tuidom's), the prompt
+    `TextArea` (one row growing to six, Enter sends while the `/` menu is closed, a `FactLine` footer, its bar
+    kept on unfocused through `style`) with
+    `Suggestions` for the `/` menu (Enter completes or sends), and a footer touching the box (where the view is at
+    the left, hints by focus at the right, fitted by `footer.rs` to the column's width; the column has
+    `min_width: 0` so long facts can't widen it). Three focus stops, Tab between them, `h`/`l` to the tree or transcript,
+    `Pane` following the document's focus. The `Pane` is fed on every store revision, agent switch and
+    resize (a new agent starts a fresh one); while not following, `keep_place` scrolls to where the item
+    at the top before the change now is (tuidom has no scroll anchoring, ISSUES; this is the one place to
+    remove when it does). `on_scroll` sets the offset, `following` (at the model's end, not the layout's,
+    since a clamped scroll reports the old end) and asks the hub for older rows through the hub's
+    `Link.outbox` when `wants_older` and `Older::More`. Keys: j/k/g/G (tree: the `Tree`'s through
+    `ListKeys`; transcript: the pane's moves, then `scroll_to`), Ctrl-d/u; `k`, `g`, Ctrl-u and an inbox
+    selection stop following, `G` and a move down to the end follow; Enter or Space to expand,
+    Esc/q/Backspace back. Rule: no signal read or write while the store or pane mutex is held. Enter or `a` on an open question opens the
     answer `Modal` (`RadioGroup` or `Checkbox`es per question, a `TextInput` for `Other`, in a `Scrollable`;
     hints at the left, `Cancel` and `Send answer` at the right; `on_submit` sends); the form is kept per
     question while the session is open, and the modal closes itself when the question is no longer open.
@@ -424,7 +439,9 @@
     `tests/answers.rs` (the inbox and answering single, multi and `Other`, and a question settled elsewhere),
     `tests/starts.rs` (folders, a made folder, a start reaching ready and opening, a failed start, resume and a live
     past session; a hub with the fake tmux from `claude-hub`'s tests, `start_with_starts`), `tests/prompts.rs` (prompts, notes, the `/` menu, stop, clear, end, `o` after a clear, against a mod that runs
-    commands and holds `/mod/poll`).
+    commands and holds `/mod/poll`), `tests/look.rs` (at 80 and 120 columns: the box against the footer and its
+    bar, the `/` menu's column and width, whole footer hints; the transcript's wheel, following, `k`, a
+    history page above keeping the top row, item heights against the model, and timing for 900 lines).
   - `.config/nextest.toml`: a `claude-tui` test that hangs is killed after two minutes.
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by
   `wrapGAppsHook3`; `claude-notify.nix`; `claude-hub.nix`, the hub alone; `claude-tui.nix`; all four take
