@@ -190,3 +190,15 @@ diff and check, file tuidom's gaps, keep the notes and do step 8's runs.
   4: the screen shows a mark at once (pending), and the test read the hub's list before the mark arrived. Test
   now waits for the hub (up to 10 s); 231/231 three times. The `look` flake stays unexplained: seen only under
   the coder's parallel builds, not here; watched in the final runs.
+- 02:04 Step 4 done (be0d08d `Screens::close` for the palette arms, 6b303af the inbox's focus on a late table
+  with `tests/inbox.rs` failing before, 4d3a13e the notifications screen and `w`; cherry-picked, the coder had
+  based them on 4657774). `notices_ui.rs`: a `Table` newest first, Enter on a question opens the session with the
+  answer modal, turn/notify open the session (whose `Opened` withdraws it), review opens the queue item. `w`
+  sends `Watch`; the sidebar says `watched`; footer hint `w watch` ranked last. No board count: questions and
+  review items are counted already. Hub rule: a turn end notifies devices that prompted since the last end plus
+  those watching. Side effect of `Screens::close`: the palette's Inbox and Board now close the start screen too,
+  which stops following a start (fixed in step 5's batch: closing without forgetting the start).
+- The `look` flake found: it failed here once in four (240/241, `/tmp/tui-s6-abwork/look-3.log`). The two
+  screens it compares differ only in the tool line, `◌ … running` then `✓`: the test waited for the call's row
+  and the result row landed between the two captures. A test race, not the pane. It now waits for `✓ Read`;
+  241/241 six times in a row.
