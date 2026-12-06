@@ -96,6 +96,16 @@ async fn removing_a_hub_drops_its_sessions_and_its_file() {
     h.press(KeyCode::Enter);
     common::wait_toast(&mut h, "Paired with beta").await;
     assert_eq!(saved(dir.path()), 2);
+    // The toast can come before beta's row: `j` on a one-row table would leave alpha selected.
+    let start = std::time::Instant::now();
+    while h.screen().matches("│ connected").count() < 2 {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "{}",
+            h.screen()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     // beta sorts after alpha.
     h.type_text("jx");
     wait_for(&mut h, "Remove beta?", true).await;
