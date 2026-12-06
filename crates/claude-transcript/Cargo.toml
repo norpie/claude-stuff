@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 claude-hub = { path = "../claude-hub", default-features = false }
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

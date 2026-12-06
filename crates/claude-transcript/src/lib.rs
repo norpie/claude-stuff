@@ -2,9 +2,12 @@
 //! commands, and where a command stands. Shared by the phone app and the terminal client.
 
 pub mod commands;
+pub mod git;
+pub mod queue;
 pub mod slash;
 pub mod starts;
 pub mod transcript;
+pub mod usage;
 
 use claude_hub::protocol::CommandStatus;
 use serde::Serialize;
