@@ -478,14 +478,19 @@ fn spend_fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude-usage/tests/fixtures/spend")
 }
 
-/// The fixture's `state.json` read at now: its times moved to now (the reset three days on),
+/// The fixture's weekly reset; its transcripts' rows sit in the week before it, one just outside.
+const FIXTURE_RESET: &str = "2026-12-09T23:00:00Z";
+
+/// Hours from now to the reset that `fixture_state` sets.
+const RESET_IN_HOURS: i64 = 3 * 24 + 21;
+
+/// The fixture's `state.json` read at `now`: its times moved to now (the reset three days on),
 /// and the scales raised so the fixture session's share is above the hub's rounding.
-fn fixture_state() -> Value {
-    use jiff::{SignedDuration, Timestamp};
+fn fixture_state(now: jiff::Timestamp) -> Value {
+    use jiff::SignedDuration;
     let mut state: Value =
         serde_json::from_slice(&std::fs::read(spend_fixtures().join("state.json")).unwrap())
             .unwrap();
-    let now = Timestamp::now();
     let at = |hours: i64| {
         Value::String(
             now.checked_add(SignedDuration::from_hours(hours))
@@ -498,15 +503,32 @@ fn fixture_state() -> Value {
     }
     state["snapshot"]["fetched_at"] = at(0);
     for limit in state["snapshot"]["limits"].as_array_mut().unwrap() {
-        limit["resets_at"] = at(3 * 24 + 21);
+        limit["resets_at"] = at(RESET_IN_HOURS);
     }
     for key in ["weekly_all", "weekly_scoped:Fable"] {
-        state["forecasts"][key]["resets_at"] = at(3 * 24 + 21);
+        state["forecasts"][key]["resets_at"] = at(RESET_IN_HOURS);
     }
     for (key, scale) in [("weekly_all", 100.0), ("weekly_scoped:Fable", 50.0)] {
         state["forecasts"][key]["scale"] = scale.into();
     }
     state
+}
+
+/// Copies a fixture transcript with each row's `timestamp` moved by `shift`, so the rows keep
+/// their place in the week `fixture_state` sets, whatever the date.
+fn copy_shifted(from: &Path, to: &Path, shift: jiff::SignedDuration) {
+    let mut out = String::new();
+    for line in std::fs::read_to_string(from).unwrap().lines() {
+        let mut row: Value = serde_json::from_str(line).unwrap();
+        if let Some(at) = row["timestamp"].as_str() {
+            let at: jiff::Timestamp = at.parse().unwrap();
+            row["timestamp"] = Value::String(at.checked_add(shift).unwrap().to_string());
+        }
+        out.push_str(&row.to_string());
+        out.push('\n');
+    }
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::write(to, out).unwrap();
 }
 
 /// A hub that reads the usage of a daemon directory holding the fixture's `state.json`, and
@@ -520,14 +542,20 @@ pub async fn start_with_usage(machine: &str) -> (TempHub, PathBuf) {
     let usage = dir.path().join("usage");
     std::fs::create_dir_all(&usage).unwrap();
     claude_usage::store::Store::open(&usage.join("usage.db")).unwrap();
-    std::fs::write(usage.join("state.json"), fixture_state().to_string()).unwrap();
+    let now = jiff::Timestamp::now();
+    std::fs::write(usage.join("state.json"), fixture_state(now).to_string()).unwrap();
+    let reset = now
+        .checked_add(jiff::SignedDuration::from_hours(RESET_IN_HOURS))
+        .unwrap();
+    let shift = reset.duration_since(FIXTURE_RESET.parse().unwrap());
     let project = dir.path().join("projects/p");
-    copy_dir(&spend_fixtures().join("session"), &project.join("session"));
-    std::fs::copy(
-        spend_fixtures().join("session.jsonl"),
-        project.join("session.jsonl"),
-    )
-    .unwrap();
+    for file in [
+        "session.jsonl",
+        "session/subagents/agent-a1.jsonl",
+        "session/subagents/agent-a2.jsonl",
+    ] {
+        copy_shifted(&spend_fixtures().join(file), &project.join(file), shift);
+    }
 
     let socket = dir.path().join("mod.sock");
     let config = Config {
