@@ -108,3 +108,7 @@ Built by me, without a coder: each step is a small change in one or two files, a
 - tuidom ISSUES.md: "A keyed `each` with two items under one key draws only one of them" (appended,
   uncommitted there).
 - Step 8 (c401d69): `docs/code.md`.
+- Final checks at a27d287 (`/tmp/tui-look/final.txt`): lint clean; workspace 1048/1048 three times (the
+  one slow test is `the_place_stays_whole_with_the_box_focused`, ~33 s); the five nix packages build
+  (claude-tui `/nix/store/nqbnnddj3f8k6v8davphm2zsfm5m7sim-claude-tui-0.1.0`). No real run: every fix is
+  seen by the headless tests. Nothing left running.
