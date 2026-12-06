@@ -185,3 +185,8 @@ diff and check, file tuidom's gaps, keep the notes and do step 8's runs.
 - The `look` flake (`item_heights_match_the_model_before_and_after_a_tool_expands`): the coder saw it fail in
   3 of 6 full `claude-tui` runs, never alone. A/B running: `main` at a6e4263 (`/tmp/tui-s6-ab`) against
   4657774 (`/tmp/tui-s6-abB`), four full runs each, alternating; logs in `/tmp/tui-s6-abwork/`.
+- 02:00 A/B result (`/tmp/tui-s6-abwork/summary.txt`): the `look` test passed in all 8 runs (4 on a6e4263, 4 on
+  4657774); a6e4263 201/201 four times. 4657774 failed `queue::s_marks_a_note_seen_and_it_moves_to_history` in 3 of
+  4: the screen shows a mark at once (pending), and the test read the hub's list before the mark arrived. Test
+  now waits for the hub (up to 10 s); 231/231 three times. The `look` flake stays unexplained: seen only under
+  the coder's parallel builds, not here; watched in the final runs.
