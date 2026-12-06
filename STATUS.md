@@ -1,11 +1,10 @@
-# Status (2026-12-06 02:52)
+# Status (2026-12-06 03:20)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- Lead: supervising overnight (the user asleep).
-- Worker: `tui` stage 6's small look faults (`briefs/tui-s6-look.md`), from 02:52.
+- Lead: idle; the overnight `tui` work is landed and in the queue.
 
 ## Next
 

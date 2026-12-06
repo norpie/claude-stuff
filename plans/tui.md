@@ -189,3 +189,10 @@ Proposed by the lead, 2026-12-05.
   `claude-transcript` (pure move). The inbox's Enter that did nothing once was the table not taking focus,
   fixed. 1037/1037 on `main`, lint clean, nix builds (`git` added to claude-tui's check inputs). Real run
   read-only on the real hub, actions on a temp hub, device revoked. Small look faults sent back to the worker.
+- 2026-12-06 03:20 Look faults from 5b and 6 landed (345a901, `briefs/done/tui-s6-look.md`): the sidebar keeps the
+  state and cuts the rest by rank, the usage screen's doubled machine and missing blank row (two blocks shared
+  an `each` key), the queue names projects as the board does (the app and hub still use the hub's
+  remote-based name), a second device's pair default names its folder, the Hubs table fits 80 columns, a
+  branch tip draws `│╱●`, the footer keeps the place fact whole and measures display width. The `/` menu's
+  edge was right already (test added). 1048/1048 on `main`, lint clean, nix builds. tuidom: duplicate `each`
+  keys draw one item silently (filed). Overnight work done; stage 7 and stage 3's exit are the user's.
