@@ -47,6 +47,8 @@ async fn open_session(width: u16) -> (common::TempHub, tempfile::TempDir, Harnes
         "s1",
         &[
             ("ping", "Pings", false),
+            ("forty", "0123456789 0123456789 0123456789 012345", false),
+            ("long", &"abcdefghij ".repeat(30), false),
             (
                 "claude-api",
                 "Build apps\nTRIGGER when: code imports sdk",
@@ -91,16 +93,50 @@ async fn the_box_touches_the_footer_and_keeps_its_bar_unfocused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_multi_line_description_stays_on_one_menu_row() {
-    for width in [80, 120] {
+async fn the_slash_menu_lines_up_inside_the_box_and_the_screen() {
+    for width in [80u16, 120] {
         let (_hub, _dir, mut h) = open_session(width).await;
         h.type_text("i");
         h.type_text("/");
         wait_for(&mut h, "/claude-api", true).await;
         let screen = h.screen();
         eprintln!("{width} columns, menu open:\n{screen}");
-        let row = screen.lines().find(|l| l.contains("/claude-api")).unwrap();
-        assert!(width < 120 || row.contains("Build apps"), "{screen}");
+        let box_row = screen
+            .lines()
+            .rfind(|l| l.contains("┃  /"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        let box_left = box_row.chars().position(|c| c == '┃').unwrap();
+        let mut starts = Vec::new();
+        for (name, first) in [
+            ("/ping", "Pings"),
+            ("/forty", "0123456789"),
+            ("/long", "abcdefghij"),
+            ("/claude-api", "Build apps"),
+        ] {
+            let row = screen
+                .lines()
+                .find(|l| l.contains(name))
+                .unwrap_or_else(|| panic!("no {name}:\n{screen}"));
+            let chars: Vec<char> = row.chars().collect();
+            assert!(chars.len() <= usize::from(width), "{row:?}");
+            let label = row.find(name).unwrap();
+            assert_eq!(
+                row[..label].chars().count(),
+                box_left + 1,
+                "the list is not at the box's left edge: {row:?}"
+            );
+            let at = row
+                .find(first)
+                .unwrap_or_else(|| panic!("no {first:?} in {row:?}"));
+            starts.push(row[..at].chars().count());
+            if name == "/long" {
+                assert!(row.trim_end().ends_with('…'), "{row:?}");
+            }
+        }
+        assert!(
+            starts.windows(2).all(|w| w[0] == w[1]),
+            "{starts:?}\n{screen}"
+        );
         assert!(!screen.contains("TRIGGER"), "{screen}");
     }
 }

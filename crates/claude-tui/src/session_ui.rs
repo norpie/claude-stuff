@@ -16,8 +16,8 @@ use tuidom::style::{
 };
 use tuidom_components::{
     Button, ButtonProps, ButtonVariant, Checkbox, CheckboxProps, ConfirmDialog, ConfirmDialogProps,
-    Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, MenuItem,
-    Modal, ModalProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps, StatusBar,
+    Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, Modal,
+    ModalProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps, StatusBar,
     StatusBarProps, Suggestions, SuggestionsProps, TextArea, TextAreaProps, TextInput,
     TextInputProps, Tree, TreeNode, TreeProps, accent_bar,
 };
@@ -33,6 +33,7 @@ use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
 use crate::sessions::{Head, TreeRow};
+use crate::slash_menu::items_for;
 use crate::toasts::Toasts;
 use crate::ui::{bold, cell, grow, main_column, no_padding, state_word};
 use crate::viewport::Viewport;
@@ -780,14 +781,6 @@ impl Session {
         facts
     }
 
-    /// The `/` menu's rows, when the commands are known.
-    fn menu_items(menu: &Menu) -> Vec<MenuItem> {
-        match menu {
-            Menu::Items(list) => list.iter().map(crate::slash_menu::item).collect(),
-            _ => Vec::new(),
-        }
-    }
-
     /// A menu row was picked: `/name ` goes in the box, or the command is sent when the box
     /// already holds exactly `/name`.
     fn choose_command(&self, menu: &Menu, at: usize) {
@@ -1102,7 +1095,6 @@ impl Session {
                 }
             })
         };
-        let menu_items = derived(move || menu.with(Session::menu_items));
         let query = derived(move || {
             let typed = text.get();
             if menu.with(|m| *m == Menu::Hidden) {
@@ -1110,6 +1102,15 @@ impl Session {
             } else {
                 typed
             }
+        });
+        let main_width = state(0u16);
+        let menu_items = derived(move || {
+            let typed = query.get();
+            let width = usize::from(main_width.get());
+            menu.with(|m| match m {
+                Menu::Items(list) => items_for(list, &typed, width),
+                _ => Vec::new(),
+            })
         });
         let menu_open = derived(move || {
             menu.with(|m| matches!(m, Menu::Items(_)))
@@ -1138,7 +1139,6 @@ impl Session {
                 0
             }
         });
-        let main_width = state(0u16);
         let footer = derived(move || {
             let (hints, ranks) = hints(bar_kind.get());
             let width = match main_width.get() {
