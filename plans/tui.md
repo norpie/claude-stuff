@@ -71,7 +71,7 @@ Proposed by the lead, 2026-12-05.
    checked against the guide, nothing from stages 3–4 lost.
    - [x] pin moved, workarounds replaced
    - [x] screens to the guide
-6. **The rest of the app** (in progress, `briefs/tui-s6-rest.md`). The review queue, notifications, the git view, usage and spend. Exit: nothing the
+6. **The rest of the app** (done). The review queue, notifications, the git view, usage and spend. Exit: nothing the
    user does in the app is missing from the TUI.
 7. **A day through the TUI.** The user works through it alone for a day, and what's missing or wrong is fixed
    as in `polish`. Exit: decision 1.
@@ -89,7 +89,10 @@ Proposed by the lead, 2026-12-05.
   scroll anchoring (`Session::keep_place` holds the view when history pages in), `Suggestions` hints have no
   width cap (the `/` menu pads and cuts its descriptions), `StatusBar` doesn't shrink (`footer.rs` drops
   hints by rank), `TextArea`'s bar shows only on focus (styled on through its `style` prop).
-- Seen once each in stage 5 and not again: Enter on an inbox question did nothing (focus suspected); the
+- tuidom gaps from stage 6: `Table` cells are plain text (the git graph is one colour), no reached-the-end
+  signal (the git log pages in when the selection nears the end), and a `match` on a derived rebuilds on every
+  input change even when the value is the same (`memo::settled` holds each screen's value until it changes).
+- Seen once in stage 5 and not again: the
   session screen hung mid-build with 43 tests timing out (none in nine full runs since).
 
 ## Log
@@ -178,3 +181,11 @@ Proposed by the lead, 2026-12-05.
   descriptions in one column. Wheel tick 1.7 ms at 1,200 rows (release); the user's longest session is 2,435
   rows. 959/959 on `main`, lint clean, nix builds. Real run as `tui-s5b@jupiter` (revoked). Small things open
   in the brief (80-column place fact cut, menu rows 2 cells short, footer counts chars not width).
+- 2026-12-06 02:52 Stage 6 landed (9260af7, `briefs/done/tui-s6-rest.md`): the review queue (`R`: tabs, seen,
+  back, done, decisions answered), notifications (`N`, opening a question or a queue item; opening a session
+  sends `Opened` as the app does), `w` watch, the git view (`L`: log with lanes, paging, commit, diff, changes),
+  usage and spend (`U`, and the sidebar's Context and Plan), a Hubs screen (`H`: pair, remove, reconnect).
+  Settings skipped: quiet hours hold only Android posts. The app's queue, usage and git rules moved to
+  `claude-transcript` (pure move). The inbox's Enter that did nothing once was the table not taking focus,
+  fixed. 1037/1037 on `main`, lint clean, nix builds (`git` added to claude-tui's check inputs). Real run
+  read-only on the real hub, actions on a temp hub, device revoked. Small look faults sent back to the worker.
