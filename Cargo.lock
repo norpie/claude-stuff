@@ -649,6 +649,7 @@ dependencies = [
  "clap",
  "claude-hub",
  "claude-transcript",
+ "claude-usage",
  "jiff 0.2.46",
  "serde_json",
  "tempfile",

@@ -472,3 +472,113 @@ pub async fn wait_toast(h: &mut Harness, needle: &str) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
+
+/// The usage fixtures of the usage crate: a session's transcript and the daemon's `state.json`.
+fn spend_fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude-usage/tests/fixtures/spend")
+}
+
+/// The fixture's `state.json` read at now: its times moved to now (the reset three days on),
+/// and the scales raised so the fixture session's share is above the hub's rounding.
+fn fixture_state() -> Value {
+    use jiff::{SignedDuration, Timestamp};
+    let mut state: Value =
+        serde_json::from_slice(&std::fs::read(spend_fixtures().join("state.json")).unwrap())
+            .unwrap();
+    let now = Timestamp::now();
+    let at = |hours: i64| {
+        Value::String(
+            now.checked_add(SignedDuration::from_hours(hours))
+                .unwrap()
+                .to_string(),
+        )
+    };
+    for key in ["fetched_at", "last_attempt_at", "next_poll_at"] {
+        state[key] = at(0);
+    }
+    state["snapshot"]["fetched_at"] = at(0);
+    for limit in state["snapshot"]["limits"].as_array_mut().unwrap() {
+        limit["resets_at"] = at(3 * 24 + 21);
+    }
+    for key in ["weekly_all", "weekly_scoped:Fable"] {
+        state["forecasts"][key]["resets_at"] = at(3 * 24 + 21);
+    }
+    for (key, scale) in [("weekly_all", 100.0), ("weekly_scoped:Fable", 50.0)] {
+        state["forecasts"][key]["scale"] = scale.into();
+    }
+    state
+}
+
+/// A hub that reads the usage of a daemon directory holding the fixture's `state.json`, and
+/// the transcript of the fixture session `session` to work its spend out from. Returns the
+/// transcript's path for the session's hello.
+pub async fn start_with_usage(machine: &str) -> (TempHub, PathBuf) {
+    use claude_hub::server::usage::UsageConfig;
+    use claude_hub::server::{Options, serve_with};
+
+    let dir = tempfile::tempdir().unwrap();
+    let usage = dir.path().join("usage");
+    std::fs::create_dir_all(&usage).unwrap();
+    claude_usage::store::Store::open(&usage.join("usage.db")).unwrap();
+    std::fs::write(usage.join("state.json"), fixture_state().to_string()).unwrap();
+    let project = dir.path().join("projects/p");
+    copy_dir(&spend_fixtures().join("session"), &project.join("session"));
+    std::fs::copy(
+        spend_fixtures().join("session.jsonl"),
+        project.join("session.jsonl"),
+    )
+    .unwrap();
+
+    let socket = dir.path().join("mod.sock");
+    let config = Config {
+        socket: socket.clone(),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        machine: machine.into(),
+        poll_hold: Duration::from_millis(200),
+        state_dir: dir.path().join("state"),
+        addresses: vec!["127.0.0.1".into()],
+        pair_ttl: Duration::from_secs(300),
+        refuse_delay: Duration::from_millis(20),
+        first_message_timeout: Duration::from_millis(300),
+    };
+    let handle = serve_with(
+        config,
+        Options {
+            projects_dir: Some(dir.path().join("projects")),
+            start: Default::default(),
+            usage: UsageConfig {
+                dir: Some(usage),
+                spend_every: Duration::from_millis(100),
+                ..UsageConfig::default()
+            },
+            images_dir: None,
+        },
+    )
+    .await
+    .unwrap();
+    let transcript = project.join("session.jsonl");
+    (
+        TempHub {
+            handle,
+            socket,
+            dir: dir.path().to_path_buf(),
+            root: PathBuf::new(),
+            tools: PathBuf::new(),
+            _dir: dir,
+        },
+        transcript,
+    )
+}
+
+impl TempHub {
+    /// Sets a session's context, as the mod's batch does.
+    pub async fn context(&self, id: &str, tokens: u64, window: u64, autocompact_at: Option<u64>) {
+        let mut ctx = json!({"tokens": tokens, "window": window});
+        if let Some(at) = autocompact_at {
+            ctx["autocompact_at"] = json!(at);
+        }
+        let body = json!({"session_id": id, "events": [], "context": ctx});
+        let (_, reply) = post(&self.socket, "/mod/events", body).await;
+        assert_eq!(reply["known"], json!(true));
+    }
+}

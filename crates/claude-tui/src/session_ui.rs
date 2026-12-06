@@ -917,6 +917,29 @@ impl Session {
         }
     }
 
+    /// The sidebar's context and plan lines for the shown conversation; empty without the figures.
+    fn figure_lines(&self) -> (Vec<String>, Vec<String>) {
+        self.sessions.revision().get();
+        let Some(t) = self.open.get() else {
+            return (Vec::new(), Vec::new());
+        };
+        let agent = self.agent.get();
+        let f = self
+            .sessions
+            .read(|s| s.figures(&t.hub_id, &t.session_id, agent.as_deref()));
+        let context = f
+            .context
+            .as_ref()
+            .map(crate::usage_text::context_lines)
+            .unwrap_or_default();
+        let plan = f
+            .spend
+            .as_ref()
+            .map(|sp| crate::usage_text::plan_lines(&sp.own, &sp.total, f.has_agents))
+            .unwrap_or_default();
+        (context, plan)
+    }
+
     /// Whether the session waits on the user.
     fn main_waiting(&self) -> bool {
         self.sessions.revision().get();
@@ -1286,6 +1309,10 @@ impl Session {
             let this = this.clone();
             derived(move || this.head_facts())
         };
+        let figures = {
+            let this = this.clone();
+            derived(move || this.figure_lines())
+        };
         let tree_nodes = {
             let this = this.clone();
             derived(move || nodes_from(&this.tree(), &mut 0, 0, this.main_waiting()))
@@ -1429,6 +1456,24 @@ impl Session {
                         if head.with(|h| !h.2.is_empty()) {
                             FactLine { facts: head.with(|h| h.2.clone()) }
                         },
+                    },
+                    if figures.with(|f| !f.0.is_empty()) {
+                        box {
+                            style: group(),
+                            text("Context") { style: bold() },
+                            each i, line in figures.with(|f| f.0.clone()) key = i {
+                                Label { text: line.clone(), tone: LabelTone::Muted }
+                            },
+                        }
+                    },
+                    if figures.with(|f| !f.1.is_empty()) {
+                        box {
+                            style: group(),
+                            text("Plan") { style: bold() },
+                            each i, line in figures.with(|f| f.1.clone()) key = i {
+                                Label { text: line.clone(), tone: LabelTone::Muted }
+                            },
+                        }
                     },
                     box {
                         style: sidebar_tree(),

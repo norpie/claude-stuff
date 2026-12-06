@@ -30,6 +30,7 @@ use crate::queue_ui::{Queue, review_text};
 use crate::session_ui::Session;
 use crate::start_ui::Starter;
 use crate::toasts::{Toasts, ToastsFill, ToastsFillProps};
+use crate::usage_ui::UsageScreen;
 
 const PROJECT_WIDTH: u16 = 16;
 const BRANCH_WIDTH: u16 = 16;
@@ -307,6 +308,7 @@ struct Screens {
     queue: Queue,
     notices: NoticesScreen,
     git: GitScreen,
+    usage: UsageScreen,
     projects: Projects,
     starter: Starter,
 }
@@ -318,6 +320,7 @@ impl Screens {
         self.queue.open.set(false);
         self.notices.open.set(false);
         self.git.open.set(false);
+        self.usage.open.set(false);
         self.projects.open.set(false);
         self.starter.hide();
     }
@@ -339,6 +342,7 @@ fn commands() -> Vec<MenuItem> {
         MenuItem::new("Git log and changes").hint("L"),
         MenuItem::new("Back to the board").hint("esc"),
         MenuItem::new("Reconnect all").heading("App"),
+        MenuItem::new("Usage").hint("U"),
         MenuItem::new("Quit").hint("q"),
     ]
 }
@@ -385,6 +389,14 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                     "enter",
                     "open what it is about: a question's answer, the session or the queue item",
                 ),
+                ("esc  q", "back to the board"),
+            ]),
+        ),
+        (
+            "Usage".to_string(),
+            keys(&[
+                ("U", "plan limits, forecasts and each session's share"),
+                ("j  k  pgup  pgdn", "scroll"),
                 ("esc  q", "back to the board"),
             ]),
         ),
@@ -564,6 +576,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let queue = Queue::new(sessions.clone(), links_for_session.clone());
     let notices = NoticesScreen::new(sessions.clone(), session.clone(), queue.clone());
     let git = GitScreen::new(sessions.clone(), links_for_session.clone(), git_page);
+    let usage = UsageScreen::new(sessions.clone());
     let review_count = derived({
         let sessions = sessions.clone();
         move || {
@@ -673,6 +686,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let keys_queue = queue.clone();
     let keys_notices = notices.clone();
     let keys_git = git.clone();
+    let keys_usage = usage.clone();
     let keys_starter = starter.clone();
     let keys_projects = projects.clone();
     doc.on_key_press(doc.root(), move |key| {
@@ -739,6 +753,10 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             keys_notices.key(key, palette, help);
             return;
         }
+        if keys_usage.is_open() {
+            keys_usage.key(key, palette, help);
+            return;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if key.code == KeyCode::Char('p') {
                 palette.set(true);
@@ -752,6 +770,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             KeyCode::Char('i') => keys_inbox.show(),
             KeyCode::Char('R') => keys_queue.show(),
             KeyCode::Char('N') => keys_notices.show(),
+            KeyCode::Char('U') => keys_usage.show(),
             KeyCode::Char('n') => keys_starter.begin(),
             KeyCode::Char('P') => keys_projects.show(),
             KeyCode::Enter => {
@@ -772,6 +791,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         queue: queue.clone(),
         notices: notices.clone(),
         git: git.clone(),
+        usage: usage.clone(),
         projects: projects.clone(),
         starter: starter.clone(),
     };
@@ -779,6 +799,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let palette_queue = queue.clone();
     let palette_notices = notices.clone();
     let palette_git = git.clone();
+    let palette_usage = usage.clone();
     let palette_starter = starter.clone();
     let palette_projects = projects.clone();
     let run_command = Callback::new(move |i: usize| match i {
@@ -817,6 +838,10 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
                 link.reconnect();
             }
         }
+        12 => {
+            screens.close();
+            palette_usage.show();
+        }
         _ => quit_doc.quit(),
     });
     let open = session.open;
@@ -824,6 +849,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let queue_open = queue.open;
     let notices_open = notices.open;
     let git_open = git.open;
+    let usage_open = usage.open;
     let start_open = starter.open;
     let projects_open = projects.open;
     let screen_kind = derived(move || {
@@ -841,6 +867,8 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             5
         } else if notices_open.get() {
             6
+        } else if usage_open.get() {
+            8
         } else {
             0
         }
@@ -849,6 +877,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let queue_screen = derived(move || Some(queue.clone()));
     let notices_screen = derived(move || Some(notices.clone()));
     let git_screen = derived(move || Some(git.clone()));
+    let usage_screen = derived(move || Some(usage.clone()));
     let start_screen = derived(move || Some(starter.clone()));
     let projects_screen = derived(move || Some(projects.clone()));
     // The arms of the `match` below are rebuilt from `Fn` closures, so the screen is reached through a handle that is `Copy`.
@@ -946,6 +975,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
                 5 => { queue_screen.get().expect("the queue handle is set").view() },
                 6 => { notices_screen.get().expect("the notifications handle is set").view() },
                 7 => { git_screen.get().expect("the git handle is set").view() },
+                8 => { usage_screen.get().expect("the usage handle is set").view() },
                 _ => { screen.get().expect("the screen handle is set").view() },
             },
             CommandPalette {
