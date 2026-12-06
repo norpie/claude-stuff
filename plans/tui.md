@@ -53,7 +53,7 @@ Proposed by the lead, 2026-12-05.
    - [x] agent tree
    - [x] transcript view, expandable tool lines
    - [x] history paging
-3. **Acting** (built; the exit is your run). An inbox of open questions, each opening in its transcript to be answered there (no
+3. **Acting** (done; exit met 12-06). An inbox of open questions, each opening in its transcript to be answered there (no
    permission checks: the sessions run in bypass mode, `hub.md` decision 5); a prompt box with the `/` command menu; stop and `/clear`; starting a session from a folder and
    resuming a past one. Exit: the user runs a multi-agent session start to finish from the TUI.
    - [x] inbox and answers
@@ -235,3 +235,5 @@ Proposed by the lead, 2026-12-05.
   `tui-s8-slip`). Checks on `main`: lint only, the rest stopped at the user's word (Left open).
 - 12-06 22:51 Stage 8's checks on `main` (fefa1cd): lint clean, workspace tests 1085/1085, the five nix
   packages build.
+- 12-06 23:17 Stage 3's exit met: the user is switching to the TUI for good in place of Claude Code. Stage 7
+  expected to close 12-07.

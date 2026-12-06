@@ -1,4 +1,4 @@
-# Status (2026-12-06 21:30)
+# Status (2026-12-06 23:17)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
@@ -8,7 +8,7 @@
 
 ## Next
 
-- Your look at the queue and the git page on the S24; the hub deploy (exit dialog); `tui`: stage 3's exit and stage 7, a day through it.
+- `tui` stage 7 (your day through it, about 12-07).
 - `global` stage 4 (tandem and keyboard, with you); `notify2` stage 4 once you've had notifications a while; `usage` stage 4's backtest (about 12-06); `desktop` stage 4 from your use.
 
 ## Milestones
@@ -21,5 +21,5 @@
 - `global` one workflow: active; stages 1–3 done, stage 4 needs you (`plans/global.md`)
 - `usage` usage monitor: active; stage 4's backtest waits on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 4 from your use (`plans/desktop.md`)
-- `tui` orchestrating TUI: active; planned 12-05, stages 1–6 built, stage 8 (your first notes) landed; stage 3's exit and stage 7 are yours (`plans/tui.md`)
+- `tui` orchestrating TUI: active; planned 12-05, stages 1–6 and 8 done; stage 7, your day through it, closes about 12-07 (`plans/tui.md`)
 - `hub`, `app` closed 12-03; `notify` closed 11-30; `setup` closed 11-29
