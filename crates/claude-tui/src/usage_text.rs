@@ -24,6 +24,8 @@ pub enum Level {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LimitText {
     pub label: String,
+    /// The label in a few cells: `5h`, `Week`, the model's name for a scoped weekly.
+    pub short: String,
     pub level: Level,
     /// The bar's fill, 0 to 1.
     pub fraction: f64,
@@ -112,6 +114,15 @@ fn label_of(limit: &Value) -> String {
     }
 }
 
+fn short_label_of(limit: &Value) -> String {
+    match (limit["kind"].as_str(), limit["model"].as_str()) {
+        (Some("session" | "five_hour"), _) => "5h".to_string(),
+        (Some("weekly_all"), _) => "Week".to_string(),
+        (_, Some(model)) => model.to_string(),
+        _ => limit["label"].as_str().unwrap_or("Limit").to_string(),
+    }
+}
+
 /// The forecast line of a projected limit; none for a blocked one or without a forecast.
 fn forecast_line(f: &Value, tz: &TimeZone) -> Option<String> {
     if f["state"] != "projected" {
@@ -160,6 +171,7 @@ fn limit_text(limit: &Value, forecast: &Value, now_ms: i64, tz: &TimeZone) -> Li
     }
     LimitText {
         label: label_of(limit),
+        short: short_label_of(limit),
         level: level_of(&limit["severity"]),
         fraction: (current / 100.0).clamp(0.0, 1.0),
         figures,
@@ -356,6 +368,15 @@ mod tests {
             machine: "box".into(),
             view: json!({"generated_at": iso(NOW), "state": state, "history": {}}),
         }
+    }
+
+    #[test]
+    fn a_limit_has_a_short_label() {
+        let a = account(&shown(state()), NOW, &TimeZone::UTC);
+        let shorts: Vec<&str> = a.limits.iter().map(|l| l.short.as_str()).collect();
+        assert_eq!(shorts, ["Week", "Fable"]);
+        assert_eq!(short_label_of(&json!({"kind": "session"})), "5h");
+        assert_eq!(short_label_of(&json!({"kind": "x", "label": "Odd"})), "Odd");
     }
 
     #[test]

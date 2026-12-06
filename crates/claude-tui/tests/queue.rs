@@ -378,3 +378,54 @@ async fn a_worktrees_item_is_named_by_its_repository_as_the_board_names_it() {
         assert!(!screen.contains("agent-x1"), "{screen}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_teaser_shows_the_first_unseen_item_and_a_click_opens_it() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post("poster", "p1", "problem", "Build is red", json!({}))
+        .await;
+    let mut h = mount(dir.path(), WIDTH);
+    wait_for(&mut h, "To review", true).await;
+    wait_for(&mut h, "Build is red", true).await;
+    let screen = h.screen();
+    eprintln!("{screen}");
+    assert!(screen.contains("problem · alpha"), "{screen}");
+    assert!(!screen.contains("more"), "{screen}");
+    h.click_text("Build is red");
+    wait_for(&mut h, "first line", true).await;
+    wait_for(&mut h, "Review queue", true).await;
+    assert!(h.screen().contains("s seen"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_teaser_counts_the_rest_and_more_opens_the_queue() {
+    let (hub, dir) = hub_with_poster().await;
+    for (i, title) in ["First one", "Second one", "Third one"].iter().enumerate() {
+        hub.review_post("poster", &format!("k{i}"), "problem", title, json!({}))
+            .await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let mut h = mount(dir.path(), WIDTH);
+    wait_for(&mut h, "+2 more", true).await;
+    let screen = h.screen();
+    eprintln!("{screen}");
+    assert!(screen.contains("First one"), "{screen}");
+    assert!(!screen.contains("Second one"), "{screen}");
+    h.click_text("+2 more");
+    wait_for(&mut h, "Unseen 3", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_only_open_actions_the_teaser_says_nothing_waits() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post("poster", "a1", "action", "Deploy it", json!({}))
+        .await;
+    let mut h = mount(dir.path(), WIDTH);
+    open_queue(&mut h).await;
+    wait_for(&mut h, "Deploy it", true).await;
+    h.type_text("s");
+    wait_for(&mut h, "Unseen 0", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "nothing waiting · 1 open", true).await;
+    assert!(!h.screen().contains("To review"), "{}", h.screen());
+}

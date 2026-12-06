@@ -6,14 +6,20 @@ use std::sync::Arc;
 
 use jiff::tz::TimeZone;
 use tuidom::style::{Color, EdgeInsets, FlexDirection, FlexGap, Length, Overflow, Style, TextWrap};
-use tuidom_components::{Fact, FactLine, FactLineProps, List, ListProps, Spinner, SpinnerProps};
+use tuidom_components::{
+    Fact, FactLine, FactLineProps, Label, LabelProps, LabelTone, List, ListProps, ProgressBar,
+    ProgressBarProps, Spinner, SpinnerProps, Tone,
+};
 use tuidom_ui::{Callback, Signal, View, derived, effect, on_mount, state, untracked, view};
 
 use crate::board::{Board, SessionRow, State, group_rows};
-use crate::hubs::SharedBoard;
+use crate::hubs::{self, SharedBoard, SharedSessions};
+use crate::inbox_ui::age_text;
 use crate::memo;
+use crate::queue_ui::{Queue, kind_tone, kind_word};
 use crate::session_ui::{Pane, Session, Target};
 use crate::ui::{bold, cell, grow, hub_text, hub_tone, muted, session_facts};
+use crate::usage_text::{self, Level};
 
 /// The left column's width, padding included.
 pub const LEFT: u16 = 30;
@@ -114,9 +120,104 @@ pub fn empty_text(hubs: usize, sessions: usize) -> (&'static str, &'static str) 
     }
 }
 
+/// One limit's bar: the label in 5 cells, the fill, the percent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bar {
+    pub key: String,
+    pub label: String,
+    pub fraction: f64,
+    pub level: Level,
+    pub percent: String,
+}
+
+/// The bars of every shown account, one row per limit. A machine's name is added above its limits
+/// only when more than one account is shown.
+pub fn bars_of(accounts: &[usage_text::AccountText]) -> Vec<Bar> {
+    let mut out = Vec::new();
+    for a in accounts {
+        for l in &a.limits {
+            out.push(Bar {
+                key: format!("{}|{}", a.machine, l.label),
+                label: cell(&l.short, 5).trim_end().to_string(),
+                fraction: l.fraction,
+                level: l.level,
+                percent: format!("{}%", (l.fraction * 100.0).round()),
+            });
+        }
+    }
+    out
+}
+
+/// What the queue teaser says.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Teaser {
+    /// `To review` with the unseen count, or `nothing waiting · N open`.
+    pub head: String,
+    pub quiet: bool,
+    /// The first unseen item: kind, then the rest of its first line, then its title.
+    pub item: Option<TeaserItem>,
+    pub more: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TeaserItem {
+    pub kind: String,
+    pub tone: LabelTone,
+    pub meta: String,
+    pub title: String,
+    pub hub_id: String,
+    pub item_id: String,
+}
+
+pub fn teaser_of(queue: &claude_transcript::queue::QueueView, now_ms: u64) -> Teaser {
+    let unseen = queue.unseen.len();
+    let open = queue.open.len();
+    if unseen == 0 {
+        if open == 0 {
+            return Teaser::default();
+        }
+        return Teaser {
+            head: format!("nothing waiting · {open} open"),
+            quiet: true,
+            ..Teaser::default()
+        };
+    }
+    let first = &queue.unseen[0];
+    let kind = kind_word(first.item.kind).to_string();
+    let meta = format!(
+        " · {} · {}",
+        first.project_name,
+        age_text(first.item.updated_ms, now_ms)
+    );
+    Teaser {
+        head: unseen.to_string(),
+        quiet: false,
+        item: Some(TeaserItem {
+            meta: cell(&meta, INNER.saturating_sub(kind.chars().count()))
+                .trim_end()
+                .to_string(),
+            kind,
+            tone: kind_tone(first.item.kind),
+            title: cell(&first.item.title, INNER).trim_end().to_string(),
+            hub_id: first.hub_id.clone(),
+            item_id: first.item.id.clone(),
+        }),
+        more: (unseen > 1).then(|| format!("+{} more", unseen - 1)),
+    }
+}
+
+/// A click on the teaser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Click {
+    Item,
+    Queue,
+}
+
 /// The session list and what stands over it.
 #[derive(Clone)]
 pub struct Side {
+    sessions: SharedSessions,
+    queue: Queue,
     board: SharedBoard,
     session: Session,
     tz: Arc<TimeZone>,
@@ -128,6 +229,8 @@ pub struct Side {
 
 impl Side {
     pub fn new(
+        sessions: SharedSessions,
+        queue: Queue,
         board: SharedBoard,
         session: Session,
         tz: Arc<TimeZone>,
@@ -135,6 +238,8 @@ impl Side {
         review: Signal<usize>,
     ) -> Side {
         Side {
+            sessions,
+            queue,
             board,
             session,
             tz,
@@ -335,6 +440,73 @@ impl Side {
             }
         });
 
+        let bars = {
+            let sessions = self.sessions.clone();
+            let tz = Arc::clone(&self.tz);
+            derived(move || {
+                sessions.revision().get();
+                let now = hubs::now_ms();
+                let view = sessions.read(|s| s.usage_view(now));
+                let now = i64::try_from(now).unwrap_or(i64::MAX);
+                let accounts: Vec<_> = view
+                    .shown
+                    .iter()
+                    .map(|s| usage_text::account(s, now, &tz))
+                    .collect();
+                bars_of(&accounts)
+            })
+        };
+        let has_bars = memo::settled(move || bars.with(|b| !b.is_empty()));
+        let teaser = {
+            let sessions = self.sessions.clone();
+            derived(move || {
+                sessions.revision().get();
+                let now = hubs::now_ms();
+                sessions.read(|s| teaser_of(&s.queue_view(now), now))
+            })
+        };
+        let has_teaser = memo::settled(move || teaser.with(|t| !t.head.is_empty()));
+        let has_item = memo::settled(move || teaser.with(|t| t.item.is_some()));
+        let has_more = memo::settled(move || teaser.with(|t| t.more.is_some()));
+        let is_quiet = memo::settled(move || teaser.with(|t| t.quiet));
+        let head = derived(move || teaser.with(|t| t.head.clone()));
+        let kind = derived(move || teaser.with(|t| t.item.as_ref().map(|i| i.kind.clone())));
+        let kind_text = derived(move || kind.get().unwrap_or_default());
+        let kind_label_tone = derived(move || {
+            teaser.with(|t| t.item.as_ref().map_or(LabelTone::Default, |i| i.tone))
+        });
+        let meta = derived(move || {
+            teaser.with(|t| t.item.as_ref().map(|i| i.meta.clone()).unwrap_or_default())
+        });
+        let title = derived(move || {
+            teaser.with(|t| t.item.as_ref().map(|i| i.title.clone()).unwrap_or_default())
+        });
+        let more = derived(move || teaser.with(|t| t.more.clone().unwrap_or_default()));
+        let clicked = state(None::<Click>);
+        {
+            let queue = self.queue.clone();
+            effect(move || {
+                let Some(click) = clicked.get() else { return };
+                clicked.set(None);
+                match click {
+                    Click::Queue => queue.show(),
+                    Click::Item => {
+                        let item = untracked(|| {
+                            teaser.with(|t| {
+                                t.item
+                                    .as_ref()
+                                    .map(|i| (i.hub_id.clone(), i.item_id.clone()))
+                            })
+                        });
+                        match item {
+                            Some((hub, id)) => queue.show_item(&hub, &id),
+                            None => queue.show(),
+                        }
+                    }
+                }
+            });
+        }
+
         view! {
             box {
                 style: column_style(),
@@ -358,6 +530,62 @@ impl Side {
                         render: render,
                         on_activate: on_activate,
                         style: grow(),
+                    },
+                },
+                if has_bars.get() {
+                    box {
+                        style: group_style(),
+                        each _, bar in bars.get() key = bar.key.clone() {
+                            box {
+                                style: bar_row(),
+                                text(format!("{:<5} ", bar.label)),
+                                ProgressBar {
+                                    value: bar.fraction,
+                                    tone: level_tone(bar.level),
+                                    style: bar_track(),
+                                },
+                                text(format!(" {:>4}", bar.percent)),
+                            }
+                        },
+                    },
+                },
+                if has_teaser.get() {
+                    box {
+                        style: group_style(),
+                        if is_quiet.get() {
+                            box {
+                                style: row_box(),
+                                on_click: move |_| clicked.set(Some(Click::Queue)),
+                                text(head.get()) { style: muted() },
+                            }
+                        },
+                        if !is_quiet.get() {
+                            box {
+                                style: row_box(),
+                                on_click: move |_| clicked.set(Some(Click::Queue)),
+                                text("To review") { style: bold() },
+                                text(format!("  {}", head.get())) { style: muted() },
+                            }
+                        },
+                        if has_item.get() {
+                            box {
+                                style: group_style(),
+                                on_click: move |_| clicked.set(Some(Click::Item)),
+                                box {
+                                    style: row_box(),
+                                    Label { text: kind_text.get(), tone: kind_label_tone.get() },
+                                    text(meta.get()) { style: muted() },
+                                },
+                                text(title.get()),
+                            },
+                        },
+                        if has_more.get() {
+                            box {
+                                style: row_box(),
+                                on_click: move |_| clicked.set(Some(Click::Queue)),
+                                text(more.get()) { style: muted() },
+                            }
+                        },
                     },
                 },
             }
@@ -388,6 +616,30 @@ fn session_text(row: &SessionRow, machine: bool) -> (String, String) {
             String::new(),
         )
     }
+}
+
+fn level_tone(level: Level) -> Tone {
+    match level {
+        Level::Normal => Tone::Default,
+        Level::Warning => Tone::Warning,
+        Level::Critical => Tone::Destructive,
+    }
+}
+
+fn bar_row() -> Style {
+    let mut style = Style::new();
+    style.flex_direction(FlexDirection::Row);
+    style.width(Length::Percent(100.0));
+    style.flex_shrink(0.0);
+    style
+}
+
+/// The room left of the label and the percent: 5, a space, the bar, a space, 4.
+fn bar_track() -> Style {
+    let mut style = Style::new();
+    style.width(Length::Cells(u16::try_from(INNER - 11).unwrap_or(1)));
+    style.flex_shrink(0.0);
+    style
 }
 
 fn colored(var: &str) -> Style {

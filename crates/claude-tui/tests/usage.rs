@@ -152,3 +152,41 @@ async fn the_screen_fits_80_columns_and_scrolls_past_a_short_terminal() {
     }
     wait_for(&mut h, "Hubs", true).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_left_column_shows_a_bar_per_limit_at_both_widths() {
+    for width in [80u16, 120] {
+        let (hub, transcript) = common::start_with_usage("testbox").await;
+        hub.hello_with_transcript("session", "/work/alpha", &transcript)
+            .await;
+        hub.review_post(
+            "session",
+            "p1",
+            "decision",
+            "Ship it?",
+            serde_json::json!({}),
+        )
+        .await;
+        let (_dir, mut h) = mount(&hub, width, 36).await;
+        wait_for(&mut h, "Week", true).await;
+        wait_for(&mut h, "Fable", true).await;
+        wait_for(&mut h, "Ship it?", true).await;
+        let screen = h.screen();
+        eprintln!("{width} columns:\n{screen}");
+        let week = screen
+            .lines()
+            .find(|l| l.contains("Week"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        let left: String = week.chars().take(30).collect();
+        assert!(left.trim_end().ends_with('%'), "{left:?}");
+        let fable = screen.lines().find(|l| l.contains("Fable")).unwrap();
+        let left: String = fable.chars().take(30).collect();
+        assert!(left.trim_end().ends_with("21%"), "{left:?}");
+        // The bar is a track on another background than the column's, 15 cells from the sixth.
+        let (_, y) = h.find_text("Week").unwrap();
+        let card = h.cell(1, y).unwrap().bg;
+        for x in 8..22 {
+            assert_ne!(h.cell(x, y).unwrap().bg, card, "no track at {x}:\n{screen}");
+        }
+    }
+}

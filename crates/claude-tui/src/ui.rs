@@ -481,6 +481,8 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         }
     });
     let side = Side::new(
+        sessions.clone(),
+        queue.clone(),
         shared.clone(),
         session.clone(),
         Arc::clone(&tz),
