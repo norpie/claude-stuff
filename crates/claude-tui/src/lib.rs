@@ -1,6 +1,7 @@
 pub mod answer;
 pub mod board;
 pub mod footer;
+pub mod git_ui;
 pub mod hubs;
 pub mod inbox_ui;
 pub mod nav;
