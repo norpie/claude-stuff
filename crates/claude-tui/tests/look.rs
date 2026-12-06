@@ -93,10 +93,20 @@ async fn the_box_touches_the_footer_and_keeps_its_bar_unfocused() {
     }
 }
 
-/// The last column at `y` drawn on another background than the screen's right edge.
+/// The right edge of the middle column: the screen's, or the right column's left edge.
+fn middle_end(width: u16) -> i32 {
+    if width >= 114 {
+        i32::from(width) - 34
+    } else {
+        i32::from(width)
+    }
+}
+
+/// The last column of the middle column at `y` drawn on another background than its right padding.
 fn last_filled(h: &mut Harness, y: i32, width: u16) -> i32 {
-    let page = h.cell(i32::from(width) - 1, y).unwrap().bg;
-    (0..i32::from(width))
+    let end = middle_end(width);
+    let page = h.cell(end - 1, y).unwrap().bg;
+    (0..end)
         .rev()
         .find(|&x| h.cell(x, y).unwrap().bg != page)
         .unwrap()
@@ -111,7 +121,7 @@ async fn the_slash_menus_rows_reach_the_boxs_right_edge() {
         wait_for(&mut h, "/claude-api", true).await;
         let (_, box_y) = h.find_text("main · idle").unwrap();
         let edge = last_filled(&mut h, box_y, width);
-        let half_row = (0..i32::from(width))
+        let half_row = (0..middle_end(width))
             .rev()
             .find(|&x| h.cell(x, box_y + 1).unwrap().text == "▀")
             .unwrap();
@@ -196,7 +206,7 @@ async fn the_footer_keeps_whole_hints_inside_the_width() {
             let (first, last) = if box_focused {
                 h.type_text("i");
                 wait_for(&mut h, "enter send", true).await;
-                ("enter send", ["send", "new line", "leave", "send"])
+                ("enter send", ["send", "new line", "normal", "send"])
             } else {
                 ("i message", ["message", "stop", "keys", "watch"])
             };
@@ -251,12 +261,12 @@ async fn the_place_stays_whole_with_the_box_focused() {
         assert!(!row.contains('…'), "the place is cut: {row:?}");
         assert!(row.chars().count() <= usize::from(width), "{row:?}");
         assert!(
-            row.trim_end().ends_with("leave") || row.trim_end().ends_with("send"),
+            row.trim_end().ends_with("normal") || row.trim_end().ends_with("send"),
             "{row:?}"
         );
         if width == 120 {
             assert!(
-                row.contains("enter send") && row.contains("esc leave"),
+                row.contains("enter send") && row.contains("esc normal"),
                 "{row:?}"
             );
         }
@@ -275,13 +285,24 @@ async fn the_sidebar_keeps_the_state_beside_a_long_branch() {
         wait_for(&mut h, "alpha", true).await;
         h.press(KeyCode::Enter);
         wait_for(&mut h, "Message the session", true).await;
+        // The facts are the right column's: beside the transcript at 120, in the list's place at
+        // 80 once `l` brings the agents there.
+        let (skip, take) = if width >= 114 {
+            h.type_text("l");
+            (86, 34)
+        } else {
+            h.type_text("l");
+            (0, 34)
+        };
+        wait_for(&mut h, "Agents", true).await;
         let screen = h.screen();
         let facts: String = screen
             .lines()
-            .find(|l| l.contains("testbox"))
+            .find(|l| l.contains("· testbox"))
             .unwrap_or_else(|| panic!("{screen}"))
             .chars()
-            .take(40)
+            .skip(skip)
+            .take(take)
             .collect();
         eprintln!("{width} columns: {facts:?}");
         let facts = facts.trim();
@@ -340,14 +361,16 @@ async fn long_session(n: usize, lines: usize) -> (common::TempHub, tempfile::Tem
     (hub, dir, h)
 }
 
-/// The transcript's rows: the main column's text from the gutter on, down to the box.
+/// The transcript's rows at 120 columns: the middle column's text from the gutter on, down to
+/// the box.
 fn pane_rows(screen: &str) -> Vec<String> {
     screen
         .lines()
         .take_while(|l| !l.contains("Message the session") && !l.contains('▀'))
         .map(|l| {
             l.chars()
-                .skip(44)
+                .skip(34)
+                .take(50)
                 .collect::<String>()
                 .trim()
                 .trim_end_matches(['▐', '▌', '█', '│', ' '])

@@ -16,6 +16,7 @@ pub mod render;
 pub mod requests;
 pub mod session_ui;
 pub mod sessions;
+pub mod side_ui;
 pub mod slash_menu;
 pub mod start_ui;
 pub mod toasts;

@@ -91,7 +91,7 @@ async fn git_screen(
     );
     let path = dir.path().to_path_buf();
     let mut h = Harness::new(width, 36, move || ui::root_paged(path, page));
-    wait_for(&mut h, "idle", true).await;
+    wait_for(&mut h, "● main", true).await;
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Message the session", true).await;
     h.type_text("L");

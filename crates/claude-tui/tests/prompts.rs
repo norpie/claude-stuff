@@ -91,7 +91,7 @@ async fn a_note_to_a_running_agent_carries_its_id() {
                         "description": "look around", "status": "running"}]);
     let (hub, _dir, mut h) = open_session(agent).await;
     wait_for(&mut h, "look around", true).await;
-    h.type_text("h");
+    h.type_text("l");
     h.type_text("j");
     h.type_text("i");
     wait_for(&mut h, "Note to this agent", true).await;
@@ -292,10 +292,10 @@ async fn after_a_clear_o_opens_the_new_session() {
                       "mod_version": "0.1.0", "started_ms": 2, "commands": true,
                       "cleared_from": "s1"});
     common::post(&hub.socket, "/mod/hello", body).await;
-    wait_for(&mut h, "cleared: o opens the new session", true).await;
+    wait_for(&mut h, "cleared: o opens", true).await;
     h.type_text("o");
     wait_for(&mut h, "beta", true).await;
-    wait_for(&mut h, "cleared: o opens the new session", false).await;
+    wait_for(&mut h, "cleared: o opens", false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -412,10 +412,13 @@ async fn the_mode_word_shows_in_the_box_at_80_and_120_columns() {
         wait_for(&mut h, "Message the session", true).await;
         h.type_text("i");
         wait_for(&mut h, "idle · insert", true).await;
+        wait_for(&mut h, "esc normal", true).await;
         h.press(KeyCode::Esc);
         wait_for(&mut h, "idle · normal", true).await;
+        wait_for(&mut h, "esc leave", true).await;
         h.type_text("v");
         wait_for(&mut h, "idle · visual", true).await;
+        wait_for(&mut h, "esc normal", true).await;
         h.type_text("V");
         wait_for(&mut h, "idle · visual line", true).await;
     }

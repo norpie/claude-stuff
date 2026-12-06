@@ -8,7 +8,7 @@ use serde_json::json;
 use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom_ui::testing::Harness;
 
-const WIDTH: u16 = 110;
+const WIDTH: u16 = 120;
 const HEIGHT: u16 = 16;
 
 async fn pair_with(dir: &Path, hub: &common::TempHub) {
@@ -20,8 +20,12 @@ async fn pair_with(dir: &Path, hub: &common::TempHub) {
 }
 
 fn mount(dir: &Path) -> Harness {
+    mount_at(dir, WIDTH, HEIGHT)
+}
+
+fn mount_at(dir: &Path, width: u16, height: u16) -> Harness {
     let dir = dir.to_path_buf();
-    Harness::new(WIDTH, HEIGHT, move || ui::root(dir))
+    Harness::new(width, height, move || ui::root(dir))
 }
 
 /// Waits until the screen has `needle` (or, with `present` false, no longer has it).
@@ -50,6 +54,12 @@ fn selected_row(h: &mut Harness) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Opens the selected session with Enter and waits for its box.
+async fn open_selected(h: &mut Harness) {
+    h.press(KeyCode::Enter);
+    wait_for(h, "Message the session", true).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_from_the_snapshot_shows() {
     let hub = common::start("testbox").await;
@@ -60,10 +70,12 @@ async fn a_session_from_the_snapshot_shows() {
     let mut h = mount(dir.path());
     wait_for(&mut h, "alpha", true).await;
     let screen = h.screen();
-    let line = screen.lines().find(|l| l.contains("alpha")).unwrap();
-    assert!(line.contains("feature"), "{line}");
-    assert!(line.contains("testbox"), "{line}");
-    assert!(line.contains("idle"), "{line}");
+    assert!(screen.contains("▾ alpha  1"), "{screen}");
+    let row = screen.lines().find(|l| l.contains("feature")).unwrap();
+    assert!(
+        !row.contains("testbox"),
+        "one hub: no machine after the name: {row}"
+    );
     assert!(screen.contains("testbox connected"), "{screen}");
     assert!(screen.contains("1 session"), "{screen}");
     hub.handle.stop().await;
@@ -78,6 +90,7 @@ async fn an_agent_event_adds_a_line_and_an_end_removes_the_row() {
 
     let mut h = mount(dir.path());
     wait_for(&mut h, "alpha", true).await;
+    open_selected(&mut h).await;
 
     hub.events(
         "s1",
@@ -88,14 +101,10 @@ async fn an_agent_event_adds_a_line_and_an_end_removes_the_row() {
     wait_for(&mut h, "look around", true).await;
     let screen = h.screen();
     let agent = screen.lines().find(|l| l.contains("look around")).unwrap();
-    assert!(
-        agent.contains("Explore") && agent.contains("idle"),
-        "{agent}"
-    );
+    assert!(agent.contains("Explore"), "{agent}");
 
     hub.events("s1", json!([{"type": "end", "at_ms": 5}])).await;
-    wait_for(&mut h, "alpha", false).await;
-    assert!(!h.screen().contains("look around"));
+    wait_for(&mut h, "▾ alpha", false).await;
     assert!(
         h.screen().contains("0 sessions · 1 ended"),
         "{}",
@@ -105,10 +114,10 @@ async fn an_agent_event_adds_a_line_and_an_end_removes_the_row() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn two_hubs_both_show() {
+async fn two_hubs_both_show_with_their_machines() {
     let (one, two) = (common::start("mars").await, common::start("jupiter").await);
     one.hello("m1", "/work/alpha", "main").await;
-    two.hello("j1", "/work/beta", "main").await;
+    two.hello("j1", "/work/beta", "dev").await;
     let dir = tempfile::tempdir().unwrap();
     pair_with(dir.path(), &one).await;
     pair_with(dir.path(), &two).await;
@@ -116,17 +125,12 @@ async fn two_hubs_both_show() {
     let mut h = mount(dir.path());
     wait_for(&mut h, "beta", true).await;
     wait_for(&mut h, "alpha", true).await;
+    wait_for(&mut h, "mars connected", true).await;
+    wait_for(&mut h, "jupiter connected", true).await;
     let screen = h.screen();
-    assert!(screen.contains("mars connected"), "{screen}");
-    assert!(screen.contains("jupiter connected"), "{screen}");
-    let strip = screen
-        .lines()
-        .find(|l| l.contains("mars connected"))
-        .unwrap();
-    assert!(
-        strip.contains("jupiter connected · mars connected"),
-        "{strip}"
-    );
+    let line = |text: &str| screen.lines().find(|l| l.contains(text)).unwrap();
+    assert!(line("main").contains("mars"), "{screen}");
+    assert!(line("dev").contains("jupiter"), "{screen}");
     assert!(screen.contains("2 sessions"), "{screen}");
     one.handle.stop().await;
     two.handle.stop().await;
@@ -136,7 +140,7 @@ async fn two_hubs_both_show() {
 async fn a_stopped_hub_shows_unreachable_while_the_other_stays_live() {
     let (one, two) = (common::start("mars").await, common::start("jupiter").await);
     one.hello("m1", "/work/alpha", "main").await;
-    two.hello("j1", "/work/beta", "main").await;
+    two.hello("j1", "/work/beta", "dev").await;
     let dir = tempfile::tempdir().unwrap();
     pair_with(dir.path(), &one).await;
     pair_with(dir.path(), &two).await;
@@ -144,60 +148,74 @@ async fn a_stopped_hub_shows_unreachable_while_the_other_stays_live() {
     let mut h = mount(dir.path());
     wait_for(&mut h, "alpha", true).await;
     wait_for(&mut h, "beta", true).await;
+    wait_for(&mut h, "mars connected", true).await;
 
     one.handle.stop().await;
     wait_for(&mut h, "mars unreachable since", true).await;
     let screen = h.screen();
     assert!(screen.contains("jupiter connected"), "{screen}");
-    let alpha = screen.lines().find(|l| l.contains("alpha")).unwrap();
-    assert!(alpha.contains("stale"), "{alpha}");
+    let stale = screen.lines().find(|l| l.contains("main")).unwrap();
+    assert!(stale.contains('○'), "a stale session has a ring: {stale}");
+    let live = screen.lines().find(|l| l.contains("dev")).unwrap();
+    assert!(!live.contains('○'), "{live}");
 
     two.hello("j1", "/work/beta", "second-branch").await;
     wait_for(&mut h, "second-branch", true).await;
     two.handle.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn j_and_k_move_the_selection() {
+/// Three sessions of one project, named by their branch: the list is `alpha`, `aaa`, `bbb`, `ccc`.
+async fn three_in_one_project() -> (common::TempHub, tempfile::TempDir, Harness) {
     let hub = common::start("testbox").await;
-    hub.hello("s1", "/work/alpha", "main").await;
-    hub.hello("s2", "/work/beta", "main").await;
-    hub.hello("s3", "/work/gamma", "main").await;
+    hub.hello("s1", "/work/alpha", "aaa").await;
+    hub.hello("s2", "/work/alpha", "bbb").await;
+    hub.hello("s3", "/work/alpha", "ccc").await;
     let dir = tempfile::tempdir().unwrap();
     pair_with(dir.path(), &hub).await;
-
     let mut h = mount(dir.path());
-    wait_for(&mut h, "gamma", true).await;
-    assert!(selected_row(&mut h).unwrap().contains("alpha"));
+    wait_for(&mut h, "ccc", true).await;
+    (hub, dir, h)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn j_and_k_move_the_selection() {
+    let (hub, _dir, mut h) = three_in_one_project().await;
+    assert!(
+        selected_row(&mut h).unwrap().contains("aaa"),
+        "the first session is selected to start with"
+    );
     h.type_text("j");
-    assert!(selected_row(&mut h).unwrap().contains("beta"));
+    assert!(selected_row(&mut h).unwrap().contains("bbb"));
     h.type_text("j");
     h.type_text("j");
     assert!(
-        selected_row(&mut h).unwrap().contains("gamma"),
+        selected_row(&mut h).unwrap().contains("ccc"),
         "stops at the last line"
     );
     h.type_text("k");
-    assert!(selected_row(&mut h).unwrap().contains("beta"));
+    assert!(selected_row(&mut h).unwrap().contains("bbb"));
     h.type_text("g");
-    assert!(selected_row(&mut h).unwrap().contains("alpha"));
+    assert!(
+        selected_row(&mut h).unwrap().contains("▾ alpha"),
+        "g goes to the first line, the heading"
+    );
     h.type_text("G");
-    assert!(selected_row(&mut h).unwrap().contains("gamma"));
+    assert!(selected_row(&mut h).unwrap().contains("ccc"));
     h.press(KeyCode::Up);
-    assert!(selected_row(&mut h).unwrap().contains("beta"));
+    assert!(selected_row(&mut h).unwrap().contains("bbb"));
     h.type_text("g");
     h.type_text("k");
     assert!(
-        selected_row(&mut h).unwrap().contains("alpha"),
+        selected_row(&mut h).unwrap().contains("▾ alpha"),
         "k on the first row leaves focus on the list"
     );
     h.type_text("j");
-    assert!(selected_row(&mut h).unwrap().contains("beta"));
+    assert!(selected_row(&mut h).unwrap().contains("aaa"));
     hub.handle.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_palette_and_help_open_and_the_empty_board_says_so() {
+async fn the_palette_and_help_open_and_the_empty_screen_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = mount(dir.path());
     let screen = h.screen();
@@ -219,45 +237,48 @@ async fn the_palette_and_help_open_and_the_empty_board_says_so() {
         assert!(screen.contains(heading), "{screen}");
     }
     // The hints are spelled as typed.
-    h.type_text("Back");
+    h.type_text("Session list");
     assert!(h.screen().contains("esc"), "{}", h.screen());
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_selection_stays_on_its_session_when_a_line_is_added_above() {
     let hub = common::start("testbox").await;
-    hub.hello("s1", "/work/beta", "main").await;
-    hub.hello("s2", "/work/gamma", "main").await;
+    hub.hello("s1", "/work/beta", "bb").await;
+    hub.hello("s2", "/work/gamma", "gg").await;
     let dir = tempfile::tempdir().unwrap();
     pair_with(dir.path(), &hub).await;
 
     let mut h = mount(dir.path());
-    wait_for(&mut h, "gamma", true).await;
+    wait_for(&mut h, "gg", true).await;
     h.type_text("j");
-    assert!(selected_row(&mut h).unwrap().contains("gamma"));
+    h.type_text("j");
+    assert!(selected_row(&mut h).unwrap().contains("gg"));
 
-    // A session that sorts above both takes the first line; the selection stays on gamma.
-    hub.hello("s3", "/work/alpha", "main").await;
-    wait_for(&mut h, "alpha", true).await;
+    // A project that sorts above both takes the first lines; the selection stays on gg.
+    hub.hello("s3", "/work/alpha", "aa").await;
+    wait_for(&mut h, "aa", true).await;
     let row = selected_row(&mut h).unwrap();
-    assert!(row.contains("gamma"), "{row}\n{}", h.screen());
+    assert!(row.contains("gg"), "{row}\n{}", h.screen());
     h.type_text("k");
-    assert!(selected_row(&mut h).unwrap().contains("beta"));
     h.type_text("k");
-    assert!(selected_row(&mut h).unwrap().contains("alpha"));
+    assert!(selected_row(&mut h).unwrap().contains("bb"));
+    h.type_text("k");
+    h.type_text("k");
+    assert!(selected_row(&mut h).unwrap().contains("aa"));
 
     // When the selected line goes away the selection falls to the line now at its index.
     hub.events("s3", json!([{"type": "end", "at_ms": 5}])).await;
-    wait_for(&mut h, "alpha", false).await;
-    assert!(selected_row(&mut h).unwrap().contains("beta"));
+    wait_for(&mut h, "aa", false).await;
+    assert!(selected_row(&mut h).unwrap().contains("bb"));
     hub.handle.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_board_taller_than_the_screen_scrolls_to_keep_the_selection_in_view() {
+async fn a_list_taller_than_the_screen_scrolls_to_keep_the_selection_in_view() {
     let hub = common::start("testbox").await;
     for i in 0..30 {
-        hub.hello(&format!("s{i:02}"), &format!("/work/p{i:02}"), "main")
+        hub.hello(&format!("s{i:02}"), "/work/proj", &format!("p{i:02}"))
             .await;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -271,11 +292,11 @@ async fn a_board_taller_than_the_screen_scrolls_to_keep_the_selection_in_view() 
     wait_for(&mut h, "p29", true).await;
     assert!(selected_row(&mut h).unwrap().contains("p29"));
     h.type_text("g");
-    wait_for(&mut h, "p00", true).await;
-    assert!(selected_row(&mut h).unwrap().contains("p00"));
+    wait_for(&mut h, "▾ proj", true).await;
+    assert!(selected_row(&mut h).unwrap().contains("▾ proj"));
 
-    // Past the fold one row at a time.
-    for _ in 0..14 {
+    // Past the fold one row at a time: the heading, then fifteen sessions.
+    for _ in 0..15 {
         h.type_text("j");
     }
     assert!(
@@ -293,13 +314,12 @@ async fn a_board_taller_than_the_screen_scrolls_to_keep_the_selection_in_view() 
     h.press(KeyCode::End);
     wait_for(&mut h, "p29", true).await;
     assert!(selected_row(&mut h).unwrap().contains("p29"));
-    h.press(KeyCode::Enter);
-    wait_for(&mut h, "Message the session", true).await;
+    open_selected(&mut h).await;
     hub.handle.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_waiting_row_an_agent_row_and_the_footer_show() {
+async fn a_waiting_dot_an_agent_row_and_the_footer_show() {
     let hub = common::start("testbox").await;
     hub.hello("s1", "/work/alpha", "main").await;
     hub.hello("s2", "/work/beta", "dev").await;
@@ -307,27 +327,236 @@ async fn a_waiting_row_an_agent_row_and_the_footer_show() {
     pair_with(dir.path(), &hub).await;
 
     let mut h = mount(dir.path());
-    wait_for(&mut h, "beta", true).await;
+    wait_for(&mut h, "dev", true).await;
+    let questions = json!([{"question": "Which?", "header": "Pick",
+        "options": [{"label": "a", "description": ""}, {"label": "b", "description": ""}],
+        "multi_select": false}]);
+    let _held = hub.ask("s1", "q1", questions);
+    wait_for(&mut h, "1 open question", true).await;
+
+    let dot_colour = |h: &mut Harness, name: &str| {
+        let (x, y) = h.find_text(name).expect("the row is on screen");
+        h.cell(x - 2, y).expect("the dot's cell").fg
+    };
+    let waiting = dot_colour(&mut h, "main");
+    let idle = dot_colour(&mut h, "dev");
+    assert_ne!(
+        waiting,
+        idle,
+        "waiting and idle dots differ:\n{}",
+        h.screen()
+    );
+
+    // The agent shows in the open session's right column, indented under the main row.
+    h.type_text("j");
+    h.type_text("j");
+    h.type_text("j");
+    open_selected(&mut h).await;
     hub.events(
         "s2",
         json!([{"type": "agent", "id": "a1", "agent_type": "Explore",
                 "description": "look around", "status": "running"}]),
     )
     .await;
-    let questions = json!([{"question": "Which?", "header": "Pick",
-        "options": [{"label": "a", "description": ""}, {"label": "b", "description": ""}],
-        "multi_select": false}]);
-    let _held = hub.ask("s1", "q1", questions);
-    wait_for(&mut h, "waiting", true).await;
     wait_for(&mut h, "look around", true).await;
-
     let screen = h.screen();
-    let row = |text: &str| screen.lines().find(|l| l.contains(text)).unwrap();
-    assert!(row("alpha").contains("waiting"), "{screen}");
-    assert!(row("Explore").starts_with("   "), "{screen}");
     assert!(screen.contains("1 open question"), "{screen}");
     let last = screen.lines().rev().find(|l| !l.trim().is_empty()).unwrap();
-    assert!(last.trim_end().ends_with("? keys"), "{screen}");
-    assert!(last.contains("enter open"), "{screen}");
+    assert!(last.contains("i message"), "{screen}");
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_empty_middle_has_its_hints_at_80_columns() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    for width in [80u16, 120] {
+        let mut h = mount_at(dir.path(), width, 24);
+        wait_for(&mut h, "No session open", true).await;
+        let screen = h.screen();
+        assert!(
+            screen.contains("enter on a session opens it here"),
+            "{screen}"
+        );
+        let row = screen
+            .lines()
+            .rfind(|l| l.contains("enter open"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(row.trim_end().ends_with("? keys"), "{width}: {row:?}");
+    }
+    hub.handle.stop().await;
+}
+
+/// The columns' left edges on the first row that has the left column's title.
+fn three_columns(screen: &str) -> bool {
+    let title = screen.lines().find(|l| l.contains("claude-tui")).unwrap();
+    // The session's name is the right column's first line, on the title's row.
+    title.find("alpha").is_some_and(|at| at > 80)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn three_columns_at_120_and_two_at_80() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    hub.say("s1", "u1", None, "user", "hello there").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+
+    let mut wide = mount_at(dir.path(), 120, 24);
+    wait_for(&mut wide, "alpha", true).await;
+    open_selected(&mut wide).await;
+    wait_for(&mut wide, "Agents", true).await;
+    let screen = wide.screen();
+    eprintln!("120 columns:\n{screen}");
+    assert!(three_columns(&screen), "{screen}");
+    assert!(screen.contains("▾ alpha"), "the list stays: {screen}");
+    assert!(screen.contains("hello there"), "{screen}");
+
+    let mut narrow = mount_at(dir.path(), 80, 24);
+    wait_for(&mut narrow, "alpha", true).await;
+    open_selected(&mut narrow).await;
+    wait_for(&mut narrow, "hello there", true).await;
+    let screen = narrow.screen();
+    eprintln!("80 columns:\n{screen}");
+    assert!(screen.contains("▾ alpha"), "{screen}");
+    assert!(
+        !screen.contains("Agents"),
+        "the right column folds: {screen}"
+    );
+
+    // `l` from the transcript shows the agents in the list's place; Esc brings the list back.
+    narrow.type_text("l");
+    wait_for(&mut narrow, "Agents", true).await;
+    assert!(!narrow.screen().contains("▾ alpha"), "{}", narrow.screen());
+    narrow.press(KeyCode::Esc);
+    wait_for(&mut narrow, "▾ alpha", true).await;
+    assert!(!narrow.screen().contains("Agents"), "{}", narrow.screen());
+    // The session is still open: its transcript shows.
+    assert!(
+        narrow.screen().contains("hello there"),
+        "{}",
+        narrow.screen()
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn h_and_tab_take_the_agents_back_to_the_list_at_80_columns() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount_at(dir.path(), 80, 24);
+    wait_for(&mut h, "alpha", true).await;
+    open_selected(&mut h).await;
+    h.type_text("l");
+    wait_for(&mut h, "Agents", true).await;
+    h.type_text("h");
+    wait_for(&mut h, "▾ alpha", true).await;
+    // From the list `l` goes to the transcript, and `l` again to the agents.
+    h.type_text("l");
+    h.type_text("l");
+    wait_for(&mut h, "Agents", true).await;
+    // Tab leaves the agents for the next pane, and the list takes its place again.
+    h.press(KeyCode::Tab);
+    wait_for(&mut h, "▾ alpha", true).await;
+    assert!(!h.screen().contains("Agents"), "{}", h.screen());
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn esc_from_the_transcript_focuses_the_list_and_keeps_the_session_open() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "aaa").await;
+    hub.hello("s2", "/work/alpha", "bbb").await;
+    hub.say("s1", "u1", None, "user", "hello there").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "bbb", true).await;
+    open_selected(&mut h).await;
+    wait_for(&mut h, "hello there", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "esc list", false).await;
+    assert!(h.screen().contains("enter open"), "{}", h.screen());
+    assert!(h.screen().contains("hello there"), "{}", h.screen());
+    // j now moves the list, not the transcript, and Enter opens the other session here.
+    h.type_text("j");
+    let list_row = h
+        .screen()
+        .lines()
+        .map(|l| l.chars().take(30).collect::<String>())
+        .find(|l| l.trim_start().starts_with('┃'))
+        .unwrap();
+    assert!(list_row.contains("bbb"), "{list_row}\n{}", h.screen());
+    hub.say("s2", "u2", None, "user", "other session").await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "other session", true).await;
+    assert!(!h.screen().contains("hello there"), "{}", h.screen());
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enter_on_a_heading_folds_its_sessions_and_a_click_on_a_session_opens_it() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "aaa").await;
+    hub.hello("s2", "/work/beta", "bbb").await;
+    hub.say("s1", "u1", None, "user", "hello there").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    for width in [80u16, 120] {
+        let mut h = mount_at(dir.path(), width, 24);
+        wait_for(&mut h, "bbb", true).await;
+        h.type_text("g");
+        assert!(selected_row(&mut h).unwrap().contains("▾ alpha"));
+        h.press(KeyCode::Enter);
+        wait_for(&mut h, "▸ alpha  1", true).await;
+        assert!(!h.screen().contains("aaa"), "{}", h.screen());
+        assert!(h.screen().contains("bbb"), "{}", h.screen());
+        h.press(KeyCode::Enter);
+        wait_for(&mut h, "▾ alpha  1", true).await;
+        assert!(h.screen().contains("aaa"), "{}", h.screen());
+
+        h.click_text("aaa");
+        wait_for(&mut h, "hello there", true).await;
+        // A click on a heading folds it.
+        h.click_text("▾ beta");
+        wait_for(&mut h, "▸ beta  1", true).await;
+    }
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_other_screens_open_from_the_transcript_and_esc_comes_back() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    hub.say("s1", "u1", None, "user", "hello there").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    for width in [80u16, 120] {
+        let mut h = mount_at(dir.path(), width, 24);
+        wait_for(&mut h, "alpha", true).await;
+        open_selected(&mut h).await;
+        wait_for(&mut h, "hello there", true).await;
+        for (key, title) in [
+            ("R", "Review queue"),
+            ("N", "Notifications"),
+            ("U", "Usage"),
+            ("H", "Hubs"),
+            ("P", "Projects"),
+        ] {
+            h.type_text(key);
+            wait_for(&mut h, title, true).await;
+            h.press(KeyCode::Esc);
+            wait_for(&mut h, "hello there", true).await;
+            assert!(!h.screen().contains(title), "{key}: {}", h.screen());
+        }
+        h.type_text("n");
+        wait_for(&mut h, "New session", true).await;
+        h.press(KeyCode::Esc);
+        wait_for(&mut h, "hello there", true).await;
+    }
     hub.handle.stop().await;
 }

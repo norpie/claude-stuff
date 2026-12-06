@@ -84,6 +84,40 @@ pub struct SessionRow {
     pub agents: Vec<AgentRow>,
 }
 
+impl SessionRow {
+    /// What the session list calls it: its name, else its branch, else the session id's first
+    /// eight characters.
+    pub fn label(&self) -> String {
+        self.name
+            .clone()
+            .filter(|n| !n.is_empty())
+            .or_else(|| self.branch.clone().filter(|b| !b.is_empty()))
+            .unwrap_or_else(|| self.session_id.chars().take(8).collect())
+    }
+}
+
+/// The sessions of one project, in the order `Board::rows` gives them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    pub project: String,
+    pub rows: Vec<SessionRow>,
+}
+
+/// `rows` (sorted by project, as `Board::rows` has them) in one group per project.
+pub fn group_rows(rows: Vec<SessionRow>) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    for row in rows {
+        match groups.last_mut() {
+            Some(g) if g.project == row.project => g.rows.push(row),
+            _ => groups.push(Group {
+                project: row.project.clone(),
+                rows: vec![row],
+            }),
+        }
+    }
+    groups
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Board {
     hubs: BTreeMap<String, Hub>,
@@ -189,6 +223,16 @@ impl Board {
             ))
         });
         rows.into_iter().map(|(_, row)| row).collect()
+    }
+
+    /// Sessions that haven't ended, grouped by project.
+    pub fn groups(&self) -> Vec<Group> {
+        group_rows(self.rows())
+    }
+
+    /// How many hubs are paired.
+    pub fn hub_count(&self) -> usize {
+        self.hubs.len()
     }
 
     /// Sessions the hubs still list that have ended.
@@ -784,5 +828,23 @@ mod tests {
         let rows = board.rows();
         let by_hub: Vec<_> = rows.iter().map(|r| (&*r.hub_id, r.stale)).collect();
         assert_eq!(by_hub, [("hub1", true), ("hub2", false)]);
+    }
+
+    #[test]
+    fn rows_group_by_project_and_name_themselves() {
+        let mut other = info("zzzzzzzzzz");
+        other.repo_root = Some("/home/u/repos/beta".into());
+        other.name = None;
+        other.branch = None;
+        let board = live(vec![state(info("s1")), state(info("s2")), state(other)]);
+        let groups = board.groups();
+        let shape: Vec<_> = groups.iter().map(|g| (&*g.project, g.rows.len())).collect();
+        assert_eq!(shape, [("beta", 1), ("claude", 2)]);
+        assert_eq!(groups[0].rows[0].label(), "zzzzzzzz");
+        assert_eq!(groups[1].rows[0].label(), "Fix the board");
+        let mut branch_only = groups[1].rows[0].clone();
+        branch_only.name = None;
+        assert_eq!(branch_only.label(), "main");
+        assert_eq!(board.hub_count(), 1);
     }
 }

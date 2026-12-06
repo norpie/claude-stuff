@@ -1,5 +1,6 @@
-//! The session screen: a head line, the session's agent tree and the selected conversation's
-//! transcript.
+//! The session screen, the app's home: the session list on the left, the selected
+//! conversation's transcript and prompt in the middle, and the session's info and agent tree on
+//! the right.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,23 +30,28 @@ use tuidom_ui::{
 use crate::answer::AnswerForm;
 use crate::footer::{Hint, fit_footer, fit_ranked};
 use crate::hubs::{self, Links, SharedSessions};
+use crate::memo;
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
 use crate::sessions::{Head, TreeRow};
+use crate::side_ui::Side;
 use crate::slash_menu::items_for;
 use crate::toasts::Toasts;
 use crate::transcript_pane::{Anchor, Pane as PaneModel, Row};
-use crate::ui::{bold, cell, grow, main_column, no_padding, state_word};
+use crate::ui::{bold, cell, centered, grow, main_column, no_padding, state_word};
 
 /// The tree's id for the session's own conversation.
 const MAIN: &str = "main";
 
-/// The width of the agent tree, with its selection bar.
-const SIDEBAR_WIDTH: u16 = 40;
+/// The width of the right column (the session's info and agent tree), padding included.
+pub const RIGHT: u16 = 34;
 
-/// The room in the sidebar for a tree row, which its padding takes four cells from.
-pub const TREE_WIDTH: usize = SIDEBAR_WIDTH as usize - 4;
+/// The room in the right column for a tree row, which its padding takes four cells from.
+pub const TREE_WIDTH: usize = RIGHT as usize - 4;
+
+/// The screen width from which all three columns show; below it the right column folds away.
+const WIDE: u16 = crate::side_ui::LEFT + RIGHT + 50;
 
 /// The session on screen.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -56,8 +62,11 @@ pub struct Target {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Pane {
-    Tree,
+    /// The session list.
     #[default]
+    List,
+    /// The agents (the right column's tree).
+    Tree,
     Transcript,
 }
 
@@ -104,6 +113,14 @@ pub struct Session {
     pub open: Signal<Option<Target>>,
     agent: Signal<Option<String>>,
     focus: Signal<Pane>,
+    /// The screen's width; the right column shows from `WIDE`.
+    width: Signal<u16>,
+    /// Narrow screen: the agents show in the list's place.
+    agents_left: Signal<bool>,
+    /// The session list's wrapper.
+    list_wrap: NodeRef,
+    /// The pane to focus once the column a swap put on screen has mounted.
+    pending: Arc<Mutex<Option<Pane>>>,
     /// The transcript pane's size, in cells.
     size: Signal<(u16, u16)>,
     /// The tree's wrapper and the transcript pane; each takes the keyboard on its own.
@@ -165,7 +182,11 @@ impl Session {
             tz,
             open: state(None),
             agent: state(None),
-            focus: state(Pane::Transcript),
+            focus: state(Pane::List),
+            width: state(u16::MAX),
+            agents_left: state(false),
+            list_wrap: node_ref(),
+            pending: Arc::new(Mutex::new(None)),
             size: state((0, 0)),
             tree_wrap: node_ref(),
             transcript_ref: node_ref(),
@@ -208,6 +229,12 @@ impl Session {
                 to_tree.tree_selected.set(Some(id));
             }
         });
+        let left = session.clone();
+        effect(move || {
+            if left.focus.get() != Pane::Tree {
+                left.agents_left.set(false);
+            }
+        });
         let opened = session.clone();
         effect(move || {
             let ids: Vec<String> = opened.tree().iter().map(node_id).collect();
@@ -228,6 +255,25 @@ impl Session {
 
     pub fn is_open(&self) -> bool {
         self.open.get().is_some()
+    }
+
+    /// The pane the keyboard was last in.
+    pub fn pane(&self) -> Pane {
+        untracked(|| self.focus.get())
+    }
+
+    pub fn pane_signal(&self) -> Signal<Pane> {
+        self.focus
+    }
+
+    /// The session list's wrapper, which `Side` fills.
+    pub fn list_wrap(&self) -> NodeRef {
+        self.list_wrap
+    }
+
+    /// The right column shows beside the middle one.
+    fn wide(&self) -> bool {
+        self.width.get() >= WIDE
     }
 
     /// The hub, session and agent whose folder the git view shows.
@@ -294,6 +340,7 @@ impl Session {
             .unwrap_or_else(|e| e.into_inner()) = answer;
         self.agent.set(agent);
         self.focus.set(Pane::Transcript);
+        self.agents_left.set(false);
         self.sessions.change(|s| {
             s.look(Some((hub_id, session_id)));
             (false, ())
@@ -308,6 +355,7 @@ impl Session {
             hub_id: hub_id.to_string(),
             session_id: session_id.to_string(),
         }));
+        self.focus_pane(Pane::Transcript);
     }
 
     /// Starts or stops this device's watch on the session: its turn ends then notify the device.
@@ -337,14 +385,10 @@ impl Session {
         }
     }
 
-    pub fn back(&self) {
-        self.close_panel();
-        self.confirm_open.set(false);
-        self.sessions.change(|s| {
-            s.look(None);
-            (false, ())
-        });
-        self.open.set(None);
+    /// Esc, Backspace and `q` from the transcript or the agents: the keyboard goes to the list
+    /// and the session stays open.
+    pub fn focus_list(&self) {
+        self.focus_pane(Pane::List);
     }
 
     fn close_panel(&self) {
@@ -1057,7 +1101,45 @@ impl Session {
 
     /// Takes the keyboard for a pane.
     fn focus_pane(&self, pane: Pane) {
+        // On a narrow screen the agents take the list's place while they have the keyboard; the
+        // swap is made before the focus, so the node asked for is there.
+        let shown = untracked(|| self.agents_left.get());
+        let narrow = untracked(|| !self.wide());
+        let mut swapped = false;
+        if pane == Pane::Tree && narrow {
+            if untracked(|| self.open.get()).is_none() {
+                return;
+            }
+            if !shown {
+                self.agents_left.set(true);
+                swapped = true;
+            }
+        } else if shown {
+            self.agents_left.set(false);
+            swapped = true;
+        }
+        if swapped {
+            // The column swapped in mounts after this call returns; its mount takes the focus.
+            *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(pane);
+        }
+        self.focus_now(pane);
+    }
+
+    /// Gives the focus to the pane a column swap was made for, once the column is mounted.
+    pub fn apply_pending(&self) {
+        let pane = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(pane) = pane {
+            self.focus_now(pane);
+        }
+    }
+
+    fn focus_now(&self, pane: Pane) {
         match pane {
+            Pane::List => nav::focus_wrapped(self.list_wrap),
             Pane::Tree => nav::focus_wrapped(self.tree_wrap),
             Pane::Transcript => {
                 if let (Some(doc), Some(node)) =
@@ -1072,6 +1154,11 @@ impl Session {
     /// Handles a key on the session screen. Tab and Shift-Tab are left to the engine, which
     /// moves focus between the tree, the transcript and the box.
     pub fn key(&self, key: &mut KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+        if key.code == KeyCode::Tab && self.focus.get() == Pane::Tree {
+            key.prevent_default();
+            self.focus_pane(Pane::List);
+            return;
+        }
         if matches!(
             key.code,
             KeyCode::Tab | KeyCode::BackTab | KeyCode::PageUp | KeyCode::PageDown
@@ -1081,8 +1168,9 @@ impl Session {
         key.prevent_default();
         let pane = self.focus.get();
         if self
-            .transcript_ref
+            .list_wrap
             .document()
+            .or_else(|| self.transcript_ref.document())
             .is_some_and(|d| d.focused().is_none())
         {
             self.focus_pane(pane);
@@ -1101,10 +1189,15 @@ impl Session {
             }
             return;
         }
+        let wide = untracked(|| self.wide());
         match key.code {
-            KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => self.back(),
             KeyCode::Char(':') => palette.set(true),
             KeyCode::Char('?') => help.set(true),
+            KeyCode::Char('l') | KeyCode::Right if pane == Pane::List => {
+                self.focus_pane(Pane::Transcript)
+            }
+            _ if pane == Pane::List => {}
+            KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => self.focus_list(),
             KeyCode::Char('i') | KeyCode::Char('p') => {
                 self.focus_prompt();
             }
@@ -1113,12 +1206,17 @@ impl Session {
             KeyCode::Char('C') => self.ask_confirm(Confirm::Clear),
             KeyCode::Char('E') => self.ask_confirm(Confirm::End),
             KeyCode::Char('o') => self.open_cleared(),
-            KeyCode::Char('h') => self.focus_pane(Pane::Tree),
-            KeyCode::Char('l') => self.focus_pane(Pane::Transcript),
-            KeyCode::Left if pane == Pane::Transcript => self.focus_pane(Pane::Tree),
+            KeyCode::Char('h') => self.focus_pane(if pane == Pane::Tree && wide {
+                Pane::Transcript
+            } else {
+                Pane::List
+            }),
+            KeyCode::Char('l') if pane == Pane::Transcript => self.focus_pane(Pane::Tree),
+            KeyCode::Left if pane == Pane::Transcript => self.focus_pane(Pane::List),
+            KeyCode::Right if pane == Pane::Transcript => self.focus_pane(Pane::Tree),
             code => match pane {
-                Pane::Tree => {}
                 Pane::Transcript => self.transcript_key(code),
+                Pane::Tree | Pane::List => {}
             },
         }
     }
@@ -1136,13 +1234,20 @@ impl Session {
             // The input would take Tab as text: leave the box for the next or previous pane.
             key.prevent_default();
             self.focus_pane(if key.code == KeyCode::Tab {
-                Pane::Tree
+                if untracked(|| self.wide()) {
+                    Pane::Tree
+                } else {
+                    Pane::List
+                }
             } else {
                 Pane::Transcript
             });
             took = true;
         }
-        let took = took || key.edits_input();
+        let typing_commands = untracked(|| self.prompt.vim_mode.get()) != VimMode::Insert
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char(_));
+        let took = took || key.edits_input() || typing_commands;
         if !self.prompt.has_focus()
             && self
                 .transcript_ref
@@ -1307,8 +1412,9 @@ impl Session {
         self.repaint();
     }
 
-    /// The screen: the agents' sidebar, and beside it the transcript, the prompt box and a footer.
-    pub fn view(&self) -> View {
+    /// The screen: the session list, the transcript with the prompt box and a footer, and the
+    /// session's info and agents.
+    pub fn view(&self, side: Side) -> View {
         let this = self.clone();
         let size = self.size;
         let head = {
@@ -1334,7 +1440,6 @@ impl Session {
         let rows = self.rows;
         let following = self.following;
         let selected = self.selected;
-        let scrolled = this.clone();
         let answer_title = {
             let this = this.clone();
             derived(move || this.answer_title())
@@ -1414,11 +1519,17 @@ impl Session {
         });
         let bar_kind = derived(move || {
             if box_focused.get() {
-                2
-            } else if focus.get() == Pane::Tree {
-                1
+                if vim_mode.get() == VimMode::Normal {
+                    3
+                } else {
+                    2
+                }
             } else {
-                0
+                match focus.get() {
+                    Pane::Tree => 1,
+                    Pane::List => 4,
+                    Pane::Transcript => 0,
+                }
             }
         });
         let footer = derived(move || {
@@ -1448,15 +1559,70 @@ impl Session {
             None => ("", "", "Confirm"),
         });
         let confirmed = this.clone();
-        {
-            let first = this.clone();
-            on_mount(move || first.focus_pane(Pane::Transcript));
-        }
-        view! {
-            box {
-                style: shell(),
+        let first = this.clone();
+        on_mount(move || first.focus_pane(untracked(|| first.focus.get())));
+        let width = self.width;
+        let has_session = {
+            let this = this.clone();
+            memo::settled(move || this.open.get().is_some())
+        };
+        let wide = {
+            let this = this.clone();
+            memo::settled(move || this.wide())
+        };
+        let agents_left = self.agents_left;
+        let list_shown = memo::settled(move || wide.get() || !agents_left.get());
+        let right_beside = memo::settled(move || wide.get() && has_session.get());
+        let agents_in_list =
+            memo::settled(move || !wide.get() && agents_left.get() && has_session.get());
+        let empty = side.empty();
+        let side_h = derived({
+            let side = side.clone();
+            move || Some(side.clone())
+        });
+        let empty_width = state(0u16);
+        let empty_hints = derived(move || {
+            let width = match empty_width.get() {
+                0 => usize::MAX,
+                w => usize::from(w),
+            };
+            let (hints, ranks) = EMPTY_HINTS;
+            let (_, kept) = fit_footer(&[], hints, ranks, width);
+            kept.into_iter().map(|i| hints[i]).collect::<Vec<_>>()
+        });
+        let empty_pane = move || -> View {
+            view! {
                 box {
-                    style: sidebar(),
+                    style: session_column(),
+                    box {
+                        style: centered(),
+                        Label { text: empty.get().0.to_string(), tone: LabelTone::Muted },
+                        Label { text: empty.get().1.to_string(), tone: LabelTone::Muted },
+                    },
+                    box {
+                        style: panel_wrap(),
+                        on_size_change: move |ev| empty_width.set(ev.width),
+                        StatusBar {
+                            right: view! {
+                                box {
+                                    style: hints_row(),
+                                    each _, h in empty_hints.get() key = format!("{}{}", h.0, h.1) {
+                                        KeyHint { key: h.0.to_string(), label: h.1.to_string() }
+                                    },
+                                }
+                            },
+                            style: no_padding(),
+                        },
+                    },
+                }
+            }
+        };
+        let right = move || -> View {
+            let host = answer_host.get().expect("the screen handle is set");
+            on_mount(move || host.apply_pending());
+            view! {
+                box {
+                    style: right_column(),
                     box {
                         style: group(),
                         text(head.with(|h| h.0.clone())) { style: bold() },
@@ -1504,7 +1670,11 @@ impl Session {
                             },
                         },
                     },
-                },
+                }
+            }
+        };
+        let middle = move || -> View {
+            view! {
                 box {
                     style: session_column(),
                     box {
@@ -1513,7 +1683,7 @@ impl Session {
                         style: transcript_style(following.get()),
                         on_focus: move |_| focus.set(Pane::Transcript),
                         on_size_change: move |ev| size.set((ev.width, ev.height)),
-                        on_scroll: move |ev| scrolled.on_scroll(ev.y),
+                        on_scroll: move |ev| answer_host.get().expect("the screen handle is set").on_scroll(ev.y),
                         each _, row in rows.get() key = format!("{}:{}", row.id, row.version) {
                             { transcript_item(row.clone(), selected, focus) }
                         },
@@ -1569,6 +1739,25 @@ impl Session {
                             style: no_padding(),
                         },
                     },
+                }
+            }
+        };
+        view! {
+            box {
+                style: shell(),
+                on_size_change: move |ev| width.set(ev.width),
+                if list_shown.get() {
+                    { side_h.get().expect("the side handle is set").view() },
+                },
+                if agents_in_list.get() {
+                    { right() },
+                },
+                match has_session.get() {
+                    true => { middle() },
+                    false => { empty_pane() },
+                },
+                if right_beside.get() {
+                    { right() },
                 },
                 Modal {
                     open: answer_open,
@@ -1827,15 +2016,43 @@ fn one_line() -> Style {
     style
 }
 
-/// The hints for the transcript (0), the tree (1) or the box (2) having the keyboard, in the
-/// order they are drawn, and their indexes best first.
+/// The hints under the empty middle, in the order drawn, and their indexes best first.
+const EMPTY_HINTS: (&[Hint], &[usize]) = (
+    &[
+        ("enter", "open"),
+        ("n", "new session"),
+        ("ctrl+p", "commands"),
+        ("?", "keys"),
+    ],
+    &[0, 3, 1, 2],
+);
+
+/// The hints for the transcript (0), the tree (1) or the box (2, or 3 in vim's normal mode)
+/// having the keyboard, in the order they are drawn, and their indexes best first.
 fn hints(kind: u8) -> (&'static [Hint], &'static [usize]) {
     match kind {
-        2 => (
+        4 => (
+            &[
+                ("enter", "open"),
+                ("l", "transcript"),
+                ("tab", "pane"),
+                ("?", "keys"),
+            ],
+            &[0, 3, 1, 2],
+        ),
+        3 => (
             &[
                 ("enter", "send"),
                 ("alt+enter", "new line"),
                 ("esc", "leave"),
+            ],
+            &[0, 2, 1],
+        ),
+        2 => (
+            &[
+                ("enter", "send"),
+                ("alt+enter", "new line"),
+                ("esc", "normal"),
             ],
             &[0, 2, 1],
         ),
@@ -1844,7 +2061,7 @@ fn hints(kind: u8) -> (&'static [Hint], &'static [usize]) {
                 ("enter", "show"),
                 ("i", "message"),
                 ("tab", "pane"),
-                ("esc", "board"),
+                ("esc", "list"),
                 ("?", "keys"),
             ],
             &[0, 1, 4, 3, 2],
@@ -1854,7 +2071,7 @@ fn hints(kind: u8) -> (&'static [Hint], &'static [usize]) {
                 ("i", "message"),
                 ("s", "stop"),
                 ("tab", "pane"),
-                ("esc", "board"),
+                ("esc", "list"),
                 ("?", "keys"),
                 ("w", "watch"),
             ],
@@ -1872,10 +2089,10 @@ fn shell() -> Style {
     style
 }
 
-/// The navigation sidebar: on `--card`, padded `1 2`, its groups a row apart.
-fn sidebar() -> Style {
+/// The right column: on `--card`, padded `1 2`, its groups a row apart.
+fn right_column() -> Style {
     let mut style = Style::new();
-    style.width(Length::Cells(SIDEBAR_WIDTH));
+    style.width(Length::Cells(RIGHT));
     style.flex_shrink(0.0);
     style.flex_direction(FlexDirection::Column);
     style.background(Color::var("--card"));
@@ -1944,10 +2161,7 @@ mod tests {
     fn a_watched_session_says_so_before_its_state() {
         let mut h = head(None, Some("main"), State::Idle);
         h.watched = true;
-        assert_eq!(
-            texts(&head_facts_of(&h)),
-            ["main", "jupiter", "watched", "idle"]
-        );
+        assert_eq!(texts(&head_facts_of(&h)), ["jupiter", "watched", "idle"]);
     }
 
     #[test]
@@ -1957,7 +2171,7 @@ mod tests {
             Some("worktree-a-very-long-branch"),
             State::Waiting,
         ));
-        assert_eq!(texts(&facts), ["worktree-a-very…", "jupiter", "waiting"]);
+        assert_eq!(texts(&facts), ["worktree-…", "jupiter", "waiting"]);
         let mut h = head(
             Some("Fix it"),
             Some("worktree-a-long-branch"),
@@ -1965,7 +2179,7 @@ mod tests {
         );
         h.watched = true;
         let facts = head_facts_of(&h);
-        assert_eq!(texts(&facts), ["alpha", "jupiter", "watched", "waiting"]);
+        assert_eq!(texts(&facts), ["jupiter", "watched", "waiting"]);
         assert_eq!(facts.last().map(|f| f.tone), Some(LabelTone::Warning));
     }
 

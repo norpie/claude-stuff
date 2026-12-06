@@ -1,0 +1,508 @@
+//! The session screen's left column: the title, the counts and hubs, and every session grouped
+//! by project.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use jiff::tz::TimeZone;
+use tuidom::style::{Color, EdgeInsets, FlexDirection, FlexGap, Length, Overflow, Style, TextWrap};
+use tuidom_components::{Fact, FactLine, FactLineProps, List, ListProps, Spinner, SpinnerProps};
+use tuidom_ui::{Callback, Signal, View, derived, effect, on_mount, state, untracked, view};
+
+use crate::board::{Board, SessionRow, State, group_rows};
+use crate::hubs::SharedBoard;
+use crate::memo;
+use crate::session_ui::{Pane, Session, Target};
+use crate::ui::{bold, cell, grow, hub_text, hub_tone, muted, session_facts};
+
+/// The left column's width, padding included.
+pub const LEFT: u16 = 30;
+
+/// The room inside the column's padding.
+const INNER: usize = LEFT as usize - 4;
+
+/// One row of the session list.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Entry {
+    /// A project: `▾ claude  3`, `▸` while folded.
+    Heading {
+        project: String,
+        count: usize,
+        folded: bool,
+    },
+    Session {
+        row: Box<SessionRow>,
+        /// More than one hub is paired, so the machine is shown.
+        machine: bool,
+    },
+}
+
+/// What identifies an entry across updates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntryKey {
+    Project(String),
+    Session(String, String),
+}
+
+impl Entry {
+    pub fn key(&self) -> EntryKey {
+        match self {
+            Entry::Heading { project, .. } => EntryKey::Project(project.clone()),
+            Entry::Session { row, .. } => {
+                EntryKey::Session(row.hub_id.clone(), row.session_id.clone())
+            }
+        }
+    }
+}
+
+/// The list's entries: a heading per project, then its sessions unless the project is folded.
+pub fn entries(rows: Vec<SessionRow>, folded: &HashSet<String>, machines: bool) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for group in group_rows(rows) {
+        let is_folded = folded.contains(&group.project);
+        out.push(Entry::Heading {
+            project: group.project.clone(),
+            count: group.rows.len(),
+            folded: is_folded,
+        });
+        if !is_folded {
+            out.extend(group.rows.into_iter().map(|row| Entry::Session {
+                row: Box::new(row),
+                machine: machines,
+            }));
+        }
+    }
+    out
+}
+
+/// The mark in front of a session's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// A turn is running: tuidom's braille spinner.
+    Spinner,
+    /// A `●` in a theme colour.
+    Dot(&'static str),
+    /// A `○` for a session that may be out of date.
+    Ring,
+}
+
+pub fn mark_of(row: &SessionRow) -> Mark {
+    if row.stale {
+        return Mark::Ring;
+    }
+    match row.state {
+        State::Stale | State::Away | State::Ended => Mark::Ring,
+        State::Waiting => Mark::Dot("--warning"),
+        State::Busy => Mark::Spinner,
+        State::Idle => Mark::Dot("--muted-foreground"),
+    }
+}
+
+/// A heading's text.
+pub fn heading_text(project: &str, count: usize, folded: bool) -> String {
+    format!("{} {project}  {count}", if folded { '▸' } else { '▾' })
+}
+
+/// What an empty middle says and the hint under it.
+pub fn empty_text(hubs: usize, sessions: usize) -> (&'static str, &'static str) {
+    if hubs == 0 {
+        ("No hub paired", "claude-tui pair '<payload>'")
+    } else if sessions == 0 {
+        ("Nothing running", "n new session")
+    } else {
+        ("No session open", "enter on a session opens it here")
+    }
+}
+
+/// The session list and what stands over it.
+#[derive(Clone)]
+pub struct Side {
+    board: SharedBoard,
+    session: Session,
+    tz: Arc<TimeZone>,
+    questions: Signal<usize>,
+    review: Signal<usize>,
+    folded: Signal<HashSet<String>>,
+    selected: Signal<usize>,
+}
+
+impl Side {
+    pub fn new(
+        board: SharedBoard,
+        session: Session,
+        tz: Arc<TimeZone>,
+        questions: Signal<usize>,
+        review: Signal<usize>,
+    ) -> Side {
+        Side {
+            board,
+            session,
+            tz,
+            questions,
+            review,
+            folded: state(HashSet::new()),
+            selected: state(usize::MAX),
+        }
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        let folded = self.folded.get();
+        self.board.read(|b| {
+            let machines = b.hub_count() > 1;
+            entries(b.rows(), &folded, machines)
+        })
+    }
+
+    /// The paired hubs and the sessions listed, for the empty middle.
+    pub fn empty(&self) -> Signal<(&'static str, &'static str)> {
+        let board = self.board.clone();
+        memo::settled(move || board.read(|b| empty_text(b.hub_count(), b.rows().len())))
+    }
+
+    fn activate(&self, entries: &[Entry], at: usize) {
+        match entries.get(at) {
+            Some(Entry::Heading { project, .. }) => {
+                let project = project.clone();
+                self.folded.update(|set| {
+                    if !set.remove(&project) {
+                        set.insert(project);
+                    }
+                });
+            }
+            Some(Entry::Session { row, .. }) => {
+                self.session.show(&row.hub_id, &row.session_id, None);
+            }
+            None => {}
+        }
+    }
+
+    pub fn view(&self) -> View {
+        let this = self.clone();
+        let list = {
+            let this = this.clone();
+            derived(move || this.entries())
+        };
+        let count = derived(move || list.with(Vec::len));
+        let sel = self.selected;
+        // The list's selection is an index; the app keeps it on an entry's key, so one added above
+        // it doesn't move it onto another row, and a session opened from elsewhere is selected.
+        let selected_key = state(None::<EntryKey>);
+        effect(move || {
+            let at = sel.get();
+            let key = untracked(|| list.with(|l| l.get(at).map(Entry::key)));
+            if key.is_some() && key != untracked(|| selected_key.get()) {
+                selected_key.set(key);
+            }
+        });
+        effect(move || {
+            let key = untracked(|| selected_key.get());
+            let found = list.with(|l| {
+                key.as_ref()
+                    .and_then(|k| l.iter().position(|e| e.key() == *k))
+            });
+            let n = count.get();
+            let cur = untracked(|| sel.get());
+            // The first selection is the first session, so Enter opens something.
+            let first = || {
+                list.with(|l| l.iter().position(|e| matches!(e, Entry::Session { .. })))
+                    .unwrap_or(0)
+            };
+            let at = found.unwrap_or_else(|| {
+                if key.is_none() {
+                    first()
+                } else {
+                    cur.min(n.saturating_sub(1))
+                }
+            });
+            if at != cur {
+                sel.set(at);
+            }
+            let now = list.with(|l| l.get(at).map(Entry::key));
+            if now.is_some() && now != key {
+                selected_key.set(now);
+            }
+        });
+        let open = self.session.open;
+        effect(move || {
+            if let Some(Target {
+                hub_id, session_id, ..
+            }) = open.get()
+            {
+                let key = EntryKey::Session(hub_id, session_id);
+                let found = untracked(|| list.with(|l| l.iter().position(|e| e.key() == key)));
+                if let Some(at) = found {
+                    selected_key.set(Some(key));
+                    sel.set(at);
+                }
+            }
+        });
+
+        let board = self.board.clone();
+        let tz = Arc::clone(&self.tz);
+        let hub_facts = derived(move || {
+            let mut hubs = board.read(|b| {
+                b.hubs()
+                    .map(|(_, hub)| {
+                        (
+                            hub.machine.clone(),
+                            Fact::new(hub_text(&hub.machine, &hub.status, &tz))
+                                .tone(hub_tone(&hub.status)),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            });
+            hubs.sort_by(|a, b| a.0.cmp(&b.0));
+            hubs.into_iter().map(|(_, fact)| fact).collect::<Vec<_>>()
+        });
+        let counts = {
+            let board = self.board.clone();
+            let questions = self.questions;
+            let review = self.review;
+            derived(move || {
+                let ended = board.read(Board::ended_count);
+                let sessions = list.with(|l| {
+                    l.iter()
+                        .filter(|e| matches!(e, Entry::Session { .. }))
+                        .count()
+                });
+                let hidden = board.read(|b| b.rows().len()).saturating_sub(sessions);
+                let mut facts =
+                    session_facts(sessions + hidden, ended, questions.get(), review.get());
+                // The counts on one line, each thing needing the user on a line of its own.
+                let rest = facts.split_off(2);
+                let mut lines = vec![facts];
+                lines.extend(rest.into_iter().map(|f| vec![f]));
+                lines
+            })
+        };
+
+        let wrap = self.session.list_wrap();
+        let host = self.session.clone();
+        on_mount(move || host.apply_pending());
+        let focus = self.session.pane_signal();
+        let on_activate = {
+            let this = this.clone();
+            move |at: usize| {
+                let entries = untracked(|| list.get());
+                this.activate(&entries, at);
+            }
+        };
+        let on_activate = Callback::new(on_activate);
+        let row_click = on_activate.clone();
+        let render = Callback::new(move |i: usize| -> View {
+            let entry = list.with(|l| l.get(i).cloned());
+            let click = row_click.clone();
+            match entry {
+                None => view! { box { style: row_box() } },
+                Some(Entry::Heading {
+                    project,
+                    count,
+                    folded,
+                }) => {
+                    let label = cell(&heading_text(&project, count, folded), INNER - 1);
+                    view! {
+                        box {
+                            style: row_box(),
+                            on_click: move |_| click.call(i),
+                            text(label.trim_end().to_string()) { style: bold() },
+                        }
+                    }
+                }
+                Some(Entry::Session { row, machine }) => {
+                    let (name, tail) = session_text(&row, machine);
+                    let mark = mark_of(&row);
+                    let current = open_marker(&open, &row);
+                    let mut label_style = Style::new();
+                    label_style.bold(current);
+                    if row.stale {
+                        label_style.color(Color::var("--muted-foreground"));
+                    }
+                    view! {
+                        box {
+                            style: row_box(),
+                            on_click: move |_| click.call(i),
+                            text("  "),
+                            match mark {
+                                Mark::Spinner => { view! { Spinner {} } },
+                                Mark::Dot(var) => { view! { text("●") { style: colored(var) } } },
+                                Mark::Ring => { view! { text("○") { style: colored("--muted-foreground") } } },
+                            },
+                            text(format!(" {name}")) { style: label_style.clone() },
+                            text(tail) { style: muted() },
+                        }
+                    }
+                }
+            }
+        });
+
+        view! {
+            box {
+                style: column_style(),
+                box {
+                    style: group_style(),
+                    text("claude-tui") { style: bold() },
+                    each _, line in counts.get() key = line.iter().map(|f| f.text.clone()).collect::<Vec<_>>().join("|") {
+                        FactLine { facts: line.clone(), style: wrapping() }
+                    },
+                    each _, fact in hub_facts.get() key = fact.text.clone() {
+                        FactLine { facts: vec![fact.clone()], style: wrapping() }
+                    },
+                },
+                box {
+                    ref: wrap,
+                    style: grow(),
+                    on_focus: move |_| focus.set(Pane::List),
+                    List {
+                        count: count.get(),
+                        selected: sel,
+                        render: render,
+                        on_activate: on_activate,
+                        style: grow(),
+                    },
+                },
+            }
+        }
+    }
+}
+
+/// The open session is bold.
+fn open_marker(open: &Signal<Option<Target>>, row: &SessionRow) -> bool {
+    open.with(|o| {
+        o.as_ref()
+            .is_some_and(|t| t.hub_id == row.hub_id && t.session_id == row.session_id)
+    })
+}
+
+/// The session's name cut to the room, and the machine after it when several hubs are paired.
+fn session_text(row: &SessionRow, machine: bool) -> (String, String) {
+    // Indent 2, mark 1, space 1, and the row's bar column.
+    let room = INNER - 1 - 4;
+    if machine && !row.machine.is_empty() {
+        let tail_width = row.machine.chars().count().min(8) + 1;
+        let name = cell(&row.label(), room.saturating_sub(tail_width));
+        let tail = format!(" {}", cell(&row.machine, tail_width - 1).trim_end());
+        (name.trim_end().to_string(), tail)
+    } else {
+        (
+            cell(&row.label(), room).trim_end().to_string(),
+            String::new(),
+        )
+    }
+}
+
+fn colored(var: &str) -> Style {
+    let mut style = Style::new();
+    style.color(Color::var(var));
+    style
+}
+
+fn row_box() -> Style {
+    let mut style = Style::new();
+    style.flex_direction(FlexDirection::Row);
+    style.width(Length::Percent(100.0));
+    style.overflow(Overflow::Clip);
+    style
+}
+
+fn wrapping() -> Style {
+    let mut style = Style::new();
+    style.text_wrap(TextWrap::Wrap);
+    style
+}
+
+fn group_style() -> Style {
+    let mut style = Style::new();
+    style.flex_shrink(0.0);
+    style.flex_direction(FlexDirection::Column);
+    style
+}
+
+/// The column: on `--card`, padded `1 2`, its groups a row apart.
+fn column_style() -> Style {
+    let mut style = Style::new();
+    style.width(Length::Cells(LEFT));
+    style.flex_shrink(0.0);
+    style.flex_direction(FlexDirection::Column);
+    style.background(Color::var("--card"));
+    style.padding(EdgeInsets::symmetric(2, 1));
+    style.gap(FlexGap::new(1, 0));
+    style
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(hub: &str, id: &str, project: &str, state: State) -> SessionRow {
+        SessionRow {
+            hub_id: hub.into(),
+            session_id: id.into(),
+            project: project.into(),
+            branch: Some("main".into()),
+            machine: "jupiter".into(),
+            name: None,
+            state,
+            stale: false,
+            agents: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_heading_per_project_and_a_folded_one_hides_its_sessions() {
+        let rows = vec![
+            row("h", "a", "alpha", State::Idle),
+            row("h", "b", "alpha", State::Busy),
+            row("h", "c", "beta", State::Idle),
+        ];
+        let open = entries(rows.clone(), &HashSet::new(), false);
+        assert_eq!(open.len(), 5);
+        assert!(matches!(
+            &open[0],
+            Entry::Heading { project, count: 2, folded: false } if project == "alpha"
+        ));
+        let folded = entries(rows, &HashSet::from(["alpha".to_string()]), false);
+        assert_eq!(folded.len(), 3);
+        assert_eq!(folded[1].key(), EntryKey::Project("beta".into()));
+    }
+
+    #[test]
+    fn marks_follow_the_state() {
+        assert_eq!(mark_of(&row("h", "a", "p", State::Busy)), Mark::Spinner);
+        assert_eq!(
+            mark_of(&row("h", "a", "p", State::Waiting)),
+            Mark::Dot("--warning")
+        );
+        assert_eq!(
+            mark_of(&row("h", "a", "p", State::Idle)),
+            Mark::Dot("--muted-foreground")
+        );
+        assert_eq!(mark_of(&row("h", "a", "p", State::Away)), Mark::Ring);
+        let mut stale = row("h", "a", "p", State::Idle);
+        stale.stale = true;
+        assert_eq!(mark_of(&stale), Mark::Ring);
+    }
+
+    #[test]
+    fn headings_and_empty_texts() {
+        assert_eq!(heading_text("claude", 3, false), "▾ claude  3");
+        assert_eq!(heading_text("claude", 3, true), "▸ claude  3");
+        assert_eq!(empty_text(0, 0).0, "No hub paired");
+        assert_eq!(empty_text(1, 0), ("Nothing running", "n new session"));
+        assert_eq!(
+            empty_text(1, 2),
+            ("No session open", "enter on a session opens it here")
+        );
+    }
+
+    #[test]
+    fn a_name_is_cut_to_the_room_and_the_machine_follows() {
+        let mut r = row("h", "a", "p", State::Idle);
+        r.name = Some("a very long session name that cannot fit".into());
+        let (name, tail) = session_text(&r, false);
+        assert!(name.chars().count() <= INNER - 5, "{name}");
+        assert_eq!(tail, "");
+        let (name, tail) = session_text(&r, true);
+        assert_eq!(tail, " jupiter");
+        assert!(name.chars().count() + tail.chars().count() <= INNER - 5);
+    }
+}

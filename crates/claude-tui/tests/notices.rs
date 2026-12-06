@@ -70,7 +70,7 @@ async fn a_notify_shows_and_enter_opens_its_session_which_withdraws_it() {
     wait_for(&mut h, "Message the session", true).await;
     // The session was looked at: the hub took the notification back.
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "Project", true).await;
+    wait_for(&mut h, "enter open", true).await;
     h.type_text("N");
     wait_for(&mut h, "No notifications", true).await;
 }
@@ -99,7 +99,7 @@ async fn a_questions_notification_opens_the_answer_and_answering_settles_it() {
     assert_eq!(reply["answers"], json!({"Which colour?": "Red"}));
     wait_for(&mut h, "Send answer", false).await;
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "Project", true).await;
+    wait_for(&mut h, "enter open", true).await;
     h.type_text("N");
     wait_for(&mut h, "No notifications", true).await;
 }
@@ -128,8 +128,15 @@ async fn w_watches_the_session_and_a_turn_end_then_notifies() {
     assert!(!h.screen().contains("watched"), "{}", h.screen());
     h.type_text("w");
     wait_for(&mut h, "watched", true).await;
+    // The session on screen is seen already, so another one is opened before the turn ends.
+    hub.hello("s2", "/work/beta", "main").await;
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "Project", true).await;
+    wait_for(&mut h, "▾ beta", true).await;
+    h.type_text("jj");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "main · testbox · idle", true).await;
+    wait_for(&mut h, "beta", true).await;
+    assert!(!h.screen().contains("watched"), "{}", h.screen());
     hub.turn_ended("s1", "All done here.").await;
     h.type_text("N");
     wait_for(&mut h, "All done here.", true).await;

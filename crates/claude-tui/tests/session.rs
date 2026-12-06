@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom_ui::testing::Harness;
 
-const WIDTH: u16 = 160;
+const WIDTH: u16 = 180;
 const HEIGHT: u16 = 36;
 
 async fn pair_with(dir: &Path, hub: &common::TempHub) {
@@ -58,7 +58,7 @@ async fn board_with_session() -> (common::TempHub, tempfile::TempDir, Harness) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn enter_opens_a_session_and_escape_goes_back() {
+async fn enter_opens_a_session_and_escape_goes_to_the_list() {
     let (hub, _dir, mut h) = board_with_session().await;
     h.press(KeyCode::Enter);
     wait_for(&mut h, "please fix the board", true).await;
@@ -70,9 +70,15 @@ async fn enter_opens_a_session_and_escape_goes_back() {
     assert!(screen.contains("main  idle"), "{screen}");
     assert!(screen.contains("You"), "{screen}");
 
+    // Esc moves the keyboard to the session list; the session stays open.
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "please fix the board", false).await;
-    assert!(h.screen().contains("Project"), "{}", h.screen());
+    wait_for(&mut h, "enter open", true).await;
+    assert!(
+        h.screen().contains("please fix the board"),
+        "{}",
+        h.screen()
+    );
+    assert!(h.screen().contains("▾ alpha"), "{}", h.screen());
     hub.handle.stop().await;
 }
 
@@ -87,13 +93,12 @@ async fn the_tree_lists_agents_and_switching_changes_the_transcript() {
     .await;
     hub.say("s1", "r1", Some("a1"), "assistant", "agent found it")
         .await;
-    wait_for(&mut h, "look around", true).await;
     h.press(KeyCode::Enter);
     wait_for(&mut h, "the board is fixed", true).await;
-    wait_for(&mut h, "Explore  look around  idle", true).await;
+    wait_for(&mut h, "Explore  look", true).await;
     assert!(!h.screen().contains("agent found it"));
 
-    h.type_text("h");
+    h.type_text("l");
     h.type_text("j");
     wait_for(&mut h, "agent found it", true).await;
     assert!(!h.screen().contains("the board is fixed"), "{}", h.screen());
@@ -101,12 +106,11 @@ async fn the_tree_lists_agents_and_switching_changes_the_transcript() {
     wait_for(&mut h, "the board is fixed", true).await;
     assert!(!h.screen().contains("agent found it"));
 
-    // An agent is opened straight from its line on the board.
-    h.press(KeyCode::Esc);
-    wait_for(&mut h, "Project", true).await;
+    // Enter on an agent shows its conversation and hands the keyboard to the transcript.
     h.type_text("j");
     h.press(KeyCode::Enter);
     wait_for(&mut h, "agent found it", true).await;
+    wait_for(&mut h, "s stop", true).await;
     hub.handle.stop().await;
 }
 
@@ -306,7 +310,7 @@ async fn history_is_asked_for_only_once_the_top_is_near() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn tab_walks_the_tree_the_transcript_and_the_box() {
+async fn tab_walks_the_list_the_transcript_the_box_and_the_agents() {
     let (hub, _dir, mut h) = board_with_session().await;
     h.press(KeyCode::Enter);
     wait_for(&mut h, "the board is fixed", true).await;
@@ -318,20 +322,28 @@ async fn tab_walks_the_tree_the_transcript_and_the_box() {
     h.press(KeyCode::Tab);
     wait_for(&mut h, "enter show", true).await;
     h.press(KeyCode::Tab);
+    wait_for(&mut h, "enter open", true).await;
+    h.press(KeyCode::Tab);
     wait_for(&mut h, "s stop", true).await;
 
-    // `i` takes the box; Esc takes it to normal mode and a second Esc leaves it for the
-    // transcript, not the board.
+    // `i` takes the box; Esc takes it to normal mode (the hint says so) and a second Esc leaves
+    // it for the transcript, not the list.
     h.type_text("i");
-    wait_for(&mut h, "new line", true).await;
+    wait_for(&mut h, "esc normal", true).await;
     h.press(KeyCode::Esc);
     wait_for(&mut h, "normal", true).await;
+    wait_for(&mut h, "esc leave", true).await;
     h.press(KeyCode::Esc);
     wait_for(&mut h, "s stop", true).await;
     assert!(h.screen().contains("the board is fixed"), "{}", h.screen());
+    // `h` and `l` move a column left and right.
     h.type_text("h");
-    wait_for(&mut h, "enter show", true).await;
+    wait_for(&mut h, "enter open", true).await;
     h.type_text("l");
+    wait_for(&mut h, "s stop", true).await;
+    h.type_text("l");
+    wait_for(&mut h, "enter show", true).await;
+    h.type_text("h");
     wait_for(&mut h, "s stop", true).await;
     hub.handle.stop().await;
 }
@@ -347,21 +359,16 @@ async fn the_trees_right_and_left_walk_to_a_child_and_back() {
     .await;
     hub.say("s1", "r1", Some("a1"), "assistant", "agent found it")
         .await;
-    wait_for(&mut h, "look around", true).await;
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "Explore  look around  idle", true).await;
-    h.type_text("h");
+    wait_for(&mut h, "Explore  look", true).await;
+    h.type_text("l");
     h.press(KeyCode::Right);
     wait_for(&mut h, "agent found it", true).await;
     h.press(KeyCode::Left);
     wait_for(&mut h, "the board is fixed", true).await;
     // Left on the open root doesn't hide the agents.
     h.press(KeyCode::Left);
-    assert!(
-        h.screen().contains("Explore  look around"),
-        "{}",
-        h.screen()
-    );
+    assert!(h.screen().contains("Explore  look"), "{}", h.screen());
     // Enter on a row hands the keyboard to the transcript.
     h.press(KeyCode::Right);
     h.press(KeyCode::Enter);
@@ -378,9 +385,9 @@ async fn a_long_agent_label_is_cut_before_the_transcript() {
                 "description": "Run date and report back on everything", "status": "running"}]),
     )
     .await;
-    wait_for(&mut h, "general-purp", true).await;
     h.press(KeyCode::Enter);
     wait_for(&mut h, "the board is fixed", true).await;
+    wait_for(&mut h, "general-purp", true).await;
     let screen = h.screen();
     let line = screen
         .lines()

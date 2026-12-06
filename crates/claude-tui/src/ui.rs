@@ -1,4 +1,4 @@
-//! The screen: a title, the hubs, and one line per session and running agent.
+//! The app: the session screen as the home, the other screens over it, the key handler and the command palette.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,69 +9,26 @@ use tuidom::style::{
     AlignItems, Color, EdgeInsets, FlexDirection, FlexGap, JustifyContent, Length, Style,
 };
 use tuidom_components::{
-    Column, CommandPalette, CommandPaletteProps, Fact, FactLine, FactLineProps, KeyHelp,
-    KeyHelpProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, ListKeys, MenuItem,
-    StatusBar, StatusBarProps, Table, TableProps, Theme, Toaster, ToasterProps, install_theme,
+    CommandPalette, CommandPaletteProps, Fact, KeyHelp, KeyHelpProps, LabelTone, ListKeys,
+    MenuItem, Theme, Toaster, ToasterProps, install_theme,
 };
-use tuidom_ui::{
-    Callback, View, derived, effect, fragment, node_ref, on_cleanup, on_mount, provide_context,
-    state, untracked, use_document, view,
-};
+use tuidom_ui::{Callback, View, derived, on_cleanup, provide_context, state, use_document, view};
 use unicode_width::UnicodeWidthChar;
 
-use crate::board::{Board, HubStatus, SessionRow, State};
+use crate::board::{HubStatus, State};
 use crate::git_ui::{self, GitScreen};
 use crate::hubs::{self, Links};
 use crate::hubs_ui::HubsScreen;
 use crate::inbox_ui::{Inbox, questions_text};
+use crate::memo;
 use crate::notices_ui::NoticesScreen;
 use crate::projects_ui::Projects;
 use crate::queue_ui::{Queue, review_text};
-use crate::session_ui::Session;
+use crate::session_ui::{Pane, Session};
+use crate::side_ui::Side;
 use crate::start_ui::Starter;
 use crate::toasts::{Toasts, ToastsFill, ToastsFillProps};
 use crate::usage_ui::UsageScreen;
-use crate::{memo, nav};
-
-const PROJECT_WIDTH: u16 = 16;
-const BRANCH_WIDTH: u16 = 16;
-const MACHINE_WIDTH: u16 = 9;
-const STATE_WIDTH: u16 = 8;
-const NAME_WIDTH: u16 = 30;
-
-/// How a line is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tone {
-    Normal,
-    /// Out of date: its hub isn't connected.
-    Stale,
-    /// Waiting on the user.
-    Attention,
-}
-
-/// One selectable line of the board: a session or one of its running agents.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Line {
-    pub hub_id: String,
-    pub session_id: String,
-    pub agent_id: Option<String>,
-    /// The text of each column, in the order of [`columns`].
-    pub cells: Vec<String>,
-    pub tone: Tone,
-}
-
-/// What identifies a board line: its hub, session and agent.
-pub type LineKey = (String, String, Option<String>);
-
-impl Line {
-    pub fn key(&self) -> LineKey {
-        (
-            self.hub_id.clone(),
-            self.session_id.clone(),
-            self.agent_id.clone(),
-        )
-    }
-}
 
 /// `text` cut to `width` display cells (with an ellipsis when it was longer) and padded to it.
 pub fn cell(text: &str, width: usize) -> String {
@@ -110,68 +67,6 @@ pub fn state_word(state: State) -> &'static str {
     }
 }
 
-/// The board's columns.
-pub fn columns() -> Vec<Column> {
-    vec![
-        Column::new("Project", PROJECT_WIDTH),
-        Column::new("Branch", BRANCH_WIDTH),
-        Column::new("Machine", MACHINE_WIDTH),
-        Column::new("State", STATE_WIDTH),
-        Column::new("Name", NAME_WIDTH),
-    ]
-}
-
-pub fn session_cells(row: &SessionRow) -> Vec<String> {
-    vec![
-        row.project.clone(),
-        row.branch.clone().unwrap_or_else(|| "-".to_string()),
-        row.machine.clone(),
-        state_word(row.state).to_string(),
-        row.name.clone().unwrap_or_default(),
-    ]
-}
-
-pub fn agent_cells(agent: &crate::board::AgentRow) -> Vec<String> {
-    vec![
-        format!("  {}", agent.agent_type),
-        String::new(),
-        String::new(),
-        if agent.busy { "busy" } else { "idle" }.to_string(),
-        agent.description.clone(),
-    ]
-}
-
-/// The board's lines: each session, then its running agents.
-pub fn board_lines(board: &Board) -> Vec<Line> {
-    let mut out = Vec::new();
-    for row in board.rows() {
-        let tone = if row.stale {
-            Tone::Stale
-        } else if row.state == State::Waiting {
-            Tone::Attention
-        } else {
-            Tone::Normal
-        };
-        out.push(Line {
-            hub_id: row.hub_id.clone(),
-            session_id: row.session_id.clone(),
-            agent_id: None,
-            cells: session_cells(&row),
-            tone,
-        });
-        for agent in &row.agents {
-            out.push(Line {
-                hub_id: row.hub_id.clone(),
-                session_id: row.session_id.clone(),
-                agent_id: Some(agent.agent_id.clone()),
-                cells: agent_cells(agent),
-                tone: if row.stale { Tone::Stale } else { Tone::Normal },
-            });
-        }
-    }
-    out
-}
-
 /// `HH:MM` of `ms` since the epoch in `tz`.
 pub fn clock(ms: u64, tz: &TimeZone) -> String {
     jiff::Timestamp::from_millisecond(ms as i64)
@@ -205,15 +100,6 @@ pub fn hub_tone(status: &HubStatus) -> LabelTone {
     }
 }
 
-/// The tone of a board row.
-pub fn row_tone(tone: Tone) -> LabelTone {
-    match tone {
-        Tone::Normal => LabelTone::Default,
-        Tone::Stale => LabelTone::Muted,
-        Tone::Attention => LabelTone::Warning,
-    }
-}
-
 pub fn session_facts(sessions: usize, ended: usize, questions: usize, review: usize) -> Vec<Fact> {
     let noun = if sessions == 1 { "session" } else { "sessions" };
     let mut facts = vec![
@@ -227,21 +113,6 @@ pub fn session_facts(sessions: usize, ended: usize, questions: usize, review: us
         facts.push(Fact::new(review_text(review)).tone(LabelTone::Warning));
     }
     facts
-}
-
-/// What an empty board says and the hint under it.
-pub fn empty_text(hubs: usize, lines: usize) -> (&'static str, &'static str) {
-    if hubs == 0 {
-        ("No hub paired", "claude-tui pair '<payload>'")
-    } else if lines == 0 {
-        ("Nothing running", "n new session")
-    } else {
-        ("", "")
-    }
-}
-
-fn session_count(lines: &[Line]) -> usize {
-    lines.iter().filter(|l| l.agent_id.is_none()).count()
 }
 
 pub(crate) fn column() -> Style {
@@ -301,10 +172,9 @@ pub(crate) fn muted() -> Style {
     style
 }
 
-/// Every screen that replaces the board, to close them before one opens.
+/// Every screen that covers the session screen, to close them before one opens.
 #[derive(Clone)]
 struct Screens {
-    session: Session,
     inbox: Inbox,
     queue: Queue,
     notices: NoticesScreen,
@@ -317,7 +187,6 @@ struct Screens {
 
 impl Screens {
     fn close(&self) {
-        self.session.back();
         self.inbox.open.set(false);
         self.queue.open.set(false);
         self.notices.open.set(false);
@@ -343,7 +212,7 @@ fn commands() -> Vec<MenuItem> {
         MenuItem::new("Clear the conversation").hint("C"),
         MenuItem::new("End the session").hint("E"),
         MenuItem::new("Git log and changes").hint("L"),
-        MenuItem::new("Back to the board").hint("esc"),
+        MenuItem::new("Session list").hint("esc"),
         MenuItem::new("Reconnect all").heading("App"),
         MenuItem::new("Usage").hint("U"),
         MenuItem::new("Hubs").hint("H"),
@@ -360,7 +229,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
     };
     vec![
         (
-            "Board".to_string(),
+            "Session list".to_string(),
             keys(&[
                 ("j  down", "next line"),
                 ("k  up", "previous line"),
@@ -368,12 +237,14 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("G  end", "last line"),
                 ("ctrl+d", "half a page down"),
                 ("ctrl+u", "half a page up"),
-                ("enter", "open the session or agent"),
+                ("enter", "open the session here, or fold a project"),
+                ("l  right", "to the transcript"),
                 ("i", "the inbox of open questions"),
-                ("R", "the review queue"),
+                ("R", "the review queue (from any pane)"),
                 ("N", "notifications"),
                 ("n", "start a new session"),
                 ("P", "projects and their past sessions"),
+                ("U  H", "usage, hubs"),
             ]),
         ),
         (
@@ -382,7 +253,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("j  k", "next or previous question"),
                 ("g  G", "first or last"),
                 ("enter", "open the question in its transcript"),
-                ("esc  q", "back to the board"),
+                ("esc  q", "back"),
             ]),
         ),
         (
@@ -393,7 +264,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                     "enter",
                     "open what it is about: a question's answer, the session or the queue item",
                 ),
-                ("esc  q", "back to the board"),
+                ("esc  q", "back"),
             ]),
         ),
         (
@@ -404,7 +275,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("p", "pair a hub from its pairing code"),
                 ("x", "remove the selected hub"),
                 ("r", "reconnect the selected hub"),
-                ("esc  q", "back to the board"),
+                ("esc  q", "back"),
             ]),
         ),
         (
@@ -412,7 +283,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
             keys(&[
                 ("U", "plan limits, forecasts and each session's share"),
                 ("j  k  pgup  pgdn", "scroll"),
-                ("esc  q", "back to the board"),
+                ("esc  q", "back"),
             ]),
         ),
         (
@@ -435,7 +306,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("s  b", "mark seen, or send to the back"),
                 ("d", "mark an open action done"),
                 ("a", "answer a decision"),
-                ("esc  q", "back to the board"),
+                ("esc  q", "back"),
             ]),
         ),
         (
@@ -476,8 +347,9 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
             keys(&[
                 (
                     "tab",
-                    "switch between the transcript, the box and the agents",
+                    "switch between the list, the transcript, the box and the agents",
                 ),
+                ("h  l", "one column left or right"),
                 ("j  k", "next or previous (agent or item)"),
                 ("g  G", "first or last (G follows the end)"),
                 ("ctrl+d  ctrl+u", "half a page down or up"),
@@ -489,13 +361,16 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ),
                 ("(answer) enter", "send the answer"),
                 ("(answer) esc", "close the answer, keeping what was picked"),
-                ("esc  q  backspace", "back to the board"),
+                ("esc  q  backspace", "to the session list"),
                 ("i  p", "write a message (a note on an agent)"),
                 (
                     "(message) enter",
                     "send; alt+enter or shift+enter for a new line",
                 ),
-                ("(message) esc", "leave the box, keeping the draft"),
+                (
+                    "(message) esc",
+                    "insert to normal mode, normal mode to leave the box",
+                ),
                 (
                     "(message) /",
                     "command menu: up down, enter completes, esc closes",
@@ -571,7 +446,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
 
     let tz = Arc::new(TimeZone::system());
     let links_for_session = links.clone();
-    let question_count = derived({
+    let question_count = memo::settled({
         let sessions = sessions.clone();
         move || {
             sessions.revision().get();
@@ -598,13 +473,20 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         links.clone(),
         toasts,
     );
-    let review_count = derived({
+    let review_count = memo::settled({
         let sessions = sessions.clone();
         move || {
             sessions.revision().get();
             sessions.read(|s| s.queue_view(hubs::now_ms()).unseen.len())
         }
     });
+    let side = Side::new(
+        shared.clone(),
+        session.clone(),
+        Arc::clone(&tz),
+        question_count,
+        review_count,
+    );
     let starter = Starter::new(
         sessions.clone(),
         shared.clone(),
@@ -619,76 +501,8 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         session.clone(),
         starter.clone(),
     );
-    let lines = derived({
-        let board = shared.clone();
-        move || board.read(board_lines)
-    });
-    let count = derived(move || lines.with(Vec::len));
-    // The list's selection is an index; the app keeps it on a line's key, so a line added above it
-    // doesn't move it onto another row. The index is where the line was last seen, for when it is
-    // gone.
-    let sel = state(0usize);
-    let selected_key = state(None::<LineKey>);
-    effect(move || {
-        let at = sel.get();
-        let key = untracked(|| lines.with(|l| l.get(at).map(Line::key)));
-        if key.is_some() && key != untracked(|| selected_key.get()) {
-            selected_key.set(key);
-        }
-    });
-    effect(move || {
-        let key = untracked(|| selected_key.get());
-        let found = lines.with(|l| {
-            key.as_ref()
-                .and_then(|k| l.iter().position(|line| line.key() == *k))
-        });
-        let n = count.get();
-        let cur = untracked(|| sel.get());
-        let at = found.unwrap_or_else(|| cur.min(n.saturating_sub(1)));
-        if at != cur {
-            sel.set(at);
-        }
-        let now = lines.with(|l| l.get(at).map(Line::key));
-        if now.is_some() && now != key {
-            selected_key.set(now);
-        }
-    });
-    let hub_ids = derived({
-        let board = shared.clone();
-        move || board.read(|b| b.hubs().count())
-    });
-    let hub_facts = derived({
-        let board = shared.clone();
-        move || {
-            let mut hubs = board.read(|b| {
-                b.hubs()
-                    .map(|(_, hub)| {
-                        (
-                            hub.machine.clone(),
-                            Fact::new(hub_text(&hub.machine, &hub.status, &tz))
-                                .tone(hub_tone(&hub.status)),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            });
-            hubs.sort_by(|a, b| a.0.cmp(&b.0));
-            hubs.into_iter().map(|(_, fact)| fact).collect::<Vec<_>>()
-        }
-    });
-    let board_facts = derived({
-        let board = shared.clone();
-        move || {
-            let ended = board.read(Board::ended_count);
-            let sessions = lines.with(|l| session_count(l));
-            session_facts(sessions, ended, question_count.get(), review_count.get())
-        }
-    });
-    let has_rows = memo::settled(move || count.get() > 0);
-    let empty = derived(move || empty_text(hub_ids.get(), count.get()));
-
     let palette = state(false);
     let help = state(false);
-    let board_wrap = node_ref();
 
     let doc = use_document().expect("the root has a document");
     // In forms and dialogs `j` and `k` move focus like the arrows; lists take them first.
@@ -721,39 +535,66 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             }
             return;
         }
-        if keyed.is_open() && keyed.dialog_open() {
+        // The session screen is the home; the other screens cover it.
+        let home = !(keys_starter.is_open()
+            || keys_projects.is_open()
+            || keys_inbox.is_open()
+            || keys_queue.is_open()
+            || keys_notices.is_open()
+            || keys_usage.is_open()
+            || keys_hubs.is_open());
+        if home && keyed.dialog_open() {
             keyed.dialog_key(key);
             return;
         }
-        if keyed.is_open() && keyed.answer_open() {
+        if home && keyed.answer_open() {
             return;
         }
-        if !keyed.is_open() && keys_starter.is_open() && keys_starter.modal_open() {
+        if keys_starter.is_open() && keys_starter.modal_open() {
             return;
         }
-        if !keyed.is_open() && keys_hubs.is_open() && keys_hubs.modal_open() {
+        if keys_hubs.is_open() && keys_hubs.modal_open() {
             return;
         }
-        if keyed.is_open() && keyed.prompt_key(key) {
+        if home && keyed.prompt_key(key) {
             return;
         }
         if key.edits_input() {
             return;
         }
         // Neither moves focus: the screens' lists and tables keep it.
-        let in_form = !keyed.is_open() && keys_starter.is_open() && keys_starter.in_form();
+        let in_form = keys_starter.is_open() && keys_starter.in_form();
         if !in_form
             && key.modifiers.is_empty()
             && matches!(key.code, KeyCode::Char('j' | 'k') | KeyCode::Esc)
         {
             key.prevent_default();
         }
-        if keyed.is_open() {
-            if key.code == KeyCode::Char('L') && !key.modifiers.contains(KeyModifiers::CONTROL) {
-                if let Some((hub, session, agent)) = keyed.git_target() {
-                    keys_git.show(&hub, &session, agent);
+        if home {
+            let plain = !key.modifiers.contains(KeyModifiers::CONTROL);
+            if plain {
+                match key.code {
+                    KeyCode::Char('R') => return keys_queue.show(),
+                    KeyCode::Char('N') => return keys_notices.show(),
+                    KeyCode::Char('U') => return keys_usage.show(),
+                    KeyCode::Char('H') => return keys_hubs.show(),
+                    KeyCode::Char('n') => return keys_starter.begin(),
+                    KeyCode::Char('P') => return keys_projects.show(),
+                    KeyCode::Char('L') => {
+                        if let Some((hub, session, agent)) = keyed.git_target() {
+                            keys_git.show(&hub, &session, agent);
+                        }
+                        return;
+                    }
+                    _ => {}
                 }
-                return;
+            }
+            if plain && keyed.pane() == Pane::List {
+                match key.code {
+                    KeyCode::Char('q') => return keys_doc.quit(),
+                    KeyCode::Char('i') => return keys_inbox.show(),
+                    _ => {}
+                }
             }
             keyed.key(key, palette, help);
             return;
@@ -784,31 +625,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         }
         if keys_hubs.is_open() {
             keys_hubs.key(key, palette, help);
-            return;
-        }
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
-            if key.code == KeyCode::Char('p') {
-                palette.set(true);
-            }
-            return;
-        }
-        match key.code {
-            KeyCode::Char('q') => keys_doc.quit(),
-            KeyCode::Char(':') => palette.set(true),
-            KeyCode::Char('?') => help.set(true),
-            KeyCode::Char('i') => keys_inbox.show(),
-            KeyCode::Char('R') => keys_queue.show(),
-            KeyCode::Char('N') => keys_notices.show(),
-            KeyCode::Char('U') => keys_usage.show(),
-            KeyCode::Char('H') => keys_hubs.show(),
-            KeyCode::Char('n') => keys_starter.begin(),
-            KeyCode::Char('P') => keys_projects.show(),
-            KeyCode::Enter => {
-                if let Some(line) = lines.with(|l| l.get(sel.get()).cloned()) {
-                    keyed.show(&line.hub_id, &line.session_id, line.agent_id);
-                }
-            }
-            _ => {}
         }
     })
     .expect("registering the key handler");
@@ -816,7 +632,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let quit_doc = doc.clone();
     let back = session.clone();
     let screens = Screens {
-        session: session.clone(),
         inbox: inbox.clone(),
         queue: queue.clone(),
         notices: notices.clone(),
@@ -864,7 +679,10 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
                 palette_git.show(&hub, &session, agent);
             }
         }
-        10 => screens.close(),
+        10 => {
+            screens.close();
+            back.focus_list();
+        }
         11 => {
             links.reconnect_all();
         }
@@ -878,7 +696,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         }
         _ => quit_doc.quit(),
     });
-    let open = session.open;
     let inbox_open = inbox.open;
     let queue_open = queue.open;
     let notices_open = notices.open;
@@ -890,8 +707,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let screen_kind = memo::settled(move || {
         if git_open.get() {
             7
-        } else if open.get().is_some() {
-            2
         } else if start_open.get() {
             3
         } else if projects_open.get() {
@@ -907,7 +722,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         } else if hubs_open.get() {
             9
         } else {
-            0
+            2
         }
     });
     let inbox_screen = derived(move || Some(inbox.clone()));
@@ -918,85 +733,12 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let hubs_view = derived(move || Some(hubs_screen.clone()));
     let start_screen = derived(move || Some(starter.clone()));
     let projects_screen = derived(move || Some(projects.clone()));
+    let side_view = derived(move || Some(side.clone()));
     // The arms of the `match` below are rebuilt from `Fn` closures, so the screen is reached through a handle that is `Copy`.
     let screen = derived({
         let session = session.clone();
         move || Some(session.clone())
     });
-
-    let board_session = derived({
-        let session = session.clone();
-        move || Some(session.clone())
-    });
-    let table_view = move || {
-        on_mount(move || nav::focus_wrapped(board_wrap));
-        view! {
-            box {
-                ref: board_wrap,
-                style: grow(),
-                Table {
-                    columns: columns(),
-                    count: count.get(),
-                    cell: move |(row, column): (usize, usize)| {
-                        lines.with(|l| {
-                            l.get(row)
-                                .and_then(|line| line.cells.get(column).cloned())
-                                .unwrap_or_default()
-                        })
-                    },
-                    row_tone: move |row: usize| {
-                        lines.with(|l| l.get(row).map_or(LabelTone::Default, |line| row_tone(line.tone)))
-                    },
-                    selected: sel,
-                    on_activate: move |at: usize| {
-                        if let Some(line) = lines.with(|l| l.get(at).cloned()) {
-                            board_session
-                                .get()
-                                .expect("the session handle is set")
-                                .show(&line.hub_id, &line.session_id, line.agent_id);
-                        }
-                    },
-                    style: grow(),
-                },
-            }
-        }
-    };
-    let empty_view = move || {
-        let (headline, hint) = empty.get();
-        view! {
-            box {
-                style: centered(),
-                Label { text: headline.to_string(), tone: LabelTone::Muted },
-                Label { text: hint.to_string(), tone: LabelTone::Muted },
-            }
-        }
-    };
-    let board_view = move || {
-        view! {
-            box {
-                style: main_column(),
-                box {
-                    style: group(),
-                    text("claude-tui") { style: bold() },
-                    FactLine { facts: board_facts.get() },
-                    FactLine { facts: hub_facts.get() },
-                },
-                match has_rows.get() {
-                    true => { table_view() },
-                    false => { empty_view() },
-                },
-                StatusBar {
-                    right: fragment([
-                        view! { KeyHint { key: "enter".to_string(), label: "open".to_string() } },
-                        view! { KeyHint { key: "n".to_string(), label: "new session".to_string() } },
-                        view! { KeyHint { key: "ctrl+p".to_string(), label: "commands".to_string() } },
-                        view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-                    ]),
-                    style: no_padding(),
-                },
-            }
-        }
-    };
 
     let toasts_slot = toasts.slot();
     // The toaster's children are rebuilt from an `Fn` closure, so the callback is reached through a `Copy` handle.
@@ -1006,7 +748,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             box {
             style: column(),
             match screen_kind.get() {
-                0 => { board_view() },
                 1 => { inbox_screen.get().expect("the inbox handle is set").view() },
                 3 => { start_screen.get().expect("the start handle is set").view() },
                 4 => { projects_screen.get().expect("the projects handle is set").view() },
@@ -1015,7 +756,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
                 7 => { git_screen.get().expect("the git handle is set").view() },
                 8 => { usage_screen.get().expect("the usage handle is set").view() },
                 9 => { hubs_view.get().expect("the hubs handle is set").view() },
-                _ => { screen.get().expect("the screen handle is set").view() },
+                _ => { screen.get().expect("the screen handle is set").view(side_view.get().expect("the side handle is set")) },
             },
             CommandPalette {
                 open: palette,
@@ -1033,7 +774,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::AgentRow;
 
     fn utc() -> TimeZone {
         TimeZone::UTC
@@ -1048,52 +788,6 @@ mod tests {
         assert_eq!(cell("日本語", 5), "日本…");
         assert_eq!(cell("日本語", 6), "日本語");
         assert_eq!(cell("x", 0), "");
-    }
-
-    #[test]
-    fn session_and_agent_lines() {
-        let row = SessionRow {
-            hub_id: "h".into(),
-            session_id: "s".into(),
-            project: "claude".into(),
-            branch: Some("main".into()),
-            machine: "jupiter".into(),
-            name: Some("Fix the board".into()),
-            state: State::Waiting,
-            stale: false,
-            agents: Vec::new(),
-        };
-        assert_eq!(
-            session_cells(&row),
-            ["claude", "main", "jupiter", "waiting", "Fix the board"]
-        );
-        assert_eq!(columns().len(), 5);
-
-        let bare = SessionRow {
-            branch: None,
-            name: None,
-            ..row
-        };
-        assert_eq!(session_cells(&bare)[1], "-");
-        assert_eq!(session_cells(&bare)[4], "");
-
-        let agent = AgentRow {
-            agent_id: "a".into(),
-            agent_type: "Explore".into(),
-            description: "look around".into(),
-            busy: true,
-        };
-        assert_eq!(
-            agent_cells(&agent),
-            ["  Explore", "", "", "busy", "look around"]
-        );
-    }
-
-    #[test]
-    fn rows_are_toned_by_their_state() {
-        assert_eq!(row_tone(Tone::Attention), LabelTone::Warning);
-        assert_eq!(row_tone(Tone::Stale), LabelTone::Muted);
-        assert_eq!(row_tone(Tone::Normal), LabelTone::Default);
     }
 
     #[test]
@@ -1150,9 +844,6 @@ mod tests {
             texts(session_facts(1, 0, 0, 4)),
             ["1 session", "0 ended", "4 to review"]
         );
-        assert_eq!(empty_text(0, 0).0, "No hub paired");
-        assert_eq!(empty_text(1, 0), ("Nothing running", "n new session"));
-        assert_eq!(empty_text(1, 2), ("", ""));
     }
 
     #[test]
