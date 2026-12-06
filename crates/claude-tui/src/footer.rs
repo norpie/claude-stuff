@@ -2,6 +2,7 @@
 //! the left facts as is left. Pure.
 
 use tuidom_components::Fact;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// A key and what it does, as a hint draws them.
 pub type Hint = (&'static str, &'static str);
@@ -14,15 +15,15 @@ const SEPARATOR: usize = 3;
 const ALWAYS: usize = 2;
 
 fn hint_width((key, label): &Hint) -> usize {
-    key.chars().count() + 1 + label.chars().count()
+    key.width() + 1 + label.width()
 }
 
 fn fact_width(fact: &Fact) -> usize {
-    fact.text.chars().count()
+    fact.text.width()
         + fact
             .parts
             .iter()
-            .map(|(text, _)| text.chars().count())
+            .map(|(text, _)| text.width())
             .sum::<usize>()
 }
 
@@ -67,17 +68,40 @@ pub fn fit_facts(facts: &[Fact], room: usize) -> Vec<Fact> {
     if let Some(first) = facts.first_mut()
         && fact_width(first) > room
     {
-        let mut text: String = first.text.chars().take(room.saturating_sub(1)).collect();
-        if room > 0 {
-            text.push('…');
-        }
-        *first = Fact::new(text).tone(first.tone);
+        *first = Fact::new(cut(&first.text, room)).tone(first.tone);
     }
     facts
 }
 
+/// `text` in at most `room` cells, ending in `…` when some of it went.
+fn cut(text: &str, room: usize) -> String {
+    if text.width() <= room {
+        return text.to_string();
+    }
+    let Some(room) = room.checked_sub(1) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    let mut used = 0;
+    for c in text.chars() {
+        let w = c.width().unwrap_or(0);
+        if used + w > room {
+            break;
+        }
+        out.push(c);
+        used += w;
+    }
+    out.push('…');
+    out
+}
+
+fn hints_width(hints: &[Hint], kept: &[usize]) -> usize {
+    kept.iter().map(|&i| hint_width(&hints[i])).sum::<usize>() + kept.len().saturating_sub(1) * GAP
+}
+
 /// The footer for `width` cells: the facts that fit and the indexes of the hints kept. The first
-/// fact is what the hints leave room for before the facts give way.
+/// fact is what the hints leave room for before the facts give way; when even the two best hints
+/// would cut it, only the best one stays.
 pub fn fit_footer(
     facts: &[Fact],
     hints: &[Hint],
@@ -85,9 +109,11 @@ pub fn fit_footer(
     width: usize,
 ) -> (Vec<Fact>, Vec<usize>) {
     let min_left = facts.iter().map(fact_width).find(|&w| w > 0).unwrap_or(0);
-    let kept = fit_hints(hints, ranks, min_left, width);
-    let hints_total: usize = kept.iter().map(|&i| hint_width(&hints[i])).sum::<usize>()
-        + kept.len().saturating_sub(1) * GAP;
+    let mut kept = fit_hints(hints, ranks, min_left, width);
+    if min_left > 0 && kept.len() > 1 && min_left + GAP + hints_width(hints, &kept) > width {
+        kept = ranks.iter().take(1).copied().collect();
+    }
+    let hints_total = hints_width(hints, &kept);
     let room = width.saturating_sub(hints_total + if hints_total > 0 { GAP } else { 0 });
     (fit_facts(facts, room), kept)
 }
@@ -153,6 +179,27 @@ mod tests {
     }
 
     #[test]
+    fn wide_glyphs_count_two_cells() {
+        let facts = [Fact::new("日本語の説明")];
+        assert_eq!(texts(&fit_facts(&facts, 12)), ["日本語の説明"]);
+        assert_eq!(texts(&fit_facts(&facts, 11)), ["日本語の説…"]);
+        assert_eq!(texts(&fit_facts(&facts, 6)), ["日本…"]);
+        assert_eq!(hint_width(&("⌘", "说明")), 1 + 1 + 4);
+    }
+
+    #[test]
+    fn one_hint_stays_rather_than_cutting_the_first_fact() {
+        let facts = [Fact::new("line 1969/2160")];
+        // line 1969/2160 (14) + gap 2 + i message (9) + gap 2 + s stop (6) = 33
+        let (left, kept) = fit_footer(&facts, HINTS, RANKS, 33);
+        assert_eq!((texts(&left), kept), (vec!["line 1969/2160"], vec![0, 1]));
+        let (left, kept) = fit_footer(&facts, HINTS, RANKS, 32);
+        assert_eq!((texts(&left), kept), (vec!["line 1969/2160"], vec![0]));
+        let (left, kept) = fit_footer(&facts, HINTS, RANKS, 20);
+        assert_eq!((texts(&left), kept), (vec!["line 196…"], vec![0]));
+    }
+
+    #[test]
     fn facts_and_hints_never_pass_the_width() {
         let facts = [
             Fact::new("following"),
@@ -160,8 +207,7 @@ mod tests {
         ];
         for width in 20..=120 {
             let (left, kept) = fit_footer(&facts, HINTS, RANKS, width);
-            let hints_total: usize =
-                kept.iter().map(|&i| hint_width(&HINTS[i])).sum::<usize>() + (kept.len() - 1) * GAP;
+            let hints_total = hints_width(HINTS, &kept);
             assert!(
                 facts_width(&left) + GAP + hints_total <= width,
                 "{width}: {:?} {kept:?}",

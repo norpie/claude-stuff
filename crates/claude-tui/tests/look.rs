@@ -181,6 +181,50 @@ async fn the_footer_keeps_whole_hints_inside_the_width() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_place_stays_whole_with_the_box_focused() {
+    for width in [80u16, 120] {
+        let hub = common::start("testbox").await;
+        hub.hello_runs_commands("s1", "/work/alpha", "main").await;
+        // Long lines wrap into many rows, taking the place past four digits.
+        let rows: Vec<Value> = (0..90)
+            .map(|i| {
+                json!({"type": "row", "uuid": format!("r{i}"), "at_ms": 1_900_000_000_000_u64 + i,
+                       "role": "assistant", "door": "response",
+                       "blocks": [{"type": "text", "text": format!("reply {i} {}", "word ".repeat(150))}]})
+            })
+            .collect();
+        hub.events("s1", json!(rows)).await;
+        let dir = tempfile::tempdir().unwrap();
+        pair_with(dir.path(), &hub).await;
+        let mut h = mount(dir.path(), width);
+        wait_for(&mut h, "alpha", true).await;
+        h.press(KeyCode::Enter);
+        wait_for(&mut h, "word word", true).await;
+        h.press(KeyCode::Char('k'));
+        wait_for(&mut h, "line ", true).await;
+        h.type_text("i");
+        wait_for(&mut h, "enter send", true).await;
+        let screen = h.screen();
+        let row = footer_row(&screen);
+        eprintln!("{width} columns, box focused:\n{row}");
+        let total = total_of(&screen).unwrap_or_else(|| panic!("no place: {row:?}"));
+        assert!(total >= 1000, "{row:?}");
+        assert!(!row.contains('…'), "the place is cut: {row:?}");
+        assert!(row.chars().count() <= usize::from(width), "{row:?}");
+        assert!(
+            row.trim_end().ends_with("leave") || row.trim_end().ends_with("send"),
+            "{row:?}"
+        );
+        if width == 120 {
+            assert!(
+                row.contains("enter send") && row.contains("esc leave"),
+                "{row:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_boards_footer_fits_at_80_columns() {
     let hub = common::start("testbox").await;
     hub.hello_runs_commands("s1", "/work/alpha", "main").await;
