@@ -79,12 +79,20 @@ Proposed by the lead, 2026-12-05.
    stage 7: the board folded into the session screen (sessions, usage and a queue teaser left, session info
    right), tool runs and subagent messages collapsed, agent state dots and spinners, the tuidom pin moved for
    copy on select and a vim prompt. The app's finished agents in one row, queue projects named by folder in
-   the hub. Briefs `tui-s8-session.md`, `done/app-done-agents.md`.
-   - [ ] session screen (`tui-s8-session`)
+   the hub. Briefs `done/tui-s8-session.md`, `done/app-done-agents.md`.
+   - [x] session screen (`tui-s8-session`)
    - [x] app and hub (`app-done-agents`)
 
 ## Left open
 
+- Stage 8's checks on `main` after its rebase (7fc03e2): only lint ran (clean); the workspace tests and nix
+  builds were stopped at the user's word (no rebuilds for now). On the branch before the rebase: workspace
+  tests 1083/1083, claude-tui 326/326 after the last fix, the five nix packages built. Run them when allowed.
+- tuidom `Tree` rows can't hold a coloured mark or spinner; the session list and agents are `List`s drawing
+  their own mark (filed in tuidom's ISSUES.md, uncommitted there).
+- With two hubs, the 30-cell left column leaves ~13 cells for a session's name after the machine.
+- A session's row spins while any of its agents is busy (the board merges the two states).
+- Mouse clicks and copy on select untried live (tmux can't send clicks); headless tests cover the clicks.
 - claude-hub's nix test phase failed three times under load (`tests/serve.rs`, `Connection reset by peer`,
   a different test each time) during `app-done-agents`; not seen on `main` yet. Watched, no brief yet
   (`briefs/done/app-done-agents.md`, step 4).
@@ -219,3 +227,12 @@ Proposed by the lead, 2026-12-05.
   a date-dependent usage test (its fixture transcripts fell out of the test's week). 1049/1049 on `main`, lint
   clean, the five nix packages build. The worker saw claude-hub's nix test phase fail three times under load
   (`tests/serve.rs`, `Connection reset by peer`, a different test each time); on `main` it built first time.
+- 12-06 21:30 Landed `tui-s8-session` (7fc03e2, rebased onto 04b9b02): tuidom 2c0c79d with copy on select and
+  a vim prompt (Enter sends in both modes, Esc in normal leaves the box); one screen of three columns
+  (sessions, usage rows and the review teaser left; session info right, folding below 114 columns, `l`
+  shows it); context against the compact point; agents with dots, spinners and one `N done` row, Context
+  and Plan at fixed height; the snake spinner under the prompt; tool runs and subagent messages collapsed;
+  text, prompt and footer on one column. A real-run fault fixed (2c93fdc): a failed agent still marked
+  running drew green. Slip in the real run: `G Enter` opened the user's "Audio bug in running game" on
+  jupiter, withdrawing its turn-end notifications; `R` moved the queue's last-opened time (queue item
+  `tui-s8-slip`). Checks on `main`: lint only, the rest stopped at the user's word (Left open).

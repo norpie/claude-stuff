@@ -1,11 +1,10 @@
-# Status (2026-12-06 19:45)
+# Status (2026-12-06 21:30)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- Lead: supervising `tui` stage 8 (`plans/tui.md`).
-- Worker `tui-s8`: the session screen from your notes (`briefs/tui-s8-session.md`), from 19:45.
+- Lead: idle; `tui` stage 8 landed, its tests and nix builds on `main` wait until rebuilds are allowed.
 
 ## Next
 
@@ -22,5 +21,5 @@
 - `global` one workflow: active; stages 1–3 done, stage 4 needs you (`plans/global.md`)
 - `usage` usage monitor: active; stage 4's backtest waits on readings (`plans/usage.md`)
 - `desktop` usage window: active; stage 4 from your use (`plans/desktop.md`)
-- `tui` orchestrating TUI: active; planned 12-05, stages 1–6 built, stage 8 (your first notes) in progress; stage 3's exit and stage 7 are yours (`plans/tui.md`)
+- `tui` orchestrating TUI: active; planned 12-05, stages 1–6 built, stage 8 (your first notes) landed; stage 3's exit and stage 7 are yours (`plans/tui.md`)
 - `hub`, `app` closed 12-03; `notify` closed 11-30; `setup` closed 11-29
