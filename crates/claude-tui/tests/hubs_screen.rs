@@ -122,19 +122,29 @@ async fn removing_a_hub_drops_its_sessions_and_its_file() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_screen_fits_80_columns() {
-    let (_first, _dir, mut h) = two_hubs(80).await;
-    h.type_text("H");
-    wait_for(&mut h, "Addresses", true).await;
-    let screen = h.screen();
-    eprintln!("{screen}");
-    for line in screen.lines() {
-        assert!(line.chars().count() <= 80, "{line:?}");
-    }
-    h.type_text("p");
-    wait_for(&mut h, "Pair a hub", true).await;
-    for line in h.screen().lines() {
-        assert!(line.chars().count() <= 80, "{line:?}");
+async fn the_screen_fits_80_and_120_columns() {
+    for width in [80u16, 120] {
+        let (_first, _dir, mut h) = two_hubs(width).await;
+        h.type_text("H");
+        wait_for(&mut h, "Addresses", true).await;
+        let screen = h.screen();
+        eprintln!("{width} columns:\n{screen}");
+        for line in screen.lines() {
+            assert!(line.chars().count() <= usize::from(width), "{line:?}");
+        }
+        let header = screen.lines().find(|l| l.contains("Addresses")).unwrap();
+        assert!(header.trim_end().ends_with("Device"), "{header:?}");
+        let row = screen.lines().find(|l| l.contains("alpha")).unwrap();
+        let device = row.trim_end().rsplit(' ').next().unwrap();
+        assert!(
+            device.len() == 8 && device.chars().all(|c| c.is_ascii_hexdigit()),
+            "the device column is cut: {row:?}"
+        );
+        h.type_text("p");
+        wait_for(&mut h, "Pair a hub", true).await;
+        for line in h.screen().lines() {
+            assert!(line.chars().count() <= usize::from(width), "{line:?}");
+        }
     }
 }
 

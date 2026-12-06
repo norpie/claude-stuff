@@ -33,12 +33,18 @@ pub struct HubRow {
     pub device: String,
 }
 
-pub fn columns() -> Vec<Column> {
+/// The columns for a table `width` cells wide: the status takes what the others leave, at least
+/// 16 cells (`Table` columns can't grow, tuidom ISSUES).
+pub fn columns(width: u16) -> Vec<Column> {
+    const FIXED: u16 = 12 + 22 + 8;
+    // The three separators and the row bar's cell.
+    const AROUND: u16 = 3 * 3 + 1;
+    let status = width.saturating_sub(FIXED + AROUND).max(16);
     vec![
-        Column::new("Machine", 14),
-        Column::new("Status", 30),
+        Column::new("Machine", 12),
+        Column::new("Status", status),
         Column::new("Addresses", 22),
-        Column::new("Device", 10),
+        Column::new("Device", 8),
     ]
 }
 
@@ -292,14 +298,16 @@ impl HubsScreen {
         let handle = derived(move || Some(this.clone()));
         let selected = self.selected;
         let wrap = self.wrap;
+        let table_width = state(0u16);
         let table = move || {
             on_mount(move || nav::focus_wrapped(wrap));
             view! {
                 box {
                     ref: wrap,
                     style: grow(),
+                    on_size_change: move |ev| table_width.set(ev.width),
                     Table {
-                        columns: columns(),
+                        columns: columns(table_width.get()),
                         count: count.get(),
                         cell: move |(row, column): (usize, usize)| {
                             rows.with(|r| r.get(row).map(|r| cell_text(r, column)).unwrap_or_default())
