@@ -1,0 +1,503 @@
+//! What the usage screen says: the readings of `claude_usage::view::View` (as the hub sends it
+//! in `UsageInfo.view`), the hubs' roles, and the figures of a session's spend and context.
+//! The words follow the app's usage page.
+
+use claude_hub::protocol::{ContextInfo, Spend};
+use claude_transcript::usage::{Role, Shown, UsageEntry};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use serde_json::Value;
+
+/// After this long without a reading the account is called stale: the daemon polls every 5
+/// minutes.
+pub const STALE_MS: i64 = 15 * 60_000;
+
+/// How a limit stands, from the API's `severity`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Normal,
+    Warning,
+    Critical,
+}
+
+/// One limit as the screen draws it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LimitText {
+    pub label: String,
+    pub level: Level,
+    /// The bar's fill, 0 to 1.
+    pub fraction: f64,
+    /// `40% → 88%  resets in 3 d 21 h`
+    pub figures: String,
+    /// What the forecast says, when there is one.
+    pub forecast: Option<String>,
+}
+
+/// One account's reading as the screen draws it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccountText {
+    pub machine: String,
+    /// `Read 3 min ago by jupiter`, or `Stale · 20 min ago`.
+    pub read: String,
+    pub stale: bool,
+    pub limits: Vec<LimitText>,
+}
+
+fn time(v: &Value) -> Option<Timestamp> {
+    v.as_str()?.parse().ok()
+}
+
+fn ms(v: &Value) -> Option<i64> {
+    time(v).map(|t| t.as_millisecond())
+}
+
+/// `just now`, `5 min ago`, `2 h 5 min ago`, `3 d ago`.
+pub fn since(then_ms: i64, now_ms: i64) -> String {
+    let m = ((now_ms - then_ms) as f64 / 60_000.0).round() as i64;
+    if m < 1 {
+        "just now".to_string()
+    } else if m < 60 {
+        format!("{m} min ago")
+    } else if m < 1440 {
+        format!("{} h {} min ago", m / 60, m % 60)
+    } else {
+        format!("{} d ago", m / 1440)
+    }
+}
+
+/// `3 d 21 h`, `2 h 5 min`, `40 min`.
+pub fn until(then_ms: i64, now_ms: i64) -> String {
+    let m = (((then_ms - now_ms) as f64 / 60_000.0).round() as i64).max(0);
+    let (d, h, mm) = (m / 1440, (m % 1440) / 60, m % 60);
+    if d > 0 {
+        format!("{d} d {h} h")
+    } else if h > 0 {
+        format!("{h} h {mm} min")
+    } else {
+        format!("{mm} min")
+    }
+}
+
+fn clock(at_ms: i64, tz: &TimeZone) -> String {
+    Timestamp::from_millisecond(at_ms)
+        .map(|t| t.to_zoned(tz.clone()).strftime("%H:%M").to_string())
+        .unwrap_or_default()
+}
+
+/// `Wed 11:43`
+fn when(at_ms: i64, tz: &TimeZone) -> String {
+    Timestamp::from_millisecond(at_ms)
+        .map(|t| t.to_zoned(tz.clone()).strftime("%a %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+fn pct(v: f64) -> String {
+    format!("{}%", v.round())
+}
+
+fn level_of(severity: &Value) -> Level {
+    match severity.as_str() {
+        Some("critical") => Level::Critical,
+        Some("warning") => Level::Warning,
+        _ => Level::Normal,
+    }
+}
+
+fn label_of(limit: &Value) -> String {
+    match (limit["kind"].as_str(), limit["model"].as_str()) {
+        (Some("weekly_all"), _) => "Weekly · all models".to_string(),
+        (_, Some(model)) => format!("Weekly · {model}"),
+        _ => limit["label"].as_str().unwrap_or("Limit").to_string(),
+    }
+}
+
+/// The forecast line of a projected limit; none for a blocked one or without a forecast.
+fn forecast_line(f: &Value, tz: &TimeZone) -> Option<String> {
+    if f["state"] != "projected" {
+        return None;
+    }
+    let expected = f["expected_at_reset"].as_f64()?;
+    let mut parts = Vec::new();
+    let mut at = format!("expected {} at reset", pct(expected.min(100.0)));
+    if let Some(spread) = f["spread"].as_f64() {
+        at.push_str(&format!(" ± {}", spread.round()));
+    }
+    parts.push(at);
+    if let Some(t) = ms(&f["crosses_at"]) {
+        parts.push(format!("runs out {}", when(t, tz)));
+    } else if let Some(t) = ms(&f["upper_crosses_at"]) {
+        parts.push(format!("could run out {}", when(t, tz)));
+    }
+    if let Some(budget) = f["daily_budget"].as_f64() {
+        parts.push(format!("budget {budget:.1}% a day"));
+    }
+    if let Some(t) = ms(&f["pace_crosses_at"]) {
+        parts.push(format!("at this pace 100% {}", when(t, tz)));
+    }
+    Some(parts.join(" · "))
+}
+
+fn limit_text(limit: &Value, forecast: &Value, now_ms: i64, tz: &TimeZone) -> LimitText {
+    let projected = forecast["state"] == "projected";
+    let current = if projected {
+        forecast["current"].as_f64()
+    } else {
+        None
+    }
+    .or_else(|| limit["percent"].as_f64())
+    .unwrap_or(0.0);
+    let mut figures = pct(current);
+    if projected && let Some(e) = forecast["expected_at_reset"].as_f64() {
+        figures.push_str(&format!(" → {}", pct(e.min(100.0))));
+    }
+    if forecast["state"] == "blocked"
+        && let Some(t) = ms(&forecast["until"])
+    {
+        figures.push_str(&format!("  blocked until {}", clock(t, tz)));
+    } else if let Some(t) = ms(&forecast["resets_at"]).or_else(|| ms(&limit["resets_at"])) {
+        figures.push_str(&format!("  resets in {}", until(t, now_ms)));
+    }
+    LimitText {
+        label: label_of(limit),
+        level: level_of(&limit["severity"]),
+        fraction: (current / 100.0).clamp(0.0, 1.0),
+        figures,
+        forecast: forecast_line(forecast, tz),
+    }
+}
+
+/// An account's limits and when it was read, from a shown reading.
+pub fn account(shown: &Shown, now_ms: i64, tz: &TimeZone) -> AccountText {
+    let state = &shown.view["state"];
+    let fetched = ms(&state["fetched_at"]);
+    let status = state["status"].as_str().unwrap_or("ok");
+    let old = fetched.is_none_or(|f| now_ms - f > STALE_MS);
+    let by = state["shared"]["snapshot_from"]
+        .as_str()
+        .unwrap_or(&shown.machine);
+    let read = match (status, fetched) {
+        ("ok", Some(f)) => format!("Read {} by {by}", since(f, now_ms)),
+        ("ok", None) => format!("Read by {by}"),
+        (s, f) => format!(
+            "{}{}",
+            if s == "stale" { "Stale" } else { "Error" },
+            f.map(|f| format!(" · {}", since(f, now_ms)))
+                .unwrap_or_default()
+        ),
+    };
+    let limits = state["snapshot"]["limits"]
+        .as_array()
+        .map(|limits| {
+            limits
+                .iter()
+                .map(|l| {
+                    let key = match l["model"].as_str() {
+                        Some(m) => format!("{}:{m}", l["kind"].as_str().unwrap_or("")),
+                        None => l["kind"].as_str().unwrap_or("").to_string(),
+                    };
+                    limit_text(l, &state["forecasts"][key.as_str()], now_ms, tz)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    AccountText {
+        machine: shown.machine.clone(),
+        read,
+        stale: status != "ok" || old,
+        limits,
+    }
+}
+
+/// What a hub's reading is, in a line. `shown_machines` are the machines of the shown readings.
+pub fn role_text(entry: &UsageEntry, shown_machines: &[String], now_ms: i64) -> String {
+    let read = entry
+        .fetched_ms
+        .map(|f| format!("read {}", since(f, now_ms)))
+        .unwrap_or_default();
+    match entry.role {
+        Role::Shown => format!("shown, {read}"),
+        Role::Older => {
+            let same = entry
+                .shown
+                .and_then(|i| shown_machines.get(i))
+                .map_or("another hub", String::as_str);
+            format!("same account as {same}, {read}")
+        }
+        Role::Ended => format!("an ended week, {read}"),
+        Role::Unavailable => format!(
+            "unavailable: {}",
+            match entry.reason.as_deref() {
+                Some("off") => "its hub reads no usage",
+                Some("no_daemon") => "no usage daemon",
+                Some("read_failed") => "its hub couldn't read the daemon's figures",
+                Some(other) => other,
+                None => "no reason given",
+            }
+        ),
+        Role::Unheard => "nothing yet".to_string(),
+    }
+}
+
+/// A share of the weekly limit: one decimal from 1%, up to three below it.
+pub fn share_text(v: f64) -> String {
+    if v >= 1.0 {
+        format!("{v:.1}%")
+    } else if v > 0.0 && format!("{v:.3}") != "0.000" {
+        let rounded: f64 = format!("{v:.3}").parse().unwrap_or(v);
+        format!("{rounded}%")
+    } else {
+        "<0.001%".to_string()
+    }
+}
+
+/// The Fable limit's share in a spend, when it has one.
+pub fn fable(spend: &Spend) -> Option<f64> {
+    spend
+        .scoped
+        .iter()
+        .find(|s| s.model == "Fable")
+        .map(|s| s.percent)
+}
+
+/// `812`, `3.2k`, `45k`, `210k`.
+pub fn kilo(n: u64) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else if n < 100_000 {
+        let s = format!("{:.1}", n as f64 / 1000.0);
+        format!("{}k", s.strip_suffix(".0").unwrap_or(&s))
+    } else {
+        format!("{}k", (n as f64 / 1000.0).round() as u64)
+    }
+}
+
+/// `45k of 200k · 23%`, and where it compacts when known.
+pub fn context_lines(ctx: &ContextInfo) -> Vec<String> {
+    let mut lines = Vec::new();
+    match ctx.window.filter(|w| *w > 0) {
+        Some(w) => {
+            let share = (ctx.tokens as f64 / w as f64 * 100.0).round();
+            lines.push(format!("{} of {} · {share}%", kilo(ctx.tokens), kilo(w)));
+        }
+        None => lines.push(kilo(ctx.tokens)),
+    }
+    if let Some(at) = ctx.autocompact_at {
+        lines.push(format!("compacts at {}", kilo(at)));
+    }
+    lines
+}
+
+/// A conversation's plan share: `0.4% own · 1.2% with agents` and the Fable part.
+pub fn plan_lines(own: &Spend, total: &Spend, has_agents: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    if has_agents {
+        lines.push(format!("{} own", share_text(own.all)));
+        lines.push(format!("{} with agents", share_text(total.all)));
+    } else {
+        lines.push(share_text(total.all));
+    }
+    if let Some(f) = fable(total) {
+        lines.push(format!("Fable {}", share_text(f)));
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use claude_hub::protocol::ScopedSpend;
+    use serde_json::json;
+
+    use super::*;
+
+    const NOW: i64 = 1_796_000_000_000;
+
+    fn iso(at_ms: i64) -> String {
+        Timestamp::from_millisecond(at_ms).unwrap().to_string()
+    }
+
+    /// The shape of the daemon's `state.json`, with times relative to `NOW`.
+    fn state() -> Value {
+        let day = 86_400_000;
+        json!({
+            "version": 2,
+            "status": "ok",
+            "fetched_at": iso(NOW - 3 * 60_000),
+            "snapshot": {
+                "fetched_at": iso(NOW - 3 * 60_000),
+                "limits": [
+                    {"kind": "weekly_all", "group": "weekly", "label": "Weekly, all models",
+                     "model": null, "percent": 40.0, "resets_at": iso(NOW + 3 * day + 21 * 3_600_000),
+                     "severity": "normal", "active": true},
+                    {"kind": "weekly_scoped", "group": "weekly", "label": "Weekly, Fable",
+                     "model": "Fable", "percent": 90.0, "resets_at": iso(NOW + 3 * day),
+                     "severity": "critical", "active": false}
+                ]
+            },
+            "forecasts": {
+                "weekly_all": {
+                    "state": "projected", "resets_at": iso(NOW + 3 * day + 21 * 3_600_000),
+                    "current": 41.0, "expected_at_reset": 87.8, "spread": 20.9,
+                    "crosses_at": null, "upper_crosses_at": iso(NOW + 2 * day),
+                    "daily_budget": 15.3, "pace_crosses_at": iso(NOW + day)
+                },
+                "weekly_scoped:Fable": {"state": "blocked", "until": iso(NOW + 2 * 3_600_000)}
+            },
+            "shared": {"host": "jupiter", "snapshot_from": "jupiter"}
+        })
+    }
+
+    fn shown(state: Value) -> Shown {
+        Shown {
+            hub_id: "h".into(),
+            machine: "box".into(),
+            view: json!({"generated_at": iso(NOW), "state": state, "history": {}}),
+        }
+    }
+
+    #[test]
+    fn a_projected_limit_says_where_it_stands_and_where_it_is_going() {
+        let a = account(&shown(state()), NOW, &TimeZone::UTC);
+        assert_eq!(a.read, "Read 3 min ago by jupiter");
+        assert!(!a.stale);
+        let all = &a.limits[0];
+        assert_eq!(all.label, "Weekly · all models");
+        assert_eq!(all.level, Level::Normal);
+        assert_eq!(all.fraction, 0.41);
+        assert_eq!(all.figures, "41% → 88%  resets in 3 d 21 h");
+        let line = all.forecast.as_deref().unwrap();
+        assert!(
+            line.starts_with("expected 88% at reset ± 21 · could run out "),
+            "{line}"
+        );
+        assert!(line.contains("budget 15.3% a day"), "{line}");
+        assert!(line.contains("at this pace 100% "), "{line}");
+    }
+
+    #[test]
+    fn a_blocked_limit_says_until_when_and_a_critical_one_is_critical() {
+        let a = account(&shown(state()), NOW, &TimeZone::UTC);
+        let fable = &a.limits[1];
+        assert_eq!(fable.label, "Weekly · Fable");
+        assert_eq!(fable.level, Level::Critical);
+        assert!(
+            fable.figures.starts_with("90%  blocked until "),
+            "{}",
+            fable.figures
+        );
+        assert_eq!(fable.forecast, None);
+    }
+
+    #[test]
+    fn an_old_reading_is_stale_and_an_error_says_so() {
+        let mut s = state();
+        s["fetched_at"] = json!(iso(NOW - 20 * 60_000));
+        let a = account(&shown(s.clone()), NOW, &TimeZone::UTC);
+        assert!(a.stale);
+        s["status"] = json!("error");
+        let a = account(&shown(s), NOW, &TimeZone::UTC);
+        assert_eq!(a.read, "Error · 20 min ago");
+    }
+
+    #[test]
+    fn missing_fields_leave_out_what_they_would_have_said() {
+        let bare = json!({"snapshot": {"limits": [{"kind": "weekly_all", "percent": 12.0}]}});
+        let a = account(&shown(bare), NOW, &TimeZone::UTC);
+        assert!(a.stale);
+        assert_eq!(a.limits.len(), 1);
+        assert_eq!(a.limits[0].figures, "12%");
+        assert_eq!(a.limits[0].forecast, None);
+        let empty = account(&shown(json!({})), NOW, &TimeZone::UTC);
+        assert!(empty.limits.is_empty());
+    }
+
+    #[test]
+    fn roles_are_said_in_words() {
+        let entry = |role, reason: Option<&str>| UsageEntry {
+            hub_id: "h".into(),
+            machine: "m".into(),
+            role,
+            shown: Some(0),
+            reason: reason.map(String::from),
+            updated_ms: None,
+            fetched_ms: Some(NOW - 60_000),
+        };
+        let shown = vec!["jupiter".to_string()];
+        assert_eq!(
+            role_text(&entry(Role::Shown, None), &shown, NOW),
+            "shown, read 1 min ago"
+        );
+        assert_eq!(
+            role_text(&entry(Role::Older, None), &shown, NOW),
+            "same account as jupiter, read 1 min ago"
+        );
+        assert_eq!(
+            role_text(&entry(Role::Unavailable, Some("no_daemon")), &shown, NOW),
+            "unavailable: no usage daemon"
+        );
+        assert_eq!(
+            role_text(&entry(Role::Unheard, None), &shown, NOW),
+            "nothing yet"
+        );
+    }
+
+    #[test]
+    fn shares_follow_the_apps_rule() {
+        assert_eq!(share_text(12.34), "12.3%");
+        assert_eq!(share_text(1.0), "1.0%");
+        assert_eq!(share_text(0.1234), "0.123%");
+        assert_eq!(share_text(0.0004), "<0.001%");
+        assert_eq!(share_text(0.00001), "<0.001%");
+        assert_eq!(share_text(0.0), "<0.001%");
+    }
+
+    #[test]
+    fn times_and_token_counts_are_short() {
+        assert_eq!(until(NOW + 40 * 60_000, NOW), "40 min");
+        assert_eq!(until(NOW + 125 * 60_000, NOW), "2 h 5 min");
+        assert_eq!(until(NOW - 5, NOW), "0 min");
+        assert_eq!(since(NOW - 20_000, NOW), "just now");
+        assert_eq!(since(NOW - 125 * 60_000, NOW), "2 h 5 min ago");
+        assert_eq!(since(NOW - 3 * 86_400_000, NOW), "3 d ago");
+        assert_eq!(kilo(812), "812");
+        assert_eq!(kilo(3200), "3.2k");
+        assert_eq!(kilo(45_000), "45k");
+        assert_eq!(kilo(210_400), "210k");
+    }
+
+    #[test]
+    fn context_and_plan_lines_are_present_only_with_their_figures() {
+        let ctx = ContextInfo {
+            tokens: 45_000,
+            window: Some(200_000),
+            autocompact_at: Some(160_000),
+        };
+        assert_eq!(
+            context_lines(&ctx),
+            ["45k of 200k · 23%", "compacts at 160k"]
+        );
+        let bare = ContextInfo {
+            tokens: 900,
+            window: None,
+            autocompact_at: None,
+        };
+        assert_eq!(context_lines(&bare), ["900"]);
+        let spend = |all, fable: Option<f64>| Spend {
+            all,
+            scoped: fable
+                .map(|percent| ScopedSpend {
+                    model: "Fable".into(),
+                    percent,
+                })
+                .into_iter()
+                .collect(),
+        };
+        assert_eq!(
+            plan_lines(&spend(0.4, None), &spend(1.2, Some(0.5)), true),
+            ["0.4% own", "1.2% with agents", "Fable 0.5%"]
+        );
+        assert_eq!(
+            plan_lines(&spend(0.4, None), &spend(0.4, None), false),
+            ["0.4%"]
+        );
+    }
+}

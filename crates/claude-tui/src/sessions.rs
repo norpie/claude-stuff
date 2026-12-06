@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::client::Update;
 use claude_hub::protocol::{
-    Action, Agent, ClientMsg, Event, HistoryPage, Notification, NotificationKind, OpenQuestion,
-    QueueMark, QueueProject, Row, ServerMsg, SessionInfo, SpendInfo,
+    Action, Agent, ClientMsg, ContextInfo, Event, HistoryPage, Notification, NotificationKind,
+    OpenQuestion, QueueMark, QueueProject, Row, ServerMsg, SessionInfo, SpendInfo,
 };
 use claude_transcript::commands::{self, Commands};
 use claude_transcript::queue::{self, HubQueue, QueueSource, QueueView};
@@ -155,6 +155,15 @@ pub struct NoticeRow {
     /// Empty when the session isn't known.
     pub project: String,
     pub notification: Notification,
+}
+
+/// What the sidebar shows of a conversation.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Figures {
+    pub context: Option<ContextInfo>,
+    pub spend: Option<SpendInfo>,
+    /// Agents run under it, so its spend has a part of their own.
+    pub has_agents: bool,
 }
 
 /// A session's spend, as the usage screen lists it.
@@ -426,6 +435,28 @@ impl Sessions {
 
     fn session(&self, hub_id: &str, session_id: &str) -> Option<&Session> {
         self.hubs.get(hub_id)?.sessions.get(session_id)
+    }
+
+    /// The context and spend of a conversation: the session's own, or an agent's.
+    pub fn figures(&self, hub_id: &str, session_id: &str, agent: Option<&str>) -> Figures {
+        let Some(s) = self.session(hub_id, session_id) else {
+            return Figures::default();
+        };
+        match agent.and_then(|id| s.agents.get(id)) {
+            Some(a) => Figures {
+                context: a.info.context.clone(),
+                spend: a.spend.clone(),
+                has_agents: s
+                    .agents
+                    .values()
+                    .any(|c| c.info.parent_id.as_deref() == Some(a.info.id.as_str())),
+            },
+            None => Figures {
+                context: s.info.context.clone(),
+                spend: s.info.spend.clone(),
+                has_agents: !s.agents.is_empty(),
+            },
+        }
     }
 
     pub fn has_session(&self, hub_id: &str, session_id: &str) -> bool {
