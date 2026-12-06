@@ -104,3 +104,17 @@ one finished Explore nested under a finished one, one failed) and a review item.
   removed in the app, the lock released and the hub stopped.
 - Pairing by `adb shell "input text '<uri>'"` puts a space after `?`; one forward-delete there fixes it.
 - Screenshots: `/tmp/app-done/shots/` (not in the repo).
+
+### Step 4: the checks (rebased onto main e14cdf3, 20:30)
+
+- Lint clean; `node --test crates/claude-app/tests/agents.test.mjs` 3 pass; workspace nextest 1049 pass.
+- Before the rebase, `claude-tui::usage the_sidebar_shows_the_sessions_context_and_plan_share` failed on
+  660a8e1 too: the fixture's transcripts had fixed dates that fell out of the test's week. Fixed on main
+  (e14cdf3).
+- The five nix packages build. The claude-hub package's test phase failed three times before passing, each
+  time on a different `tests/serve.rs` test, each with `Connection reset by peer`
+  (`a_client_logging_in_gets_the_recent_commands_after_its_catch_up`, `a_lost_welcome_does_not_lock_the_client_out`,
+  `a_watching_device_gets_the_turn_notification_and_another_does_not`), under load around 40. Main's hub built
+  clean once, and this branch's passed on the fourth try. None of these tests touch queue project names, so it
+  looks like an intermittent fault in the nix sandbox that predates this branch, but that rests on one clean
+  run of main. Left open.
