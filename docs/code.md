@@ -223,24 +223,15 @@
     retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes. `SessionView.cwd`. `HubBoard::live_projects` (project ids with a live session).
   - `src/starts.rs`: `Waiting` (requests the hub answers to this app alone, handed their replies over tokio
     `oneshot`s); re-exports `claude_transcript::starts` (`Want`, `Starts`, `StartView`).
-  - `src/usage.rs`: plan usage from the hubs: `Reading` (a hub's last `UsageInfo`, its `fetched_at` and weekly
-    reset read out), `choose` (the freshest reading per account, accounts told apart by the weekly reset time;
-    each hub's role: shown, older, ended, unavailable, unheard) into `UsageView`.
   - `src/hubs.rs` also has `markdown_html` (Markdown to HTML for the page; raw HTML shown as text, links and images reduced to their text).
-  - `slash`, `transcript` and `commands` are re-exported from `claude-transcript` (`pub use claude_transcript::{commands, slash, transcript}` in `lib.rs`).
+  - `slash`, `transcript`, `commands`, `queue`, `usage` and `git` are re-exported from `claude-transcript` (`pub use` in `lib.rs`).
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
     the default network, and the logcat lines (tag `claude-app`).
-  - `src/queue.rs`: the review queue merged across hubs: `HubQueue` (each hub's items from `Queue` and
-    `QueueChanged`, this app's marks and answers in flight, the hub's refusals), `view` into `QueueView`
-    (`unseen` by `order_ms`, `open` actions, 48 h `history`; one project name per `project.id`; `can_answer`
-    from `HubBoard::live_projects`).
   - `src/settings.rs`: `<data>/settings.json`: `Quiet` (on, `HH:MM` start and end, wrapping midnight; default
     on, 23:00–08:00), `Held` (review notifications held in the window, the count post at its end). `Held` is kept
     in `<data>/held.json`; `tick` takes `None` until some hub's queue has arrived (`HubQueue::loaded`).
-  - `src/git.rs`: the git page's pure parts: `Graph` (lanes carried across pages; a first parent awaited
-    further right is pulled into the node's column), `GraphRow`, `Seg`; `parse_diff` into `DiffLine`s;
-    `GitLogView`, `GitDiffView`. `starts.rs` `Want::GitLog`/`GitCommit`/`GitStatus`/`GitDiff`, matched on what
+  - git: the pure parts are `claude_transcript::git` (below). `starts.rs` `Want::GitLog`/`GitCommit`/`GitStatus`/`GitDiff`, matched on what
     the reply echoes; `hubs.rs` `git_log` (the one open log: tips, commits held, lanes, an epoch; `more`
     continues, `reset` when it can't), `git_commit`, `git_status`, `git_diff`, `set_git_page` (tests),
     `git_hub` (connected and feature `git`); the four Tauri commands in `lib.rs`. `Graph` closes up free columns at
@@ -304,6 +295,17 @@
     `StartView` (with `on_board`), `StartState`.
   - `src/slash.rs`: typed command lines (`parse`, `line`) and their event text (`describe`: the `/` menu's
     built-ins, "Ran /<name>" otherwise). Only the main conversation turns a typed `/word` into an event.
+  - `src/queue.rs`: the review queue merged across hubs: `HubQueue` (each hub's items from `Queue` and
+    `QueueChanged`, a client's marks and answers in flight, the hub's refusals), `view` into `QueueView`
+    (`unseen` by `order_ms`, `open` actions, 48 h `history`; one project name per `project.id`; `can_answer`
+    from the live projects the caller passes).
+  - `src/usage.rs`: plan usage from the hubs: `Reading` (a hub's last `UsageInfo`, its `fetched_at` and weekly
+    reset read out), `choose` (the freshest reading per account, accounts told apart by the weekly reset time;
+    each hub's role: shown, older, ended, unavailable, unheard) into `UsageView`.
+  - `src/git.rs`: the git view's pure parts: `Graph` (lanes carried across pages; a first parent awaited
+    further right is pulled into the node's column; free columns closed up at each row's end, the shift drawn
+    as a diagonal in the row's `down` segments), `GraphRow`, `Seg`; `parse_diff` into `DiffLine`s;
+    `GitLogView`, `GitDiffView`.
   - `src/transcript.rs`: rows per conversation and the page's transcript items (tool pairing, agent reports,
     questions, markdown to HTML); what lies before a conversation's first kept row (`Older`), the request
     for the next older page (`ask_older`, skipping rows no transcript has), the merge of a page by uuid
@@ -324,8 +326,9 @@
     `CLAUDE_TUI_LOG_LEVEL` (default `warn`): the screen is the terminal's, so tracing can't go to stderr.
   - `src/hubs.rs`: credentials, one file per hub in `~/.local/share/claude-tui/hubs/<hub id>.json`; `pair`,
     `load_all`, `connect` (a task per hub writing into the board signal and `SharedSessions`, and sending
-    `Sessions::take_outgoing` after each update; `Link::reconnect`). `Links`: the running connections,
-    `send(hub_id, msg) -> bool`. `lock_dir(dir) -> DirLock`: `<dir>/.lock` held with `File::try_lock`, so two
+    `Sessions::take_outgoing` after each update; `Link::reconnect`). `Links`: the running connections behind a
+    mutex, `send(hub_id, msg) -> bool`, `add` (replacing and aborting a hub's old link), `remove`, `hub_ids`,
+    `reconnect`, `reconnect_all`, `abort_all`. `lock_dir(dir) -> DirLock`: `<dir>/.lock` held with `File::try_lock`, so two
     clients never share a device's credentials (a second one exits with `another claude-tui is using <dir>`).
     `SharedSessions`: the sessions store behind a mutex plus a revision signal `set` after each change (no
     copy of the store per write).
@@ -336,7 +339,13 @@
     `expire(now_ms)` gives up asks and requests out for 20 s; `Disconnected` frees pending asks. Acting:
     `answering`/`answer_not_sent`, `sending_command`/`command_not_sent`, `can_send`, `waiting_prompts`,
     `inbox` (`InboxRow`, oldest first), `question_count`, `open_question`, `sent`, `cleared_to`, `ask`/`request`
-    (id-less requests through `Requests`), `start`/`starts`.
+    (id-less requests through `Requests`), `start`/`starts`. Per hub also its machine, features and device id
+    (from `Welcome`/`Snapshot`), the review queue (`claude_transcript::queue::HubQueue`), the standing
+    notifications (`notices::Notices`), the last usage `Reading` and the watched sessions: `queue_view`,
+    `queue_mark`/`queue_answer` (mark pending, return the message to send), `notices` (`NoticeRow`, only those for
+    this device), `usage_view`, `spend_rows` (`SpendRow`, by total share), `figures` (a conversation's context and
+    spend for the sidebar), `watched`, `features`, `forget_hub`. `look` names the session on screen: a non-question
+    notification for it sends `Opened`, as the app does.
   - `src/requests.rs`: pure; `Requests` per hub over `claude_transcript::starts::Want`: `ask` (deduped while
     waiting, optionally while fresh), `apply` (by `Want::answered_by`), `expire`, `lost`, `get` ->
     `Reply::{Waiting, Answered, Failed}`.
@@ -384,6 +393,32 @@
     projects in one `Table` (`project_columns`, `project_cells`; machine column when more than one hub), Enter
     lists the past sessions in another (`past_columns`, `past_cells`; `live` opens, another resumes through
     `Starter::send_start`), `n` opens the start form in that folder.
+  - `src/notices.rs`: pure; `Notices`, one hub's standing notifications, oldest first: `snapshot` (each session's
+    and the top-level list), `add`, `withdraw`, `session_removed` (keeps review ones, whose item outlives the
+    session).
+  - `src/queue_ui.rs`: the review queue (`Queue`; `R`, palette `Review queue`): `Tabs` Unseen/Open/History over one
+    `Table` (kind, project, title, machine, age; the row toned by kind, since cells are plain text), the item
+    `Modal` (`s` seen, `b` back, `d` done, `a` answer: a `RadioGroup` of the options plus `Other`, Ctrl-s sends;
+    `why` gives the hub's refusals in words), `show_item(hub, item)`; `QueueOpened` on show at most once a minute
+    to hubs with `queue`. `review_text` is the board's `N to review`.
+  - `src/notices_ui.rs`: the notifications (`NoticesScreen`; `N`, palette `Notifications`): a `Table` newest first;
+    Enter on a question opens its answer modal (`Session::answer_question`), turn and notify open the session,
+    review opens the queue item.
+  - `src/git_ui.rs`: the git view (`GitScreen`; `L` in a session, palette `Git log and changes`) of the session's
+    or the shown agent's folder: `Tabs` Log/Changes, a commit, a file's diff; Esc one level back, `r` reload. The
+    log is a `Table` with `lane_text` (one row of glyphs a commit from `GraphRow`), paged (`PAGE`, 200; the next
+    page when the selection is within a screen of the end, tuidom has no reached-the-end signal); the diff is a
+    `CodeView` without numbers whose spans carry the old and new numbers (`diff_spans`). Requests through
+    `Want::Git*`; refusals in words (`reason_text`).
+  - `src/usage_text.rs`: pure; the usage view's words after the app's `usage.js`: `account` (each limit's line and
+    forecast from `state.snapshot.limits` and `state.forecasts[<kind>[:<model>]]`), `role_text`, `since`/`until`,
+    `share_text`, `fable`, `kilo`, `context_lines`, `plan_lines` (the sidebar's Context and Plan).
+  - `src/usage_ui.rs`: the usage screen (`UsageScreen`; `U`, palette `Usage`) in a `Scrollable`: per account each
+    limit's `ProgressBar` and words, the hubs' roles, a `Table` of sessions by share.
+  - `src/hubs_ui.rs`: the hubs screen (`HubsScreen`; `H`, palette `Hubs`): a `Table` (machine, status, addresses,
+    device id); `p` pairs from a code in a `Modal` (`hubs::pair`, `connect`, `Links::add`), `x` removes behind a
+    `ConfirmDialog` (link stopped, credentials file deleted, `Board::remove_hub`, `Sessions::forget_hub`; the hub
+    keeps the device until revoked), `r` reconnects.
   - `src/render.rs`: pure; an `Item` as styled lines at a width (`item_lines(item, width, expanded, tz)`, every
     row the transcript pane draws, no blank line before or after): a prompt (or a prompt or note from elsewhere) is a
     `--card` box with a fill row above and below and its text two cells in; everything else is indented two
@@ -405,7 +440,9 @@
     `G`/Ctrl-d/u to `ListKeys`; `j`/`k` are also in the document's `FocusKeys`, so they move focus in forms. The
     board's selection is a line key (hub, session, agent) with the last index as the fallback; Enter (the
     Table's `on_activate`) opens the session (or the agent) on the session screen, through a `match` on
-    `Session::open`. The root key handler leaves every key to an open dialog or modal (only `y`/`n` on the
+    `Session::open`. `Screens::close` hides every top-level screen before a palette command shows one
+    (`Starter::hide` keeps following its starts). Board keys: `i`, `R`, `N`, `U`, `H`, `n`, `P`; `L` in a session.
+    `root_paged(dir, page)` sets the git log's page size (tests). The root key handler leaves every key to an open dialog or modal (only `y`/`n` on the
     confirmation), then the prompt box, then the screen's own `key`.
   - `src/session_ui.rs`: the session screen (`Session`): a sidebar on `--card` (the session's name, a `FactLine`
     of project, branch, machine and state, `Agents` and the agent `Tree`: ids `main` and agent ids, kept
@@ -427,7 +464,9 @@
     `Link.outbox` when `wants_older` and `Older::More`. Keys: j/k/g/G (tree: the `Tree`'s through
     `ListKeys`; transcript: the pane's moves, then `scroll_to`), Ctrl-d/u; `k`, `g`, Ctrl-u and an inbox
     selection stop following, `G` and a move down to the end follow; Enter or Space to expand,
-    Esc/q/Backspace back. Rule: no signal read or write while the store or pane mutex is held. Enter or `a` on an open question opens the
+    Esc/q/Backspace back; `w` watches or unwatches the session for this device (`watched` in the sidebar's facts).
+    Showing a session sends `Opened` and sets `Sessions::look`. The sidebar has Context and Plan groups when the
+    conversation has those figures. Rule: no signal read or write while the store or pane mutex is held. Enter or `a` on an open question opens the
     answer `Modal` (`RadioGroup` or `Checkbox`es per question, a `TextInput` for `Other`, in a `Scrollable`;
     hints at the left, `Cancel` and `Send answer` at the right; `on_submit` sends); the form is kept per
     question while the session is open, and the modal closes itself when the question is no longer open.
@@ -439,7 +478,9 @@
     `tests/answers.rs` (the inbox and answering single, multi and `Other`, and a question settled elsewhere),
     `tests/starts.rs` (folders, a made folder, a start reaching ready and opening, a failed start, resume and a live
     past session; a hub with the fake tmux from `claude-hub`'s tests, `start_with_starts`), `tests/prompts.rs` (prompts, notes, the `/` menu, stop, clear, end, `o` after a clear, against a mod that runs
-    commands and holds `/mod/poll`), `tests/look.rs` (at 80 and 120 columns: the box against the footer and its
+    commands and holds `/mod/poll`), `tests/queue.rs`, `tests/notices.rs`, `tests/inbox.rs`, `tests/git.rs` (a real temp repo as the session's
+    folder), `tests/usage.rs` (a temp hub with a usage dir from claude-usage's spend fixture and an empty
+    `usage.db`), `tests/hubs_screen.rs` (pairing a second temp hub from the screen, removing it), `tests/look.rs` (at 80 and 120 columns: the box against the footer and its
     bar, the `/` menu's column and width, whole footer hints; the transcript's wheel, following, `k`, a
     history page above keeping the top row, item heights against the model, and timing for 900 lines).
   - `.config/nextest.toml`: a `claude-tui` test that hangs is killed after two minutes.
