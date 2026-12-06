@@ -31,4 +31,34 @@ the report.
 
 ## Steps
 
+Worktree note: the harness pins this worker to `.claude/worktrees/agent-a5875a0e212d653f3`, branch
+`worktree-agent-a5875a0e212d653f3` (same base, 660a8e1), so the work is there, not in `app-done`.
+
+1. **Hub names a queue project by its folder.** `crates/claude-hub/src/protocol.rs`: a `pub fn
+   project_name(repo_root, cwd)` (the folder of the repo root, else of the cwd; a path under
+   `/.claude/worktrees/` counts as its repo), used for `QueueProject::of`'s `name`; `id` and `path` unchanged.
+   `crates/claude-app/src/board.rs`: its copy of `project_name` replaced by the hub's (re-exported, its test
+   kept). Tests in `protocol.rs`: a repo with a remote (`name` is the folder, not the remote's last part), one
+   without, a worktree with and without a remote. Check: `cargo nextest run -p claude-hub -p claude-app
+   -p claude-transcript`.
+2. **One `N done` row for a session's finished agents.** `crates/claude-app/ui/agents.js`, `ui/style.css`: the
+   top-level agents whose whole subtree has finished (`!running(a)`) leave the list and go under one row at
+   its end, `N done` (N = the agents under it, nested ones included), closed by default, opening and closing
+   on a tap; open, each shows as a full row with its own agents nested. The open state is per session, for
+   the app's life. Running and idle agents (and finished ones nested under a running one) stay as they are.
+   The 5795207 per-agent fold (`expanded`, `.ag-fold`, `+N`, the folded share) goes. A new test,
+   `crates/claude-app/tests/agents.test.mjs` (`node --test`): loads `agents.js` in a `vm` with stub `h`/`$`,
+   renders a session with running, idle and finished agents, checks the row's count, that it starts closed,
+   and that a tap opens it. Check: `node --test crates/claude-app/tests/`.
+3. **On the Note20.** The APK from this branch (`nix develop .#android -c claude-app-apk`), a temp hub of my
+   own (own socket, port, state dir) with a session that has several finished agents and a running one, fed
+   over the mod socket rather than a live claude session if the protocol allows; paired, the tree screen
+   closed and open, screenshots kept under `/tmp/app-done/shots/`; the temp hub unpaired in the app and
+   stopped before the lock goes back. Files: none in the repo. Check: the screenshots.
+4. **Docs and the full checks.** `docs/code.md` (the hub's `project_name`, `agents.js`'s done row, the JS
+   test). Check: lint, workspace nextest, the five nix builds.
+
+Who builds: I do. Two steps write code, each small (one function with tests; one render change with its
+test), and the rest is a phone run and checks.
+
 ## Findings
