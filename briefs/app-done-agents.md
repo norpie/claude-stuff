@@ -62,3 +62,27 @@ Who builds: I do. Two steps write code, each small (one function with tests; one
 test), and the rest is a phone run and checks.
 
 ## Findings
+
+### Step 1 (92ae3f8)
+
+- `claude_hub::protocol::project_name` is the app's and the TUI's function moved into the hub; the app's
+  `board.rs` re-exports it (its duplicate test dropped; the hub has it). The TUI keeps its own copy (not
+  touched here; it could re-export the hub's later).
+- Who reads `QueueProject.name`: `claude-transcript`'s `queue.rs` (the newest item's name per project id wins,
+  so once the deployed hub posts one item in a project, that project's older items show the new name too; until
+  then old items in `queue.json` keep their remote-based name), the app's `queue.js` (`project_name`, shown
+  only), the hub's log line (`server/mod.rs` 802) and `watch.rs`'s print. Nothing matches on the name; matching
+  is by `id`, which is unchanged.
+- One app test asserted the old name: `tests/hubs.rs` `a_decision_is_answered_and_greys_out_when_its_session_ends`
+  (folder `/work/project`, remote `.../proj.git`), now `project`.
+- Live on the temp hub (step 3): a session in `<...>/repos/claude/.claude/worktrees/agent-demo` with remote
+  `git@github.com:u/claude-stuff.git` posted `{"id":"github.com/u/claude-stuff","name":"claude"}`.
+
+### Step 2 (c497490)
+
+- Finished = `!running(a)` over the agent's whole subtree, so an agent that ended but still has a running
+  child stays in the list, and finished agents nested under a running one stay where they are.
+- `N` counts every agent under the row, nested ones included, so it matches the rows shown when open.
+- Open state is a `Set` of `<hub>/<session>` for the app's life, like the old `expanded`.
+- The test needs only Node (22 on this machine, not in the nix shell): `node --test
+  crates/claude-app/tests/agents.test.mjs` (a directory argument fails on Node 22). 3 tests pass.
