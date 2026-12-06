@@ -168,3 +168,10 @@ diff and check, file tuidom's gaps, keep the notes and do step 8's runs.
 - 01:42 Step 1 done (feccff7, fast-forwarded): `queue`, `usage` and `git` moved by `git mv` into
   `claude-transcript`, re-exported from `claude-app`'s lib so no other app file changed; `jiff` added. 959/959
   before and after (32 tests moved: app lib 81 → 49, transcript 40 → 72). Lint clean.
+- 01:46 Step 2 done (55d006f `notices.rs`, ab99247 the folds and wiring; fast-forwarded). `HubSessions` keeps
+  machine, features, device id, `HubQueue`, `Notices`, the last usage `Reading` and the watched sessions;
+  accessors `queue_view`, `queue_mark`/`queue_answer` (return the message), `notices` (only those for this
+  device), `usage_view`, `watched`, `features`, `spend_rows`. `Session::open_on` sends `Opened` and sets
+  `Sessions::look`; a non-question notification for the looked-at session sends `Opened` again. 213/213
+  `claude-tui`. Seen once by the coder and not again: `look::item_heights_match_the_model_before_and_after_a_tool_expands`
+  failed in one fail-fast run (passed on rerun and a later full run); watched in the final runs.
