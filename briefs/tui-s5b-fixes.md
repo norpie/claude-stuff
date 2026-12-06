@@ -190,4 +190,15 @@ worker reviews each diff and check, files tuidom's gaps, does the runs (6) and k
   - At 80x30 the footer's hints are gone entirely.
   - Captures: `/tmp/tui-s5b-run/cap/before-{transcript,wheel,box,menu,80}.txt`. The log is empty, and the
     tmux server was stopped.
+- 01:25 Step 2 done (c5ef94a, from the coder's cb1fdd6).
+  - `footer.rs` (pure) has `fit_hints`, `fit_facts` and `fit_footer`. The session footer is one
+    `StatusBar` fitted to the width its wrapper reports.
+  - The cause of the cut-off hints in the user's screenshots: the session's main column had no
+    `min_width: 0`, so the long older-history fact made it wider than its room (55 cells where there was
+    36 at 80 columns), and the box and footer ran off screen. It now uses `session_column()`.
+  - The other screens' footers fit at 80 columns. A test covers the board's footer; the inbox, projects
+    and start footers were checked by hand.
+  - Footer rows from the tests: at 80, `following  i message  s stop  ? keys` and `following  enter send
+    esc leave`; at 120 all five hints show, and all three in the box.
+  - 188/188 `claude-tui` tests on my branch.
 
