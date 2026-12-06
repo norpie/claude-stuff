@@ -4,6 +4,7 @@ pub mod footer;
 pub mod hubs;
 pub mod inbox_ui;
 pub mod nav;
+pub mod notices;
 pub mod projects_ui;
 pub mod prompt_ui;
 pub mod render;
