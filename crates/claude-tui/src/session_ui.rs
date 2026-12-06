@@ -10,9 +10,9 @@ use claude_transcript::transcript::{Item, Older, QuestionState};
 use jiff::tz::TimeZone;
 use tuidom::Document;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
-use tuidom::spans::Span;
 use tuidom::style::{
-    Color, EdgeInsets, FlexDirection, FlexGap, JustifyContent, Length, Overflow, Style,
+    Color, EdgeInsets, FlexDirection, FlexGap, JustifyContent, Length, Overflow, ScrollbarCharset,
+    ScrollbarShow, Style,
 };
 use tuidom_components::{
     Button, ButtonProps, ButtonVariant, Checkbox, CheckboxProps, ConfirmDialog, ConfirmDialogProps,
@@ -35,8 +35,8 @@ use crate::render::sent_text;
 use crate::sessions::{Head, TreeRow};
 use crate::slash_menu::items_for;
 use crate::toasts::Toasts;
+use crate::transcript_pane::{Anchor, Pane as PaneModel, Row};
 use crate::ui::{bold, cell, grow, main_column, no_padding, state_word};
-use crate::viewport::Viewport;
 
 /// The tree's id for the session's own conversation.
 const MAIN: &str = "main";
@@ -81,6 +81,12 @@ enum Confirm {
     End,
 }
 
+/// Where the view goes after the items changed: to an offset, or to where an anchor is now.
+enum Place {
+    At(usize),
+    Keep(Option<Anchor>),
+}
+
 /// What the session screen keeps: which session and agent are open, the focused pane and the
 /// viewport over the open conversation.
 #[derive(Clone)]
@@ -99,10 +105,16 @@ pub struct Session {
     /// The tree's selected node (`main` or an agent id) and its expanded nodes (all of them).
     tree_selected: Signal<Option<String>>,
     tree_open: Signal<HashSet<String>>,
-    viewport: Arc<Mutex<Viewport>>,
-    /// What the viewport was last fed with, to start a fresh one on another conversation.
+    pane: Arc<Mutex<PaneModel>>,
+    /// The pane's items, to draw, and the selected one.
+    rows: Signal<Vec<Row>>,
+    selected: Signal<Option<String>>,
+    /// The pane's scroll offset, as its last scroll event said, and whether it is at the end.
+    offset: Signal<usize>,
+    following: Signal<bool>,
+    /// What the pane was last fed with, to start a fresh one on another conversation.
     fed: Arc<Mutex<Option<Fed>>>,
-    /// Bumped after each change to the viewport, so the pane redraws.
+    /// Bumped after each change to the pane, so the footer redraws.
     paint: Signal<u64>,
     painted: Arc<AtomicU64>,
     panel: Arc<Mutex<Option<Panel>>>,
@@ -130,7 +142,11 @@ impl Session {
         toasts: Toasts,
     ) -> Session {
         let session = Session {
-            viewport: Arc::new(Mutex::new(Viewport::new((*tz).clone()))),
+            pane: Arc::new(Mutex::new(PaneModel::new((*tz).clone()))),
+            rows: state(Vec::new()),
+            selected: state(None),
+            offset: state(0),
+            following: state(true),
             prompt: PromptBox::new(sessions.clone(), links.clone(), doc),
             toasts,
             confirm: state(None),
@@ -262,7 +278,7 @@ impl Session {
         self.paint.set(n);
     }
 
-    /// Fills the viewport from the store; run again when the store, the session, the agent or the
+    /// Fills the pane from the store; run again when the store, the session, the agent or the
     /// pane's size changes.
     fn feed(&self) {
         self.sessions.revision().get();
@@ -277,29 +293,113 @@ impl Session {
                 s.older(&target.hub_id, &target.session_id, agent.as_deref()),
             )
         });
-        {
-            let mut vp = self.viewport.lock().unwrap_or_else(|e| e.into_inner());
+        let height = usize::from(height).max(1);
+        let (offset, following) = untracked(|| (self.offset.get(), self.following.get()));
+        let (rows, selected, place, fresh) = {
+            let mut pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
             let mut fed = self.fed.lock().unwrap_or_else(|e| e.into_inner());
             let now = (target.clone(), agent.clone());
-            if fed.as_ref() != Some(&now) {
-                *vp = Viewport::new((*self.tz).clone());
+            let fresh = fed.as_ref() != Some(&now);
+            if fresh {
+                *pane = PaneModel::new((*self.tz).clone());
                 *fed = Some(now);
             }
-            vp.set_size(usize::from(width), usize::from(height));
-            vp.set_items(items.unwrap_or_default());
-            vp.set_at_start(older == Older::Start);
+            let (offset, following) = if fresh {
+                (0, true)
+            } else {
+                (offset, following)
+            };
+            let before = (!following).then(|| pane.anchor_at(offset)).flatten();
+            pane.set_width(usize::from(width));
+            pane.set_items(items.unwrap_or_default(), following, offset);
+            pane.set_at_start(older == Older::Start);
+            let mut place = Place::Keep(before);
             let mut pending = self
                 .pending_select
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             if let Some(id) = pending.as_deref()
-                && vp.select_id(id)
+                && let Some(to) = pane.select_id(id, height)
             {
                 *pending = None;
+                place = Place::At(to);
             }
+            if fresh && matches!(place, Place::Keep(_)) {
+                place = Place::At(pane.max_offset(height));
+            }
+            (
+                pane.rows(),
+                pane.selected_id().map(str::to_string),
+                place,
+                fresh,
+            )
+        };
+        if fresh {
+            self.offset.set(0);
+            self.following.set(true);
         }
+        self.rows.set(rows);
+        self.selected.set(selected);
+        self.keep_place(place);
         self.sync_panel(&target);
         self.ask_older(&target, agent.as_deref(), false);
+        self.repaint();
+    }
+
+    /// Puts the view back where it was after the items changed. tuidom's scroll container keeps
+    /// an offset, not a place, so rows added above the view move what is on screen; this scrolls
+    /// by the same amount. It goes when tuidom keeps a place itself (tuidom's ISSUES: a scroll
+    /// container doesn't keep its place when content above changes).
+    fn keep_place(&self, place: Place) {
+        let to = {
+            let pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
+            match place {
+                Place::At(to) => Some(to),
+                Place::Keep(anchor) => anchor.and_then(|a| pane.offset_of(&a)),
+            }
+        };
+        if let Some(to) = to
+            && to != self.current_offset()
+        {
+            self.scroll_to(to);
+        }
+    }
+
+    /// The pane's offset in the document, which is the one the user sees; the last scroll event's
+    /// when there is no document.
+    fn current_offset(&self) -> usize {
+        match (self.transcript_ref.document(), self.transcript_ref.node()) {
+            (Some(doc), Some(node)) => usize::from(doc.scroll_offset(node).y),
+            _ => untracked(|| self.offset.get()),
+        }
+    }
+
+    fn scroll_to(&self, offset: usize) {
+        if let (Some(doc), Some(node)) =
+            (self.transcript_ref.document(), self.transcript_ref.node())
+            && let Err(err) = doc.scroll_to(node, 0, u16::try_from(offset).unwrap_or(u16::MAX))
+        {
+            tracing::warn!("cannot scroll the transcript: {err}");
+        }
+    }
+
+    /// The pane scrolled, by the wheel, a key or tuidom following the end.
+    fn on_scroll(&self, y: u16) {
+        let offset = usize::from(y);
+        let height = usize::from(untracked(|| self.size.get()).1).max(1);
+        let (at_end, wants) = {
+            let pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                offset >= pane.max_offset(height),
+                pane.wants_older(offset, height),
+            )
+        };
+        self.offset.set(offset);
+        self.following.set(at_end);
+        if wants && let Some(t) = untracked(|| self.open.get()) {
+            let agent = untracked(|| self.agent.get());
+            self.ask_older(&t, agent.as_deref(), true);
+        }
         self.repaint();
     }
 
@@ -324,9 +424,17 @@ impl Session {
             self.close_panel();
             return;
         }
-        let mut vp = self.viewport.lock().unwrap_or_else(|e| e.into_inner());
-        if vp.selected_id() == Some(question_id.as_str()) {
-            vp.reveal_selected();
+        let height = usize::from(untracked(|| self.size.get()).1).max(1);
+        let offset = self.current_offset();
+        let to = {
+            let pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
+            (pane.selected_id() == Some(question_id.as_str()))
+                .then(|| pane.reveal_selected(offset, height))
+        };
+        if let Some(to) = to
+            && to != offset
+        {
+            self.scroll_to(to);
         }
     }
 
@@ -336,7 +444,7 @@ impl Session {
             return false;
         };
         let selected = self
-            .viewport
+            .pane
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .selected_item()
@@ -632,11 +740,19 @@ impl Session {
     /// ask that got no answer, only the user's own move (`user`) asks again, so a dead hub isn't
     /// asked in a loop.
     fn ask_older(&self, target: &Target, agent: Option<&str>, user: bool) {
-        let wants = self
-            .viewport
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .wants_older();
+        let height = usize::from(untracked(|| self.size.get()).1).max(1);
+        let following = untracked(|| self.following.get());
+        let offset = self.current_offset();
+        let wants = {
+            let pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
+            // A following view is about to be at the end, wherever the document still has it.
+            let offset = if following {
+                pane.max_offset(height)
+            } else {
+                offset
+            };
+            pane.wants_older(offset, height)
+        };
         if !wants {
             return;
         }
@@ -735,13 +851,16 @@ impl Session {
     /// The footer's left: where the view is, what is queued and what the older rows are doing.
     fn place_facts(&self) -> Vec<Fact> {
         self.paint.get();
-        let vp = self.viewport.lock().unwrap_or_else(|e| e.into_inner());
-        let place = if vp.following() {
+        let total = self
+            .pane
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .total_lines();
+        let place = if self.following.get() {
             "following".to_string()
         } else {
-            format!("line {}/{}", vp.top_line() + 1, vp.total_lines())
+            format!("line {}/{}", self.offset.get() + 1, total)
         };
-        drop(vp);
         let queued = self.open.get().map_or(0, |t| {
             self.sessions
                 .read(|s| s.waiting_prompts(&t.hub_id, &t.session_id, self.agent.get().as_deref()))
@@ -806,18 +925,6 @@ impl Session {
         }
     }
 
-    fn visible_lines(&self) -> Vec<Vec<Span>> {
-        self.paint.get();
-        let focused = self.focus.get() == Pane::Transcript;
-        self.viewport
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .visible(focused)
-            .into_iter()
-            .map(|(line, _)| line)
-            .collect()
-    }
-
     /// Takes the keyboard for a pane.
     fn focus_pane(&self, pane: Pane) {
         match pane {
@@ -835,7 +942,10 @@ impl Session {
     /// Handles a key on the session screen. Tab and Shift-Tab are left to the engine, which
     /// moves focus between the tree, the transcript and the box.
     pub fn key(&self, key: &mut KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
-        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+        if matches!(
+            key.code,
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::PageUp | KeyCode::PageDown
+        ) {
             return;
         }
         key.prevent_default();
@@ -852,10 +962,10 @@ impl Session {
             match key.code {
                 KeyCode::Char('p') => palette.set(true),
                 KeyCode::Char('d') if pane == Pane::Transcript => {
-                    self.on_viewport(Viewport::half_down)
+                    self.move_view(|p, o, h| p.half_down(o, h))
                 }
                 KeyCode::Char('u') if pane == Pane::Transcript => {
-                    self.on_viewport(Viewport::half_up)
+                    self.move_view(|p, o, h| p.half_up(o, h))
                 }
                 _ => {}
             }
@@ -1011,22 +1121,45 @@ impl Session {
 
     fn transcript_key(&self, code: KeyCode) {
         match code {
-            KeyCode::Char('j') | KeyCode::Down => self.on_viewport(Viewport::down),
-            KeyCode::Char('k') | KeyCode::Up => self.on_viewport(Viewport::up),
-            KeyCode::Char('g') | KeyCode::Home => self.on_viewport(Viewport::first),
-            KeyCode::Char('G') | KeyCode::End => self.on_viewport(Viewport::last),
+            KeyCode::Char('j') | KeyCode::Down => self.move_view(|p, o, h| p.down(o, h)),
+            KeyCode::Char('k') | KeyCode::Up => self.move_view(|p, o, h| p.up(o, h)),
+            KeyCode::Char('g') | KeyCode::Home => self.move_view(|p, _, _| p.first()),
+            KeyCode::Char('G') | KeyCode::End => self.move_view(|p, _, h| p.last(h)),
             KeyCode::Enter | KeyCode::Char('a') if self.open_panel() => {}
-            KeyCode::Enter | KeyCode::Char(' ') => self.on_viewport(Viewport::toggle),
+            KeyCode::Enter | KeyCode::Char(' ') => self.toggle_selected(),
             _ => {}
         }
     }
 
-    fn on_viewport(&self, f: impl FnOnce(&mut Viewport)) {
-        f(&mut self.viewport.lock().unwrap_or_else(|e| e.into_inner()));
+    /// Runs a move of the pane's selection and offset (its arguments are the offset and the
+    /// pane's height) and scrolls to where it ends.
+    fn move_view(&self, f: impl FnOnce(&mut PaneModel, usize, usize) -> usize) {
+        let height = usize::from(untracked(|| self.size.get()).1).max(1);
+        let offset = self.current_offset();
+        let (to, selected) = {
+            let mut pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
+            let to = f(&mut pane, offset, height);
+            (to, pane.selected_id().map(str::to_string))
+        };
+        self.selected.set(selected);
+        if to != offset {
+            self.scroll_to(to);
+        }
         if let Some(t) = untracked(|| self.open.get()) {
             let agent = untracked(|| self.agent.get());
             self.ask_older(&t, agent.as_deref(), true);
         }
+        self.repaint();
+    }
+
+    /// Opens or folds the selected tool call.
+    fn toggle_selected(&self) {
+        let rows = {
+            let mut pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
+            pane.toggle();
+            pane.rows()
+        };
+        self.rows.set(rows);
         self.repaint();
     }
 
@@ -1046,15 +1179,13 @@ impl Session {
         let transcript_ref = self.transcript_ref;
         let tree_selected = self.tree_selected;
         let tree_open = self.tree_open;
-        let rows = derived(move || (0..usize::from(size.get().1)).collect::<Vec<_>>());
         let place = {
             let this = this.clone();
             derived(move || this.place_facts())
         };
-        let visible = {
-            let this = this.clone();
-            derived(move || this.visible_lines())
-        };
+        let rows = self.rows;
+        let selected = self.selected;
+        let scrolled = this.clone();
         let answer_title = {
             let this = this.clone();
             derived(move || this.answer_title())
@@ -1210,14 +1341,12 @@ impl Session {
                     box {
                         ref: transcript_ref,
                         focusable: true,
-                        style: lines_area(),
+                        style: transcript_style(),
                         on_focus: move |_| focus.set(Pane::Transcript),
                         on_size_change: move |ev| size.set((ev.width, ev.height)),
-                        each _, i in rows.get() key = i {
-                            box {
-                                style: one_line(),
-                                { dyn_spans(move || visible.with(|v| v.get(i).cloned().unwrap_or_default())) },
-                            }
+                        on_scroll: move |ev| scrolled.on_scroll(ev.y),
+                        each _, row in rows.get() key = format!("{}:{}", row.id, row.version) {
+                            { transcript_item(row.clone(), selected, focus) }
                         },
                     },
                     box {
@@ -1363,6 +1492,61 @@ fn tree_text(row: &TreeRow) -> String {
         None => format!("main  {state}"),
         Some(_) => format!("{}  {}  {state}", row.agent_type, row.description),
     }
+}
+
+/// The transcript pane: a scroll container that follows the end while it is at it.
+fn transcript_style() -> Style {
+    let mut style = lines_area();
+    style.overflow_y(Overflow::Scroll);
+    style.overflow_x(Overflow::Clip);
+    style.gap(FlexGap::new(1, 0));
+    style.scroll_follow_end(true);
+    style.scrollbar_show(ScrollbarShow::WhenScrolling);
+    style.scrollbar_charset(ScrollbarCharset::half_block());
+    style
+}
+
+/// One item of the transcript: a column of one-row boxes, one per line, behind a gutter of two
+/// cells that is a bar while the item is selected.
+fn transcript_item(row: Row, selected: Signal<Option<String>>, focus: Signal<Pane>) -> View {
+    let id = row.id;
+    let indexes: Vec<usize> = (0..row.lines.len()).collect();
+    let lines = state(row.lines);
+    let style = derived(move || {
+        item_style(
+            selected.with(|s| s.as_deref() == Some(id.as_str())),
+            focus.get() == Pane::Transcript,
+        )
+    });
+    view! {
+        box {
+            style: style.get(),
+            each _, i in indexes.clone() key = i {
+                box {
+                    style: one_line(),
+                    { dyn_spans(move || lines.with(|l| l[i].clone())) },
+                }
+            },
+        }
+    }
+}
+
+fn item_style(selected: bool, focused: bool) -> Style {
+    let mut style = Style::new();
+    style.flex_direction(FlexDirection::Column);
+    style.flex_shrink(0.0);
+    if selected {
+        style.border(accent_bar());
+        style.border_color(Color::var(if focused {
+            "--primary"
+        } else {
+            "--muted-foreground"
+        }));
+        style.padding(EdgeInsets::new(0, 0, 0, 1));
+    } else {
+        style.padding(EdgeInsets::new(0, 0, 0, 2));
+    }
+    style
 }
 
 fn lines_area() -> Style {

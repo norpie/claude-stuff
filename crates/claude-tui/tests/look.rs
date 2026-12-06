@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use claude_tui::{hubs, ui};
+use serde_json::{Value, json};
 use tuidom::event::KeyCode;
 use tuidom_ui::testing::Harness;
 
@@ -193,4 +194,267 @@ async fn the_boards_footer_fits_at_80_columns() {
         .rfind(|l| l.contains("enter open"))
         .unwrap_or_else(|| panic!("{screen}"));
     assert!(row.trim_end().ends_with("? keys"), "{row:?}");
+}
+
+/// `n` replies of `lines` lines each, `reply number i` in the first.
+fn replies(from: usize, n: usize, lines: usize) -> Value {
+    let rows: Vec<Value> = (from..from + n)
+        .map(|i| {
+            let mut text = format!("reply number {i}");
+            for l in 1..lines {
+                text.push_str(&format!("\nmore {i}.{l}"));
+            }
+            json!({"type": "row", "uuid": format!("r{i}"), "at_ms": 1_900_000_000_000_u64 + i as u64, "role": "assistant",
+                   "door": "response", "blocks": [{"type": "text", "text": text}]})
+        })
+        .collect();
+    json!(rows)
+}
+
+/// A session of `n` replies, opened, at its end.
+async fn long_session(n: usize, lines: usize) -> (common::TempHub, tempfile::TempDir, Harness) {
+    let hub = common::start("testbox").await;
+    hub.hello_runs_commands("s1", "/work/alpha", "main").await;
+    hub.events("s1", replies(0, n, lines)).await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path(), 120);
+    wait_for(&mut h, "alpha", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, &format!("reply number {}", n - 1), true).await;
+    (hub, dir, h)
+}
+
+/// The transcript's rows: the main column's text from the gutter on, down to the box.
+fn pane_rows(screen: &str) -> Vec<String> {
+    screen
+        .lines()
+        .take_while(|l| !l.contains("Message the session") && !l.contains('▀'))
+        .map(|l| {
+            l.chars()
+                .skip(44)
+                .collect::<String>()
+                .trim()
+                .trim_end_matches(['▐', '▌', '█', ' '])
+                .to_string()
+        })
+        .collect()
+}
+
+/// The first row of the transcript with text in it.
+fn top_row(screen: &str) -> String {
+    pane_rows(screen)
+        .into_iter()
+        .find(|r| !r.is_empty())
+        .unwrap_or_default()
+}
+
+fn total_of(screen: &str) -> Option<usize> {
+    let row = footer_row(screen);
+    let at = row.find("line ")?;
+    let rest = &row[at..];
+    rest[rest.find('/')? + 1..]
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Waits for the footer's total to change from `before`.
+async fn wait_for_total_to_change(h: &mut Harness, before: usize) -> usize {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let screen = h.screen();
+        match total_of(&screen) {
+            Some(total) if total != before => return total,
+            _ => {}
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the total stayed {before}:\n{screen}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_wheel_scrolls_the_transcript_and_leaves_following() {
+    let (_hub, _dir, mut h) = long_session(80, 1).await;
+    assert!(
+        footer_row(&h.screen()).contains("following"),
+        "{}",
+        h.screen()
+    );
+    let before = h.screen();
+    h.scroll(70, 8, 3);
+    let after = h.screen();
+    eprintln!("after a wheel up:\n{after}");
+    assert_ne!(pane_rows(&before), pane_rows(&after));
+    assert!(!after.contains("reply number 79"), "{after}");
+    let row = footer_row(&after);
+    assert!(
+        !row.contains("following") && row.contains("line "),
+        "{row:?}"
+    );
+    h.scroll(70, 8, -100);
+    assert!(
+        footer_row(&h.screen()).contains("following"),
+        "{}",
+        h.screen()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_reply_leaves_a_scrolled_up_view_alone_and_shows_at_the_end() {
+    let (hub, _dir, mut h) = long_session(80, 1).await;
+    h.scroll(70, 8, 5);
+    let screen = h.screen();
+    let (top, total) = (top_row(&screen), total_of(&screen).unwrap());
+    hub.events("s1", replies(80, 1, 1)).await;
+    wait_for_total_to_change(&mut h, total).await;
+    assert_eq!(top_row(&h.screen()), top);
+    assert!(!h.screen().contains("reply number 80"));
+
+    h.scroll(70, 8, -200);
+    assert!(footer_row(&h.screen()).contains("following"));
+    hub.events("s1", replies(81, 1, 1)).await;
+    wait_for(&mut h, "reply number 81", true).await;
+    assert!(footer_row(&h.screen()).contains("following"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn k_then_a_new_reply_does_not_move_the_view() {
+    let (hub, _dir, mut h) = long_session(80, 1).await;
+    h.type_text("k");
+    let screen = h.screen();
+    let total = total_of(&screen).unwrap_or_else(|| panic!("k left following:\n{screen}"));
+    let rows = pane_rows(&screen);
+    hub.events("s1", replies(80, 1, 1)).await;
+    wait_for_total_to_change(&mut h, total).await;
+    assert_eq!(pane_rows(&h.screen()), rows);
+}
+
+/// The two live rows the history fixture's file knows, so the oldest live row has older rows.
+fn fixture_live_rows() -> Vec<Value> {
+    let rows: Vec<Value> = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../claude-hub/tests/fixtures/history/live-rows.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    rows.into_iter()
+        .filter(|r| {
+            r["blocks"][0]["text"].as_str().is_some_and(|t| {
+                t.starts_with("numbers.txt has") || t.starts_with("The subagent reports")
+            })
+        })
+        .map(|mut r| {
+            r["type"] = json!("row");
+            r
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_history_page_arriving_above_keeps_the_top_row() {
+    let hub = common::start("testbox").await;
+    let transcript = hub.place_history_fixture();
+    hub.hello_with_transcript(common::FIXTURE_SESSION, "/work/alpha", &transcript)
+        .await;
+    let mut rows = fixture_live_rows();
+    rows.extend(replies(0, 60, 1).as_array().unwrap().iter().cloned());
+    hub.events(common::FIXTURE_SESSION, json!(rows)).await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path(), 120);
+    wait_for(&mut h, "alpha", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "reply number 59", true).await;
+    assert!(!h.screen().contains("Start of the conversation"));
+    h.type_text("g");
+    let top = top_row(&h.screen());
+    assert!(!top.is_empty() && !top.starts_with("reply"), "{top:?}");
+    // The page arrives above the top row, so the view's offset grows by its rows while the row
+    // on top stays the same.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !footer_row(&h.screen()).contains("line ") || footer_row(&h.screen()).contains("line 1/")
+    {
+        assert!(Instant::now() < deadline, "{}", h.screen());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let screen = h.screen();
+    eprintln!("after the page:\n{screen}");
+    assert_eq!(top_row(&screen), top);
+    assert!(footer_row(&screen).contains("line "), "{screen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn item_heights_match_the_model_before_and_after_a_tool_expands() {
+    let (hub, _dir, mut h) = long_session(30, 3).await;
+    hub.events(
+        "s1",
+        json!([
+            {"type": "row", "uuid": "t1", "at_ms": 5_000, "role": "assistant", "door": "response",
+             "blocks": [{"type": "tool_use", "id": "tool1", "name": "Read",
+                         "input": {"file_path": "/work/alpha/notes.txt"}}]},
+            {"type": "row", "uuid": "t2", "at_ms": 5_001, "role": "user", "door": "tool-result",
+             "blocks": [{"type": "tool_result", "tool_use_id": "tool1", "is_error": false,
+                         "text": "file contents here\nand a second line"}]}
+        ]),
+    )
+    .await;
+    wait_for(&mut h, "notes.txt", true).await;
+    // The model puts the end where `G` scrolls to; the wheel goes as far as the layout does.
+    // Both are the same screen when every item is as tall as its rows.
+    let at_the_end = |h: &mut Harness| {
+        h.type_text("k");
+        h.type_text("G");
+        let by_model = h.screen();
+        h.scroll(70, 8, 3);
+        h.scroll(70, 8, -300);
+        let by_layout = h.screen();
+        assert_eq!(
+            pane_rows(&by_model),
+            pane_rows(&by_layout),
+            "{by_model}\n{by_layout}"
+        );
+    };
+    at_the_end(&mut h);
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "file contents here", true).await;
+    at_the_end(&mut h);
+    assert!(h.screen().contains("and a second line"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_transcript_fills_and_scrolls_quickly() {
+    let hub = common::start("testbox").await;
+    hub.hello_runs_commands("s1", "/work/alpha", "main").await;
+    // 300 replies of 3 lines: 900 lines and 300 gaps.
+    hub.events("s1", replies(0, 300, 3)).await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path(), 120);
+    wait_for(&mut h, "alpha", true).await;
+    let start = Instant::now();
+    h.press(KeyCode::Enter);
+    let pressed = start.elapsed();
+    while !h.screen().contains("reply number 299") {
+        assert!(start.elapsed() < Duration::from_secs(30), "{}", h.screen());
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let fill = start.elapsed();
+    let mut worst = Duration::ZERO;
+    for _ in 0..10 {
+        let tick = Instant::now();
+        h.scroll(70, 8, 1);
+        h.screen();
+        worst = worst.max(tick.elapsed());
+    }
+    eprintln!(
+        "900 lines: Enter returned after {pressed:?}, the last row was on screen after {fill:?}, worst wheel tick {worst:?}"
+    );
+    assert!(worst < Duration::from_millis(100), "{worst:?}");
 }
