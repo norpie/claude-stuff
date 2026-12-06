@@ -165,3 +165,6 @@ diff and check, file tuidom's gaps, keep the notes and do step 8's runs.
   a confirm, pair in a `Modal`), `w` watch; settings skipped (quiet hours hold Android posts, which the TUI
   doesn't make). In the real run no real hub entry removed or re-paired, only my temp device. Both tuidom gaps
   filed, interims as described.
+- 01:42 Step 1 done (feccff7, fast-forwarded): `queue`, `usage` and `git` moved by `git mv` into
+  `claude-transcript`, re-exported from `claude-app`'s lib so no other app file changed; `jiff` added. 959/959
+  before and after (32 tests moved: app lib 81 → 49, transcript 40 → 72). Lint clean.
