@@ -36,11 +36,17 @@ tree (branches and merges drawn), with each commit's diff viewable, and the unco
    (log with parents and refs, paged; a commit's files and a file's diff; the working tree's status and its
    diffs), client messages and replies, the limits, `watch` commands. Exit: `watch` pages a real repo's log,
    reads a commit's and an uncommitted diff, for a session and for an agent in a worktree, on a temp hub.
-2. **App** (done on the Note20; the user's try on the S24 waits on the deploy). A page swiped to from the chat (and from an agent's transcript), the commit graph
+2. **App** (done; the user checked it on the S24 12-06). A page swiped to from the chat (and from an agent's transcript), the commit graph
    with branches and merges drawn, a commit's files and diffs, the uncommitted changes. Exit: the plan's exit,
    on the Note20 against a temp hub; then the user on the S24.
 
 ## Left open
+
+Parked at the close; none has come up in use.
+- `watch git-diff` can't name a path with spaces; the hub's 10 s limit not hit in a test.
+- A new label on a commit that is already a tip doesn't count as a move; a reload keeps the scroll offset, not
+  the reader's place.
+- The swipe not tried with gesture navigation; `no_folder`, `no_git` and `timeout` not seen on the phone.
 
 ## Log
 
@@ -49,3 +55,4 @@ tree (branches and merges drawn), with each commit's diff viewable, and the unco
 - 2026-12-05 03:31 Stage 2 to a worker (`briefs/git-s2-app.md`).
 - 2026-12-05 03:55 Stage 2 landed (`briefs/done/git-s2-app.md`, screenshots in `briefs/done/git-s2-app/`), 739 tests on `main`. Checked on the Note20 against a temp hub with a 242-commit test repo (a merge, branches, tags, a tracked remote, staged, unstaged and untracked changes) and an agent in a worktree: a left swipe on the chat (or `#t-git`) opens the log with lanes drawn, a right swipe goes back; paging to the root; a commit's files and diffs; uncommitted diffs; the agent's worktree and branch; wrap toggle, a binary, a cut diff, pull and button refresh; "Not a git repository" after the worktree went. The first APK's four faults (main's lane jumping at a merge, indented context lines from a clashing `ctx` class, no labels on the commit screen, sideways row colours) fixed and re-checked. Open: empty lanes on the left aren't compacted; going back to the log doesn't reload it; the swipe not tried with gesture navigation; `no_folder`, `no_git` and `timeout` not seen on the phone.
 - 2026-12-05 04:25 Follow-ups landed (`briefs/done/queue-git-followups.md`): coming back to the log reloads the uncommitted card, and the log only if HEAD or a tip moved; free lanes close up with a diagonal. Open: a new label on a commit that is already a tip isn't a move; a reload keeps the scroll offset, not the reader's place.
+- 2026-12-06 23:20 Closed: the user checked the page on the S24 after the deploy.

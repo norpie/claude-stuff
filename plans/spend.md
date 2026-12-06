@@ -39,6 +39,8 @@ plan each session and each agent under it has used, in the app's session header 
 
 ## Left open
 
+Parked at the close.
+
 - From stage 2 (`briefs/done/spend-s2-app.md`): the Fable share reads under 0.001% for a Fable agent that is 0.005% of the all-models limit (about 0.012% expected); the hub's scoped calculation, not the app. Not run against an older hub (the old code path).
 - From stage 1 (`briefs/done/spend-s1-data.md`): figures under 0.001% show as 0; an ended session is read once after its end; `usage_by_project`'s default `from` misses the window's first minute.
 
@@ -50,3 +52,4 @@ plan each session and each agent under it has used, in the app's session header 
 - 2026-12-04 20:28 Stage 1 landed (`briefs/done/spend-s1-data.md`). The hub computes each session's and agent's share with the daemon's rules (moved into `claude_usage::spend`), every 10 s on new bytes only: the user's 16.5 MB lead session with 37 agents took 322 ms the first time, 0.13 ms after. Exit met on a temp hub: 75,438 tokens, the same as `usage_by_project`; 0.002% against the daemon's 0.003% (0.0025% at two scales). The user's lead session read once: 6.54% of the weekly limit, the project 6.60%. The window's even-pace mark seen in the design study only, not the live window. 625 tests pass on `main`.
 - 2026-12-04 20:31 Stage 2 started (`briefs/done/spend-s2-app.md`); the mockups moved to `design/spend-header/`.
 - 2026-12-04 20:43 Stage 2 landed (`briefs/done/spend-s2-app.md`), on the Note20 against a temp hub: header B (Context and Plan, the week in grey, the session's part in the accent, the even-pace tick, `· F` only with Fable), the tree's lead card and each agent's own and with-agents share, the even-pace mark on the usage screen and home line. Every figure matched `watch` (session 0.009%, an agent 0.004% with own 0.002%). Two faults seen only on the phone were fixed: an empty `scoped` left out of the JSON blanked the header; rows with children overlapped their figures. 626 tests pass on `main`.
+- 2026-12-06 23:20 Closed: the user read the figures after the deploy.

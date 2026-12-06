@@ -89,11 +89,14 @@ usage would be now at an even pace to 100% at the reset (user, 12-04), on both t
 of the plan the session has used, with its subagents at any depth, and each agent's own share in the tree;
 the Fable share beside it or in a clearer redesign of the header's bars; option B of the mockups (user, 12-04). Stages in `spend.md`.
 
-- State: active
+- State: closed (2026-12-06)
 - Needs: `usage`, `hub`, `notify2` (stage 2: both change the hub's protocol)
 - Optional: none
 - Exit: the user reads both on the phone and in the window, and the session figures agree with the daemon's
   per-project figures for the same window.
+- Done: each session's and agent's share of the weekly limits, computed by the hub with the daemon's weights,
+  in the app's session header and agent tree, and the even-pace mark on the usage bars in the app and the
+  desktop window. The figures matched the daemon's on a temp hub; the user read them after the deploy (12-06).
 
 ## `queue`: a review queue in the hub and the app
 
@@ -146,11 +149,14 @@ User's decisions (12-05):
 
 Stages and later decisions in `git.md`.
 
-- State: active
+- State: closed (2026-12-06)
 - Needs: `queue` (the user's order)
 - Optional: none
 - Exit: from a session on the phone, the user swipes to the log, follows the branches, and reads a commit's
   diff and the uncommitted changes; from an agent's transcript, the same for its worktree.
+- Done: a read-only git page in the app, swiped to from a session's chat or an agent's transcript: the log with
+  branches and merges drawn, paged, each commit's files and diffs, and the uncommitted changes; the hub reads
+  git on a blocking thread. The user checked it on the S24 after the deploy (12-06).
 
 ## `global`: one workflow for every repo
 
