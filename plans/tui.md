@@ -74,7 +74,11 @@ Proposed by the lead, 2026-12-05.
 6. **The rest of the app** (done). The review queue, notifications, the git view, usage and spend. Exit: nothing the
    user does in the app is missing from the TUI.
 7. **A day through the TUI.** The user works through it alone for a day, and what's missing or wrong is fixed
-   as in `polish`. Exit: decision 1.
+   as in `polish`. Exit: decision 1. The list, numbered as the user gives it:
+   - [ ] 1. **Glanceable transcript.** Colour to tell kinds of row apart at a glance: a tool call, a message
+     to the user, a subagent's message, a background task's notice. In the user's screenshot (12-06) they
+     read nearly alike: the lead's replies, `✓ SendMessage …`, `worker · Frame gen wiring to screen ✓ Agent
+     … is waiting …` and `✓ Background command … completed` are all the same plain grey.
 8. **The session screen from the first day's notes.** Added 12-06 at the user's word, ahead of the rest of
    stage 7: the board folded into the session screen (sessions, usage and a queue teaser left, session info
    right), tool runs and subagent messages collapsed, agent state dots and spinners, the tuidom pin moved for
