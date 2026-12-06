@@ -24,7 +24,6 @@ use crate::git_ui::{self, GitScreen};
 use crate::hubs::{self, Links};
 use crate::hubs_ui::HubsScreen;
 use crate::inbox_ui::{Inbox, questions_text};
-use crate::nav;
 use crate::notices_ui::NoticesScreen;
 use crate::projects_ui::Projects;
 use crate::queue_ui::{Queue, review_text};
@@ -32,6 +31,7 @@ use crate::session_ui::Session;
 use crate::start_ui::Starter;
 use crate::toasts::{Toasts, ToastsFill, ToastsFillProps};
 use crate::usage_ui::UsageScreen;
+use crate::{memo, nav};
 
 const PROJECT_WIDTH: u16 = 16;
 const BRANCH_WIDTH: u16 = 16;
@@ -680,7 +680,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             session_facts(sessions, ended, question_count.get(), review_count.get())
         }
     });
-    let has_rows = derived(move || count.get() > 0);
+    let has_rows = memo::settled(move || count.get() > 0);
     let empty = derived(move || empty_text(hub_ids.get(), count.get()));
 
     let palette = state(false);
@@ -884,7 +884,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let hubs_open = hubs_screen.open;
     let start_open = starter.open;
     let projects_open = projects.open;
-    let screen_kind = derived(move || {
+    let screen_kind = memo::settled(move || {
         if git_open.get() {
             7
         } else if open.get().is_some() {

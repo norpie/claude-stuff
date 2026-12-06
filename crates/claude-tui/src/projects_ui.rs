@@ -16,11 +16,11 @@ use tuidom_ui::{
 use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
 use crate::inbox_ui::age_text;
-use crate::nav;
 use crate::requests::Reply;
 use crate::session_ui::Session;
 use crate::start_ui::{Stage, Starter};
 use crate::ui::{bold, centered, group, grow, main_column, muted, no_padding};
+use crate::{memo, nav};
 
 /// A known project with the hub it is on.
 #[derive(Debug, Clone, PartialEq)]
@@ -528,7 +528,7 @@ impl Projects {
         let this = self.clone();
         let at_list = {
             let this = this.clone();
-            derived(move || this.past.get().is_none())
+            memo::settled(move || this.past.get().is_none())
         };
         let handle = derived(move || Some(this.clone()));
         view! {
@@ -577,14 +577,14 @@ impl Projects {
         };
         let has_rows = {
             let this = this.clone();
-            derived(move || {
+            memo::settled(move || {
                 this.sessions.revision().get();
                 this.row_count() > 0
             })
         };
         let at_list = {
             let this = this.clone();
-            derived(move || this.past.get().is_none())
+            memo::settled(move || this.past.get().is_none())
         };
         // Reached through a `Copy` handle, since the arms are rebuilt from `Fn` closures.
         let handle = derived(move || Some(this.clone()));

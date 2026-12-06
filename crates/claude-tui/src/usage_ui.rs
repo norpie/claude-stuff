@@ -14,10 +14,10 @@ use tuidom_components::{
 use tuidom_ui::{NodeRef, Signal, View, derived, fragment, node_ref, on_mount, state, view};
 
 use crate::hubs::{self, SharedSessions};
-use crate::nav;
 use crate::sessions::SpendRow;
 use crate::ui::{bold, grow, main_column, no_padding};
 use crate::usage_text::{self, AccountText, Level, LimitText};
+use crate::{memo, nav};
 
 /// One line of the screen above the table.
 #[derive(Debug, Clone, PartialEq)]
@@ -178,6 +178,7 @@ impl UsageScreen {
         let selected = self.selected;
         let wrap = self.wrap;
         on_mount(move || nav::focus_wrapped(wrap));
+        let has_rows = memo::settled(move || count.get() > 0);
         view! {
             box {
                 style: main_column(),
@@ -196,7 +197,7 @@ impl UsageScreen {
                             each _, block in blocks.get() key = format!("{block:?}") {
                                 { block_view(block.clone()) }
                             },
-                            if count.get() > 0 {
+                            if has_rows.get() {
                                 box {
                                     style: body(),
                                     text("Sessions by share of the week") { style: bold() },
