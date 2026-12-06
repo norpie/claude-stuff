@@ -2,6 +2,7 @@
   lib,
   rustPlatform,
   sqlite,
+  git,
 }:
 
 let
@@ -24,6 +25,8 @@ rustPlatform.buildRustPackage {
   # The tests run a hub, which reads usage through claude-usage; rusqlite's `bundled` feature still
   # links -lsqlite3 under the nix build.
   buildInputs = [ sqlite ];
+  # The git view's tests build repos with the git binary.
+  nativeCheckInputs = [ git ];
   cargoBuildFlags = [
     "-p"
     "claude-tui"
