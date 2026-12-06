@@ -75,6 +75,13 @@ Proposed by the lead, 2026-12-05.
    user does in the app is missing from the TUI.
 7. **A day through the TUI.** The user works through it alone for a day, and what's missing or wrong is fixed
    as in `polish`. Exit: decision 1.
+8. **The session screen from the first day's notes.** Added 12-06 at the user's word, ahead of the rest of
+   stage 7: the board folded into the session screen (sessions, usage and a queue teaser left, session info
+   right), tool runs and subagent messages collapsed, agent state dots and spinners, the tuidom pin moved for
+   copy on select and a vim prompt. The app's finished agents in one row, queue projects named by folder in
+   the hub. Briefs `tui-s8-session.md`, `app-done-agents.md`.
+   - [ ] session screen (`tui-s8-session`)
+   - [ ] app and hub (`app-done-agents`)
 
 ## Left open
 
@@ -196,3 +203,9 @@ Proposed by the lead, 2026-12-05.
   branch tip draws `│╱●`, the footer keeps the place fact whole and measures display width. The `/` menu's
   edge was right already (test added). 1048/1048 on `main`, lint clean, nix builds. tuidom: duplicate `each`
   keys draw one item silently (filed). Overnight work done; stage 7 and stage 3's exit are the user's.
+- 12-06 19:45 The user's first notes from running it (screenshots): context against the compact point,
+  agents' column and done agents, tool runs and subagent messages to collapse, spinners and state dots, copy
+  on select, the board into the session screen with usage and the queue, session info to the right, a vim
+  prompt, the prompt's columns against the cards, the tree jumping on the Plan block. Stage 8 started with
+  two workers; the queue-project-name decision answered: folder name everywhere (the hub's part is in
+  `app-done-agents`).
