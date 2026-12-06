@@ -183,3 +183,12 @@ run after step 8, and write the tuidom ISSUES entries.
   live spinner"); the stopgap is the `List`-with-`render` design in the Steps. Not committed in tuidom (this
   worker's git is confined to its own worktree); the lead commits it there if wanted.
 - 19:55 Step 1 started with a coder.
+- 20:20 Step 1 landed on the branch (619db5d pin, 51b7fb0 vim prompt and copy on select), reviewed. What
+  changed in the prompt's keys: `i`/`p`/palette focus the box in insert mode; Tab or a click leaves it in
+  normal (the area mounts there). Enter sends from both modes; alt+enter breaks a line in insert; the `/`
+  menu shows only in insert (Enter completes); Esc in insert or visual goes back to normal and stays in the
+  box, Esc in normal leaves it with the draft kept. The facts read `main · idle · insert`. Three tests
+  needed one more Esc. Open: the footer hint still says `esc leave` in insert (step 2 fixes it).
+- 20:20 The lead's request: `usage` `the_sidebar_shows_the_sessions_context_and_plan_share` failed on main
+  from today's date (the spend fixture's rows fell before the test's week). Fixed in 62929c7: the test copies
+  the transcripts with timestamps shifted by the same clock as the state. 6/6 usage tests pass.
