@@ -353,6 +353,9 @@
     component under a wrapper box). Vim keys on lists, tables and trees come from `ui::vim_list_keys`, a
     `ListKeys` context the root provides. Each screen's component sits in a wrapper with its own `NodeRef`: a ref
     shared by two `match` arms loses the new arm's node.
+  - `src/memo.rs`: `settled`, a value kept in a signal written only when it changes. Template `match` and `if`
+    scrutinees that read the store's revision go through it, since a `Derived` there rebuilds its branch (and
+    loses its scroll and focus) on every hub update (tuidom ISSUES.md).
   - `src/toasts.rs`: `Toasts` (`fail`, `info`), filled by `ToastsFill` under the root's `Toaster`; only for what
     happened elsewhere (a start that failed later, a made folder, nothing running). A failure of the action
     just taken shows next to it: the prompt box's `error`, the `New folder` input's `error`, the answer
