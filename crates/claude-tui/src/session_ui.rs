@@ -230,6 +230,12 @@ impl Session {
         self.open.get().is_some()
     }
 
+    /// The hub, session and agent whose folder the git view shows.
+    pub fn git_target(&self) -> Option<(String, String, Option<String>)> {
+        let t = untracked(|| self.open.get())?;
+        Some((t.hub_id, t.session_id, untracked(|| self.agent.get())))
+    }
+
     /// Opens a session on `agent`'s conversation (the session's own when None).
     pub fn show(&self, hub_id: &str, session_id: &str, agent: Option<String>) {
         self.open_on(hub_id, session_id, agent, None, false);

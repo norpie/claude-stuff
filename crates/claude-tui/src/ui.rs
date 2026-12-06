@@ -20,6 +20,7 @@ use tuidom_ui::{
 use unicode_width::UnicodeWidthChar;
 
 use crate::board::{Board, HubStatus, SessionRow, State};
+use crate::git_ui::{self, GitScreen};
 use crate::hubs::{self, Links};
 use crate::inbox_ui::{Inbox, questions_text};
 use crate::nav;
@@ -305,6 +306,7 @@ struct Screens {
     inbox: Inbox,
     queue: Queue,
     notices: NoticesScreen,
+    git: GitScreen,
     projects: Projects,
     starter: Starter,
 }
@@ -315,6 +317,7 @@ impl Screens {
         self.inbox.open.set(false);
         self.queue.open.set(false);
         self.notices.open.set(false);
+        self.git.open.set(false);
         self.projects.open.set(false);
         self.starter.hide();
     }
@@ -333,6 +336,7 @@ fn commands() -> Vec<MenuItem> {
         MenuItem::new("Stop the turn").hint("s"),
         MenuItem::new("Clear the conversation").hint("C"),
         MenuItem::new("End the session").hint("E"),
+        MenuItem::new("Git log and changes").hint("L"),
         MenuItem::new("Back to the board").hint("esc"),
         MenuItem::new("Reconnect all").heading("App"),
         MenuItem::new("Quit").hint("q"),
@@ -382,6 +386,17 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                     "open what it is about: a question's answer, the session or the queue item",
                 ),
                 ("esc  q", "back to the board"),
+            ]),
+        ),
+        (
+            "Git".to_string(),
+            keys(&[
+                ("L", "open the git view from a session"),
+                ("j  k", "next or previous line"),
+                ("h  l  1 2", "log or changes"),
+                ("enter", "open the commit, then a file's diff"),
+                ("r", "reload"),
+                ("esc", "back one level, then to the session"),
             ]),
         ),
         (
@@ -492,6 +507,11 @@ pub(crate) fn vim_list_keys() -> ListKeys {
 
 /// The app: loads the hubs saved in `dir`, connects to each and shows their board.
 pub fn root(dir: PathBuf) -> View {
+    root_paged(dir, git_ui::PAGE)
+}
+
+/// `root` with the git log's page size set, for a test that wants a second page of a small repo.
+pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     install_theme(Theme::default());
     let shared = hubs::SharedBoard::new(state(0u64));
     let sessions = hubs::SharedSessions::new(state(0u64));
@@ -543,6 +563,7 @@ pub fn root(dir: PathBuf) -> View {
     let inbox = Inbox::new(sessions.clone(), session.clone());
     let queue = Queue::new(sessions.clone(), links_for_session.clone());
     let notices = NoticesScreen::new(sessions.clone(), session.clone(), queue.clone());
+    let git = GitScreen::new(sessions.clone(), links_for_session.clone(), git_page);
     let review_count = derived({
         let sessions = sessions.clone();
         move || {
@@ -651,10 +672,17 @@ pub fn root(dir: PathBuf) -> View {
     let keys_inbox = inbox.clone();
     let keys_queue = queue.clone();
     let keys_notices = notices.clone();
+    let keys_git = git.clone();
     let keys_starter = starter.clone();
     let keys_projects = projects.clone();
     doc.on_key_press(doc.root(), move |key| {
         if palette.get() || help.get() {
+            return;
+        }
+        if keys_git.is_open() {
+            if !key.edits_input() {
+                keys_git.key(key, palette, help);
+            }
             return;
         }
         if keyed.is_open() && keyed.dialog_open() {
@@ -682,6 +710,12 @@ pub fn root(dir: PathBuf) -> View {
             key.prevent_default();
         }
         if keyed.is_open() {
+            if key.code == KeyCode::Char('L') && !key.modifiers.contains(KeyModifiers::CONTROL) {
+                if let Some((hub, session, agent)) = keyed.git_target() {
+                    keys_git.show(&hub, &session, agent);
+                }
+                return;
+            }
             keyed.key(key, palette, help);
             return;
         }
@@ -737,12 +771,14 @@ pub fn root(dir: PathBuf) -> View {
         inbox: inbox.clone(),
         queue: queue.clone(),
         notices: notices.clone(),
+        git: git.clone(),
         projects: projects.clone(),
         starter: starter.clone(),
     };
     let palette_inbox = inbox.clone();
     let palette_queue = queue.clone();
     let palette_notices = notices.clone();
+    let palette_git = git.clone();
     let palette_starter = starter.clone();
     let palette_projects = projects.clone();
     let run_command = Callback::new(move |i: usize| match i {
@@ -770,8 +806,13 @@ pub fn root(dir: PathBuf) -> View {
         6 => back.stop_turn(),
         7 => back.ask_clear(),
         8 => back.ask_end(),
-        9 => screens.close(),
-        10 => {
+        9 => {
+            if let Some((hub, session, agent)) = back.git_target() {
+                palette_git.show(&hub, &session, agent);
+            }
+        }
+        10 => screens.close(),
+        11 => {
             for link in links.iter() {
                 link.reconnect();
             }
@@ -782,10 +823,13 @@ pub fn root(dir: PathBuf) -> View {
     let inbox_open = inbox.open;
     let queue_open = queue.open;
     let notices_open = notices.open;
+    let git_open = git.open;
     let start_open = starter.open;
     let projects_open = projects.open;
     let screen_kind = derived(move || {
-        if open.get().is_some() {
+        if git_open.get() {
+            7
+        } else if open.get().is_some() {
             2
         } else if start_open.get() {
             3
@@ -804,6 +848,7 @@ pub fn root(dir: PathBuf) -> View {
     let inbox_screen = derived(move || Some(inbox.clone()));
     let queue_screen = derived(move || Some(queue.clone()));
     let notices_screen = derived(move || Some(notices.clone()));
+    let git_screen = derived(move || Some(git.clone()));
     let start_screen = derived(move || Some(starter.clone()));
     let projects_screen = derived(move || Some(projects.clone()));
     // The arms of the `match` below are rebuilt from `Fn` closures, so the screen is reached through a handle that is `Copy`.
@@ -900,6 +945,7 @@ pub fn root(dir: PathBuf) -> View {
                 4 => { projects_screen.get().expect("the projects handle is set").view() },
                 5 => { queue_screen.get().expect("the queue handle is set").view() },
                 6 => { notices_screen.get().expect("the notifications handle is set").view() },
+                7 => { git_screen.get().expect("the git handle is set").view() },
                 _ => { screen.get().expect("the screen handle is set").view() },
             },
             CommandPalette {
