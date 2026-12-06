@@ -96,11 +96,19 @@ async fn s_marks_a_note_seen_and_it_moves_to_history() {
     wait_for(&mut h, "History 1", true).await;
     h.type_text("3");
     wait_for(&mut h, "Merged the thing", true).await;
-    let list = hub.review("poster", json!({"action": "list"})).await;
-    assert!(
-        list["items"][0]["cleared_ms"].is_number(),
-        "the hub didn't take the mark: {list}"
-    );
+    // The screen shows the mark before the hub has it, so the hub is asked until it does.
+    let start = std::time::Instant::now();
+    loop {
+        let list = hub.review("poster", json!({"action": "list"})).await;
+        if list["items"][0]["cleared_ms"].is_number() {
+            break;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "the hub didn't take the mark: {list}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
