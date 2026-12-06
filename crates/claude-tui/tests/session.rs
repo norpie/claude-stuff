@@ -320,9 +320,12 @@ async fn tab_walks_the_tree_the_transcript_and_the_box() {
     h.press(KeyCode::Tab);
     wait_for(&mut h, "s stop", true).await;
 
-    // `i` takes the box and Esc leaves it for the transcript, not the board.
+    // `i` takes the box; Esc takes it to normal mode and a second Esc leaves it for the
+    // transcript, not the board.
     h.type_text("i");
     wait_for(&mut h, "new line", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "normal", true).await;
     h.press(KeyCode::Esc);
     wait_for(&mut h, "s stop", true).await;
     assert!(h.screen().contains("the board is fixed"), "{}", h.screen());

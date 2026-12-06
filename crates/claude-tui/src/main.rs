@@ -61,7 +61,10 @@ async fn main() -> anyhow::Result<()> {
             for error in errors {
                 eprintln!("{error}");
             }
-            App::new(move || ui::root(dir)).run().await?;
+            App::new(move || ui::root(dir))
+                .copy_on_select(true)
+                .run()
+                .await?;
         }
     }
     Ok(())

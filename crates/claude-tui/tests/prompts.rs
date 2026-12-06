@@ -320,7 +320,7 @@ async fn the_menu_shows_only_while_the_box_has_the_keyboard() {
     h.type_text("i");
     h.type_text("/p");
     wait_for(&mut h, "Pings", true).await;
-    // The first Esc closes the menu and the box keeps the keyboard; the second leaves the box.
+    // The first Esc takes the box to normal mode and closes the menu; the second leaves the box.
     h.press(KeyCode::Esc);
     wait_for(&mut h, "Pings", false).await;
     h.press(KeyCode::Esc);
@@ -353,4 +353,70 @@ async fn the_menu_ranks_a_prefix_first_and_esc_closes_it() {
     h.press(KeyCode::Esc);
     wait_for(&mut h, "Shows it", false).await;
     assert!(h.screen().contains("/con"), "{}", h.screen());
+    assert!(h.screen().contains("normal"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enter_sends_from_normal_mode_too() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    h.type_text("i");
+    h.type_text("from normal");
+    wait_for(&mut h, "insert", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "normal", true).await;
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    assert_eq!(command["text"], "from normal");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn esc_goes_to_normal_in_the_box_and_the_next_one_leaves_it() {
+    let (_hub, _dir, mut h) = open_session(Value::Null).await;
+    h.type_text("i");
+    h.type_text("draft");
+    wait_for(&mut h, "insert", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "normal", true).await;
+    assert!(h.screen().contains("new line"), "{}", h.screen());
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "s stop", true).await;
+    assert!(h.screen().contains("draft"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn normal_mode_keys_do_not_type_and_i_starts_inserting() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    h.type_text("i");
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "normal", true).await;
+    h.type_text("zz");
+    h.type_text("i");
+    wait_for(&mut h, "insert", true).await;
+    h.type_text("ok");
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    assert_eq!(command["text"], "ok");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mode_word_shows_in_the_box_at_80_and_120_columns() {
+    for width in [80u16, 120] {
+        let hub = common::start("testbox").await;
+        hub.hello_runs_commands("s1", "/work/alpha", "main").await;
+        let dir = tempfile::tempdir().unwrap();
+        pair_with(dir.path(), &hub).await;
+        let path = dir.path().to_path_buf();
+        let mut h = Harness::new(width, HEIGHT, move || ui::root(path));
+        wait_for(&mut h, "alpha", true).await;
+        h.press(KeyCode::Enter);
+        wait_for(&mut h, "Message the session", true).await;
+        h.type_text("i");
+        wait_for(&mut h, "idle · insert", true).await;
+        h.press(KeyCode::Esc);
+        wait_for(&mut h, "idle · normal", true).await;
+        h.type_text("v");
+        wait_for(&mut h, "idle · visual", true).await;
+        h.type_text("V");
+        wait_for(&mut h, "idle · visual line", true).await;
+    }
 }

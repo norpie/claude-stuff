@@ -540,6 +540,9 @@ pub fn root(dir: PathBuf) -> View {
 /// `root` with the git log's page size set, for a test that wants a second page of a small repo.
 pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     install_theme(Theme::default());
+    if let Some(doc) = use_document() {
+        doc.set_copy_on_select(true);
+    }
     let shared = hubs::SharedBoard::new(state(0u64));
     let sessions = hubs::SharedSessions::new(state(0u64));
     let (clients, _errors) = hubs::load_all(&dir, &shared);

@@ -19,7 +19,7 @@ use tuidom_components::{
     Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, Modal,
     ModalProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps, StatusBar,
     StatusBarProps, Suggestions, SuggestionsProps, TextArea, TextAreaProps, TextInput,
-    TextInputProps, Tree, TreeNode, TreeProps, accent_bar,
+    TextInputProps, Tree, TreeNode, TreeProps, VimMode, accent_bar,
 };
 use tuidom_ui::{
     NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount, state,
@@ -1018,6 +1018,12 @@ impl Session {
                 "idle"
             }));
         }
+        facts.push(Fact::new(match self.prompt.vim_mode.get() {
+            VimMode::Normal => "normal",
+            VimMode::Insert => "insert",
+            VimMode::Visual => "visual",
+            VimMode::VisualLine => "visual line",
+        }));
         if let Some(fact) = menu.fact() {
             facts.push(Fact::new(fact));
         }
@@ -1343,6 +1349,7 @@ impl Session {
         let answer_submitter = this.clone();
         let focus = self.focus;
         let box_focused = self.prompt.focused;
+        let vim_mode = self.prompt.vim_mode;
         let text = self.prompt.text;
         let box_error = self.prompt.error;
         let dismissed = self.prompt.dismissed;
@@ -1389,6 +1396,7 @@ impl Session {
         let menu_open = derived(move || {
             menu.with(|m| matches!(m, Menu::Items(_)))
                 && box_focused.get()
+                && vim_mode.get() == VimMode::Insert
                 && dismissed.get() != Some(text.get())
         });
         let box_facts = {
@@ -1522,6 +1530,8 @@ impl Session {
                                 value: text,
                                 rows: 1,
                                 max_rows: 6,
+                                vim: true,
+                                vim_mode: vim_mode,
                                 placeholder: placeholder.get(),
                                 submit_on_enter: !menu_open.get(),
                                 on_submit: move |_| {

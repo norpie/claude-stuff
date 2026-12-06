@@ -10,6 +10,7 @@ use claude_transcript::commands::check_text;
 use claude_transcript::starts::Want;
 use tuidom::Document;
 use tuidom::event::{KeyCode, KeyEvent};
+use tuidom_components::VimMode;
 use tuidom_ui::{NodeRef, Signal, node_ref, state, untracked};
 
 use crate::hubs::{self, Links, SharedSessions};
@@ -54,6 +55,8 @@ pub struct PromptBox {
     pub text: Signal<String>,
     /// The box has the keyboard.
     pub focused: Signal<bool>,
+    /// The `TextArea`'s vim mode, two-way.
+    pub vim_mode: Signal<VimMode>,
     /// The box's wrapper; the keyboard is the box's while it is somewhere under it.
     pub wrap: NodeRef,
     /// Why the last send didn't go, shown under the box until the next edit or send.
@@ -75,6 +78,7 @@ impl PromptBox {
             doc,
             text: state(String::new()),
             focused: state(false),
+            vim_mode: state(VimMode::Normal),
             wrap: node_ref(),
             error: state(String::new()),
             dismissed: state(None),
@@ -96,6 +100,7 @@ impl PromptBox {
     /// Gives the box the keyboard.
     pub fn focus(&self) {
         self.focused.set(true);
+        self.vim_mode.set(VimMode::Insert);
         if let (Some(doc), Some(wrap)) = (&self.doc, self.wrap.node()) {
             nav::focus_in(doc, wrap);
         }
@@ -291,11 +296,12 @@ impl PromptBox {
         }
     }
 
-    /// Handles a key while the box has the keyboard: Esc leaves it, keeping the draft. True when
-    /// it was taken here; the rest goes to the input (typing, newlines, the cursor, Enter's send)
-    /// or on to the screen's own keys.
+    /// Handles a key while the box has the keyboard: Esc in normal mode leaves it, keeping the
+    /// draft; in the other modes the `TextArea` takes it (back to normal). True when it was taken
+    /// here; the rest goes to the input (typing, newlines, the cursor, Enter's send) or on to the
+    /// screen's own keys.
     pub fn key(&self, key: &mut KeyEvent) -> bool {
-        if key.code != KeyCode::Esc {
+        if key.code != KeyCode::Esc || untracked(|| self.vim_mode.get()) != VimMode::Normal {
             return false;
         }
         key.prevent_default();
