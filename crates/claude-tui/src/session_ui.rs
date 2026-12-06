@@ -133,6 +133,8 @@ pub struct Session {
     forms: Arc<Mutex<BTreeMap<FormKey, AnswerForm>>>,
     /// An item to select once the open conversation has it (from the inbox).
     pending_select: Arc<Mutex<Option<String>>>,
+    /// Open the answer modal once the pending selection lands.
+    pending_answer: Arc<Mutex<bool>>,
     pub prompt: PromptBox,
     toasts: Toasts,
     /// What the confirmation dialog asks; it is shown while `confirm_open`.
@@ -178,6 +180,7 @@ impl Session {
             answer_error: state(String::new()),
             forms: Arc::new(Mutex::new(BTreeMap::new())),
             pending_select: Arc::new(Mutex::new(None)),
+            pending_answer: Arc::new(Mutex::new(false)),
         };
         let fed = session.clone();
         effect(move || fed.feed());
@@ -229,7 +232,7 @@ impl Session {
 
     /// Opens a session on `agent`'s conversation (the session's own when None).
     pub fn show(&self, hub_id: &str, session_id: &str, agent: Option<String>) {
-        self.open_on(hub_id, session_id, agent, None);
+        self.open_on(hub_id, session_id, agent, None, false);
     }
 
     /// Opens a session on the conversation a question is in, with the question selected.
@@ -240,7 +243,30 @@ impl Session {
         agent: Option<String>,
         question_id: &str,
     ) {
-        self.open_on(hub_id, session_id, agent, Some(question_id.to_string()));
+        self.open_on(
+            hub_id,
+            session_id,
+            agent,
+            Some(question_id.to_string()),
+            false,
+        );
+    }
+
+    /// Opens a session on a question and its answer modal.
+    pub fn answer_question(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+        agent: Option<String>,
+        question_id: &str,
+    ) {
+        self.open_on(
+            hub_id,
+            session_id,
+            agent,
+            Some(question_id.to_string()),
+            true,
+        );
     }
 
     fn open_on(
@@ -249,12 +275,17 @@ impl Session {
         session_id: &str,
         agent: Option<String>,
         select: Option<String>,
+        answer: bool,
     ) {
         self.close_panel();
         *self
             .pending_select
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = select;
+        *self
+            .pending_answer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = answer;
         self.agent.set(agent);
         self.focus.set(Pane::Transcript);
         self.sessions.change(|s| {
@@ -271,6 +302,33 @@ impl Session {
             hub_id: hub_id.to_string(),
             session_id: session_id.to_string(),
         }));
+    }
+
+    /// Starts or stops this device's watch on the session: its turn ends then notify the device.
+    fn toggle_watch(&self) {
+        let Some(t) = untracked(|| self.open.get()) else {
+            return;
+        };
+        let (offered, watched) = self.sessions.read(|s| {
+            (
+                s.features(&t.hub_id).iter().any(|f| f == "notifications"),
+                s.watched(&t.hub_id, &t.session_id),
+            )
+        });
+        if !offered {
+            self.toasts.info("This hub is too old to watch sessions");
+            return;
+        }
+        let sent = self.links.send(
+            &t.hub_id,
+            ClientMsg::Watch {
+                session_id: t.session_id.clone(),
+                watch: !watched,
+            },
+        );
+        if !sent {
+            self.toasts.info("The hub isn't connected");
+        }
     }
 
     pub fn back(&self) {
@@ -371,6 +429,16 @@ impl Session {
         self.sync_panel(&target);
         self.ask_older(&target, agent.as_deref(), false);
         self.repaint();
+        let answer = leave
+            && std::mem::take(
+                &mut *self
+                    .pending_answer
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()),
+            );
+        if answer {
+            self.open_panel();
+        }
     }
 
     /// Puts the view back where it was after the items changed. tuidom's scroll container keeps
@@ -1006,6 +1074,7 @@ impl Session {
                 self.focus_prompt();
             }
             KeyCode::Char('s') => self.stop_turn(),
+            KeyCode::Char('w') => self.toggle_watch(),
             KeyCode::Char('C') => self.ask_confirm(Confirm::Clear),
             KeyCode::Char('E') => self.ask_confirm(Confirm::End),
             KeyCode::Char('o') => self.open_cleared(),
@@ -1479,6 +1548,9 @@ fn head_facts_of(h: &Head) -> Vec<Fact> {
         facts.push(Fact::new(branch.clone()));
     }
     facts.push(Fact::new(h.machine.clone()));
+    if h.watched {
+        facts.push(Fact::new("watched"));
+    }
     let state = Fact::new(state_word(h.state));
     facts.push(if h.state == crate::board::State::Waiting {
         state.tone(LabelTone::Warning)
@@ -1714,8 +1786,9 @@ fn hints(kind: u8) -> (&'static [Hint], &'static [usize]) {
                 ("tab", "pane"),
                 ("esc", "board"),
                 ("?", "keys"),
+                ("w", "watch"),
             ],
-            &[0, 1, 4, 3, 2],
+            &[0, 1, 4, 3, 2, 5],
         ),
     }
 }
@@ -1781,6 +1854,7 @@ mod tests {
             machine: "jupiter".into(),
             name: name.map(str::to_string),
             state,
+            watched: false,
         }
     }
 
@@ -1794,6 +1868,16 @@ mod tests {
         assert_eq!(texts(&unnamed), ["jupiter", "idle"]);
         let named = head_facts_of(&head(Some("Fix it"), Some("main"), State::Busy));
         assert_eq!(texts(&named), ["alpha", "main", "jupiter", "busy"]);
+    }
+
+    #[test]
+    fn a_watched_session_says_so_before_its_state() {
+        let mut h = head(None, Some("main"), State::Idle);
+        h.watched = true;
+        assert_eq!(
+            texts(&head_facts_of(&h)),
+            ["main", "jupiter", "watched", "idle"]
+        );
     }
 
     #[test]

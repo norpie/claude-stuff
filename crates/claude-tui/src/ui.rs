@@ -23,6 +23,7 @@ use crate::board::{Board, HubStatus, SessionRow, State};
 use crate::hubs::{self, Links};
 use crate::inbox_ui::{Inbox, questions_text};
 use crate::nav;
+use crate::notices_ui::NoticesScreen;
 use crate::projects_ui::Projects;
 use crate::queue_ui::{Queue, review_text};
 use crate::session_ui::Session;
@@ -303,6 +304,7 @@ struct Screens {
     session: Session,
     inbox: Inbox,
     queue: Queue,
+    notices: NoticesScreen,
     projects: Projects,
     starter: Starter,
 }
@@ -312,6 +314,7 @@ impl Screens {
         self.session.back();
         self.inbox.open.set(false);
         self.queue.open.set(false);
+        self.notices.open.set(false);
         self.projects.open.set(false);
         self.starter.close();
     }
@@ -321,6 +324,7 @@ fn commands() -> Vec<MenuItem> {
     vec![
         MenuItem::new("New session").hint("n").heading("Suggested"),
         MenuItem::new("Review queue").hint("R"),
+        MenuItem::new("Notifications").hint("N"),
         MenuItem::new("Inbox").hint("i"),
         MenuItem::new("Projects").hint("P"),
         MenuItem::new("Message the session")
@@ -355,6 +359,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("enter", "open the session or agent"),
                 ("i", "the inbox of open questions"),
                 ("R", "the review queue"),
+                ("N", "notifications"),
                 ("n", "start a new session"),
                 ("P", "projects and their past sessions"),
             ]),
@@ -365,6 +370,17 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("j  k", "next or previous question"),
                 ("g  G", "first or last"),
                 ("enter", "open the question in its transcript"),
+                ("esc  q", "back to the board"),
+            ]),
+        ),
+        (
+            "Notifications".to_string(),
+            keys(&[
+                ("j  k", "next or previous (newest first)"),
+                (
+                    "enter",
+                    "open what it is about: a question's answer, the session or the queue item",
+                ),
                 ("esc  q", "back to the board"),
             ]),
         ),
@@ -443,6 +459,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                     "command menu: up down, enter completes, esc closes",
                 ),
                 ("s", "stop the running turn"),
+                ("w", "watch or unwatch: its turn ends notify this device"),
                 ("C", "clear the conversation (asks: y/n)"),
                 ("E", "end the session (asks: y/n)"),
                 ("o", "open the session a /clear started"),
@@ -525,6 +542,7 @@ pub fn root(dir: PathBuf) -> View {
     );
     let inbox = Inbox::new(sessions.clone(), session.clone());
     let queue = Queue::new(sessions.clone(), links_for_session.clone());
+    let notices = NoticesScreen::new(sessions.clone(), session.clone(), queue.clone());
     let review_count = derived({
         let sessions = sessions.clone();
         move || {
@@ -632,6 +650,7 @@ pub fn root(dir: PathBuf) -> View {
     let keyed = session.clone();
     let keys_inbox = inbox.clone();
     let keys_queue = queue.clone();
+    let keys_notices = notices.clone();
     let keys_starter = starter.clone();
     let keys_projects = projects.clone();
     doc.on_key_press(doc.root(), move |key| {
@@ -682,6 +701,10 @@ pub fn root(dir: PathBuf) -> View {
             keys_queue.key(key, palette, help);
             return;
         }
+        if keys_notices.is_open() {
+            keys_notices.key(key, palette, help);
+            return;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if key.code == KeyCode::Char('p') {
                 palette.set(true);
@@ -694,6 +717,7 @@ pub fn root(dir: PathBuf) -> View {
             KeyCode::Char('?') => help.set(true),
             KeyCode::Char('i') => keys_inbox.show(),
             KeyCode::Char('R') => keys_queue.show(),
+            KeyCode::Char('N') => keys_notices.show(),
             KeyCode::Char('n') => keys_starter.begin(),
             KeyCode::Char('P') => keys_projects.show(),
             KeyCode::Enter => {
@@ -712,11 +736,13 @@ pub fn root(dir: PathBuf) -> View {
         session: session.clone(),
         inbox: inbox.clone(),
         queue: queue.clone(),
+        notices: notices.clone(),
         projects: projects.clone(),
         starter: starter.clone(),
     };
     let palette_inbox = inbox.clone();
     let palette_queue = queue.clone();
+    let palette_notices = notices.clone();
     let palette_starter = starter.clone();
     let palette_projects = projects.clone();
     let run_command = Callback::new(move |i: usize| match i {
@@ -730,18 +756,22 @@ pub fn root(dir: PathBuf) -> View {
         }
         2 => {
             screens.close();
-            palette_inbox.show();
+            palette_notices.show();
         }
         3 => {
             screens.close();
+            palette_inbox.show();
+        }
+        4 => {
+            screens.close();
             palette_projects.show();
         }
-        4 => back.focus_prompt(),
-        5 => back.stop_turn(),
-        6 => back.ask_clear(),
-        7 => back.ask_end(),
-        8 => screens.close(),
-        9 => {
+        5 => back.focus_prompt(),
+        6 => back.stop_turn(),
+        7 => back.ask_clear(),
+        8 => back.ask_end(),
+        9 => screens.close(),
+        10 => {
             for link in links.iter() {
                 link.reconnect();
             }
@@ -751,6 +781,7 @@ pub fn root(dir: PathBuf) -> View {
     let open = session.open;
     let inbox_open = inbox.open;
     let queue_open = queue.open;
+    let notices_open = notices.open;
     let start_open = starter.open;
     let projects_open = projects.open;
     let screen_kind = derived(move || {
@@ -764,12 +795,15 @@ pub fn root(dir: PathBuf) -> View {
             1
         } else if queue_open.get() {
             5
+        } else if notices_open.get() {
+            6
         } else {
             0
         }
     });
     let inbox_screen = derived(move || Some(inbox.clone()));
     let queue_screen = derived(move || Some(queue.clone()));
+    let notices_screen = derived(move || Some(notices.clone()));
     let start_screen = derived(move || Some(starter.clone()));
     let projects_screen = derived(move || Some(projects.clone()));
     // The arms of the `match` below are rebuilt from `Fn` closures, so the screen is reached through a handle that is `Copy`.
@@ -865,6 +899,7 @@ pub fn root(dir: PathBuf) -> View {
                 3 => { start_screen.get().expect("the start handle is set").view() },
                 4 => { projects_screen.get().expect("the projects handle is set").view() },
                 5 => { queue_screen.get().expect("the queue handle is set").view() },
+                6 => { notices_screen.get().expect("the notifications handle is set").view() },
                 _ => { screen.get().expect("the screen handle is set").view() },
             },
             CommandPalette {

@@ -157,9 +157,9 @@ async fn the_footer_keeps_whole_hints_inside_the_width() {
             let (first, last) = if box_focused {
                 h.type_text("i");
                 wait_for(&mut h, "enter send", true).await;
-                ("enter send", ["send", "new line", "leave"])
+                ("enter send", ["send", "new line", "leave", "send"])
             } else {
-                ("i message", ["message", "stop", "keys"])
+                ("i message", ["message", "stop", "keys", "watch"])
             };
             let screen = h.screen();
             let row = footer_row(&screen);

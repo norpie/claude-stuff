@@ -242,6 +242,25 @@ impl Queue {
         self.queue_opened(hubs::now_ms());
     }
 
+    /// Opens the queue on the item's dialog, on whichever tab holds it.
+    pub fn show_item(&self, hub_id: &str, item_id: &str) {
+        self.show();
+        let found = self
+            .lists()
+            .into_iter()
+            .enumerate()
+            .find_map(|(tab, list)| {
+                list.iter()
+                    .position(|it| it.hub_id == hub_id && it.item.id == item_id)
+                    .map(|at| (tab, at))
+            });
+        if let Some((tab, at)) = found {
+            self.tab.set(tab);
+            self.selected.set(at);
+            self.open_item(at, false);
+        }
+    }
+
     /// Tells the hubs with a queue the user looks at it, at most once a minute.
     fn queue_opened(&self, now_ms: u64) {
         {

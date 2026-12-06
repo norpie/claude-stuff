@@ -427,6 +427,34 @@ impl TempHub {
     }
 }
 
+impl TempHub {
+    /// A session's own notification (`POST /mod/notify`); the notification's id.
+    pub async fn notify(&self, session: &str, title: &str, text: &str) -> String {
+        let (status, reply) = post(
+            &self.socket,
+            "/mod/notify",
+            json!({"session_id": session, "title": title, "text": text}),
+        )
+        .await;
+        assert_eq!((status, &reply["known"]), (200, &json!(true)), "{reply}");
+        reply["notification_id"].as_str().unwrap().to_string()
+    }
+
+    /// A main-conversation turn that ends: the hub notifies the devices watching the session.
+    pub async fn turn_ended(&self, session: &str, text: &str) {
+        self.events(
+            session,
+            json!([
+                {"type": "turn_start", "at_ms": 1},
+                {"type": "row", "uuid": "turn-row", "at_ms": 2, "role": "assistant",
+                 "door": "transcript", "blocks": [{"type": "text", "text": text}]},
+                {"type": "turn_end", "reason": "stop", "at_ms": 3}
+            ]),
+        )
+        .await;
+    }
+}
+
 /// Waits until a toast shows `needle`. The headless clock is frozen, so each round moves it on a
 /// little: a toast slides in over 400 ms and stays 4 s.
 pub async fn wait_toast(h: &mut Harness, needle: &str) {

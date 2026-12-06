@@ -143,6 +143,8 @@ pub struct Head {
     pub machine: String,
     pub name: Option<String>,
     pub state: State,
+    /// This device is told when a turn of the session ends.
+    pub watched: bool,
 }
 
 /// One standing notification, with where it came from.
@@ -438,6 +440,7 @@ impl Sessions {
             branch: s.info.branch.clone(),
             machine: s.info.machine.clone(),
             name: s.info.name.clone(),
+            watched: hub.watching.contains(session_id),
             state: state_of(
                 &s.info,
                 !s.open.is_empty(),
