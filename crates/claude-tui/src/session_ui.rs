@@ -11,6 +11,7 @@ use claude_transcript::transcript::{Item, Older, QuestionState};
 use jiff::tz::TimeZone;
 use tuidom::Document;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
+use tuidom::spans::Span;
 use tuidom::style::{
     Color, EdgeInsets, FlexDirection, FlexGap, JustifyContent, Length, Overflow, ScrollbarCharset,
     ScrollbarShow, Style,
@@ -19,8 +20,8 @@ use tuidom_components::{
     Button, ButtonProps, ButtonVariant, Checkbox, CheckboxProps, ConfirmDialog, ConfirmDialogProps,
     Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, List,
     ListProps, Modal, ModalProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps,
-    Spinner, SpinnerProps, StatusBar, StatusBarProps, Suggestions, SuggestionsProps, TextArea,
-    TextAreaProps, TextInput, TextInputProps, VimMode, accent_bar,
+    SnakeSpinner, SnakeSpinnerProps, Spinner, SpinnerProps, StatusBar, StatusBarProps, Suggestions,
+    SuggestionsProps, TextArea, TextAreaProps, TextInput, TextInputProps, VimMode, accent_bar,
 };
 use tuidom_ui::{
     Callback, NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount,
@@ -1087,7 +1088,9 @@ impl Session {
     }
 
     /// The box's footer: the conversation, its state, and what the `/` menu lacks.
-    fn box_facts(&self, menu: &Menu) -> Vec<Fact> {
+    /// The facts before the state, whether the conversation is busy (the state is then a
+    /// spinner), and the facts after it.
+    fn box_facts(&self, menu: &Menu) -> (Vec<Fact>, bool, Vec<Fact>) {
         self.sessions.revision().get();
         let rows = self.tree();
         let row = rows.get(Self::agent_index(&rows, self.agent.get().as_deref()));
@@ -1098,25 +1101,24 @@ impl Session {
             })
             .tone(LabelTone::Accent),
         ];
-        if let Some(r) = row {
-            facts.push(Fact::new(if r.ended {
-                "ended"
-            } else if r.busy {
-                "busy"
-            } else {
-                "idle"
-            }));
+        let busy = row.is_some_and(|r| r.busy && !r.ended);
+        if let Some(r) = row
+            && !busy
+        {
+            facts.push(Fact::new(if r.ended { "ended" } else { "idle" }));
         }
-        facts.push(Fact::new(match self.prompt.vim_mode.get() {
+        let mut after = Vec::new();
+        let rest = if busy { &mut after } else { &mut facts };
+        rest.push(Fact::new(match self.prompt.vim_mode.get() {
             VimMode::Normal => "normal",
             VimMode::Insert => "insert",
             VimMode::Visual => "visual",
             VimMode::VisualLine => "visual line",
         }));
         if let Some(fact) = menu.fact() {
-            facts.push(Fact::new(fact));
+            rest.push(Fact::new(fact));
         }
-        facts
+        (facts, busy, after)
     }
 
     /// A menu row was picked: `/name ` goes in the box, or the command is sent when the box
@@ -1803,7 +1805,18 @@ impl Session {
                                 },
                                 style: prompt_bar(),
                                 error: box_error.get(),
-                                footer: view! { FactLine { facts: box_facts.get() } },
+                                footer: view! {
+                                    box {
+                                        style: footer_row(),
+                                        FactLine { facts: box_facts.with(|f| f.0.clone()) },
+                                        if box_facts.with(|f| f.1) {
+                                            text(" · ") { style: colored("--faint-foreground") },
+                                            SnakeSpinner { track_width: 6, snake_len: 4 },
+                                            text(" · ") { style: colored("--faint-foreground") },
+                                        },
+                                        FactLine { facts: box_facts.with(|f| f.2.clone()) },
+                                    }
+                                },
                             },
                             Suggestions {
                                 items: menu_items.get(),
@@ -1944,6 +1957,13 @@ fn transcript_style(following: bool) -> Style {
 fn transcript_item(row: Row, selected: Signal<Option<String>>, focus: Signal<Pane>) -> View {
     let id = row.id;
     let indexes: Vec<usize> = (0..row.lines.len()).collect();
+    let spin = row.spin_at.is_some();
+    let (before, after) = match row.spin_at {
+        Some(at) => split_glyph(row.lines.first().map_or(&[][..], |l| l.as_slice()), at),
+        None => (Vec::new(), Vec::new()),
+    };
+    let before = state(before);
+    let after = state(after);
     let lines = state(row.lines);
     let style = derived(move || {
         item_style(
@@ -1951,6 +1971,26 @@ fn transcript_item(row: Row, selected: Signal<Option<String>>, focus: Signal<Pan
             focus.get() == Pane::Transcript,
         )
     });
+    if spin {
+        let rest: Vec<usize> = indexes.iter().skip(1).copied().collect();
+        return view! {
+            box {
+                style: style.get(),
+                box {
+                    style: spinner_line(),
+                    { dyn_spans(move || before.with(|b| b.clone())) },
+                    Spinner {},
+                    { dyn_spans(move || after.with(|a| a.clone())) },
+                },
+                each _, i in rest.clone() key = i {
+                    box {
+                        style: one_line(),
+                        { dyn_spans(move || lines.with(|l| l[i].clone())) },
+                    }
+                },
+            }
+        };
+    }
     view! {
         box {
             style: style.get(),
@@ -1962,6 +2002,44 @@ fn transcript_item(row: Row, selected: Signal<Option<String>>, focus: Signal<Pan
             },
         }
     }
+}
+
+/// A line's spans around the one-cell glyph at `at`, which a `Spinner` takes the place of.
+fn split_glyph(line: &[Span], at: usize) -> (Vec<Span>, Vec<Span>) {
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    let mut seen = 0;
+    for span in line {
+        let n = span.text.chars().count();
+        if seen + n <= at {
+            before.push(span.clone());
+        } else if seen > at {
+            after.push(span.clone());
+        } else {
+            let k = at - seen;
+            let head: String = span.text.chars().take(k).collect();
+            let tail: String = span.text.chars().skip(k + 1).collect();
+            if !head.is_empty() {
+                before.push(Span::new(head, span.style.clone()));
+            }
+            if !tail.is_empty() {
+                after.push(Span::new(tail, span.style.clone()));
+            }
+        }
+        seen += n;
+    }
+    (before, after)
+}
+
+fn footer_row() -> Style {
+    let mut style = Style::new();
+    style.flex_direction(FlexDirection::Row);
+    style
+}
+
+fn spinner_line() -> Style {
+    let mut style = one_line();
+    style.flex_direction(FlexDirection::Row);
+    style
 }
 
 fn item_style(selected: bool, focused: bool) -> Style {

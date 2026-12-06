@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use claude_transcript::transcript::Item;
+use claude_transcript::transcript::{Item, ToolState};
 use jiff::tz::TimeZone;
 
 use crate::render::{self, Line};
@@ -24,6 +24,8 @@ pub struct Row {
     pub id: String,
     pub version: u64,
     pub lines: Arc<Vec<Line>>,
+    /// The cell of a running tool's glyph on the first line, which is drawn as a `Spinner`.
+    pub spin_at: Option<usize>,
 }
 
 impl PartialEq for Row {
@@ -214,6 +216,14 @@ impl Pane {
                 id: e.item.id().to_string(),
                 version: e.version,
                 lines: e.lines.clone(),
+                spin_at: matches!(
+                    &e.item,
+                    Item::Tool {
+                        state: ToolState::Running,
+                        ..
+                    }
+                )
+                .then_some(crate::render::INDENT),
             })
             .collect()
     }

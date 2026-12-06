@@ -608,3 +608,64 @@ async fn the_agents_fit_at_120_columns_closed_and_open() {
     assert!(screen.lines().all(|l| l.chars().count() <= 120), "{screen}");
     hub.handle.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_conversation_shows_the_snake_under_the_box_and_an_idle_one_the_word() {
+    for width in [80u16, 120] {
+        let (hub, _dir, mut h) = board_with_session_at(width).await;
+        h.press(KeyCode::Enter);
+        wait_for(&mut h, "Message the session", true).await;
+        wait_for(&mut h, "main · idle · normal", true).await;
+        assert!(!h.screen().contains('⬝'), "{}", h.screen());
+        hub.events("s1", json!([{"type": "turn_start", "at_ms": 10}]))
+            .await;
+        wait_for(&mut h, "⬝", true).await;
+        let screen = h.screen();
+        eprintln!("{width} columns, busy:\n{screen}");
+        assert!(!screen.contains("idle · normal"), "{screen}");
+        let line = screen.lines().find(|l| l.contains('⬝')).unwrap();
+        assert!(
+            line.contains("main ·") && line.contains("· normal"),
+            "{line:?}"
+        );
+        hub.events("s1", json!([{"type": "turn_end", "at_ms": 11}]))
+            .await;
+        wait_for(&mut h, "main · idle · normal", true).await;
+        assert!(!h.screen().contains('⬝'), "{}", h.screen());
+        hub.handle.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_tool_line_has_a_spinner_that_a_result_takes_away() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    hub.events(
+        "s1",
+        json!([{"type": "row", "uuid": "t1", "at_ms": 3, "role": "assistant", "door": "response",
+                "blocks": [{"type": "tool_use", "id": "tool1", "name": "Read",
+                            "input": {"file_path": "/work/alpha/notes.txt"}}]}]),
+    )
+    .await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "notes.txt", true).await;
+    let screen = h.screen();
+    eprintln!("a running tool:\n{screen}");
+    assert!(!screen.contains('◌'), "{screen}");
+    let (x, y) = h.find_text("Read").unwrap();
+    let frame = h.cell(x - 2, y).unwrap().text;
+    assert!(
+        !frame.trim().is_empty() && frame.chars().all(|c| BRAILLE.contains(c)),
+        "{frame:?}\n{screen}"
+    );
+    hub.events(
+        "s1",
+        json!([{"type": "row", "uuid": "t2", "at_ms": 4, "role": "user", "door": "tool-result",
+                "blocks": [{"type": "tool_result", "tool_use_id": "tool1", "is_error": false,
+                            "text": "file contents here"}]}]),
+    )
+    .await;
+    wait_for(&mut h, "✓ Read", true).await;
+    let (x, y) = h.find_text("Read").unwrap();
+    assert_eq!(h.cell(x - 2, y).unwrap().text, "✓");
+    hub.handle.stop().await;
+}

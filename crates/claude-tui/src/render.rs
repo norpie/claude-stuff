@@ -353,7 +353,7 @@ fn question_lines(questions: &[Question], answers: Option<&Answers>, width: usiz
 
 /// Cells a reply is indented to line up with a prompt's text: the prompt's fill starts at the
 /// item's left edge and its text two cells in.
-const INDENT: usize = 2;
+pub const INDENT: usize = 2;
 
 fn card_style() -> SpanStyle {
     plain().background(Color::var("--card"))
