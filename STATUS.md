@@ -5,7 +5,7 @@
 ## In progress
 
 - Lead: supervising overnight (the user asleep).
-- Worker: `tui` stage 6's small look faults (`briefs/done/tui-s6-rest.md`, Still open), from 02:52.
+- Worker: `tui` stage 6's small look faults (`briefs/tui-s6-look.md`), from 02:52.
 
 ## Next
 
