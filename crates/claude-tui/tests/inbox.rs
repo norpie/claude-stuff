@@ -1,0 +1,59 @@
+mod common;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use claude_tui::{hubs, ui};
+use serde_json::json;
+use tuidom::event::KeyCode;
+use tuidom_ui::testing::Harness;
+
+async fn wait_for(h: &mut Harness, needle: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let screen = h.screen();
+        if screen.contains(needle) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waiting for {needle:?}:\n{screen}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn mount(dir: &Path) -> Harness {
+    let dir = dir.to_path_buf();
+    Harness::new(120, 36, move || ui::root(dir))
+}
+
+/// The inbox is open and empty when a question arrives: Enter opens it, so the table has the
+/// keyboard although it was built after the screen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_that_arrives_while_the_inbox_is_open_can_be_opened_with_enter() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    let dir = tempfile::tempdir().unwrap();
+    drop(
+        hubs::pair(dir.path(), &hub.payload().await, "tui@test")
+            .await
+            .unwrap(),
+    );
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "alpha").await;
+    h.type_text("i");
+    wait_for(&mut h, "No open questions").await;
+    let held = hub.ask(
+        "s1",
+        "q1",
+        json!([{"question": "Which colour?", "header": "Colour", "multi_select": false,
+                "options": [{"label": "Red"}, {"label": "Blue"}]}]),
+    );
+    wait_for(&mut h, "Colour: Which colour?").await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Open: Enter to answer").await;
+    hub.answered_in_terminal("s1", "q1", json!({})).await;
+    held.await.unwrap();
+    hub.handle.stop().await;
+}

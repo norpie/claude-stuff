@@ -155,8 +155,8 @@ impl Inbox {
         let handle = derived(move || Some(this.clone()));
         let selected = self.selected;
         let wrap = self.wrap;
-        on_mount(move || nav::focus_wrapped(wrap));
         let table = move || {
+            on_mount(move || nav::focus_wrapped(wrap));
             view! {
                 box {
                     ref: wrap,
