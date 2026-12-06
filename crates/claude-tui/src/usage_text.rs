@@ -37,7 +37,8 @@ pub struct LimitText {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccountText {
     pub machine: String,
-    /// `Read 3 min ago by jupiter`, or `Stale · 20 min ago`.
+    /// `Read 3 min ago`, `Read 3 min ago by jupiter` when another machine read it, or
+    /// `Stale · 20 min ago`.
     pub read: String,
     pub stale: bool,
     pub limits: Vec<LimitText>,
@@ -172,12 +173,15 @@ pub fn account(shown: &Shown, now_ms: i64, tz: &TimeZone) -> AccountText {
     let fetched = ms(&state["fetched_at"]);
     let status = state["status"].as_str().unwrap_or("ok");
     let old = fetched.is_none_or(|f| now_ms - f > STALE_MS);
+    // The line already starts with the shown machine, so only another reader is named.
     let by = state["shared"]["snapshot_from"]
         .as_str()
-        .unwrap_or(&shown.machine);
+        .filter(|by| *by != shown.machine)
+        .map(|by| format!(" by {by}"))
+        .unwrap_or_default();
     let read = match (status, fetched) {
-        ("ok", Some(f)) => format!("Read {} by {by}", since(f, now_ms)),
-        ("ok", None) => format!("Read by {by}"),
+        ("ok", Some(f)) => format!("Read {}{by}", since(f, now_ms)),
+        ("ok", None) => "Read".to_string(),
         (s, f) => format!(
             "{}{}",
             if s == "stale" { "Stale" } else { "Error" },
@@ -359,6 +363,10 @@ mod tests {
         let a = account(&shown(state()), NOW, &TimeZone::UTC);
         assert_eq!(a.read, "Read 3 min ago by jupiter");
         assert!(!a.stale);
+        let mut own = shown(state());
+        own.machine = "jupiter".into();
+        let a = account(&own, NOW, &TimeZone::UTC);
+        assert_eq!(a.read, "Read 3 min ago");
         let all = &a.limits[0];
         assert_eq!(all.label, "Weekly · all models");
         assert_eq!(all.level, Level::Normal);

@@ -194,7 +194,7 @@ impl UsageScreen {
                         style: grow(),
                         box {
                             style: body(),
-                            each _, block in blocks.get() key = format!("{block:?}") {
+                            each i, block in blocks.get() key = format!("{i}:{block:?}") {
                                 { block_view(block.clone()) }
                             },
                             if has_rows.get() {

@@ -69,6 +69,28 @@ async fn the_screen_shows_the_limits_their_forecasts_and_the_sessions_shares() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_account_names_its_machine_once_and_the_table_has_a_row_above() {
+    for width in [80u16, 120] {
+        let (_hub, _dir, mut h) = usage_screen(width, 40).await;
+        wait_for(&mut h, "Sessions by share of the week", true).await;
+        let screen = h.screen();
+        eprintln!("{width} columns:\n{screen}");
+        let lines: Vec<&str> = screen.lines().collect();
+        let account = lines
+            .iter()
+            .find(|l| l.contains("Read "))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert_eq!(account.matches("testbox").count(), 1, "{account:?}");
+        let heading = lines
+            .iter()
+            .position(|l| l.contains("Sessions by share"))
+            .unwrap();
+        assert!(lines[heading - 1].trim().is_empty(), "{screen}");
+        assert!(lines[heading - 2].contains("testbox: shown"), "{screen}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_hub_without_usage_says_why() {
     let hub = common::start("testbox").await;
     hub.hello("s1", "/work/alpha", "main").await;
