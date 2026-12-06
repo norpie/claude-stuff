@@ -96,7 +96,7 @@ Who builds: I do. Two steps write code and the rest is runs, under the three-ste
   `the_hub_answers_claudes_exit_dialog_when_a_client_ends_the_session` (Enter alone, with `-S <socket>`)
   and `the_exit_dialogs_cursor_is_moved_up_to_exit_before_enter` (Up, Up, Enter). With the spawn taken out
   the first fails ("the dialog wasn't answered"), so it tests the change.
-- Checks: lint clean; `cargo nextest run --workspace`: one run stopped at a claude-app test
+- Checks: lint clean; the five nix packages build (`nix build .#claude-usage .#claude-notify .#claude-hub .#claude-workflow .#claude-tui`, exit 0); `cargo nextest run --workspace`: one run stopped at a claude-app test
   (`an_unreachable_hub_is_marked_and_its_sessions_go_stale`, 6.7 s, right after a full clippy build); it
   passed alone, and the rerun with `--no-fail-fast` was 935/935.
 - Step 3, real run 01:00 to 01:02: temp hub from this worktree's debug build (`--mod-socket
