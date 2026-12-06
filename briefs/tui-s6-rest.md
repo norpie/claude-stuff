@@ -59,7 +59,7 @@ check `CodeView`, `LogView` and the virtual list first.
 
 ## Steps
 
-Written 01:55 by the worker. Each step ends with lint clean and `nix develop -c cargo nextest run -p claude-tui`
+Written 01:38 by the worker. Each step ends with lint clean and `nix develop -c cargo nextest run -p claude-tui`
 (step 1: `--workspace`) passing, plus the step's own check. New screens follow `ui.rs`'s pattern: a handle
 struct with `open`, `show`, `view`, `key`, a `screen_kind` arm, a palette entry, a board key and a `key_groups`
 entry; `main_column`, a bold title and a `FactLine` of counts, `centered` empty panes, a `StatusBar` footer of
@@ -70,7 +70,7 @@ temp hubs in `tests/<area>.rs`, in the style of `tests/answers.rs`.
 Keys (new): board and top-level screens `R` review queue, `N` notifications, `U` usage, `H` hubs; in a
 session `L` git (the session's or the shown agent's folder), `w` watch/unwatch.
 
-1. **The app's pure rules to `claude-transcript`** (needs the lead's yes, asked 01:50). Files:
+1. **The app's pure rules to `claude-transcript`** (needs the lead's yes, asked 01:37). Files:
    `crates/claude-app/src/{queue,usage,git,hubs,lib}.rs`, `crates/claude-transcript/src/{lib,queue,usage,git}.rs`,
    `crates/claude-transcript/Cargo.toml`, `Cargo.lock`, `nix/cargo-lock.nix` if it changes. Pure move of
    `queue.rs`, `usage.rs` and `git.rs` (tests with them); the app imports them from `claude_transcript`.
@@ -155,11 +155,11 @@ diff and check, file tuidom's gaps, keep the notes and do step 8's runs.
 ## Findings
 
 - 01:35 Start. Branch `worktree-tui-s6` at a6e4263; tuidom pin 9794e12 (local tuidom `main`).
-- 01:50 Asked the lead: moving the app's queue, usage and git rules to `claude-transcript`; sending `Opened` and
+- 01:37 Asked the lead: moving the app's queue, usage and git rules to `claude-transcript`; sending `Opened` and
   `QueueOpened`; a Hubs screen with pair and remove, `w` watch, settings skipped (quiet hours are Android posts
   only); two tuidom gaps (Table cells are plain text, so the lane graph is monochrome; no reached-the-end
   signal for paging).
-- 01:58 Lead's answer: all five as defaulted. Pure move into `claude-transcript`, one module per area, app test
+- 01:39 Lead's answer: all five as defaulted. Pure move into `claude-transcript`, one module per area, app test
   count kept and named in the commit, no app behaviour change. `Opened` sent on open (parity); the user's
   sessions on the real hub not opened. The queue screen against a temp hub only. Hubs screen yes (remove behind
   a confirm, pair in a `Modal`), `w` watch; settings skipped (quiet hours hold Android posts, which the TUI
