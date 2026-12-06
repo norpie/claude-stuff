@@ -71,7 +71,7 @@ Proposed by the lead, 2026-12-05.
    checked against the guide, nothing from stages 3–4 lost.
    - [x] pin moved, workarounds replaced
    - [x] screens to the guide
-6. **The rest of the app.** The review queue, notifications, the git view, usage and spend. Exit: nothing the
+6. **The rest of the app** (in progress, `briefs/tui-s6-rest.md`). The review queue, notifications, the git view, usage and spend. Exit: nothing the
    user does in the app is missing from the TUI.
 7. **A day through the TUI.** The user works through it alone for a day, and what's missing or wrong is fixed
    as in `polish`. Exit: decision 1.
@@ -84,6 +84,11 @@ Proposed by the lead, 2026-12-05.
   lost them); `FilePicker` hides its selection (so `N` and `s` act on the root), has no detail field and can't
   refresh; its `loading…` row takes the first selection; `Table` columns can't grow (the board's name is fixed
   at 30); the guide doesn't cover a transcript with selectable items.
+- tuidom gaps from stage 5b, each with an interim in the TUI: `virtual_list_measured` keys items by index (so
+  the transcript is a keyed `each` that builds every item's nodes on open; fine to a few thousand rows), no
+  scroll anchoring (`Session::keep_place` holds the view when history pages in), `Suggestions` hints have no
+  width cap (the `/` menu pads and cuts its descriptions), `StatusBar` doesn't shrink (`footer.rs` drops
+  hints by rank), `TextArea`'s bar shows only on focus (styled on through its `style` prop).
 - Seen once each in stage 5 and not again: Enter on an inbox question did nothing (focus suspected); the
   session screen hung mid-build with 43 tests timing out (none in nine full runs since).
 
@@ -157,7 +162,7 @@ Proposed by the lead, 2026-12-05.
   `claude-hub` tmux session.
 - 2026-12-06 00:42 The user's look at stage 5: the `/` menu's descriptions don't line up and run off screen, a gap
   under the prompt box, footer hints off screen, the prompt bar should stay purple, and the transcript has no
-  wheel scrolling because it is still stage 2's own viewport. Stage 5b brief (`briefs/tui-s5b-fixes.md`), worker
+  wheel scrolling because it is still stage 2's own viewport. Stage 5b brief (`briefs/done/tui-s5b-fixes.md`), worker
   started.
 - 2026-12-06 00:50 The user, to bed: finish the rest. The hub's exit-dialog gap briefed (`briefs/done/hub-exit-dialog.md`)
   and started alongside 5b (hub crate only); stage 6 after 5b lands.
@@ -166,3 +171,10 @@ Proposed by the lead, 2026-12-05.
   moved Up to it, Enter only there, three tries); the client gets `done` and the end, not `lost`. No protocol
   change. Headless tests with a fake tmux; a real haiku session with a background `sleep 300` on a temp hub
   ended in two seconds. 935/935 on `main`, lint clean, nix builds. Takes effect with the user's deploy.
+- 2026-12-06 01:35 Stage 5b landed (0724b36, `briefs/done/tui-s5b-fixes.md`): the transcript on tuidom's scrolling
+  (a keyed `each` in a scroll container: wheel, PageUp/PageDown, scrollbar, follow-the-end), `viewport.rs`
+  gone; history pages in with the view held; the gap under the prompt box gone (a long status fact had pushed
+  the box and footer off screen), the prompt bar always on, footer hints fit by rank, the `/` menu's
+  descriptions in one column. Wheel tick 1.7 ms at 1,200 rows (release); the user's longest session is 2,435
+  rows. 959/959 on `main`, lint clean, nix builds. Real run as `tui-s5b@jupiter` (revoked). Small things open
+  in the brief (80-column place fact cut, menu rows 2 cells short, footer counts chars not width).
