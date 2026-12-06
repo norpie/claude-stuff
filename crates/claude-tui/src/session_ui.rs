@@ -81,6 +81,13 @@ enum Confirm {
     End,
 }
 
+/// What a key does to following the end.
+enum Follow {
+    Leave,
+    Join,
+    AtEnd,
+}
+
 /// Where the view goes after the items changed: to an offset, or to where an anchor is now.
 enum Place {
     At(usize),
@@ -295,7 +302,7 @@ impl Session {
         });
         let height = usize::from(height).max(1);
         let (offset, following) = untracked(|| (self.offset.get(), self.following.get()));
-        let (rows, selected, place, fresh) = {
+        let (rows, selected, place, fresh, leave) = {
             let mut pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
             let mut fed = self.fed.lock().unwrap_or_else(|e| e.into_inner());
             let now = (target.clone(), agent.clone());
@@ -314,6 +321,7 @@ impl Session {
             pane.set_items(items.unwrap_or_default(), following, offset);
             pane.set_at_start(older == Older::Start);
             let mut place = Place::Keep(before);
+            let mut leave = false;
             let mut pending = self
                 .pending_select
                 .lock()
@@ -323,6 +331,7 @@ impl Session {
             {
                 *pending = None;
                 place = Place::At(to);
+                leave = true;
             }
             if fresh && matches!(place, Place::Keep(_)) {
                 place = Place::At(pane.max_offset(height));
@@ -332,11 +341,15 @@ impl Session {
                 pane.selected_id().map(str::to_string),
                 place,
                 fresh,
+                leave,
             )
         };
         if fresh {
             self.offset.set(0);
             self.following.set(true);
+        }
+        if leave {
+            self.following.set(false);
         }
         self.rows.set(rows);
         self.selected.set(selected);
@@ -962,10 +975,10 @@ impl Session {
             match key.code {
                 KeyCode::Char('p') => palette.set(true),
                 KeyCode::Char('d') if pane == Pane::Transcript => {
-                    self.move_view(|p, o, h| p.half_down(o, h))
+                    self.move_view(|p, o, h| p.half_down(o, h), Follow::AtEnd)
                 }
                 KeyCode::Char('u') if pane == Pane::Transcript => {
-                    self.move_view(|p, o, h| p.half_up(o, h))
+                    self.move_view(|p, o, h| p.half_up(o, h), Follow::Leave)
                 }
                 _ => {}
             }
@@ -1121,10 +1134,14 @@ impl Session {
 
     fn transcript_key(&self, code: KeyCode) {
         match code {
-            KeyCode::Char('j') | KeyCode::Down => self.move_view(|p, o, h| p.down(o, h)),
-            KeyCode::Char('k') | KeyCode::Up => self.move_view(|p, o, h| p.up(o, h)),
-            KeyCode::Char('g') | KeyCode::Home => self.move_view(|p, _, _| p.first()),
-            KeyCode::Char('G') | KeyCode::End => self.move_view(|p, _, h| p.last(h)),
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.move_view(|p, o, h| p.down(o, h), Follow::AtEnd)
+            }
+            KeyCode::Char('k') | KeyCode::Up => self.move_view(|p, o, h| p.up(o, h), Follow::Leave),
+            KeyCode::Char('g') | KeyCode::Home => {
+                self.move_view(|p, _, _| p.first(), Follow::Leave)
+            }
+            KeyCode::Char('G') | KeyCode::End => self.move_view(|p, _, h| p.last(h), Follow::Join),
             KeyCode::Enter | KeyCode::Char('a') if self.open_panel() => {}
             KeyCode::Enter | KeyCode::Char(' ') => self.toggle_selected(),
             _ => {}
@@ -1133,14 +1150,23 @@ impl Session {
 
     /// Runs a move of the pane's selection and offset (its arguments are the offset and the
     /// pane's height) and scrolls to where it ends.
-    fn move_view(&self, f: impl FnOnce(&mut PaneModel, usize, usize) -> usize) {
+    fn move_view(&self, f: impl FnOnce(&mut PaneModel, usize, usize) -> usize, follow: Follow) {
         let height = usize::from(untracked(|| self.size.get()).1).max(1);
         let offset = self.current_offset();
-        let (to, selected) = {
+        let (to, selected, at_end) = {
             let mut pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
             let to = f(&mut pane, offset, height);
-            (to, pane.selected_id().map(str::to_string))
+            (
+                to,
+                pane.selected_id().map(str::to_string),
+                to >= pane.max_offset(height),
+            )
         };
+        self.following.set(match follow {
+            Follow::Leave => false,
+            Follow::Join => true,
+            Follow::AtEnd => at_end,
+        });
         self.selected.set(selected);
         if to != offset {
             self.scroll_to(to);
@@ -1184,6 +1210,7 @@ impl Session {
             derived(move || this.place_facts())
         };
         let rows = self.rows;
+        let following = self.following;
         let selected = self.selected;
         let scrolled = this.clone();
         let answer_title = {
@@ -1341,7 +1368,7 @@ impl Session {
                     box {
                         ref: transcript_ref,
                         focusable: true,
-                        style: transcript_style(),
+                        style: transcript_style(following.get()),
                         on_focus: move |_| focus.set(Pane::Transcript),
                         on_size_change: move |ev| size.set((ev.width, ev.height)),
                         on_scroll: move |ev| scrolled.on_scroll(ev.y),
@@ -1495,12 +1522,12 @@ fn tree_text(row: &TreeRow) -> String {
 }
 
 /// The transcript pane: a scroll container that follows the end while it is at it.
-fn transcript_style() -> Style {
+fn transcript_style(following: bool) -> Style {
     let mut style = lines_area();
     style.overflow_y(Overflow::Scroll);
     style.overflow_x(Overflow::Clip);
     style.gap(FlexGap::new(1, 0));
-    style.scroll_follow_end(true);
+    style.scroll_follow_end(following);
     style.scrollbar_show(ScrollbarShow::WhenScrolling);
     style.scrollbar_charset(ScrollbarCharset::half_block());
     style

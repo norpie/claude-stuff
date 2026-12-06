@@ -298,22 +298,18 @@ impl Pane {
     }
 
     /// `k`: up a row while the selected item runs past the top, else on to the previous item.
-    /// It leaves the end: tuidom follows the end for a view that is at it, so a `k` that would
-    /// leave the view there scrolls it a row up.
     pub fn up(&mut self, offset: usize, height: usize) -> usize {
         let Some(i) = self.selected_index() else {
             return offset;
         };
-        let to = if self.starts[i] < offset {
+        if self.starts[i] < offset {
             offset - 1
         } else if i > 0 {
             self.select(i - 1);
             self.show(i - 1, false, offset, height)
         } else {
             offset
-        };
-        let max = self.max_offset(height);
-        if to >= max && max > 0 { max - 1 } else { to }
+        }
     }
 
     /// Selects the item `id` and returns the offset that puts its start at the top (its end, if
@@ -458,6 +454,9 @@ mod tests {
         pane: Pane,
         off: usize,
         height: usize,
+        /// Whether the view follows the end, as the session's signal says: `k`, `g` and `Ctrl-u`
+        /// leave it, `G` joins it, `j` and `Ctrl-d` join it on landing at the end.
+        follow: bool,
     }
 
     impl View {
@@ -466,10 +465,19 @@ mod tests {
             pane.set_width(42);
             pane.set_items(items, true, 0);
             let off = pane.max_offset(height);
-            View { pane, off, height }
+            View {
+                pane,
+                off,
+                height,
+                follow: true,
+            }
         }
 
         fn following(&self) -> bool {
+            self.follow
+        }
+
+        fn at_end(&self) -> bool {
             self.off >= self.pane.max_offset(self.height)
         }
 
@@ -487,21 +495,27 @@ mod tests {
 
         fn down(&mut self) {
             self.off = self.pane.down(self.off, self.height);
+            self.follow = self.at_end();
         }
         fn up(&mut self) {
             self.off = self.pane.up(self.off, self.height);
+            self.follow = false;
         }
         fn first(&mut self) {
             self.off = self.pane.first();
+            self.follow = false;
         }
         fn last(&mut self) {
             self.off = self.pane.last(self.height);
+            self.follow = true;
         }
         fn half_down(&mut self) {
             self.off = self.pane.half_down(self.off, self.height);
+            self.follow = self.at_end();
         }
         fn half_up(&mut self) {
             self.off = self.pane.half_up(self.off, self.height);
+            self.follow = false;
         }
         fn sel(&self) -> Option<&str> {
             self.pane.selected_id()
@@ -643,6 +657,7 @@ mod tests {
     fn select_id_picks_the_item_and_puts_it_at_the_top() {
         let mut v = View::new(notes(10, 2), 6);
         v.off = v.pane.select_id("n3", 6).unwrap();
+        v.follow = false;
         assert_eq!(v.sel(), Some("n3"));
         assert!(!v.following());
         assert_eq!(v.off, 9);

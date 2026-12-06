@@ -235,7 +235,7 @@ fn pane_rows(screen: &str) -> Vec<String> {
                 .skip(44)
                 .collect::<String>()
                 .trim()
-                .trim_end_matches(['▐', '▌', '█', ' '])
+                .trim_end_matches(['▐', '▌', '█', '│', ' '])
                 .to_string()
         })
         .collect()
@@ -320,6 +320,16 @@ async fn a_new_reply_leaves_a_scrolled_up_view_alone_and_shows_at_the_end() {
     hub.events("s1", replies(81, 1, 1)).await;
     wait_for(&mut h, "reply number 81", true).await;
     assert!(footer_row(&h.screen()).contains("following"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn k_at_the_end_leaves_following_without_moving_the_view() {
+    let (_hub, _dir, mut h) = long_session(80, 1).await;
+    let before = pane_rows(&h.screen());
+    h.type_text("k");
+    let screen = h.screen();
+    assert_eq!(pane_rows(&screen), before, "{screen}");
+    assert!(!footer_row(&screen).contains("following"), "{screen}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
