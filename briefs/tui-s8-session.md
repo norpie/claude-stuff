@@ -62,4 +62,119 @@ in the findings. Don't build our own version of a component tuidom has.
 
 ## Steps
 
+Branch: `worktree-agent-abc2bf7a32a9b625f` (the harness keeps this worker's git in its own worktree,
+`.claude/worktrees/agent-abc2bf7a32a9b625f`; the `tui-s8` worktree the lead made is unused). Base 660a8e1.
+
+Every step ends with: lint clean, `cargo nextest run -p claude-tui` passing, and the step's own new
+headless tests at 80 and 120 columns (`Harness`, `h.click`/`h.click_text` for mouse items). Tests that
+went through the old board are updated in the same step, not deleted: each keeps what it checked. Paths
+below are under `crates/claude-tui/` unless rooted.
+
+Shared design (all steps):
+- **Columns.** `LEFT = 30` and `RIGHT = 34` cells, both padded `1 2` on `--card`; the middle is the old
+  main column (transcript, prompt, footer). The right column shows only when the screen is at least
+  `LEFT + RIGHT + 50` (114) wide. Narrower, it folds: `l` (or Right) from the transcript, or any way of
+  focusing the agents, shows the right column in the left one's place and focuses it; Esc, `h` or Tab
+  away from it shows the left one again. Tab order: session list, transcript, prompt, agents (when
+  shown). `h`/`l` move a column left or right.
+- **No board screen.** The home screen is the session screen; `ui.rs`'s `board_view` and screen kind 0
+  go, and kind 2 becomes the home. The other screens (inbox, queue, notices, git, usage, hubs, projects,
+  start) still replace the whole screen and Esc comes back to it. `Screens::close` no longer closes the
+  open session. Palette "Back to the board" becomes "Session list" (focuses it).
+- **Keys.** In the session list: j/k/g/G/Ctrl-d/u (its `ListKeys`), Enter opens the session (focus to
+  the transcript) or folds a project heading, `i` inbox, `q` quits, `?`, `:`/Ctrl-p. From every pane of
+  the home screen: `R`, `N`, `U`, `H`, `n`, `P` as the board had them, `L` git while a session is open.
+  In the transcript and agents: the session keys as now (`i`/`p` message, `s`, `w`, `C`, `E`, `o`,
+  Enter, Space...), but Esc, `q` and Backspace focus the session list instead of closing the session.
+- **Stopgap for marks in rows** (tuidom lacks it; the ISSUES entry is the worker's): tuidom's `Tree` row
+  is one label in one tone, so it can't hold a coloured dot or a `Spinner`. The session list and the
+  agents are each a tuidom `List` whose `render` draws `indent, mark, label`, the mark a `Spinner` when
+  busy and a `●` in a theme colour otherwise. No hand-made tree beyond that: indentation is spaces, and a
+  fold is a row whose Enter or click flips a set.
+- **State dots.** `--success` done; `--warning` waiting (an agent with a live child, the main
+  conversation with live agents and no turn, a session waiting on the user); `--muted-foreground` idle;
+  `--destructive` failed or stopped (ended with a status other than `completed`); a busy one gets the
+  `Spinner`. Stale or away sessions: `○` muted.
+
+1. **Pin, copy on select, vim prompt** (item 1). Files: root `Cargo.toml`, `Cargo.lock`,
+   `nix/cargo-lock.nix` (the tuidom hash; the brief's `nix/claude-tui.nix` meant this file), `src/main.rs`,
+   `src/ui.rs`, `src/session_ui.rs`, `src/prompt_ui.rs`, `tests/prompts.rs`, `tests/look.rs`. Pin the
+   tuidom crates at 2c0c79d5ec23225c0fd80b13913f309e0fcff603. Copy on select: `doc.set_copy_on_select(true)`
+   in `root_paged` (so the headless tests have it too) and `.copy_on_select(true)` on the `App` in
+   `main.rs`. The prompt `TextArea` gets `vim: true` and a `vim_mode` signal kept in `PromptBox`; `i`/`p`
+   and the palette's "Message the session" set it to `Insert` as they focus the box. The box's facts
+   show the mode in words (`normal`, `insert`, `visual`, `visual line`), muted, after the agent. Tests:
+   Enter sends from insert and from normal mode; alt+enter breaks a line in insert; the `/` menu opens
+   and Enter completes in insert; Esc in insert goes to normal and stays in the box, Esc in normal leaves
+   it; the mode word shows at 80 and 120. Check also `nix build .#claude-tui` with the new hash.
+2. **Three columns, the board folded in** (item 2 without usage and the queue). Files: `src/ui.rs`,
+   `src/session_ui.rs`, a new `src/side_ui.rs` (the left column: title, counts and hubs as the board's
+   head had them, then the session list), `src/board.rs` (rows grouped by project), `src/lib.rs`, and the
+   tests that went through the board (`tests/board.rs`, `session.rs`, `look.rs`, `prompts.rs`,
+   `answers.rs`, `inbox.rs`, `notices.rs`, `queue.rs`, `git.rs`, `starts.rs`, `hubs_screen.rs`,
+   `usage.rs`). The session list: a heading row per project (`▾ claude  3`; Enter or a click folds it to
+   `▸`), then its sessions not ended, each `mark name` (name, else branch, else the session id's first 8),
+   the machine muted after it when more than one hub is paired, the open session bold. The selection
+   follows a session opened from elsewhere (inbox, notices, start). With no session open the middle is
+   the guide's empty pane, centred and muted: `No session open` / `enter on a session opens it here`, or
+   the board's `No hub paired` and `Nothing running` texts. The right column is the old sidebar (name,
+   facts, Context, Plan, Agents tree), unchanged in this step. Tests: three columns at 120 and two at 80;
+   `l` at 80 shows the agents in the list's place and Esc brings the list back; Esc from the transcript
+   focuses the list and leaves the session open; Enter on a heading folds; a click on a session row opens
+   it; the empty middle's text; R/N/U/H/n/P from the transcript.
+3. **Usage and the queue in the left column** (the rest of item 2). Files: `src/side_ui.rs`,
+   `src/usage_text.rs` (a short label per limit: `5h`, `Week`, the model's name for a scoped weekly, the
+   label otherwise), `src/queue_ui.rs` if a helper fits there, `tests/usage.rs`, `tests/queue.rs`. Under
+   the list, at the column's bottom: each shown account's limits one row each, the label in 5 cells, a
+   tuidom `ProgressBar` (tone from the level), the percent; nothing when no hub has a reading. Under that,
+   when the queue has unseen or open items: `To review` bold with the unseen count muted, the first unseen
+   item (kind in its tone · project · age, then its title cut to the column), and `+N more` muted when
+   there are more; a click on the item opens it (`Queue::show_item`), on `+N more` the queue (as `R`);
+   with nothing unseen but open actions, `nothing waiting · N open`. Tests: the bars at 80 and 120 from
+   the usage fixture, the teaser with one and with three items, both clicks.
+4. **The right column: context, plan, agents** (items 3 and 4). Files: `src/session_ui.rs` (or a new
+   `src/agents_ui.rs` for the list), `src/sessions.rs` (`TreeRow` gets what the dots need: status, failed,
+   live children), `src/usage_text.rs`, `tests/session.rs` and unit tests. Context with `autocompact_at`:
+   `142k of 317k · 45%` against the compact point and `1M window` muted under it (`kilo` grows an `M`
+   form: `1M`, `1.5M`); without it, as now. Plan is always two rows: `x% own` / `y% with agents` for a
+   conversation with agents, else the share and an empty row; Fable rides on the last row (`· Fable z%`).
+   Context and Plan show for every conversation of a session that has figures for any, with `–` where
+   this one has none, so the agents never move when the selection does. The agents: a `List` (the
+   stopgap) of `main`, then the live agents in tree order indented by live depth, then one row `N done`
+   when any finished (all depths), closed by default; Enter or a click opens it to list them under it,
+   indented, each with its green or red dot. Enter on an agent shows its transcript as the tree did.
+   Tests: the context words, a busy agent's braille frame, the dots' colours (`h.cell(..).fg`), `N done`
+   closed then opened by Enter and by a click, the agents' rows not moving between `main` and an agent.
+5. **Spinners** (item 5). Files: `src/session_ui.rs`, `src/transcript_pane.rs` (`Row` gets `spin_at:
+   Option<usize>`, the cell of a running tool's glyph on its first line), `src/render.rs`,
+   `tests/session.rs`, `tests/look.rs`. Under the prompt the facts read `main · <SnakeSpinner> · insert`
+   while the conversation is busy and `main · idle · insert` otherwise (`ended` likewise); SnakeSpinner is
+   used nowhere else. A running tool's first line draws a tuidom `Spinner` where `◌` was. Tests: the
+   snake's track glyph `⬝` under a busy prompt and not under an idle one; a braille frame on a running
+   tool's line, gone once it ends.
+6. **Tool runs and subagent messages collapse** (items 6 and 7). Files: `src/transcript_pane.rs`,
+   `src/render.rs`, `src/session_ui.rs` (clicks on items), unit tests there and `tests/session.rs`. A run
+   is two or more `Item::Tool`s with nothing else between them; it is one entry, id `run:<first tool's
+   id>`, drawn `▸ 14 tool calls · Bash ×11 · Write ×2 · Read ×1` (by count, then first seen; cut to the
+   width), `▾` while open, and while open its calls follow as their own entries indented two more cells,
+   each opening as a call does now. The last run, with no item after it, is open until the user closes
+   it or an item follows; any other is closed until opened; the user's choice is kept by run id. A closed
+   run with a running call draws the `Spinner` in its header. A selection on a call whose run closes
+   moves to the run. A prompt from an agent (`from.kind == Agent`) is a card headed `worker · TextArea vim
+   mode  19:40` (type · description, then the time); closed by default it is only that header row on the
+   card's fill, open the whole card. Enter, Space or a click opens or closes runs, calls and these cards;
+   a click on any item selects it. Tests (pure and headless): the breakdown text, the trailing run open
+   and closing when a reply arrives, opening a run then a call in it by Enter and by click, the agent
+   card closed and opened.
+7. **Alignment** (item 8). Files: `src/session_ui.rs`, `src/render.rs` or `src/transcript_pane.rs`,
+   `tests/look.rs`. Measured headless: the prompt's `┃` in the column of a selected card's bar, the
+   placeholder's first letter in the column of `You`, the footer's first fact in that same column. Move
+   the transcript's gutter or card indent rather than padding inside the `TextArea`; if the `TextArea`
+   can't be lined up without padding it, stop and say so. Tests at 80 and 120 compare the columns.
+8. **Notes and the whole check.** Files: `docs/code.md` (the TUI's entries). Workspace lint and nextest,
+   the five nix builds.
+
+Who builds: a `coder`, steps 1 to 8 in turn (seven write code); I review each diff and check, do the real
+run after step 8, and write the tuidom ISSUES entries.
+
 ## Findings
