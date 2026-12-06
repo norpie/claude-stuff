@@ -297,6 +297,26 @@ pub(crate) fn muted() -> Style {
     style
 }
 
+/// Every screen that replaces the board, to close them before one opens.
+#[derive(Clone)]
+struct Screens {
+    session: Session,
+    inbox: Inbox,
+    queue: Queue,
+    projects: Projects,
+    starter: Starter,
+}
+
+impl Screens {
+    fn close(&self) {
+        self.session.back();
+        self.inbox.open.set(false);
+        self.queue.open.set(false);
+        self.projects.open.set(false);
+        self.starter.close();
+    }
+}
+
 fn commands() -> Vec<MenuItem> {
     vec![
         MenuItem::new("New session").hint("n").heading("Suggested"),
@@ -688,46 +708,39 @@ pub fn root(dir: PathBuf) -> View {
 
     let quit_doc = doc.clone();
     let back = session.clone();
+    let screens = Screens {
+        session: session.clone(),
+        inbox: inbox.clone(),
+        queue: queue.clone(),
+        projects: projects.clone(),
+        starter: starter.clone(),
+    };
     let palette_inbox = inbox.clone();
     let palette_queue = queue.clone();
     let palette_starter = starter.clone();
     let palette_projects = projects.clone();
     let run_command = Callback::new(move |i: usize| match i {
         0 => {
-            back.back();
-            palette_inbox.open.set(false);
-            palette_queue.open.set(false);
-            palette_projects.open.set(false);
+            screens.close();
             palette_starter.begin();
         }
         1 => {
-            back.back();
-            palette_inbox.open.set(false);
-            palette_projects.open.set(false);
-            palette_starter.close();
+            screens.close();
             palette_queue.show();
         }
         2 => {
-            back.back();
-            palette_queue.open.set(false);
+            screens.close();
             palette_inbox.show();
         }
         3 => {
-            back.back();
-            palette_inbox.open.set(false);
-            palette_queue.open.set(false);
-            palette_starter.close();
+            screens.close();
             palette_projects.show();
         }
         4 => back.focus_prompt(),
         5 => back.stop_turn(),
         6 => back.ask_clear(),
         7 => back.ask_end(),
-        8 => {
-            back.back();
-            palette_inbox.open.set(false);
-            palette_queue.open.set(false);
-        }
+        8 => screens.close(),
         9 => {
             for link in links.iter() {
                 link.reconnect();
