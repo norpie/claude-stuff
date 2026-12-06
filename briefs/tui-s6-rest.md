@@ -202,3 +202,11 @@ diff and check, file tuidom's gaps, keep the notes and do step 8's runs.
   screens it compares differ only in the tool line, `◌ … running` then `✓`: the test waited for the call's row
   and the result row landed between the two captures. A test race, not the pane. It now waits for `✓ Read`;
   241/241 six times in a row.
+- 02:14 Step 5 done (7ae343c `Starter::hide` so closing a screen keeps following a start; a47b3d9 `git_ui.rs`;
+  20c1325 `L` and the palette; fast-forwarded). Log, Changes, commit and diff levels, Esc one level back, `r`
+  reload; the next log page when the selection is within a screen of the end; lanes as one row of glyphs a commit
+  (`●` node, `│` passing, `─╮╯├` joins; a branch tip joining a lane below reads `├─●`); the diff a `CodeView`
+  with old/new numbers as muted spans. `L` is handled in `ui.rs` (the git screen holds the session handle);
+  the session stays open under it. `ui::root_paged(dir, page)` sets the page size for the tests (default 200).
+  7 headless tests on a real temp repo (lanes, a second page at size 2, files, a diff's numbers and tones, Changes
+  with an unstaged diff, not a repo, 80 columns), 9 unit. 257/257.
