@@ -86,3 +86,21 @@ test), and the rest is a phone run and checks.
 - Open state is a `Set` of `<hub>/<session>` for the app's life, like the old `expanded`.
 - The test needs only Node (22 on this machine, not in the nix shell): `node --test
   crates/claude-app/tests/agents.test.mjs` (a directory argument fails on Node 22). 3 tests pass.
+
+### Step 3: the Note20 (19:51 to 19:53)
+
+The APK from c497490 (`target/claude-app.apk`), on the Note20 by USB (`ANDROID_SERIAL=R5CN807MWEY`) under
+`flock /tmp/note20.lock`. A temp hub from this branch (`/tmp/app-done/mod.sock`, `0.0.0.0:47893`, state in
+`/tmp/app-done/state`, empty config, machine `apptest`), fed by `/tmp/app-done/feed.sh` over the mod socket: one
+session in a worktree of `claude` (remote `claude-stuff`), seven agents (two running, four finished top-level,
+one finished Explore nested under a finished one, one failed) and a review item. No claude session needed.
+
+- Tree closed: lead, the two running agents, then `› 5 done` (`shots/05-tree-closed.png`).
+- Tap: opens below the row with a guide line, the five in order, the nested Explore under its parent, the
+  failed triage in red (`shots/06-tree-open.png`); a second tap closes it (`shots/07-tree-closed-again.png`).
+- The queue item on home reads `done  claude` (`shots/03-board.png`); the board card was already `claude`.
+- Phone state before and after: dark mode (`ui_night_mode` 2), screen timeout 600000, the app's
+  `POST_NOTIFICATIONS` not granted (its prompt was dismissed with back, not answered). The temp hub was
+  removed in the app, the lock released and the hub stopped.
+- Pairing by `adb shell "input text '<uri>'"` puts a space after `?`; one forward-delete there fixes it.
+- Screenshots: `/tmp/app-done/shots/` (not in the repo).
