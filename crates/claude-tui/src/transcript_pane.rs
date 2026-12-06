@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use claude_transcript::transcript::{Item, ToolState};
+use claude_transcript::transcript::{Item, SpeakerKind, ToolState};
 use jiff::tz::TimeZone;
 
 use crate::render::{self, Line};
@@ -42,12 +42,68 @@ pub struct Anchor {
     pub rows_in: usize,
 }
 
+/// What an entry stands for.
+#[derive(Clone, PartialEq)]
+enum Kind {
+    Plain,
+    /// A tool call listed under an open run.
+    Call,
+    /// Two or more tool calls with nothing between them: one row, its calls after it while open.
+    Run {
+        open: bool,
+        tools: Vec<Item>,
+    },
+}
+
 struct Entry {
     item: Item,
+    kind: Kind,
     width: usize,
     expanded: bool,
     version: u64,
     lines: Arc<Vec<Line>>,
+}
+
+enum Slot {
+    One(Item),
+    Run(String, Vec<Item>),
+}
+
+/// Groups runs of two or more consecutive tool calls.
+fn slots(items: Vec<Item>) -> Vec<Slot> {
+    fn flush(run: &mut Vec<Item>, out: &mut Vec<Slot>) {
+        match run.len() {
+            0 => {}
+            1 => out.extend(run.pop().map(Slot::One)),
+            _ => {
+                let id = format!("run:{}", run[0].id());
+                out.push(Slot::Run(id, std::mem::take(run)));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut run = Vec::new();
+    for item in items {
+        if matches!(item, Item::Tool { .. }) {
+            run.push(item);
+        } else {
+            flush(&mut run, &mut out);
+            out.push(Slot::One(item));
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
+/// An item that opens and closes: a tool call, or a message from an agent.
+fn foldable(item: &Item) -> bool {
+    match item {
+        Item::Tool { .. } => true,
+        Item::Prompt {
+            from: Some(from), ..
+        } => from.kind == SpeakerKind::Agent,
+        _ => false,
+    }
 }
 
 /// The view's closures run on tuidom's threads, so a pane must be `Send`.
@@ -55,6 +111,26 @@ const _: fn() = || {
     fn send<T: Send>() {}
     send::<Pane>();
 };
+
+/// The cell of the glyph a `Spinner` takes the place of on an entry's first line.
+fn spin_of(e: &Entry) -> Option<usize> {
+    let running = |t: &Item| {
+        matches!(
+            t,
+            Item::Tool {
+                state: ToolState::Running,
+                ..
+            }
+        )
+    };
+    match &e.kind {
+        Kind::Plain => running(&e.item).then_some(render::INDENT),
+        Kind::Call => running(&e.item).then_some(render::INDENT + 2),
+        Kind::Run { open, tools } => {
+            (!*open && tools.iter().any(running)).then_some(render::INDENT + 2)
+        }
+    }
+}
 
 pub struct Pane {
     tz: TimeZone,
@@ -65,6 +141,10 @@ pub struct Pane {
     index: HashMap<String, usize>,
     total: usize,
     expanded: HashSet<String>,
+    /// The user's choice for a run, by its id; a run with none is open only while it is last.
+    run_open: HashMap<String, bool>,
+    /// The run each tool call belongs to, open or not.
+    parent: HashMap<String, String>,
     selected: Option<String>,
     /// Where the selected item was in the list, for when it disappears.
     selected_at: usize,
@@ -82,6 +162,8 @@ impl Pane {
             index: HashMap::new(),
             total: 0,
             expanded: HashSet::new(),
+            run_open: HashMap::new(),
+            parent: HashMap::new(),
             selected: None,
             selected_at: 0,
             at_start: false,
@@ -104,8 +186,13 @@ impl Pane {
         self.versions
     }
 
-    fn lines_of(&self, item: &Item, expanded: bool) -> Arc<Vec<Line>> {
-        let mut lines = render::item_lines(item, self.width - GUTTER, expanded, &self.tz);
+    fn lines_of(&self, item: &Item, kind: &Kind, expanded: bool) -> Arc<Vec<Line>> {
+        let width = self.width - GUTTER;
+        let mut lines = match kind {
+            Kind::Plain => render::item_lines(item, width, expanded, &self.tz),
+            Kind::Call => render::call_lines(item, width, expanded, &self.tz),
+            Kind::Run { open, tools } => render::run_lines(tools, *open, width),
+        };
         if lines.is_empty() {
             lines.push(Vec::new());
         }
@@ -126,29 +213,92 @@ impl Pane {
             .into_iter()
             .map(|e| (e.item.id().to_string(), e))
             .collect();
-        let mut entries = Vec::with_capacity(items.len());
-        for item in items {
-            let expanded = matches!(item, Item::Tool { .. }) && self.expanded.contains(item.id());
-            let kept = match old.remove(item.id()) {
-                Some(e) if e.width == text_width && e.expanded == expanded && e.item == item => {
-                    Some(e)
+        let slots = slots(items);
+        let count = slots.len();
+        let mut parent = HashMap::new();
+        let mut entries = Vec::with_capacity(count);
+        for (at, slot) in slots.into_iter().enumerate() {
+            match slot {
+                Slot::One(item) => {
+                    let expanded = foldable(&item) && self.expanded.contains(item.id());
+                    entries.push(self.entry(&mut old, item, Kind::Plain, expanded, text_width));
                 }
-                _ => None,
-            };
-            entries.push(match kept {
-                Some(e) => e,
-                None => Entry {
-                    lines: self.lines_of(&item, expanded),
-                    version: self.next_version(),
-                    width: text_width,
-                    expanded,
-                    item,
-                },
-            });
+                Slot::Run(id, tools) => {
+                    for tool in &tools {
+                        parent.insert(tool.id().to_string(), id.clone());
+                    }
+                    let open = self.run_open.get(&id).copied().unwrap_or(at + 1 == count);
+                    let head = Item::Notice {
+                        id,
+                        at_ms: 0,
+                        text: String::new(),
+                    };
+                    let kind = Kind::Run {
+                        open,
+                        tools: tools.clone(),
+                    };
+                    entries.push(self.entry(&mut old, head, kind, false, text_width));
+                    if open {
+                        for tool in tools {
+                            let expanded = self.expanded.contains(tool.id());
+                            entries.push(self.entry(
+                                &mut old,
+                                tool,
+                                Kind::Call,
+                                expanded,
+                                text_width,
+                            ));
+                        }
+                    }
+                }
+            }
         }
+        self.parent = parent;
         self.entries = entries;
         self.layout();
         self.fix_selection(following && was_last, offset);
+    }
+
+    /// The entry for `item`, from `old` when nothing about it changed.
+    fn entry(
+        &mut self,
+        old: &mut HashMap<String, Entry>,
+        item: Item,
+        kind: Kind,
+        expanded: bool,
+        width: usize,
+    ) -> Entry {
+        match old.remove(item.id()) {
+            Some(e)
+                if e.width == width
+                    && e.expanded == expanded
+                    && e.kind == kind
+                    && e.item == item =>
+            {
+                e
+            }
+            _ => Entry {
+                lines: self.lines_of(&item, &kind, expanded),
+                version: self.next_version(),
+                width,
+                expanded,
+                kind,
+                item,
+            },
+        }
+    }
+
+    /// The items the entries were made from, as `set_items` takes them.
+    fn current_items(&self) -> Vec<Item> {
+        let mut out = Vec::new();
+        for e in &self.entries {
+            match &e.kind {
+                Kind::Plain => out.push(e.item.clone()),
+                Kind::Run { tools, .. } => out.extend(tools.iter().cloned()),
+                Kind::Call => {}
+            }
+        }
+        out
     }
 
     fn layout(&mut self) {
@@ -172,6 +322,15 @@ impl Pane {
         let last = self.entries.len() - 1;
         if select_last {
             self.select(last);
+            return;
+        }
+        // A selected call whose run closed is selected as the run.
+        if let Some(sel) = &self.selected
+            && !self.index.contains_key(sel)
+            && let Some(run) = self.parent.get(sel).filter(|r| self.index.contains_key(*r))
+        {
+            let i = self.index[run];
+            self.select(i);
             return;
         }
         match self.selected.as_ref().and_then(|s| self.index.get(s)) {
@@ -216,14 +375,7 @@ impl Pane {
                 id: e.item.id().to_string(),
                 version: e.version,
                 lines: e.lines.clone(),
-                spin_at: matches!(
-                    &e.item,
-                    Item::Tool {
-                        state: ToolState::Running,
-                        ..
-                    }
-                )
-                .then_some(crate::render::INDENT),
+                spin_at: spin_of(e),
             })
             .collect()
     }
@@ -398,12 +550,31 @@ impl Pane {
         self.select(pick);
     }
 
-    /// Opens or folds the selected tool call; other items ignore it.
+    /// Selects the item `id` where it is, without moving the view.
+    pub fn select_item(&mut self, id: &str) -> bool {
+        match self.index.get(id) {
+            Some(&i) => {
+                self.select(i);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Opens or folds the selected run, tool call or agent's message; other items ignore it.
     pub fn toggle(&mut self) {
         let Some(i) = self.selected_index() else {
             return;
         };
-        if !matches!(self.entries[i].item, Item::Tool { .. }) {
+        if let Kind::Run { open, .. } = &self.entries[i].kind {
+            let id = self.entries[i].item.id().to_string();
+            self.run_open.insert(id, !*open);
+            let items = self.current_items();
+            let following = false;
+            self.set_items(items, following, 0);
+            return;
+        }
+        if !foldable(&self.entries[i].item) {
             return;
         }
         let id = self.entries[i].item.id().to_string();
@@ -411,7 +582,7 @@ impl Pane {
             self.expanded.insert(id);
         }
         let expanded = self.expanded.contains(self.entries[i].item.id());
-        let lines = self.lines_of(&self.entries[i].item, expanded);
+        let lines = self.lines_of(&self.entries[i].item, &self.entries[i].kind, expanded);
         let version = self.next_version();
         let entry = &mut self.entries[i];
         entry.expanded = expanded;
@@ -874,5 +1045,59 @@ mod tests {
         println!("5,000 items: set_items and rows took {took:?}");
         assert_eq!(rows.len(), 5001);
         assert!(took.as_millis() < 100, "{took:?}");
+    }
+
+    fn ids(pane: &Pane) -> Vec<String> {
+        pane.rows().iter().map(|r| r.id.clone()).collect()
+    }
+
+    fn pane() -> Pane {
+        let mut pane = Pane::new(TimeZone::UTC);
+        pane.set_width(60);
+        pane
+    }
+
+    #[test]
+    fn a_trailing_run_is_open_until_a_reply_follows_it() {
+        let mut p = pane();
+        p.set_items(vec![note("n", 1), tool("t1")], true, 0);
+        assert_eq!(ids(&p), ["n", "t1"]);
+        p.set_items(vec![note("n", 1), tool("t1"), tool("t2")], true, 0);
+        assert_eq!(ids(&p), ["n", "run:t1", "t1", "t2"]);
+        p.set_items(
+            vec![note("n", 1), tool("t1"), tool("t2"), note("m", 1)],
+            true,
+            0,
+        );
+        assert_eq!(ids(&p), ["n", "run:t1", "m"]);
+    }
+
+    #[test]
+    fn a_selected_call_moves_to_its_run_when_the_run_closes() {
+        let mut p = pane();
+        p.set_items(vec![tool("t1"), tool("t2")], true, 0);
+        assert!(p.select_item("t2"));
+        p.set_items(vec![tool("t1"), tool("t2"), note("m", 1)], false, 0);
+        assert_eq!(p.selected_id(), Some("run:t1"));
+    }
+
+    #[test]
+    fn a_run_opens_and_closes_and_the_choice_is_kept() {
+        let mut p = pane();
+        let items = vec![tool("t1"), tool("t2"), note("m", 1)];
+        p.set_items(items.clone(), false, 0);
+        assert!(p.select_item("run:t1"));
+        p.toggle();
+        assert_eq!(ids(&p), ["run:t1", "t1", "t2", "m"]);
+        // A call opens by itself inside the run.
+        assert!(p.select_item("t2"));
+        p.toggle();
+        assert!(p.is_expanded("t2"));
+        // The choice stays when the items come again.
+        p.set_items(items, false, 0);
+        assert_eq!(ids(&p), ["run:t1", "t1", "t2", "m"]);
+        assert!(p.select_item("run:t1"));
+        p.toggle();
+        assert_eq!(ids(&p), ["run:t1", "m"]);
     }
 }

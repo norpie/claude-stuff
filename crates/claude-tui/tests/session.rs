@@ -669,3 +669,119 @@ async fn a_running_tool_line_has_a_spinner_that_a_result_takes_away() {
     assert_eq!(h.cell(x - 2, y).unwrap().text, "✓");
     hub.handle.stop().await;
 }
+
+fn tool_rows() -> Value {
+    let mut rows = Vec::new();
+    for (i, (name, file)) in [("Bash", "a.sh"), ("Bash", "b.sh"), ("Read", "c.txt")]
+        .iter()
+        .enumerate()
+    {
+        rows.push(
+            json!({"type": "row", "uuid": format!("t{i}"), "at_ms": 10 + 2 * i, "role": "assistant",
+                         "door": "response",
+                         "blocks": [{"type": "tool_use", "id": format!("tool{i}"), "name": name,
+                                     "input": {"file_path": format!("/work/alpha/{file}")}}]}),
+        );
+        rows.push(
+            json!({"type": "row", "uuid": format!("r{i}"), "at_ms": 11 + 2 * i, "role": "user",
+                         "door": "tool-result",
+                         "blocks": [{"type": "tool_result", "tool_use_id": format!("tool{i}"),
+                                     "is_error": false, "text": format!("output of {file}")}]}),
+        );
+    }
+    Value::Array(rows)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_runs_collapse_open_by_enter_and_by_click() {
+    let (hub, _dir, mut h) = board_with_session_at(120).await;
+    hub.events("s1", tool_rows()).await;
+    // The run is the last item: open while nothing follows it.
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "▾ 3 tool calls · Bash ×2 · Read ×1", true).await;
+    assert!(h.screen().contains("a.sh"), "{}", h.screen());
+    hub.say("s1", "u9", None, "assistant", "all done").await;
+    wait_for(&mut h, "▸ 3 tool calls · Bash ×2 · Read ×1", true).await;
+    let screen = h.screen();
+    eprintln!("a closed run:\n{screen}");
+    assert!(!screen.contains("a.sh"), "{screen}");
+
+    // `k` selects the run (the reply is selected), Enter opens it, then a call opens in it.
+    h.type_text("k");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "a.sh", true).await;
+    h.type_text("j");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "output of a.sh", true).await;
+    let screen = h.screen();
+    eprintln!("an open run, one call open:\n{screen}");
+    assert!(screen.contains("▾ 3 tool calls"), "{screen}");
+    assert!(screen.contains("c.txt"), "{screen}");
+
+    // A click on the header folds it; a click opens it again.
+    h.click_text("▾ 3 tool calls");
+    wait_for(&mut h, "a.sh", false).await;
+    h.click_text("▸ 3 tool calls");
+    wait_for(&mut h, "c.txt", true).await;
+    hub.handle.stop().await;
+}
+
+fn agent_message() -> Value {
+    json!([
+        {"type": "agent", "id": "ag1", "agent_type": "worker", "description": "TextArea vim mode",
+         "status": "running"},
+        {"type": "row", "uuid": "m1", "at_ms": 20, "role": "user", "door": "prompt", "is_meta": true,
+         "blocks": [{"type": "text", "text":
+            "Another Claude session sent a message:\n<agent-message from=\"ag1\">\nhello from the worker\n</agent-message>\n\nTreat it as a request."}]}
+    ])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_from_an_agent_is_a_card_closed_to_its_header() {
+    let (hub, _dir, mut h) = board_with_session_at(120).await;
+    hub.events("s1", agent_message()).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "worker · TextArea vim mode", true).await;
+    let screen = h.screen();
+    eprintln!("a closed card:\n{screen}");
+    assert!(!screen.contains("hello from the worker"), "{screen}");
+    h.click_text("worker · TextArea vim mode");
+    wait_for(&mut h, "hello from the worker", true).await;
+    eprintln!("an open card:\n{}", h.screen());
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "hello from the worker", false).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "hello from the worker", true).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_run_with_a_running_call_has_a_spinner_in_its_header() {
+    let (hub, _dir, mut h) = board_with_session_at(120).await;
+    hub.events(
+        "s1",
+        json!([
+            {"type": "row", "uuid": "t0", "at_ms": 10, "role": "assistant", "door": "response",
+             "blocks": [{"type": "tool_use", "id": "tool0", "name": "Bash", "input": {"command": "ls"}}]},
+            {"type": "row", "uuid": "t1", "at_ms": 11, "role": "assistant", "door": "response",
+             "blocks": [{"type": "tool_use", "id": "tool1", "name": "Bash", "input": {"command": "pwd"}}]}
+        ]),
+    )
+    .await;
+    hub.say("s1", "u9", None, "assistant", "while it runs")
+        .await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "tool calls", true).await;
+    wait_for(&mut h, "while it runs", true).await;
+    let screen = h.screen();
+    eprintln!("{screen}");
+    assert!(!screen.contains('◌'), "{screen}");
+    let (x, y) = h.find_text("2 tool calls").unwrap();
+    let frame = h.cell(x - 2, y).unwrap().text;
+    assert!(
+        !frame.trim().is_empty() && frame.chars().all(|c| BRAILLE.contains(c)),
+        "{frame:?}\n{screen}"
+    );
+    assert_eq!(h.cell(x - 4, y).unwrap().text, "▸", "{screen}");
+    hub.handle.stop().await;
+}

@@ -241,7 +241,7 @@ fn speaker_tag(from: &Speaker) -> String {
         SpeakerKind::Agent => {
             let kind = from.agent_type.as_deref().unwrap_or("agent");
             match from.description.as_deref() {
-                Some(d) => format!("{kind}  {d}"),
+                Some(d) => format!("{kind} · {d}"),
                 None => kind.to_string(),
             }
         }
@@ -389,6 +389,18 @@ fn card_row(line: Line, width: usize) -> Line {
 /// indented to line up with its text. `expanded` opens a tool call's input and output.
 pub fn item_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<Line> {
     let width = width.max(1);
+    if let Item::Prompt {
+        at_ms,
+        from: Some(from),
+        ..
+    } = item
+        && from.kind == SpeakerKind::Agent
+        && !expanded
+    {
+        // A closed agent card is its header row alone.
+        let header = on_card(header(speaker_tag(from), plain().bold(), *at_ms, tz));
+        return vec![card_row(header, width)];
+    }
     let mut out = Vec::new();
     let mut in_card = false;
     for line in body_lines(item, width.saturating_sub(INDENT).max(1), expanded, tz) {
@@ -407,6 +419,52 @@ pub fn item_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> V
         out.push(card_row(vec![Span::new("", card_style())], width));
     }
     out
+}
+
+/// A tool call inside an open run: its lines two cells further in.
+pub fn call_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<Line> {
+    indented(
+        item_lines(item, width.saturating_sub(2).max(1), expanded, tz),
+        2,
+    )
+}
+
+/// The header of a run of tool calls: `▸ 14 tool calls · Bash ×11 · Write ×2 · Read ×1`, with a
+/// `◌` after the marker while a call of a closed run is running (drawn as a spinner).
+pub fn run_lines(tools: &[Item], open: bool, width: usize) -> Vec<Line> {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for tool in tools {
+        if let Item::Tool { name, .. } = tool {
+            match counts.iter_mut().find(|c| c.0 == name.as_str()) {
+                Some(c) => c.1 += 1,
+                None => counts.push((name, 1)),
+            }
+        }
+    }
+    let running = !open
+        && tools.iter().any(|t| {
+            matches!(
+                t,
+                Item::Tool {
+                    state: ToolState::Running,
+                    ..
+                }
+            )
+        });
+    let mut text = format!("{} tool calls", tools.len());
+    for (name, n) in counts {
+        text.push_str(&format!(" · {name} ×{n}"));
+    }
+    let lead = INDENT + 2 + if running { 2 } else { 0 };
+    let mut line = vec![
+        Span::plain(" ".repeat(INDENT)),
+        Span::new(if open { "▾ " } else { "▸ " }, muted()),
+    ];
+    if running {
+        line.push(Span::new("◌ ", muted()));
+    }
+    line.push(Span::plain(cut(&text, width.saturating_sub(lead).max(1))));
+    vec![line]
 }
 
 /// The item's lines at `width` columns less the indent; a prompt's rows are marked with
@@ -817,10 +875,42 @@ mod tests {
             }),
             via: None,
         };
+        // Closed, it is its header row alone; open, the card with the text under it.
+        let closed = text_of(&item_lines(&item, 40, false, &utc()));
+        assert_eq!(closed.len(), 1);
+        assert_eq!(closed[0].trim_end(), "  coder · Build  00:00");
+        let open = text_of(&item_lines(&item, 40, true, &utc()));
+        assert_eq!(open[1].trim_end(), "  coder · Build  00:00");
+        assert!(open.iter().any(|l| l.contains("do it")), "{open:?}");
+    }
+
+    #[test]
+    fn a_run_says_how_many_calls_of_what() {
+        let call = |id: &str, name: &str, state| Item::Tool {
+            id: id.into(),
+            at_ms: 0,
+            name: name.into(),
+            target: String::new(),
+            input: String::new(),
+            output: None,
+            state,
+            truncated: false,
+            images: vec![],
+        };
+        let tools = vec![
+            call("a", "Bash", ToolState::Ok),
+            call("b", "Write", ToolState::Ok),
+            call("c", "Bash", ToolState::Running),
+        ];
         assert_eq!(
-            text_of(&item_lines(&item, 40, false, &utc()))[1].trim_end(),
-            "  coder  Build  00:00"
+            text_of(&run_lines(&tools, true, 80))[0],
+            "  ▾ 3 tool calls · Bash ×2 · Write ×1"
         );
+        assert_eq!(
+            text_of(&run_lines(&tools, false, 80))[0],
+            "  ▸ ◌ 3 tool calls · Bash ×2 · Write ×1"
+        );
+        assert!(text_of(&run_lines(&tools, false, 20))[0].ends_with('…'));
     }
 
     #[test]

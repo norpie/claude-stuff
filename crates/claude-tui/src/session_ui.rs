@@ -1448,7 +1448,20 @@ impl Session {
         self.repaint();
     }
 
-    /// Opens or folds the selected tool call.
+    /// A click on an item: it is selected, and a run, call or agent's message opens or folds.
+    fn click_item(&self, id: &str) {
+        let selected = {
+            let mut pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
+            if !pane.select_item(id) {
+                return;
+            }
+            pane.selected_id().map(str::to_string)
+        };
+        self.selected.set(selected);
+        self.toggle_selected();
+    }
+
+    /// Opens or folds the selected run, tool call or agent's message.
     fn toggle_selected(&self) {
         let rows = {
             let mut pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
@@ -1531,6 +1544,16 @@ impl Session {
             }
         });
         let agent_calls = derived(move || Some((agent_render.clone(), agent_activate.clone())));
+        let clicked = state(None::<String>);
+        {
+            let this = this.clone();
+            effect(move || {
+                if let Some(id) = clicked.get() {
+                    clicked.set(None);
+                    untracked(|| this.click_item(&id));
+                }
+            });
+        }
         let tree_wrap = self.tree_wrap;
         let transcript_ref = self.transcript_ref;
         let place = {
@@ -1781,7 +1804,7 @@ impl Session {
                         on_size_change: move |ev| size.set((ev.width, ev.height)),
                         on_scroll: move |ev| answer_host.get().expect("the screen handle is set").on_scroll(ev.y),
                         each _, row in rows.get() key = format!("{}:{}", row.id, row.version) {
-                            { transcript_item(row.clone(), selected, focus) }
+                            { transcript_item(row.clone(), selected, focus, clicked) }
                         },
                     },
                     box {
@@ -1954,8 +1977,14 @@ fn transcript_style(following: bool) -> Style {
 
 /// One item of the transcript: a column of one-row boxes, one per line, behind a gutter of two
 /// cells that is a bar while the item is selected.
-fn transcript_item(row: Row, selected: Signal<Option<String>>, focus: Signal<Pane>) -> View {
+fn transcript_item(
+    row: Row,
+    selected: Signal<Option<String>>,
+    focus: Signal<Pane>,
+    clicked: Signal<Option<String>>,
+) -> View {
     let id = row.id;
+    let click_id = id.clone();
     let indexes: Vec<usize> = (0..row.lines.len()).collect();
     let spin = row.spin_at.is_some();
     let (before, after) = match row.spin_at {
@@ -1976,6 +2005,7 @@ fn transcript_item(row: Row, selected: Signal<Option<String>>, focus: Signal<Pan
         return view! {
             box {
                 style: style.get(),
+                on_click: move |_| clicked.set(Some(click_id.clone())),
                 box {
                     style: spinner_line(),
                     { dyn_spans(move || before.with(|b| b.clone())) },
@@ -1994,6 +2024,7 @@ fn transcript_item(row: Row, selected: Signal<Option<String>>, focus: Signal<Pan
     view! {
         box {
             style: style.get(),
+            on_click: move |_| clicked.set(Some(click_id.clone())),
             each _, i in indexes.clone() key = i {
                 box {
                     style: one_line(),
