@@ -6,15 +6,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::client::Update;
 use claude_hub::protocol::{
-    Action, Agent, ClientMsg, Event, HistoryPage, OpenQuestion, Row, ServerMsg, SessionInfo,
+    Action, Agent, ClientMsg, Event, HistoryPage, Notification, NotificationKind, OpenQuestion,
+    QueueMark, QueueProject, Row, ServerMsg, SessionInfo, SpendInfo,
 };
 use claude_transcript::commands::{self, Commands};
+use claude_transcript::queue::{self, HubQueue, QueueSource, QueueView};
 use claude_transcript::starts::{StartView, Starts, Want};
 use claude_transcript::transcript::{
     self, Context, Conversation, Item, Older, PageOutcome, Sent, Settled,
 };
+use claude_transcript::usage::{self, HubUsage, Reading, UsageView};
 
 use crate::board::{State, finished, project_name, state_of};
+use crate::notices::Notices;
 use crate::requests::{Reply, Requests};
 
 /// How long a request for older rows is waited on.
@@ -66,6 +70,15 @@ struct HubSessions {
     run_id: Option<String>,
     requests: Requests,
     starts: Starts,
+    /// From the last `Welcome` or `Snapshot`.
+    machine: String,
+    features: Vec<String>,
+    device_id: Option<String>,
+    queue: HubQueue,
+    notices: Notices,
+    usage: Option<Reading>,
+    /// The sessions this device watches.
+    watching: BTreeSet<String>,
 }
 
 /// A request for a conversation's older rows.
@@ -132,9 +145,32 @@ pub struct Head {
     pub state: State,
 }
 
+/// One standing notification, with where it came from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NoticeRow {
+    pub hub_id: String,
+    pub machine: String,
+    /// Empty when the session isn't known.
+    pub project: String,
+    pub notification: Notification,
+}
+
+/// A session's spend, as the usage screen lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpendRow {
+    pub hub_id: String,
+    pub session_id: String,
+    pub machine: String,
+    pub project: String,
+    pub name: Option<String>,
+    pub spend: SpendInfo,
+}
+
 #[derive(Debug, Default)]
 pub struct Sessions {
     hubs: BTreeMap<String, HubSessions>,
+    /// The session the screen shows.
+    looking: Option<(String, String)>,
 }
 
 impl Sessions {
@@ -153,8 +189,172 @@ impl Sessions {
                 hub.connection_lost();
                 true
             }
-            Update::Message(msg) => hub.message(msg),
+            Update::Message(msg) => {
+                let changed = hub.message(msg);
+                // A notification for the session on screen is seen already: tell the hub, which
+                // withdraws it. A question stays until it is answered.
+                if let ServerMsg::Event {
+                    event: Event::Notification(n),
+                    ..
+                } = msg
+                    && n.kind != NotificationKind::Question
+                    && self
+                        .looking
+                        .as_ref()
+                        .is_some_and(|(h, s)| h == hub_id && *s == n.session_id)
+                {
+                    hub.outgoing.push(ClientMsg::Opened {
+                        session_id: n.session_id.clone(),
+                    });
+                }
+                changed
+            }
         }
+    }
+
+    /// Sets the session the screen shows, or None when it shows none.
+    pub fn look(&mut self, at: Option<(&str, &str)>) {
+        self.looking = at.map(|(h, s)| (h.to_string(), s.to_string()));
+    }
+
+    pub fn features(&self, hub_id: &str) -> &[String] {
+        self.hubs.get(hub_id).map_or(&[], |h| &h.features)
+    }
+
+    pub fn watched(&self, hub_id: &str, session_id: &str) -> bool {
+        self.hubs
+            .get(hub_id)
+            .is_some_and(|h| h.watching.contains(session_id))
+    }
+
+    /// The merged review queue at `now_ms`.
+    pub fn queue_view(&self, now_ms: u64) -> QueueView {
+        let live: Vec<BTreeSet<String>> = self
+            .hubs
+            .values()
+            .map(|h| {
+                h.sessions
+                    .values()
+                    .filter(|s| s.info.ended.is_none() && s.info.connected)
+                    .map(|s| QueueProject::of(&s.info).id)
+                    .collect()
+            })
+            .collect();
+        let sources: Vec<QueueSource<'_>> = self
+            .hubs
+            .iter()
+            .zip(&live)
+            .map(|((id, h), live_projects)| QueueSource {
+                hub_id: id,
+                machine: &h.machine,
+                connected: h.connected,
+                live_projects,
+                queue: &h.queue,
+            })
+            .collect();
+        queue::view(&sources, now_ms)
+    }
+
+    /// Marks a queue item: it applies to the view at once, and the message is for the caller to
+    /// send.
+    pub fn queue_mark(
+        &mut self,
+        hub_id: &str,
+        item_id: &str,
+        mark: QueueMark,
+        now_ms: u64,
+    ) -> ClientMsg {
+        if let Some(hub) = self.hubs.get_mut(hub_id) {
+            hub.queue.sending_mark(item_id, mark, now_ms);
+        }
+        ClientMsg::QueueMark {
+            item_id: item_id.to_string(),
+            mark,
+        }
+    }
+
+    /// Answers a decision; the message is for the caller to send.
+    pub fn queue_answer(&mut self, hub_id: &str, item_id: &str, text: &str) -> ClientMsg {
+        if let Some(hub) = self.hubs.get_mut(hub_id) {
+            hub.queue.sending_answer(item_id);
+        }
+        ClientMsg::QueueAnswer {
+            item_id: item_id.to_string(),
+            text: text.to_string(),
+        }
+    }
+
+    /// The standing notifications of every hub meant for this device, oldest first.
+    pub fn notices(&self) -> Vec<NoticeRow> {
+        let mut rows: Vec<NoticeRow> = Vec::new();
+        for (hub_id, hub) in &self.hubs {
+            for n in hub.notices.all() {
+                if hub.device_id.as_deref().is_some_and(|d| !n.is_for(d)) {
+                    continue;
+                }
+                let project = hub
+                    .sessions
+                    .get(&n.session_id)
+                    .map(|s| project_name(s.info.repo_root.as_deref(), &s.info.cwd))
+                    .unwrap_or_default();
+                rows.push(NoticeRow {
+                    hub_id: hub_id.clone(),
+                    machine: hub.machine.clone(),
+                    project,
+                    notification: n.clone(),
+                });
+            }
+        }
+        rows.sort_by(|a, b| {
+            (a.notification.at_ms, &a.hub_id, &a.notification.id).cmp(&(
+                b.notification.at_ms,
+                &b.hub_id,
+                &b.notification.id,
+            ))
+        });
+        rows
+    }
+
+    /// The readings the usage screen shows at `now_ms`.
+    pub fn usage_view(&self, now_ms: u64) -> UsageView {
+        let hubs: Vec<HubUsage<'_>> = self
+            .hubs
+            .iter()
+            .map(|(id, h)| HubUsage {
+                hub_id: id,
+                machine: &h.machine,
+                reading: h.usage.as_ref(),
+            })
+            .collect();
+        usage::choose(&hubs, i64::try_from(now_ms).unwrap_or(i64::MAX))
+    }
+
+    /// The sessions with a spend, the largest share of the all-models limit first.
+    pub fn spend_rows(&self) -> Vec<SpendRow> {
+        let mut rows: Vec<SpendRow> = self
+            .hubs
+            .iter()
+            .flat_map(|(hub_id, h)| {
+                h.sessions.values().filter_map(move |s| {
+                    Some(SpendRow {
+                        hub_id: hub_id.clone(),
+                        session_id: s.info.session_id.clone(),
+                        machine: s.info.machine.clone(),
+                        project: project_name(s.info.repo_root.as_deref(), &s.info.cwd),
+                        name: s.info.name.clone(),
+                        spend: s.info.spend.clone()?,
+                    })
+                })
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            b.spend
+                .total
+                .all
+                .total_cmp(&a.spend.total.all)
+                .then_with(|| (&a.hub_id, &a.session_id).cmp(&(&b.hub_id, &b.session_id)))
+        });
+        rows
     }
 
     /// What to send `hub_id` after applying its messages: history retries (before another row),
@@ -556,7 +756,15 @@ fn walk<'a>(
 impl HubSessions {
     fn message(&mut self, msg: &ServerMsg) -> bool {
         match msg {
-            ServerMsg::Snapshot { sessions, .. } => {
+            ServerMsg::Snapshot {
+                hub,
+                sessions,
+                notifications,
+                ..
+            } => {
+                self.machine = hub.machine.clone();
+                self.features = hub.features.clone();
+                self.notices.snapshot(sessions, notifications);
                 let mut old = std::mem::take(&mut self.sessions);
                 for state in sessions {
                     let id = state.info.session_id.clone();
@@ -602,9 +810,12 @@ impl HubSessions {
             }
             ServerMsg::Event { event, .. } => self.event(event),
             ServerMsg::History(page) => self.page(page),
-            ServerMsg::Welcome { hub, .. } => {
+            ServerMsg::Welcome { hub, device_id, .. } => {
                 let restarted = self.run_id.as_ref().is_some_and(|r| *r != hub.run_id);
                 self.run_id = Some(hub.run_id.clone());
+                self.machine = hub.machine.clone();
+                self.features = hub.features.clone();
+                self.device_id = Some(device_id.clone());
                 if restarted {
                     for s in self.sessions.values_mut() {
                         s.commands.hub_restarted();
@@ -638,6 +849,17 @@ impl HubSessions {
                 .get_mut(&info.session_id)
                 .is_some_and(|s| s.commands.apply(info)),
             ServerMsg::Start(info) => self.starts.apply(info),
+            ServerMsg::Queue(_)
+            | ServerMsg::QueueChanged { .. }
+            | ServerMsg::QueueResult { .. } => self.queue.apply(msg),
+            ServerMsg::Usage(info) => {
+                self.usage = Some(Reading::new(info.clone()));
+                true
+            }
+            ServerMsg::Watching { session_ids } => {
+                self.watching = session_ids.iter().cloned().collect();
+                true
+            }
             other => self.requests.apply(other),
         }
     }
@@ -658,7 +880,10 @@ impl HubSessions {
                     .or_insert_with(|| Session::new(info.clone()));
                 true
             }
-            Event::SessionRemoved { session_id } => self.sessions.remove(session_id).is_some(),
+            Event::SessionRemoved { session_id } => {
+                let removed = self.sessions.remove(session_id).is_some();
+                self.notices.session_removed(session_id) | removed
+            }
             Event::AgentUpdated { session_id, agent } => match self.sessions.get_mut(session_id) {
                 Some(s) => {
                     if finished(agent) {
@@ -731,7 +956,10 @@ impl HubSessions {
                 }
                 None => false,
             },
-            Event::Notification(_) | Event::NotificationWithdrawn { .. } => false,
+            Event::Notification(n) => self.notices.add(n),
+            Event::NotificationWithdrawn {
+                notification_id, ..
+            } => self.notices.withdraw(notification_id),
         }
     }
 
@@ -764,6 +992,7 @@ impl HubSessions {
         self.asks.clear();
         self.outgoing.clear();
         self.requests.lost();
+        self.queue.connection_lost();
         for s in self.sessions.values_mut() {
             for c in s.conversations.values_mut() {
                 if let Some(ask) = c.asking() {
@@ -779,8 +1008,8 @@ mod tests {
     use std::time::Duration;
 
     use claude_hub::protocol::{
-        AgentInfo, Block, CommandInfo, CommandStatus, HubInfo, QuestionOutcome, Role, SessionState,
-        StartInfo, StartStatus,
+        AgentInfo, Block, CommandInfo, CommandStatus, Ended, HubInfo, QuestionOutcome, QueueItem,
+        QueueKind, QueueList, Role, SessionState, Spend, StartInfo, StartStatus, UsageInfo,
     };
     use claude_transcript::CommandState;
     use claude_transcript::starts::StartState;
@@ -1687,5 +1916,327 @@ mod tests {
         s.start(HUB, "st2", "/r", "q", None, None, None, 30);
         s.start_not_sent(HUB, "st2");
         assert_eq!(s.starts(HUB).len(), 1);
+    }
+
+    fn msg(m: ServerMsg) -> Update {
+        Update::Message(m)
+    }
+
+    fn queue_item(id: &str, kind: QueueKind) -> QueueItem {
+        QueueItem {
+            id: id.into(),
+            project: QueueProject::of(&info(SESSION)),
+            key: id.into(),
+            kind,
+            title: format!("title {id}"),
+            lines: Vec::new(),
+            new_lines: Vec::new(),
+            links: Vec::new(),
+            default: None,
+            options: Vec::new(),
+            session_id: SESSION.into(),
+            machine: "jupiter".into(),
+            posted_ms: 1,
+            updated_ms: 1,
+            updates: 1,
+            order_ms: 1,
+            seen_ms: None,
+            done_ms: None,
+            done_by: None,
+            answer: None,
+            cleared_ms: None,
+        }
+    }
+
+    fn queue_msg(items: Vec<QueueItem>) -> Update {
+        msg(ServerMsg::Queue(QueueList {
+            items,
+            last_opened_ms: None,
+        }))
+    }
+
+    fn disconnected() -> Update {
+        Update::Disconnected {
+            error: "x".into(),
+            retry_in: Duration::from_secs(1),
+        }
+    }
+
+    #[test]
+    fn the_queue_follows_the_hub_and_a_decision_can_be_answered_while_its_project_is_live() {
+        let mut s = connected();
+        s.apply(HUB, &welcome("r"));
+        s.apply(HUB, &snapshot(Vec::new(), Vec::new()));
+        s.apply(
+            HUB,
+            &queue_msg(vec![
+                queue_item("q1", QueueKind::Decision),
+                queue_item("q2", QueueKind::Done),
+            ]),
+        );
+        let view = s.queue_view(10);
+        assert_eq!(view.unseen.len(), 2);
+        assert_eq!(view.unseen[0].hub_machine, "jupiter");
+        assert!(view.unseen[0].can_answer);
+        assert!(!view.unseen[1].can_answer);
+
+        s.apply(
+            HUB,
+            &msg(ServerMsg::QueueChanged {
+                items: Vec::new(),
+                removed: vec!["q2".into()],
+                last_opened_ms: Some(5),
+            }),
+        );
+        let view = s.queue_view(10);
+        assert_eq!(view.unseen.len(), 1);
+        assert_eq!(view.last_opened_ms, Some(5));
+
+        let mut ended = info(SESSION);
+        ended.ended = Some(Ended {
+            reason: None,
+            at_ms: 3,
+        });
+        s.apply(HUB, &event(Event::SessionUpdated(ended)));
+        assert!(!s.queue_view(10).unseen[0].can_answer);
+    }
+
+    #[test]
+    fn a_mark_shows_at_once_and_a_refusal_stays_on_the_item() {
+        let mut s = connected();
+        s.apply(HUB, &queue_msg(vec![queue_item("q1", QueueKind::Action)]));
+        let out = s.queue_mark(HUB, "q1", QueueMark::Seen, 50);
+        assert_eq!(
+            out,
+            ClientMsg::QueueMark {
+                item_id: "q1".into(),
+                mark: QueueMark::Seen
+            }
+        );
+        let view = s.queue_view(60);
+        assert!(view.unseen.is_empty());
+        assert_eq!(view.open[0].pending, Some("seen"));
+
+        s.apply(
+            HUB,
+            &msg(ServerMsg::QueueResult {
+                item_id: "q1".into(),
+                accepted: false,
+                reason: Some("unknown_item".into()),
+                session_id: None,
+            }),
+        );
+        let view = s.queue_view(60);
+        assert_eq!(view.unseen[0].pending, None);
+        assert_eq!(
+            view.unseen[0].refused.as_deref(),
+            Some("refused: unknown_item")
+        );
+    }
+
+    #[test]
+    fn an_answer_is_pending_until_the_result_and_a_lost_connection_ends_it() {
+        let mut s = connected();
+        s.apply(HUB, &queue_msg(vec![queue_item("q1", QueueKind::Decision)]));
+        let out = s.queue_answer(HUB, "q1", "yes");
+        assert_eq!(
+            out,
+            ClientMsg::QueueAnswer {
+                item_id: "q1".into(),
+                text: "yes".into()
+            }
+        );
+        assert_eq!(s.queue_view(1).unseen[0].pending, Some("answer"));
+        s.apply(HUB, &disconnected());
+        let view = s.queue_view(1);
+        assert_eq!(view.unseen[0].pending, None);
+        assert!(!view.unseen[0].can_answer);
+    }
+
+    fn notification(id: &str, session: &str, kind: NotificationKind, at_ms: u64) -> Notification {
+        Notification {
+            id: id.into(),
+            session_id: session.into(),
+            kind,
+            title: format!("title {id}"),
+            text: String::new(),
+            at_ms,
+            question: None,
+            item_id: None,
+            devices: Vec::new(),
+        }
+    }
+
+    fn notified(n: Notification) -> Update {
+        event(Event::Notification(n))
+    }
+
+    #[test]
+    fn notifications_come_with_the_snapshot_and_follow_events() {
+        let mut s = connected();
+        s.apply(HUB, &welcome("r"));
+        let state = SessionState {
+            info: info(SESSION),
+            agents: Vec::new(),
+            rows: Vec::new(),
+            questions: Vec::new(),
+            notifications: vec![
+                notification("n2", SESSION, NotificationKind::Turn, 20),
+                notification("n1", SESSION, NotificationKind::Notify, 10),
+            ],
+        };
+        s.apply(
+            HUB,
+            &msg(ServerMsg::Snapshot {
+                hub: HubInfo {
+                    machine: "jupiter".into(),
+                    hub_id: HUB.into(),
+                    run_id: "r".into(),
+                    started_ms: 0,
+                    version: "0".into(),
+                    features: vec!["stop".into()],
+                },
+                seq: 1,
+                sessions: vec![state],
+                notifications: vec![notification("top", "gone", NotificationKind::Review, 15)],
+            }),
+        );
+        let ids = |s: &Sessions| -> Vec<String> {
+            s.notices().into_iter().map(|r| r.notification.id).collect()
+        };
+        assert_eq!(ids(&s), ["n1", "top", "n2"]);
+        let rows = s.notices();
+        assert_eq!(rows[0].project, "claude");
+        assert_eq!(rows[0].machine, "jupiter");
+        assert_eq!(rows[1].project, "");
+        assert_eq!(s.features(HUB), ["stop"]);
+
+        assert!(s.apply(
+            HUB,
+            &notified(notification("n3", SESSION, NotificationKind::Turn, 5))
+        ));
+        assert_eq!(ids(&s), ["n3", "n1", "top", "n2"]);
+        assert!(s.apply(
+            HUB,
+            &event(Event::NotificationWithdrawn {
+                session_id: SESSION.into(),
+                notification_id: "n1".into(),
+                reason: "opened".into(),
+            })
+        ));
+        assert_eq!(ids(&s), ["n3", "top", "n2"]);
+        s.apply(
+            HUB,
+            &event(Event::SessionRemoved {
+                session_id: SESSION.into(),
+            }),
+        );
+        assert_eq!(ids(&s), ["top"]);
+    }
+
+    #[test]
+    fn notifications_for_other_devices_are_left_out() {
+        let mut s = connected();
+        s.apply(HUB, &welcome("r"));
+        let mut other = notification("n1", SESSION, NotificationKind::Notify, 1);
+        other.devices = vec!["elsewhere".into()];
+        let mut mine = notification("n2", SESSION, NotificationKind::Notify, 2);
+        mine.devices = vec!["d".into()];
+        s.apply(HUB, &notified(other));
+        s.apply(HUB, &notified(mine));
+        let ids: Vec<String> = s.notices().into_iter().map(|r| r.notification.id).collect();
+        assert_eq!(ids, ["n2"]);
+    }
+
+    #[test]
+    fn a_notification_for_the_session_on_screen_asks_the_hub_to_withdraw_it() {
+        let mut s = connected();
+        s.apply(HUB, &snapshot(Vec::new(), Vec::new()));
+        s.take_outgoing(HUB, 0);
+        s.look(Some((HUB, SESSION)));
+        s.apply(
+            HUB,
+            &notified(notification("n1", SESSION, NotificationKind::Turn, 1)),
+        );
+        s.apply(
+            HUB,
+            &notified(notification("n2", "other", NotificationKind::Turn, 2)),
+        );
+        s.apply(
+            HUB,
+            &notified(notification("n3", SESSION, NotificationKind::Question, 3)),
+        );
+        assert_eq!(
+            s.take_outgoing(HUB, 0),
+            [ClientMsg::Opened {
+                session_id: SESSION.into()
+            }]
+        );
+        s.look(None);
+        s.apply(
+            HUB,
+            &notified(notification("n4", SESSION, NotificationKind::Turn, 4)),
+        );
+        assert!(s.take_outgoing(HUB, 0).is_empty());
+    }
+
+    #[test]
+    fn usage_and_watching_come_from_the_hubs_messages() {
+        use claude_transcript::usage::Role as UsageRole;
+        let mut s = connected();
+        s.apply(HUB, &welcome("r"));
+        let view = s.usage_view(10);
+        assert_eq!(view.entries[0].role, UsageRole::Unheard);
+        s.apply(
+            HUB,
+            &msg(ServerMsg::Usage(UsageInfo {
+                available: false,
+                view: None,
+                reason: Some("off".into()),
+                updated_ms: 7,
+            })),
+        );
+        let view = s.usage_view(10);
+        assert_eq!(view.entries[0].role, UsageRole::Unavailable);
+        assert_eq!(view.entries[0].reason.as_deref(), Some("off"));
+        assert_eq!(view.entries[0].machine, "jupiter");
+
+        assert!(!s.watched(HUB, SESSION));
+        s.apply(
+            HUB,
+            &msg(ServerMsg::Watching {
+                session_ids: vec![SESSION.into()],
+            }),
+        );
+        assert!(s.watched(HUB, SESSION));
+        s.apply(
+            HUB,
+            &msg(ServerMsg::Watching {
+                session_ids: Vec::new(),
+            }),
+        );
+        assert!(!s.watched(HUB, SESSION));
+    }
+
+    #[test]
+    fn spend_rows_list_sessions_with_a_spend_largest_first() {
+        let spend = |all: f64| SpendInfo {
+            own: Spend {
+                all,
+                scoped: Vec::new(),
+            },
+            total: Spend {
+                all,
+                scoped: Vec::new(),
+            },
+        };
+        let mut s = connected();
+        for (id, all) in [("a", Some(1.5)), ("b", Some(4.0)), ("c", None)] {
+            let mut i = info(id);
+            i.spend = all.map(spend);
+            s.apply(HUB, &event(Event::SessionUpdated(i)));
+        }
+        let ids: Vec<String> = s.spend_rows().into_iter().map(|r| r.session_id).collect();
+        assert_eq!(ids, ["b", "a"]);
     }
 }

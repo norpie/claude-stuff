@@ -257,6 +257,16 @@ impl Session {
             .unwrap_or_else(|e| e.into_inner()) = select;
         self.agent.set(agent);
         self.focus.set(Pane::Transcript);
+        self.sessions.change(|s| {
+            s.look(Some((hub_id, session_id)));
+            (false, ())
+        });
+        self.links.send(
+            hub_id,
+            ClientMsg::Opened {
+                session_id: session_id.to_string(),
+            },
+        );
         self.open.set(Some(Target {
             hub_id: hub_id.to_string(),
             session_id: session_id.to_string(),
@@ -266,6 +276,10 @@ impl Session {
     pub fn back(&self) {
         self.close_panel();
         self.confirm_open.set(false);
+        self.sessions.change(|s| {
+            s.look(None);
+            (false, ())
+        });
         self.open.set(None);
     }
 
