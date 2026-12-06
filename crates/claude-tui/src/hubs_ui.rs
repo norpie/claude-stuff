@@ -165,7 +165,7 @@ impl HubsScreen {
 
     fn begin_pairing(&self) {
         self.payload.set(String::new());
-        self.name.set(hubs::default_device_name());
+        self.name.set(hubs::default_device_name(&self.dir));
         self.error.set(String::new());
         self.busy.set(false);
         self.pairing.set(true);
@@ -180,7 +180,7 @@ impl HubsScreen {
         let payload = untracked(|| self.payload.get());
         let name = untracked(|| self.name.get()).trim().to_string();
         let name = if name.is_empty() {
-            hubs::default_device_name()
+            hubs::default_device_name(&self.dir)
         } else {
             name
         };

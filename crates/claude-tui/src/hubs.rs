@@ -28,14 +28,32 @@ pub fn default_dir() -> PathBuf {
     data.join("claude-tui").join("hubs")
 }
 
-/// The device name `pair` uses unless given one: `tui@<hostname>`.
-pub fn default_device_name() -> String {
+/// The device name `pair` uses unless given one: `tui@<hostname>` for the default hubs dir, and
+/// `tui@<hostname>:<folder>` for another, so a second device on the machine isn't paired under
+/// the first one's name.
+pub fn default_device_name(dir: &Path) -> String {
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".to_string());
-    format!("tui@{host}")
+    device_name(&host, dir, &default_dir())
+}
+
+/// The folder naming a hubs dir is its own, or its parent's when it is called `hubs`.
+fn device_name(host: &str, dir: &Path, default: &Path) -> String {
+    if dir == default {
+        return format!("tui@{host}");
+    }
+    let named = if dir.file_name().is_some_and(|n| n == "hubs") {
+        dir.parent().unwrap_or(dir)
+    } else {
+        dir
+    };
+    match named.file_name() {
+        Some(folder) => format!("tui@{host}:{}", folder.to_string_lossy()),
+        None => format!("tui@{host}:{}", dir.display()),
+    }
 }
 
 pub fn now_ms() -> u64 {
@@ -366,5 +384,24 @@ pub fn connect(board: &SharedBoard, sessions: &SharedSessions, mut client: Clien
         outbox,
         kick,
         task,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_outside_the_default_dir_is_named_by_its_folder() {
+        let default = Path::new("/home/u/.local/share/claude-tui/hubs");
+        assert_eq!(device_name("box", default, default), "tui@box");
+        assert_eq!(
+            device_name("box", Path::new("/tmp/run/hubs"), default),
+            "tui@box:run"
+        );
+        assert_eq!(
+            device_name("box", Path::new("/tmp/second"), default),
+            "tui@box:second"
+        );
     }
 }

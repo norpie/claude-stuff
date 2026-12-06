@@ -137,3 +137,22 @@ async fn the_screen_fits_80_columns() {
         assert!(line.chars().count() <= 80, "{line:?}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pair_modal_names_a_second_device_by_its_folder() {
+    for width in [80u16, 120] {
+        let (_first, dir, mut h) = two_hubs(width).await;
+        h.type_text("Hp");
+        wait_for(&mut h, "Pair a hub", true).await;
+        let screen = h.screen();
+        eprintln!("{width} columns:\n{screen}");
+        // The default tells this device from the user's own `tui@<host>`.
+        let folder = dir
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        assert!(screen.contains(&format!(":{folder}")), "{screen}");
+    }
+}

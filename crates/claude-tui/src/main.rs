@@ -39,7 +39,7 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         Some(Command::Pair { payload, name }) => {
             let _lock = hubs::lock_dir(&dir)?;
-            let name = name.unwrap_or_else(hubs::default_device_name);
+            let name = name.unwrap_or_else(|| hubs::default_device_name(&dir));
             let client = hubs::pair(&dir, &payload, &name).await?;
             println!("paired as {name} with {}", client.credentials().machine);
         }
