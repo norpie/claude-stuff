@@ -191,7 +191,6 @@ pub struct Starter {
     /// A folder being made, waiting for the hub's word.
     creating: Arc<Mutex<Option<Want>>>,
     counter: Arc<AtomicU64>,
-    size: Signal<(u16, u16)>,
     /// One per stage: the arms of the screen are rebuilt as the stage changes.
     wrap_hub: NodeRef,
     wrap_root: NodeRef,
@@ -230,7 +229,6 @@ impl Starter {
             toasted: Arc::new(Mutex::new(Vec::new())),
             creating: Arc::new(Mutex::new(None)),
             counter: Arc::new(AtomicU64::new(0)),
-            size: state((0, 0)),
             wrap_hub: node_ref(),
             wrap_root: node_ref(),
             wrap_browse: node_ref(),
@@ -926,7 +924,6 @@ impl Starter {
 
     /// The hub or root list of a stage, in its own wrapper.
     fn list_view(&self, wrap: NodeRef) -> View {
-        let size = self.size;
         on_mount(move || nav::focus_wrapped(wrap));
         let handle = {
             let this = self.clone();
@@ -941,7 +938,6 @@ impl Starter {
             box {
                 ref: wrap,
                 style: grow(),
-                on_size_change: move |ev| size.set((ev.width, ev.height)),
                 List {
                     count: count.get(),
                     render: move |i: usize| {

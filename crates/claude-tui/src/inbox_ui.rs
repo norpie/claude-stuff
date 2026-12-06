@@ -70,7 +70,6 @@ pub struct Inbox {
     session: Session,
     pub open: Signal<bool>,
     selected: Signal<usize>,
-    size: Signal<(u16, u16)>,
     wrap: NodeRef,
 }
 
@@ -81,7 +80,6 @@ impl Inbox {
             session,
             open: state(false),
             selected: state(0),
-            size: state((0, 0)),
             wrap: node_ref(),
         }
     }
@@ -132,7 +130,6 @@ impl Inbox {
 
     pub fn view(&self) -> View {
         let this = self.clone();
-        let size = self.size;
         let facts = {
             let this = this.clone();
             derived(move || {
@@ -164,7 +161,6 @@ impl Inbox {
                 box {
                     ref: wrap,
                     style: area(),
-                    on_size_change: move |ev| size.set((ev.width, ev.height)),
                     Table {
                         columns: columns(),
                         count: count.get(),

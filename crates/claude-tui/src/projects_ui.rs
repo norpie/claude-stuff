@@ -110,7 +110,6 @@ pub struct Projects {
     pub open: Signal<bool>,
     past: Signal<Option<Picked>>,
     sel: Signal<usize>,
-    size: Signal<(u16, u16)>,
     wrap: NodeRef,
     wrap_past: NodeRef,
 }
@@ -132,7 +131,6 @@ impl Projects {
             open: state(false),
             past: state(None),
             sel: state(0),
-            size: state((0, 0)),
             wrap: node_ref(),
             wrap_past: node_ref(),
         };
@@ -460,7 +458,6 @@ impl Projects {
 
     fn projects_table(&self) -> View {
         let wrap = self.wrap;
-        let size = self.size;
         on_mount(move || nav::focus_wrapped(wrap));
         let handle = {
             let this = self.clone();
@@ -479,7 +476,6 @@ impl Projects {
             box {
                 ref: wrap,
                 style: grow(),
-                on_size_change: move |ev| size.set((ev.width, ev.height)),
             Table {
                 columns: project_columns(multi.get()),
                 count: count.get(),
@@ -498,7 +494,6 @@ impl Projects {
 
     fn pasts_table(&self) -> View {
         let wrap = self.wrap_past;
-        let size = self.size;
         on_mount(move || nav::focus_wrapped(wrap));
         let handle = {
             let this = self.clone();
@@ -513,7 +508,6 @@ impl Projects {
             box {
                 ref: wrap,
                 style: grow(),
-                on_size_change: move |ev| size.set((ev.width, ev.height)),
             Table {
                 columns: past_columns(),
                 count: count.get(),
