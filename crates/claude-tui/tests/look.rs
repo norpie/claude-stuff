@@ -610,3 +610,24 @@ async fn a_long_transcript_fills_and_scrolls_quickly() {
     );
     assert!(worst < Duration::from_millis(100), "{worst:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_prompt_box_lines_up_with_the_cards_above_it() {
+    for width in [80u16, 120] {
+        let (_hub, _dir, mut h) = open_session(width).await;
+        let screen = h.screen();
+        let (you, _) = h.find_text("You").unwrap();
+        let (place, _) = h.find_text("Message the session").unwrap();
+        let (fact, _) = h.find_text("main · idle").unwrap();
+        let (_, you_y) = h.find_text("You").unwrap();
+        let (_, place_y) = h.find_text("Message the session").unwrap();
+        let bar = |h: &mut Harness, y: i32| (0..40).find(|&x| h.cell(x, y).unwrap().text == "┃");
+        let (card_bar, prompt_bar) = (bar(&mut h, you_y), bar(&mut h, place_y));
+        eprintln!(
+            "{width} columns: card bar {card_bar:?}, You {you}, prompt bar {prompt_bar:?}, placeholder {place}, footer fact {fact}\n{screen}"
+        );
+        assert_eq!(card_bar, prompt_bar, "bars:\n{screen}");
+        assert_eq!(you, place, "You and the placeholder:\n{screen}");
+        assert_eq!(you, fact, "You and the footer's first fact:\n{screen}");
+    }
+}

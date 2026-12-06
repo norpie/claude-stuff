@@ -476,7 +476,7 @@ async fn a_prompt_is_a_card_a_reply_is_plain_markdown_and_the_bar_follows_focus(
     assert_eq!(fill(&mut h, x, y), fill(&mut h, x, y - 1), "fill row above");
     assert_eq!(fill(&mut h, x, y), fill(&mut h, x, y + 1), "fill row below");
     assert_eq!(
-        fill(&mut h, x - 2, y),
+        fill(&mut h, x - 1, y),
         fill(&mut h, x, y),
         "text 2 cells in"
     );

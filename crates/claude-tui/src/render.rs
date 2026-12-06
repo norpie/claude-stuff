@@ -353,7 +353,7 @@ fn question_lines(questions: &[Question], answers: Option<&Answers>, width: usiz
 
 /// Cells a reply is indented to line up with a prompt's text: the prompt's fill starts at the
 /// item's left edge and its text two cells in.
-pub const INDENT: usize = 2;
+pub const INDENT: usize = 1;
 
 fn card_style() -> SpanStyle {
     plain().background(Color::var("--card"))
@@ -813,7 +813,7 @@ mod tests {
     #[test]
     fn a_reply_is_markdown_indented_to_the_prompts_text() {
         let lines = item_lines(&reply("# Title\n\nsome **bold** words"), 40, false, &utc());
-        assert_eq!(text_of(&lines), ["  Title", "  ", "  some bold words"]);
+        assert_eq!(text_of(&lines), [" Title", " ", " some bold words"]);
         assert!(lines[0][1].style.bold, "{:?}", lines[0]);
         assert!(lines[2].iter().any(|s| s.style.bold && s.text == "bold"));
         assert!(!lines.iter().any(is_card));
@@ -850,8 +850,8 @@ mod tests {
         let text = text_of(&lines);
         assert_eq!(text.len(), 4);
         assert_eq!(text[0], " ".repeat(40));
-        assert_eq!(text[1].trim_end(), "  You · from phone  13:05");
-        assert_eq!(text[2].trim_end(), "  hello there");
+        assert_eq!(text[1].trim_end(), " You · from phone  13:05");
+        assert_eq!(text[2].trim_end(), " hello there");
         assert_eq!(text[3], " ".repeat(40));
         assert!(lines.iter().all(is_filled), "{lines:?}");
         assert!(lines.iter().all(|l| line_width(l) == 40));
@@ -878,9 +878,9 @@ mod tests {
         // Closed, it is its header row alone; open, the card with the text under it.
         let closed = text_of(&item_lines(&item, 40, false, &utc()));
         assert_eq!(closed.len(), 1);
-        assert_eq!(closed[0].trim_end(), "  coder · Build  00:00");
+        assert_eq!(closed[0].trim_end(), " coder · Build  00:00");
         let open = text_of(&item_lines(&item, 40, true, &utc()));
-        assert_eq!(open[1].trim_end(), "  coder · Build  00:00");
+        assert_eq!(open[1].trim_end(), " coder · Build  00:00");
         assert!(open.iter().any(|l| l.contains("do it")), "{open:?}");
     }
 
@@ -904,11 +904,11 @@ mod tests {
         ];
         assert_eq!(
             text_of(&run_lines(&tools, true, 80))[0],
-            "  ▾ 3 tool calls · Bash ×2 · Write ×1"
+            " ▾ 3 tool calls · Bash ×2 · Write ×1"
         );
         assert_eq!(
             text_of(&run_lines(&tools, false, 80))[0],
-            "  ▸ ◌ 3 tool calls · Bash ×2 · Write ×1"
+            " ▸ ◌ 3 tool calls · Bash ×2 · Write ×1"
         );
         assert!(text_of(&run_lines(&tools, false, 20))[0].ends_with('…'));
     }
@@ -918,21 +918,21 @@ mod tests {
         let item = tool(ToolState::Ok, Some("fn main() {}"));
         assert_eq!(
             text_of(&item_lines(&item, 40, false, &utc())),
-            ["  ✓ Read  src/main.rs"]
+            [" ✓ Read  src/main.rs"]
         );
         let open = text_of(&item_lines(&item, 40, true, &utc()));
-        assert_eq!(open[0], "  ✓ Read  src/main.rs");
-        assert!(open.contains(&"  Input".to_string()));
-        assert!(open.contains(&"  Output".to_string()));
-        assert!(open.iter().any(|l| l.trim_end() == "    fn main() {}"));
+        assert_eq!(open[0], " ✓ Read  src/main.rs");
+        assert!(open.contains(&" Input".to_string()));
+        assert!(open.contains(&" Output".to_string()));
+        assert!(open.iter().any(|l| l.trim_end() == "   fn main() {}"));
         let none = text_of(&item_lines(
             &tool(ToolState::Running, None),
             40,
             true,
             &utc(),
         ));
-        assert_eq!(none[0], "  ◌ Read  src/main.rs  running");
-        assert!(none.contains(&"  No result yet.".to_string()));
+        assert_eq!(none[0], " ◌ Read  src/main.rs  running");
+        assert!(none.contains(&" No result yet.".to_string()));
         let empty = text_of(&item_lines(
             &tool(ToolState::Ok, Some("")),
             40,
@@ -946,10 +946,10 @@ mod tests {
     fn a_failed_tool_is_marked_and_cuts_its_target_to_fit() {
         let item = tool(ToolState::Failed, Some("boom"));
         let lines = item_lines(&item, 40, false, &utc());
-        assert_eq!(text_of(&lines), ["  ✗ Read  src/main.rs  failed"]);
+        assert_eq!(text_of(&lines), [" ✗ Read  src/main.rs  failed"]);
         assert_eq!(lines[0][1].style, destructive());
         let narrow = text_of(&item_lines(&item, 22, false, &utc()));
-        assert_eq!(narrow, ["  ✗ Read  src…  failed"]);
+        assert_eq!(narrow, [" ✗ Read  src/…  failed"]);
         assert_eq!(line_width(&item_lines(&item, 22, false, &utc())[0]), 22);
     }
 
@@ -967,7 +967,7 @@ mod tests {
         };
         assert_eq!(
             text_of(&item_lines(&item, 40, false, &utc())),
-            ["  Explore  Find it  done", "  Found it"]
+            [" Explore  Find it  done", " Found it"]
         );
     }
 
@@ -997,12 +997,7 @@ mod tests {
         let lines = item_lines(&item, 60, false, &utc());
         assert_eq!(
             text_of(&lines),
-            [
-                "  Pick",
-                "  Which?",
-                "  • A — first",
-                "  Open: Enter to answer"
-            ]
+            [" Pick", " Which?", " • A — first", " Open: Enter to answer"]
         );
         assert_eq!(lines[3][1].style, warning());
     }
@@ -1036,12 +1031,12 @@ mod tests {
         assert_eq!(
             text_of(&item_lines(&item, 60, false, &utc())),
             [
-                "  Colour?",
-                "  → Red",
-                "  Size?",
-                "  → S, M",
-                "  Answered · from phone",
-                "  Sent"
+                " Colour?",
+                " → Red",
+                " Size?",
+                " → S, M",
+                " Answered · from phone",
+                " Sent"
             ]
         );
     }
@@ -1086,10 +1081,10 @@ mod tests {
             text,
             [
                 "",
-                "  Prompt from phone  00:00",
-                "  go",
+                " Prompt from phone  00:00",
+                " go",
                 "",
-                "  Refused · the session has ended"
+                " Refused · the session has ended"
             ]
         );
         assert!(lines[..4].iter().all(is_filled));

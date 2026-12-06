@@ -732,7 +732,7 @@ mod tests {
         assert_eq!(v.sel(), Some("n4"));
         let t = v.screen();
         assert_eq!(t.len(), 6);
-        assert_eq!(t[5], "  n4 line 1");
+        assert_eq!(t[5], " n4 line 1");
         assert_eq!(t[3], "");
     }
 
@@ -754,7 +754,7 @@ mod tests {
         assert!(v.following());
         assert_eq!(v.off, v.pane.total_lines() - 6);
         assert_eq!(v.sel(), Some("n5"));
-        assert_eq!(v.screen().last().unwrap(), "  n5 line 2");
+        assert_eq!(v.screen().last().unwrap(), " n5 line 2");
     }
 
     #[test]
@@ -847,7 +847,7 @@ mod tests {
         // Near the end the view can't scroll further: the item is still on screen.
         v.off = v.pane.select_id("n9", 6).unwrap();
         assert_eq!(v.off, v.pane.total_lines() - 6);
-        assert_eq!(v.screen().last().unwrap(), "  n9 line 1");
+        assert_eq!(v.screen().last().unwrap(), " n9 line 1");
     }
 
     #[test]
