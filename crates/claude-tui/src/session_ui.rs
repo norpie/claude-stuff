@@ -27,7 +27,7 @@ use tuidom_ui::{
 };
 
 use crate::answer::AnswerForm;
-use crate::footer::{Hint, fit_footer};
+use crate::footer::{Hint, fit_footer, fit_ranked};
 use crate::hubs::{self, Links, SharedSessions};
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
@@ -1589,26 +1589,35 @@ impl Session {
 }
 
 /// The sidebar's facts under the title: the project unless it is the title, the branch when
-/// there is one, the machine and the state, which is a warning while it waits on the user.
+/// there is one, the machine and the state, which is a warning while it waits on the user. They
+/// are fitted to the sidebar: the branch gives way first, then the project, the machine and
+/// `watched`; the state stays.
 fn head_facts_of(h: &Head) -> Vec<Fact> {
-    let mut facts = Vec::new();
+    // Each fact with its rank, lower kept longer.
+    let mut ranked = Vec::new();
     if h.name.is_some() {
-        facts.push(Fact::new(h.project.clone()));
+        ranked.push((Fact::new(h.project.clone()), 3));
     }
     if let Some(branch) = &h.branch {
-        facts.push(Fact::new(branch.clone()));
+        ranked.push((Fact::new(branch.clone()), 4));
     }
-    facts.push(Fact::new(h.machine.clone()));
+    ranked.push((Fact::new(h.machine.clone()), 2));
     if h.watched {
-        facts.push(Fact::new("watched"));
+        ranked.push((Fact::new("watched"), 1));
     }
     let state = Fact::new(state_word(h.state));
-    facts.push(if h.state == crate::board::State::Waiting {
-        state.tone(LabelTone::Warning)
-    } else {
-        state
-    });
-    facts
+    ranked.push((
+        if h.state == crate::board::State::Waiting {
+            state.tone(LabelTone::Warning)
+        } else {
+            state
+        },
+        0,
+    ));
+    let mut ranks: Vec<usize> = (0..ranked.len()).collect();
+    ranks.sort_by_key(|&i| ranked[i].1);
+    let facts: Vec<Fact> = ranked.into_iter().map(|(fact, _)| fact).collect();
+    fit_ranked(&facts, &ranks, TREE_WIDTH)
 }
 
 /// The tree's id for a row: `main` or the agent's id.
@@ -1929,6 +1938,25 @@ mod tests {
             texts(&head_facts_of(&h)),
             ["main", "jupiter", "watched", "idle"]
         );
+    }
+
+    #[test]
+    fn a_long_branch_gives_way_to_the_state() {
+        let facts = head_facts_of(&head(
+            None,
+            Some("worktree-a-very-long-branch"),
+            State::Waiting,
+        ));
+        assert_eq!(texts(&facts), ["worktree-a-very…", "jupiter", "waiting"]);
+        let mut h = head(
+            Some("Fix it"),
+            Some("worktree-a-long-branch"),
+            State::Waiting,
+        );
+        h.watched = true;
+        let facts = head_facts_of(&h);
+        assert_eq!(texts(&facts), ["alpha", "jupiter", "watched", "waiting"]);
+        assert_eq!(facts.last().map(|f| f.tone), Some(LabelTone::Warning));
     }
 
     #[test]

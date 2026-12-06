@@ -1,5 +1,5 @@
 //! What a footer row keeps when the width is short: the best-ranked key hints, then as much of
-//! the left facts as is left. Pure.
+//! the left facts as is left. Also a fact line fitted by rank. Pure.
 
 use tuidom_components::Fact;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -13,6 +13,8 @@ const GAP: usize = 2;
 const SEPARATOR: usize = 3;
 /// The hints kept however short the row is.
 const ALWAYS: usize = 2;
+/// A ranked fact cut shorter than this is left out instead.
+const LEAST_FACT: usize = 6;
 
 fn hint_width((key, label): &Hint) -> usize {
     key.width() + 1 + label.width()
@@ -71,6 +73,33 @@ pub fn fit_facts(facts: &[Fact], room: usize) -> Vec<Fact> {
         *first = Fact::new(cut(&first.text, room)).tone(first.tone);
     }
     facts
+}
+
+/// The facts that fit `room`, in their order. `ranks` lists every index best first; the worst
+/// ranked is cut with `…`, or left out when that would leave it under six cells, then the next
+/// worst, until the rest fit. The best is cut, never left out.
+pub fn fit_ranked(facts: &[Fact], ranks: &[usize], room: usize) -> Vec<Fact> {
+    let mut kept: Vec<Option<Fact>> = facts.iter().cloned().map(Some).collect();
+    let width = |kept: &[Option<Fact>]| {
+        let facts: Vec<Fact> = kept.iter().flatten().cloned().collect();
+        facts_width(&facts)
+    };
+    for (n, &i) in ranks.iter().enumerate().rev() {
+        let over = width(&kept).saturating_sub(room);
+        if over == 0 {
+            break;
+        }
+        let Some(fact) = kept[i].as_ref() else {
+            continue;
+        };
+        let left = fact_width(fact).saturating_sub(over);
+        kept[i] = if n == 0 || left >= LEAST_FACT {
+            Some(Fact::new(cut(&fact.text, left)).tone(fact.tone))
+        } else {
+            None
+        };
+    }
+    kept.into_iter().flatten().collect()
 }
 
 /// `text` in at most `room` cells, ending in `…` when some of it went.
@@ -176,6 +205,33 @@ mod tests {
         assert_eq!(texts(&fit_facts(&facts, 20)), ["following"]);
         assert_eq!(texts(&fit_facts(&facts, 6)), ["follo…"]);
         assert_eq!(texts(&fit_facts(&facts, 0)), [""]);
+    }
+
+    #[test]
+    fn ranked_facts_are_cut_then_left_out_worst_first() {
+        let facts = [
+            Fact::new("claude"),
+            Fact::new("worktree-tui-s6-look"),
+            Fact::new("jupiter"),
+            Fact::new("watched"),
+            Fact::new("waiting"),
+        ];
+        let ranks = [4, 3, 2, 0, 1];
+        // 6 + 20 + 7 + 7 + 7 and four separators: 59
+        assert_eq!(fit_ranked(&facts, &ranks, 59).len(), 5);
+        assert_eq!(
+            texts(&fit_ranked(&facts, &ranks, 50)),
+            ["claude", "worktree-t…", "jupiter", "watched", "waiting"]
+        );
+        assert_eq!(
+            texts(&fit_ranked(&facts, &ranks, 36)),
+            ["claude", "jupiter", "watched", "waiting"]
+        );
+        assert_eq!(
+            texts(&fit_ranked(&facts, &ranks, 20)),
+            ["watched", "waiting"]
+        );
+        assert_eq!(texts(&fit_ranked(&facts, &ranks, 5)), ["wait…"]);
     }
 
     #[test]

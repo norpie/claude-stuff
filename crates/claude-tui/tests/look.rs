@@ -225,6 +225,38 @@ async fn the_place_stays_whole_with_the_box_focused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_sidebar_keeps_the_state_beside_a_long_branch() {
+    for width in [80u16, 120] {
+        let hub = common::start("testbox").await;
+        hub.hello_runs_commands("s1", "/work/alpha", "worktree-a-very-long-branch-name")
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        pair_with(dir.path(), &hub).await;
+        let mut h = mount(dir.path(), width);
+        wait_for(&mut h, "alpha", true).await;
+        h.press(KeyCode::Enter);
+        wait_for(&mut h, "Message the session", true).await;
+        let screen = h.screen();
+        let facts: String = screen
+            .lines()
+            .find(|l| l.contains("testbox"))
+            .unwrap_or_else(|| panic!("{screen}"))
+            .chars()
+            .take(40)
+            .collect();
+        eprintln!("{width} columns: {facts:?}");
+        let facts = facts.trim();
+        assert!(
+            ["idle", "away", "busy", "waiting"]
+                .iter()
+                .any(|s| facts.ends_with(s)),
+            "no state: {facts:?}\n{screen}"
+        );
+        assert!(facts.starts_with("worktree-a-"), "{facts:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_boards_footer_fits_at_80_columns() {
     let hub = common::start("testbox").await;
     hub.hello_runs_commands("s1", "/work/alpha", "main").await;
