@@ -35,4 +35,29 @@ A worker may do this alone without a coder if it judges the steps small.
 
 ## Steps
 
+Each step ends with its tests passing (`cargo nextest run -p claude-tui`) and lint clean, then a commit.
+
+1. Items 10 and 8, `src/footer.rs`, `tests/look.rs`: measure facts and hints with `unicode-width` (as
+   tuidom's layout does), cutting by cell; when the first fact doesn't fit beside the two best hints, keep
+   one hint and the fact whole. Unit tests (a wide-glyph fact, the one-hint case) and a look test with the
+   box focused at 80 and 120 columns: the place fact whole.
+2. Item 1, `src/footer.rs` (a ranked fit), `src/session_ui.rs` (`head_facts_of` fitted to the sidebar's
+   room), test in `tests/look.rs`: a long branch at 80 and 120 columns still shows the state.
+3. Items 2 and 3, `src/usage_text.rs`, `src/usage_ui.rs`, `tests/usage.rs`: no `by <machine>` when it is
+   the account line's own machine; the blank row before `Sessions by share` (check the cause first: the
+   blocks' `each` key is `{block:?}`, so two `Gap`s share one key). Test at 80 and 120.
+4. Item 4, `src/sessions.rs` or `src/queue_ui.rs`, `tests/queue.rs`: the queue's project named as the
+   board and notifications name it (`board::project_name` over the item's path), after reading what
+   `claude-transcript`'s `queue.rs` and the hub's `QueueProject::of` do. Test with a worktree path.
+5. Items 5 and 6, `src/hubs.rs`, `src/hubs_ui.rs`, `src/main.rs`, `tests/hubs_screen.rs`: the default
+   device name names the hubs dir when it isn't the default one; the Hubs table's columns fit 76 cells (80
+   less the column's padding). Test at 80 and 120.
+6. Item 7, `src/git_ui.rs` (`lane_text`), its unit tests and `tests/git.rs` if it shows there: a node whose
+   line goes down-left into the next lane draws `╱` between them, not `├─●`.
+7. Item 9, `src/slash_menu.rs`, maybe `src/session_ui.rs`, `tests/look.rs`: measure where the rows end
+   against the box (text and highlight cells), then make the list's rows reach the box's right edge.
+8. `docs/code.md` for what changed; final checks: lint, workspace tests three times, the five nix packages.
+
+Built by me, without a coder: each step is a small change in one or two files, and the brief allows it.
+
 ## Findings
