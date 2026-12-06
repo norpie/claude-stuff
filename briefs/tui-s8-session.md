@@ -217,3 +217,9 @@ run after step 8, and write the tuidom ISSUES entries.
   `◌` is a `Spinner`. Workspace 1075/1075 (coder's run). A first version with two `if`s in the per-line
   `each` timed `look::the_place_stays_whole_with_the_box_focused` out at 120 s; the choice moved out of
   the per-line loop and it runs in about 35 s (to compare with the base in step 8).
+- 23:55 Step 6 landed on the branch (93bfd57): runs of two or more tool calls are one entry
+  (`▸ 3 tool calls · Bash ×2 · Read ×1`), open while trailing, their calls their own entries two cells in
+  when open, the user's choice kept by run id, a Spinner in a closed run's header while a call runs; an
+  agent's message is a card headed `worker · TextArea vim mode  01:00`, closed to that row; one `on_click`
+  per item selects and toggles. Workspace 1082/1082 (coder's run); the slow look test 35 s, unchanged. A
+  lone call stays a plain call. The run's entry holds a `Notice` item with the run id internally.
