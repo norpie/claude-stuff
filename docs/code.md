@@ -341,7 +341,8 @@
     `inbox` (`InboxRow`, oldest first), `question_count`, `open_question`, `sent`, `cleared_to`, `ask`/`request`
     (id-less requests through `Requests`), `start`/`starts`. Per hub also its machine, features and device id
     (from `Welcome`/`Snapshot`), the review queue (`claude_transcript::queue::HubQueue`), the standing
-    notifications (`notices::Notices`), the last usage `Reading` and the watched sessions: `queue_view`,
+    notifications (`notices::Notices`), the last usage `Reading` and the watched sessions: `queue_view` (each
+    item's project named by `board::project_name` over its path, as the board and notifications name it),
     `queue_mark`/`queue_answer` (mark pending, return the message to send), `notices` (`NoticeRow`, only those for
     this device), `usage_view`, `spend_rows` (`SpendRow`, by total share), `figures` (a conversation's context and
     spend for the sidebar), `watched`, `features`, `forget_hub`. `look` names the session on screen: a non-question
@@ -371,9 +372,11 @@
     description and its origin as the hint, every hint cut with `…` or padded to one width so the list is
     the box's width and the hints start in one column; `Suggestions` right-aligns hints and has no width
     limit, tuidom ISSUES). tuidom's `Suggestions` ranks them.
-  - `src/footer.rs`: pure; `fit_footer(facts, hints, ranks, width)`: the best-ranked key hints that fit (at
-    least two), drawn in their order, and the left facts dropped from the end, then cut with `…`, for the
-    room left (`StatusBar` doesn't fit its content, tuidom ISSUES).
+  - `src/footer.rs`: pure, measured in cells (`unicode-width`, as tuidom lays text out); `fit_footer(facts,
+    hints, ranks, width)`: the best-ranked key hints that fit (at least two, or one when two would cut the
+    first fact), drawn in their order, and the left facts dropped from the end, then cut with `…`, for the
+    room left (`StatusBar` doesn't fit its content, tuidom ISSUES). `fit_ranked(facts, ranks, room)`: a fact
+    line fitted by rank, the worst cut or left out first (the session sidebar's).
   - `src/prompt_ui.rs`: `PromptBox`: the box's text, a draft per hub, session and agent (`switch`), `send_text`
     (a prompt, or a note on an agent) and `act` (any action: `sending_command`, `Links::send`, `command_not_sent`;
     ids `tui-<ms>-<n>`; a send that can't go sets `error`, shown as the `TextArea`'s error until the next edit),
@@ -409,7 +412,8 @@
     review opens the queue item.
   - `src/git_ui.rs`: the git view (`GitScreen`; `L` in a session, palette `Git log and changes`) of the session's
     or the shown agent's folder: `Tabs` Log/Changes, a commit, a file's diff; Esc one level back, `r` reload. The
-    log is a `Table` with `lane_text` (one row of glyphs a commit from `GraphRow`), paged (`PAGE`, 200; the next
+    log is a `Table` with `lane_text` (one row of glyphs a commit from `GraphRow`; a commit's line into the
+    lane on its left is a `╱`), paged (`PAGE`, 200; the next
     page when the selection is within a screen of the end, tuidom has no reached-the-end signal); the diff is a
     `CodeView` without numbers whose spans carry the old and new numbers (`diff_spans`). Requests through
     `Want::Git*`; refusals in words (`reason_text`).
@@ -419,7 +423,8 @@
   - `src/usage_ui.rs`: the usage screen (`UsageScreen`; `U`, palette `Usage`) in a `Scrollable`: per account each
     limit's `ProgressBar` and words, the hubs' roles, a `Table` of sessions by share.
   - `src/hubs_ui.rs`: the hubs screen (`HubsScreen`; `H`, palette `Hubs`): a `Table` (machine, status, addresses,
-    device id); `p` pairs from a code in a `Modal` (`hubs::pair`, `connect`, `Links::add`), `x` removes behind a
+    device id; `columns(width)`, the status taking the room left); `p` pairs (default name
+    `hubs::default_device_name(dir)`: `tui@<host>`, or `tui@<host>:<folder>` outside the default dir) from a code in a `Modal` (`hubs::pair`, `connect`, `Links::add`), `x` removes behind a
     `ConfirmDialog` (link stopped, credentials file deleted, `Board::remove_hub`, `Sessions::forget_hub`; the hub
     keeps the device until revoked), `r` reconnects.
   - `src/render.rs`: pure; an `Item` as styled lines at a width (`item_lines(item, width, expanded, tz)`, every
@@ -448,7 +453,7 @@
     `root_paged(dir, page)` sets the git log's page size (tests). The root key handler leaves every key to an open dialog or modal (only `y`/`n` on the
     confirmation), then the prompt box, then the screen's own `key`.
   - `src/session_ui.rs`: the session screen (`Session`): a sidebar on `--card` (the session's name, a `FactLine`
-    of project, branch, machine and state, `Agents` and the agent `Tree`: ids `main` and agent ids, kept
+    of project, branch, machine and state fitted to its width so the state stays, `Agents` and the agent `Tree`: ids `main` and agent ids, kept
     expanded, ended agents muted; its `selected` and `agent` follow each other), and the main column: the
     transcript pane (the focusable box is a tuidom scroll container: a keyed `each` over the pane's
     rows by `id:version`, each item a column of one-row lines with its gutter as one style binding (an
