@@ -227,3 +227,55 @@ diff and check, file tuidom's gaps, keep the notes and do step 8's runs.
   but before beta's row, so `x` asked about alpha; it now waits for both rows (3ea8b1c), 278/278 three times.
   The nix build of `claude-tui` failed: its build sandbox has no `git` for `tests/git.rs`; `git` added to
   `nativeCheckInputs` as the hub's package has it (5d6d7c3, with the lead's yes).
+- 02:36 Real run on jupiter (captures in `/tmp/tui-s6-run/cap/`). Device `tui-s6` (53336b3d) paired with the real
+  hub into `/tmp/tui-s6-run/hubs`; a temp hub (`claude-hub serve` on 127.0.0.1, machine `s6temp`) paired from the
+  Hubs screen's `p` (`hubs-paired.txt`); a private tmux server `-L tui-s6`. Real hub, read only: the board with
+  `3 to review` (`board.txt`), the usage screen with the real limits, forecasts and sessions by share
+  (`usage.txt`), no notifications for this device (`notices-real.txt`); none of the user's sessions opened. On
+  the temp hub with a scratch session (`/mod/hello` from my worktree): `s` on a done item, `s` then `d` on an
+  action, a decision answered `left`, whose prompt reached the session's poll; a review notification opens its
+  queue item; Enter on a notify opens the session and its `Opened` withdrew it (`notices-after.txt`); `w` shows
+  `watched` and `w` again clears it (`unwatch.txt`); git: the log of this worktree (`vcs-log.txt`), paging,
+  a commit's files (`vcs-commit.txt`), a file's diff with old/new numbers (`vcs-diff.txt`), Changes on a clean
+  tree says `Nothing changed` (`vcs-changes.txt`); the temp hub removed from the Hubs screen behind the
+  confirm, its credentials file gone (`hubs-remove-confirm.txt`, `hubs-removed.txt`). No error or panic in either
+  TUI log.
+- 02:40 Found in the run: pressing `G` past the first 200 commits loaded the next page (hub log: one `git log`
+  per page) but left the view at the top with the selection out of sight. Cause, in tuidom: a `match` on a
+  `Derived` rebuilds its branch whenever the derived's inputs change, even when its value doesn't (a `Derived`
+  has no `PartialEq` to compare with), and the rebuilt `Table` starts scrolled to the top. The log's
+  `match message.get()` read the log's revision, so each page rebuilt the table. Probe (a throwaway test,
+  removed): `derived(move || { rev.get(); true })` under a `match` built its arm 1 then 3 times over two
+  `rev.set`s; a plain signal set to the same value built it once. Docs (`reactive-ui.md`, "Derived values")
+  say the opposite. Filed in tuidom's ISSUES.md ("A `match` on a derived rebuilds its branch…", uncommitted
+  there); the lead agreed the interim.
+- 02:44 Interim: `memo::settled` (a signal written by an effect; `Signal::set` skips equal values), one place to
+  remove when tuidom compares. Used for the git screen's message and loaded scrutinees (57be583, with
+  `git::the_selection_stays_in_view_while_pages_come_in`, which fails without it: the selected row out of view
+  after the second page), and swept through the other screens whose scrutinees read the store's revision, so a
+  hub update no longer rebuilds them (77c2fd8): the queue, hubs, inbox, notifications, usage and board tables
+  (`count > 0`), the projects screen, the screen switch in `ui.rs`, and the queue's answer form (its `it`, which
+  would have rebuilt the form, and its focus, on any hub event while answering). Left on `derived`: scrutinees
+  that read only plain signals. 281/281 `claude-tui`. Rerun live: `G` three times keeps the selected row in view
+  across pages (`vcs-paged.txt`).
+- Cleanup: tmux server `-L tui-s6` killed; temp hub (pid 2016423) stopped; device `tui-s6` revoked on the real
+  hub (`claude-hub clients` shows only the phone, `tui@jupiter` and `tui@mars`); the real hub's credentials file
+  in `/tmp/tui-s6-run/hubs` deleted; `ps` shows nothing from `/tmp/tui-s6-run` or this worktree's `target/`. The
+  coder's worktree (`agent-ac7c15de95678426a`) is locked by its agent's process (pid 424938), so not removed;
+  its tip b06ab74 is on this branch.
+- Open:
+  - The sidebar's FactLine `worktree-tui-s6 · s6temp · watched · idle` is cut at the sidebar's width, so the
+    state can be lost on a long branch name.
+  - The usage account line names the machine twice (`jupiter  Read 1 min ago by jupiter`).
+  - No blank row between the usage screen's Hubs group and the `Sessions by share` heading.
+  - The queue's project name comes from `QueueProject` (the worktree folder, `agent-ae6c207…`), the
+    notifications' from `project_name` (`claude`); the board and notifications agree, the queue doesn't.
+  - The Hubs pair modal defaults the device name to `tui@<host>`, the user's own device's name; a second
+    device on the same machine has to be renamed by hand.
+  - At 80 columns the Hubs table's device column runs past the edge (tuidom's column widths).
+  - The graph is monochrome (tuidom: `Table` cells are plain text); a branch tip joining a lane below reads
+    `├─●`.
+  - Settings skipped: quiet hours hold Android posts only, and the TUI makes none.
+  - The `look` flake (`item_heights_match…`) found and fixed as a test race (fe6834f); not seen since.
+- 02:51 Final checks at 146b720 (`/tmp/tui-s6-abwork/final2.txt`): lint clean; workspace 1037/1037 three times;
+  the five nix packages build (claude-tui `/nix/store/g8n0ppnmlx80gfvm02x31kjm2ayafida-claude-tui-0.1.0`).
