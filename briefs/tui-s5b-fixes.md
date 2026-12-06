@@ -201,4 +201,15 @@ worker reviews each diff and check, files tuidom's gaps, does the runs (6) and k
   - Footer rows from the tests: at 80, `following  i message  s stop  ? keys` and `following  enter send
     esc leave`; at 120 all five hints show, and all three in the box.
   - 188/188 `claude-tui` tests on my branch.
+- 01:40 Step 3 done (ed7da43, fast-forwarded).
+  - `slash_menu::items_for(commands, query, box_width)` ranks with `Suggestions`' own
+    `fuzzy::rank`, cuts each first-line description with `…`, keeps the origin tag, and pads every hint to
+    one width so the list is the box's width. Measured with `unicode-width`. Below 8 cells there are no
+    hints.
+  - At 80 and 120 columns the descriptions start in one column, the list's left edge is the box's, and the
+    long ones end in `…`. The rows end 2 cells short of the box's right edge (the frame is counted 2 cells
+    wide), which I left as it is.
+  - Found on the way: a hang in six menu tests came from reading `query` (which reads `menu.with`) inside
+    `menu.with`, a nested read of one derived signal. The query is now read first.
+  - 192/192.
 
