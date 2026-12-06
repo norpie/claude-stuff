@@ -8,7 +8,7 @@
 
 ## Next
 
-- Your look at the queue and the git page on the S24.
+- Your look at the queue and the git page on the S24; the hub deploy (exit dialog); `tui`: stage 3's exit and stage 7, a day through it.
 - `global` stage 4 (tandem and keyboard, with you); `notify2` stage 4 once you've had notifications a while; `usage` stage 4's backtest (about 12-06); `desktop` stage 4 from your use.
 
 ## Milestones
