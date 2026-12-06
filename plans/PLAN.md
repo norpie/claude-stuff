@@ -202,3 +202,33 @@ and ask questions there whose answers come back into the session without blockin
 - Done: the lead-and-workers files from `workflow/` copied to the root (`AGENTS.md`, `STATUS.md`, `plans/`,
   `briefs/`, `.claude/agents/`, `/reflect`); a Rust dev shell in `flake.nix` with the toolchain pinned by
   `rust-toolchain.toml`; an empty workspace in `Cargo.toml` taking members from `crates/*`.
+
+## Later: to look into
+
+Ideas raised but not yet milestones. Each becomes one when it is taken up.
+
+- **A machine-wide resource queue** (raised 12-06). `workflow-lock` keeps its lock in the repo's git directory,
+  so it queues only that repo's sessions. On 12-06 a tui build here took the CPU while tandem ran timed
+  benchmarks in another repo on the same machine, and the benchmark results were thrown out. A benchmark needs
+  the whole machine quiet, while builds can run side by side, so the lock is shared/exclusive, not a mutex:
+  - one lock for the machine in `$XDG_RUNTIME_DIR/workflow-locks/quiet.lock`: builds and tests take it shared
+    (`flock -s`), benchmarks exclusive;
+  - a second turnstile lock so benchmarks go first: a benchmark holds the turnstile while it waits for the main
+    lock; a build takes the turnstile and lets it go at once before its shared lock, so once a benchmark waits
+    no new build starts;
+  - a queue runner (tandem's) takes it exclusive one job at a time and gives it back between jobs so waiting
+    builds get in;
+  - a file beside the lock says who holds it (repo, command, since when), for the wait message and the hub/TUI;
+  - builds take it without agents having to remember: a `cargo` wrapper in each flake's dev shell (covers the
+    user too, per flake), or a global PreToolUse hook on Bash that wraps `cargo`, `nix build`, `make` (every repo,
+    agents only; check that a hook can rewrite the command, not only refuse it);
+  - a backstop the lock can't give: the benchmark runner records CPU time spent outside its own cgroup during
+    each run (`/proc/stat`) and marks the run dirty above a threshold, which also catches the user's own use.
+  Lower-priority systemd slices for builds (`CPUWeight`) help a little but don't protect frame-pacing timing.
+- **The "waiting on its own background work" notice** (raised 12-06). When a worker ends its turn with a run in
+  the background, the lead is woken with "Agent … is waiting on its own background work". `LEAD.md` says to end
+  the turn without a word, but on 12-06 the lead wrote a paragraph repeating what it had said a minute before,
+  and each such wake reads the lead's whole context (about 154k tokens then). To look at: a rule of its own in
+  `LEAD.md` quoting the notice's exact text, not the tail of another bullet; whether a hook or setting can drop
+  or delay the notice; and the agent behind it, which had run 1h 12m, past the 45 minutes at which a worker
+  says `Waiting:` to the lead.
