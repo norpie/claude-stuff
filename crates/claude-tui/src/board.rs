@@ -343,6 +343,14 @@ pub(crate) fn finished(agent: &Agent) -> bool {
     agent.ended_ms.is_some() && agent.info.status != "waiting"
 }
 
+/// A finished agent that didn't complete. Its report's status, from the mod's own event, can come
+/// while the agent's listed status still says `running`, so either saying `completed` is enough.
+pub(crate) fn failed(agent: &Agent) -> bool {
+    finished(agent)
+        && agent.info.status != "completed"
+        && agent.report_status.as_deref() != Some("completed")
+}
+
 /// What a session is doing: `waiting` has an open question, `agents_busy` a running agent with a
 /// turn going.
 pub(crate) fn state_of(
@@ -846,5 +854,21 @@ mod tests {
         branch_only.name = None;
         assert_eq!(branch_only.label(), "main");
         assert_eq!(board.hub_count(), 1);
+    }
+
+    #[test]
+    fn an_agent_failed_unless_its_status_or_its_report_says_completed() {
+        let mut a = agent("a", 1, Some(2));
+        assert!(!failed(&a));
+        a.info.status = "running".into();
+        assert!(failed(&a));
+        a.report_status = Some("completed".into());
+        assert!(!failed(&a));
+        a.report_status = Some("failed".into());
+        assert!(failed(&a));
+        a.info.status = "killed".into();
+        a.report_status = None;
+        assert!(failed(&a));
+        assert!(!failed(&agent("b", 1, None)));
     }
 }

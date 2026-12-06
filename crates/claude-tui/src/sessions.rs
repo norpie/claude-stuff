@@ -818,7 +818,7 @@ fn walk<'a>(
             depth,
             busy: !ended && s.agent_busy.contains(&a.info.id),
             ended,
-            failed: ended && matches!(a.info.status.as_str(), "failed" | "killed"),
+            failed: crate::board::failed(a),
         });
         walk(s, children, Some(a.info.id.as_str()), depth + 1, seen, rows);
     }
