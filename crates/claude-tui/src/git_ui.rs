@@ -54,11 +54,15 @@ fn glyph(bits: u8) -> char {
 }
 
 /// A row's lanes as text: `●` for the commit, `│` for a lane that passes, corners and `─` where
-/// lanes join or part. Each lane takes two cells.
+/// lanes join or part. Each lane takes two cells. The commit's line into the lane just left of it
+/// is a `╱` between them, as `git log --graph` draws it: drawn as a corner it would merge with
+/// that lane's `│` into `├─●`, which reads as a lane parting there.
 pub fn lane_text(row: &GraphRow) -> String {
     let width = usize::from(row.width).max(usize::from(row.col) + 1);
+    let col = usize::from(row.col);
     let mut cells = vec![0u8; width];
     let mut joins = vec![false; width];
+    let mut slants = vec![false; width];
     let mut horizontal = |cells: &mut Vec<u8>, from: usize, to: usize| {
         let (lo, hi) = (from.min(to), from.max(to));
         cells[lo] |= RIGHT;
@@ -83,20 +87,24 @@ pub fn lane_text(row: &GraphRow) -> String {
         let (from, to) = (usize::from(seg.from), usize::from(seg.to));
         if from < width && to < width {
             cells[to] |= DOWN;
-            if from != to {
+            if from == col && to + 1 == col {
+                slants[to] = true;
+            } else if from != to {
                 horizontal(&mut cells, from, to);
             }
         }
     }
     let mut out = String::new();
     for k in 0..width {
-        out.push(if k == usize::from(row.col) {
-            '●'
-        } else {
-            glyph(cells[k])
-        });
+        out.push(if k == col { '●' } else { glyph(cells[k]) });
         if k + 1 < width {
-            out.push(if joins[k] { '─' } else { ' ' });
+            out.push(if slants[k] {
+                '╱'
+            } else if joins[k] {
+                '─'
+            } else {
+                ' '
+            });
         }
     }
     out
@@ -1210,7 +1218,7 @@ mod tests {
     #[test]
     fn a_branch_joins_the_main_line_at_its_fork() {
         let r = lanes(&[commit("x", &["a"]), commit("y", &["a"]), commit("a", &[])]);
-        assert_eq!(r, ["●", "├─●", "●"]);
+        assert_eq!(r, ["●", "│╱●", "●"]);
     }
 
     #[test]
@@ -1221,7 +1229,7 @@ mod tests {
             commit("f", &["a"]),
             commit("a", &[]),
         ]);
-        assert_eq!(r, ["●─╮", "● │", "├─●", "●"]);
+        assert_eq!(r, ["●─╮", "● │", "│╱●", "●"]);
     }
 
     #[test]

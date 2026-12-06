@@ -111,6 +111,11 @@ async fn the_log_shows_lanes_for_a_merge_and_its_branch() {
     }
     assert!(screen.contains("(main)"), "the branch label:\n{screen}");
     assert!(screen.contains("●─╮"), "the merge opens a lane:\n{screen}");
+    let branch = screen.lines().find(|l| l.contains("feature work")).unwrap();
+    assert!(
+        branch.contains("│╱●"),
+        "the branch joins its base:\n{screen}"
+    );
     assert!(screen.contains("Ann"), "{screen}");
 }
 
