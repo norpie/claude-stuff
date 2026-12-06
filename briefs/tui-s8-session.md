@@ -249,3 +249,15 @@ run after step 8, and write the tuidom ISSUES entries.
 - Seen, not changed: in the 30-cell left column with two hubs paired, the machine after each name leaves
   about 13 cells for the name (`Democracycra… jupiter`). Mouse clicks and copy on select weren't tried live
   (tmux can't send clicks); the headless tests click.
+- 01:15 The five nix builds at 2c93fdc built (claude-hub, claude-notify, claude-tui with its checks,
+  claude-usage, claude-workflow). The fix rechecked live with that binary: the `Plan` agent's report of
+  `failed` now draws red (`10-recheck.txt`).
+- 01:15 A slip on the real hub during that recheck: `G Enter` in the session list opened the list's last
+  row, one of the user's jupiter sessions (`Audio bug in running game`), not the scratch one. That sent
+  `Opened` for it, which withdraws the session's standing turn-end and notify notifications on every device
+  (questions and review items stay; the hub doesn't log what it withdrew). Earlier, `R` sent `QueueOpened`,
+  which moves the real queue's last-opened time. Nothing marked, answered, sent or closed.
+- Cleanup: tmux server `-L tui-s8` killed; temp hub (pid 2285131) stopped; device `tui-s8` revoked on the
+  real hub (`claude-hub clients`: phone, `tui@jupiter`, `tui@mars`); the credentials, the temp hub's state
+  and the transcript copy in `/tmp/tui-s8-run` deleted (captures and the nix result links kept); `ps`
+  shows nothing from `/tmp/tui-s8-run` or this worktree.
