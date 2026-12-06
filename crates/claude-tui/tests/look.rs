@@ -415,7 +415,9 @@ async fn item_heights_match_the_model_before_and_after_a_tool_expands() {
         ]),
     )
     .await;
-    wait_for(&mut h, "notes.txt", true).await;
+    // The tool's result row can land after its call: wait for both, or the screens compared below
+    // may straddle it.
+    wait_for(&mut h, "✓ Read", true).await;
     // The model puts the end where `G` scrolls to; the wheel goes as far as the layout does.
     // Both are the same screen when every item is as tall as its rows.
     let at_the_end = |h: &mut Harness| {
