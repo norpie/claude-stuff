@@ -175,3 +175,13 @@ diff and check, file tuidom's gaps, keep the notes and do step 8's runs.
   `Sessions::look`; a non-question notification for the looked-at session sends `Opened` again. 213/213
   `claude-tui`. Seen once by the coder and not again: `look::item_heights_match_the_model_before_and_after_a_tool_expands`
   failed in one fail-fast run (passed on rerun and a later full run); watched in the final runs.
+- 01:57 Step 3 done (4657774, fast-forwarded): `queue_ui.rs`: `Tabs` Unseen/Open/History over one `Table`, the
+  item `Modal` (`s` seen, `b` back, `d` done, `a` answer with a `RadioGroup` and `Other`, Ctrl-s sends since
+  the radio group takes Enter), refusals in the app's words, `QueueOpened` at most once a minute; `R`, palette,
+  board fact `N to review`. 11 headless tests (`tests/queue.rs`), 8 unit. Interim: the kind's tone colours the
+  whole row (cells are plain text, ISSUES). Not testable headless: a hub's refusal of a mark (covered in the
+  store's unit tests). The coder found Enter lost under load when `on_mount(focus_wrapped)` ran before the
+  table existed; fixed here, the same pattern in `inbox_ui.rs` goes in step 4.
+- The `look` flake (`item_heights_match_the_model_before_and_after_a_tool_expands`): the coder saw it fail in
+  3 of 6 full `claude-tui` runs, never alone. A/B running: `main` at a6e4263 (`/tmp/tui-s6-ab`) against
+  4657774 (`/tmp/tui-s6-abB`), four full runs each, alternating; logs in `/tmp/tui-s6-abwork/`.
