@@ -93,6 +93,45 @@ async fn the_box_touches_the_footer_and_keeps_its_bar_unfocused() {
     }
 }
 
+/// The last column at `y` drawn on another background than the screen's right edge.
+fn last_filled(h: &mut Harness, y: i32, width: u16) -> i32 {
+    let page = h.cell(i32::from(width) - 1, y).unwrap().bg;
+    (0..i32::from(width))
+        .rev()
+        .find(|&x| h.cell(x, y).unwrap().bg != page)
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_slash_menus_rows_reach_the_boxs_right_edge() {
+    for width in [80u16, 120, 160] {
+        let (_hub, _dir, mut h) = open_session(width).await;
+        h.type_text("i");
+        h.type_text("/");
+        wait_for(&mut h, "/claude-api", true).await;
+        let (_, box_y) = h.find_text("main · idle").unwrap();
+        let edge = last_filled(&mut h, box_y, width);
+        let half_row = (0..i32::from(width))
+            .rev()
+            .find(|&x| h.cell(x, box_y + 1).unwrap().text == "▀")
+            .unwrap();
+        assert_eq!(edge, half_row);
+        for name in ["/ping", "/forty", "/long", "/claude-api"] {
+            let (_, y) = h.find_text(name).unwrap();
+            assert_eq!(
+                last_filled(&mut h, y, width),
+                edge,
+                "{name} at {width}:\n{}",
+                h.screen()
+            );
+        }
+        // The text stops one cell short: the list's right padding, as its left lead.
+        let (_, y) = h.find_text("/long").unwrap();
+        assert_eq!(h.cell(edge - 1, y).unwrap().text, "…");
+        assert_eq!(h.cell(edge, y).unwrap().text.trim(), "");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_slash_menu_lines_up_inside_the_box_and_the_screen() {
     for width in [80u16, 120] {
