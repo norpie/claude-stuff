@@ -217,3 +217,13 @@ diff and check, file tuidom's gaps, keep the notes and do step 8's runs.
   with figures (`Sessions::figures`). Tests run a real temp hub with a usage dir (claude-usage's spend fixture,
   times moved to now, an empty `usage.db` made through a new `claude-usage` dev-dependency): spend comes from the
   hub's own loop. 272/272 (7 + 2 unit, 5 headless). Text captures show the bar as a blank row (it is a fill).
+- 02:32 Step 7 done (b06ab74, fast-forwarded): `hubs_ui.rs`, `Links` growable, `Board::remove_hub`,
+  `Sessions::forget_hub`; `p` pairs in a `Modal`, `x` removes behind a `ConfirmDialog` (starts on Cancel), `r`
+  reconnects; the device column is the id's first 8 characters (credentials hold no name). Tests in
+  `tests/hubs_screen.rs`. 278/278. Open: at 80 columns the device column runs past the edge (table wider than
+  the room, the `Table` columns-can't-grow issue).
+- Final checks, first pass (`/tmp/tui-s6-abwork/final.txt`): lint clean; workspace 1035/1036, 1036, 1036. The
+  failure: `hubs_screen::removing_a_hub_drops_its_sessions_and_its_file` pressed `j` after the pairing toast
+  but before beta's row, so `x` asked about alpha; it now waits for both rows (3ea8b1c), 278/278 three times.
+  The nix build of `claude-tui` failed: its build sandbox has no `git` for `tests/git.rs`; `git` added to
+  `nativeCheckInputs` as the hub's package has it (5d6d7c3, with the lead's yes).
