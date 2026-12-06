@@ -1,0 +1,437 @@
+//! The hubs screen: the paired hubs and their state, pairing another from its code, removing one
+//! and reconnecting one.
+
+use std::path::PathBuf;
+
+use claude_hub::client::Credentials;
+use jiff::tz::TimeZone;
+use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
+use tuidom::style::{Length, Style};
+use tuidom_components::{
+    Column, ConfirmDialog, ConfirmDialogProps, FactLine, FactLineProps, KeyHint, KeyHintProps,
+    Label, LabelProps, LabelTone, Modal, ModalProps, StatusBar, StatusBarProps, Table, TableProps,
+    TextInput, TextInputProps,
+};
+use tuidom_ui::{
+    NodeRef, Signal, View, derived, fragment, node_ref, on_mount, state, untracked, view,
+};
+
+use crate::board::HubStatus;
+use crate::hubs::{self, Links, SharedBoard, SharedSessions};
+use crate::nav;
+use crate::toasts::Toasts;
+use crate::ui::{bold, centered, grow, hub_text, hub_tone, main_column, no_padding};
+
+/// One paired hub as the table shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HubRow {
+    pub hub_id: String,
+    pub machine: String,
+    pub status: String,
+    pub tone: LabelTone,
+    pub addresses: String,
+    pub device: String,
+}
+
+pub fn columns() -> Vec<Column> {
+    vec![
+        Column::new("Machine", 14),
+        Column::new("Status", 30),
+        Column::new("Addresses", 22),
+        Column::new("Device", 10),
+    ]
+}
+
+pub fn cell_text(row: &HubRow, column: usize) -> String {
+    match column {
+        0 => row.machine.clone(),
+        1 => row.status.clone(),
+        2 => row.addresses.clone(),
+        _ => row.device.clone(),
+    }
+}
+
+/// The status in words, without the machine's name (it has a column of its own).
+pub fn status_text(status: &HubStatus, tz: &TimeZone) -> String {
+    let text = hub_text("", status, tz);
+    text.strip_prefix("hub ").unwrap_or(&text).to_string()
+}
+
+/// The first eight characters of a device id.
+pub fn device_text(creds: Option<&Credentials>) -> String {
+    creds
+        .map(|c| c.device_id.chars().take(8).collect())
+        .unwrap_or_default()
+}
+
+pub fn count_text(n: usize) -> String {
+    match n {
+        0 => "no hubs paired".to_string(),
+        1 => "1 hub".to_string(),
+        n => format!("{n} hubs"),
+    }
+}
+
+#[derive(Clone)]
+pub struct HubsScreen {
+    dir: PathBuf,
+    board: SharedBoard,
+    sessions: SharedSessions,
+    links: Links,
+    toasts: Toasts,
+    tz: std::sync::Arc<TimeZone>,
+    pub open: Signal<bool>,
+    selected: Signal<usize>,
+    pairing: Signal<bool>,
+    payload: Signal<String>,
+    name: Signal<String>,
+    error: Signal<String>,
+    busy: Signal<bool>,
+    confirm: Signal<bool>,
+    confirm_text: Signal<String>,
+    /// The hub the confirm dialog is about.
+    removing: Signal<Option<String>>,
+    wrap: NodeRef,
+}
+
+impl HubsScreen {
+    pub fn new(
+        dir: PathBuf,
+        board: SharedBoard,
+        sessions: SharedSessions,
+        links: Links,
+        toasts: Toasts,
+    ) -> HubsScreen {
+        HubsScreen {
+            dir,
+            board,
+            sessions,
+            links,
+            toasts,
+            tz: std::sync::Arc::new(TimeZone::system()),
+            open: state(false),
+            selected: state(0),
+            pairing: state(false),
+            payload: state(String::new()),
+            name: state(String::new()),
+            error: state(String::new()),
+            busy: state(false),
+            confirm: state(false),
+            confirm_text: state(String::new()),
+            removing: state(None),
+            wrap: node_ref(),
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.get()
+    }
+
+    /// A dialog is up, so the keys belong to it.
+    pub fn modal_open(&self) -> bool {
+        self.pairing.get() || self.confirm.get()
+    }
+
+    pub fn show(&self) {
+        self.selected.set(0);
+        self.open.set(true);
+    }
+
+    fn rows(&self) -> Vec<HubRow> {
+        let (saved, _) = hubs::load_credentials(&self.dir);
+        let mut rows = self.board.read(|b| {
+            b.hubs()
+                .map(|(id, hub)| {
+                    let creds = saved.iter().find(|c| c.hub_id == id);
+                    HubRow {
+                        hub_id: id.to_string(),
+                        machine: hub.machine.clone(),
+                        status: status_text(&hub.status, &self.tz),
+                        tone: hub_tone(&hub.status),
+                        addresses: creds.map(|c| c.addresses.join(", ")).unwrap_or_default(),
+                        device: device_text(creds),
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+        rows.sort_by(|a, b| (&a.machine, &a.hub_id).cmp(&(&b.machine, &b.hub_id)));
+        rows
+    }
+
+    fn selected_row(&self) -> Option<HubRow> {
+        let at = untracked(|| self.selected.get());
+        self.rows().into_iter().nth(at)
+    }
+
+    fn begin_pairing(&self) {
+        self.payload.set(String::new());
+        self.name.set(hubs::default_device_name());
+        self.error.set(String::new());
+        self.busy.set(false);
+        self.pairing.set(true);
+    }
+
+    /// Pairs with the hub in the payload field, in a task: the connection takes a moment and
+    /// can fail.
+    fn pair(&self) {
+        if untracked(|| self.busy.get()) {
+            return;
+        }
+        let payload = untracked(|| self.payload.get());
+        let name = untracked(|| self.name.get()).trim().to_string();
+        let name = if name.is_empty() {
+            hubs::default_device_name()
+        } else {
+            name
+        };
+        self.busy.set(true);
+        self.error.set(String::new());
+        let this = self.clone();
+        tokio::spawn(async move {
+            match hubs::pair(&this.dir, &payload, &name).await {
+                Ok(client) => {
+                    let machine = client.credentials().machine.clone();
+                    let hub_id = client.credentials().hub_id.clone();
+                    // A hub paired before is replaced: its old connection goes first.
+                    this.links.remove(&hub_id);
+                    let link = hubs::connect(&this.board, &this.sessions, client);
+                    this.links.add(link);
+                    this.busy.set(false);
+                    this.pairing.set(false);
+                    this.toasts.info(&format!("Paired with {machine}"));
+                }
+                Err(e) => {
+                    this.error.set(format!("{e:#}"));
+                    this.busy.set(false);
+                }
+            }
+        });
+    }
+
+    fn ask_remove(&self) {
+        let Some(row) = self.selected_row() else {
+            return;
+        };
+        self.confirm_text.set(format!(
+            "Remove {}? Its credentials are deleted; pair again to come back. The hub keeps this device listed until it revokes it.",
+            row.machine
+        ));
+        self.removing.set(Some(row.hub_id));
+        self.confirm.set(true);
+    }
+
+    fn remove(&self) {
+        let Some(hub_id) = untracked(|| self.removing.get()) else {
+            return;
+        };
+        self.links.remove(&hub_id);
+        match hubs::path_of(&self.dir, &hub_id) {
+            Ok(path) => {
+                if let Err(e) = std::fs::remove_file(&path)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    self.toasts
+                        .fail("Couldn't delete the credentials", &e.to_string());
+                }
+            }
+            Err(e) => self.toasts.fail("Couldn't remove the hub", &e.to_string()),
+        }
+        self.board.change(|b| b.remove_hub(&hub_id));
+        self.sessions.change(|s| {
+            s.forget_hub(&hub_id);
+            (true, ())
+        });
+        let left = self.rows().len();
+        if untracked(|| self.selected.get()) >= left {
+            self.selected.set(left.saturating_sub(1));
+        }
+    }
+
+    fn reconnect(&self) {
+        if let Some(row) = self.selected_row() {
+            self.links.reconnect(&row.hub_id);
+        }
+    }
+
+    pub fn key(&self, key: &KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            if key.code == KeyCode::Char('p') {
+                palette.set(true);
+            }
+            return;
+        }
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => self.open.set(false),
+            KeyCode::Char(':') => palette.set(true),
+            KeyCode::Char('?') => help.set(true),
+            KeyCode::Char('p') => self.begin_pairing(),
+            KeyCode::Char('x') => self.ask_remove(),
+            KeyCode::Char('r') => self.reconnect(),
+            _ => {}
+        }
+    }
+
+    pub fn view(&self) -> View {
+        let this = self.clone();
+        let rows = {
+            let this = this.clone();
+            derived(move || {
+                this.board.read(|_| ());
+                this.rows()
+            })
+        };
+        let count = derived(move || rows.with(|r| r.len()));
+        let facts = derived(move || {
+            let n = count.get();
+            vec![tuidom_components::Fact::new(count_text(n)).tone(if n == 0 {
+                LabelTone::Muted
+            } else {
+                LabelTone::Default
+            })]
+        });
+        let handle = derived(move || Some(this.clone()));
+        let selected = self.selected;
+        let wrap = self.wrap;
+        let table = move || {
+            on_mount(move || nav::focus_wrapped(wrap));
+            view! {
+                box {
+                    ref: wrap,
+                    style: grow(),
+                    Table {
+                        columns: columns(),
+                        count: count.get(),
+                        cell: move |(row, column): (usize, usize)| {
+                            rows.with(|r| r.get(row).map(|r| cell_text(r, column)).unwrap_or_default())
+                        },
+                        row_tone: move |row: usize| {
+                            rows.with(|r| r.get(row).map_or(LabelTone::Default, |r| r.tone))
+                        },
+                        selected: selected,
+                        style: grow(),
+                    },
+                }
+            }
+        };
+        let empty = move || {
+            view! {
+                box {
+                    style: centered(),
+                    Label { text: "No hub paired".to_string(), tone: LabelTone::Muted },
+                    Label { text: "p pair one from its pairing code".to_string(), tone: LabelTone::Muted },
+                }
+            }
+        };
+        let pairing = self.pairing;
+        let payload = self.payload;
+        let name = self.name;
+        let error = self.error;
+        let confirm = self.confirm;
+        let confirm_text = self.confirm_text;
+        let submit = handle;
+        let result = handle;
+        view! {
+            box {
+                style: main_column(),
+                box {
+                    style: header(),
+                    text("Hubs") { style: bold() },
+                    FactLine { facts: facts.get() },
+                },
+                match count.get() > 0 {
+                    true => { table() },
+                    false => { empty() },
+                },
+                StatusBar { right: hints(), style: no_padding() },
+                Modal {
+                    open: pairing,
+                    title: "Pair a hub".to_string(),
+                    style: dialog(),
+                    on_submit: move |()| submit.get().expect("the hubs handle is set").pair(),
+                    TextInput {
+                        value: payload,
+                        label: "Pairing code".to_string(),
+                        placeholder: "claude-hub pair prints it".to_string(),
+                        error: error.get(),
+                    },
+                    TextInput {
+                        value: name,
+                        label: "Device name".to_string(),
+                    },
+                },
+                ConfirmDialog {
+                    open: confirm,
+                    title: "Remove hub".to_string(),
+                    message: confirm_text.get(),
+                    confirm_label: "Remove".to_string(),
+                    destructive: true,
+                    on_result: move |ok: bool| {
+                        if ok {
+                            result.get().expect("the hubs handle is set").remove();
+                        }
+                    },
+                },
+            }
+        }
+    }
+}
+
+fn hints() -> View {
+    fragment([
+        view! { KeyHint { key: "p".to_string(), label: "pair".to_string() } },
+        view! { KeyHint { key: "x".to_string(), label: "remove".to_string() } },
+        view! { KeyHint { key: "r".to_string(), label: "reconnect".to_string() } },
+        view! { KeyHint { key: "esc".to_string(), label: "board".to_string() } },
+        view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
+    ])
+}
+
+fn header() -> Style {
+    let mut style = Style::new();
+    style.flex_shrink(0.0);
+    style.flex_direction(tuidom::style::FlexDirection::Column);
+    style
+}
+
+fn dialog() -> Style {
+    let mut style = Style::new();
+    style.width(Length::Cells(70));
+    style.min_height(Length::Cells(0));
+    style
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_is_said_without_the_machine() {
+        let tz = TimeZone::UTC;
+        assert_eq!(status_text(&HubStatus::Connecting, &tz), "connecting");
+        assert_eq!(
+            status_text(
+                &HubStatus::Connected {
+                    address: "a".into()
+                },
+                &tz
+            ),
+            "connected"
+        );
+        assert_eq!(
+            status_text(
+                &HubStatus::Refused {
+                    reason: "revoked".into()
+                },
+                &tz
+            ),
+            "refused (revoked): pair again"
+        );
+    }
+
+    #[test]
+    fn counts_read_in_words() {
+        assert_eq!(count_text(0), "no hubs paired");
+        assert_eq!(count_text(1), "1 hub");
+        assert_eq!(count_text(3), "3 hubs");
+    }
+}

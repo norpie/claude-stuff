@@ -459,6 +459,14 @@ impl Sessions {
         }
     }
 
+    /// Drops everything held for a hub that was removed.
+    pub fn forget_hub(&mut self, hub_id: &str) {
+        self.hubs.remove(hub_id);
+        if self.looking.as_ref().is_some_and(|(h, _)| h == hub_id) {
+            self.looking = None;
+        }
+    }
+
     pub fn has_session(&self, hub_id: &str, session_id: &str) -> bool {
         self.session(hub_id, session_id).is_some()
     }

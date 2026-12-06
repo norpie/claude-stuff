@@ -22,6 +22,7 @@ use unicode_width::UnicodeWidthChar;
 use crate::board::{Board, HubStatus, SessionRow, State};
 use crate::git_ui::{self, GitScreen};
 use crate::hubs::{self, Links};
+use crate::hubs_ui::HubsScreen;
 use crate::inbox_ui::{Inbox, questions_text};
 use crate::nav;
 use crate::notices_ui::NoticesScreen;
@@ -309,6 +310,7 @@ struct Screens {
     notices: NoticesScreen,
     git: GitScreen,
     usage: UsageScreen,
+    hubs: HubsScreen,
     projects: Projects,
     starter: Starter,
 }
@@ -321,6 +323,7 @@ impl Screens {
         self.notices.open.set(false);
         self.git.open.set(false);
         self.usage.open.set(false);
+        self.hubs.open.set(false);
         self.projects.open.set(false);
         self.starter.hide();
     }
@@ -343,6 +346,7 @@ fn commands() -> Vec<MenuItem> {
         MenuItem::new("Back to the board").hint("esc"),
         MenuItem::new("Reconnect all").heading("App"),
         MenuItem::new("Usage").hint("U"),
+        MenuItem::new("Hubs").hint("H"),
         MenuItem::new("Quit").hint("q"),
     ]
 }
@@ -389,6 +393,17 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                     "enter",
                     "open what it is about: a question's answer, the session or the queue item",
                 ),
+                ("esc  q", "back to the board"),
+            ]),
+        ),
+        (
+            "Hubs".to_string(),
+            keys(&[
+                ("H", "the paired hubs"),
+                ("j  k", "next or previous hub"),
+                ("p", "pair a hub from its pairing code"),
+                ("x", "remove the selected hub"),
+                ("r", "reconnect the selected hub"),
                 ("esc  q", "back to the board"),
             ]),
         ),
@@ -536,11 +551,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     );
     on_cleanup({
         let links = links.clone();
-        move || {
-            for link in links.iter() {
-                link.task.abort();
-            }
-        }
+        move || links.abort_all()
     });
 
     let ticker = tokio::spawn({
@@ -577,6 +588,13 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let notices = NoticesScreen::new(sessions.clone(), session.clone(), queue.clone());
     let git = GitScreen::new(sessions.clone(), links_for_session.clone(), git_page);
     let usage = UsageScreen::new(sessions.clone());
+    let hubs_screen = HubsScreen::new(
+        dir.clone(),
+        shared.clone(),
+        sessions.clone(),
+        links.clone(),
+        toasts,
+    );
     let review_count = derived({
         let sessions = sessions.clone();
         move || {
@@ -687,6 +705,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let keys_notices = notices.clone();
     let keys_git = git.clone();
     let keys_usage = usage.clone();
+    let keys_hubs = hubs_screen.clone();
     let keys_starter = starter.clone();
     let keys_projects = projects.clone();
     doc.on_key_press(doc.root(), move |key| {
@@ -707,6 +726,9 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             return;
         }
         if !keyed.is_open() && keys_starter.is_open() && keys_starter.modal_open() {
+            return;
+        }
+        if !keyed.is_open() && keys_hubs.is_open() && keys_hubs.modal_open() {
             return;
         }
         if keyed.is_open() && keyed.prompt_key(key) {
@@ -757,6 +779,10 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             keys_usage.key(key, palette, help);
             return;
         }
+        if keys_hubs.is_open() {
+            keys_hubs.key(key, palette, help);
+            return;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if key.code == KeyCode::Char('p') {
                 palette.set(true);
@@ -771,6 +797,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             KeyCode::Char('R') => keys_queue.show(),
             KeyCode::Char('N') => keys_notices.show(),
             KeyCode::Char('U') => keys_usage.show(),
+            KeyCode::Char('H') => keys_hubs.show(),
             KeyCode::Char('n') => keys_starter.begin(),
             KeyCode::Char('P') => keys_projects.show(),
             KeyCode::Enter => {
@@ -792,6 +819,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         notices: notices.clone(),
         git: git.clone(),
         usage: usage.clone(),
+        hubs: hubs_screen.clone(),
         projects: projects.clone(),
         starter: starter.clone(),
     };
@@ -800,6 +828,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let palette_notices = notices.clone();
     let palette_git = git.clone();
     let palette_usage = usage.clone();
+    let palette_hubs = hubs_screen.clone();
     let palette_starter = starter.clone();
     let palette_projects = projects.clone();
     let run_command = Callback::new(move |i: usize| match i {
@@ -834,13 +863,15 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         }
         10 => screens.close(),
         11 => {
-            for link in links.iter() {
-                link.reconnect();
-            }
+            links.reconnect_all();
         }
         12 => {
             screens.close();
             palette_usage.show();
+        }
+        13 => {
+            screens.close();
+            palette_hubs.show();
         }
         _ => quit_doc.quit(),
     });
@@ -850,6 +881,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let notices_open = notices.open;
     let git_open = git.open;
     let usage_open = usage.open;
+    let hubs_open = hubs_screen.open;
     let start_open = starter.open;
     let projects_open = projects.open;
     let screen_kind = derived(move || {
@@ -869,6 +901,8 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             6
         } else if usage_open.get() {
             8
+        } else if hubs_open.get() {
+            9
         } else {
             0
         }
@@ -878,6 +912,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let notices_screen = derived(move || Some(notices.clone()));
     let git_screen = derived(move || Some(git.clone()));
     let usage_screen = derived(move || Some(usage.clone()));
+    let hubs_view = derived(move || Some(hubs_screen.clone()));
     let start_screen = derived(move || Some(starter.clone()));
     let projects_screen = derived(move || Some(projects.clone()));
     // The arms of the `match` below are rebuilt from `Fn` closures, so the screen is reached through a handle that is `Copy`.
@@ -976,6 +1011,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
                 6 => { notices_screen.get().expect("the notifications handle is set").view() },
                 7 => { git_screen.get().expect("the git handle is set").view() },
                 8 => { usage_screen.get().expect("the usage handle is set").view() },
+                9 => { hubs_view.get().expect("the hubs handle is set").view() },
                 _ => { screen.get().expect("the screen handle is set").view() },
             },
             CommandPalette {

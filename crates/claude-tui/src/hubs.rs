@@ -232,22 +232,72 @@ impl SharedSessions {
     }
 }
 
-/// The running connections, to send a message to a hub by its id.
+/// The running connections, to send a message to a hub by its id. Hubs can be added and removed
+/// while the app runs.
 #[derive(Clone)]
-pub struct Links(Arc<Vec<Link>>);
+pub struct Links(Arc<Mutex<Vec<Link>>>);
 
 impl Links {
     pub fn new(links: Vec<Link>) -> Links {
-        Links(Arc::new(links))
+        Links(Arc::new(Mutex::new(links)))
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = &Link> {
-        self.0.iter()
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Link>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Adds a connection; one already there for the same hub is stopped and replaced.
+    pub fn add(&self, link: Link) {
+        let mut links = self.lock();
+        if let Some(at) = links.iter().position(|l| l.hub_id == link.hub_id) {
+            links.remove(at).task.abort();
+        }
+        links.push(link);
+    }
+
+    /// Stops a hub's connection and forgets it. False when there was none.
+    pub fn remove(&self, hub_id: &str) -> bool {
+        let mut links = self.lock();
+        match links.iter().position(|l| l.hub_id == hub_id) {
+            Some(at) => {
+                links.remove(at).task.abort();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The ids of the hubs connected to, in the order they were added.
+    pub fn hub_ids(&self) -> Vec<String> {
+        self.lock().iter().map(|l| l.hub_id.clone()).collect()
+    }
+
+    /// Reconnects one hub at once. False when there is no such hub.
+    pub fn reconnect(&self, hub_id: &str) -> bool {
+        match self.lock().iter().find(|l| l.hub_id == hub_id) {
+            Some(link) => {
+                link.reconnect();
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn reconnect_all(&self) {
+        for link in self.lock().iter() {
+            link.reconnect();
+        }
+    }
+
+    pub fn abort_all(&self) {
+        for link in self.lock().iter() {
+            link.task.abort();
+        }
     }
 
     /// Hands `msg` to the hub's connection. False when there is no such hub or its task has ended.
     pub fn send(&self, hub_id: &str, msg: ClientMsg) -> bool {
-        self.0
+        self.lock()
             .iter()
             .find(|l| l.hub_id == hub_id)
             .is_some_and(|l| l.outbox.send(msg).is_ok())

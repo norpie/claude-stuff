@@ -270,13 +270,13 @@ impl Queue {
             }
             *sent = Some(now_ms);
         }
-        for link in self.links.iter() {
+        for hub_id in self.links.hub_ids() {
             let has_queue = self
                 .sessions
-                .read(|s| s.features(&link.hub_id).iter().any(|f| f == "queue"));
+                .read(|s| s.features(&hub_id).iter().any(|f| f == "queue"));
             if has_queue {
                 self.links
-                    .send(&link.hub_id, claude_hub::protocol::ClientMsg::QueueOpened);
+                    .send(&hub_id, claude_hub::protocol::ClientMsg::QueueOpened);
             }
         }
     }

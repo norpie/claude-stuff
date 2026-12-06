@@ -100,6 +100,11 @@ impl Board {
         });
     }
 
+    /// Drops a hub and its sessions.
+    pub fn remove_hub(&mut self, hub_id: &str) {
+        self.hubs.remove(hub_id);
+    }
+
     pub fn hubs(&self) -> impl Iterator<Item = (&str, &Hub)> {
         self.hubs.iter().map(|(id, hub)| (id.as_str(), hub))
     }

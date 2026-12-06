@@ -1,0 +1,129 @@
+mod common;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use claude_tui::{hubs, ui};
+use tuidom::event::KeyCode;
+use tuidom_ui::testing::Harness;
+
+async fn wait_for(h: &mut Harness, needle: &str, present: bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let screen = h.screen();
+        if screen.contains(needle) == present {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waiting for {needle:?} to be {}:\n{screen}",
+            if present { "shown" } else { "gone" }
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn saved(dir: &Path) -> usize {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .count()
+}
+
+/// The screen on a board with one paired hub, `alpha`, holding a session in `/work/one`.
+async fn two_hubs(width: u16) -> (common::TempHub, tempfile::TempDir, Harness) {
+    let first = common::start("alpha").await;
+    first.hello("s1", "/work/one", "main").await;
+    let dir = tempfile::tempdir().unwrap();
+    drop(
+        hubs::pair(dir.path(), &first.payload().await, "tui@test")
+            .await
+            .unwrap(),
+    );
+    let path = dir.path().to_path_buf();
+    let mut h = Harness::new(width, 30, move || ui::root(path));
+    wait_for(&mut h, "one", true).await;
+    (first, dir, h)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pairing_a_second_hub_from_the_screen_shows_its_sessions_and_writes_its_file() {
+    let (_first, dir, mut h) = two_hubs(120).await;
+    let second = common::start("beta").await;
+    second.hello("s2", "/work/two", "main").await;
+    h.type_text("H");
+    wait_for(&mut h, "alpha", true).await;
+    assert_eq!(saved(dir.path()), 1);
+    h.type_text("p");
+    wait_for(&mut h, "Pair a hub", true).await;
+    h.type_text(&second.payload().await);
+    h.press(KeyCode::Enter);
+    common::wait_toast(&mut h, "Paired with beta").await;
+    wait_for(&mut h, "Pair a hub", false).await;
+    let screen = h.screen();
+    eprintln!("{screen}");
+    assert!(screen.contains("beta"), "{screen}");
+    assert_eq!(saved(dir.path()), 2);
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "two", true).await;
+    assert!(h.screen().contains("one"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_payload_shows_its_error_in_the_modal() {
+    let (_first, dir, mut h) = two_hubs(120).await;
+    h.type_text("Hp");
+    wait_for(&mut h, "Pair a hub", true).await;
+    h.type_text("not a code");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "not a claude-hub pairing code", true).await;
+    eprintln!("{}", h.screen());
+    assert!(h.screen().contains("Pair a hub"), "the modal stays");
+    assert_eq!(saved(dir.path()), 1);
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "Pair a hub", false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_hub_drops_its_sessions_and_its_file() {
+    let (_first, dir, mut h) = two_hubs(120).await;
+    let second = common::start("beta").await;
+    second.hello("s2", "/work/two", "main").await;
+    h.type_text("Hp");
+    wait_for(&mut h, "Pair a hub", true).await;
+    h.type_text(&second.payload().await);
+    h.press(KeyCode::Enter);
+    common::wait_toast(&mut h, "Paired with beta").await;
+    assert_eq!(saved(dir.path()), 2);
+    // beta sorts after alpha.
+    h.type_text("jx");
+    wait_for(&mut h, "Remove beta?", true).await;
+    eprintln!("{}", h.screen());
+    // The dialog starts on Cancel, so nothing goes on a stray Enter.
+    h.press(KeyCode::Tab);
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Remove beta?", false).await;
+    assert_eq!(saved(dir.path()), 1);
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "one", true).await;
+    let screen = h.screen();
+    assert!(!screen.contains("two"), "{screen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_screen_fits_80_columns() {
+    let (_first, _dir, mut h) = two_hubs(80).await;
+    h.type_text("H");
+    wait_for(&mut h, "Addresses", true).await;
+    let screen = h.screen();
+    eprintln!("{screen}");
+    for line in screen.lines() {
+        assert!(line.chars().count() <= 80, "{line:?}");
+    }
+    h.type_text("p");
+    wait_for(&mut h, "Pair a hub", true).await;
+    for line in h.screen().lines() {
+        assert!(line.chars().count() <= 80, "{line:?}");
+    }
+}
