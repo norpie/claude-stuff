@@ -320,10 +320,26 @@
     per text and each delivered copy takes one off (`shows`), so a real repeat shows; a `<task-notification>`
     repeat is always dropped.
 - `crates/claude-tui/`: the terminal client (milestone `tui`), binary `claude-tui [--dir <hubs dir>]` with
-  `pair '<payload>' [--name]` and `hubs`; with no subcommand, the board. Built on tuidom (git dependency
+  `pair '<payload>' [--name]` and `hubs`; with no subcommand, the session screen (three columns). Built on tuidom (git dependency
   pinned in the root `Cargo.toml`).
   - `src/board.rs`: every paired hub's sessions folded from `client::Update`s (`Board::apply`), and the rows
-    the screen shows (`rows`: sessions not ended, with state and running agents; `ended_count`).
+    the screen shows (`rows`: sessions not ended, with state and running agents; `ended_count`), `groups`
+    (`Group`s: the rows by project, in the board's order), `hub_count`, `SessionRow::label`.
+  - `src/side_ui.rs`: the session screen's left column (`Side`, 30 cells, `LEFT`): the title, the counts (one
+    `FactLine` per thing that needs the user) and the hubs, then the session list grouped by project (a `List`,
+    tuidom has no tree with marks: `entries` gives a `▾ claude  3` heading per project, folded by Enter or a click,
+    and a row per session; `Mark`: a braille `Spinner` for a running turn, a `●` in a theme colour, `○` for stale,
+    away or ended; the machine muted when more than one hub is paired; the open session bold; the selection is
+    kept on an entry's key and follows a session opened from elsewhere). Under the list, pinned to the bottom,
+    the usage bars (`bars_of`: the label in 5 cells, a `ProgressBar` toned by level, the percent; one row per
+    limit) and the review teaser (`teaser_of`: `To review` with the unseen count, the first unseen item, `+N
+    more`, or `nothing waiting · N open`; a click opens the item (`Queue::show_item`) or the queue, through a
+    `Click` signal an effect acts on). `empty_text`: the middle's words with no session open.
+  - `src/agents_ui.rs`: pure; the right column's agents list: `entries` turns the session's `TreeRow`s into rows
+    (`main`, the live agents indented by live depth, one `▸ N done` row that opens to the finished ones) with each
+    row's `AgentMark` (a `Spinner` for a running turn, else a `●`: warning for main with live agents and no turn or
+    a session waiting on the user, and for an agent with a live child; green or red for a done or failed agent;
+    muted otherwise).
   - `src/main.rs`: `lock_dir` (see `hubs.rs`) is held for the TUI's run and for `pair`; `hubs` doesn't lock.
     `CLAUDE_TUI_LOG=<file>` installs a `tracing-subscriber` writing there (no ANSI), at the level of
     `CLAUDE_TUI_LOG_LEVEL` (default `warn`): the screen is the terminal's, so tracing can't go to stderr.
@@ -409,7 +425,8 @@
     `Table` (kind, project, title, machine, age; the row toned by kind, since cells are plain text), the item
     `Modal` (`s` seen, `b` back, `d` done, `a` answer: a `RadioGroup` of the options plus `Other`, Ctrl-s sends;
     `why` gives the hub's refusals in words), `show_item(hub, item)`; `QueueOpened` on show at most once a minute
-    to hubs with `queue`. `review_text` is the board's `N to review`.
+    to hubs with `queue`. `review_text` is the counts' `N to review`; `kind_word` and `kind_tone` word the left
+    column's teaser.
   - `src/notices_ui.rs`: the notifications (`NoticesScreen`; `N`, palette `Notifications`): a `Table` newest first;
     Enter on a question opens its answer modal (`Session::answer_question`), turn and notify open the session,
     review opens the queue item.
@@ -422,7 +439,9 @@
     `Want::Git*`; refusals in words (`reason_text`).
   - `src/usage_text.rs`: pure; the usage view's words after the app's `usage.js`: `account` (each limit's line and
     forecast from `state.snapshot.limits` and `state.forecasts[<kind>[:<model>]]`), `role_text`, `since`/`until`,
-    `share_text`, `fable`, `kilo`, `context_lines`, `plan_lines` (the sidebar's Context and Plan).
+    `share_text`, `fable`, `kilo` (`1M`, `1.5M`), `context_lines` and `plan_lines` (the sidebar's Context and Plan,
+    two rows each: `142k of 317k · 45%` over `1M window` with an auto-compact point; `x% own` and `y% with agents`
+    with agents), `LimitText::short` (`5h`, `Week`, the model's name) for the left column's bars.
   - `src/usage_ui.rs`: the usage screen (`UsageScreen`; `U`, palette `Usage`) in a `Scrollable`: per account each
     limit's `ProgressBar` and words, the hubs' roles, a `Table` of sessions by share.
   - `src/hubs_ui.rs`: the hubs screen (`HubsScreen`; `H`, palette `Hubs`): a `Table` (machine, status, addresses,
@@ -432,60 +451,75 @@
     keeps the device until revoked), `r` reconnects.
   - `src/render.rs`: pure; an `Item` as styled lines at a width (`item_lines(item, width, expanded, tz)`, every
     row the transcript pane draws, no blank line before or after): a prompt (or a prompt or note from elsewhere) is a
-    `--card` box with a fill row above and below and its text two cells in; everything else is indented two
-    cells to that text. Replies and reports are tuidom's `markdown_lines`; tool input and output are
-    `code_lines`. Wrapping breaks long words and counts wide glyphs. Colours are theme variables.
-  - `src/transcript_pane.rs`: pure; one conversation's items for the transcript pane (`Pane`): lines per item
-    at the width less the 2-cell `GUTTER` (reused while item, width and expanded flag are equal; `version`
-    bumped when rebuilt), each item's first row with a blank row between items, `rows()` (`Row`: id,
-    version, lines) for the view, the selection and expansion. The scroll offset itself is tuidom's: the key
+    `--card` box with a fill row above and below and its text `INDENT` (1) cell in, in line with the prompt box's
+    text; everything else is indented that much. A message from an agent is a card headed `type · description  time`,
+    closed (`expanded` false) to that header row alone. `run_lines` is a run of tool calls' header
+    (`▸ 14 tool calls · Bash ×11 · Write ×2`, `▾` open, a `◌` for the spinner after the marker while a call of a closed
+    run runs) and `call_lines` a call inside an open run, two cells further in. Replies and reports are tuidom's
+    `markdown_lines`; tool input and output are `code_lines`. Wrapping breaks long words and counts wide glyphs.
+    Colours are theme variables.
+  - `src/transcript_pane.rs`: pure; one conversation's items for the transcript pane (`Pane`): lines per entry
+    at the width less the 2-cell `GUTTER` (reused while item, kind, width and expanded flag are equal; `version`
+    bumped when rebuilt), each entry's first row with a blank row between entries, `rows()` (`Row`: id,
+    version, lines, `spin_at`: the cell of a running call's glyph, drawn as a `Spinner`) for the view, the
+    selection and expansion. Two or more consecutive tool calls are one entry, id `run:<first call's id>`
+    (`Kind::Run`), with its calls after it as `Kind::Call` entries while open; the last run is open until the user
+    closes it or an item follows, the user's choice is kept by id, and a selected call whose run closes moves the
+    selection to the run. The scroll offset itself is tuidom's: the key
     moves take `(offset, height)` and return the offset to scroll to (`down`/`up` by item, a row at a time
-    through an item taller than the view; `first`/`last`, `half_down`/`half_up`, `select_id`,
-    `reveal_selected`); `toggle`, `wants_older`, `max_offset`, `total_lines`; `anchor_at(offset) -> Anchor`
-    (item id, rows into it) and `offset_of(&Anchor)` for keeping the place when rows change above.
+    through an item taller than the view; `first`/`last`, `half_down`/`half_up`, `select_id`, `select_item`
+    (no scrolling, for clicks), `reveal_selected`); `toggle` (a run, a call, an agent's card), `wants_older`,
+    `max_offset`, `total_lines`; `anchor_at(offset) -> Anchor` (item id, rows into it) and `offset_of(&Anchor)` for
+    keeping the place when rows change above.
   - `src/ui.rs`: the screen, inside a `Toaster`, laid out as tuidom's look-and-feel guide's app shell
-    (`main_column`: padding `1 2 0 2`, a row between groups; `centered` empty panes): `claude-tui` and a
-    `FactLine` of counts, the hubs' `FactLine` (`hub_text`, `hub_tone`), the board on a `Table` (`columns`,
-    `session_cells`, `agent_cells`, `row_tone`: waiting `Warning`, stale muted), the footer (`StatusBar`,
-    hints at the right), the command palette in headed groups and key help. `vim_list_keys` adds `j`/`k`/`g`/
-    `G`/Ctrl-d/u to `ListKeys`; `j`/`k` are also in the document's `FocusKeys`, so they move focus in forms. The
-    board's selection is a line key (hub, session, agent) with the last index as the fallback; Enter (the
-    Table's `on_activate`) opens the session (or the agent) on the session screen, through a `match` on
-    `Session::open`. `Screens::close` hides every top-level screen before a palette command shows one
-    (`Starter::hide` keeps following its starts). Board keys: `i`, `R`, `N`, `U`, `H`, `n`, `P`; `L` in a session.
-    `root_paged(dir, page)` sets the git log's page size (tests). The root key handler leaves every key to an open dialog or modal (only `y`/`n` on the
-    confirmation), then the prompt box, then the screen's own `key`.
-  - `src/session_ui.rs`: the session screen (`Session`): a sidebar on `--card` (the session's name, a `FactLine`
-    of project, branch, machine and state fitted to its width so the state stays, `Agents` and the agent `Tree`: ids `main` and agent ids, kept
-    expanded, ended agents muted; its `selected` and `agent` follow each other), and the main column: the
-    transcript pane (the focusable box is a tuidom scroll container: a keyed `each` over the pane's
-    rows by `id:version`, each item a column of one-row lines with its gutter as one style binding (an
-    `accent_bar` in `--primary` when selected and focused, muted unfocused), `gap: 1 0`, a `WhenScrolling`
-    bar, `scroll_follow_end` bound to `following`; the wheel, PageUp/PageDown and the bar are tuidom's), the prompt
-    `TextArea` (one row growing to six, Enter sends while the `/` menu is closed, a `FactLine` footer, its bar
-    kept on unfocused through `style`) with
-    `Suggestions` for the `/` menu (Enter completes or sends), and a footer touching the box (where the view is at
-    the left, hints by focus at the right, fitted by `footer.rs` to the column's width; the column has
-    `min_width: 0` so long facts can't widen it). Three focus stops, Tab between them, `h`/`l` to the tree or transcript,
-    `Pane` following the document's focus. The `Pane` is fed on every store revision, agent switch and
+    (`main_column`: padding `1 2 0 2`, a row between groups; `centered` empty panes). The session screen is home:
+    there is no board screen, and other screens (`Screens`) cover it; `Screens::close` hides them and leaves the
+    session open. The counts' `FactLine` (`session_facts`), the hubs' `FactLine` (`hub_text`, `hub_tone`), the
+    command palette in headed groups (`Session list` takes the keyboard to the list) and key help.
+    `vim_list_keys` adds `j`/`k`/`g`/`G`/Ctrl-d/u to `ListKeys`; `j`/`k` are also in the document's `FocusKeys`,
+    so they move focus in forms. Global keys: `R`, `N`, `U`, `H`, `n`, `P`, `L` in a session, `q` and `i` with the
+    list focused. `root_paged(dir, page)` sets the git log's page size (tests). The root key handler leaves every
+    key to an open dialog or modal (only `y`/`n` on the confirmation), then the prompt box, then the screen's own
+    `key`.
+  - `src/session_ui.rs`: the session screen (`Session`) in three columns: the left `Side`; the middle, the transcript
+    pane and the prompt (or `side_ui::empty_text`'s words with no session open, over the hints); the right column
+    (`RIGHT`, 34 cells) on `--card`: the session's name, a `FactLine` of project, branch, machine and state that
+    wraps (two rows before it cuts, and the `cleared: o opens the new session` warning in full), Context and Plan
+    (two rows each, `–` where the shown conversation has none, so the agents never move), and `Agents`, a `List` of
+    `agents_ui::entries` (its selection and `agent` follow each other; Enter or a click on an agent shows its
+    conversation and takes the keyboard to the transcript, on `N done` opens or closes it). The right column shows from
+    `WIDE` (114) cells; below that it folds, and `l` or any agents focus puts it in the list's place (`agents_left`,
+    the focus given once the swapped column has mounted: `pending`, `apply_pending`), with Esc, `h` or Tab bringing the
+    list back. Four focus stops, Tab in this order: list, transcript, box, agents; Esc in the transcript goes to the
+    list and leaves the session open, `h`/`l` move a column. The transcript is a tuidom scroll container: a keyed
+    `each` over the pane's rows by `id:version`, each item a column of one-row lines (a running call's first line
+    has a `Spinner` before the rest) with its gutter as one style binding (an `accent_bar` in `--primary` when selected
+    and focused, muted unfocused) and one `on_click` per item (selects it, and opens or closes a run, call or card),
+    `gap: 1 0`, a `WhenScrolling` bar, `scroll_follow_end` bound to `following`; the wheel, PageUp/PageDown and the bar
+    are tuidom's. The prompt `TextArea` (one row growing to six, vim mode, Enter sends while the `/` menu is closed,
+    its bar kept on unfocused through `style`) has a `FactLine` footer: the conversation, then its state (a
+    `SnakeSpinner` while busy), then the mode; below it a footer touching the box (where the view is at the left, hints
+    by focus at the right, `esc normal` or `esc leave` in the box, fitted by `footer.rs` to the column's width; the
+    column has `min_width: 0` so long facts can't widen it). Selecting text copies it. The `Pane` is fed on every store revision, agent switch and
     resize (a new agent starts a fresh one); while not following, `keep_place` scrolls to where the item
     at the top before the change now is (tuidom has no scroll anchoring, ISSUES; this is the one place to
     remove when it does). `on_scroll` sets the offset, `following` (at the model's end, not the layout's,
     since a clamped scroll reports the old end) and asks the hub for older rows through the hub's
-    `Link.outbox` when `wants_older` and `Older::More`. Keys: j/k/g/G (tree: the `Tree`'s through
-    `ListKeys`; transcript: the pane's moves, then `scroll_to`), Ctrl-d/u; `k`, `g`, Ctrl-u and an inbox
-    selection stop following, `G` and a move down to the end follow; Enter or Space to expand,
-    Esc/q/Backspace back; `w` watches or unwatches the session for this device (`watched` in the sidebar's facts).
-    Showing a session sends `Opened` and sets `Sessions::look`. The sidebar has Context and Plan groups when the
-    conversation has those figures. Rule: no signal read or write while the store or pane mutex is held. Enter or `a` on an open question opens the
+    `Link.outbox` when `wants_older` and `Older::More`. Keys: j/k/g/G (transcript: the pane's moves, then
+    `scroll_to`; lists: tuidom's through `ListKeys`), Ctrl-d/u; `k`, `g`, Ctrl-u and an inbox
+    selection stop following, `G` and a move down to the end follow; Enter or Space to open or close a run, call or
+    card; `w` watches or unwatches the session for this device (`watched` in the right column's facts).
+    Showing a session sends `Opened` and sets `Sessions::look`. Rule: no signal read or write while the store or pane
+    mutex is held. Enter or `a` on an open question opens the
     answer `Modal` (`RadioGroup` or `Checkbox`es per question, a `TextInput` for `Other`, in a `Scrollable`;
     hints at the left, `Cancel` and `Send answer` at the right; `on_submit` sends); the form is kept per
     question while the session is open, and the modal closes itself when the question is no longer open.
     `C`/`E` ask in a `ConfirmDialog`.
   - `tests/common/mod.rs`: a temp hub (pairing and mod requests over its socket, the hub's history fixtures
     placed under it, `ask` holding a question open the way the mod does); `tests/hubs.rs`, `tests/board.rs`
-    (headless `Harness` against one and two temp hubs), `tests/session.rs` (opening a session, the tree, live
-    rows, tool lines, thinking, history paging), `tests/lock.rs` (the credentials-dir guard, with the binary),
+    (headless `Harness` against one and two temp hubs: the three columns at 120 and two at 80, the list's folds,
+    marks and clicks, the empty middle), `tests/session.rs` (opening a session, the agents list and its dots, live
+    rows, tool lines and runs, agent cards, spinners, thinking, history paging), `tests/lock.rs` (the credentials-dir guard, with the binary),
     `tests/answers.rs` (the inbox and answering single, multi and `Other`, and a question settled elsewhere),
     `tests/starts.rs` (folders, a made folder, a start reaching ready and opening, a failed start, resume and a live
     past session; a hub with the fake tmux from `claude-hub`'s tests, `start_with_starts`), `tests/prompts.rs` (prompts, notes, the `/` menu, stop, clear, end, `o` after a clear, against a mod that runs
