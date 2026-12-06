@@ -78,8 +78,8 @@ Proposed by the lead, 2026-12-05.
 
 ## Left open
 
-- The hub neither reports nor answers claude's exit dialog ("background work is running"), so `E` can leave a
-  session lost (`briefs/done/tui-s3-acting.md`).
+- Claude's exit dialog ("background work is running") is answered by the hub only for sessions in tmux; one
+  outside tmux still ends `lost` (`briefs/done/hub-exit-dialog.md`).
 - tuidom gaps from stage 5, filed in its ISSUES.md: `Suggestions` takes no Tab or Ctrl-n/p (so the `/` menu
   lost them); `FilePicker` hides its selection (so `N` and `s` act on the root), has no detail field and can't
   refresh; its `loading…` row takes the first selection; `Table` columns can't grow (the board's name is fixed
@@ -159,5 +159,10 @@ Proposed by the lead, 2026-12-05.
   under the prompt box, footer hints off screen, the prompt bar should stay purple, and the transcript has no
   wheel scrolling because it is still stage 2's own viewport. Stage 5b brief (`briefs/tui-s5b-fixes.md`), worker
   started.
-- 2026-12-06 00:50 The user, to bed: finish the rest. The hub's exit-dialog gap briefed (`briefs/hub-exit-dialog.md`)
+- 2026-12-06 00:50 The user, to bed: finish the rest. The hub's exit-dialog gap briefed (`briefs/done/hub-exit-dialog.md`)
   and started alongside 5b (hub crate only); stage 6 after 5b lands.
+- 2026-12-06 01:08 Hub exit-dialog fix landed (9075051, `briefs/done/hub-exit-dialog.md`): when the mod takes a
+  client's end, the hub watches the session's pane for up to 60 s and answers "Exit and stop tasks" (cursor
+  moved Up to it, Enter only there, three tries); the client gets `done` and the end, not `lost`. No protocol
+  change. Headless tests with a fake tmux; a real haiku session with a background `sleep 300` on a temp hub
+  ended in two seconds. 935/935 on `main`, lint clean, nix builds. Takes effect with the user's deploy.
