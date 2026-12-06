@@ -210,3 +210,10 @@ diff and check, file tuidom's gaps, keep the notes and do step 8's runs.
   the session stays open under it. `ui::root_paged(dir, page)` sets the page size for the tests (default 200).
   7 headless tests on a real temp repo (lanes, a second page at size 2, files, a diff's numbers and tones, Changes
   with an unstaged diff, not a repo, 80 columns), 9 unit. 257/257.
+- 02:19 Step 6 done (0a1d3d8 `usage_text.rs` and `usage_ui.rs`, e53dddd `U`, palette and the sidebar's Context
+  and Plan; fast-forwarded). Wording after the app's `usage.js` (`41% → 88%  resets in 3 d 21 h`, `expected 88% at
+  reset ± 21 · budget 15.3% a day`, hub roles, the read time amber past 15 min); the screen in a `Scrollable`
+  with each limit's `ProgressBar`, the hubs' roles and a `Table` of sessions by share. Sidebar groups show only
+  with figures (`Sessions::figures`). Tests run a real temp hub with a usage dir (claude-usage's spend fixture,
+  times moved to now, an empty `usage.db` made through a new `claude-usage` dev-dependency): spend comes from the
+  hub's own loop. 272/272 (7 + 2 unit, 5 headless). Text captures show the bar as a blank row (it is a fill).
