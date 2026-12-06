@@ -4,7 +4,7 @@
 
 ## In progress
 
-- Lead: idle; `tui` stage 8 landed, its tests and nix builds on `main` wait until rebuilds are allowed.
+- Lead: idle; `tui` stage 8 landed and passed its checks on `main`.
 
 ## Next
 

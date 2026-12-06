@@ -85,9 +85,6 @@ Proposed by the lead, 2026-12-05.
 
 ## Left open
 
-- Stage 8's checks on `main` after its rebase (7fc03e2): only lint ran (clean); the workspace tests and nix
-  builds were stopped at the user's word (no rebuilds for now). On the branch before the rebase: workspace
-  tests 1083/1083, claude-tui 326/326 after the last fix, the five nix packages built. Run them when allowed.
 - tuidom `Tree` rows can't hold a coloured mark or spinner; the session list and agents are `List`s drawing
   their own mark (filed in tuidom's ISSUES.md, uncommitted there).
 - With two hubs, the 30-cell left column leaves ~13 cells for a session's name after the machine.
@@ -236,3 +233,5 @@ Proposed by the lead, 2026-12-05.
   running drew green. Slip in the real run: `G Enter` opened the user's "Audio bug in running game" on
   jupiter, withdrawing its turn-end notifications; `R` moved the queue's last-opened time (queue item
   `tui-s8-slip`). Checks on `main`: lint only, the rest stopped at the user's word (Left open).
+- 12-06 22:51 Stage 8's checks on `main` (fefa1cd): lint clean, workspace tests 1085/1085, the five nix
+  packages build.
