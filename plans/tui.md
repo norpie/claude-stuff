@@ -79,12 +79,15 @@ Proposed by the lead, 2026-12-05.
    stage 7: the board folded into the session screen (sessions, usage and a queue teaser left, session info
    right), tool runs and subagent messages collapsed, agent state dots and spinners, the tuidom pin moved for
    copy on select and a vim prompt. The app's finished agents in one row, queue projects named by folder in
-   the hub. Briefs `tui-s8-session.md`, `app-done-agents.md`.
+   the hub. Briefs `tui-s8-session.md`, `done/app-done-agents.md`.
    - [ ] session screen (`tui-s8-session`)
-   - [ ] app and hub (`app-done-agents`)
+   - [x] app and hub (`app-done-agents`)
 
 ## Left open
 
+- claude-hub's nix test phase failed three times under load (`tests/serve.rs`, `Connection reset by peer`,
+  a different test each time) during `app-done-agents`; not seen on `main` yet. Watched, no brief yet
+  (`briefs/done/app-done-agents.md`, step 4).
 - Claude's exit dialog ("background work is running") is answered by the hub only for sessions in tmux; one
   outside tmux still ends `lost` (`briefs/done/hub-exit-dialog.md`).
 - tuidom gaps from stage 5, filed in its ISSUES.md: `Suggestions` takes no Tab or Ctrl-n/p (so the `/` menu
@@ -209,3 +212,10 @@ Proposed by the lead, 2026-12-05.
   prompt, the prompt's columns against the cards, the tree jumping on the Plan block. Stage 8 started with
   two workers; the queue-project-name decision answered: folder name everywhere (the hub's part is in
   `app-done-agents`).
+- 12-06 20:45 Landed `app-done-agents` (43168c6): the app's top-level agents whose subtree has finished sit under
+  one `N done` row, closed by default (checked on the Note20); the hub's `QueueProject.name` is the folder
+  (a worktree counts as its repo) through a shared `claude_hub::protocol::project_name`, `id` unchanged; old
+  items show the new name once the deployed hub posts a newer item in their project. Before it, e14cdf3 fixed
+  a date-dependent usage test (its fixture transcripts fell out of the test's week). 1049/1049 on `main`, lint
+  clean, the five nix packages build. The worker saw claude-hub's nix test phase fail three times under load
+  (`tests/serve.rs`, `Connection reset by peer`, a different test each time); on `main` it built first time.

@@ -6,7 +6,6 @@
 
 - Lead: supervising `tui` stage 8 (`plans/tui.md`).
 - Worker `tui-s8`: the session screen from your notes (`briefs/tui-s8-session.md`), from 19:45.
-- Worker `app-done`: the app's done agents in one row, queue projects by folder (`briefs/app-done-agents.md`), from 19:45.
 
 ## Next
 
