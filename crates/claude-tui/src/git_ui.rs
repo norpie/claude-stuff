@@ -24,9 +24,9 @@ use tuidom_ui::{
 
 use crate::hubs::{self, Links, SharedSessions};
 use crate::inbox_ui::age_text;
-use crate::nav;
 use crate::requests::Reply;
 use crate::ui::{bold, centered, group, grow, main_column, no_padding};
+use crate::{memo, nav};
 
 /// How many commits a page of the log holds.
 pub const PAGE: u32 = 200;
@@ -677,7 +677,7 @@ impl GitScreen {
         let this = self.clone();
         let message = {
             let this = this.clone();
-            derived(move || this.log_message())
+            memo::settled(move || this.log_message())
         };
         let handle = derived(move || Some(this.clone()));
         view! {
@@ -725,7 +725,7 @@ impl GitScreen {
         let this = self.clone();
         let loaded = {
             let this = this.clone();
-            derived(move || match this.status_loaded() {
+            memo::settled(move || match this.status_loaded() {
                 Loaded::Ready(status) => Some(Ok((status_facts(&status), change_rows(&status)))),
                 Loaded::Failed(text) => Some(Err(text)),
                 Loaded::Waiting => Some(Err("Loading the changes…".to_string())),
@@ -801,7 +801,7 @@ impl GitScreen {
         let this = self.clone();
         let loaded = {
             let this = this.clone();
-            derived(move || match this.commit_loaded(&oid) {
+            memo::settled(move || match this.commit_loaded(&oid) {
                 Loaded::Ready(info) => Some(Ok(info)),
                 Loaded::Failed(text) => Some(Err(text)),
                 Loaded::Waiting => Some(Err("Loading the commit…".to_string())),
@@ -888,7 +888,7 @@ impl GitScreen {
     fn diff_view(&self, diff: GitDiffRef) -> View {
         let this = self.clone();
         let title = diff_title(&diff);
-        let loaded = derived(move || match this.diff_loaded(&diff) {
+        let loaded = memo::settled(move || match this.diff_loaded(&diff) {
             Loaded::Ready(lines) => Some(Ok(lines)),
             Loaded::Failed(text) => Some(Err(text)),
             Loaded::Waiting => Some(Err("Loading the diff…".to_string())),

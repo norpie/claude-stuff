@@ -232,3 +232,40 @@ async fn the_log_fits_80_columns() {
     }
     assert!(screen.contains("feature work"), "{screen}");
 }
+
+/// `n` commits on main, `commit 01` the oldest.
+fn long_repo(n: u64) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    git(p, 0, &["init", "-q", "-b", "main"]);
+    for i in 1..=n {
+        write(p, "a.txt", &format!("{i}\n"));
+        git(p, i, &["add", "."]);
+        git(p, i, &["commit", "-q", "-m", &format!("commit {i:02}")]);
+    }
+    dir
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_selection_stays_in_view_while_pages_come_in() {
+    let repo = long_repo(120);
+    let (_hub, _dir, mut h) = git_screen(repo.path(), 120, 40).await;
+    wait_for(&mut h, "commit 120", true).await;
+    // The first page's last row, then the next page arriving under it.
+    h.type_text("G");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let screen = h.screen();
+    let selected = screen.lines().find(|l| l.contains('┃')).unwrap_or_default();
+    assert!(selected.contains("commit 81"), "{screen}");
+    let start = Instant::now();
+    while !h.screen().contains("commit 01") {
+        assert!(start.elapsed() < Duration::from_secs(30), "{}", h.screen());
+        h.type_text("G");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    h.type_text("G");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let screen = h.screen();
+    let selected = screen.lines().find(|l| l.contains('┃')).unwrap_or_default();
+    assert!(selected.contains("commit 01"), "{screen}");
+}
