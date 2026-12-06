@@ -590,12 +590,10 @@ html.scanning .screen { display: none; }
   text-align: left; color: inherit; font: inherit; }
 .ag-lead { background: var(--card); border-radius: 13px; padding: 12px 14px; }
 .ag-top, .ag-sub { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; }
-.agent.foldable { position: relative; }
-.agent.foldable > .ag-row { padding-left: 30px; }
-.ag-fold { position: absolute; left: 0; top: 0; width: 30px; height: 32px; border: 0; background: transparent; color: var(--ink-3);
-  display: flex; align-items: center; justify-content: center; padding: 0; }
-.ag-fold.open .chev { transform: rotate(90deg); }
-.ag-more { flex: none; color: var(--ink-3); font-size: 12px; }
+.ag-done-row { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent;
+  padding: 8px 0; color: var(--ink-3); font: inherit; font-size: 13px; text-align: left; }
+.ag-done-row .chev { display: inline-block; width: 12px; text-align: center; }
+.ag-done.open > .ag-done-row .chev { transform: rotate(90deg); }
 .ag-sub { font-size: 12px; color: var(--ink-3); flex-wrap: wrap; row-gap: 2px; }
 .ag-share { flex: none; margin-left: auto; color: var(--ink-3); white-space: nowrap; }
 .ag-share b { color: var(--accent); font-weight: 500; }

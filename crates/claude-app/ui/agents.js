@@ -125,43 +125,28 @@ const Agents = (() => {
       s.spend ? halves(s) : meter(s.context));
   }
 
-  const expanded = new Set(); // finished first-level agents the user opened; kept for the app's life
+  // Sessions (`<hub>/<session>`) whose finished agents the user opened; kept for the app's life.
+  const opened = new Set();
 
   const running = (a) => a.running || a.children.some(running);
   const count = (a) => a.children.reduce((n, c) => n + 1 + count(c), 0);
 
-  // An agent's share of the week: its own, and with its agents when it has any; folded rows show
-  // the total only.
-  function share(a, folded) {
+  // An agent's share of the week: its own, and with its agents when it has any.
+  function share(a) {
     if (!a.spend) return null;
     const { own, total } = a.spend;
-    const kids = a.children.length > 0;
     const fab = fable(total);
     const fig = (v) => h("b", {}, fmtShare(v));
-    const text = !kids ? [fig(own.all)]
-      : folded ? [fig(total.all), " with agents"]
-      : [fig(own.all), " own · ", fig(total.all), " with agents"];
+    const text = a.children.length ? [fig(own.all), " own · ", fig(total.all), " with agents"] : [fig(own.all)];
     return h("span", { class: "ag-share" }, ...text,
       fab != null ? h("span", { class: "half-fable" }, ` · F ${fmtShare(fab)}`) : null);
   }
 
-  function agentRow(s, a, top) {
-    const foldable = top && !running(a);
-    const folded = foldable && !expanded.has(a.id);
+  function agentRow(s, a) {
     const failed = !a.running && a.status !== "completed";
     const state = agentState(a);
     const out = a.usage && a.usage.output ? `${kilo(a.usage.output)} out` : "";
-    const hidden = folded ? count(a) : 0;
-    const sh = share(a, folded);
-    return h("li", { class: `agent ${a.running ? "running" : "done"} ${a.busy ? "busy" : ""} ${failed ? "failed" : ""} ${foldable ? "foldable" : ""}` },
-      foldable ? h("button", {
-        class: `ag-fold ${folded ? "" : "open"}`,
-        "aria-label": folded ? "Expand" : "Collapse",
-        onclick: () => {
-          if (folded) expanded.add(a.id); else expanded.delete(a.id);
-          render();
-        },
-      }, h("span", { class: "chev" }, "›")) : null,
+    return h("li", { class: `agent ${a.running ? "running" : "done"} ${a.busy ? "busy" : ""} ${failed ? "failed" : ""}` },
       h("button", {
         class: "ag-row",
         onclick: () => go(Transcript.route({ hub_id: s.hub_id, session_id: s.session_id, agent_id: a.id })),
@@ -170,14 +155,38 @@ const Agents = (() => {
           h("span", { class: "a-type" }, a.agent_type),
           h("span", { class: "a-desc" }, a.description || ""),
           h("span", { class: "a-state" }, state ? h("i") : null, state),
-          hidden ? h("span", { class: "ag-more" }, `+${hidden}`) : null,
           timeSpan(a.started_ms, a.ended_ms)),
-        folded && !sh ? null : h("div", { class: "ag-sub" },
-          folded ? null : h("span", { class: "ag-model" }, modelName(a.model)),
-          folded || !out ? null : h("span", { class: "ag-out" }, out),
-          folded ? null : meter(a.context),
-          sh)),
-      a.children.length && !folded ? h("ul", { class: "agents" }, a.children.map((c) => agentRow(s, c))) : null);
+        h("div", { class: "ag-sub" },
+          h("span", { class: "ag-model" }, modelName(a.model)),
+          out ? h("span", { class: "ag-out" }, out) : null,
+          meter(a.context),
+          share(a))),
+      a.children.length ? h("ul", { class: "agents" }, a.children.map((c) => agentRow(s, c))) : null);
+  }
+
+  // The first-level agents whose whole subtree has finished, under one row closed by default.
+  function doneGroup(s, done) {
+    const id = `${s.hub_id}/${s.session_id}`;
+    const open = opened.has(id);
+    const n = done.reduce((n, a) => n + 1 + count(a), 0);
+    return h("li", { class: `ag-done ${open ? "open" : ""}` },
+      h("button", {
+        class: "ag-done-row",
+        "aria-expanded": String(open),
+        onclick: () => {
+          if (open) opened.delete(id); else opened.add(id);
+          render();
+        },
+      }, h("span", { class: "chev" }, "›"), `${n} done`),
+      open ? h("ul", { class: "agents" }, done.map((a) => agentRow(s, a))) : null);
+  }
+
+  function tree(s) {
+    const live = s.tree.filter(running);
+    const done = s.tree.filter((a) => !running(a));
+    return h("ul", { class: "agents ag-tree" },
+      ...live.map((a) => agentRow(s, a)),
+      done.length ? doneGroup(s, done) : null);
   }
 
   function render() {
@@ -196,7 +205,7 @@ const Agents = (() => {
     $("ag-state").className = `state ${cls}`;
     $("ag-state").replaceChildren(h("i"), label);
     const parts = [leadRow(s)];
-    if (s.tree.length) parts.push(h("ul", { class: "agents ag-tree" }, s.tree.map((a) => agentRow(s, a, true))));
+    if (s.tree.length) parts.push(tree(s));
     $("ag-body").replaceChildren(...parts);
   }
 
