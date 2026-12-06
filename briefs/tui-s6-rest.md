@@ -159,3 +159,9 @@ diff and check, file tuidom's gaps, keep the notes and do step 8's runs.
   `QueueOpened`; a Hubs screen with pair and remove, `w` watch, settings skipped (quiet hours are Android posts
   only); two tuidom gaps (Table cells are plain text, so the lane graph is monochrome; no reached-the-end
   signal for paging).
+- 01:58 Lead's answer: all five as defaulted. Pure move into `claude-transcript`, one module per area, app test
+  count kept and named in the commit, no app behaviour change. `Opened` sent on open (parity); the user's
+  sessions on the real hub not opened. The queue screen against a temp hub only. Hubs screen yes (remove behind
+  a confirm, pair in a `Modal`), `w` watch; settings skipped (quiet hours hold Android posts, which the TUI
+  doesn't make). In the real run no real hub entry removed or re-paired, only my temp device. Both tuidom gaps
+  filed, interims as described.
