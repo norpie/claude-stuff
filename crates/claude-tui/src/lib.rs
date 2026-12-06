@@ -7,6 +7,7 @@ pub mod nav;
 pub mod notices;
 pub mod projects_ui;
 pub mod prompt_ui;
+pub mod queue_ui;
 pub mod render;
 pub mod requests;
 pub mod session_ui;

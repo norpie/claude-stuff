@@ -24,6 +24,7 @@ use crate::hubs::{self, Links};
 use crate::inbox_ui::{Inbox, questions_text};
 use crate::nav;
 use crate::projects_ui::Projects;
+use crate::queue_ui::{Queue, review_text};
 use crate::session_ui::Session;
 use crate::start_ui::Starter;
 use crate::toasts::{Toasts, ToastsFill, ToastsFillProps};
@@ -209,7 +210,7 @@ pub fn row_tone(tone: Tone) -> LabelTone {
     }
 }
 
-pub fn session_facts(sessions: usize, ended: usize, questions: usize) -> Vec<Fact> {
+pub fn session_facts(sessions: usize, ended: usize, questions: usize, review: usize) -> Vec<Fact> {
     let noun = if sessions == 1 { "session" } else { "sessions" };
     let mut facts = vec![
         Fact::new(format!("{sessions} {noun}")),
@@ -217,6 +218,9 @@ pub fn session_facts(sessions: usize, ended: usize, questions: usize) -> Vec<Fac
     ];
     if questions > 0 {
         facts.push(Fact::new(questions_text(questions)).tone(LabelTone::Warning));
+    }
+    if review > 0 {
+        facts.push(Fact::new(review_text(review)).tone(LabelTone::Warning));
     }
     facts
 }
@@ -296,6 +300,7 @@ pub(crate) fn muted() -> Style {
 fn commands() -> Vec<MenuItem> {
     vec![
         MenuItem::new("New session").hint("n").heading("Suggested"),
+        MenuItem::new("Review queue").hint("R"),
         MenuItem::new("Inbox").hint("i"),
         MenuItem::new("Projects").hint("P"),
         MenuItem::new("Message the session")
@@ -329,6 +334,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("ctrl+u", "half a page up"),
                 ("enter", "open the session or agent"),
                 ("i", "the inbox of open questions"),
+                ("R", "the review queue"),
                 ("n", "start a new session"),
                 ("P", "projects and their past sessions"),
             ]),
@@ -339,6 +345,18 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("j  k", "next or previous question"),
                 ("g  G", "first or last"),
                 ("enter", "open the question in its transcript"),
+                ("esc  q", "back to the board"),
+            ]),
+        ),
+        (
+            "Review queue".to_string(),
+            keys(&[
+                ("j  k", "next or previous item"),
+                ("h  l  1 2 3", "unseen, open or history"),
+                ("enter", "open the item"),
+                ("s  b", "mark seen, or send to the back"),
+                ("d", "mark an open action done"),
+                ("a", "answer a decision"),
                 ("esc  q", "back to the board"),
             ]),
         ),
@@ -486,6 +504,14 @@ pub fn root(dir: PathBuf) -> View {
         toasts,
     );
     let inbox = Inbox::new(sessions.clone(), session.clone());
+    let queue = Queue::new(sessions.clone(), links_for_session.clone());
+    let review_count = derived({
+        let sessions = sessions.clone();
+        move || {
+            sessions.revision().get();
+            sessions.read(|s| s.queue_view(hubs::now_ms()).unseen.len())
+        }
+    });
     let starter = Starter::new(
         sessions.clone(),
         shared.clone(),
@@ -561,7 +587,7 @@ pub fn root(dir: PathBuf) -> View {
         move || {
             let ended = board.read(Board::ended_count);
             let sessions = lines.with(|l| session_count(l));
-            session_facts(sessions, ended, question_count.get())
+            session_facts(sessions, ended, question_count.get(), review_count.get())
         }
     });
     let has_rows = derived(move || count.get() > 0);
@@ -585,6 +611,7 @@ pub fn root(dir: PathBuf) -> View {
     let keys_doc = doc.clone();
     let keyed = session.clone();
     let keys_inbox = inbox.clone();
+    let keys_queue = queue.clone();
     let keys_starter = starter.clone();
     let keys_projects = projects.clone();
     doc.on_key_press(doc.root(), move |key| {
@@ -631,6 +658,10 @@ pub fn root(dir: PathBuf) -> View {
             keys_inbox.key(key, palette, help);
             return;
         }
+        if keys_queue.is_open() {
+            keys_queue.key(key, palette, help);
+            return;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if key.code == KeyCode::Char('p') {
                 palette.set(true);
@@ -642,6 +673,7 @@ pub fn root(dir: PathBuf) -> View {
             KeyCode::Char(':') => palette.set(true),
             KeyCode::Char('?') => help.set(true),
             KeyCode::Char('i') => keys_inbox.show(),
+            KeyCode::Char('R') => keys_queue.show(),
             KeyCode::Char('n') => keys_starter.begin(),
             KeyCode::Char('P') => keys_projects.show(),
             KeyCode::Enter => {
@@ -657,34 +689,46 @@ pub fn root(dir: PathBuf) -> View {
     let quit_doc = doc.clone();
     let back = session.clone();
     let palette_inbox = inbox.clone();
+    let palette_queue = queue.clone();
     let palette_starter = starter.clone();
     let palette_projects = projects.clone();
     let run_command = Callback::new(move |i: usize| match i {
         0 => {
             back.back();
             palette_inbox.open.set(false);
+            palette_queue.open.set(false);
             palette_projects.open.set(false);
             palette_starter.begin();
         }
         1 => {
             back.back();
-            palette_inbox.show();
+            palette_inbox.open.set(false);
+            palette_projects.open.set(false);
+            palette_starter.close();
+            palette_queue.show();
         }
         2 => {
             back.back();
+            palette_queue.open.set(false);
+            palette_inbox.show();
+        }
+        3 => {
+            back.back();
             palette_inbox.open.set(false);
+            palette_queue.open.set(false);
             palette_starter.close();
             palette_projects.show();
         }
-        3 => back.focus_prompt(),
-        4 => back.stop_turn(),
-        5 => back.ask_clear(),
-        6 => back.ask_end(),
-        7 => {
+        4 => back.focus_prompt(),
+        5 => back.stop_turn(),
+        6 => back.ask_clear(),
+        7 => back.ask_end(),
+        8 => {
             back.back();
             palette_inbox.open.set(false);
+            palette_queue.open.set(false);
         }
-        8 => {
+        9 => {
             for link in links.iter() {
                 link.reconnect();
             }
@@ -693,6 +737,7 @@ pub fn root(dir: PathBuf) -> View {
     });
     let open = session.open;
     let inbox_open = inbox.open;
+    let queue_open = queue.open;
     let start_open = starter.open;
     let projects_open = projects.open;
     let screen_kind = derived(move || {
@@ -704,11 +749,14 @@ pub fn root(dir: PathBuf) -> View {
             4
         } else if inbox_open.get() {
             1
+        } else if queue_open.get() {
+            5
         } else {
             0
         }
     });
     let inbox_screen = derived(move || Some(inbox.clone()));
+    let queue_screen = derived(move || Some(queue.clone()));
     let start_screen = derived(move || Some(starter.clone()));
     let projects_screen = derived(move || Some(projects.clone()));
     // The arms of the `match` below are rebuilt from `Fn` closures, so the screen is reached through a handle that is `Copy`.
@@ -803,6 +851,7 @@ pub fn root(dir: PathBuf) -> View {
                 1 => { inbox_screen.get().expect("the inbox handle is set").view() },
                 3 => { start_screen.get().expect("the start handle is set").view() },
                 4 => { projects_screen.get().expect("the projects handle is set").view() },
+                5 => { queue_screen.get().expect("the queue handle is set").view() },
                 _ => { screen.get().expect("the screen handle is set").view() },
             },
             CommandPalette {
@@ -928,12 +977,16 @@ mod tests {
     #[test]
     fn facts_and_empty_texts() {
         let texts = |f: Vec<Fact>| f.into_iter().map(|f| f.text).collect::<Vec<_>>();
-        assert_eq!(texts(session_facts(1, 0, 0)), ["1 session", "0 ended"]);
+        assert_eq!(texts(session_facts(1, 0, 0, 0)), ["1 session", "0 ended"]);
         assert_eq!(
-            texts(session_facts(3, 2, 2)),
+            texts(session_facts(3, 2, 2, 0)),
             ["3 sessions", "2 ended", "2 open questions"]
         );
-        assert_eq!(session_facts(3, 2, 2)[2].tone, LabelTone::Warning);
+        assert_eq!(session_facts(3, 2, 2, 0)[2].tone, LabelTone::Warning);
+        assert_eq!(
+            texts(session_facts(1, 0, 0, 4)),
+            ["1 session", "0 ended", "4 to review"]
+        );
         assert_eq!(empty_text(0, 0).0, "No hub paired");
         assert_eq!(empty_text(1, 0), ("Nothing running", "n new session"));
         assert_eq!(empty_text(1, 2), ("", ""));

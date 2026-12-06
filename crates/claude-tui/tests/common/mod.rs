@@ -397,6 +397,36 @@ impl TempHub {
     }
 }
 
+impl TempHub {
+    /// A session's use of the review queue (`POST /mod/review`); the reply.
+    pub async fn review(&self, session: &str, mut body: Value) -> Value {
+        body["session_id"] = json!(session);
+        let (status, reply) = post(&self.socket, "/mod/review", body).await;
+        assert_eq!(status, 200, "{reply}");
+        reply
+    }
+
+    /// Posts a review item: `kind` is `done`, `problem`, `action` or `decision`; `extra`'s fields
+    /// (`options`, `default`, ...) join the request.
+    pub async fn review_post(
+        &self,
+        session: &str,
+        key: &str,
+        kind: &str,
+        title: &str,
+        extra: Value,
+    ) -> Value {
+        let mut body = json!({"action": "post", "key": key, "kind": kind, "title": title,
+                              "text": "first line\nsecond line"});
+        if let Value::Object(extra) = extra {
+            for (k, v) in extra {
+                body[k] = v;
+            }
+        }
+        self.review(session, body).await
+    }
+}
+
 /// Waits until a toast shows `needle`. The headless clock is frozen, so each round moves it on a
 /// little: a toast slides in over 400 ms and stays 4 s.
 pub async fn wait_toast(h: &mut Harness, needle: &str) {

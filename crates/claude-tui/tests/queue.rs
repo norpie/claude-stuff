@@ -1,0 +1,344 @@
+mod common;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use claude_tui::{hubs, ui};
+use serde_json::json;
+use tuidom::event::{KeyCode, KeyModifiers};
+use tuidom_ui::testing::Harness;
+
+const WIDTH: u16 = 120;
+const HEIGHT: u16 = 36;
+
+async fn pair_with(dir: &Path, hub: &common::TempHub) {
+    drop(
+        hubs::pair(dir, &hub.payload().await, "tui@test")
+            .await
+            .unwrap(),
+    );
+}
+
+fn mount(dir: &Path, width: u16) -> Harness {
+    let dir = dir.to_path_buf();
+    Harness::new(width, HEIGHT, move || ui::root(dir))
+}
+
+async fn wait_for(h: &mut Harness, needle: &str, present: bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let screen = h.screen();
+        if screen.contains(needle) == present {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waiting for {needle:?} to be {}:\n{screen}",
+            if present { "shown" } else { "gone" }
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A paired hub with a live session `poster` in `/work/alpha`, which runs commands.
+async fn hub_with_poster() -> (common::TempHub, tempfile::TempDir) {
+    let hub = common::start("testbox").await;
+    hub.hello_runs_commands("poster", "/work/alpha", "main")
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    (hub, dir)
+}
+
+/// Opens the queue from the board.
+async fn open_queue(h: &mut Harness) {
+    wait_for(h, "alpha", true).await;
+    h.type_text("R");
+    wait_for(h, "Review queue", true).await;
+}
+
+/// The row of `needle` in the screen, counting from the top.
+fn line_of(screen: &str, needle: &str) -> usize {
+    screen
+        .lines()
+        .position(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("{needle:?} isn't on the screen:\n{screen}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_posted_item_shows_under_unseen_and_the_board_counts_it() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post("poster", "p1", "problem", "Build is red", json!({}))
+        .await;
+    let mut h = mount(dir.path(), WIDTH);
+    wait_for(&mut h, "1 to review", true).await;
+    open_queue(&mut h).await;
+    wait_for(&mut h, "Build is red", true).await;
+    let screen = h.screen();
+    eprintln!("{screen}");
+    assert!(screen.contains("Unseen 1"), "{screen}");
+    assert!(screen.contains("Open 0"), "{screen}");
+    assert!(screen.contains("History 0"), "{screen}");
+    assert!(screen.contains("problem"), "{screen}");
+    assert!(screen.contains("testbox"), "{screen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn s_marks_a_note_seen_and_it_moves_to_history() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post("poster", "d1", "done", "Merged the thing", json!({}))
+        .await;
+    let mut h = mount(dir.path(), WIDTH);
+    open_queue(&mut h).await;
+    wait_for(&mut h, "Merged the thing", true).await;
+    h.type_text("s");
+    wait_for(&mut h, "Unseen 0", true).await;
+    wait_for(&mut h, "History 1", true).await;
+    h.type_text("3");
+    wait_for(&mut h, "Merged the thing", true).await;
+    let list = hub.review("poster", json!({"action": "list"})).await;
+    assert!(
+        list["items"][0]["cleared_ms"].is_number(),
+        "the hub didn't take the mark: {list}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn b_sends_an_item_to_the_back() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post("poster", "a", "problem", "First problem", json!({}))
+        .await;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    hub.review_post("poster", "b", "problem", "Second problem", json!({}))
+        .await;
+    let mut h = mount(dir.path(), WIDTH);
+    open_queue(&mut h).await;
+    wait_for(&mut h, "Second problem", true).await;
+    let screen = h.screen();
+    assert!(
+        line_of(&screen, "First problem") < line_of(&screen, "Second problem"),
+        "{screen}"
+    );
+    h.type_text("b");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let screen = h.screen();
+        if line_of(&screen, "Second problem") < line_of(&screen, "First problem") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the order never changed:\n{screen}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    wait_for(&mut h, "Unseen 2", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_seen_action_waits_under_open_until_it_is_done() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post("poster", "act", "action", "Deploy the hub", json!({}))
+        .await;
+    let mut h = mount(dir.path(), WIDTH);
+    open_queue(&mut h).await;
+    wait_for(&mut h, "Deploy the hub", true).await;
+    h.type_text("s");
+    wait_for(&mut h, "Open 1", true).await;
+    wait_for(&mut h, "Unseen 0", true).await;
+    h.type_text("2");
+    wait_for(&mut h, "Deploy the hub", true).await;
+    h.type_text("d");
+    wait_for(&mut h, "History 1", true).await;
+    wait_for(&mut h, "Open 0", true).await;
+    h.type_text("3");
+    wait_for(&mut h, "Deploy the hub", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enter_opens_an_item_and_esc_closes_it() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post(
+        "poster",
+        "act",
+        "action",
+        "Deploy the hub",
+        json!({"text": "run the deploy\nthen look at the logs"}),
+    )
+    .await;
+    let mut h = mount(dir.path(), WIDTH);
+    open_queue(&mut h).await;
+    wait_for(&mut h, "Deploy the hub", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "then look at the logs", true).await;
+    let screen = h.screen();
+    eprintln!("{screen}");
+    assert!(screen.contains("s seen"), "{screen}");
+    assert!(screen.contains("esc close"), "{screen}");
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "then look at the logs", false).await;
+    // Still on the queue, not the board.
+    assert!(h.screen().contains("Unseen 1"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decision_answered_reaches_the_session_as_a_prompt() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post("poster", "d1", "decision", "Ship it?", json!({}))
+        .await;
+    let mut h = mount(dir.path(), WIDTH);
+    open_queue(&mut h).await;
+    wait_for(&mut h, "Ship it?", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "a answer", true).await;
+    h.type_text("a");
+    wait_for(&mut h, "Your answer", true).await;
+    h.type_text("yes, go ahead");
+    wait_for(&mut h, "yes, go ahead", true).await;
+    h.press(KeyCode::Enter);
+    let commands = hub.poll_commands("poster").await;
+    eprintln!("poll commands: {commands:?}");
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert_eq!(
+        commands[0]["text"],
+        json!("The user answered your review item d1 (\"Ship it?\"): yes, go ahead")
+    );
+    wait_for(&mut h, "Answered \"yes, go ahead\"", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decision_with_options_offers_them_and_other() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post(
+        "poster",
+        "d1",
+        "decision",
+        "Which way?",
+        json!({"options": ["left", "right"], "default": "right"}),
+    )
+    .await;
+    let mut h = mount(dir.path(), WIDTH);
+    open_queue(&mut h).await;
+    wait_for(&mut h, "Which way?", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "a answer", true).await;
+    h.type_text("a");
+    wait_for(&mut h, "Other", true).await;
+    let screen = h.screen();
+    eprintln!("{screen}");
+    assert!(screen.contains("left"), "{screen}");
+    assert!(screen.contains("right"), "{screen}");
+    assert!(screen.contains("Default: right"), "{screen}");
+    // The default is picked; the answer goes out without a change.
+    h.press_with(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    let commands = hub.poll_commands("poster").await;
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert_eq!(
+        commands[0]["text"],
+        json!("The user answered your review item d1 (\"Which way?\"): right")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decision_whose_project_has_no_live_session_says_so() {
+    let hub = common::start("testbox").await;
+    hub.hello_runs_commands("poster", "/work/alpha", "main")
+        .await;
+    hub.review_post("poster", "d1", "decision", "Ship it?", json!({}))
+        .await;
+    // The session that posted is gone: its project has none running.
+    hub.events(
+        "poster",
+        json!([{"type": "end", "reason": "logout", "at_ms": 3}]),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path(), WIDTH);
+    wait_for(&mut h, "testbox", true).await;
+    h.type_text("R");
+    wait_for(&mut h, "Ship it?", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "No session of alpha is running on testbox", true).await;
+    assert!(!h.screen().contains("a answer"), "{}", h.screen());
+    h.type_text("a");
+    assert!(!h.screen().contains("Your answer"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_the_queue_tells_the_hub_once_a_minute() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post("poster", "d1", "done", "Merged", json!({}))
+        .await;
+    let before = hub.review("poster", json!({"action": "list"})).await;
+    assert!(before["last_opened_ms"].is_null(), "{before}");
+    let mut h = mount(dir.path(), WIDTH);
+    open_queue(&mut h).await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let first = loop {
+        let list = hub.review("poster", json!({"action": "list"})).await;
+        if let Some(at) = list["last_opened_ms"].as_u64() {
+            break at;
+        }
+        assert!(Instant::now() < deadline, "the hub never heard QueueOpened");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    // Leaving and coming back inside the minute sends nothing more.
+    h.press(KeyCode::Esc);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    h.type_text("R");
+    wait_for(&mut h, "Review queue", true).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let list = hub.review("poster", json!({"action": "list"})).await;
+    assert_eq!(list["last_opened_ms"], json!(first));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_palette_opens_the_queue() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post("poster", "p1", "problem", "Build is red", json!({}))
+        .await;
+    let mut h = mount(dir.path(), WIDTH);
+    wait_for(&mut h, "alpha", true).await;
+    h.type_text(":");
+    wait_for(&mut h, "Review queue", true).await;
+    h.type_text("review");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Unseen 1", true).await;
+    wait_for(&mut h, "Build is red", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_queue_fits_80_columns() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post(
+        "poster",
+        "p1",
+        "problem",
+        "The nightly build failed on the second stage",
+        json!({}),
+    )
+    .await;
+    let mut h = mount(dir.path(), 80);
+    open_queue(&mut h).await;
+    wait_for(&mut h, "nightly build", true).await;
+    let screen = h.screen();
+    eprintln!("{screen}");
+    for tab in ["Unseen 1", "Open 0", "History 0"] {
+        assert!(screen.contains(tab), "{tab}:\n{screen}");
+    }
+    assert!(screen.contains("problem"), "{screen}");
+    let last = screen
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    assert!(
+        last.contains("esc board") && last.contains("keys"),
+        "the footer is cut: {last:?}\n{screen}"
+    );
+    assert!(
+        screen.lines().all(|l| l.chars().count() <= 80),
+        "a line is wider than the screen:\n{screen}"
+    );
+}
