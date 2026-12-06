@@ -85,3 +85,33 @@ Who builds: I do. Two steps write code and the rest is runs, under the three-ste
 
   The cursor starts on 1. Enter there ends claude (`Resume this session with:` printed) and the `sleep` is
   gone. So the dialog can be recognised from the pane: the hub answers it, no fallback state needed.
+
+- Step 1 (ced818a): `src/server/exit.rs` (`exit_dialog`, `answer`, `confirm`), spawned from `/mod/poll` in
+  `src/server/mod.rs` for each `Stop` the mod takes; `start.rs`'s `Tmux` takes the session's socket
+  (`socket`, over `tmux_socket`); `State::command_status`. The dialog is read only below its last title
+  line, so the words in the transcript don't count; a cursor not on "Exit and stop tasks" is moved Up, and
+  Enter goes only with it there (three rounds, then left to the user). Without a `tmux_pane` nothing changes
+  (the end ends `lost` as before). No protocol change: the client sees `done` and the session's end.
+- Step 2 (da02c17): `tests/serve.rs` `end_at_exit_dialog`, with the fake tmux's exit-dialog mode:
+  `the_hub_answers_claudes_exit_dialog_when_a_client_ends_the_session` (Enter alone, with `-S <socket>`)
+  and `the_exit_dialogs_cursor_is_moved_up_to_exit_before_enter` (Up, Up, Enter). With the spawn taken out
+  the first fails ("the dialog wasn't answered"), so it tests the change.
+- Checks: lint clean; `cargo nextest run --workspace`: one run stopped at a claude-app test
+  (`an_unreachable_hub_is_marked_and_its_sessions_go_stale`, 6.7 s, right after a full clippy build); it
+  passed alone, and the rerun with `--no-fail-fast` was 935/935.
+- Step 3, real run 01:00 to 01:02: temp hub from this worktree's debug build (`--mod-socket
+  /tmp/hub-exit/mod.sock --state-dir /tmp/hub-exit/state --listen 127.0.0.1:47961`, an empty config), a
+  `watch` client paired to it, claude 2.1.332 (haiku) in `tmux -L hub-exit` with this worktree's mod
+  (`--plugin-dir`, `CLAUDE_HUB_SOCKET`, `hub@claude-stuff` off) in a scratch git folder.
+  - With a background `sleep 300` running, `stop <session>` from watch: hub log `Pending`, `Delivered`,
+    `stop w…-1: answered the exit dialog of e59fd16c in %0`, `Done`, `end e59fd16c (prompt_input_exit)`;
+    watch showed `stop done` and the session `ended` two seconds after the stop; the pane printed
+    `Resume this session with:` and the `sleep 300` was gone.
+  - A second session with no background work: `stop` went `Done` and the session ended, as before.
+  - Everything from the run stopped (hub, watch, the tmux server) and `/tmp/hub-exit` and the scratch's
+    `~/.claude/projects/-tmp-hub-exit-scratch` removed. Trusting the scratch folder left its entry in
+    `~/.claude.json`, as earlier runs' scratch folders did.
+- Open: a session not in tmux (no `tmux_pane`) still ends `lost` at this dialog; reporting the dialog to
+  the client as a state would need a protocol change (not made). The mod's `runStop` could also stop every
+  background task before `/exit`, but it only tracks the running turn's tasks, and the mod isn't in this
+  brief's files.

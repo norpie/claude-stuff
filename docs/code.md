@@ -87,7 +87,7 @@
     `snapshot_for(device)`. Also each session's open questions and
     the last settled ones (`ask`, `ask_status`, `ask_ended`, `answer`, `AnswerError`); a question is abandoned
     on a dropped ask, a new mod copy's hello, the session's end, or 10 s with no ask. Also each session's
-    last 64 commands (`command`, `take_commands`, `take_command_changes`, `recent_commands`); `sweep` refuses
+    last 64 commands (`command`, `take_commands`, `take_command_changes`, `recent_commands`, `command_status`); `sweep` refuses
     ones not taken in 30 s and loses ones taken with no word in 60 s. Each session's last slash command list; `live_sessions`. A turn start reopens an agent that had ended (a resume: `ended_ms` and
     `report_status` cleared, status `running`); a note is refused `agent_gone` only for a final status; a
     session's end marks its open agents `ended`. Review notifications in `State.reviews` (hub-wide, cap `REVIEW_NOTIFICATIONS` 32, ids
@@ -129,6 +129,10 @@
     `no_hello`), `Starts` (the last 64); answers the trust dialog in its own starts (`auto_trust`: Down,
     look again, Enter only on Yes). Under systemd the tmux server is started in a scope of its own
     (tmux makes panes `PartOf` the server's unit, so stopping the hub would kill them).
+  - `src/server/exit.rs`: an end a client asked for, held at claude's exit dialog ("Background work is
+    running"): when the mod takes a `Stop` on `/mod/poll`, `answer` looks at the session's pane (`tmux_pane`,
+    the server's socket from its `$TMUX`) every second while the command is `delivered`, and picks "Exit and
+    stop tasks" (Up to it, Enter only there; `exit_dialog` reads the cursor). Sessions not in tmux are left be.
   - `src/server/usage.rs`: the `claude-usage` daemon's figures for clients: `UsageConfig`, `load`
     (`claude_usage::view::load` into JSON, or `no_daemon`/`read_failed`), `run` (watches the dir for
     `state.json`, and its parent while it's missing; debounced, plus a 60 s tick; sends only a changed reading).
