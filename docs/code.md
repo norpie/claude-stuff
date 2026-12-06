@@ -71,7 +71,8 @@
     `ClientMsg::Watch`/`Opened`, `ServerMsg::Watching`, `NotifyRequest`/`NotifyReply`. Tool images: `Block::ToolResult.images`
     (`ResultImage`: media type, decoded bytes), `ToolImageRef`, `ClientMsg::ToolImage` answered by
     `ServerMsg::Image` with `ImageData.tool`; feature `tool_image`.
-    The review queue: `QueueItem` (`QueueKind`, `QueueProject` with `of(&SessionInfo)` and `normalize_remote`,
+    The review queue: `QueueItem` (`QueueKind`, `QueueProject` with `of(&SessionInfo)` (id by remote, name by folder) and `normalize_remote`,
+    `project_name` (the repo's or cwd's folder, a worktree counted as its repo; the app re-exports it),
     `QueueLink`, `QueueAnswer`), `QueueList`, `QueueMark`; `ClientMsg::QueueMark`, `QueueOpened`, `QueueAnswer`;
     `ServerMsg::Queue`, `QueueChanged`, `QueueResult`; `NotificationKind::Review` and `Notification.item_id`;
     the mod's `ReviewRequest`/`ReviewAction`/`ReviewReply`; feature `queue`. `ServerMsg::Snapshot.notifications`: hub-level
@@ -217,8 +218,8 @@
     `notification post|cancel <tag>`), and its events: foreground, answers (an error reposts). `open_url` (the plugin's `open`:
     http/https in the browser).
   - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
-    settled questions and this app's answers; the session, agent, inbox and transcript views (project name,
-    agent tree, finished agents folded; `SessionView.cleared_to` (via `view_of`), `HubView.features`; `SessionView.tree` with every agent, the model and context; an agent
+    settled questions and this app's answers; the session, agent, inbox and transcript views (project name
+    from the hub's `project_name`, agent tree, finished agents folded; `SessionView.cleared_to` (via `view_of`), `HubView.features`; `SessionView.tree` with every agent, the model and context; an agent
     that reported but waits on a shell counts as running; `SessionView.spend`, `AgentView.spend`); routes `ServerMsg::History` to its conversation, `unknown_row`
     retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes. `SessionView.cwd`. `HubBoard::live_projects` (project ids with a live session).
   - `src/starts.rs`: `Waiting` (requests the hub answers to this app alone, handed their replies over tokio
@@ -250,8 +251,8 @@
     `crates/claude-usage-app/ui/app.js`, one tab per account, what each machine sent; `evenPace` and the
     `.meter-pace` mark on the weekly bars and the home line; `Usage.week(hub_id)`, `Usage.onChange`); `agents.js` the agent
     tree (`#agents/<hub>/<session>`: the lead's context against its compaction point, every agent nested with
-    state, run time, model, tokens and context), opened from the transcript header; finished first-level agents fold to one line (`expanded` holds the
-    ones opened); `fmtShare`, `plan(s)` (the week's bar with the session's part and the pace tick),
+    state, run time, model, tokens and context), opened from the transcript header; first-level agents whose subtree has finished go under one `N done`
+    row at the end, closed by default (`opened` holds the sessions opened; `tests/agents.test.mjs`); `fmtShare`, `plan(s)` (the week's bar with the session's part and the pace tick),
     `halves(s)` (Context and Plan side by side) for the transcript header (`.t-treebtn.spend` in `app.js`)
     and the lead card, each agent row's share (own, with its agents, Fable). `go(hash)` in `app.js` keeps one chain, session → tree → agent (push
     deeper, back to one below, replace across); `transcript.js` speaker tags, and thumbnails (chips on a hub without
@@ -274,6 +275,8 @@
     in `localStorage`, cut band, binary tag); the swipes (left on the transcript's body to the log, right on the
     log back to the chat), `#t-git` in the transcript bar; refusals in words.
   - `tests/fixtures/agents.jsonl`: a recorded supervisor-and-sub session for the speaker tests.
+  - `tests/agents.test.mjs`: `agents.js` in a Node `vm` with stub `h` and `$`, run with `node --test
+    crates/claude-app/tests/agents.test.mjs` (Node from the system; not part of nextest).
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
     recorded session's events for the transcript tests; also browsing, a folder and a start against a hub with
     a stand-in tmux.
