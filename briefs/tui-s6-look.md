@@ -61,3 +61,27 @@ Each step ends with its tests passing (`cargo nextest run -p claude-tui`) and li
 Built by me, without a coder: each step is a small change in one or two files, and the brief allows it.
 
 ## Findings
+
+- 02:52 Start. Branch `worktree-tui-look` at 0d5038c; tuidom pin 9794e12. Worked alone (see Steps).
+- Step 1 (5785517): `footer.rs` measures with `unicode-width` (tuidom's layout uses
+  `UnicodeWidthStr::width`; tuidom exports no helper) and cuts by cell. `fit_footer` keeps only the best
+  hint when the two best would cut the first fact. Look test `the_place_stays_whole_with_the_box_focused`:
+  80 columns `line 2407/2429            enter send`, 120 `line 1057/1079 … enter send  alt+enter new line
+  esc leave`. A four-digit place needs about 1 000 lines, which one page of short replies can't give (the
+  page is ~150 items, long replies fold), so the test uses 90 replies of one 750-character line; it takes
+  ~33 s in debug.
+- Step 2 (749e146): `footer::fit_ranked` (the worst-ranked fact cut with `…`, or left out under 6 cells;
+  the best only cut). The sidebar ranks state, watched, machine, project, branch, fitted to `TREE_WIDTH`
+  (36). At 80 and 120: `worktree-a-very-lo… · testbox · idle`.
+- Step 3 (750d949): the account line says `by <machine>` only when another machine read it (the app's
+  `usage.js` always says it, but it has no machine heading). The missing blank row: the blocks' `each` was
+  keyed `{block:?}`, so the second `Gap` had the first one's key and wasn't drawn; keyed `{i}:{block:?}`
+  now. Checked by putting the old key back: the new test fails. tuidom doesn't warn on duplicate keys
+  (filed in its ISSUES.md).
+- Step 4 (this commit): what `queue.rs` does: `view` takes each item's `project.name` from the hub, one per
+  `project.id` across hubs (the newest). The hub's `QueueProject::of` names it by the remote's last part
+  (`claude-stuff` for this repo) or, with no remote, the folder (a worktree's own `agent-…`). The app's
+  `queue.js` shows that same `project_name`, so the app differs from its own notifications too; not on
+  purpose as far as the code says. The TUI now names each item `board::project_name(None, path)` in
+  `Sessions::queue_view`, as the board and notifications do. Open: the app and the hub still use the hub's
+  name (outside this brief's files).
