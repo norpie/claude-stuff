@@ -223,3 +223,8 @@ run after step 8, and write the tuidom ISSUES entries.
   agent's message is a card headed `worker · TextArea vim mode  01:00`, closed to that row; one `on_click`
   per item selects and toggles. Workspace 1082/1082 (coder's run); the slow look test 35 s, unchanged. A
   lone call stays a plain call. The run's entry holds a `Notice` item with the run id internally.
+- 00:30 Step 7 landed on the branch (0bdb163). Measured before at 80 and 120: card bar 32, prompt bar 32,
+  `You` 36, the placeholder 35, the footer's first fact 35 (one cell off at this point; the user's two
+  were before stage 8's columns). `render::INDENT` 2 → 1 moves the transcript's text, runs, calls, the
+  spinner cell and the agent cards with it; the `TextArea` is untouched. After: bars 32, texts 35. Test
+  `look::the_prompt_box_lines_up_with_the_cards_above_it`. Workspace 1083/1083 (coder's run).
