@@ -212,4 +212,21 @@ worker reviews each diff and check, files tuidom's gaps, does the runs (6) and k
   - Found on the way: a hang in six menu tests came from reading `query` (which reads `menu.with`) inside
     `menu.with`, a nested read of one derived signal. The query is now read first.
   - 192/192.
+- 02:05 Step 4 done (af08566 the model, 7426662 the wiring, fast-forwarded).
+  - `transcript_pane.rs` (pure, 22 unit tests) replaces `viewport.rs` (deleted).
+  - The transcript is the scroll container: a keyed `each` over `id:version`, one gutter style binding per
+    item, `scroll_follow_end`, a `WhenScrolling` half-block bar. PageUp and PageDown are tuidom's.
+  - The anchor is all in `Session::keep_place`, with the ISSUES reference.
+  - `following` comes from on_scroll against the model's end.
+  - Six headless tests in `look.rs`: wheel, a reply while scrolled up and at the end, `k` then a reply, a
+    history page above keeping the top row, item heights against the model through a tool expanding, and
+    timing. 200/200.
+  - Timing, 300 replies (900 lines, 1 200 rows), 120 columns:
+    - debug: open 1.42 s, worst wheel tick 13.2 ms;
+    - release: open 173 ms, worst wheel tick 1.7 ms.
+    
+    The open's cost is node building and layout, about 3 ms an item in debug (`feed` itself is 9 ms).
+  - Sent back: the coder made `k` at the end nudge the view up a row so the engine stops following, since
+    `scroll_follow_end` wasn't bound to `following`. That is now being bound, and the nudge removed, along
+    with step 5.
 
