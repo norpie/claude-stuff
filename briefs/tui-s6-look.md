@@ -78,10 +78,33 @@ Built by me, without a coder: each step is a small change in one or two files, a
   keyed `{block:?}`, so the second `Gap` had the first one's key and wasn't drawn; keyed `{i}:{block:?}`
   now. Checked by putting the old key back: the new test fails. tuidom doesn't warn on duplicate keys
   (filed in its ISSUES.md).
-- Step 4 (this commit): what `queue.rs` does: `view` takes each item's `project.name` from the hub, one per
+- Step 4 (bec8899): what `queue.rs` does: `view` takes each item's `project.name` from the hub, one per
   `project.id` across hubs (the newest). The hub's `QueueProject::of` names it by the remote's last part
   (`claude-stuff` for this repo) or, with no remote, the folder (a worktree's own `agent-…`). The app's
   `queue.js` shows that same `project_name`, so the app differs from its own notifications too; not on
   purpose as far as the code says. The TUI now names each item `board::project_name(None, path)` in
   `Sessions::queue_view`, as the board and notifications do. Open: the app and the hub still use the hub's
   name (outside this brief's files).
+- Step 5, item 5 (c286ca5): `hubs::default_device_name(dir)`: `tui@<host>` for the default hubs dir,
+  `tui@<host>:<folder>` for another (the dir's folder, or its parent's when it is called `hubs`:
+  `/tmp/tui-s6-run/hubs` gives `tui@jupiter:tui-s6-run`). A second device on a machine always has its own
+  dir (`lock_dir`), so the dir is what tells them apart. Used by the pair modal and `claude-tui pair`. Test
+  `the_pair_modal_names_a_second_device_by_its_folder` at 80 and 120.
+- Step 5, item 6 (f53b842): the table was 85 cells (14+30+22+10 and three 3-cell separators) in 76, plus
+  the row bar's cell. `columns(width)`, from the table wrapper's `on_size_change`: machine 12, addresses
+  22, device 8 (an id's 8 characters), the status the rest (25 at 80 columns, 65 at 120, at least 16).
+  This feeds `Table` its widths; "`Table` columns can't grow" is filed already. At 80 and 120 the header
+  ends `Device` and the row's device id is whole.
+- Step 6, item 7 (9f79568): `lane_text` draws a commit's line into the lane just left of it as `╱`
+  between them (`│╱●`), as `git log --graph` draws `|/`; as a corner it merged with that lane's `│` into
+  `├─●`. Only that case: a reach of two lanes or more still draws `├─┼─●`, and lane shifts keep their
+  corners (`●─╯`). The graph model (`claude-transcript`'s `git.rs`) is unchanged. Colour still waits on
+  tuidom.
+- Step 7, item 9 (fcb539c, a test only): measured by cell background at 80, 120 and 160 columns, the
+  menu's rows (highlighted or not) are filled to the same column as the box's last cell (its `▀` row); the
+  text stops one cell short, the list's right padding, which matches its 1-cell left lead
+  (`Density::Comfortable`). Nothing is short of the box, so no change: the s5b note counted that padding
+  and the lead (`FRAME`, 2). The test keeps it so.
+- tuidom ISSUES.md: "A keyed `each` with two items under one key draws only one of them" (appended,
+  uncommitted there).
+- Step 8 (c401d69): `docs/code.md`.
