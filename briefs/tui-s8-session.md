@@ -201,3 +201,7 @@ run after step 8, and write the tuidom ISSUES entries.
   (not yet checked against tuidom's docs, so not filed). The right column at 34 cuts long facts, fixed in
   step 4. `w` test opens a second session first: a notification for the session on screen is withdrawn
   at once (as the app does), and the session now stays on screen.
+- 21:55 Step 3 landed on the branch (d8b9bc3): one row per limit (5-cell short label, 15-cell
+  `ProgressBar`, percent), the review teaser (first unseen item, `+N more`, `nothing waiting · N open`),
+  both pinned to the left column's bottom; clicks open the item or the queue. Workspace 1066/1066 (coder's
+  run). The head's `N to review` now doubles the teaser's count; dropped in step 4.
