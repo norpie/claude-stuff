@@ -59,6 +59,103 @@ check `CodeView`, `LogView` and the virtual list first.
 
 ## Steps
 
-(The worker writes these before any code.)
+Written 01:55 by the worker. Each step ends with lint clean and `nix develop -c cargo nextest run -p claude-tui`
+(step 1: `--workspace`) passing, plus the step's own check. New screens follow `ui.rs`'s pattern: a handle
+struct with `open`, `show`, `view`, `key`, a `screen_kind` arm, a palette entry, a board key and a `key_groups`
+entry; `main_column`, a bold title and a `FactLine` of counts, `centered` empty panes, a `StatusBar` footer of
+2–4 hints fitted with `footer.rs`. Lists are `Table`s (vim keys through `ListKeys`), dialogs `Modal`/
+`ConfirmDialog`, failures of the action just taken next to it, the rest as toasts. Headless tests against
+temp hubs in `tests/<area>.rs`, in the style of `tests/answers.rs`.
+
+Keys (new): board and top-level screens `R` review queue, `N` notifications, `U` usage, `H` hubs; in a
+session `L` git (the session's or the shown agent's folder), `w` watch/unwatch.
+
+1. **The app's pure rules to `claude-transcript`** (needs the lead's yes, asked 01:50). Files:
+   `crates/claude-app/src/{queue,usage,git,hubs,lib}.rs`, `crates/claude-transcript/src/{lib,queue,usage,git}.rs`,
+   `crates/claude-transcript/Cargo.toml`, `Cargo.lock`, `nix/cargo-lock.nix` if it changes. Pure move of
+   `queue.rs`, `usage.rs` and `git.rs` (tests with them); the app imports them from `claude_transcript`.
+   Check: `cargo nextest run --workspace` passes with the same test count as before the move; `claude-app`
+   builds.
+2. **The store.** Files: `crates/claude-tui/src/sessions.rs`, a new `src/notices.rs` (pure). Per hub in
+   `HubSessions`: `queue: HubQueue` (applies `Queue`, `QueueChanged`, `QueueResult`; `connection_lost` on a
+   drop), the standing notifications (`notices::Notices`: from `Snapshot` (each session's and the top-level
+   list), `Event::Notification`, `NotificationWithdrawn`, `SessionRemoved` dropping that session's non-review
+   ones; oldest first), the last `Usage` as a `usage::Reading`, `Watching`'s session ids, and the hub's
+   features from `Welcome`/`Snapshot`. These messages no longer fall through to `requests.apply`. Accessors:
+   `queue_view(now_ms)` (through `queue::view`, live projects = connected, not ended sessions'
+   `QueueProject::of`), `notices()` (rows across hubs with machine and project), `usage_view(now_ms)`
+   (`usage::choose`), `watched(hub, session)`, `spend_rows()` (sessions with `spend`, by total share);
+   `queue_mark`/`queue_answer` send through `HubQueue::sending_*`; `opened(hub, session)` and the rule that a
+   notification arriving for the session on screen sends `Opened` (only if the lead says yes to `Opened`).
+   Check: unit tests for each fold (snapshot, add, withdraw, removal, a refused mark, a lost connection).
+3. **The review queue screen** (`R`, palette `Review queue`). Files: new `src/queue_ui.rs`, `ui.rs`,
+   `tests/queue.rs`, `tests/common/mod.rs` (a `review` post helper over `/mod/review`). `Tabs` `Unseen`,
+   `Open`, `History` over one `Table` each (kind, project, title, machine, age; the kind's word toned:
+   problem `Destructive`, decision `Warning`, action `Default`, done `Success`), Enter opens the item in a
+   `Modal`: title, lines (new ones marked), links, default and options, the answer if any, refusal or pending
+   as a muted line; keys there `s` seen, `b` to the back, `d` done (actions), `a` answer (decisions: a
+   `RadioGroup` of the options plus `Other` text, as the answer form; only when `can_answer`, else the reason
+   in words). `s`/`b`/`d` also work on the selected row. `QueueOpened` on show, at most once a minute,
+   to hubs with the `queue` feature. The board's title `FactLine` gains `N to review` when unseen > 0.
+   Check: headless: an item posted shows under Unseen; `s` moves it to History; `b` reorders; an action seen
+   goes to Open and `d` to History; a decision answered reaches the session as a prompt (the mod's poll sees
+   it); a refusal shows on the item; `QueueOpened` changes `last_opened_ms`.
+4. **The notifications screen** (`N`, palette `Notifications`). Files: new `src/notices_ui.rs`, `ui.rs`,
+   `session_ui.rs` (`w`, and `Opened` on open if the lead agrees), `tests/notices.rs`, `tests/common/mod.rs`
+   (a `/mod/notify` helper). A `Table` of standing notifications across hubs, newest first (kind, project,
+   title, text, machine, age). Enter: a question opens its session at the question with the answer modal open
+   (through `Session::show_question` plus opening the modal); turn/notify open the session; review opens the
+   queue at its item. A withdrawn one leaves the list. `w` in a session toggles watching for this device, its
+   state as a fact in the sidebar. Check: headless: a notify shows and Enter opens its session; a question's
+   notification answered from it settles the question and the row goes; withdrawn ones go; `w` sends `Watch`
+   and the sidebar says `watched`.
+5. **The git view** (`L` in a session, palette `Git`). Files: new `src/git_ui.rs`, `session_ui.rs` (the key),
+   `ui.rs`, `tests/git.rs` (a temp git repo as the session's cwd, `git` from the dev shell). `Tabs` `Log` and
+   `Changes`. Log: a `Table` (graph, short oid, subject with ref labels, author, age); the graph column from
+   `git::Graph` rows as box glyphs (monochrome: tuidom ISSUES, cells are plain text); the next page asked
+   when the selection is within a screen of the end and `more` (ISSUES: no reached-the-end signal); Enter
+   opens the commit: subject, a `FactLine` (author, time, oid, committer when different), the message, and a
+   `Table` of files (status, path, `+a −d`). Changes: the status's head (branch, upstream, ahead/behind) and a
+   `Table` of staged, unstaged and untracked files with a section column. Enter on a file opens its diff: a
+   `CodeView` (`numbers: false`) whose spans are the old and new numbers in muted, then the line toned (add
+   `--success`, del `--destructive`, hunk header muted), from `git::parse_diff`; a cut or binary diff says so.
+   Esc goes back one level (diff → commit/changes → log → session). `r` reloads. Requests go through
+   `Requests` (`Want::Git*`); refusals as a centered muted line in words. Check: headless: the log of a repo
+   with 3 commits and a merge shows lanes; with `limit` small a second page comes in on moving down; a
+   commit's files; a file's diff with numbers and tones; the Changes tab lists a staged, an unstaged and an
+   untracked file and opens an unstaged diff.
+6. **Usage and spend** (`U`, palette `Usage`). Files: new `src/usage_ui.rs` (and pure `usage_text.rs` for
+   reading the view JSON), `session_ui.rs` (sidebar), `ui.rs`, `tests/usage.rs`, `tests/common/mod.rs` (a hub
+   with a usage dir holding a fixture `state.json`). Per shown account: each limit's label, a `ProgressBar`
+   (tone by severity), percent, resets in, and its forecast in words (expected at reset ± spread, crosses at or
+   the upper bound's crossing, daily budget); each hub's role line (shown, older, ended, unavailable with the
+   reason in words, unheard); fetched age, amber past 15 min. Below, a `Table` of live sessions by their share
+   of the week (project, name, own, with agents, Fable). In the session sidebar, under the facts: `Context`
+   (tokens of window, percent, compacts at) and `Plan` (own and with agents) for the shown conversation (the
+   lead or an agent). Check: unit tests on the JSON reading (the fixture and a missing-field one); headless:
+   the screen shows the fixture's limits and forecast, an unavailable hub says why, and the sidebar shows a
+   session's spend and context from a hello carrying them.
+7. **Hubs** (`H`, palette `Hubs`; only if the lead agrees). Files: new `src/hubs_ui.rs`, `hubs.rs` (`Links`
+   growable: `add`, `remove`), `ui.rs`, `main.rs` if needed, `tests/hubs.rs`. A `Table` of paired hubs
+   (machine, status in words, addresses, device), `p` pair: a `Modal` with a `TextInput` for the payload and
+   the device name, pairing in a task, its error as the input's; `x` remove behind a `ConfirmDialog`
+   (stop the link, delete the credentials file, drop the hub from the board and the store). Check: headless:
+   pairing a second temp hub from the screen shows its sessions on the board; removing it drops them and its
+   file.
+8. **Notes and final checks.** `docs/code.md`; lint; `cargo nextest run --workspace` three times; the five nix
+   packages; the real run on jupiter: a device `tui-s6` paired into `/tmp/tui-s6-run/hubs` with the real
+   hub and a temp hub, a private tmux server; the real hub read only (usage, notifications listed, git and
+   spend on a scratch session started in a scratch repo, the user's sessions not opened); queue and
+   notification actions on the temp hub; captures in `/tmp/tui-s6-run/cap/`; the device revoked and
+   everything stopped after.
+
+Who builds: steps 1–7 write code, so a `coder` builds them one at a time in its own worktree; I review each
+diff and check, file tuidom's gaps, keep the notes and do step 8's runs.
 
 ## Findings
+
+- 01:35 Start. Branch `worktree-tui-s6` at a6e4263; tuidom pin 9794e12 (local tuidom `main`).
+- 01:50 Asked the lead: moving the app's queue, usage and git rules to `claude-transcript`; sending `Opened` and
+  `QueueOpened`; a Hubs screen with pair and remove, `w` watch, settings skipped (quiet hours are Android posts
+  only); two tuidom gaps (Table cells are plain text, so the lane graph is monochrome; no reached-the-end
+  signal for paging).
