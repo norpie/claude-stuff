@@ -828,20 +828,7 @@ impl Session {
     }
 }
 
-/// The repository's folder name, or the working directory's. A Claude Code worktree
-/// (`<repo>/.claude/worktrees/<name>`) counts as its repository.
-pub fn project_name(repo_root: Option<&str>, cwd: &str) -> String {
-    let path = repo_root.filter(|r| !r.is_empty()).unwrap_or(cwd);
-    let path = path
-        .split_once("/.claude/worktrees/")
-        .map_or(path, |(repo, _)| repo);
-    let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
-    if name.is_empty() {
-        path.to_string()
-    } else {
-        name.to_string()
-    }
-}
+pub use claude_hub::protocol::project_name;
 
 #[cfg(test)]
 mod tests {
@@ -1247,18 +1234,6 @@ mod tests {
             .collect();
         assert!(!reports.is_empty());
         assert!(reports.iter().all(|r| r.as_deref() == Some(SUPERVISOR)));
-    }
-
-    #[test]
-    fn project_names() {
-        assert_eq!(project_name(Some("/home/u/repos/claude"), "/x"), "claude");
-        assert_eq!(
-            project_name(Some("/home/u/repos/claude/.claude/worktrees/agent-1"), "/x"),
-            "claude"
-        );
-        assert_eq!(project_name(None, "/home/u/notes/"), "notes");
-        assert_eq!(project_name(Some(""), "/home/u/notes"), "notes");
-        assert_eq!(project_name(None, "/"), "/");
     }
 
     #[test]

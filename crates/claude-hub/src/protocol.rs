@@ -625,7 +625,7 @@ pub enum QueueKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueProject {
     pub id: String,
-    /// What to show: the last part of the remote's path or of the folder.
+    /// What to show: the folder's name, as [`project_name`] gives it.
     pub name: String,
     /// The folder on the machine that posted: the repo root, else the session's cwd.
     pub path: String,
@@ -634,23 +634,29 @@ pub struct QueueProject {
 impl QueueProject {
     pub fn of(info: &SessionInfo) -> QueueProject {
         let path = info.repo_root.clone().unwrap_or_else(|| info.cwd.clone());
-        match info.repo_remote.as_deref().and_then(normalize_remote) {
-            Some(id) => {
-                let name = last_part(&id).to_string();
-                QueueProject { id, name, path }
-            }
-            None => QueueProject {
-                id: format!("path:{}:{}", info.machine, path),
-                name: last_part(&path).to_string(),
-                path,
-            },
-        }
+        let name = project_name(info.repo_root.as_deref(), &info.cwd);
+        let id = info
+            .repo_remote
+            .as_deref()
+            .and_then(normalize_remote)
+            .unwrap_or_else(|| format!("path:{}:{}", info.machine, path));
+        QueueProject { id, name, path }
     }
 }
 
-fn last_part(path: &str) -> &str {
-    let trimmed = path.trim_end_matches('/');
-    trimmed.rsplit('/').next().unwrap_or(trimmed)
+/// The repository's folder name, or the working directory's. A Claude Code worktree
+/// (`<repo>/.claude/worktrees/<name>`) counts as its repository.
+pub fn project_name(repo_root: Option<&str>, cwd: &str) -> String {
+    let path = repo_root.filter(|r| !r.is_empty()).unwrap_or(cwd);
+    let path = path
+        .split_once("/.claude/worktrees/")
+        .map_or(path, |(repo, _)| repo);
+    let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    if name.is_empty() {
+        path.to_string()
+    } else {
+        name.to_string()
+    }
 }
 
 /// A git remote as `host/path`: scheme, `user@`, port, a trailing `/` and `.git` dropped, the host
@@ -2608,6 +2614,49 @@ mod tests {
         // A remote that gives no host falls back to the folder.
         i.repo_remote = Some("/srv/git/r.git".into());
         assert_eq!(QueueProject::of(&i).id, "path:m:/home/me/r/sub");
+    }
+
+    #[test]
+    fn queue_project_named_by_folder() {
+        let mut i = info();
+        i.repo_remote = Some("git@github.com:u/claude-stuff.git".into());
+        i.repo_root = Some("/home/me/repos/claude".into());
+        i.cwd = "/home/me/repos/claude/crates".into();
+        let p = QueueProject::of(&i);
+        assert_eq!(
+            (p.id.as_str(), p.name.as_str()),
+            ("github.com/u/claude-stuff", "claude")
+        );
+
+        let wt = "/home/me/repos/claude/.claude/worktrees/agent-a1b2";
+        i.repo_root = Some(wt.into());
+        i.cwd = format!("{wt}/crates");
+        let p = QueueProject::of(&i);
+        assert_eq!(
+            (p.id.as_str(), p.name.as_str(), p.path.as_str()),
+            ("github.com/u/claude-stuff", "claude", wt)
+        );
+
+        i.repo_remote = None;
+        let p = QueueProject::of(&i);
+        assert_eq!(p.id, format!("path:m:{wt}"));
+        assert_eq!(p.name, "claude");
+
+        i.repo_root = None;
+        i.cwd = "/home/me/notes/".into();
+        assert_eq!(QueueProject::of(&i).name, "notes");
+    }
+
+    #[test]
+    fn project_names() {
+        assert_eq!(project_name(Some("/home/u/repos/claude"), "/x"), "claude");
+        assert_eq!(
+            project_name(Some("/home/u/repos/claude/.claude/worktrees/agent-1"), "/x"),
+            "claude"
+        );
+        assert_eq!(project_name(None, "/home/u/notes/"), "notes");
+        assert_eq!(project_name(Some(""), "/home/u/notes"), "notes");
+        assert_eq!(project_name(None, "/"), "/");
     }
 
     #[test]

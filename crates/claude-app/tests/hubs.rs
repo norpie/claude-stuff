@@ -1300,7 +1300,7 @@ async fn a_decision_is_answered_and_greys_out_when_its_session_ends() {
     let view = wait_for(&hubs, "the item", |v| v.queue.unseen.len() == 1).await;
     let item = &view.queue.unseen[0];
     assert_eq!(item.item.id, d1);
-    assert_eq!(item.project_name, "proj");
+    assert_eq!(item.project_name, "project");
     assert_eq!(item.hub_id, hub_id);
     assert_eq!(item.hub_machine, "testbox");
     assert!(item.can_answer);
