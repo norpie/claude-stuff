@@ -1416,10 +1416,27 @@ async fn history_before_the_login_is_refused() {
 /// A stand-in for tmux: logs each call's arguments, a line each, and answers as tmux would. The
 /// session exists once `new-session` ran. With a file `untrusted` the pane shows claude's trust
 /// dialog once it has been looked at, its cursor on "No" until a `Down` (ignored while a file `stuck` is there); Enter on
-/// "Yes" closes the dialog and writes `trusted`, Enter on "No" writes `exited`.
+/// "Yes" closes the dialog and writes `trusted`, Enter on "No" writes `exited`. With a file
+/// `exit-dialog` holding the cursor's place (0 to 2) the pane shows claude's exit dialog; `Up` moves
+/// the cursor, Enter on "Exit and stop tasks" closes it and writes `exit-chosen`, elsewhere `stayed`.
+/// A leading `-S <socket>` is logged and skipped.
 const FAKE_TMUX: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
 printf '%s\n' "$*" >> "$dir/tmux.log"
+if test "$1" = -S; then shift 2; fi
+if test -e "$dir/exit-dialog"; then
+  at=$(cat "$dir/exit-dialog")
+  case "$1 $4" in
+    "send-keys Up") test "$at" -gt 0 && echo $((at - 1)) > "$dir/exit-dialog"; exit 0 ;;
+    "send-keys Enter") if test "$at" = 0; then rm "$dir/exit-dialog"; touch "$dir/exit-chosen"
+                       else touch "$dir/stayed"; fi; exit 0 ;;
+    "capture-pane "*)
+      m0='  '; m1='  '; m2='  '
+      case "$at" in 0) m0='❯ ' ;; 1) m1='❯ ' ;; 2) m2='❯ ' ;; esac
+      printf '● started\n  Background work is running\n  shell · Sleep\n  %s1. Exit and stop tasks\n  %s2. Move to background and exit\n  %s3. Stay\n  Enter to confirm · Esc to cancel\n' "$m0" "$m1" "$m2"
+      exit 0 ;;
+  esac
+fi
 case "$1" in
   has-session) test -e "$dir/has-session" ;;
   new-session) touch "$dir/has-session"; echo '%7' ;;
@@ -1824,6 +1841,89 @@ async fn a_trust_dialog_whose_cursor_wont_reach_yes_is_never_confirmed() {
     let reason = failed_start(&mut ws, "t3").await.reason;
     assert_eq!(reason.as_deref(), Some("bad_path"));
     hub.handle.stop().await;
+}
+
+/// A client ends a session in tmux pane `%9` whose claude shows the exit dialog with the cursor on
+/// choice `cursor`; the tmux calls once the hub has answered.
+async fn end_at_exit_dialog(cursor: &str) -> String {
+    let StartHub { hub, tools, .. } = start_hub().await;
+    let mut ws = connect(&hub).await;
+    let socket = tools.join("tmux-sock");
+    let mut said = hello_runs_commands("sess-1");
+    said["tmux_pane"] = json!("%9");
+    said["tmux"] = json!(format!("{},123,0", socket.display()));
+    post(&hub.socket, "/mod/hello", said, true).await;
+    std::fs::write(tools.join("exit-dialog"), cursor).unwrap();
+
+    send(&mut ws, &command_msg("sess-1", "c1", Action::Stop)).await;
+    let (_, reply) = post(
+        &hub.socket,
+        "/mod/poll",
+        json!({"session_id": "sess-1"}),
+        true,
+    )
+    .await;
+    assert_eq!(
+        reply["commands"],
+        json!([{"command_id": "c1", "type": "stop"}])
+    );
+    let chosen = tools.join("exit-chosen");
+    let waited = Instant::now();
+    while !chosen.exists() {
+        assert!(
+            waited.elapsed() < Duration::from_secs(8),
+            "the dialog wasn't answered"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!tools.join("stayed").exists());
+
+    // What the mod sends once claude has gone.
+    post(
+        &hub.socket,
+        "/mod/events",
+        json!({"session_id": "sess-1", "events": [
+            {"type": "command_result", "command_id": "c1", "status": "done", "reason": null},
+            {"type": "end", "reason": "prompt_input_exit", "at_ms": 0}
+        ]}),
+        true,
+    )
+    .await;
+    let mut seen = Vec::new();
+    while seen.last() != Some(&CommandStatus::Done) {
+        seen.push(next_command(&mut ws).await.status);
+    }
+    assert_eq!(
+        seen,
+        [
+            CommandStatus::Pending,
+            CommandStatus::Delivered,
+            CommandStatus::Done
+        ]
+    );
+    let log = std::fs::read_to_string(tools.join("tmux.log")).unwrap();
+    let prefix = format!("-S {} ", socket.display());
+    assert!(log.lines().all(|l| l.starts_with(&prefix)), "{log}");
+    hub.handle.stop().await;
+    log
+}
+
+#[tokio::test]
+async fn the_hub_answers_claudes_exit_dialog_when_a_client_ends_the_session() {
+    let log = end_at_exit_dialog("0").await;
+    let keys: Vec<&str> = log.lines().filter(|l| l.contains("send-keys")).collect();
+    assert_eq!(keys.len(), 1, "{log}");
+    assert!(keys[0].ends_with("send-keys -t %9 Enter"), "{log}");
+}
+
+#[tokio::test]
+async fn the_exit_dialogs_cursor_is_moved_up_to_exit_before_enter() {
+    let log = end_at_exit_dialog("2").await;
+    let keys: Vec<&str> = log
+        .lines()
+        .filter_map(|l| l.split_once("send-keys -t %9 ").map(|(_, k)| k))
+        .collect();
+    assert_eq!(keys, ["Up", "Up", "Enter"], "{log}");
 }
 
 fn usage_state(percent: f64) -> String {
