@@ -316,7 +316,7 @@ impl Screens {
         self.queue.open.set(false);
         self.notices.open.set(false);
         self.projects.open.set(false);
-        self.starter.close();
+        self.starter.hide();
     }
 }
 

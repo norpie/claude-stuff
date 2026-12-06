@@ -313,6 +313,11 @@ impl Starter {
         self.open.set(true);
     }
 
+    /// Hides the screen without forgetting the starts it follows.
+    pub fn hide(&self) {
+        self.open.set(false);
+    }
+
     pub fn close(&self) {
         self.watched
             .lock()
