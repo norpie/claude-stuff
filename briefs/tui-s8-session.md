@@ -212,3 +212,8 @@ run after step 8, and write the tuidom ISSUES entries.
   agents don't move; the right head wraps the cleared warning; `N to review` gone from the left head.
   Workspace 1073/1073 (coder's run). Choices: the left list's session row spins while any agent is busy
   (the board's state merges them); walking onto `N done` keeps the last agent shown.
+- 23:20 Step 5 landed on the branch (24462e1): the box's facts read `main · <snake> · normal` while the
+  shown conversation is busy (the word `busy` gone there), `main · idle · normal` otherwise; a running tool's
+  `◌` is a `Spinner`. Workspace 1075/1075 (coder's run). A first version with two `if`s in the per-line
+  `each` timed `look::the_place_stays_whole_with_the_box_focused` out at 120 s; the choice moved out of
+  the per-line loop and it runs in about 35 s (to compare with the base in step 8).
