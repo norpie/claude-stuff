@@ -205,3 +205,10 @@ run after step 8, and write the tuidom ISSUES entries.
   `ProgressBar`, percent), the review teaser (first unseen item, `+N more`, `nothing waiting · N open`),
   both pinned to the left column's bottom; clicks open the item or the queue. Workspace 1066/1066 (coder's
   run). The head's `N to review` now doubles the teaser's count; dropped in step 4.
+- 22:40 Step 4 landed on the branch (e550c22): `agents_ui.rs` (List stopgap: main, live agents by live
+  depth, one `▸ N done` row opening to the finished with green or red dots, a Spinner for busy,
+  `--warning` for a live descendant), Context against the compact point with `1M window` under it, Plan
+  always two rows, both kept for every conversation of a session that has figures (`–` where none) so the
+  agents don't move; the right head wraps the cleared warning; `N to review` gone from the left head.
+  Workspace 1073/1073 (coder's run). Choices: the left list's session row spins while any agent is busy
+  (the board's state merges them); walking onto `N done` keeps the last agent shown.
