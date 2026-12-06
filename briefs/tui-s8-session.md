@@ -178,3 +178,8 @@ Who builds: a `coder`, steps 1 to 8 in turn (seven write code); I review each di
 run after step 8, and write the tuidom ISSUES entries.
 
 ## Findings
+
+- 19:55 tuidom gap filed in `~/repos/tuidom/.plans/ISSUES.md` ("A `Tree` row can't carry a status mark or a
+  live spinner"); the stopgap is the `List`-with-`render` design in the Steps. Not committed in tuidom (this
+  worker's git is confined to its own worktree); the lead commits it there if wanted.
+- 19:55 Step 1 started with a coder.
