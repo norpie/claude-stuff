@@ -229,4 +229,43 @@ worker reviews each diff and check, files tuidom's gaps, does the runs (6) and k
   - Sent back: the coder made `k` at the end nudge the view up a row so the engine stops following, since
     `scroll_follow_end` wasn't bound to `following`. That is now being bound, and the nudge removed, along
     with step 5.
+- 02:20 The follow-end fix and step 5 (d2b97b8, b58dd82, fast-forwarded).
+  - `scroll_follow_end` is now bound to `following`, so `k` at the end stops following without moving the
+    view. A new test covers it.
+  - The four never-read `size` signals are gone.
+  - 201/201 `claude-tui` tests pass.
+- **Final checks (02:35, at ad7fc29):** lint clean. `cargo nextest run --workspace --no-fail-fast` passed
+  955/955 three times. `nix build .#claude-tui .#claude-hub .#claude-notify .#claude-usage
+  .#claude-workflow` built. Cargo files and `nix/cargo-lock.nix` are unchanged.
+- 02:40-02:55 **After run** (the nix release build of ad7fc29). Same device and tmux setup as the before
+  run, same `tandem` session; the log is `after.log`.
+  - The wheel, sent the same way as before, now scrolls. Five ticks went from `following` to
+    `line 519/560`.
+  - Wheeling to the top paged history in while it scrolled: 560 to 846 rows (`Start of the
+    conversation`). Captures 0.3 s and 4 s after the last tick show the same top rows (`after-top-a/b`).
+    More wheel reached `line 1/846`.
+  - `G` gave `following`. `k` at the end gave `line 810/846` with the view unmoved. PageUp gave
+    `line 774/846`.
+  - The box unfocused and focused shows the bar either way.
+  - The `/` menu at 160 columns: descriptions in one column, cut with `…`, origin tags kept, and the list
+    within the box. At 80 columns: the same, cut shorter.
+  - The footers fit: at 80 the transcript footer is `line 1969/2160     i message  s stop`.
+  - **The lead's question, a real long session's size:** the lead's `claude` session, fully paged in with
+    `g` ×12, is 2 435 rows at 160 columns. That sits between the probe's 1 000 rows (3 ms a wheel tick) and
+    7 000 rows (12 ms) on the release curve, well under a frame. No lag was seen.
+  - Both logs are empty. Captures are in `/tmp/tui-s5b-run/cap/after-*.txt`.
+  - Cleanup: the private tmux server was stopped, device `tui-s5b` (`919a5f26`) was revoked, and nothing
+    is left running. No session received input; only `/` was typed in `tandem`'s box and then removed.
+- **Open:**
+  - At 80 columns with the box focused, the place fact is cut (`line 1969/21…`). The two kept hints leave
+    it one cell short. Keeping the place whole and dropping to one hint would be better; it is small, and
+    I left it.
+  - The menu's rows end 2 cells short of the box's right edge.
+  - `footer.rs` counts `chars()`, not display width; its facts and hints are ASCII so far.
+  - Opening a long conversation builds every item's nodes: 173 ms for 300 items in release. The wheel stays
+    cheap.
+  - The anchor (`Session::keep_place`) and the menu and footer fitting are interim until tuidom's ISSUES
+    entries are fixed.
+  - The coder's worktree (`.claude/worktrees/agent-a7e734b640d44170d`) is locked by the running claude
+    process and wasn't removed. Its branch is merged into mine.
 
