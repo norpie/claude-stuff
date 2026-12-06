@@ -228,3 +228,24 @@ run after step 8, and write the tuidom ISSUES entries.
   were before stage 8's columns). `render::INDENT` 2 → 1 moves the transcript's text, runs, calls, the
   spinner cell and the agent cards with it; the `TextArea` is untouched. After: bars 32, texts 35. Test
   `look::the_prompt_box_lines_up_with_the_cards_above_it`. Workspace 1083/1083 (coder's run).
+- 00:55 Step 8 (5d26730, docs/code.md) and the coder's whole check: lint clean, workspace nextest
+  1083/1083, the five nix builds built. The coder's worktree `agent-a2072ccdb22e4b5e6` is locked by the
+  agent process, so not removed by me; its tip is on this branch.
+- 01:05 Real run on jupiter, captures in `/tmp/tui-s8-run/cap/`. Device `tui-s8` (8a77c7a6) paired into
+  `/tmp/tui-s8-run/hubs` with the real hub and a temp hub (`claude-hub serve`, machine `s8temp`,
+  127.0.0.1:47898); TUI in a private tmux server `-L tui-s8`. Real hub read only: the session list (four of
+  the user's sessions, none opened), the usage bars (`Week 45%`, `Fable 21%`; the real snapshot has no
+  5-hour limit), the teaser `nothing waiting · 1 open`, the queue screen by `R` and back. On the temp hub, a
+  scratch session from a copy of the lead's transcript (6,992 rows, `/tmp/tui-s8-run/data/`) plus fake agent
+  events: three columns at 120 (`02-session-120.txt`), context `142k of 317k · 45%` / `1M window`, Plan two
+  rows, agents with spinners and dots, `▸ 2 done`; a real run collapsed to `▸ 6 tool calls · Bash ×4 ·
+  hub: review ×2` (`03-scrolled.txt`); at 80 the right column folds and `l` swaps it in, Enter on `2 done`
+  opens it, Esc brings the list back (`04`–`06`); `i` gives insert with `esc normal`, Esc gives normal with
+  `esc leave` and the snake under a busy box (`07`, `08`). No error or warning in the TUI log.
+- 01:05 Found in the run: an agent ended by an `agent_report` of `failed` while its listed status still
+  said `running` showed a green dot; the rule only read the listed status for `failed`/`killed`. Fixed
+  (2c93fdc): failed unless the listed status or the report says `completed`, unit-tested. claude-tui
+  326/326, lint clean.
+- Seen, not changed: in the 30-cell left column with two hubs paired, the machine after each name leaves
+  about 13 cells for the name (`Democracycra… jupiter`). Mouse clicks and copy on select weren't tried live
+  (tmux can't send clicks); the headless tests click.
