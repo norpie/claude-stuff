@@ -1393,6 +1393,13 @@ impl State {
         self.sessions.get(id).map(|s| &s.info)
     }
 
+    /// Where a command stands, while the session and the command are kept.
+    pub fn command_status(&self, session_id: &str, command_id: &str) -> Option<CommandStatus> {
+        let s = self.sessions.get(session_id)?;
+        let c = s.commands.iter().find(|c| c.command_id == command_id)?;
+        Some(c.status)
+    }
+
     /// The session an answer to a decision of `project_id` goes to: the poster if it is live (not
     /// ended, connected, runs commands), else the project's live session first seen last.
     pub fn answer_target(&self, project_id: &str, poster: &str) -> Option<String> {

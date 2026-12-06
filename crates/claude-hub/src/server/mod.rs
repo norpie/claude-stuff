@@ -29,6 +29,7 @@ mod clients;
 pub mod config;
 pub mod ctl;
 pub mod devices;
+mod exit;
 pub mod folders;
 pub mod git;
 pub mod images;
@@ -45,8 +46,8 @@ use self::usage::UsageConfig;
 use crate::history::Anchors;
 use crate::pairing::Fingerprint;
 use crate::protocol::{
-    AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello, HubInfo,
-    ModEvent, ModReply, NotifyReply, NotifyRequest, QueueItem, QueueKind, QueueProject,
+    Action, AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello,
+    HubInfo, ModEvent, ModReply, NotifyReply, NotifyRequest, QueueItem, QueueKind, QueueProject,
     ReviewAction, ReviewReply, ReviewRequest, ServerMsg, StartInfo, UsageInfo,
 };
 use crate::state::{Numbered, State};
@@ -657,6 +658,13 @@ async fn mod_poll(
             commands
         };
         if !commands.is_empty() {
+            for c in commands.iter().filter(|c| c.action == Action::Stop) {
+                tokio::spawn(exit::answer(
+                    sh.clone(),
+                    guard.session_id.clone(),
+                    c.command_id.clone(),
+                ));
+            }
             drop(guard);
             return Ok(Json(ModReply {
                 known: true,

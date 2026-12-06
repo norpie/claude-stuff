@@ -27,11 +27,11 @@ const TRUST_DIALOG: &str = "Yes, I trust this folder";
 /// The dialog's other choice, where its cursor starts; Enter there ends claude.
 const DISTRUST: &str = "No, exit";
 /// The dialog's cursor.
-const CURSOR: char = '❯';
+pub(super) const CURSOR: char = '❯';
 /// Rounds of answering the dialog before the start is given up as `untrusted`.
 const TRUST_TRIES: u32 = 3;
 /// How long the pane gets to redraw after a key.
-const REDRAW: Duration = Duration::from_millis(300);
+pub(super) const REDRAW: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone)]
 pub struct StartConfig {
@@ -274,13 +274,15 @@ pub fn claude_line(
     Some(quoted?.join(" "))
 }
 
-struct Tmux<'a> {
-    cfg: &'a StartConfig,
+pub(super) struct Tmux<'a> {
+    pub cfg: &'a StartConfig,
+    /// `-S` for a session's own tmux server, over the config's.
+    pub socket: Option<&'a Path>,
 }
 
 impl Tmux<'_> {
     /// Runs tmux and gives its output, or its error text.
-    async fn run(&self, args: &[&str]) -> Result<String, String> {
+    pub(super) async fn run(&self, args: &[&str]) -> Result<String, String> {
         self.run_in(args, false).await
     }
 
@@ -302,7 +304,7 @@ impl Tmux<'_> {
         } else {
             tokio::process::Command::new(&self.cfg.tmux)
         };
-        if let Some(socket) = &self.cfg.tmux_socket {
+        if let Some(socket) = self.socket.or(self.cfg.tmux_socket.as_deref()) {
             cmd.arg("-S").arg(socket);
         }
         cmd.args(args)
@@ -380,7 +382,7 @@ impl Tmux<'_> {
         Ok(())
     }
 
-    async fn key(&self, pane: &str, key: &str) -> Result<(), String> {
+    pub(super) async fn key(&self, pane: &str, key: &str) -> Result<(), String> {
         self.run(&["send-keys", "-t", pane, key]).await.map(drop)
     }
 
@@ -508,7 +510,7 @@ async fn run(sh: Arc<Shared>, start: StartInfo) {
         .and_then(|n| n.to_str())
         .unwrap_or("claude")
         .to_string();
-    let tmux = Tmux { cfg };
+    let tmux = Tmux { cfg, socket: None };
     let launched = {
         // One at a time, so two starts don't both make the tmux session.
         let _one = sh.launching.lock().await;
