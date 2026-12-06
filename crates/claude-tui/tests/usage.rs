@@ -3,6 +3,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use claude_tui::{hubs, ui};
+use serde_json::json;
 use tuidom::event::KeyCode;
 use tuidom_ui::testing::Harness;
 
@@ -113,11 +114,11 @@ async fn the_sidebar_shows_the_sessions_context_and_plan_share() {
     wait_for(&mut h, "alpha", true).await;
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Message the session", true).await;
-    wait_for(&mut h, "45k of 200k · 23%", true).await;
+    wait_for(&mut h, "45k of 160k · 28%", true).await;
     wait_for(&mut h, "Plan", true).await;
     let screen = h.screen();
     eprintln!("{screen}");
-    for needle in ["Context", "compacts at 160k", "Fable"] {
+    for needle in ["Context", "200k window", "Fable"] {
         assert!(screen.contains(needle), "{needle}:\n{screen}");
     }
 }
@@ -189,4 +190,34 @@ async fn the_left_column_shows_a_bar_per_limit_at_both_widths() {
             assert_ne!(h.cell(x, y).unwrap().bg, card, "no track at {x}:\n{screen}");
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_context_and_plan_stay_for_an_agent_with_dashes_and_the_agents_do_not_move() {
+    let (hub, transcript) = common::start_with_usage("testbox").await;
+    hub.hello_with_transcript("session", "/work/alpha", &transcript)
+        .await;
+    hub.context("session", 142_000, 1_000_000, Some(317_000))
+        .await;
+    hub.events(
+        "session",
+        json!([{"type": "agent", "id": "a1", "agent_type": "Explore",
+                "description": "look", "status": "running"}]),
+    )
+    .await;
+    let (_dir, mut h) = mount(&hub, 120, 36).await;
+    wait_for(&mut h, "alpha", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "142k of 317k · 45%", true).await;
+    wait_for(&mut h, "1M window", true).await;
+    wait_for(&mut h, "Explore", true).await;
+    let rows = |h: &mut Harness| {
+        ["Context", "Plan", "Agents", "Explore"].map(|t| h.find_text(t).unwrap().1)
+    };
+    let before = rows(&mut h);
+    h.type_text("l");
+    h.type_text("j");
+    wait_for(&mut h, "–", true).await;
+    assert!(!h.screen().contains("142k of 317k"), "{}", h.screen());
+    assert_eq!(rows(&mut h), before, "{}", h.screen());
 }

@@ -133,6 +133,8 @@ pub struct TreeRow {
     pub depth: usize,
     pub busy: bool,
     pub ended: bool,
+    /// An agent that ended in failure or was killed.
+    pub failed: bool,
 }
 
 /// What the top of a session's view shows, as the board shows it.
@@ -473,6 +475,17 @@ impl Sessions {
         }
     }
 
+    /// Whether the session or any of its agents has a context or spend to show.
+    pub fn has_figures(&self, hub_id: &str, session_id: &str) -> bool {
+        self.session(hub_id, session_id).is_some_and(|s| {
+            s.info.context.is_some()
+                || s.info.spend.is_some()
+                || s.agents
+                    .values()
+                    .any(|a| a.info.context.is_some() || a.spend.is_some())
+        })
+    }
+
     /// Drops everything held for a hub that was removed.
     pub fn forget_hub(&mut self, hub_id: &str) {
         self.hubs.remove(hub_id);
@@ -516,6 +529,7 @@ impl Sessions {
             depth: 0,
             busy: s.info.busy,
             ended: s.info.ended.is_some(),
+            failed: false,
         }];
         let mut children: BTreeMap<Option<&str>, Vec<&Agent>> = BTreeMap::new();
         for a in s.agents.values() {
@@ -804,6 +818,7 @@ fn walk<'a>(
             depth,
             busy: !ended && s.agent_busy.contains(&a.info.id),
             ended,
+            failed: ended && matches!(a.info.status.as_str(), "failed" | "killed"),
         });
         walk(s, children, Some(a.info.id.as_str()), depth + 1, seen, rows);
     }

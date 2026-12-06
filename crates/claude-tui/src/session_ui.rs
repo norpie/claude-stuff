@@ -2,7 +2,7 @@
 //! conversation's transcript and prompt in the middle, and the session's info and agent tree on
 //! the right.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -17,16 +17,17 @@ use tuidom::style::{
 };
 use tuidom_components::{
     Button, ButtonProps, ButtonVariant, Checkbox, CheckboxProps, ConfirmDialog, ConfirmDialogProps,
-    Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, Modal,
-    ModalProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps, StatusBar,
-    StatusBarProps, Suggestions, SuggestionsProps, TextArea, TextAreaProps, TextInput,
-    TextInputProps, Tree, TreeNode, TreeProps, VimMode, accent_bar,
+    Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, List,
+    ListProps, Modal, ModalProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps,
+    Spinner, SpinnerProps, StatusBar, StatusBarProps, Suggestions, SuggestionsProps, TextArea,
+    TextAreaProps, TextInput, TextInputProps, VimMode, accent_bar,
 };
 use tuidom_ui::{
-    NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount, state,
-    untracked, view,
+    Callback, NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount,
+    state, untracked, view,
 };
 
+use crate::agents_ui::{self, AgentEntry, AgentKey, AgentMark};
 use crate::answer::AnswerForm;
 use crate::footer::{Hint, fit_footer, fit_ranked};
 use crate::hubs::{self, Links, SharedSessions};
@@ -39,7 +40,7 @@ use crate::side_ui::Side;
 use crate::slash_menu::items_for;
 use crate::toasts::Toasts;
 use crate::transcript_pane::{Anchor, Pane as PaneModel, Row};
-use crate::ui::{bold, cell, centered, grow, main_column, no_padding, state_word};
+use crate::ui::{bold, centered, grow, main_column, muted, no_padding, state_word};
 
 /// The tree's id for the session's own conversation.
 const MAIN: &str = "main";
@@ -126,9 +127,9 @@ pub struct Session {
     /// The tree's wrapper and the transcript pane; each takes the keyboard on its own.
     tree_wrap: NodeRef,
     transcript_ref: NodeRef,
-    /// The tree's selected node (`main` or an agent id) and its expanded nodes (all of them).
-    tree_selected: Signal<Option<String>>,
-    tree_open: Signal<HashSet<String>>,
+    /// The agents list's selected row, and whether its `N done` row is open.
+    agent_sel: Signal<usize>,
+    done_open: Signal<bool>,
     pane: Arc<Mutex<PaneModel>>,
     /// The pane's items, to draw, and the selected one.
     rows: Signal<Vec<Row>>,
@@ -190,8 +191,8 @@ impl Session {
             size: state((0, 0)),
             tree_wrap: node_ref(),
             transcript_ref: node_ref(),
-            tree_selected: state(None),
-            tree_open: state(HashSet::new()),
+            agent_sel: state(usize::MAX),
+            done_open: state(false),
             fed: Arc::new(Mutex::new(None)),
             paint: state(0),
             painted: Arc::new(AtomicU64::new(0)),
@@ -215,32 +216,39 @@ impl Session {
         });
         let to_agent = session.clone();
         effect(move || {
-            if let Some(id) = to_agent.tree_selected.get() {
-                let agent = (id != MAIN).then_some(id);
+            let at = to_agent.agent_sel.get();
+            let entry = untracked(|| to_agent.agent_entries().into_iter().nth(at));
+            if let Some(AgentEntry::Row { key, .. }) = entry {
+                let agent = key.agent_id();
                 if untracked(|| to_agent.agent.get()) != agent {
                     to_agent.agent.set(agent);
                 }
             }
         });
-        let to_tree = session.clone();
+        let to_sel = session.clone();
         effect(move || {
-            let id = to_tree.agent.get().unwrap_or_else(|| MAIN.to_string());
-            if untracked(|| to_tree.tree_selected.get()) != Some(id.clone()) {
-                to_tree.tree_selected.set(Some(id));
+            let agent = to_sel.agent.get();
+            let entries = to_sel.agent_entries();
+            let cur = untracked(|| to_sel.agent_sel.get());
+            // The `N done` row keeps the selection it was given, whatever is opened under it.
+            if matches!(entries.get(cur), Some(AgentEntry::Done { .. })) {
+                return;
+            }
+            let want = AgentKey::of(agent.as_deref());
+            match entries.iter().position(|e| e.key() == want) {
+                Some(at) if at != cur => to_sel.agent_sel.set(at),
+                Some(_) => {}
+                None => {
+                    if cur >= entries.len() && !entries.is_empty() {
+                        to_sel.agent_sel.set(entries.len() - 1);
+                    }
+                }
             }
         });
         let left = session.clone();
         effect(move || {
             if left.focus.get() != Pane::Tree {
                 left.agents_left.set(false);
-            }
-        });
-        let opened = session.clone();
-        effect(move || {
-            let ids: Vec<String> = opened.tree().iter().map(node_id).collect();
-            let open = opened.tree_open.get();
-            if ids.iter().any(|id| !open.contains(id)) {
-                opened.tree_open.update(|open| open.extend(ids));
             }
         });
         let menu = session.clone();
@@ -339,6 +347,8 @@ impl Session {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = answer;
         self.agent.set(agent);
+        self.agent_sel.set(usize::MAX);
+        self.done_open.set(false);
         self.focus.set(Pane::Transcript);
         self.agents_left.set(false);
         self.sessions.change(|s| {
@@ -927,6 +937,26 @@ impl Session {
         }
     }
 
+    /// The agents list's rows.
+    fn agent_entries(&self) -> Vec<AgentEntry> {
+        agents_ui::entries(
+            &self.tree(),
+            self.done_open.get(),
+            self.main_waiting(),
+            TREE_WIDTH,
+        )
+    }
+
+    /// Enter or a click on a row: `N done` opens or closes; an agent's conversation is shown
+    /// already, so the keyboard goes to it.
+    fn activate_agent(&self, at: usize) {
+        match self.agent_entries().get(at) {
+            Some(AgentEntry::Done { .. }) => self.done_open.update(|o| *o = !*o),
+            Some(AgentEntry::Row { .. }) => self.focus_pane(Pane::Transcript),
+            None => {}
+        }
+    }
+
     fn agent_index(rows: &[TreeRow], agent: Option<&str>) -> usize {
         rows.iter()
             .position(|r| r.agent_id.as_deref() == agent)
@@ -961,27 +991,42 @@ impl Session {
         }
     }
 
-    /// The sidebar's context and plan lines for the shown conversation; empty without the figures.
+    /// The sidebar's context and plan rows for the shown conversation, two each; none when the
+    /// session has no figures at all. `–` stands where this conversation has none.
     fn figure_lines(&self) -> (Vec<String>, Vec<String>) {
         self.sessions.revision().get();
         let Some(t) = self.open.get() else {
             return (Vec::new(), Vec::new());
         };
         let agent = self.agent.get();
+        if !self
+            .sessions
+            .read(|s| s.has_figures(&t.hub_id, &t.session_id))
+        {
+            return (Vec::new(), Vec::new());
+        }
         let f = self
             .sessions
             .read(|s| s.figures(&t.hub_id, &t.session_id, agent.as_deref()));
+        let none = || vec!["–".to_string(), String::new()];
         let context = f
             .context
             .as_ref()
             .map(crate::usage_text::context_lines)
-            .unwrap_or_default();
+            .unwrap_or_else(none);
         let plan = f
             .spend
             .as_ref()
             .map(|sp| crate::usage_text::plan_lines(&sp.own, &sp.total, f.has_agents))
-            .unwrap_or_default();
-        (context, plan)
+            .unwrap_or_else(none);
+        // An empty row would collapse, and the agents below would move.
+        let keep = |lines: Vec<String>| -> Vec<String> {
+            lines
+                .into_iter()
+                .map(|l| if l.is_empty() { " ".to_string() } else { l })
+                .collect()
+        };
+        (keep(context), keep(plan))
     }
 
     /// Whether the session waits on the user.
@@ -1425,14 +1470,67 @@ impl Session {
             let this = this.clone();
             derived(move || this.figure_lines())
         };
-        let tree_nodes = {
+        let agents = {
             let this = this.clone();
-            derived(move || nodes_from(&this.tree(), &mut 0, 0, this.main_waiting()))
+            derived(move || this.agent_entries())
         };
+        let agent_count = derived(move || agents.with(Vec::len));
+        let agent_sel = self.agent_sel;
+        let agent_activate = {
+            let this = this.clone();
+            Callback::new(move |at: usize| this.activate_agent(at))
+        };
+        let agent_click = agent_activate.clone();
+        let agent_render = Callback::new(move |i: usize| -> View {
+            let entry = agents.with(|a| a.get(i).cloned());
+            let click = agent_click.clone();
+            match entry {
+                None => view! { box { style: agent_row() } },
+                Some(AgentEntry::Done { count, open }) => {
+                    let label = agents_ui::done_text(count, open);
+                    view! {
+                        box {
+                            style: agent_row(),
+                            on_click: move |_| {
+                                agent_sel.set(i);
+                                click.call(i)
+                            },
+                            text(label) { style: muted() },
+                        }
+                    }
+                }
+                Some(AgentEntry::Row {
+                    label,
+                    indent,
+                    mark,
+                    ended,
+                    ..
+                }) => {
+                    let mut label_style = Style::new();
+                    if ended {
+                        label_style.color(Color::var("--muted-foreground"));
+                    }
+                    view! {
+                        box {
+                            style: agent_row(),
+                            on_click: move |_| {
+                                agent_sel.set(i);
+                                click.call(i)
+                            },
+                            text(" ".repeat(indent + 1)),
+                            match mark {
+                                AgentMark::Spinner => { view! { Spinner {} } },
+                                AgentMark::Dot(var) => { view! { text("●") { style: colored(var) } } },
+                            },
+                            text(format!(" {label}")) { style: label_style.clone() },
+                        }
+                    }
+                }
+            }
+        });
+        let agent_calls = derived(move || Some((agent_render.clone(), agent_activate.clone())));
         let tree_wrap = self.tree_wrap;
         let transcript_ref = self.transcript_ref;
-        let tree_selected = self.tree_selected;
-        let tree_open = self.tree_open;
         let place = {
             let this = this.clone();
             derived(move || this.place_facts())
@@ -1620,15 +1718,16 @@ impl Session {
         let right = move || -> View {
             let host = answer_host.get().expect("the screen handle is set");
             on_mount(move || host.apply_pending());
+            let (agent_render, agent_activate) = agent_calls.get().expect("the callbacks are set");
             view! {
                 box {
                     style: right_column(),
                     box {
                         style: group(),
                         text(head.with(|h| h.0.clone())) { style: bold() },
-                        FactLine { facts: head.with(|h| h.1.clone()) },
+                        FactLine { facts: head.with(|h| h.1.clone()), style: wrapping() },
                         if head.with(|h| !h.2.is_empty()) {
-                            FactLine { facts: head.with(|h| h.2.clone()) }
+                            FactLine { facts: head.with(|h| h.2.clone()), style: wrapping() }
                         },
                     },
                     if figures.with(|f| !f.0.is_empty()) {
@@ -1656,16 +1755,11 @@ impl Session {
                             ref: tree_wrap,
                             style: lines_area(),
                             on_focus: move |_| focus.set(Pane::Tree),
-                            Tree {
-                                nodes: tree_nodes.get(),
-                                expanded: tree_open,
-                                selected: tree_selected,
-                                on_activate: move |_: String| {
-                                    answer_host
-                                        .get()
-                                        .expect("the screen handle is set")
-                                        .focus_pane(Pane::Transcript)
-                                },
+                            List {
+                                count: agent_count.get(),
+                                selected: agent_sel,
+                                render: agent_render,
+                                on_activate: agent_activate,
                                 style: grow(),
                             },
                         },
@@ -1816,54 +1910,21 @@ fn head_facts_of(h: &Head) -> Vec<Fact> {
     let mut ranks: Vec<usize> = (0..ranked.len()).collect();
     ranks.sort_by_key(|&i| ranked[i].1);
     let facts: Vec<Fact> = ranked.into_iter().map(|(fact, _)| fact).collect();
-    fit_ranked(&facts, &ranks, TREE_WIDTH)
+    fit_ranked(&facts, &ranks, TREE_WIDTH * 2 - 4)
 }
 
-/// The tree's id for a row: `main` or the agent's id.
-fn node_id(row: &TreeRow) -> String {
-    row.agent_id.clone().unwrap_or_else(|| MAIN.to_string())
+fn agent_row() -> Style {
+    let mut style = Style::new();
+    style.flex_direction(FlexDirection::Row);
+    style.width(Length::Percent(100.0));
+    style.overflow(Overflow::Clip);
+    style
 }
 
-/// The nodes of the rows from `at` that are at `depth`, with the deeper rows under them.
-fn nodes_from(rows: &[TreeRow], at: &mut usize, depth: usize, waiting: bool) -> Vec<TreeNode> {
-    let mut nodes = Vec::new();
-    while let Some(row) = rows.get(*at) {
-        if row.depth < depth {
-            break;
-        }
-        *at += 1;
-        let mut node = TreeNode::new(node_id(row), tree_label(row, depth))
-            .with_children(nodes_from(rows, at, depth + 1, waiting));
-        node.tone = if row.ended {
-            LabelTone::Muted
-        } else if waiting && row.agent_id.is_none() {
-            LabelTone::Warning
-        } else {
-            LabelTone::Default
-        };
-        nodes.push(node);
-    }
-    nodes
-}
-
-/// The label cut to end two cells short of the pane, after the Tree's marker and indent.
-fn tree_label(row: &TreeRow, depth: usize) -> String {
-    let room = TREE_WIDTH.saturating_sub(2 + 2 + 2 * depth).max(1);
-    cell(&tree_text(row), room).trim_end().to_string()
-}
-
-fn tree_text(row: &TreeRow) -> String {
-    let state = if row.ended {
-        "ended"
-    } else if row.busy {
-        "busy"
-    } else {
-        "idle"
-    };
-    match row.agent_id {
-        None => format!("main  {state}"),
-        Some(_) => format!("{}  {}  {state}", row.agent_type, row.description),
-    }
+fn colored(var: &str) -> Style {
+    let mut style = Style::new();
+    style.color(Color::var(var));
+    style
 }
 
 /// The transcript pane: a scroll container that follows the end while it is at it.
@@ -2161,7 +2222,10 @@ mod tests {
     fn a_watched_session_says_so_before_its_state() {
         let mut h = head(None, Some("main"), State::Idle);
         h.watched = true;
-        assert_eq!(texts(&head_facts_of(&h)), ["jupiter", "watched", "idle"]);
+        assert_eq!(
+            texts(&head_facts_of(&h)),
+            ["main", "jupiter", "watched", "idle"]
+        );
     }
 
     #[test]
@@ -2171,15 +2235,27 @@ mod tests {
             Some("worktree-a-very-long-branch"),
             State::Waiting,
         ));
-        assert_eq!(texts(&facts), ["worktree-…", "jupiter", "waiting"]);
+        assert_eq!(
+            texts(&facts),
+            ["worktree-a-very-long-branch", "jupiter", "waiting"]
+        );
         let mut h = head(
             Some("Fix it"),
-            Some("worktree-a-long-branch"),
+            Some("worktree-a-long-branch-with-a-long-tail-to-it-yes"),
             State::Waiting,
         );
         h.watched = true;
         let facts = head_facts_of(&h);
-        assert_eq!(texts(&facts), ["jupiter", "watched", "waiting"]);
+        assert_eq!(
+            texts(&facts),
+            [
+                "alpha",
+                "worktree-a-long-b…",
+                "jupiter",
+                "watched",
+                "waiting"
+            ]
+        );
         assert_eq!(facts.last().map(|f| f.tone), Some(LabelTone::Warning));
     }
 

@@ -275,9 +275,12 @@ pub fn fable(spend: &Spend) -> Option<f64> {
         .map(|s| s.percent)
 }
 
-/// `812`, `3.2k`, `45k`, `210k`.
+/// `812`, `3.2k`, `45k`, `210k`, `1M`, `1.5M`.
 pub fn kilo(n: u64) -> String {
-    if n < 1000 {
+    if n >= 1_000_000 {
+        let s = format!("{:.1}", n as f64 / 1_000_000.0);
+        format!("{}M", s.strip_suffix(".0").unwrap_or(&s))
+    } else if n < 1000 {
         n.to_string()
     } else if n < 100_000 {
         let s = format!("{:.1}", n as f64 / 1000.0);
@@ -287,33 +290,45 @@ pub fn kilo(n: u64) -> String {
     }
 }
 
-/// `45k of 200k · 23%`, and where it compacts when known.
+/// Two rows: with an auto-compact point the figure against it (`142k of 317k · 45%`) and the
+/// model's window under it (`1M window`); otherwise the figure against the window and an empty row.
 pub fn context_lines(ctx: &ContextInfo) -> Vec<String> {
-    let mut lines = Vec::new();
-    match ctx.window.filter(|w| *w > 0) {
-        Some(w) => {
-            let share = (ctx.tokens as f64 / w as f64 * 100.0).round();
-            lines.push(format!("{} of {} · {share}%", kilo(ctx.tokens), kilo(w)));
-        }
-        None => lines.push(kilo(ctx.tokens)),
+    let share = |of: u64| (ctx.tokens as f64 / of as f64 * 100.0).round();
+    if let Some(at) = ctx.autocompact_at.filter(|a| *a > 0) {
+        return vec![
+            format!("{} of {} · {}%", kilo(ctx.tokens), kilo(at), share(at)),
+            ctx.window
+                .filter(|w| *w > 0)
+                .map(|w| format!("{} window", kilo(w)))
+                .unwrap_or_default(),
+        ];
     }
-    if let Some(at) = ctx.autocompact_at {
-        lines.push(format!("compacts at {}", kilo(at)));
-    }
-    lines
+    let first = match ctx.window.filter(|w| *w > 0) {
+        Some(w) => format!("{} of {} · {}%", kilo(ctx.tokens), kilo(w), share(w)),
+        None => kilo(ctx.tokens),
+    };
+    vec![first, String::new()]
 }
 
-/// A conversation's plan share: `0.4% own · 1.2% with agents` and the Fable part.
+/// Two rows: `x% own` and `y% with agents` for a conversation with agents, else the share and an
+/// empty row. The Fable share rides on the last row.
 pub fn plan_lines(own: &Spend, total: &Spend, has_agents: bool) -> Vec<String> {
-    let mut lines = Vec::new();
-    if has_agents {
-        lines.push(format!("{} own", share_text(own.all)));
-        lines.push(format!("{} with agents", share_text(total.all)));
+    let mut lines = if has_agents {
+        vec![
+            format!("{} own", share_text(own.all)),
+            format!("{} with agents", share_text(total.all)),
+        ]
     } else {
-        lines.push(share_text(total.all));
-    }
-    if let Some(f) = fable(total) {
-        lines.push(format!("Fable {}", share_text(f)));
+        vec![share_text(total.all), String::new()]
+    };
+    if let Some(f) = fable(total)
+        && let Some(last) = lines.last_mut()
+    {
+        if last.is_empty() {
+            *last = format!("Fable {}", share_text(f));
+        } else {
+            last.push_str(&format!(" · Fable {}", share_text(f)));
+        }
     }
     lines
 }
@@ -491,6 +506,8 @@ mod tests {
         assert_eq!(kilo(3200), "3.2k");
         assert_eq!(kilo(45_000), "45k");
         assert_eq!(kilo(210_400), "210k");
+        assert_eq!(kilo(1_000_000), "1M");
+        assert_eq!(kilo(1_500_000), "1.5M");
     }
 
     #[test]
@@ -500,16 +517,24 @@ mod tests {
             window: Some(200_000),
             autocompact_at: Some(160_000),
         };
-        assert_eq!(
-            context_lines(&ctx),
-            ["45k of 200k · 23%", "compacts at 160k"]
-        );
+        assert_eq!(context_lines(&ctx), ["45k of 160k · 28%", "200k window"]);
+        let off = ContextInfo {
+            autocompact_at: None,
+            ..ctx.clone()
+        };
+        assert_eq!(context_lines(&off), ["45k of 200k · 23%", ""]);
+        let big = ContextInfo {
+            tokens: 142_000,
+            window: Some(1_000_000),
+            autocompact_at: Some(317_000),
+        };
+        assert_eq!(context_lines(&big), ["142k of 317k · 45%", "1M window"]);
         let bare = ContextInfo {
             tokens: 900,
             window: None,
             autocompact_at: None,
         };
-        assert_eq!(context_lines(&bare), ["900"]);
+        assert_eq!(context_lines(&bare), ["900", ""]);
         let spend = |all, fable: Option<f64>| Spend {
             all,
             scoped: fable
@@ -522,11 +547,15 @@ mod tests {
         };
         assert_eq!(
             plan_lines(&spend(0.4, None), &spend(1.2, Some(0.5)), true),
-            ["0.4% own", "1.2% with agents", "Fable 0.5%"]
+            ["0.4% own", "1.2% with agents · Fable 0.5%"]
         );
         assert_eq!(
             plan_lines(&spend(0.4, None), &spend(0.4, None), false),
-            ["0.4%"]
+            ["0.4%", ""]
+        );
+        assert_eq!(
+            plan_lines(&spend(0.4, None), &spend(0.4, Some(0.2)), false),
+            ["0.4%", "Fable 0.2%"]
         );
     }
 }

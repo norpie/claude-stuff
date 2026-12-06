@@ -1,3 +1,4 @@
+pub mod agents_ui;
 pub mod answer;
 pub mod board;
 pub mod footer;

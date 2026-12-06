@@ -71,7 +71,7 @@ async fn a_posted_item_shows_under_unseen_and_the_board_counts_it() {
     hub.review_post("poster", "p1", "problem", "Build is red", json!({}))
         .await;
     let mut h = mount(dir.path(), WIDTH);
-    wait_for(&mut h, "1 to review", true).await;
+    wait_for(&mut h, "To review", true).await;
     open_queue(&mut h).await;
     wait_for(&mut h, "Build is red", true).await;
     let screen = h.screen();
@@ -391,6 +391,7 @@ async fn the_teaser_shows_the_first_unseen_item_and_a_click_opens_it() {
     eprintln!("{screen}");
     assert!(screen.contains("problem · alpha"), "{screen}");
     assert!(!screen.contains("more"), "{screen}");
+    assert!(!screen.contains("1 to review"), "{screen}");
     h.click_text("Build is red");
     wait_for(&mut h, "first line", true).await;
     wait_for(&mut h, "Review queue", true).await;

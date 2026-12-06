@@ -293,6 +293,10 @@ async fn after_a_clear_o_opens_the_new_session() {
                       "cleared_from": "s1"});
     common::post(&hub.socket, "/mod/hello", body).await;
     wait_for(&mut h, "cleared: o opens", true).await;
+    // The warning wraps in the right column instead of being cut.
+    let (x, y) = h.find_text("cleared: o opens").unwrap();
+    assert!(h.screen().contains("the new"), "{}", h.screen());
+    assert_eq!(h.cell(x, y + 1).unwrap().text, "s", "{}", h.screen());
     h.type_text("o");
     wait_for(&mut h, "beta", true).await;
     wait_for(&mut h, "cleared: o opens", false).await;

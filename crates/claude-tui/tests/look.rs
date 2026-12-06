@@ -296,14 +296,16 @@ async fn the_sidebar_keeps_the_state_beside_a_long_branch() {
         };
         wait_for(&mut h, "Agents", true).await;
         let screen = h.screen();
-        let facts: String = screen
+        // The facts may take two rows before they are cut: the branch, then the rest.
+        let rows: Vec<String> = screen
             .lines()
-            .find(|l| l.contains("· testbox"))
-            .unwrap_or_else(|| panic!("{screen}"))
-            .chars()
-            .skip(skip)
-            .take(take)
+            .map(|l| l.chars().skip(skip).take(take).collect::<String>())
             .collect();
+        let first = rows
+            .iter()
+            .position(|l| l.trim().starts_with("worktree-a-"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        let facts = format!("{} {}", rows[first].trim(), rows[first + 1].trim());
         eprintln!("{width} columns: {facts:?}");
         let facts = facts.trim();
         assert!(

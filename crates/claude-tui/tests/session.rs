@@ -20,8 +20,12 @@ async fn pair_with(dir: &Path, hub: &common::TempHub) {
 }
 
 fn mount(dir: &Path) -> Harness {
+    mount_at(dir, WIDTH)
+}
+
+fn mount_at(dir: &Path, width: u16) -> Harness {
     let dir = dir.to_path_buf();
-    Harness::new(WIDTH, HEIGHT, move || ui::root(dir))
+    Harness::new(width, HEIGHT, move || ui::root(dir))
 }
 
 /// Waits until the screen has `needle` (or, with `present` false, no longer has it).
@@ -44,6 +48,10 @@ async fn wait_for(h: &mut Harness, needle: &str, present: bool) {
 /// A paired temp hub with one session `s1` in `/work/alpha` that has a prompt and a reply, and the
 /// screen on the board with it.
 async fn board_with_session() -> (common::TempHub, tempfile::TempDir, Harness) {
+    board_with_session_at(WIDTH).await
+}
+
+async fn board_with_session_at(width: u16) -> (common::TempHub, tempfile::TempDir, Harness) {
     let hub = common::start("testbox").await;
     hub.hello("s1", "/work/alpha", "main").await;
     hub.say("s1", "u1", None, "user", "please fix the board")
@@ -52,7 +60,7 @@ async fn board_with_session() -> (common::TempHub, tempfile::TempDir, Harness) {
         .await;
     let dir = tempfile::tempdir().unwrap();
     pair_with(dir.path(), &hub).await;
-    let mut h = mount(dir.path());
+    let mut h = mount_at(dir.path(), width);
     wait_for(&mut h, "alpha", true).await;
     (hub, dir, h)
 }
@@ -67,7 +75,7 @@ async fn enter_opens_a_session_and_escape_goes_to_the_list() {
     println!("{screen}");
     assert!(screen.contains("main · testbox · idle"), "{screen}");
     assert!(screen.contains("Agents"), "{screen}");
-    assert!(screen.contains("main  idle"), "{screen}");
+    assert!(screen.contains("● main"), "{screen}");
     assert!(screen.contains("You"), "{screen}");
 
     // Esc moves the keyboard to the session list; the session stays open.
@@ -349,7 +357,7 @@ async fn tab_walks_the_list_the_transcript_the_box_and_the_agents() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_trees_right_and_left_walk_to_a_child_and_back() {
+async fn the_agents_list_walks_to_a_child_and_back() {
     let (hub, _dir, mut h) = board_with_session().await;
     hub.events(
         "s1",
@@ -362,15 +370,15 @@ async fn the_trees_right_and_left_walk_to_a_child_and_back() {
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Explore  look", true).await;
     h.type_text("l");
-    h.press(KeyCode::Right);
+    h.press(KeyCode::Down);
     wait_for(&mut h, "agent found it", true).await;
-    h.press(KeyCode::Left);
+    h.press(KeyCode::Up);
     wait_for(&mut h, "the board is fixed", true).await;
-    // Left on the open root doesn't hide the agents.
-    h.press(KeyCode::Left);
+    // Up on the first row doesn't hide the agents.
+    h.press(KeyCode::Up);
     assert!(h.screen().contains("Explore  look"), "{}", h.screen());
     // Enter on a row hands the keyboard to the transcript.
-    h.press(KeyCode::Right);
+    h.press(KeyCode::Down);
     h.press(KeyCode::Enter);
     wait_for(&mut h, "s stop", true).await;
     hub.handle.stop().await;
@@ -486,5 +494,117 @@ async fn a_prompt_is_a_card_a_reply_is_plain_markdown_and_the_bar_follows_focus(
     h.type_text("h");
     let unfocused = bar_colour(&mut h, "Open: Enter to answer").expect("a bar on the question");
     assert_ne!(focused, unfocused, "the bar changes with the pane's focus");
+    hub.handle.stop().await;
+}
+
+/// A session with a busy agent, an idle one and two done, one of them failed.
+async fn session_with_agents() -> (common::TempHub, tempfile::TempDir, Harness) {
+    session_with_agents_at(WIDTH).await
+}
+
+async fn session_with_agents_at(width: u16) -> (common::TempHub, tempfile::TempDir, Harness) {
+    let (hub, dir, mut h) = board_with_session_at(width).await;
+    hub.events(
+        "s1",
+        json!([
+            {"type": "agent", "id": "a1", "agent_type": "Explore",
+             "description": "busy one", "status": "running"},
+            {"type": "agent", "id": "a2", "agent_type": "Plan",
+             "description": "idle one", "status": "running"},
+            {"type": "agent", "id": "a3", "agent_type": "Read",
+             "description": "done fine", "status": "completed"},
+            {"type": "agent", "id": "a4", "agent_type": "Bash",
+             "description": "done badly", "status": "failed"},
+            {"type": "turn_start", "agent_id": "a1", "at_ms": 9}
+        ]),
+    )
+    .await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "the board is fixed", true).await;
+    wait_for(&mut h, "▸ 2 done", true).await;
+    (hub, dir, h)
+}
+
+const BRAILLE: &str = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⠁⠂⠄⡀⢀⠠⠐⠈";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agents_list_marks_each_agent_and_folds_the_finished_into_one_row() {
+    let (hub, _dir, mut h) = session_with_agents().await;
+    let screen = h.screen();
+    eprintln!("closed:\n{screen}");
+    assert!(!screen.contains("done fine"), "{screen}");
+    // A busy agent has a braille frame before its name; an idle one a muted dot.
+    let (x, y) = h.find_text("Explore  busy one").unwrap();
+    let mark = h.cell(x - 2, y).unwrap().text;
+    assert!(
+        mark.chars().all(|c| BRAILLE.contains(c)) && !mark.trim().is_empty(),
+        "{mark:?}\n{screen}"
+    );
+    let (x, y) = h.find_text("Plan  idle one").unwrap();
+    assert_eq!(h.cell(x - 2, y).unwrap().text, "●", "{screen}");
+    // Main waits on its live agents: the warning dot.
+    let (mx, my) = h.find_text("● main").unwrap();
+    assert_ne!(
+        h.cell(mx, my).unwrap().fg,
+        h.cell(x - 2, y).unwrap().fg,
+        "{screen}"
+    );
+
+    // `l` takes the agents; Enter on the done row opens it.
+    h.type_text("l");
+    h.type_text("jjj");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "▾ 2 done", true).await;
+    wait_for(&mut h, "done badly", true).await;
+    let screen = h.screen();
+    eprintln!("open:\n{screen}");
+    let (ox, oy) = h.find_text("Read  done fine").unwrap();
+    let (fx, fy) = h.find_text("Bash  done badly").unwrap();
+    let ok = h.cell(ox - 2, oy).unwrap();
+    let failed = h.cell(fx - 2, fy).unwrap();
+    assert_eq!((ok.text.as_str(), failed.text.as_str()), ("●", "●"));
+    assert_ne!(ok.fg, failed.fg, "{screen}");
+    // The selection stays on the done row, and the keyboard stays in the list.
+    assert!(h.screen().contains("▾ 2 done"));
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "done badly", false).await;
+    // A click opens it too.
+    h.click_text("▸ 2 done");
+    wait_for(&mut h, "done badly", true).await;
+    h.click_text("▾ 2 done");
+    wait_for(&mut h, "done badly", false).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agents_rows_stay_put_between_main_and_an_agent() {
+    let (hub, _dir, mut h) = session_with_agents().await;
+    let rows_of = |h: &mut Harness| {
+        ["Agents", "Explore  busy one", "Plan  idle one", "▸ 2 done"]
+            .map(|t| h.find_text(t).unwrap_or_else(|| panic!("no {t}")).1)
+    };
+    let before = rows_of(&mut h);
+    h.type_text("l");
+    h.type_text("j");
+    wait_for(&mut h, "the board is fixed", false).await;
+    let after = rows_of(&mut h);
+    assert_eq!(before, after, "{}", h.screen());
+    // Enter on an agent hands the keyboard to its transcript.
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "s stop", true).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agents_fit_at_120_columns_closed_and_open() {
+    let (hub, _dir, mut h) = session_with_agents_at(120).await;
+    eprintln!("120 columns, done closed:\n{}", h.screen());
+    h.type_text("l");
+    h.type_text("jjj");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "done badly", true).await;
+    let screen = h.screen();
+    eprintln!("120 columns, done open:\n{screen}");
+    assert!(screen.lines().all(|l| l.chars().count() <= 120), "{screen}");
     hub.handle.stop().await;
 }

@@ -222,7 +222,6 @@ pub struct Side {
     session: Session,
     tz: Arc<TimeZone>,
     questions: Signal<usize>,
-    review: Signal<usize>,
     folded: Signal<HashSet<String>>,
     selected: Signal<usize>,
 }
@@ -235,7 +234,6 @@ impl Side {
         session: Session,
         tz: Arc<TimeZone>,
         questions: Signal<usize>,
-        review: Signal<usize>,
     ) -> Side {
         Side {
             sessions,
@@ -244,7 +242,6 @@ impl Side {
             session,
             tz,
             questions,
-            review,
             folded: state(HashSet::new()),
             selected: state(usize::MAX),
         }
@@ -362,7 +359,6 @@ impl Side {
         let counts = {
             let board = self.board.clone();
             let questions = self.questions;
-            let review = self.review;
             derived(move || {
                 let ended = board.read(Board::ended_count);
                 let sessions = list.with(|l| {
@@ -371,8 +367,7 @@ impl Side {
                         .count()
                 });
                 let hidden = board.read(|b| b.rows().len()).saturating_sub(sessions);
-                let mut facts =
-                    session_facts(sessions + hidden, ended, questions.get(), review.get());
+                let mut facts = session_facts(sessions + hidden, ended, questions.get(), 0);
                 // The counts on one line, each thing needing the user on a line of its own.
                 let rest = facts.split_off(2);
                 let mut lines = vec![facts];

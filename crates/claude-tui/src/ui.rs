@@ -473,13 +473,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         links.clone(),
         toasts,
     );
-    let review_count = memo::settled({
-        let sessions = sessions.clone();
-        move || {
-            sessions.revision().get();
-            sessions.read(|s| s.queue_view(hubs::now_ms()).unseen.len())
-        }
-    });
     let side = Side::new(
         sessions.clone(),
         queue.clone(),
@@ -487,7 +480,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         session.clone(),
         Arc::clone(&tz),
         question_count,
-        review_count,
     );
     let starter = Starter::new(
         sessions.clone(),
