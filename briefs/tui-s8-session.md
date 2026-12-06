@@ -192,3 +192,12 @@ run after step 8, and write the tuidom ISSUES entries.
 - 20:20 The lead's request: `usage` `the_sidebar_shows_the_sessions_context_and_plan_share` failed on main
   from today's date (the spend fixture's rows fell before the test's week). Fixed in 62929c7: the test copies
   the transcripts with timestamps shifted by the same clock as the state. 6/6 usage tests pass.
+- 21:05 Step 2 landed on the branch (ee06929): `side_ui.rs` left column (List stopgap, project headings
+  fold, marks, machine when several hubs, open session bold), right column the old sidebar at >= 114
+  columns and swapped into the left's place below that by `l`; no board screen, `Screens::close` keeps
+  the session. Workspace 1061/1061 (coder's run). Notes: the engine's Tab didn't leave the right column,
+  so `Session::key` moves it on; a swapped-in column mounts after the call, so focus is deferred to its
+  `on_mount`; a percent width inside padding overflows, so the columns use `min_width: 0` instead
+  (not yet checked against tuidom's docs, so not filed). The right column at 34 cuts long facts, fixed in
+  step 4. `w` test opens a second session first: a notification for the session on screen is withdrawn
+  at once (as the app does), and the session now stays on screen.
