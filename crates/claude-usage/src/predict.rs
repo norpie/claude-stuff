@@ -923,6 +923,36 @@ pub struct Projection {
     pub pace_per_hour: Option<f64>,
     /// When 100% is reached at `pace_per_hour`, if it is before the reset.
     pub pace_crosses_at: Option<Timestamp>,
+    /// The projected percent from now to the reset, at each hour boundary of the window.
+    pub path: Vec<(Timestamp, f64)>,
+}
+
+impl Projection {
+    /// The projected percent at `at`, interpolated along `path`; the last level past its end.
+    pub fn level_at(&self, at: Timestamp) -> Option<f64> {
+        let (first_t, first_l) = *self.path.first()?;
+        if at <= first_t {
+            return Some(first_l);
+        }
+        let s = at.as_second();
+        Some(
+            self.path
+                .windows(2)
+                .find_map(|w| {
+                    let ((t0, l0), (t1, l1)) = (w[0], w[1]);
+                    let (t0, t1) = (t0.as_second(), t1.as_second());
+                    (s <= t1).then(|| {
+                        let f = if t1 > t0 {
+                            (s - t0) as f64 / (t1 - t0) as f64
+                        } else {
+                            1.0
+                        };
+                        l0 + f * (l1 - l0)
+                    })
+                })
+                .unwrap_or(self.path.last()?.1),
+        )
+    }
 }
 
 /// Models that can't be used until `until` (a scoped limit at 100%), given as the usage of the
@@ -1116,6 +1146,7 @@ pub fn forecast_with_resets(
         excluded_until: exclusion.map(|e| e.until),
         pace_per_hour,
         pace_crosses_at,
+        path: core.path.iter().map(|&(t, l)| (ts(t), l)).collect(),
     }))
 }
 
