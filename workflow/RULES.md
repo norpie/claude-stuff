@@ -120,8 +120,12 @@ need them.
   their results, and what is still open. Mid-run, message the lead (`SendMessage` to `main`; there is no
   `team-lead`) only for something it must act on: a blocker, a shared-file conflict, a finding that affects
   another agent.
-- **Waiting on your own long run** (a build or test run): a Bash command that runs past 3 minutes is moved to
-  the background whatever its timeout, and its end wakes you with a notice. End your turn and wait for that
+- **Waiting on your own long run** (a build or test run): in a worker or other subagent, a Bash command that
+  runs past 3 minutes is moved to the background whatever its timeout, and its end wakes you with a notice.
+  The lead's session doesn't do that: a command there holds the session until it ends or times out, so the
+  lead starts anything that may run past a few minutes with `run_in_background`. (claude, 12-07: a lead's
+  `docker pull` ran 9 minutes in the foreground, unreachable, under a rule that said it would background at
+  3.) End your turn and wait for that
   notice: the lead sees an agent waiting on its own background work, not a finish. Don't poll the run, don't
   write a loop to wait for it, and don't start a second copy. To wait for something other than a task's end (a
   line in a log, a file), run an `until` loop on that file, or on a PID you saved, with `run_in_background`. A
@@ -153,7 +157,8 @@ reports. It doesn't start an investigator or another worker; the lead decides wh
 ## Settings the workflow assumes
 
 The Bash tool's limits are raised: `BASH_MAX_TIMEOUT_MS=2700000` (45 minutes) and
-`BASH_DEFAULT_TIMEOUT_MS=120000`, in the `env` block of the user's `~/.claude/settings.json`. A command still
-goes to the background after 3 minutes, whatever its timeout (checked 2026-12-03); the waiting rule above is
+`BASH_DEFAULT_TIMEOUT_MS=120000`, in the `env` block of the user's `~/.claude/settings.json`. In a subagent a
+command still goes to the background after 3 minutes, whatever its timeout; in the lead's session it runs in
+the foreground up to its timeout (both checked 2026-12-07, Claude Code 2.1.332). The waiting rule above is
 written for that. `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` (same block) keeps agents that workers start from
 starting more.
