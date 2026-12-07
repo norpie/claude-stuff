@@ -3,9 +3,11 @@
 #
 #   workflow-checkin    (from anywhere in the repo or one of its worktrees)
 #
-# Checks: files two worktrees both changed; low free disk; and, only when something can be cleared, which
-# worktrees and `worktree-*` branches are already in main. Branches named in .claude/parked-branches.txt (one per
-# line, `#` comments) are skipped there. It only reports.
+# Checks: files two worktrees both changed; low free disk; agents started from this repo's sessions in the last
+# day that may be stuck (working with no transcript write for 20 minutes) or waiting on their own background work
+# past 45 minutes; and, only when something can be cleared, which worktrees and `worktree-*` branches are already
+# in main. Branches named in .claude/parked-branches.txt (one per line, `#` comments) are skipped there. It only
+# reports.
 set -euo pipefail
 main=$(dirname -- "$(git rev-parse --path-format=absolute --git-common-dir)")
 out=()
@@ -29,6 +31,27 @@ shared=$(awk -F'\t' '{ w[$1] = w[$1] " " $2; n[$1]++ } END { for (f in n) if (n[
 if [[ -n $shared ]]; then
     while IFS= read -r l; do say "shared file: $l"; done <<<"$shared"
 fi
+
+# Claude Code keeps a session's subagents in ~/.claude/projects/<path, non-alphanumerics as ->/<session>/subagents/
+# agent-<id>.jsonl. An agent that has ended its turn is waiting when a run it started in the background (Bash,
+# moved to the background, or Monitor) has no task notification with a final status yet.
+projects="$HOME/.claude/projects/${main//[^a-zA-Z0-9]/-}"
+now=$(date +%s)
+while IFS= read -r log; do
+    idle=$(((now - $(stat -c %Y "$log")) / 60))
+    meta=${log%.jsonl}.meta.json
+    what="$(jq -r '"\(.agentType // "agent") \"\(.description // "")\""' "$meta" 2>/dev/null || echo agent) ($(basename -- "$log" .jsonl))"
+    pending=$(jq -rRs '
+        [scan("(?:in background with ID: |background \\(ID: |Monitor started \\(task )([a-z0-9]+)") | .[0]] as $started
+        | [scan("<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>).){0,600}?<status>(?:completed|failed|killed|stopped)") | .[0]] as $ended
+        | ($started - $ended) | unique | join(" ")' "$log")
+    if tail -n 1 "$log" | jq -e 'select(.type == "assistant" and .message.stop_reason == "end_turn")' >/dev/null 2>&1; then
+        [[ -n $pending ]] || continue
+        ((idle < 45)) || say "agent: $what has waited on its own background work ($pending) for ${idle} min"
+    elif ! jq -e '.finished == true' "$meta" >/dev/null 2>&1; then
+        ((idle < 20)) || say "agent: $what working, no transcript write for ${idle} min"
+    fi
+done < <(find "$projects" -path '*/subagents/*.jsonl' -mmin -1440 2>/dev/null)
 
 free_gb=$(df -BG --output=avail "$main" | tail -1 | tr -dc '0-9')
 ((free_gb >= 30)) || say "disk: ${free_gb} GB free"

@@ -3,19 +3,23 @@
   writeShellApplication,
   symlinkJoin,
   coreutils,
+  findutils,
   gawk,
   git,
   gnugrep,
   gnused,
+  jq,
   util-linux,
 }:
 let
   inputs = [
     coreutils
+    findutils
     gawk
     git
     gnugrep
     gnused
+    jq
     util-linux
   ];
 in
