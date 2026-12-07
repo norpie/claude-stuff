@@ -41,7 +41,7 @@ stop "waiting on its own background work" notices from starting a lead turn.
    on a short background job, the lead not woken until the job ends and the worker reports. Exit: that run.
    - [x] patch
    - [x] live check
-3. **Install and upkeep**. The patched package exported from this flake and used by `~/repos/nix` in place of
+3. **Install and upkeep** (install done; upkeep notes and code map open). The patched package exported from this flake and used by `~/repos/nix` in place of
    nixpkgs' `claude-code` (a deploy action for the user), and notes on redoing the patches after an update.
 
 ## Left open
@@ -55,7 +55,10 @@ stop "waiting on its own background work" notices from starting a lead turn.
   queued without a turn (3 model requests against 4 unpatched), the final report still woke the parent. Known
   cost: a worker that reports while its own background work still runs now reports quietly. Lint, 1092 tests
   and `nix flake check` passed on the branch. Details in `briefs/done/patch-s1-spike.md`.
-- 2026-12-08 00:41 Stage 3: `~/repos/nix` `fe42def` installs `claude-stuff`'s `claude-code-patched` in place of
+- 2026-12-08 00:36 Stage 3: `~/repos/nix` `fe42def` installs `claude-stuff`'s `claude-code-patched` in place of
   `claude-code` (`hosts/common/core/dev.nix`). Its pending `flake.lock` update keeps nixpkgs at claude-code
   2.1.332, and the system evaluates with this repo overridden in (`claude-code-patched-2.1.332`, no stock copy).
   Waits on the user's flake update and switch.
+- 2026-12-08 00:39 Switched by the user; the lead restarted on `2.1.332 (CC, patched)`. Same test in the lead
+  before and after (a Haiku subagent backgrounds `sleep 45` and ends its turn): unpatched, two lead turns (the
+  waiting notice, then "done"); patched, one turn that carried both notices. Exit met but for the upkeep notes.
