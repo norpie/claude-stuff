@@ -55,3 +55,7 @@ stop "waiting on its own background work" notices from starting a lead turn.
   queued without a turn (3 model requests against 4 unpatched), the final report still woke the parent. Known
   cost: a worker that reports while its own background work still runs now reports quietly. Lint, 1092 tests
   and `nix flake check` passed on the branch. Details in `briefs/done/patch-s1-spike.md`.
+- 2026-12-08 00:41 Stage 3: `~/repos/nix` `fe42def` installs `claude-stuff`'s `claude-code-patched` in place of
+  `claude-code` (`hosts/common/core/dev.nix`). Its pending `flake.lock` update keeps nixpkgs at claude-code
+  2.1.332, and the system evaluates with this repo overridden in (`claude-code-patched-2.1.332`, no stock copy).
+  Waits on the user's flake update and switch.
