@@ -537,6 +537,9 @@
   `roots`, `models`, `defaultModel`, `tmuxSession`, `claudeArgs`, `autoTrust`, `usageDir`, `usageWindows`), all imported by
   `homeManagerModules.default`) and `module-checks.nix` (flake checks evaluating the modules against stand-in
   options, and that the app lands on PATH), exported by `flake.nix`.
+- `nix/claude-code-patched.nix`: `.#claude-code-patched` (x86_64-linux), nixpkgs' Claude Code with the listed
+  same-length patches; `nix/claude-code-patches/apply.py` applies them with their counts checked and drops the
+  patched modules' bytecode. How to redo a patch after an update: `nix/claude-code-patches/README.md`.
 - `flake.nix`, `rust-toolchain.toml`, `.envrc`: the dev shell and its toolchain.
 - `AGENTS.md` (linked as `CLAUDE.md`; this repo's part, importing the shared rules), `LEAD.md` (the lead's
   additions for this repo), `STATUS.md`, `plans/`, `briefs/`: the working notes.

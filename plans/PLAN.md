@@ -209,11 +209,14 @@ Claude Code built by nix from the official binary with small patches of our own,
 update can't silently drop one. First patch: a worker's "waiting on its own background work" notice no longer
 starts a lead turn. Stages in `patch.md`.
 
-- State: active
+- State: closed 2026-12-08
 - Needs: none
 - Optional: none
 - Exit: the user's sessions run the patched Claude Code from nix, and a worker that ends its turn on its own
   background work doesn't start a lead turn; its final notice still does.
+- Done: `.#claude-code-patched` (2.1.332) with count-checked same-length patches that drop the patched modules'
+  bytecode, installed through `~/repos/nix`. In the lead, a subagent waiting on its own `sleep` gave one turn
+  instead of two. Upkeep after an update: `nix/claude-code-patches/README.md`.
 
 ## Later: to look into
 

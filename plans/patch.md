@@ -41,10 +41,14 @@ stop "waiting on its own background work" notices from starting a lead turn.
    on a short background job, the lead not woken until the job ends and the worker reports. Exit: that run.
    - [x] patch
    - [x] live check
-3. **Install and upkeep** (install done; upkeep notes and code map open). The patched package exported from this flake and used by `~/repos/nix` in place of
+3. **Install and upkeep** (done). The patched package exported from this flake and used by `~/repos/nix` in place of
    nixpkgs' `claude-code` (a deploy action for the user), and notes on redoing the patches after an update.
 
 ## Left open
+
+- Mars runs the patched build only after its own switch (`dev.nix` is common to both hosts).
+- A worker that reports while its own background work runs now reports quietly; parked unless it happens.
+- `/tmp/patch-s1/live-*` are left trusted in the user's `~/.claude.json` from the stage 2 test sessions.
 
 ## Log
 
@@ -62,3 +66,4 @@ stop "waiting on its own background work" notices from starting a lead turn.
 - 2026-12-08 00:39 Switched by the user; the lead restarted on `2.1.332 (CC, patched)`. Same test in the lead
   before and after (a Haiku subagent backgrounds `sleep 45` and ends its turn): unpatched, two lead turns (the
   waiting notice, then "done"); patched, one turn that carried both notices. Exit met but for the upkeep notes.
+- 2026-12-08 00:41 Upkeep notes in `nix/claude-code-patches/README.md`, code map entry; closed.
