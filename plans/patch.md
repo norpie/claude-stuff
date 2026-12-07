@@ -29,18 +29,18 @@ stop "waiting on its own background work" notices from starting a lead turn.
 
 ## Stages
 
-1. **Spike** (in progress). Find how the binary loads its JS (which copy runs; whether a bytecode cache
+1. **Spike** (done). Find how the binary loads its JS (which copy runs; whether a bytecode cache
    is checked against the source), build a nix package in this repo that applies same-length patches with
    the counts checked, and show a harmless patch take effect. Exit: the nix-built binary shows the change.
-   Brief `briefs/patch-s1-spike.md`.
-   - [ ] which copy runs, and whether editing it is enough
-   - [ ] nix package with checked patches
-   - [ ] harmless patch seen to take effect
-2. **The waiting notice** (in progress, same brief). A patch so a waiting notice is queued for the parent
+   Brief `briefs/done/patch-s1-spike.md`.
+   - [x] which copy runs, and whether editing it is enough
+   - [x] nix package with checked patches
+   - [x] harmless patch seen to take effect
+2. **The waiting notice** (done, same brief). A patch so a waiting notice is queued for the parent
    without starting its turn, checked live: a lead started from the patched build, a worker that ends its turn
    on a short background job, the lead not woken until the job ends and the worker reports. Exit: that run.
-   - [ ] patch
-   - [ ] live check
+   - [x] patch
+   - [x] live check
 3. **Install and upkeep**. The patched package exported from this flake and used by `~/repos/nix` in place of
    nixpkgs' `claude-code` (a deploy action for the user), and notes on redoing the patches after an update.
 
@@ -48,4 +48,10 @@ stop "waiting on its own background work" notices from starting a lead turn.
 
 ## Log
 
-- 2026-12-08 00:07 Planned; stages 1–2 to a worker (`briefs/patch-s1-spike.md`).
+- 2026-12-08 00:07 Planned; stages 1–2 to a worker (`briefs/done/patch-s1-spike.md`).
+- 2026-12-08 00:26 Stages 1–2 landed (`nix/claude-code-patched.nix`, `nix/claude-code-patches/apply.py`,
+  `.#claude-code-patched`). Bun runs a module's bytecode without checking it against its source, so the patcher
+  zeroes the bytecode pointer of each patched module (startup +90 ms). Live check on Haiku: the waiting notice
+  queued without a turn (3 model requests against 4 unpatched), the final report still woke the parent. Known
+  cost: a worker that reports while its own background work still runs now reports quietly. Lint, 1092 tests
+  and `nix flake check` passed on the branch. Details in `briefs/done/patch-s1-spike.md`.
