@@ -10,13 +10,31 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
 
 ## Check-ins
 
-- **While agents run**, the lead checks on them on a timer (about every 20 minutes), not only when a notice
-  comes, and acts on what `workflow-checkin` flags (it prints nothing when all is well). It also looks, without
-  interrupting anyone, at the files each worktree has changed (`git diff --name-only main...HEAD` and
-  `git diff --name-only HEAD` for uncommitted work, run in the worktree), so two never drift onto the same file.
+- **While agents run**, one recurring timer checks on them every 15 minutes (`*/15 * * * *`). Claude Code fires
+  a recurring job up to half its period late, so check-ins come 15 to 22 minutes apart: inside the prompt
+  cache's 54 minutes, so a check-in doesn't re-read the lead's context uncached, and soon enough that a stuck
+  agent is seen within half an hour. On the patched Claude Code (`claude --version` shows `(CC, patched)`), an
+  agent waiting on its own background work no longer wakes the lead, so the timer is the only regular wake
+  besides final reports and messages. (claude, 12-08: once waiting notices stopped waking the lead, nothing in
+  the rules said how often it should look.)
+- **Each check-in**, in order:
+  1. `workflow-checkin`, acting on each line. It prints nothing when all is well; it flags files two worktrees
+     both changed, low disk, what can be cleared, an agent working with no transcript write for 20 minutes
+     (read its last lines, then message it or stop it), and one that has waited on its own background work past
+     45 minutes, which should have sent `Waiting:` (ask what it waits on).
+  2. The notices that arrived since the lead's last turn. A final report is handled as usual. A waiting notice
+     needs nothing, but one carrying a final report (an agent that reported with its own background work still
+     running) is handled now and the agent asked to stop that work.
+  3. `review list`, for answers that haven't come in as prompts.
+  4. With nothing to act on, the turn ends without a word to the user.
 - **One timer, and it goes when the work does.** List existing ones before making another, and delete it as the
   last step once no agents run and nothing of the lead's is queued, before any compaction. The timer's prompt
   says to check the running agents and names none: a prompt naming agents keeps firing after they finish.
+  Timers survive a compaction but not a restart: a lead that starts with agents running (`--continue` after an
+  update, for one) lists its timers and makes the check-in again.
+- **Dated events get a one-shot timer** (`recurring: false`): a run to repeat after a reset, the time a long run
+  should end, a decision whose default takes effect at a set time. The event also goes in `STATUS.md`'s Next
+  with its time, so a restart can set the timer again.
 - **Clearing what finished agents left**: a worktree whose agent is done goes, with its branch when that is in
   `main` (`git cherry` for one merged under other commits); ask about worktrees the user made by hand. A branch
   parked on purpose is listed in `.claude/parked-branches.txt` (one per line, `#` comments), which `workflow-checkin`
@@ -24,7 +42,8 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
 - **A message to a finished agent resumes it** in its worktree, so don't message one whose branch is about to go.
   A `Waiting:` notice from an agent gets no reply unless it reports something new, and neither does a notice
   that an agent stopped while waiting on its own background work: it wakes when that work ends. Such a notice
-  gets no line to the user either: the lead ends its turn without a word.
+  gets no line to the user either: where it still wakes the lead (an unpatched Claude Code), the lead ends its
+  turn without a word.
 - **Follow only your own runs** in a shared resource's results; agents' runs come back in their reports.
 
 ## Landing branches
