@@ -53,7 +53,33 @@ Lint and tests from `AGENTS.md` pass. The example's doc comment says how to run 
 
 ## Steps
 
-<Worker writes these before code.>
+Written 07:50 on 12-07, before code.
+
+1. **Replay and scores in the library** (`src/predict/backtest.rs`, `src/predict.rs` for one field,
+   `tests/predict_backtest.rs`). `Projection` gets `path`, the hourly `(time, level)` the projection already
+   computes in `Core` (no change to any forecast; needed to read the forecast at +6 h and +24 h).
+   `backtest.rs` gets `replay_limits`: for each time given, the snapshots, shares and buckets cut at that
+   time exactly as `daemon::forecast` loads them (snapshots with `fetched_at <= t` over the history span,
+   buckets with `minute < t`, coverage from the first bucket), then `forecast_limits` with given `Params`,
+   one point per weekly limit: current reading, predicted at reset, spread, predicted at each horizon,
+   linear at reset and at each horizon (last reading plus its average rate since the window start or the
+   latest full reset), and the actuals (the window's last reading, the reading at `t + h`). Plus
+   `score_by_days_left` and `coverage` (share of points within 1 and 2 spreads). Check: tests pass,
+   including one that a replay over data cut at t gives the same point at t as one over all the data
+   (no look-ahead).
+2. **The example** (`examples/db_backtest.rs`). `cargo run --example db_backtest -- <usage.db copy>
+   [--half-life H] [--prior H]...`: finds each weekly window from the readings, replays hourly from the
+   window start (or its latest full reset) to its end or the last reading, prints per limit and window the
+   tables of item 1 to 3 of the brief, and the same for each parameter variant given. Check: runs on the
+   copy, window A's table printed.
+3. **Runs** (no code): windows A and B-so-far on `/tmp/usage-backtest/usage-1207.db` (a backup of the live
+   file taken 07:40Z), numbers into Findings. Check: the numbers in the brief.
+4. **The burst A/B** (example flags; `src/predict*` only if the numbers call for a mechanism `Params` hasn't
+   got, and said so here first): intensity half-life 6/12/48/96 h and the intensity prior, scored on B's
+   busy-evening hours (12-04 01:41 vs 10:51 and the like). Check: the A/B table in Findings.
+5. Lint and tests from `AGENTS.md`, commit per step.
+
+Who builds: I do. Two steps write code (1 and 2) and the rest are runs and reading their results.
 
 ## Findings
 
