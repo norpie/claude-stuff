@@ -16,6 +16,16 @@ let
       new = "(CC, patched)";
       count = 3;
     }
+    {
+      # A subagent's "waiting on its own background work" notice (`an`) is queued for its recipient as a
+      # quiet notice (shown at the next turn, starting none), like Claude Code's own handback pointers.
+      # `!ln&&fr(ys)` gives false where the old code gave undefined, which `vit` treats the same; the
+      # space keeps the length.
+      name = "quiet-waiting-notice";
+      old = "Or??(ln?void 0:fr(ys)),routedAgentId:ys})||qo)&&";
+      new = "Or??(!ln&&fr(ys) ),routedAgentId:ys})||qo||an)&&";
+      count = 1;
+    }
   ];
 in
 stdenvNoCC.mkDerivation {
