@@ -203,6 +203,18 @@ and ask questions there whose answers come back into the session without blockin
   `briefs/`, `.claude/agents/`, `/reflect`); a Rust dev shell in `flake.nix` with the toolchain pinned by
   `rust-toolchain.toml`; an empty workspace in `Cargo.toml` taking members from `crates/*`.
 
+## `patch`: a patched Claude Code
+
+Claude Code built by nix from the official binary with small patches of our own, checked at build time so an
+update can't silently drop one. First patch: a worker's "waiting on its own background work" notice no longer
+starts a lead turn. Stages in `patch.md`.
+
+- State: active
+- Needs: none
+- Optional: none
+- Exit: the user's sessions run the patched Claude Code from nix, and a worker that ends its turn on its own
+  background work doesn't start a lead turn; its final notice still does.
+
 ## Later: to look into
 
 Ideas raised but not yet milestones. Each becomes one when it is taken up.
@@ -231,4 +243,4 @@ Ideas raised but not yet milestones. Each becomes one when it is taken up.
   and each such wake reads the lead's whole context (about 154k tokens then). To look at: a rule of its own in
   `LEAD.md` quoting the notice's exact text, not the tail of another bullet; whether a hook or setting can drop
   or delay the notice; and the agent behind it, which had run 1h 12m, past the 45 minutes at which a worker
-  says `Waiting:` to the lead.
+  says `Waiting:` to the lead. No setting or hook drops the notice (12-07); taken up by `patch`.

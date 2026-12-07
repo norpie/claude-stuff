@@ -1,0 +1,51 @@
+# Plan: `patch`, a patched Claude Code (2026-12-08)
+
+PLAN.md's `patch`: a Claude Code built by nix from the official binary with small patches of our own, first to
+stop "waiting on its own background work" notices from starting a lead turn.
+
+## Where it starts
+
+- Claude Code 2.1.332 comes from nixpkgs (`claude-code`, source `claude.zst`), installed by
+  `~/repos/nix/hosts/common/core/dev.nix`. The program is a 402 MB Bun single-file executable,
+  `bin/.claude-wrapped`, behind a bash wrapper; its JS is embedded as readable text, and each fragment searched
+  for appears in two regions of the file (around 168–178 MB and 331–346 MB), perhaps source and a bytecode
+  cache.
+- The notice: `zUn` (around byte 345856857) builds a subagent's task notification. When `pPe(task)` is true
+  (the agent is backgrounded, completed, and has a `monitor:`, `workflow:` or, under the flag
+  `tengu_concurrent_shore` (default on), `bash:` keepalive), the summary is "is waiting on its own background
+  work". Only `(vit({...})||qo)&&{shouldQuery:!1,handbackPointer:!0}` keeps a notification from starting a
+  model turn. No setting, env var or hook event drops it (12-07 search; hook events include `SubagentStop`,
+  `TaskCompleted`, `TeammateIdle`, `Notification`).
+- Cost (PLAN.md's Later entry, 12-06; reflection 12-03): 36 of 63 notifications on 12-03 gave a lead turn
+  saying only that a worker waited; each wake re-reads the lead's whole context.
+
+## Decisions
+
+1. **The exit (default, 12-08).** The user's sessions run the patched Claude Code from nix, and a worker that
+   ends its turn on its own background work doesn't start a lead turn; its final notice still does.
+2. **Patches fail loudly (default).** Each patch names the fragment it replaces and the build fails unless it
+   finds it the expected number of times, so an update breaks the build instead of shipping a stale patch.
+3. **Local use only (default).** The patched build is for the user's machines, not published.
+
+## Stages
+
+1. **Spike** (in progress). Find how the binary loads its JS (which copy runs; whether a bytecode cache
+   is checked against the source), build a nix package in this repo that applies same-length patches with
+   the counts checked, and show a harmless patch take effect. Exit: the nix-built binary shows the change.
+   Brief `briefs/patch-s1-spike.md`.
+   - [ ] which copy runs, and whether editing it is enough
+   - [ ] nix package with checked patches
+   - [ ] harmless patch seen to take effect
+2. **The waiting notice** (in progress, same brief). A patch so a waiting notice is queued for the parent
+   without starting its turn, checked live: a lead started from the patched build, a worker that ends its turn
+   on a short background job, the lead not woken until the job ends and the worker reports. Exit: that run.
+   - [ ] patch
+   - [ ] live check
+3. **Install and upkeep**. The patched package exported from this flake and used by `~/repos/nix` in place of
+   nixpkgs' `claude-code` (a deploy action for the user), and notes on redoing the patches after an update.
+
+## Left open
+
+## Log
+
+- 2026-12-08 00:07 Planned; stages 1–2 to a worker (`briefs/patch-s1-spike.md`).
