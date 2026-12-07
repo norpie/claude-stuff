@@ -1,0 +1,57 @@
+# nixpkgs' Claude Code with same-length patches to the JS in its Bun executable. Each patch names the
+# fragment it replaces and how many times it occurs; the build fails on any other count, so an update
+# that moves or renames a fragment breaks the build instead of shipping without the patch.
+{
+  stdenvNoCC,
+  writeText,
+  python3,
+  claude-code,
+}:
+let
+  patches = [
+    {
+      # Shows in `claude --version`, so a patched build can be told apart.
+      name = "version";
+      old = "(Claude Code)";
+      new = "(CC, patched)";
+      count = 3;
+    }
+  ];
+in
+stdenvNoCC.mkDerivation {
+  pname = "claude-code-patched";
+  inherit (claude-code) version;
+
+  dontUnpack = true;
+  dontBuild = true;
+  # The executable is already patched for nix in `claude-code`; stripping or rewriting its ELF would
+  # damage the Bun payload.
+  dontFixup = true;
+
+  nativeBuildInputs = [ python3 ];
+
+  installPhase = ''
+    runHook preInstall
+    mkdir -p $out/bin
+    cp ${claude-code}/bin/.claude-wrapped $out/bin/.claude-wrapped
+    chmod u+w $out/bin/.claude-wrapped
+    python3 -I ${./claude-code-patches/apply.py} $out/bin/.claude-wrapped \
+      ${writeText "claude-code-patches.json" (builtins.toJSON patches)}
+    chmod 555 $out/bin/.claude-wrapped
+    substitute ${claude-code}/bin/claude $out/bin/claude \
+      --replace-fail ${claude-code}/bin/.claude-wrapped $out/bin/.claude-wrapped
+    chmod 555 $out/bin/claude
+    runHook postInstall
+  '';
+
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    HOME=$TMPDIR $out/bin/claude --version | grep -F "${claude-code.version} (CC, patched)"
+    runHook postInstallCheck
+  '';
+
+  meta = claude-code.meta // {
+    description = "Claude Code with local patches";
+  };
+}

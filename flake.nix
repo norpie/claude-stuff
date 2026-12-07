@@ -76,14 +76,34 @@
         };
       });
 
-      packages = forAllSystems (pkgs: rec {
-        claude-usage = pkgs.callPackage ./nix/claude-usage.nix { };
-        claude-notify = pkgs.callPackage ./nix/claude-notify.nix { };
-        claude-hub = pkgs.callPackage ./nix/claude-hub.nix { };
-        claude-workflow = pkgs.callPackage ./nix/claude-workflow.nix { };
-        claude-tui = pkgs.callPackage ./nix/claude-tui.nix { };
-        default = claude-usage;
-      });
+      packages = forAllSystems (
+        pkgs:
+        rec {
+          claude-usage = pkgs.callPackage ./nix/claude-usage.nix { };
+          claude-notify = pkgs.callPackage ./nix/claude-notify.nix { };
+          claude-hub = pkgs.callPackage ./nix/claude-hub.nix { };
+          claude-workflow = pkgs.callPackage ./nix/claude-workflow.nix { };
+          claude-tui = pkgs.callPackage ./nix/claude-tui.nix { };
+          default = claude-usage;
+        }
+        # The patches' fragments and counts are checked against the x86_64-linux binary only.
+        // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+          claude-code-patched =
+            let
+              # Claude Code is unfree; allow it and the patched build, nothing else.
+              unfreePkgs = import nixpkgs {
+                inherit (pkgs.stdenv.hostPlatform) system;
+                config.allowUnfreePredicate =
+                  pkg:
+                  builtins.elem (nixpkgs.lib.getName pkg) [
+                    "claude-code"
+                    "claude-code-patched"
+                  ];
+              };
+            in
+            unfreePkgs.callPackage ./nix/claude-code-patched.nix { };
+        }
+      );
 
       homeManagerModules = rec {
         claude-usage = import ./nix/home-manager.nix self;
