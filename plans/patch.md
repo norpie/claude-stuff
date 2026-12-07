@@ -48,7 +48,6 @@ stop "waiting on its own background work" notices from starting a lead turn.
 
 - Mars runs the patched build only after its own switch (`dev.nix` is common to both hosts).
 - A worker that reports while its own background work runs now reports quietly; parked unless it happens.
-- `/tmp/patch-s1/live-*` are left trusted in the user's `~/.claude.json` from the stage 2 test sessions.
 
 ## Log
 
