@@ -133,3 +133,48 @@ reading transcripts; a coder would cost more in handoff than the steps take.
 - Limit: a worker that ends with its real report while a Monitor or background command still runs now also
   reports quietly; the lead reads it at its next turn, and is woken when the worker resumes and stops with
   nothing running. The workflow already asks workers to stop everything before reporting.
+
+### The package (steps 1 and 2, 00:15–00:20)
+
+- `nix build .#claude-code-patched` builds (61de68b, 817bedd). The log names each patched offset and the
+  three modules whose bytecode was dropped (`cli`, `chunk-n7ns1dkt.js`, `chunk-bqhgd24a.js`). The wrapper
+  is nixpkgs' `bin/claude` with the store path of `.claude-wrapped` swapped, so env and PATH are the same.
+  `dontFixup` keeps patchelf and strip off the copied executable.
+- The install check runs `claude --version` and requires `2.1.332 (CC, patched)`; it passed, so the
+  harmless patch is seen in every build. `--help` runs.
+- With the version patch's count set to 2, the build failed:
+  `claude-code-patched: patch 'version': expected 2 occurrences, found 3`.
+- `nix flake check` passed (before the notice patch; that patch changes only the nix file's list). nixfmt
+  clean. The package is x86_64-linux only, from a nixpkgs instance that allows `claude-code` and
+  `claude-code-patched` as unfree and nothing else.
+
+### The live check (step 3, 00:18–00:22)
+
+Interactive sessions in their own tmux server (`tmux -L patchs1`), in `/tmp/patch-s1/live-*`, on Haiku 5.5,
+with `--setting-sources project --strict-mcp-config --dangerously-skip-permissions` and the hub plugin
+disabled through `--settings`, so no user hooks, no hub registration. Each was a new `--session-id`. The
+parent's prompt: start one background `general-purpose` subagent that runs `sleep 60; echo slept` as a
+background Bash and ends its turn at once, then answer every later task notification with `NOTED`. A turn
+is an assistant entry (one `requestId` each) in the parent's transcript JSONL; times below are UTC from it.
+The transcripts were moved out of `~/.claude/projects/` to `/tmp/patch-s1/evidence/` afterwards.
+
+- **Unpatched** (nixpkgs' build, session `93a13454`): `STARTED` 23:18:36; waiting notice enqueued and
+  dequeued 23:18:37, **`NOTED` 23:18:38**, a turn for the notice; final notice 23:19:37, `NOTED` 23:19:38.
+  4 model requests.
+- **Patched** (session `f68bb417`): `STARTED` 23:19:58; waiting notice dequeued into the transcript
+  23:19:59 with **no assistant entry after it**; final notice 23:20:59, `NOTED` 23:21:00. 3 model requests.
+- **Patched, with a user message while waiting** (session `b9505648`): waiting notice dequeued 23:21:32, no
+  turn; a prompt typed at 23:21:39 was answered at 23:21:41, and the answer listed the waiting notice, so it
+  was in the context of the next turn; final notice 23:22:33, `NOTED` 23:22:34.
+- Cosmetic: the TUI's turn timer runs from the quiet notice's arrival (`Brewed for 1m 5s` on the final
+  turn); no spinner or busy state shows while waiting, and typed prompts go through at once.
+
+### Left for stage 3 (not done here)
+
+- `~/repos/nix` to use `claude-code-patched` from this flake in place of nixpkgs' `claude-code`.
+- `docs/code.md`: `nix/claude-code-patched.nix` and `nix/claude-code-patches/apply.py`.
+- Upkeep notes: after a Claude Code update the build fails naming the patch whose count changed; find the
+  fragment again in the source region with `LC_ALL=C grep -aboF` (the hits after the bytecode area, around
+  328 MB and up in 2.1.332), and redo it at the same length.
+- The test sessions marked `/tmp/patch-s1/live-orig`, `live-patched` and `live-patched2` as trusted in the
+  user's `~/.claude.json`.
