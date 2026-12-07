@@ -21,7 +21,7 @@
   - `src/waybar.rs`: the module JSON from `state.json`.
   - `src/mcp.rs`: the MCP server over stdio (`rmcp`): `usage_now`, `usage_history`, `usage_by_model`,
     `usage_by_project`, from `state.json` and the database opened read-only.
-  - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals, the backtest, and `scoped_replay` (hourly forecasts replayed from a database copy).
+  - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals, the backtest, `scoped_replay` (hourly forecasts replayed from a database copy), and `db_backtest` (the predictor against linear on the recorded readings, through `backtest::replay_limits`).
 - `crates/claude-usage-app/`: the usage window (milestone `desktop`), a Tauri 2 app, binary
   `claude-usage-app [--toggle]`, built with plain cargo (`build.rs` runs `tauri-build`; `tauri.conf.json`,
   `capabilities/`, `icons/`).
