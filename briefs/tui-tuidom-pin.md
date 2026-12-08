@@ -189,3 +189,12 @@ worker reviews each diff, does the audits, docs, final checks and the live run.
   the folder beside the selected one, in its parent (the root for a top-level row), and the `New folder`
   modal names where (the path under the root, or the root's own name); `s` keeps starting in the selected
   folder.
+- 18:34 Step 4b (46c7bd5, coder): `N` makes the folder beside the selection, the modal titled `New folder in
+  <where>`; tests for a top-level row and a child of an open folder.
+- 18:34 Step 5 (0ed105f, coder): `grow()` on git Subject and Paths, inbox Question, projects Path, resume Name,
+  hubs Addresses; the graph by `cell_spans` (`lane_cells`, same text), refs as spans with the current branch
+  bold `--primary`; paging by `on_reach_end`, `end_within` 30, the selection rule gone. Tests: the wheel alone
+  reaching the end pages in (asserted on the screen: the fake hub doesn't record asks), wide Subject and
+  Question, two lanes in two foregrounds. 339/339, 36.6 s quiet. To correct in the next round: the lane
+  palette is `--primary`, `--success`, `--warning`, `--destructive`, `--ring`, muted, which gives lanes the
+  guide's status meanings; the chart series `--chart-1`…`--chart-5` instead.
