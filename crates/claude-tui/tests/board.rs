@@ -129,8 +129,17 @@ async fn two_hubs_both_show_with_their_machines() {
     wait_for(&mut h, "jupiter connected", true).await;
     let screen = h.screen();
     let line = |text: &str| screen.lines().find(|l| l.contains(text)).unwrap();
-    assert!(line("main").contains("mars"), "{screen}");
-    assert!(line("dev").contains("jupiter"), "{screen}");
+    let column = |text: &str| line(text).chars().take(30).collect::<String>();
+    assert!(column("main").trim_end().ends_with('M'), "{screen}");
+    assert!(column("dev").trim_end().ends_with('J'), "{screen}");
+    assert!(
+        line("mars connected").trim_start().starts_with("M "),
+        "{screen}"
+    );
+    assert!(
+        line("jupiter connected").trim_start().starts_with("J "),
+        "{screen}"
+    );
     assert!(screen.contains("2 sessions"), "{screen}");
     one.handle.stop().await;
     two.handle.stop().await;
@@ -602,4 +611,45 @@ async fn a_session_with_only_agents_busy_has_a_grey_spinner_and_its_own_turn_a_p
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_name_keeps_nearly_the_whole_row_and_each_machines_tag_has_its_colour() {
+    let (one, two) = (common::start("mars").await, common::start("jupiter").await);
+    let long = "abcdefghijklmnopqrstuvwxyz";
+    one.hello("m1", "/work/alpha", long).await;
+    two.hello("j1", "/work/alpha", long).await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &one).await;
+    pair_with(dir.path(), &two).await;
+    for width in [80u16, 120] {
+        let mut h = Harness::new(width, 30, {
+            let dir = dir.path().to_path_buf();
+            move || ui::root(dir)
+        });
+        wait_for(&mut h, "mars connected", true).await;
+        wait_for(&mut h, "jupiter connected", true).await;
+        wait_for(&mut h, "abcdefgh", true).await;
+        let screen = h.screen();
+        let rows: Vec<&str> = screen.lines().filter(|l| l.contains("abcdefgh")).collect();
+        assert_eq!(rows.len(), 2, "{screen}");
+        for row in &rows {
+            let name: String = row
+                .chars()
+                .skip_while(|c| *c != 'a')
+                .take_while(|c| c.is_alphabetic() || *c == '…')
+                .collect();
+            assert!(name.chars().count() >= 19, "{name:?} at {width}:\n{screen}");
+        }
+        let tag_fg = |h: &mut Harness, letter: &str| {
+            let (x, y) = h
+                .find_text(&format!("{letter} "))
+                .unwrap_or_else(|| panic!("no tag {letter}:\n{}", h.screen()));
+            format!("{:?}", h.cell(x, y).unwrap().fg)
+        };
+        let (m, j) = (tag_fg(&mut h, "M"), tag_fg(&mut h, "J"));
+        assert_ne!(m, j, "{screen}");
+    }
+    one.handle.stop().await;
+    two.handle.stop().await;
 }

@@ -1,7 +1,7 @@
 //! The session screen's left column: the title, the counts and hubs, and every session grouped
 //! by project.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use jiff::tz::TimeZone;
@@ -38,9 +38,92 @@ pub enum Entry {
     },
     Session {
         row: Box<SessionRow>,
-        /// More than one hub is paired, so the machine is shown.
-        machine: bool,
+        /// The row's machine, when more than one hub is paired.
+        tag: Option<Tag>,
     },
+}
+
+/// A machine's short mark: one or two letters in a chart colour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tag {
+    pub text: String,
+    pub colour: &'static str,
+    /// The widest tag's width, so the tags line up on the right.
+    pub width: usize,
+}
+
+const TAG_COLOURS: [&str; 3] = ["--chart-2", "--chart-3", "--chart-5"];
+
+/// A tag per machine name: the first letter in upper case; the first two letters where machines
+/// share it; the first letter and the machine's place among those where the two clash as well.
+/// The colour cycles over the sorted names.
+pub fn machine_tags<I, S>(machines: I) -> BTreeMap<String, Tag>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let names: Vec<String> = machines
+        .into_iter()
+        .map(|m| m.as_ref().to_string())
+        .filter(|m| !m.is_empty())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let letters = |name: &str, n: usize| -> String {
+        let mut chars = name.chars();
+        let first: String = chars
+            .next()
+            .into_iter()
+            .flat_map(char::to_uppercase)
+            .collect();
+        first + &chars.take(n - 1).collect::<String>()
+    };
+    let count = |texts: &[String], t: &String| texts.iter().filter(|x| *x == t).count();
+    let ones: Vec<String> = names.iter().map(|n| letters(n, 1)).collect();
+    let twos: Vec<String> = names.iter().map(|n| letters(n, 2)).collect();
+    let mut places: BTreeMap<String, usize> = BTreeMap::new();
+    let texts: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(i, _)| {
+            if count(&ones, &ones[i]) == 1 {
+                ones[i].clone()
+            } else if count(&twos, &twos[i]) == 1 {
+                twos[i].clone()
+            } else {
+                let place = places.entry(twos[i].clone()).or_insert(0);
+                *place += 1;
+                format!("{}{}", ones[i], place)
+            }
+        })
+        .collect();
+    let width = texts.iter().map(|t| t.chars().count()).max().unwrap_or(0);
+    names
+        .into_iter()
+        .zip(texts)
+        .enumerate()
+        .map(|(i, (name, text))| {
+            let colour = TAG_COLOURS[i % TAG_COLOURS.len()];
+            (
+                name,
+                Tag {
+                    text,
+                    colour,
+                    width,
+                },
+            )
+        })
+        .collect()
+}
+
+/// The tags of the paired hubs' machines and the rows' machines; none with a single hub.
+fn tags_of(board: &Board) -> BTreeMap<String, Tag> {
+    if board.hub_count() < 2 {
+        return BTreeMap::new();
+    }
+    let hubs = board.hubs().map(|(_, h)| h.machine.clone());
+    let rows = board.rows().into_iter().map(|r| r.machine);
+    machine_tags(hubs.chain(rows))
 }
 
 /// What identifies an entry across updates.
@@ -62,7 +145,11 @@ impl Entry {
 }
 
 /// The list's entries: a heading per project, then its sessions unless the project is folded.
-pub fn entries(rows: Vec<SessionRow>, folded: &HashSet<String>, machines: bool) -> Vec<Entry> {
+pub fn entries(
+    rows: Vec<SessionRow>,
+    folded: &HashSet<String>,
+    tags: &BTreeMap<String, Tag>,
+) -> Vec<Entry> {
     let mut out = Vec::new();
     for group in group_rows(rows) {
         let is_folded = folded.contains(&group.project);
@@ -73,8 +160,8 @@ pub fn entries(rows: Vec<SessionRow>, folded: &HashSet<String>, machines: bool) 
         });
         if !is_folded {
             out.extend(group.rows.into_iter().map(|row| Entry::Session {
+                tag: tags.get(&row.machine).cloned(),
                 row: Box::new(row),
-                machine: machines,
             }));
         }
     }
@@ -256,10 +343,7 @@ impl Side {
 
     fn entries(&self) -> Vec<Entry> {
         let folded = self.folded.get();
-        self.board.read(|b| {
-            let machines = b.hub_count() > 1;
-            entries(b.rows(), &folded, machines)
-        })
+        self.board.read(|b| entries(b.rows(), &folded, &tags_of(b)))
     }
 
     /// The paired hubs and the sessions listed, for the empty middle.
@@ -361,7 +445,10 @@ impl Side {
                     .collect::<Vec<_>>()
             });
             hubs.sort_by(|a, b| a.0.cmp(&b.0));
-            hubs.into_iter().map(|(_, fact)| fact).collect::<Vec<_>>()
+            let tags = board.read(tags_of);
+            hubs.into_iter()
+                .map(|(machine, fact)| (tags.get(&machine).cloned(), fact))
+                .collect::<Vec<_>>()
         });
         let counts = {
             let board = self.board.clone();
@@ -415,8 +502,9 @@ impl Side {
                         }
                     }
                 }
-                Some(Entry::Session { row, machine }) => {
-                    let (name, tail) = session_text(&row, machine);
+                Some(Entry::Session { row, tag }) => {
+                    let (name, tag_text) = session_text(&row, tag.as_ref());
+                    let tag_colour = tag.as_ref().map_or("--muted-foreground", |t| t.colour);
                     let mark = mark_of(&row);
                     let current = open_marker(&open, &row);
                     let mut label_style = Style::new();
@@ -438,7 +526,7 @@ impl Side {
                                 Mark::Ring => { view! { text("○") { style: colored("--muted-foreground") } } },
                             },
                             text(format!(" {name}")) { style: label_style.clone() },
-                            text(tail) { style: muted() },
+                            text(tag_text) { style: colored(tag_colour) },
                         }
                     }
                 }
@@ -521,8 +609,14 @@ impl Side {
                     each _, line in counts.get() key = line.iter().map(|f| f.text.clone()).collect::<Vec<_>>().join("|") {
                         FactLine { facts: line.clone(), style: wrapping() }
                     },
-                    each _, fact in hub_facts.get() key = fact.text.clone() {
-                        FactLine { facts: vec![fact.clone()], style: wrapping() }
+                    each _, hub in hub_facts.get() key = hub.1.text.clone() {
+                        box {
+                            style: hub_row(),
+                            if let Some(tag) = hub.0.clone() {
+                                text(format!("{} ", tag.text)) { style: colored(tag.colour) },
+                            },
+                            FactLine { facts: vec![hub.1.clone()], style: wrapping() },
+                        }
                     },
                 },
                 box {
@@ -606,15 +700,17 @@ fn open_marker(open: &Signal<Option<Target>>, row: &SessionRow) -> bool {
     })
 }
 
-/// The session's name cut to the room, and the machine after it when several hubs are paired.
-fn session_text(row: &SessionRow, machine: bool) -> (String, String) {
+/// The session's name cut to the room, padded when a tag follows, and the tag right-aligned in
+/// its own cells.
+fn session_text(row: &SessionRow, tag: Option<&Tag>) -> (String, String) {
     // Indent 2, mark 1, space 1, and the row's bar column.
     let room = INNER - 1 - 4;
-    if machine && !row.machine.is_empty() {
-        let tail_width = row.machine.chars().count().min(8) + 1;
-        let name = cell(&row.label(), room.saturating_sub(tail_width));
-        let tail = format!(" {}", cell(&row.machine, tail_width - 1).trim_end());
-        (name.trim_end().to_string(), tail)
+    if let Some(tag) = tag {
+        let name = cell(&row.label(), name_room(tag.width));
+        (
+            format!("{name} "),
+            format!("{:>width$}", tag.text, width = tag.width),
+        )
     } else {
         (
             cell(&row.label(), room).trim_end().to_string(),
@@ -650,6 +746,17 @@ fn bar_track() -> Style {
 fn colored(var: &str) -> Style {
     let mut style = Style::new();
     style.color(Color::var(var));
+    style
+}
+
+/// The room for a name before a tag of `tag_width` cells and a space.
+fn name_room(tag_width: usize) -> usize {
+    INNER - 1 - 4 - tag_width - 1
+}
+
+fn hub_row() -> Style {
+    let mut style = Style::new();
+    style.flex_direction(FlexDirection::Row);
     style
 }
 
@@ -711,13 +818,17 @@ mod tests {
             row("h", "b", "alpha", State::Busy),
             row("h", "c", "beta", State::Idle),
         ];
-        let open = entries(rows.clone(), &HashSet::new(), false);
+        let open = entries(rows.clone(), &HashSet::new(), &BTreeMap::new());
         assert_eq!(open.len(), 5);
         assert!(matches!(
             &open[0],
             Entry::Heading { project, count: 2, folded: false } if project == "alpha"
         ));
-        let folded = entries(rows, &HashSet::from(["alpha".to_string()]), false);
+        let folded = entries(
+            rows,
+            &HashSet::from(["alpha".to_string()]),
+            &BTreeMap::new(),
+        );
         assert_eq!(folded.len(), 3);
         assert_eq!(folded[1].key(), EntryKey::Project("beta".into()));
     }
@@ -756,14 +867,46 @@ mod tests {
     }
 
     #[test]
-    fn a_name_is_cut_to_the_room_and_the_machine_follows() {
+    fn a_name_is_cut_to_the_room_and_the_tag_follows() {
         let mut r = row("h", "a", "p", State::Idle);
         r.name = Some("a very long session name that cannot fit".into());
-        let (name, tail) = session_text(&r, false);
+        let (name, tail) = session_text(&r, None);
         assert!(name.chars().count() <= INNER - 5, "{name}");
         assert_eq!(tail, "");
-        let (name, tail) = session_text(&r, true);
-        assert_eq!(tail, " jupiter");
-        assert!(name.chars().count() + tail.chars().count() <= INNER - 5);
+        let tags = machine_tags(["jupiter", "mars"]);
+        let (name, tail) = session_text(&r, tags.get("jupiter"));
+        assert_eq!(tail, "J");
+        assert_eq!(name.chars().count(), 20, "{name}");
+        assert_eq!(name_room(1), 19);
+        assert_eq!(name_room(2), 18);
+    }
+
+    fn tags(machines: &[&str]) -> Vec<(String, String, &'static str)> {
+        machine_tags(machines)
+            .into_iter()
+            .map(|(m, t)| (m, t.text, t.colour))
+            .collect()
+    }
+
+    #[test]
+    fn a_tag_is_a_letter_then_two_then_a_place() {
+        assert_eq!(
+            tags(&["mars", "jupiter"]),
+            [
+                ("jupiter".into(), "J".into(), "--chart-2"),
+                ("mars".into(), "M".into(), "--chart-3"),
+            ]
+        );
+        let names: Vec<_> = tags(&["mars", "mercury"])
+            .into_iter()
+            .map(|t| t.1)
+            .collect();
+        assert_eq!(names, ["Ma", "Me"]);
+        let names: Vec<_> = tags(&["mars2", "mars"]).into_iter().map(|t| t.1).collect();
+        assert_eq!(names, ["M1", "M2"]);
+        let all = machine_tags(["a", "b", "c", "d"]);
+        assert_eq!(all["a"].colour, all["d"].colour);
+        assert!(all.values().all(|t| t.width == 1));
+        assert_eq!(machine_tags(["mars", "mars", ""]).len(), 1);
     }
 }
