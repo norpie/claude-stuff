@@ -78,6 +78,10 @@ module. An expanded view of `claude-usage`, nothing else.
    user's config, a Hyprland window rule (float, size, position near the bar) documented and applied. The user
    updates the input and switches. Exit: a click on the module opens the window from the nix build.
 4. **Polish.** What the user wants changed after using it for a while. Exit: decision 8.
+   - [ ] 1. **Elsewhere on the chart (user, 12-08).** The model stack falls short of the measured line by the
+     usage the local logs don't explain (claude.ai chats, other machines; 7 of 67 points on 12-08), shown today
+     only as a figure. Draw it as its own band on top of the stack, so the stack meets the measured line
+     (`briefs/desktop-elsewhere-band.md`).
 
 ## Left open
 
