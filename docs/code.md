@@ -414,11 +414,10 @@
     `items_for(commands)` (each command as a `MenuItem`, `/name` with the first line of its description and its
     origin as the hint). `Suggestions` (`Hints::Descriptions`, `max_width` the box's width, `menu_keys` in
     `session_ui.rs`: Up/Ctrl-p, Down/Ctrl-n, Enter/Tab, Esc) ranks them by label and description and cuts them.
-  - `src/footer.rs`: pure, measured in cells (`unicode-width`, as tuidom lays text out); `fit_footer(facts,
-    hints, ranks, width)`: the best-ranked key hints that fit (at least two, or one when two would cut the
-    first fact), drawn in their order, and the left facts dropped from the end, then cut with `…`, for the
-    room left (`StatusBar` doesn't fit its content, tuidom ISSUES). `fit_ranked(facts, ranks, room)`: a fact
-    line fitted by rank, the worst cut or left out first (the session sidebar's).
+  - `src/footer.rs`: pure, measured in cells (`unicode-width`, as tuidom lays text out); `fit_ranked(facts, ranks,
+    room)`: a fact line fitted by rank, the worst cut or left out first (the session sidebar's); `with_priority`
+    (a footer's hints, best ranked first, as the `priority` of each `KeyHint`) and `first_fact_width` (the footer's
+    `left_min`). The footer itself is tuidom's `StatusBar`, which hides the lowest-priority hints whole and cuts the left.
   - `src/prompt_ui.rs`: `PromptBox`: the box's text, a draft per hub, session and agent (`switch`), `send_text`
     (a prompt, or a note on an agent) and `act` (any action: `sending_command`, `Links::send`, `command_not_sent`;
     ids `tui-<ms>-<n>`; a send that can't go sets `error`, shown as the `TextArea`'s error until the next edit),
@@ -527,7 +526,7 @@
     are tuidom's. The prompt `TextArea` (one row growing to six, vim mode, Enter sends while the `/` menu is closed,
     its bar kept on unfocused through `style`) has a `FactLine` footer: the conversation, then its state (a
     `SnakeSpinner` while busy), then the mode; below it a footer touching the box (where the view is at the left, hints
-    by focus at the right, `esc normal` or `esc leave` in the box, fitted by `footer.rs` to the column's width; the
+    by focus at the right, `esc normal` or `esc leave` in the box, fitted by `StatusBar` to the column's width; the
     column has `min_width: 0` so long facts can't widen it). Selecting text copies it. The `Pane` is fed on every store revision, agent switch and
     resize (a new agent starts a fresh one); while not following, `keep_place` scrolls to where the item
     at the top before the change now is (tuidom has no scroll anchoring, ISSUES; this is the one place to

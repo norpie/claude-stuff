@@ -631,3 +631,21 @@ async fn the_prompt_box_lines_up_with_the_cards_above_it() {
         assert_eq!(you, fact, "You and the footer's first fact:\n{screen}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn at_60_columns_the_footer_keeps_whole_hints_and_cuts_the_place() {
+    let (_hub, _dir, mut h) = open_session(60).await;
+    h.type_text("i");
+    wait_for(&mut h, "enter send", true).await;
+    let screen = h.screen();
+    let row = footer_row(&screen);
+    eprintln!("{row}");
+    assert!(row.chars().count() <= 60, "{row:?}\n{screen}");
+    assert!(
+        ["send", "new line", "normal"]
+            .iter()
+            .any(|l| row.trim_end().ends_with(l)),
+        "a hint cut short: {row:?}"
+    );
+    assert!(row.contains('\u{2026}'), "the place is not cut: {row:?}");
+}

@@ -17,12 +17,12 @@ use tuidom::style::{
     ScrollbarShow, Style,
 };
 use tuidom_components::{
-    Button, ButtonProps, ButtonVariant, Checkbox, CheckboxProps, ConfirmDialog, ConfirmDialogProps,
-    Fact, FactLine, FactLineProps, Hints, KeyHint, KeyHintProps, Label, LabelProps, LabelTone,
-    List, ListProps, Modal, ModalProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps,
-    SnakeSpinner, SnakeSpinnerProps, Spinner, SpinnerProps, StatusBar, StatusBarProps,
-    SuggestionKeys, Suggestions, SuggestionsProps, TextArea, TextAreaProps, TextInput,
-    TextInputProps, VimMode, accent_bar,
+    BarShown, Button, ButtonProps, ButtonVariant, Checkbox, CheckboxProps, ConfirmDialog,
+    ConfirmDialogProps, Fact, FactLine, FactLineProps, Hints, KeyHint, KeyHintProps, Label,
+    LabelProps, LabelTone, List, ListProps, Modal, ModalProps, RadioGroup, RadioGroupProps,
+    Scrollable, ScrollableProps, SnakeSpinner, SnakeSpinnerProps, Spinner, SpinnerProps, StatusBar,
+    StatusBarProps, SuggestionKeys, Suggestions, SuggestionsProps, TextArea, TextAreaProps,
+    TextInput, TextInputProps, VimMode, accent_bar,
 };
 use tuidom_ui::{
     Callback, NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount,
@@ -31,7 +31,7 @@ use tuidom_ui::{
 
 use crate::agents_ui::{self, AgentEntry, AgentKey, AgentMark};
 use crate::answer::AnswerForm;
-use crate::footer::{Hint, fit_footer, fit_ranked};
+use crate::footer::{Hint, first_fact_width, fit_ranked, with_priority};
 use crate::hubs::{self, Links, SharedSessions};
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
@@ -1653,20 +1653,11 @@ impl Session {
                 }
             }
         });
-        let footer = derived(move || {
+        let footer_hints = derived(move || {
             let (hints, ranks) = hints(bar_kind.get());
-            let width = match main_width.get() {
-                0 => usize::MAX,
-                w => usize::from(w),
-            };
-            let (facts, kept) = fit_footer(&place.get(), hints, ranks, width);
-            (
-                facts,
-                kept.into_iter().map(|i| hints[i]).collect::<Vec<_>>(),
-            )
+            with_priority(hints, ranks)
         });
-        let footer_facts = derived(move || footer.get().0);
-        let footer_hints = derived(move || footer.get().1);
+        let footer_min = derived(move || first_fact_width(&place.get()));
         let prompt_wrap = self.prompt.wrap;
         let confirm = self.confirm;
         let confirm_open = self.confirm_open;
@@ -1700,15 +1691,9 @@ impl Session {
             let side = side.clone();
             Some(side.clone())
         });
-        let empty_width = state(0u16);
         let empty_hints = derived(move || {
-            let width = match empty_width.get() {
-                0 => usize::MAX,
-                w => usize::from(w),
-            };
             let (hints, ranks) = EMPTY_HINTS;
-            let (_, kept) = fit_footer(&[], hints, ranks, width);
-            kept.into_iter().map(|i| hints[i]).collect::<Vec<_>>()
+            with_priority(hints, ranks)
         });
         let empty_pane = move || -> View {
             view! {
@@ -1721,14 +1706,14 @@ impl Session {
                     },
                     box {
                         style: panel_wrap(),
-                        on_size_change: move |ev| empty_width.set(ev.width),
                         StatusBar {
+                            // A bar with nothing on the left never hides a hint, since it asks the
+                            // left for no room; one blank cell makes the hints give way to fit.
+                            left: view! { text(" ") },
+                            left_min: 1,
                             right: view! {
-                                box {
-                                    style: hints_row(),
-                                    each _, h in empty_hints.get() key = format!("{}{}", h.0, h.1) {
-                                        KeyHint { key: h.0.to_string(), label: h.1.to_string() }
-                                    },
+                                each _, h in empty_hints.get() key = format!("{}{}", h.0, h.1) {
+                                        KeyHint { key: h.0.to_string(), label: h.1.to_string(), priority: h.2 }
                                 }
                             },
                             style: no_padding(),
@@ -1823,7 +1808,7 @@ impl Session {
                                 on_submit: move |_| {
                                     answer_host.get().expect("the screen handle is set").send_from_box()
                                 },
-                                style: prompt_bar(),
+                                bar: BarShown::Always,
                                 error: box_error.get(),
                                 footer: view! {
                                     box {
@@ -1857,13 +1842,11 @@ impl Session {
                             },
                         },
                         StatusBar {
-                            left: view! { FactLine { facts: footer_facts.get() } },
+                            left: view! { FactLine { facts: place.get() } },
+                            left_min: footer_min.get(),
                             right: view! {
-                                box {
-                                    style: hints_row(),
-                                    each _, h in footer_hints.get() key = format!("{}{}", h.0, h.1) {
-                                        KeyHint { key: h.0.to_string(), label: h.1.to_string() }
-                                    },
+                                each _, h in footer_hints.get() key = format!("{}{}", h.0, h.1) {
+                                        KeyHint { key: h.0.to_string(), label: h.1.to_string(), priority: h.2 }
                                 }
                             },
                             style: no_padding(),
@@ -2165,14 +2148,6 @@ fn menu_keys() -> SuggestionKeys {
         choose: vec![plain(KeyCode::Enter), plain(KeyCode::Tab)],
         dismiss: vec![plain(KeyCode::Esc)],
     }
-}
-
-/// The prompt box's bar, drawn focused or not; the cursor alone shows focus.
-fn prompt_bar() -> Style {
-    let mut style = Style::new();
-    style.border(accent_bar());
-    style.border_color(Color::var("--ring"));
-    style
 }
 
 /// The main column, held to the room the sidebar leaves it however wide its content is.
