@@ -95,3 +95,6 @@ step; step 5 and the screenshot runs stay with me.
 
 - 17:58 A copy of the live state for the runs: `/tmp/elsewhere-band/live/` (`state.json`, and `usage.db` through
   SQLite's backup API from the live file opened `mode=ro`). Its `weekly_all`: current 67.0, elsewhere 7.03.
+- 18:02 Step 1 done (`a5ec027`): `ElsewhereRise`, `Elsewhere::rises`, `elsewhere_series`,
+  `LimitForecast.elsewhere`; `added_to` rewritten on `rises` with the same output. claude-usage tests
+  175/175, lint clean.
