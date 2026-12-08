@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use claude_usage::daemon::{STATE_FILE, read_state};
 use claude_usage::spend::{Buckets, Rates, Spend as Figures, Tally};
@@ -18,6 +18,9 @@ use crate::history;
 use crate::protocol::{ScopedSpend, Spend, SpendInfo};
 
 pub const SPEND_EVERY: Duration = Duration::from_secs(10);
+
+/// How long an ended session's files are still read after the first tick that saw it ended.
+const SETTLE: Duration = Duration::from_secs(60);
 
 /// What the loop needs to know of a session, taken from the hub's state.
 #[derive(Debug, Clone)]
@@ -42,8 +45,9 @@ struct SessionTally {
     tally: Tally,
     main: PathBuf,
     files: Vec<PathBuf>,
-    /// Read once after the session ended; its files don't grow any more.
-    settled: bool,
+    /// When a tick first saw the session ended; `None` while it is live. Its files are read until
+    /// `SETTLE` after this, to catch a last write.
+    ended_at: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -63,12 +67,22 @@ impl Spender {
         projects_dir: Option<&Path>,
         targets: &[Target],
     ) -> Vec<SessionSpend> {
+        self.tick_at(Instant::now(), usage_dir, projects_dir, targets)
+    }
+
+    fn tick_at(
+        &mut self,
+        now: Instant,
+        usage_dir: Option<&Path>,
+        projects_dir: Option<&Path>,
+        targets: &[Target],
+    ) -> Vec<SessionSpend> {
         self.refresh_rates(usage_dir);
         let ids: HashSet<&str> = targets.iter().map(|t| t.session_id.as_str()).collect();
         self.sessions.retain(|id, _| ids.contains(id.as_str()));
         targets
             .iter()
-            .map(|t| self.figures(t, projects_dir))
+            .map(|t| self.figures(now, t, projects_dir))
             .collect()
     }
 
@@ -88,7 +102,7 @@ impl Spender {
         };
     }
 
-    fn figures(&mut self, t: &Target, projects_dir: Option<&Path>) -> SessionSpend {
+    fn figures(&mut self, now: Instant, t: &Target, projects_dir: Option<&Path>) -> SessionSpend {
         let none = SessionSpend {
             session_id: t.session_id.clone(),
             session: None,
@@ -112,22 +126,29 @@ impl Spender {
                 tally: Tally::new(),
                 main: main.clone(),
                 files: Vec::new(),
-                settled: false,
+                ended_at: None,
             });
         if st.main != main {
             *st = SessionTally {
                 tally: Tally::new(),
                 main: main.clone(),
                 files: Vec::new(),
-                settled: false,
+                ended_at: None,
             };
         }
-        if !st.settled {
+        if t.live {
+            st.ended_at = None;
+        } else {
+            st.ended_at.get_or_insert(now);
+        }
+        let settled = st
+            .ended_at
+            .is_some_and(|at| now.duration_since(at) >= SETTLE);
+        if !settled {
             st.files = session_files(&main);
             for f in &st.files {
                 let _ = st.tally.read(f);
             }
-            st.settled = !t.live;
         }
 
         let tally = &st.tally;
@@ -428,6 +449,78 @@ mod tests {
         assert_eq!(off[0].agents, vec![("a1".to_string(), None)]);
         let on = spender.tick(Some(&usage), Some(&projects), &[t]);
         assert!(on[0].session.is_some());
+    }
+
+    fn ended(mut t: Target) -> Target {
+        t.live = false;
+        t
+    }
+
+    const LINE: &str = r#"{"type":"assistant","timestamp":"2026-12-04T10:00:00Z","requestId":"r_late","message":{"id":"m_late","model":"claude-opus-5-5","usage":{"input_tokens":1000000,"output_tokens":0}}}"#;
+
+    fn append_line(main: &Path) {
+        let mut f = fs::OpenOptions::new().append(true).open(main).unwrap();
+        std::io::Write::write_all(&mut f, format!("{LINE}\n").as_bytes()).unwrap();
+    }
+
+    fn own_all(spender: &mut Spender, now: Instant, usage: &Path, t: &Target) -> f64 {
+        spender.tick_at(now, Some(usage), None, std::slice::from_ref(t))[0]
+            .session
+            .clone()
+            .unwrap()
+            .own
+            .all
+    }
+
+    #[test]
+    fn an_ended_session_still_counts_a_line_written_soon_after() {
+        let (_tmp, main, usage) = world();
+        let mut spender = Spender::default();
+        let t = ended(target(Some(&main), &[]));
+        let t0 = Instant::now();
+        let before = own_all(&mut spender, t0, &usage, &t);
+        append_line(&main);
+        let after = own_all(&mut spender, t0 + Duration::from_secs(10), &usage, &t);
+        assert!(after > before + 1000.0, "{before} {after}");
+    }
+
+    #[test]
+    fn an_ended_session_settles_after_the_settle_time() {
+        let (_tmp, main, usage) = world();
+        let mut spender = Spender::default();
+        let t = ended(target(Some(&main), &[]));
+        let t0 = Instant::now();
+        let before = own_all(&mut spender, t0, &usage, &t);
+        let at_settle = own_all(&mut spender, t0 + SETTLE, &usage, &t);
+        assert_eq!(at_settle, before);
+        append_line(&main);
+        let later = own_all(
+            &mut spender,
+            t0 + SETTLE + Duration::from_secs(10),
+            &usage,
+            &t,
+        );
+        assert_eq!(later, before);
+    }
+
+    #[test]
+    fn a_session_that_is_live_again_is_read_again() {
+        let (_tmp, main, usage) = world();
+        let mut spender = Spender::default();
+        let gone = ended(target(Some(&main), &[]));
+        let t0 = Instant::now();
+        let before = own_all(&mut spender, t0, &usage, &gone);
+        let settled = t0 + SETTLE + Duration::from_secs(10);
+        own_all(&mut spender, settled, &usage, &gone);
+        append_line(&main);
+        let live = target(Some(&main), &[]);
+        let after = own_all(
+            &mut spender,
+            settled + Duration::from_secs(10),
+            &usage,
+            &live,
+        );
+        assert!(after > before + 1000.0, "{before} {after}");
     }
 
     #[test]
