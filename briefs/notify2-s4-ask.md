@@ -117,9 +117,26 @@ them), dropping one when its `answer-` command arrives or the hub says it is set
    an older app (the APK from `main`) and mod 0.11.0 against the new hub. Findings below.
 7. **Notes** (me): `docs/code.md`, this brief's findings.
 
-Step 1 done 12-08 (`1c8c123`): 319 hub tests pass; `State::answer` took a `now`.
+Step 1 done 12-08 (`1c8c123`): 319 hub tests pass; `State::answer` took a `now`. Step 2 done (`ec2edeb`), checked live (Findings). Step 3 done (`2531bb0`): 322 hub tests pass.
 
 Who builds: steps 1 to 5 write code across the hub, the mod and the app, so they go to a `coder`, one step at
 a time; steps 6 and 7 are runs and notes and stay with me.
 
 ## Findings
+
+### Live run of steps 1 and 2, 16:19 to 16:22 (Claude Code 2.1.332 in tmux, haiku, bypass mode)
+
+Temp hub `/tmp/ask-s4` (debug build at `ec2edeb`, 127.0.0.1:47981, own socket, state dir, empty config,
+tmux server `-L asks4`), `watch` paired as `w1` and fed by a fifo, a session in `/tmp/ask-s4/root/proj` with
+this worktree's mod (0.12.0), the user's mod off in `--settings`. Logs `/tmp/ask-s4/{hub,hub2,watch}.log`.
+
+- **Ask.** `mcp__hub__ask` with Red, Green, Blue: `Asked (ask-1796743226023-33bfd0)`, no permission prompt,
+  the turn ended at once. The hub opened the question and raised its notification (`[Red | Green | Blue]`);
+  it was still open after the 10 s idle close that `AskUserQuestion` questions get.
+- **Hub restart.** Hub killed and started on the same state dir: the mod's hello re-posted the ask, the
+  question opened again (same id) and `watch` had it in the snapshot.
+- **Button answer.** `answer <id> 2` from `watch`: accepted, the notification withdrawn `settled`, the
+  command `answer-<id>` pending, delivered and done within a second; the session got "The user answered your
+  question "Which colour should the shed be painted?": Green" as a prompt and answered it.
+- **Typed answer.** A second ask (Tom, Felix), answered "Whiskers, obviously": the same route, the prompt
+  carried the typed text.
