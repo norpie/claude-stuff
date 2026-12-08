@@ -78,10 +78,10 @@ module. An expanded view of `claude-usage`, nothing else.
    user's config, a Hyprland window rule (float, size, position near the bar) documented and applied. The user
    updates the input and switches. Exit: a click on the module opens the window from the nix build.
 4. **Polish.** What the user wants changed after using it for a while. Exit: decision 8.
-   - [ ] 1. **Elsewhere on the chart (user, 12-08).** The model stack falls short of the measured line by the
+   - [x] 1. **Elsewhere on the chart (user, 12-08).** The model stack falls short of the measured line by the
      usage the local logs don't explain (claude.ai chats, other machines; 7 of 67 points on 12-08), shown today
      only as a figure. Draw it as its own band on top of the stack, so the stack meets the measured line
-     (`briefs/desktop-elsewhere-band.md`).
+     (`briefs/done/desktop-elsewhere-band.md`).
 
 ## Left open
 
@@ -129,3 +129,9 @@ module. An expanded view of `claude-usage`, nothing else.
   hidden window, so it can't wait for one); a 2 s fallback shows it anyway. Checked on mars: mapped after
   about 0.5 s, already drawn, nothing white. Also fixed a GLib-CRITICAL from unwrapping a non-variant in
   `theme::uint`.
+- 18:26 (12-08) Elsewhere band landed (a5ec027..a920a98): the daemon writes `weekly_all`'s fitted elsewhere
+  rises to `state.json` (8 weeks), the view spreads each rise evenly back to the reading before it, and the
+  chart draws it as a hatched grey band on top of the stack, with legend total, hourly-strip segment and hover
+  rows. On a refitted copy of 12-08: band 7.07 (= the forecast's elsewhere), models 60.42 + band = 67.50 vs
+  67.01 read; previous window 7.5. Shows once the daemon runs this build. Open nit: the light grey is close to
+  the unknown-model grey in the hourly strip, where neither is hatched.

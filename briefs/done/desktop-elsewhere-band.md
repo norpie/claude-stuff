@@ -112,7 +112,7 @@ step; step 5 and the screenshot runs stay with me.
   `forecasts.weekly_all.elsewhere`; models 60.42 + 7.07 = 67.50 against current 67.01 (whole-percent
   readings). At Mon 06:00 the readout gives 46.4 here, 51.2 with elsewhere, 51 measured.
 - 18:20 Screenshots of the design page on that export (headless Chrome, 560 × 700, driven by a `shot.js`
-  kept outside the repo in `/tmp/elsewhere-band/page/`), in `briefs/desktop-elsewhere-band/`:
+  kept outside the repo in `/tmp/elsewhere-band/page/`), in `briefs/done/desktop-elsewhere-band/`:
   `shot-light-0.png` and `shot-dark-0.png` (the current window), `shot-light-1.png` and `shot-dark-1.png`
   (Nov 26 – Dec 2, band 7.5%), `shot-light-hover.png` (the readout). The band reads as grey hatching, apart
   from the model colours. In the past window it's thin against the 200% scale. That window's 200% stack and the
