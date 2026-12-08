@@ -20,6 +20,9 @@ import org.json.JSONObject
  */
 object Notices {
   const val ID = 2
+
+  /** The id of a group's summary; its tag is `group/<kind>`. */
+  private const val SUMMARY_ID = 3
   const val ACTION_ANSWER = "local.claude.app.ANSWER"
   const val REPLY_KEY = "answer"
 
@@ -61,6 +64,8 @@ object Notices {
       .setCategory(if (question) NotificationCompat.CATEGORY_MESSAGE else NotificationCompat.CATEGORY_STATUS)
       .setPriority(if (question) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
       .setContentIntent(openIntent(context, tag, link))
+      .setGroup(groupOf(kind))
+      .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
     if (question && !post.isNull("question_id")) {
       val buttons = post.getJSONArray("buttons")
       for (i in 0 until buttons.length()) {
@@ -85,11 +90,19 @@ object Notices {
       }
     }
     context.getSystemService(NotificationManager::class.java).notify(tag, ID, builder.build())
+    refreshSummary(context, kindOf(kind), adding = tag)
   }
 
   fun cancel(context: Context, tag: String) {
     context.getSystemService(NotificationManager::class.java).cancel(tag, ID)
+    for (kind in KINDS) refreshSummary(context, kind, removing = tag)
   }
+
+  /** The tags of the notifications this app shows now, not counting the group summaries. */
+  fun activeTags(context: Context): List<String> =
+    context.getSystemService(NotificationManager::class.java).activeNotifications
+      .filter { it.id == ID }
+      .mapNotNull { it.tag }
 
   /** The notification as it stands, without its buttons and with `status` as its sub text. */
   fun restate(context: Context, tag: String, status: Int) {
@@ -105,6 +118,63 @@ object Notices {
       .setOnlyAlertOnce(true)
       .build()
     manager.notify(tag, ID, rebuilt)
+  }
+
+  private val KINDS = listOf(QUESTIONS, TURNS, NOTIFY, REVIEW)
+
+  private fun kindOf(kind: String) = when (kind) {
+    "question" -> QUESTIONS
+    "turn" -> TURNS
+    "review" -> REVIEW
+    else -> NOTIFY
+  }
+
+  private fun groupOf(kind: String) = "claude.${kindOf(kind)}"
+
+  /**
+   * Posts the group's summary when two or more of its notifications stand, else takes it down. The
+   * count comes from what Android shows, so it holds without the Rust side, and `adding` and
+   * `removing` stand in for a change Android may not list yet.
+   */
+  private fun refreshSummary(context: Context, kind: String, adding: String? = null, removing: String? = null) {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    val group = "claude.$kind"
+    val tags = manager.activeNotifications
+      .filter { it.id == ID && it.notification.group == group }
+      .mapNotNull { it.tag }
+      .toMutableSet()
+    if (adding != null) tags.add(adding)
+    if (removing != null) tags.remove(removing)
+    val summary = "group/$kind"
+    if (tags.size < 2) {
+      manager.cancel(summary, SUMMARY_ID)
+      return
+    }
+    createChannels(context)
+    val title = when (kind) {
+      QUESTIONS -> R.string.group_questions
+      TURNS -> R.string.group_turns
+      REVIEW -> R.string.group_review
+      else -> R.string.group_notify
+    }
+    val open = if (kind == REVIEW) openIntent(context, summary, "claude-app://queue") else homeIntent(context, summary)
+    val built = NotificationCompat.Builder(context, kind)
+      .setSmallIcon(android.R.drawable.stat_notify_chat)
+      .setContentTitle(context.getString(title, tags.size))
+      .setGroup(group)
+      .setGroupSummary(true)
+      .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+      .setAutoCancel(true)
+      .setOnlyAlertOnce(true)
+      .setContentIntent(open)
+      .build()
+    manager.notify(summary, SUMMARY_ID, built)
+  }
+
+  private fun homeIntent(context: Context, tag: String): PendingIntent {
+    val intent = Intent(context, MainActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    return PendingIntent.getActivity(context, code(tag, 2), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
   }
 
   private fun channelOf(kind: String) = when (kind) {

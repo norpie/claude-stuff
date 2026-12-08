@@ -378,11 +378,17 @@ function route() {
 
 // ---- links: claude-app://session/<session id>[?q=<question id>], claude-app://queue[/<hub>/<item>] ----
 
+// A link from a notification opens over home, so back goes home whatever was on screen.
+function openFromLink(target) {
+  if (location.hash !== "" && location.hash !== "#") history.replaceState(null, "", location.pathname);
+  location.hash = target;
+}
+
 function takeLink(link) {
   let url;
   try { url = new URL(link); } catch { return; }
   if (url.protocol === "claude-app:" && url.hostname === "queue") {
-    location.hash = Queue.linkHash(url);
+    openFromLink(Queue.linkHash(url));
     return;
   }
   if (url.protocol !== "claude-app:" || url.hostname !== "session") return;
@@ -409,7 +415,7 @@ function followLink() {
   const ask = asks.find((q) => q.question_id === question) || (question ? null : asks[0]);
   if (ask) question = ask.question_id;
   const next = Transcript.route({ hub_id: s.hub_id, session_id: s.session_id, agent_id: ask ? ask.agent_id : null }, question);
-  if (location.hash === "" || location.hash === "#") location.hash = next; else location.replace(next);
+  openFromLink(next);
   return true;
 }
 

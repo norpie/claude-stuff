@@ -11,6 +11,7 @@ import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import org.json.JSONArray
 
 @InvokeArg
 class EventHandlerArgs {
@@ -45,6 +46,12 @@ class NotifierPlugin(private val activity: Activity) : Plugin(activity) {
   fun cancel(invoke: Invoke) {
     Notices.cancel(activity, invoke.getArgs().getString("tag"))
     invoke.resolve()
+  }
+
+  /** The tags of the notifications shown now: `{ tags: [..] }`. */
+  @Command
+  fun active(invoke: Invoke) {
+    invoke.resolve(JSObject().put("tags", JSONArray(Notices.activeTags(activity))))
   }
 
   /** Opens an http or https link in the user's browser; nothing else is opened. */

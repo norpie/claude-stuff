@@ -44,6 +44,7 @@ class HubService : Service() {
       .setContentTitle(getString(R.string.connection_title))
       .setContentText(getString(R.string.connection_text))
       .setContentIntent(open)
+      .setGroup("claude.connection")
       .setOngoing(true)
       .setPriority(NotificationCompat.PRIORITY_MIN)
       .setCategory(NotificationCompat.CATEGORY_SERVICE)

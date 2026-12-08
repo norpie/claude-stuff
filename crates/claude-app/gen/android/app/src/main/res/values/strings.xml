@@ -13,6 +13,10 @@
     <string name="notify_channel_about">Notifications a session sends on purpose.</string>
     <string name="review_channel">Review queue</string>
     <string name="review_channel_about">Items from your sessions waiting for a look.</string>
+    <string name="group_questions">%d questions</string>
+    <string name="group_turns">%d turns ended</string>
+    <string name="group_notify">%d messages from Claude</string>
+    <string name="group_review">%d items to review</string>
     <string name="other">Other</string>
     <string name="sending">Sending…</string>
     <string name="open_to_answer">Open the app to answer</string>
