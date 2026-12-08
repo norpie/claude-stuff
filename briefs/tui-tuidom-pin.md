@@ -367,8 +367,8 @@ outputs in `/tmp/flake-out/`.
   `[patch]` pointing there. Arm A, widened, no fix: the first run failed four slash-menu tests in
   `prompts` (`ctrl_n_then_enter…`, `down_then_enter…`, `enter_completes_from_the_menu`,
   `the_slash_menu_filters…`), each in mode 2 (`/p` or `/pi` sent where the menu should have completed
-  `/pong` or `/ping`), and all 9 probe lines came from those four tests' threads, none from the 39 that
-  passed (`/tmp/flake-out/widenA-1.txt`). **Mode 2's likely chain** (read from the code; the probe
+  `/pong` or `/ping`), and 9 probe lines were printed, from those four tests' threads
+  (`/tmp/flake-out/widenA-1.txt`; see 19:45: passing tests' lines were hidden). **Mode 2's likely chain** (read from the code; the probe
   names slot ids, not nodes): the `TextArea`'s `submit_on_enter` prop is kept by an effect reading
   `!menu_open`; it settles `Clean` over a `menu_open` the hub's write has just made stale, then
   `menu_open` turns true through `Suggestions`' own `open` prop effect, and `mark_subscribers_changed`
@@ -378,10 +378,9 @@ outputs in `/tmp/flake-out/`.
   `cargo test -p claude-tui --test prompts --test look` repeated: runs 1–11 passed with no probe line;
   run 12 failed `ctrl_n_then_enter_completes_the_second_command` in mode 1 (the menu open over `/p`
   with `No matches` for 30 s), and its one probe line came from that test's thread: a node left `Check`
-  while its source was `Check` again (`/tmp/flake-out/probe-12.txt`). So the probe's signature shows
-  in the failing run, in the failing test, and nowhere else in 12 runs.
-- 19:38 Arm B, widened with the fix on: 6 of 6 runs passed, but with no probe line in any, so these
-  runs didn't hit the window and say little alone; an alternating A/B loop follows. A first run of
+  while its source was `Check` again (`/tmp/flake-out/probe-12.txt`). (The 0s for runs 1–11 are void:
+  see 19:45.)
+- 19:38 Arm B, widened with the fix on: 6 of 6 runs passed, with no probe line shown (void too, 19:45). A first run of
   the exact patch (`/tmp/tuidom-probe` now 9b5058a plus the patch) failed only
   `look a_long_transcript_fills_and_scrolls_quickly` (worst wheel tick 125 ms against its 100 ms) at
   load average 16 from four of my loops at once: load, not the race. Loops now run fewer at a time.
@@ -397,3 +396,30 @@ outputs in `/tmp/flake-out/`.
   for 5 runs to tell the patch from no patch; nix's two failures in three came at an unknown load
   (the worker saw 350 earlier in the day). The evidence that discriminates is the unit test, the
   probe in the failing run, and the widened runs.
+- 19:45 **Taken back: the probe's counts for passing tests.** The probe printed with `eprintln!`, which
+  libtest captures per test and shows only for a test that fails. So a passing test's probe lines never
+  reached the output: the "no probe line" in natural runs 1–11 and in arm B, and "none from the 39 that
+  passed" in arm A, measured nothing. What stands: a failing test printed the probe's signature each
+  time (arm A, and the natural failure at run 12). A second alternating A/B round at 1 ms widening
+  (19:44) showed the same: arm A failed 7 tests with 15 lines, arm B passed with none shown. The probe
+  now writes to stderr directly, past the capture, and the A/B runs again.
+
+**For the tuidom session, through the lead** (patch: `/tmp/tuipin/tuidom-resolve-check.patch`, against
+9b5058a, two files). `resolve_check` (`tuidom-ui/src/runtime/mod.rs`) can lose a write made on another
+thread, which the runtime supports (a spawned task's `set` marks the graph on its own thread and
+defers the effects to the session's mailbox). The check refreshes a node's sources, then takes the
+lock and sets the node `Clean`. A write landing between the two marks the source stale again; its
+walk reaches the node, finds it `Check` already and stops, as `mark_dirty` does for any node already
+stale; then the check sets it `Clean`. Nothing reaches it after that: the source's next recompute
+moves only `Check` subscribers to `Dirty`, and while the source's value stays equal nothing is passed
+on at all. Readers then see a stale value until something else dirties the node itself. Since
+fd6f11e; 2c0c79d's dirty-bit runtime never set a node clean without running it. The patch checks the
+sources under that last lock and sets the node `Dirty` instead when one is no longer `Clean`, so it
+runs and reads the source afresh; the cost is one extra run in the race only. Its test,
+`a_write_landing_while_a_check_settles_still_reaches_the_reader`, lands the write in the window by
+having a compute that runs in the window join a thread that writes; it fails every time without the
+fix. tuidom's workspace tests pass with it (1996). One race of the same family is left alone, as the TUI
+doesn't reach it: two threads reading one stale derived at once. `ensure_fresh` marks it `Clean`
+before computing, so the second thread takes the old value as fresh, and a derived reading it there
+keeps that value (`mark_subscribers_changed` skips it as `Clean`). It needs deriveds read off the
+event task.
