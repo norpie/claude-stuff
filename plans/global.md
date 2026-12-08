@@ -61,7 +61,7 @@ learned.
    Run again, it changes nothing and reports drift. Exit: a scratch repo set up with no hand edits beyond its
    questions, and a second run reporting nothing.
 4. **Tandem and keyboard converted** with `/install-workflow`, their local rules gone through with the user.
-5. **Upkeep.** `/reflect` labels rules shared or project; `/audit-rules` (has a rule's incident come back,
+5. **Upkeep** (done 12-08, `briefs/done/global-s5-upkeep.md`). `/reflect` labels rules shared or project; `/audit-rules` (has a rule's incident come back,
    does another rule contradict it, does a newer model still need it); the line budget for `RULES.md`.
 
 ## Left open
@@ -101,3 +101,4 @@ learned.
   body), `strategist` (Fable, high, unchanged), `strategist-opus` (was `strategist-fallback`). `investigator-fallback`
   removed. Hook header and `workflow/` tables updated. Project agents named `investigator-fallback` in other repos
   (dc, Leonida) are not changed here.
+- 2026-12-08 16:20 Stage 5 landed (`briefs/done/global-s5-upkeep.md`): line budgets (`RULES.md` 180, now 167; shared `LEAD.md` 200, now 191), `/reflect` labels proposals shared or project and routes them, `/audit-rules` with `rules.py` (list, search over a repo's session logs), linked at `~/.claude/skills/audit-rules` and checked by `/install-workflow`. The first audit's proposals wait on the user: `pkill -f` came back twice on 12-05; the bare `git stash` and worktree full-paths rules may be redundant with Claude Code's own instructions.

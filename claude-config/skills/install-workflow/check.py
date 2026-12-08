@@ -47,7 +47,7 @@ NOTES = ("AGENTS.md", "LEAD.md")
 
 def user_findings():
     out = []
-    for name in ("agents", "hooks", "workflow", "skills/reflect", "skills/install-workflow"):
+    for name in ("agents", "hooks", "workflow", "skills/reflect", "skills/install-workflow", "skills/audit-rules"):
         if not (CLAUDE / name).exists():
             out.append(f"user ~/.claude/{name} is missing (link it from ~/repos/claude)")
     try:
