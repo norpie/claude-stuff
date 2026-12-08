@@ -610,7 +610,7 @@ impl Side {
                     each _, line in counts.get() key = line.iter().map(|f| f.text.clone()).collect::<Vec<_>>().join("|") {
                         FactLine { facts: line.clone(), style: wrapping() }
                     },
-                    each _, hub in hub_facts.get() key = hub.1.text.clone() {
+                    each i, hub in hub_facts.get() key = format!("{i}:{}", hub.1.text) {
                         box {
                             style: hub_row(),
                             if let Some(tag) = hub.0.clone() {

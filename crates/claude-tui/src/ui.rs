@@ -62,7 +62,9 @@ pub fn state_word(state: State) -> &'static str {
         State::Away => "away",
         State::Waiting => "waiting",
         State::Busy => "busy",
-        State::Agents => "agents working",
+        // tuidom breaks a line after any whitespace grapheme, even a no-break space; a joiner after the
+        // space makes it one grapheme with a visible part, so the word stays whole where facts wrap.
+        State::Agents => "agents \u{200d}working",
         State::Idle => "idle",
     }
 }
@@ -844,6 +846,6 @@ mod tests {
     fn state_words() {
         assert_eq!(state_word(State::Waiting), "waiting");
         assert_eq!(state_word(State::Stale), "stale");
-        assert_eq!(state_word(State::Agents), "agents working");
+        assert_eq!(state_word(State::Agents), "agents \u{200d}working");
     }
 }

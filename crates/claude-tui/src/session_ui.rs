@@ -2,7 +2,7 @@
 //! conversation's transcript and prompt in the middle, and the session's info and agent tree on
 //! the right.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -19,17 +19,17 @@ use tuidom::style::{
 use tuidom_components::{
     BarShown, Button, ButtonProps, ButtonVariant, Checkbox, CheckboxProps, ConfirmDialog,
     ConfirmDialogProps, Fact, FactLine, FactLineProps, Hints, KeyHint, KeyHintProps, Label,
-    LabelProps, LabelTone, List, ListProps, Modal, ModalProps, RadioGroup, RadioGroupProps,
-    Scrollable, ScrollableProps, SnakeSpinner, SnakeSpinnerProps, Spinner, SpinnerProps, StatusBar,
+    LabelProps, LabelTone, Modal, ModalProps, RadioGroup, RadioGroupProps, Scrollable,
+    ScrollableProps, SnakeSpinner, SnakeSpinnerProps, Spinner, SpinnerProps, StatusBar,
     StatusBarProps, SuggestionKeys, Suggestions, SuggestionsProps, TextArea, TextAreaProps,
-    TextInput, TextInputProps, VimMode, accent_bar,
+    TextInput, TextInputProps, Tree, TreeNode, TreeProps, VimMode, accent_bar,
 };
 use tuidom_ui::{
     Callback, NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount,
     state, untracked, view,
 };
 
-use crate::agents_ui::{self, AgentEntry, AgentKey, AgentMark};
+use crate::agents_ui;
 use crate::answer::AnswerForm;
 use crate::footer::{Hint, first_fact_width, fit_ranked, with_priority};
 use crate::hubs::{self, Links, SharedSessions};
@@ -41,7 +41,7 @@ use crate::side_ui::Side;
 use crate::slash_menu::{items_for, query_of};
 use crate::toasts::Toasts;
 use crate::transcript_pane::{Anchor, Pane as PaneModel, Row};
-use crate::ui::{bold, centered, grow, main_column, muted, no_padding, state_word};
+use crate::ui::{bold, centered, grow, main_column, no_padding, state_word};
 
 /// The tree's id for the session's own conversation.
 const MAIN: &str = "main";
@@ -129,8 +129,10 @@ pub struct Session {
     tree_wrap: NodeRef,
     transcript_ref: NodeRef,
     /// The agents list's selected row, and whether its `N done` row is open.
-    agent_sel: Signal<usize>,
-    done_open: Signal<bool>,
+    /// The agents tree: the selected node by id, the open ones, and the ones already opened once.
+    agent_node: Signal<Option<String>>,
+    agents_open: Signal<HashSet<String>>,
+    agents_seen: Arc<Mutex<HashSet<String>>>,
     pane: Arc<Mutex<PaneModel>>,
     /// The pane's items, to draw, and the selected one.
     rows: Signal<Vec<Row>>,
@@ -192,8 +194,9 @@ impl Session {
             size: state((0, 0)),
             tree_wrap: node_ref(),
             transcript_ref: node_ref(),
-            agent_sel: state(usize::MAX),
-            done_open: state(false),
+            agent_node: state(None),
+            agents_open: state(HashSet::new()),
+            agents_seen: Arc::new(Mutex::new(HashSet::new())),
             fed: Arc::new(Mutex::new(None)),
             paint: state(0),
             painted: Arc::new(AtomicU64::new(0)),
@@ -217,33 +220,33 @@ impl Session {
         });
         let to_agent = session.clone();
         effect(move || {
-            let at = to_agent.agent_sel.get();
-            let entry = untracked(|| to_agent.agent_entries().into_iter().nth(at));
-            if let Some(AgentEntry::Row { key, .. }) = entry {
-                let agent = key.agent_id();
-                if untracked(|| to_agent.agent.get()) != agent {
-                    to_agent.agent.set(agent);
-                }
+            let node = to_agent.agent_node.get();
+            if let Some(agent) = node.as_deref().and_then(agents_ui::agent_of)
+                && untracked(|| to_agent.agent.get()) != agent
+            {
+                to_agent.agent.set(agent);
             }
         });
         let to_sel = session.clone();
         effect(move || {
-            let agent = to_sel.agent.get();
-            let entries = to_sel.agent_entries();
-            let cur = untracked(|| to_sel.agent_sel.get());
-            // The `N done` row keeps the selection it was given, whatever is opened under it.
-            if matches!(entries.get(cur), Some(AgentEntry::Done { .. })) {
+            let want = agents_ui::node_id(to_sel.agent.get().as_deref());
+            let cur = untracked(|| to_sel.agent_node.get());
+            // The `N done` node keeps the selection it was given, whatever is opened under it.
+            if cur.as_deref() == Some(agents_ui::DONE) || cur.as_deref() == Some(want.as_str()) {
                 return;
             }
-            let want = AgentKey::of(agent.as_deref());
-            match entries.iter().position(|e| e.key() == want) {
-                Some(at) if at != cur => to_sel.agent_sel.set(at),
-                Some(_) => {}
-                None => {
-                    if cur >= entries.len() && !entries.is_empty() {
-                        to_sel.agent_sel.set(entries.len() - 1);
-                    }
-                }
+            to_sel.agent_node.set(Some(want));
+        });
+        let opened = session.clone();
+        effect(move || {
+            let ids = agents_ui::opening(&opened.agent_nodes());
+            let mut seen = opened.agents_seen.lock().unwrap_or_else(|e| e.into_inner());
+            let new: Vec<String> = ids
+                .into_iter()
+                .filter(|id| seen.insert(id.clone()))
+                .collect();
+            if !new.is_empty() {
+                opened.agents_open.update(|open| open.extend(new));
             }
         });
         let left = session.clone();
@@ -348,8 +351,12 @@ impl Session {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = answer;
         self.agent.set(agent);
-        self.agent_sel.set(usize::MAX);
-        self.done_open.set(false);
+        self.agent_node.set(None);
+        self.agents_open.set(HashSet::new());
+        self.agents_seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.focus.set(Pane::Transcript);
         self.agents_left.set(false);
         self.sessions.change(|s| {
@@ -938,23 +945,22 @@ impl Session {
         }
     }
 
-    /// The agents list's rows.
-    fn agent_entries(&self) -> Vec<AgentEntry> {
-        agents_ui::entries(
-            &self.tree(),
-            self.done_open.get(),
-            self.main_waiting(),
-            TREE_WIDTH,
-        )
+    /// The agents tree.
+    fn agent_nodes(&self) -> Vec<TreeNode> {
+        agents_ui::nodes(&self.tree(), self.main_waiting())
     }
 
-    /// Enter or a click on a row: `N done` opens or closes; an agent's conversation is shown
-    /// already, so the keyboard goes to it.
-    fn activate_agent(&self, at: usize) {
-        match self.agent_entries().get(at) {
-            Some(AgentEntry::Done { .. }) => self.done_open.update(|o| *o = !*o),
-            Some(AgentEntry::Row { .. }) => self.focus_pane(Pane::Transcript),
-            None => {}
+    /// Enter on a node: `N done` opens or closes; an agent's conversation is shown already, so
+    /// the keyboard goes to it.
+    fn activate_agent(&self, id: &str) {
+        if id == agents_ui::DONE {
+            self.agents_open.update(|open| {
+                if !open.remove(id) {
+                    open.insert(id.to_string());
+                }
+            });
+        } else {
+            self.focus_pane(Pane::Transcript);
         }
     }
 
@@ -1487,63 +1493,15 @@ impl Session {
         };
         let agents = {
             let this = this.clone();
-            derived(move || this.agent_entries())
+            derived(move || this.agent_nodes())
         };
-        let agent_count = derived(move || agents.with(Vec::len));
-        let agent_sel = self.agent_sel;
+        let agent_node = self.agent_node;
+        let agents_open = self.agents_open;
         let agent_activate = {
             let this = this.clone();
-            Callback::new(move |at: usize| this.activate_agent(at))
+            Callback::new(move |id: String| this.activate_agent(&id))
         };
-        let agent_click = agent_activate.clone();
-        let agent_render = Callback::new(move |i: usize| -> View {
-            let entry = agents.with(|a| a.get(i).cloned());
-            let click = agent_click.clone();
-            match entry {
-                None => view! { box { style: agent_row() } },
-                Some(AgentEntry::Done { count, open }) => {
-                    let label = agents_ui::done_text(count, open);
-                    view! {
-                        box {
-                            style: agent_row(),
-                            on_click: move |_| {
-                                agent_sel.set(i);
-                                click.call(i)
-                            },
-                            text(label) { style: muted() },
-                        }
-                    }
-                }
-                Some(AgentEntry::Row {
-                    label,
-                    indent,
-                    mark,
-                    ended,
-                    ..
-                }) => {
-                    let mut label_style = Style::new();
-                    if ended {
-                        label_style.color(Color::var("--muted-foreground"));
-                    }
-                    view! {
-                        box {
-                            style: agent_row(),
-                            on_click: move |_| {
-                                agent_sel.set(i);
-                                click.call(i)
-                            },
-                            text(" ".repeat(indent + 1)),
-                            match mark {
-                                AgentMark::Spinner => { view! { Spinner {} } },
-                                AgentMark::Dot(var) => { view! { text("●") { style: colored(var) } } },
-                            },
-                            text(format!(" {label}")) { style: label_style.clone() },
-                        }
-                    }
-                }
-            }
-        });
-        let agent_calls = state(Some((agent_render.clone(), agent_activate.clone())));
+        let agent_calls = state(Some(agent_activate));
         let clicked = state(None::<String>);
         {
             let this = this.clone();
@@ -1725,7 +1683,7 @@ impl Session {
         let right = move || -> View {
             let host = answer_host.get().expect("the screen handle is set");
             on_mount(move || host.apply_pending());
-            let (agent_render, agent_activate) = agent_calls.get().expect("the callbacks are set");
+            let agent_activate = agent_calls.get().expect("the callbacks are set");
             view! {
                 box {
                     style: right_column(),
@@ -1762,10 +1720,10 @@ impl Session {
                             ref: tree_wrap,
                             style: lines_area(),
                             on_focus: move |_| focus.set(Pane::Tree),
-                            List {
-                                count: agent_count.get(),
-                                selected: agent_sel,
-                                render: agent_render,
+                            Tree {
+                                nodes: agents.get(),
+                                expanded: agents_open,
+                                selected: agent_node,
                                 on_activate: agent_activate,
                                 style: grow(),
                             },
@@ -1930,14 +1888,6 @@ fn head_facts_of(h: &Head) -> Vec<Fact> {
     ranks.sort_by_key(|&i| ranked[i].1);
     let facts: Vec<Fact> = ranked.into_iter().map(|(fact, _)| fact).collect();
     fit_ranked(&facts, &ranks, TREE_WIDTH * 2 - 4)
-}
-
-fn agent_row() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style.width(Length::Percent(100.0));
-    style.overflow(Overflow::Clip);
-    style
 }
 
 fn colored(var: &str) -> Style {

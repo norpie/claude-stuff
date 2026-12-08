@@ -836,3 +836,17 @@ async fn a_reply_a_tool_a_subagent_and_a_background_notice_are_four_colours() {
     }
     hub.handle.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_working_stays_on_one_row_in_the_sidebar() {
+    for width in [120u16, 160] {
+        let (hub, _dir, mut h) = session_with_agents_at(width).await;
+        let screen = h.screen();
+        let line = screen
+            .lines()
+            .find(|l| l.contains("agents"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(line.contains("working"), "{width}: {screen}");
+        hub.handle.stop().await;
+    }
+}

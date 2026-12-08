@@ -595,7 +595,7 @@ impl Projects {
                     style: group(),
                     text("Projects") { style: bold() },
                     FactLine { facts: facts.get() },
-                    each _, note in notes.get() key = note.clone() {
+                    each i, note in notes.get() key = format!("{i}:{note}") {
                         text(note.clone()) { style: muted() }
                     },
                 },
