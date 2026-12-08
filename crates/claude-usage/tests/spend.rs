@@ -126,6 +126,44 @@ fn spend_is_the_weighted_window_over_the_ingesters_buckets() {
 }
 
 #[test]
+fn a_fable_only_file_scales_by_the_ratio_of_the_two_scales() {
+    let mut s = state();
+    for (key, new) in [("weekly_all", 0.0233), ("weekly_scoped:Fable", 0.0482)] {
+        match s.forecasts.get_mut(key) {
+            Some(Some(LimitForecast::Projected { scale, .. })) => *scale = Some(new),
+            other => panic!("{other:?}"),
+        }
+    }
+    s.factors.insert("fable".into(), 1.98);
+    let rates = Rates::from_state(&s).unwrap();
+
+    // Only the main session file has the Fable response; agent 2 holds none.
+    let tally = tally_all();
+    let fable_file = tally.buckets(&files()[0]).unwrap().clone();
+    let spend = rates.spend([&fable_file]);
+
+    let start = at("2026-12-02T23:00:00Z");
+    let w = Weights {
+        factors: vec![(Scope::Model("fable".into()), 1.98)],
+        ..Weights::default()
+    };
+    let dollars: f64 = fable_file
+        .iter()
+        .filter(|((minute, model), _)| *minute >= start && model.contains("fable"))
+        .map(|((_, model), c)| w.weigh(model, c))
+        .sum();
+    assert!(dollars > 0.0);
+    let (name, scoped) = &spend.scoped[0];
+    assert_eq!(name, "Fable");
+    assert!((scoped - dollars * 0.0482).abs() < 1e-12, "{spend:?}");
+
+    // The file's other models add to the all-models figure only, so compare with the Fable dollars.
+    let all_fable = dollars * 0.0233;
+    assert!((scoped / all_fable - 0.0482 / 0.0233).abs() < 1e-9);
+    assert!((scoped / all_fable - 2.07).abs() < 0.01);
+}
+
+#[test]
 fn a_response_in_two_files_counts_once() {
     let tally = tally_all();
     let main = tally.buckets(&files()[0]).unwrap();
