@@ -43,7 +43,7 @@ pub fn columns(width: u16) -> Vec<Column> {
     vec![
         Column::new("Machine", 12),
         Column::new("Status", status),
-        Column::new("Addresses", 22),
+        Column::new("Addresses", 22).grow(),
         Column::new("Device", 8),
     ]
 }

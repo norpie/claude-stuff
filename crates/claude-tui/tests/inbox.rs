@@ -57,3 +57,34 @@ async fn a_question_that_arrives_while_the_inbox_is_open_can_be_opened_with_ente
     held.await.unwrap();
     hub.handle.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_a_wide_screen_the_question_shows_what_the_fixed_width_cut() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    let dir = tempfile::tempdir().unwrap();
+    drop(
+        hubs::pair(dir.path(), &hub.payload().await, "tui@test")
+            .await
+            .unwrap(),
+    );
+    let path = dir.path().to_path_buf();
+    let mut h = Harness::new(200, 36, move || ui::root(path));
+    wait_for(&mut h, "alpha").await;
+    h.type_text("i");
+    wait_for(&mut h, "No open questions").await;
+    let question = format!(
+        "{} ENDMARK",
+        "which of the many long options should this be".repeat(2)
+    );
+    let held = hub.ask(
+        "s1",
+        "q1",
+        json!([{"question": question, "header": "Colour", "multi_select": false,
+                "options": [{"label": "Red"}, {"label": "Blue"}]}]),
+    );
+    wait_for(&mut h, "ENDMARK").await;
+    hub.answered_in_terminal("s1", "q1", json!({})).await;
+    held.await.unwrap();
+    hub.handle.stop().await;
+}

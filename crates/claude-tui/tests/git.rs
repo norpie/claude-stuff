@@ -120,22 +120,6 @@ async fn the_log_shows_lanes_for_a_merge_and_its_branch() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_log_asks_the_next_page_when_the_selection_nears_the_end() {
-    let repo = repo_with_merge();
-    let (_hub, _dir, mut h) = git_screen(repo.path(), 120, 2).await;
-    wait_for(&mut h, "Merge feat", true).await;
-    assert!(
-        !h.screen().contains("first"),
-        "only the first page is loaded:\n{}",
-        h.screen()
-    );
-    h.type_text("jj");
-    wait_for(&mut h, "second", true).await;
-    h.type_text("jjj");
-    wait_for(&mut h, "first", true).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_commit_lists_its_files_and_a_file_opens_its_diff() {
     let repo = repo_with_merge();
     let (_hub, _dir, mut h) = git_screen(repo.path(), 120, 200).await;
@@ -253,15 +237,15 @@ fn long_repo(n: u64) -> tempfile::TempDir {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_selection_stays_in_view_while_pages_come_in() {
-    let repo = long_repo(120);
-    let (_hub, _dir, mut h) = git_screen(repo.path(), 120, 40).await;
-    wait_for(&mut h, "commit 120", true).await;
+    let repo = long_repo(200);
+    let (_hub, _dir, mut h) = git_screen(repo.path(), 120, 70).await;
+    wait_for(&mut h, "commit 200", true).await;
     // The first page's last row, then the next page arriving under it.
     h.type_text("G");
     tokio::time::sleep(Duration::from_millis(500)).await;
     let screen = h.screen();
     let selected = screen.lines().find(|l| l.contains('┃')).unwrap_or_default();
-    assert!(selected.contains("commit 81"), "{screen}");
+    assert!(selected.contains("commit 131"), "{screen}");
     let start = Instant::now();
     while !h.screen().contains("commit 01") {
         assert!(start.elapsed() < Duration::from_secs(30), "{}", h.screen());
@@ -273,4 +257,46 @@ async fn the_selection_stays_in_view_while_pages_come_in() {
     let screen = h.screen();
     let selected = screen.lines().find(|l| l.contains('┃')).unwrap_or_default();
     assert!(selected.contains("commit 01"), "{screen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_log_asks_the_next_page_when_the_view_reaches_the_end() {
+    let repo = long_repo(130);
+    let (_hub, _dir, mut h) = git_screen(repo.path(), 120, 70).await;
+    wait_for(&mut h, "commit 130", true).await;
+    // The wheel moves the view and not the selection. Only 70 commits are loaded at first, so
+    // reaching the oldest takes the view to the end of each page, which asks for the next.
+    let start = Instant::now();
+    while !h.screen().contains("commit 01") {
+        assert!(start.elapsed() < Duration::from_secs(30), "{}", h.screen());
+        h.scroll(60, 12, -3);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!h.screen().contains("commit 130"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_a_wide_screen_the_subject_shows_what_the_fixed_width_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    git(p, 0, &["init", "-q", "-b", "main"]);
+    write(p, "a.txt", "one\n");
+    git(p, 1, &["add", "."]);
+    let subject = "a subject long enough that thirty-four cells would have cut it short ENDMARK";
+    git(p, 1, &["commit", "-q", "-m", subject]);
+    let (_hub, _dir, mut h) = git_screen(p, 200, 200).await;
+    wait_for(&mut h, "ENDMARK", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_lanes_draw_in_two_colours() {
+    let repo = repo_with_merge();
+    let (_hub, _dir, mut h) = git_screen(repo.path(), 120, 200).await;
+    wait_for(&mut h, "Merge feat", true).await;
+    // The selected row draws in the selection's colours, so move off the merge's row.
+    h.type_text("j");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let node = fg(&mut h, "●");
+    let corner = fg(&mut h, "╮");
+    assert_ne!(node, corner, "{}", h.screen());
 }

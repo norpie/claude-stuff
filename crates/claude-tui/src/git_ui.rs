@@ -31,6 +31,9 @@ use crate::ui::{bold, centered, group, grow, main_column, no_padding};
 /// How many commits a page of the log holds.
 pub const PAGE: u32 = 200;
 
+/// The next page is asked for when the table's view comes this close to the log's end.
+const REACH: usize = 30;
+
 const UP: u8 = 1;
 const DOWN: u8 = 2;
 const LEFT: u8 = 4;
@@ -58,11 +61,53 @@ fn glyph(bits: u8) -> char {
 /// is a `╱` between them, as `git log --graph` draws it: drawn as a corner it would merge with
 /// that lane's `│` into `├─●`, which reads as a lane parting there.
 pub fn lane_text(row: &GraphRow) -> String {
+    lane_cells(row).into_iter().map(|(c, _)| c).collect()
+}
+
+/// The theme colours the lanes cycle through, by a lane's colour number.
+const LANE_COLORS: [&str; 6] = [
+    "--primary",
+    "--success",
+    "--warning",
+    "--destructive",
+    "--ring",
+    "--muted-foreground",
+];
+
+fn lane_color(color: u16) -> Color {
+    Color::var(LANE_COLORS[usize::from(color) % LANE_COLORS.len()])
+}
+
+/// A row's lanes as spans, each lane in its own colour.
+pub fn lane_spans(row: &GraphRow) -> Vec<Span> {
+    let mut spans: Vec<Span> = Vec::new();
+    let mut last = None;
+    for (c, color) in lane_cells(row) {
+        if color == last
+            && let Some(span) = spans.last_mut()
+        {
+            span.text.push(c);
+        } else {
+            let style = match color {
+                Some(color) => SpanStyle::default().color(lane_color(color)),
+                None => SpanStyle::default(),
+            };
+            spans.push(Span::new(c.to_string(), style));
+        }
+        last = color;
+    }
+    spans
+}
+
+/// The characters of `lane_text` with the colour number of the lane each belongs to.
+fn lane_cells(row: &GraphRow) -> Vec<(char, Option<u16>)> {
     let width = usize::from(row.width).max(usize::from(row.col) + 1);
     let col = usize::from(row.col);
     let mut cells = vec![0u8; width];
     let mut joins = vec![false; width];
     let mut slants = vec![false; width];
+    let mut cell_color = vec![None::<u16>; width];
+    let mut gap_color = vec![None::<u16>; width];
     let mut horizontal = |cells: &mut Vec<u8>, from: usize, to: usize| {
         let (lo, hi) = (from.min(to), from.max(to));
         cells[lo] |= RIGHT;
@@ -74,10 +119,23 @@ pub fn lane_text(row: &GraphRow) -> String {
             *join = true;
         }
     };
+    let paint = |cell_color: &mut Vec<Option<u16>>,
+                 gap_color: &mut Vec<Option<u16>>,
+                 seg: &claude_transcript::git::Seg| {
+        let (from, to) = (usize::from(seg.from), usize::from(seg.to));
+        let (lo, hi) = (from.min(to), from.max(to));
+        for k in lo..=hi {
+            cell_color[k] = Some(seg.color);
+            if k < hi {
+                gap_color[k] = Some(seg.color);
+            }
+        }
+    };
     for seg in &row.up {
         let (from, to) = (usize::from(seg.from), usize::from(seg.to));
         if from < width && to < width {
             cells[from] |= UP;
+            paint(&mut cell_color, &mut gap_color, seg);
             if from != to {
                 horizontal(&mut cells, from, to);
             }
@@ -87,6 +145,7 @@ pub fn lane_text(row: &GraphRow) -> String {
         let (from, to) = (usize::from(seg.from), usize::from(seg.to));
         if from < width && to < width {
             cells[to] |= DOWN;
+            paint(&mut cell_color, &mut gap_color, seg);
             if from == col && to + 1 == col {
                 slants[to] = true;
             } else if from != to {
@@ -94,17 +153,20 @@ pub fn lane_text(row: &GraphRow) -> String {
             }
         }
     }
-    let mut out = String::new();
+    cell_color[col] = Some(row.color);
+    let mut out = Vec::new();
     for k in 0..width {
-        out.push(if k == col { '●' } else { glyph(cells[k]) });
+        let node = if k == col { '●' } else { glyph(cells[k]) };
+        out.push((node, cell_color[k]));
         if k + 1 < width {
-            out.push(if slants[k] {
-                '╱'
+            let (gap, color) = if slants[k] {
+                ('╱', gap_color[k])
             } else if joins[k] {
-                '─'
+                ('─', gap_color[k])
             } else {
-                ' '
-            });
+                (' ', None)
+            };
+            out.push((gap, color));
         }
     }
     out
@@ -117,6 +179,29 @@ pub fn ref_text(refs: &[GitRefLabel]) -> String {
     }
     let names: Vec<&str> = refs.iter().map(|r| r.name.as_str()).collect();
     format!("({}) ", names.join(", "))
+}
+
+/// The subject cell as spans: the refs in parentheses, the current branch in the accent colour,
+/// then the subject. The text is `ref_text` and the subject.
+pub fn subject_spans(row: &GraphRow) -> Vec<Span> {
+    let mut spans = Vec::new();
+    if !row.refs.is_empty() {
+        spans.push(Span::plain("("));
+        for (i, r) in row.refs.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::plain(", "));
+            }
+            let style = if r.current {
+                SpanStyle::default().color(Color::var("--primary")).bold()
+            } else {
+                SpanStyle::default()
+            };
+            spans.push(Span::new(r.name.clone(), style));
+        }
+        spans.push(Span::plain(") "));
+    }
+    spans.push(Span::plain(row.subject.clone()));
+    spans
 }
 
 /// A refusal or failure in words.
@@ -423,8 +508,8 @@ impl GitScreen {
         }
     }
 
-    /// Reads the log's replies into its state and asks for the next page when the selection is
-    /// near the end; asks for what the level shows. Runs when the store or the selection changes.
+    /// Reads the log's replies into its state and asks for the first page; asks for what the level
+    /// shows. Runs when the store changes.
     fn drive(&self) {
         if !self.open.get() {
             return;
@@ -448,8 +533,6 @@ impl GitScreen {
     }
 
     fn drive_log(&self, t: &Target) {
-        let selected = self.log_sel.get();
-        let ahead = (self.page / 2).clamp(1, 30) as usize;
         let mut next = None;
         let changed = {
             let mut st = self.log.lock().unwrap_or_else(|e| e.into_inner());
@@ -472,11 +555,7 @@ impl GitScreen {
                     _ => {}
                 }
             }
-            if st.awaiting.is_none()
-                && st.more
-                && st.reason.is_none()
-                && selected + ahead >= st.rows.len()
-            {
+            if st.awaiting.is_none() && st.more && st.reason.is_none() && st.rows.is_empty() {
                 let skip = st.rows.len() as u32;
                 st.awaiting = Some(skip);
                 next = Some(self.log_want(t, skip, &st.tips));
@@ -489,6 +568,23 @@ impl GitScreen {
         if let Some(want) = next {
             self.ask(t, want, None);
         }
+    }
+
+    /// The table's view is near the end of the rows read: asks the next page, unless one is out.
+    fn ask_more(&self) {
+        let Some(t) = untracked(|| self.target()) else {
+            return;
+        };
+        let want = {
+            let mut st = self.log.lock().unwrap_or_else(|e| e.into_inner());
+            if st.awaiting.is_some() || !st.more || st.reason.is_some() || st.rows.is_empty() {
+                return;
+            }
+            let skip = st.rows.len() as u32;
+            st.awaiting = Some(skip);
+            self.log_want(&t, skip, &st.tips)
+        };
+        self.ask(&t, want, None);
     }
 
     fn leave(&self) {
@@ -719,6 +815,14 @@ impl GitScreen {
                             .map(|r| log_cell(&r, column, hubs::now_ms()))
                             .unwrap_or_default()
                     },
+                    cell_spans: move |(row, column): (usize, usize)| {
+                        let this = handle.get().expect("the git handle is set");
+                        this.log_row(row)
+                            .map(|r| log_cell_spans(&r, column))
+                            .unwrap_or_default()
+                    },
+                    on_reach_end: move |()| handle.get().expect("the git handle is set").ask_more(),
+                    end_within: REACH,
                     selected: selected,
                     on_activate: move |at: usize| {
                         handle.get().expect("the git handle is set").open_commit(at)
@@ -1022,10 +1126,19 @@ pub fn log_columns() -> Vec<Column> {
     vec![
         Column::new("Graph", 6),
         Column::new("Commit", 9),
-        Column::new("Subject", 34),
+        Column::new("Subject", 34).grow(),
         Column::new("Author", 10),
         Column::new("Age", 5),
     ]
+}
+
+/// The log cells that draw in several colours; the others are `log_cell`'s text.
+pub fn log_cell_spans(row: &GraphRow, column: usize) -> Vec<Span> {
+    match column {
+        0 => lane_spans(row),
+        2 => subject_spans(row),
+        _ => Vec::new(),
+    }
 }
 
 pub fn log_cell(row: &GraphRow, column: usize, now_ms: u64) -> String {
@@ -1042,7 +1155,7 @@ fn change_columns() -> Vec<Column> {
     vec![
         Column::new("Section", 10),
         Column::new("Status", 7),
-        Column::new("Path", 40),
+        Column::new("Path", 40).grow(),
         Column::new("Changes", 10),
     ]
 }
@@ -1059,7 +1172,7 @@ fn change_cell(row: &ChangeRow, column: usize) -> String {
 fn file_columns() -> Vec<Column> {
     vec![
         Column::new("Status", 7),
-        Column::new("Path", 50),
+        Column::new("Path", 50).grow(),
         Column::new("Changes", 12),
     ]
 }

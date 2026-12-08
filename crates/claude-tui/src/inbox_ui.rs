@@ -40,7 +40,7 @@ pub fn columns() -> Vec<Column> {
         Column::new("Machine", 10),
         Column::new("Project", 16),
         Column::new("Agent", 12),
-        Column::new("Question", 60),
+        Column::new("Question", 60).grow(),
         Column::new("Age", 6),
     ]
 }

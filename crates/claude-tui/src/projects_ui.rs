@@ -38,7 +38,7 @@ pub fn project_columns(multi: bool) -> Vec<Column> {
     }
     columns.extend([
         Column::new("Project", 20),
-        Column::new("Path", 24),
+        Column::new("Path", 24).grow(),
         Column::new("Sessions", 12),
         Column::new("Live", 8),
         Column::new("Last", 6),
@@ -77,7 +77,7 @@ pub fn project_cells(row: &ProjectRow, now_ms: u64, multi: bool) -> Vec<String> 
 pub fn past_columns() -> Vec<Column> {
     vec![
         Column::new("When", 6),
-        Column::new("Name", 70),
+        Column::new("Name", 70).grow(),
         Column::new("", 6),
     ]
 }

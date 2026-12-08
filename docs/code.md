@@ -458,8 +458,10 @@
   - `src/git_ui.rs`: the git view (`GitScreen`; `L` in a session, palette `Git log and changes`) of the session's
     or the shown agent's folder: `Tabs` Log/Changes, a commit, a file's diff; Esc one level back, `r` reload. The
     log is a `Table` with `lane_text` (one row of glyphs a commit from `GraphRow`; a commit's line into the
-    lane on its left is a `╱`), paged (`PAGE`, 200; the next
-    page when the selection is within a screen of the end, tuidom has no reached-the-end signal); the diff is a
+    lane on its left is a `╱`) drawn through `cell_spans` (`lane_spans`: each lane in a theme colour by its
+    lane number; `subject_spans`: ref labels, the current branch in `--primary`), paged (`PAGE`, 200; the next
+    page when the view comes within `REACH` rows of the end, `on_reach_end`); the free-text columns of every
+    table `grow()`; the diff is a
     `CodeView` without numbers whose spans carry the old and new numbers (`diff_spans`). Requests through
     `Want::Git*`; refusals in words (`reason_text`).
   - `src/usage_text.rs`: pure; the usage view's words after the app's `usage.js`: `account` (each limit's line and
