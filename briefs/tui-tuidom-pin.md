@@ -357,3 +357,19 @@ outputs in `/tmp/flake-out/`.
   on a derived whose compute writes a signal it reads.) With it the new test passes; tuidom's workspace
   tests 1996 passed, 0 failed (`cargo test --workspace` in `/tmp/tuidom-unit`); fmt and clippy
   (`-p tuidom-ui --all-targets -D warnings`) clean.
+- 19:33 The Check state and the equal-skip came in with tuidom fd6f11e (`fix(ui): stop a derived's
+  readers rerunning when its value is unchanged`, 12-08 16:44), between the two pins.
+- 19:34 **The TUI fails the same way when the window is widened.** `/tmp/tuidom-widen` is the probe
+  clone with three env switches in `resolve_check`: `TUIDOM_PROBE` prints a line when a node about to
+  leave `Check` has a source that is stale again (the lost write, caught in the act), `TUIDOM_WIDEN`
+  sleeps 200 µs just before the final lock (a wider window for the hub's writes to land in), and
+  `TUIDOM_FIX` turns the fix on. Run from a second checkout of the branch, `/tmp/flake-widen`, with the
+  `[patch]` pointing there. Arm A, widened, no fix: the first run failed four slash-menu tests in
+  `prompts` (`ctrl_n_then_enter…`, `down_then_enter…`, `enter_completes_from_the_menu`,
+  `the_slash_menu_filters…`), each in mode 2 (`/p` or `/pi` sent where the menu should have completed
+  `/pong` or `/ping`), and all 9 probe lines came from those four tests' threads, none from the 39 that
+  passed (`/tmp/flake-out/widenA-1.txt`). **Mode 2's chain**: the `TextArea`'s `submit_on_enter` prop
+  is kept by an effect reading `!menu_open`; it settles `Clean` over a `menu_open` the hub's write has
+  just made stale, then `menu_open` turns true through `Suggestions`' own `open` prop effect, and
+  `mark_subscribers_changed` passes the `Clean` effect by. The menu shows open (the `Suggestions` side
+  is fresh) while the box still submits on Enter.
