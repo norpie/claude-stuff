@@ -65,13 +65,12 @@ pub fn lane_text(row: &GraphRow) -> String {
 }
 
 /// The theme colours the lanes cycle through, by a lane's colour number.
-const LANE_COLORS: [&str; 6] = [
-    "--primary",
-    "--success",
-    "--warning",
-    "--destructive",
-    "--ring",
-    "--muted-foreground",
+const LANE_COLORS: [&str; 5] = [
+    "--chart-1",
+    "--chart-2",
+    "--chart-3",
+    "--chart-4",
+    "--chart-5",
 ];
 
 fn lane_color(color: u16) -> Color {
