@@ -16,13 +16,19 @@
     ingest state, the shared-dir offsets and outbox; `Store::open_read_only` for readers.
   - `src/shared.rs`: the exchange of buckets and readings with other hosts through a synced dir.
   - `src/daemon.rs`: the poll loop, backoff, `state.json`; `daemon::forecasts` is the one call into the
-    predictor.
+    predictor, `forecast_from_store` feeds it from a store (the poll, and `view_export --refit`).
+    `State.elsewhere` is `weekly_all`'s elsewhere series as rises (`ElsewhereRise`) over the history.
   - `src/predict.rs` and `src/predict/`: calibration, per-model factors, profile, projection, the backtest.
+    `Elsewhere` (the usage the logs don't explain, per reading), `Elsewhere::rises` (each increase with the
+    span `added_to` spreads it over), `elsewhere_series`; `limits::LimitForecast.elsewhere`.
+  - `src/view.rs`: the usage window's data (`View`): hourly usage per model as percent of `weekly_all`,
+    `History.elsewhere` per step (`bin_rises`), the weekly windows with their project and model shares, the
+    readings.
   - `src/waybar.rs`: the module JSON from `state.json`.
   - `src/mcp.rs`: the MCP server over stdio (`rmcp`): `usage_now`, `usage_history`, `usage_by_model`,
     `usage_by_project`, from `state.json` and the database opened read-only; their default `from` (`window_start`) is
     rounded to the minute.
-  - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals, the backtest, `scoped_replay` (hourly forecasts replayed from a database copy), and `db_backtest` (the predictor against linear on the recorded readings, through `backtest::replay_limits`).
+  - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals, the backtest, `scoped_replay` (hourly forecasts replayed from a database copy), `view_export` (the window's data as JSON; `--refit` refits a copy of the store first), and `db_backtest` (the predictor against linear on the recorded readings, through `backtest::replay_limits`).
 - `crates/claude-usage-app/`: the usage window (milestone `desktop`), a Tauri 2 app, binary
   `claude-usage-app [--toggle]`, built with plain cargo (`build.rs` runs `tauri-build`; `tauri.conf.json`,
   `capabilities/`, `icons/`).
@@ -30,6 +36,8 @@
     fed by the `view` command and `view` events), `fonts.css` and `fonts/` (Inter and Source Serif 4, OFL).
     The design study in `design/usage-window/` loads these same files.
     Both weekly meters carry an even-pace mark (`.meter-pace`, `evenPace`) beside the expected-at-reset tick.
+    The model chart stacks `History.elsewhere` on top of the models as a hatched band (`--elsewhere`,
+    `#hatch-else`), with a legend entry, a strip segment and two hover rows.
   - `src/main.rs`: the window (560 × 750, no decorations, app id `claude-usage`), the `view` command, the
     GTK DPI fallback WebKit needs on Hyprland.
   - `src/data.rs`: `claude_usage::view::load` into the page's payload, or an error the window shows.

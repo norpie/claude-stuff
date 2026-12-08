@@ -105,3 +105,18 @@ step; step 5 and the screenshot runs stay with me.
   claude-usage); left for the lead.
 - 18:16 Step 3 done (`13cfb40`): `History.elsewhere` per step through `view::bin_rises` (rises spread over
   their span, binned by overlap, clipped to `[from, min(now, end)]`; zeros in `usd`). claude-usage 182/182.
+- 18:20 Step 4 done (`83c18dd`): the band in `ui/app.js` and `ui/style.css` (`--elsewhere` #A29D90 light,
+  #8E8A7F dark; a 45° hatch over a 10% tint, dashed edge), its legend entry and total, a strip segment, and
+  "Elsewhere" and "With elsewhere" rows in the hover readout; `view_export --refit`.
+  On the live copy, refit: 93 rises over the 8 weeks, the band sums to 7.07 over the current window, equal to
+  `forecasts.weekly_all.elsewhere`; models 60.42 + 7.07 = 67.50 against current 67.01 (whole-percent
+  readings). At Mon 06:00 the readout gives 46.4 here, 51.2 with elsewhere, 51 measured.
+- 18:20 Screenshots of the design page on that export (headless Chrome, 560 × 700, driven by a `shot.js`
+  kept outside the repo in `/tmp/elsewhere-band/page/`), in `briefs/desktop-elsewhere-band/`:
+  `shot-light-0.png` and `shot-dark-0.png` (the current window), `shot-light-1.png` and `shot-dark-1.png`
+  (Nov 26 – Dec 2, band 7.5%), `shot-light-hover.png` (the readout). The band reads as grey hatching, apart
+  from the model colours. In the past window it's thin against the 200% scale. That window's 200% stack and the
+  measured line falling to 0 on Monday come from an early reset, which the view splits only in the current
+  window (as before this change).
+- Open: the light `--elsewhere` (#A29D90) is close to `--m-other` (#8F8C83), the colour of a model outside
+  the five known ones. The hatch keeps them apart on the chart, but not in the strip, where both are solid.
