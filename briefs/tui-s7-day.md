@@ -88,3 +88,4 @@ step 4 myself, since it is runs and captures.
 ## Findings
 
 - 16:12 Start. Branch `worktree-tui-s7-day` at f111dc9, tuidom pin 2c0c79d. Read the board, side and render code; the palette is tuidom's `Palette::dark()` (`theme/palette.rs` at the pin).
+- 16:16 Step 1 (6558d37, coder): tool name and run text `--chart-2` (an ok `✓` too), agent tags and cards `--chart-5` bold, a background notice's summary `--chart-3`; a subagent report's summary stays plain. Unit test `each_kind_of_row_has_its_own_colour`, headless `session::a_reply_a_tool_a_subagent_and_a_background_notice_are_four_colours` (120 columns). claude-tui 328/328, lint clean.
