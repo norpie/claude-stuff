@@ -1,0 +1,102 @@
+diff --git a/tuidom-ui/src/runtime/mod.rs b/tuidom-ui/src/runtime/mod.rs
+index 1e8683a..92c136c 100644
+--- a/tuidom-ui/src/runtime/mod.rs
++++ b/tuidom-ui/src/runtime/mod.rs
+@@ -449,16 +449,22 @@ fn resolve_check(id: SlotId) -> Option<State> {
+         }
+         r.nodes.get(&id)?.sources.ordered().to_vec()
+     };
+-    for src in sources {
+-        computed::ensure_fresh(src);
++    for src in &sources {
++        computed::ensure_fresh(*src);
+         if state_of(&rt().read(), id)? == State::Dirty {
+             return Some(State::Dirty);
+         }
+     }
+     let mut w = rt().write();
++    // A write on another thread can make a source stale again after its refresh above. Its mark
++    // found this node in `Check` already and went no further, so settling it `Clean` would lose
++    // that write for good. It runs instead, reading the source afresh.
++    let restaled = sources
++        .iter()
++        .any(|src| state_of(&w, *src).is_some_and(|state| state != State::Clean));
+     let state = w.nodes.get_mut(&id).and_then(|n| n.kind.state_mut())?;
+     if *state == State::Check {
+-        *state = State::Clean;
++        *state = if restaled { State::Dirty } else { State::Clean };
+     }
+     Some(*state)
+ }
+diff --git a/tuidom-ui/src/runtime/tests.rs b/tuidom-ui/src/runtime/tests.rs
+index c67df43..5b1d518 100644
+--- a/tuidom-ui/src/runtime/tests.rs
++++ b/tuidom-ui/src/runtime/tests.rs
+@@ -6,7 +6,7 @@
+ //! keeps them correct under the default parallel test runner.
+ 
+ use std::panic::{AssertUnwindSafe, catch_unwind};
+-use std::sync::atomic::{AtomicUsize, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+ use std::sync::{Arc, Mutex};
+ use std::thread;
+ use std::time::Duration;
+@@ -1025,6 +1025,58 @@ fn an_off_task_write_through_a_derived_is_checked_on_the_drain() {
+     remove_session(session);
+ }
+ 
++/// A write from another thread can land while a check settles a node, after the check has
++/// refreshed a source and before it marks the node `Clean`. The write finds the node in `Check`
++/// already and goes no further, so the check has to notice the source went stale again.
++#[test]
++fn a_write_landing_while_a_check_settles_still_reaches_the_reader() {
++    let (session, _wakes) = counted_session();
++    let root = Scope::for_session(session);
++    let revision = state(0);
++    let poke = state(0);
++    let menu = root.run(|| derived(move || revision.get() > 0));
++    // Read after `menu` by `items`: its compute stands in for another thread's write landing
++    // just after the check of `items` refreshed `menu`.
++    let armed = Arc::new(AtomicBool::new(false));
++    let a = armed.clone();
++    let later = root.run(|| {
++        derived(move || {
++            poke.get();
++            if a.swap(false, Ordering::SeqCst) {
++                thread::spawn(move || revision.set(1)).join().unwrap();
++            }
++        })
++    });
++    let items = root.run(|| {
++        derived(move || {
++            let shown = menu.get();
++            later.get();
++            shown
++        })
++    });
++    let open = root.run(|| derived(move || menu.get()));
++    let seen = Arc::new(Mutex::new((false, false)));
++    let s = seen.clone();
++    root.run(|| effect(move || s.lock().unwrap().0 = items.get()));
++    let s = seen.clone();
++    root.run(|| effect(move || s.lock().unwrap().1 = open.get()));
++
++    armed.store(true, Ordering::SeqCst);
++    thread::spawn(move || poke.set(1)).join().unwrap();
++    flush_session(session);
++    flush_session(session);
++
++    assert_eq!(
++        *seen.lock().unwrap(),
++        (true, true),
++        "(items, open) as the effects saw them"
++    );
++    assert!(items.get(), "a read of items afterwards");
++
++    root.dispose();
++    remove_session(session);
++}
++
+ #[test]
+ fn a_burst_of_off_task_writes_wakes_once_per_drain() {
+     let (session, wakes) = counted_session();

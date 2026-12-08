@@ -427,7 +427,7 @@ outputs in `/tmp/flake-out/`.
   `the_slash_menu_filters…`, `the_menu_ranks…`, `look`'s two). With the mechanism absent from 2c0c79d's
   runtime, the cause is the new pin, not this branch's TUI code.
 
-**For the tuidom session, through the lead** (patch: `/tmp/tuipin/tuidom-resolve-check.patch`, against
+**For the tuidom session, through the lead** (patch: `briefs/tui-tuidom-pin-resolve-check.patch`, against
 9b5058a, two files). `resolve_check` (`tuidom-ui/src/runtime/mod.rs`) can lose a write made on another
 thread, which the runtime supports (a spawned task's `set` marks the graph on its own thread and
 defers the effects to the session's mailbox). The check refreshes a node's sources, then takes the
