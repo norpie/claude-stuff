@@ -117,7 +117,7 @@ them), dropping one when its `answer-` command arrives or the hub says it is set
    an older app (the APK from `main`) and mod 0.11.0 against the new hub. Findings below.
 7. **Notes** (me): `docs/code.md`, this brief's findings.
 
-Step 1 done 12-08 (`1c8c123`): 319 hub tests pass; `State::answer` took a `now`. Step 2 done (`ec2edeb`), checked live (Findings). Step 3 done (`2531bb0`): 322 hub tests pass.
+Step 1 done 12-08 (`1c8c123`): 319 hub tests pass; `State::answer` took a `now`. Step 2 done (`ec2edeb`), checked live (Findings). Step 3 done (`2531bb0`): 322 hub tests pass. Step 4 done (`501476a`). Step 5 done (`19a114c`): 72 app tests pass, the APK builds (16:56; a first build failed when nix's `min-free` GC emptied the android store paths with the disk at 97%). Full workspace run at `501476a`: 1106 pass; `an_unreachable_hub_is_marked_and_its_sessions_go_stale` failed once under that disk pressure and passed alone and in the rerun.
 
 Who builds: steps 1 to 5 write code across the hub, the mod and the app, so they go to a `coder`, one step at
 a time; steps 6 and 7 are runs and notes and stay with me.
