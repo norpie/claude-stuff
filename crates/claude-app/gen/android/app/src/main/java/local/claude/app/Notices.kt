@@ -90,12 +90,26 @@ object Notices {
       }
     }
     context.getSystemService(NotificationManager::class.java).notify(tag, ID, builder.build())
-    refreshSummary(context, kindOf(kind), adding = tag)
+    note(tag, groupOf(kind))
+    refreshSummary(context, kindOf(kind))
   }
 
   fun cancel(context: Context, tag: String) {
     context.getSystemService(NotificationManager::class.java).cancel(tag, ID)
-    for (kind in KINDS) refreshSummary(context, kind, removing = tag)
+    note(tag, null)
+    for (kind in KINDS) refreshSummary(context, kind)
+  }
+
+  /**
+   * Tags posted (with their group) or cancelled (null) in the last few seconds. Android applies a post
+   * or a cancel later than the call returns, so `activeNotifications` can still miss a post or list a
+   * cancelled one; unpairing cancels several in a row.
+   */
+  private val recent = mutableMapOf<String, Pair<Long, String?>>()
+  private const val RECENT_MS = 5000L
+
+  private fun note(tag: String, group: String?) = synchronized(recent) {
+    recent[tag] = System.currentTimeMillis() to group
   }
 
   /** The tags of the notifications this app shows now, not counting the group summaries. */
@@ -134,10 +148,10 @@ object Notices {
   /**
    * Posts the group's summary once two of its notifications stand and keeps it until none do: Android
    * cancels a group's children with its summary, so taking it down over one child would take the child
-   * too. The count comes from what Android shows, so it holds without the Rust side, and `adding` and
-   * `removing` stand in for a change Android may not list yet.
+   * too. The count comes from what Android shows, so it holds without the Rust side, corrected by
+   * `recent`.
    */
-  private fun refreshSummary(context: Context, kind: String, adding: String? = null, removing: String? = null) {
+  private fun refreshSummary(context: Context, kind: String) {
     val manager = context.getSystemService(NotificationManager::class.java)
     val group = "claude.$kind"
     val summary = "group/$kind"
@@ -146,8 +160,11 @@ object Notices {
       .filter { it.id == ID && it.notification.group == group }
       .mapNotNull { it.tag }
       .toMutableSet()
-    if (adding != null) tags.add(adding)
-    if (removing != null) tags.remove(removing)
+    synchronized(recent) {
+      val since = System.currentTimeMillis() - RECENT_MS
+      recent.values.removeAll { it.first < since }
+      for ((tag, change) in recent) if (change.second == group) tags.add(tag) else tags.remove(tag)
+    }
     if (tags.isEmpty()) {
       manager.cancel(summary, SUMMARY_ID)
       return
