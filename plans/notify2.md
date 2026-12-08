@@ -29,6 +29,8 @@ Claude Code.
    terminal, another client); a turn's when its session is opened in the app.
 5. **`claude-notify` (default).** Left installed but its hooks and MCP server off once stage 4 holds for a day;
    whether to remove the crate is decided at the close.
+6. **`ask` in the mod (user, 2026-12-08).** The hub's mod gets a non-blocking `ask`: a question with up to three
+   answers on the phone, the answer reaching the session as a prompt. Review decisions don't replace it.
 
 ## Stages
 
@@ -61,3 +63,4 @@ Claude Code.
 - 2026-12-04 19:53 Stage 3 started (`briefs/done/notify2-s3-app.md`).
 - 2026-12-04 20:27 Stage 3 landed (`briefs/done/notify2-s3-app.md`), exit met on the Note20: with the screen off, a question answered from its notification's button (20:14) and its reply field (20:15) reached the session within a second. Also seen: a channel per kind, terminal answers withdraw, a tap opens the session or the question and `Opened` withdraws, turn ends only when watched or phone-prompted and not while on screen, nothing twice after an app restart, an answer while the hub is down reposts with "offline", a hub restart re-sends the watch. With Do Not Disturb on, Android dropped them from the shade. 611 tests pass on `main`.
 - 2026-12-08 14:55 Switch-over started at the user's word: `claude-notify uninstall` on jupiter removed its hooks from `claude-config/settings.json` (shared with mars through this repo) and its MCP server from jupiter's user config. The nix module stays (decision 5). Still to do: the MCP server on mars, and a non-blocking `ask` in the hub's mod, which has only `notify` and `review`.
+- 2026-12-08 16:15 `ask` and the gaps left from stage 3 and from `queue` to a worker (`briefs/notify2-s4-ask.md`).

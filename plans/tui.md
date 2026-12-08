@@ -35,6 +35,10 @@ orchestrates them all through the hubs.
    without the mouse.
 8. **tuidom as a dependency (default).** A git dependency pinned to a revision, so the nix build can fetch it.
    A change tuidom needs is made in its own repo, and the pin moves after it lands there.
+9. **Machine tags (user, 2026-12-08).** With several hubs, a session row shows its machine as a short coloured
+   tag (one or two letters), so the name keeps nearly all of the left column.
+10. **tuidom's issues (user, 2026-12-08)** are fixed by tuidom's own session; the TUI keeps its stopgaps until
+    the pin moves past each fix.
 
 ## Stages
 
@@ -95,10 +99,10 @@ Proposed by the lead, 2026-12-05.
 - A session's row spins while any of its agents is busy (the board merges the two states).
 - Mouse clicks and copy on select untried live (tmux can't send clicks); headless tests cover the clicks.
 - claude-hub's nix test phase failed three times under load (`tests/serve.rs`, `Connection reset by peer`,
-  a different test each time) during `app-done-agents`; not seen on `main` yet. Watched, no brief yet
-  (`briefs/done/app-done-agents.md`, step 4).
+  a different test each time) during `app-done-agents`; to `briefs/hub-flaky-tests.md` (12-08).
 - Claude's exit dialog ("background work is running") is answered by the hub only for sessions in tmux; one
-  outside tmux still ends `lost` (`briefs/done/hub-exit-dialog.md`).
+  outside tmux still ends `lost` (`briefs/done/hub-exit-dialog.md`). Parked (user, 12-08): sessions start
+  through the TUI or the app, in tmux.
 - tuidom gaps from stage 5, filed in its ISSUES.md: `Suggestions` takes no Tab or Ctrl-n/p (so the `/` menu
   lost them); `FilePicker` hides its selection (so `N` and `s` act on the root), has no detail field and can't
   refresh; its `loading…` row takes the first selection; `Table` columns can't grow (the board's name is fixed
@@ -241,3 +245,4 @@ Proposed by the lead, 2026-12-05.
   packages build.
 - 12-06 23:17 Stage 3's exit met: the user is switching to the TUI for good in place of Claude Code. Stage 7
   expected to close 12-07.
+- 2026-12-08 16:15 Stage 7's first batch to a worker (`briefs/tui-s7-day.md`): row colours, a session's own busy state, machine tags (decision 9).

@@ -1,16 +1,21 @@
-# Status (2026-12-08 14:55)
+# Status (2026-12-08 16:15)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- Lead: idle.
+- Lead: running the workers below, started 16:15.
+- `notify2-s4-ask`: the mod's `ask` and the notification gaps (`briefs/notify2-s4-ask.md`).
+- `hub-flaky-tests`: `tests/serve.rs` resets under load (`briefs/hub-flaky-tests.md`).
+- `tui-s7-day`: row colours, busy state, machine tags (`briefs/tui-s7-day.md`).
+- `spend-fixes`: Fable share, tiny shares, ended sessions, default `from` (`briefs/spend-fixes.md`).
+- `global-s5-upkeep`: `/reflect` labels, `/audit-rules`, line budget (`briefs/global-s5-upkeep.md`).
 
 ## Next
 
 - `tui` stage 7 (your day through it, about 12-07).
 - `usage` stage 4: rerun the backtest after 12-09 23:00Z for window B at reset (`briefs/usage-backtest.md`).
-- `global` stage 4 (tandem and keyboard, with you); `desktop` stage 4 from your use.
+- `global` stage 4 (tandem and keyboard, with you); `usage` burst damping after the backtest rerun; `desktop` stage 4 from your use.
 
 ## Milestones
 
