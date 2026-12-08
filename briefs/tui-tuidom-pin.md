@@ -403,6 +403,22 @@ outputs in `/tmp/flake-out/`.
   time (arm A, and the natural failure at run 12). A second alternating A/B round at 1 ms widening
   (19:44) showed the same: arm A failed 7 tests with 15 lines, arm B passed with none shown. The probe
   now writes to stderr directly, past the capture, and the A/B runs again.
+- 19:50 **A/B with the probe uncaptured, 1 ms widening, alternating** (`/tmp/flake-scripts/ab-loop.sh`,
+  `/tmp/flake-out/ab2-*`), `--test prompts --test look`, three rounds:
+
+  | Round | Arm A (no fix) | Arm B (fix) |
+  | --- | --- | --- |
+  | 1 | failed 6 tests, 33 probe lines | passed, 34 probe lines |
+  | 2 | failed 5 tests, 35 probe lines | passed, 42 probe lines |
+  | 3 | failed 7 tests, 34 probe lines | passed, 33 probe lines |
+
+  Both arms hit the window as often; without the fix the hits turn into failures every run, with it
+  none do. Arm A's failures are the slash-menu tests (`ctrl_n…`, `ctrl_p…`, `down_then_enter…`,
+  `enter_completes…`, `the_slash_menu_filters…`, `the_slash_menus_rows…`) and also
+  `look the_place_stays_whole_with_the_box_focused` and `the_prompt_box_lines_up_with_the_cards_above_it`:
+  the lost write isn't the menu's alone, any view two steps below an off-thread write can keep a stale
+  value. That holds for the app too: `main.rs` runs on Tokio's multi-thread runtime, so the hub tasks
+  write `revision` on other threads than the event task's.
 
 **For the tuidom session, through the lead** (patch: `/tmp/tuipin/tuidom-resolve-check.patch`, against
 9b5058a, two files). `resolve_check` (`tuidom-ui/src/runtime/mod.rs`) can lose a write made on another
