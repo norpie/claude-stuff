@@ -2,8 +2,8 @@
 
 Role: worker. Branch: `worktree-notify2-s4-ask` from `main`. Files it may touch: `plugins/hub/`,
 `crates/claude-hub/src/protocol.rs`, `crates/claude-hub/src/watch.rs`, `crates/claude-hub/src/state.rs`,
-`crates/claude-hub/src/server/` except `spend.rs` and `clients.rs`, new test files under
-`crates/claude-hub/tests/` (not `serve.rs`, which `briefs/hub-flaky-tests.md` owns), `crates/claude-app/`,
+`crates/claude-hub/src/server/` except `spend.rs` and `clients.rs`, the tests under
+`crates/claude-hub/tests/`, `crates/claude-app/`,
 `.claude-plugin/marketplace.json`, `docs/code.md`, this brief. Uses the Note20 through `flock /tmp/note20.lock`.
 
 ## The symptom

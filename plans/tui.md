@@ -99,7 +99,8 @@ Proposed by the lead, 2026-12-05.
 - A session's row spins while any of its agents is busy (the board merges the two states).
 - Mouse clicks and copy on select untried live (tmux can't send clicks); headless tests cover the clicks.
 - claude-hub's nix test phase failed three times under load (`tests/serve.rs`, `Connection reset by peer`,
-  a different test each time) during `app-done-agents`; to `briefs/hub-flaky-tests.md` (12-08).
+  a different test each time) during `app-done-agents`, only while the machine was locked up by builds in
+  several repos. Dropped (user, 12-08): it says nothing about the hub.
 - Claude's exit dialog ("background work is running") is answered by the hub only for sessions in tmux; one
   outside tmux still ends `lost` (`briefs/done/hub-exit-dialog.md`). Parked (user, 12-08): sessions start
   through the TUI or the app, in tmux.

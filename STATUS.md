@@ -6,7 +6,6 @@
 
 - Lead: running the workers below, started 16:15.
 - `notify2-s4-ask`: the mod's `ask` and the notification gaps (`briefs/notify2-s4-ask.md`).
-- `hub-flaky-tests`: `tests/serve.rs` resets under load (`briefs/hub-flaky-tests.md`).
 - `tui-s7-day`: row colours, busy state, machine tags (`briefs/tui-s7-day.md`).
 - `spend-fixes`: Fable share, tiny shares, ended sessions, default `from` (`briefs/spend-fixes.md`).
 - `global-s5-upkeep`: `/reflect` labels, `/audit-rules`, line budget (`briefs/global-s5-upkeep.md`).
