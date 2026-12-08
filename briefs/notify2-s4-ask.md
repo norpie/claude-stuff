@@ -117,6 +117,8 @@ them), dropping one when its `answer-` command arrives or the hub says it is set
    an older app (the APK from `main`) and mod 0.11.0 against the new hub. Findings below.
 7. **Notes** (me): `docs/code.md`, this brief's findings.
 
+Step 1 done 12-08 (`1c8c123`): 319 hub tests pass; `State::answer` took a `now`.
+
 Who builds: steps 1 to 5 write code across the hub, the mod and the app, so they go to a `coder`, one step at
 a time; steps 6 and 7 are runs and notes and stay with me.
 
