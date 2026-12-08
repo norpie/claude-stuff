@@ -133,11 +133,7 @@ fn entries(folder: &Path, msg: ServerMsg) -> Result<Vec<FileEntry>, String> {
                 (None, true) => format!("{}  git", f.name),
                 (None, false) => f.name.clone(),
             };
-            FileEntry {
-                name,
-                path: folder.join(&f.name),
-                dir: true,
-            }
+            FileEntry::new(name, folder.join(&f.name), true)
         })
         .collect())
 }
@@ -932,7 +928,7 @@ impl Starter {
         on_mount(move || nav::focus_wrapped(wrap));
         let handle = {
             let this = self.clone();
-            derived(move || Some(this.clone()))
+            state(Some(this.clone()))
         };
         let count = {
             let this = self.clone();
@@ -963,7 +959,7 @@ impl Starter {
     fn browse_keyed(&self) -> View {
         let handle = {
             let this = self.clone();
-            derived(move || Some(this.clone()))
+            state(Some(this.clone()))
         };
         let picker = self.picker;
         let versions = derived(move || vec![picker.get()]);
@@ -1004,7 +1000,7 @@ impl Starter {
         provide_context(keys);
         let handle = {
             let this = self.clone();
-            derived(move || Some(this.clone()))
+            state(Some(this.clone()))
         };
         let root = PathBuf::from(root);
         view! {
@@ -1036,7 +1032,7 @@ impl Starter {
         });
         let handle = {
             let this = self.clone();
-            derived(move || Some(this.clone()))
+            state(Some(this.clone()))
         };
         let models = {
             let this = self.clone();
@@ -1096,7 +1092,7 @@ impl Starter {
             Stage::Browse => 2,
             Stage::Form => 3,
         });
-        let handle = derived(move || Some(this.clone()));
+        let handle = state(Some(this.clone()));
         view! {
             box {
                 style: grow(),

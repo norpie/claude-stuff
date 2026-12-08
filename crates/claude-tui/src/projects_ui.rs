@@ -461,7 +461,7 @@ impl Projects {
         on_mount(move || nav::focus_wrapped(wrap));
         let handle = {
             let this = self.clone();
-            derived(move || Some(this.clone()))
+            state(Some(this.clone()))
         };
         let multi = {
             let this = self.clone();
@@ -497,7 +497,7 @@ impl Projects {
         on_mount(move || nav::focus_wrapped(wrap));
         let handle = {
             let this = self.clone();
-            derived(move || Some(this.clone()))
+            state(Some(this.clone()))
         };
         let count = {
             let this = self.clone();
@@ -530,7 +530,7 @@ impl Projects {
             let this = this.clone();
             memo::settled(move || this.past.get().is_none())
         };
-        let handle = derived(move || Some(this.clone()));
+        let handle = state(Some(this.clone()));
         view! {
             box {
                 style: area(),
@@ -587,7 +587,7 @@ impl Projects {
             memo::settled(move || this.past.get().is_none())
         };
         // Reached through a `Copy` handle, since the arms are rebuilt from `Fn` closures.
-        let handle = derived(move || Some(this.clone()));
+        let handle = state(Some(this.clone()));
         view! {
             box {
                 style: main_column(),

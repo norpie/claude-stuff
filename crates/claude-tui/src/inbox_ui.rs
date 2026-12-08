@@ -152,7 +152,7 @@ impl Inbox {
             derived(move || this.rows().len())
         };
         // Reached through a `Copy` handle, since the table's callbacks are rebuilt from `Fn` closures.
-        let handle = derived(move || Some(this.clone()));
+        let handle = state(Some(this.clone()));
         let selected = self.selected;
         let wrap = self.wrap;
         let table = move || {

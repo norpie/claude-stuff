@@ -4,10 +4,10 @@
 {
   lockFile = ../Cargo.lock;
   outputHashes = {
-    "tuidom-0.1.0" = "sha256-x2dEVL4dIPf/jUf8NV9xdp9yLitWSnOwhiEPwUz/ZjY=";
-    "tuidom-components-0.1.0" = "sha256-x2dEVL4dIPf/jUf8NV9xdp9yLitWSnOwhiEPwUz/ZjY=";
-    "tuidom-macros-0.1.0" = "sha256-x2dEVL4dIPf/jUf8NV9xdp9yLitWSnOwhiEPwUz/ZjY=";
-    "tuidom-ui-0.1.0" = "sha256-x2dEVL4dIPf/jUf8NV9xdp9yLitWSnOwhiEPwUz/ZjY=";
-    "tuidom-ui-macros-0.1.0" = "sha256-x2dEVL4dIPf/jUf8NV9xdp9yLitWSnOwhiEPwUz/ZjY=";
+    "tuidom-0.1.0" = "sha256-GcYMNrCB7GJC1UjpgCD+D3egnt+t3JtksUsHbRY3k0I=";
+    "tuidom-components-0.1.0" = "sha256-GcYMNrCB7GJC1UjpgCD+D3egnt+t3JtksUsHbRY3k0I=";
+    "tuidom-macros-0.1.0" = "sha256-GcYMNrCB7GJC1UjpgCD+D3egnt+t3JtksUsHbRY3k0I=";
+    "tuidom-ui-0.1.0" = "sha256-GcYMNrCB7GJC1UjpgCD+D3egnt+t3JtksUsHbRY3k0I=";
+    "tuidom-ui-macros-0.1.0" = "sha256-GcYMNrCB7GJC1UjpgCD+D3egnt+t3JtksUsHbRY3k0I=";
   };
 }

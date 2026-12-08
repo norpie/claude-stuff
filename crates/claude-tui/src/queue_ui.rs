@@ -482,9 +482,9 @@ impl Queue {
             let this = this.clone();
             derived(move || this.rows().len())
         };
-        let handle = derived({
+        let handle = state({
             let this = this.clone();
-            move || Some(this.clone())
+            Some(this.clone())
         });
         {
             // A tab change moves the keyboard back to the table.
@@ -551,9 +551,9 @@ impl Queue {
         });
         let dismiss_host = this.clone();
         let submit_host = this.clone();
-        let body_host = derived({
+        let body_host = state({
             let this = this.clone();
-            move || Some(this.clone())
+            Some(this.clone())
         });
         let has_rows = memo::settled(move || count.get() > 0);
         view! {
@@ -600,7 +600,7 @@ impl Queue {
         let error = self.error;
         let choice = self.choice;
         let other = self.other;
-        let form_host = derived(move || Some(this.clone()));
+        let form_host = state(Some(this.clone()));
         view! {
             box {
                 style: column_style(),

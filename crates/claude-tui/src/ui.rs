@@ -12,7 +12,7 @@ use tuidom_components::{
     CommandPalette, CommandPaletteProps, Fact, KeyHelp, KeyHelpProps, LabelTone, ListKeys,
     MenuItem, Theme, Toaster, ToasterProps, install_theme,
 };
-use tuidom_ui::{Callback, View, derived, on_cleanup, provide_context, state, use_document, view};
+use tuidom_ui::{Callback, View, on_cleanup, provide_context, state, use_document, view};
 use unicode_width::UnicodeWidthChar;
 
 use crate::board::{HubStatus, State};
@@ -720,19 +720,19 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             2
         }
     });
-    let inbox_screen = derived(move || Some(inbox.clone()));
-    let queue_screen = derived(move || Some(queue.clone()));
-    let notices_screen = derived(move || Some(notices.clone()));
-    let git_screen = derived(move || Some(git.clone()));
-    let usage_screen = derived(move || Some(usage.clone()));
-    let hubs_view = derived(move || Some(hubs_screen.clone()));
-    let start_screen = derived(move || Some(starter.clone()));
-    let projects_screen = derived(move || Some(projects.clone()));
-    let side_view = derived(move || Some(side.clone()));
+    let inbox_screen = state(Some(inbox.clone()));
+    let queue_screen = state(Some(queue.clone()));
+    let notices_screen = state(Some(notices.clone()));
+    let git_screen = state(Some(git.clone()));
+    let usage_screen = state(Some(usage.clone()));
+    let hubs_view = state(Some(hubs_screen.clone()));
+    let start_screen = state(Some(starter.clone()));
+    let projects_screen = state(Some(projects.clone()));
+    let side_view = state(Some(side.clone()));
     // The arms of the `match` below are rebuilt from `Fn` closures, so the screen is reached through a handle that is `Copy`.
-    let screen = derived({
+    let screen = state({
         let session = session.clone();
-        move || Some(session.clone())
+        Some(session.clone())
     });
 
     let toasts_slot = toasts.slot();

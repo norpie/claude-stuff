@@ -687,7 +687,7 @@ impl GitScreen {
             let this = this.clone();
             memo::settled(move || this.log_message())
         };
-        let handle = derived(move || Some(this.clone()));
+        let handle = state(Some(this.clone()));
         view! {
             match message.get() {
                 Some(text) => { Self::message_view(text.clone()) },
@@ -702,7 +702,7 @@ impl GitScreen {
             let this = this.clone();
             derived(move || this.log_len())
         };
-        let handle = derived(move || Some(this.clone()));
+        let handle = state(Some(this.clone()));
         let selected = self.log_sel;
         let wrap = self.wrap;
         on_mount(move || nav::focus_wrapped(wrap));
@@ -739,7 +739,7 @@ impl GitScreen {
                 Loaded::Waiting => Some(Err("Loading the changes…".to_string())),
             })
         };
-        let handle = derived(move || Some(this.clone()));
+        let handle = state(Some(this.clone()));
         view! {
             match loaded.get() {
                 None => { Self::message_view(String::new()) },
@@ -757,7 +757,7 @@ impl GitScreen {
     fn changes_ready(&self, facts: Vec<Fact>, rows: Vec<ChangeRow>) -> View {
         let handle = {
             let this = self.clone();
-            derived(move || Some(this.clone()))
+            state(Some(this.clone()))
         };
         let selected = self.changes_sel;
         let wrap = self.wrap;
@@ -815,7 +815,7 @@ impl GitScreen {
                 Loaded::Waiting => Some(Err("Loading the commit…".to_string())),
             })
         };
-        let handle = derived(move || Some(this.clone()));
+        let handle = state(Some(this.clone()));
         view! {
             match loaded.get() {
                 None => { Self::message_view(String::new()) },
@@ -833,7 +833,7 @@ impl GitScreen {
     fn commit_ready(&self, info: GitCommitInfo) -> View {
         let handle = {
             let this = self.clone();
-            derived(move || Some(this.clone()))
+            state(Some(this.clone()))
         };
         let selected = self.files_sel;
         let wrap = self.wrap;
@@ -935,7 +935,7 @@ impl GitScreen {
             Level::Commit(_) => 1,
             Level::Diff(_) => 2,
         });
-        let host = derived(move || Some(this.clone()));
+        let host = state(Some(this.clone()));
         view! {
             box {
                 style: main_column(),

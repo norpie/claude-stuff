@@ -295,7 +295,7 @@ impl HubsScreen {
                 LabelTone::Default
             })]
         });
-        let handle = derived(move || Some(this.clone()));
+        let handle = state(Some(this.clone()));
         let selected = self.selected;
         let wrap = self.wrap;
         let table_width = state(0u16);

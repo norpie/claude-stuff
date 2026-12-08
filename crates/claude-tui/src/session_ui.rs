@@ -833,11 +833,11 @@ impl Session {
         };
         let sender = self.clone();
         // Reached through a `Copy` handle, since the `each` body is rebuilt from an `FnMut` closure.
-        let fields = derived({
+        let fields = state({
             let this = self.clone();
             let key = key.clone();
             let form = form.clone();
-            move || Some((this.clone(), key.clone(), form.clone()))
+            Some((this.clone(), key.clone(), form.clone()))
         });
         let wrapper = node_ref();
         on_mount(move || {
@@ -1543,7 +1543,7 @@ impl Session {
                 }
             }
         });
-        let agent_calls = derived(move || Some((agent_render.clone(), agent_activate.clone())));
+        let agent_calls = state(Some((agent_render.clone(), agent_activate.clone())));
         let clicked = state(None::<String>);
         {
             let this = this.clone();
@@ -1569,9 +1569,9 @@ impl Session {
         };
         let answer_open = self.answer_open;
         let answer_key = self.answer_key;
-        let answer_host = derived({
+        let answer_host = state({
             let this = this.clone();
-            move || Some(this.clone())
+            Some(this.clone())
         });
         let answer_closer = this.clone();
         let answer_submitter = this.clone();
@@ -1699,9 +1699,9 @@ impl Session {
         let agents_in_list =
             memo::settled(move || !wide.get() && agents_left.get() && has_session.get());
         let empty = side.empty();
-        let side_h = derived({
+        let side_h = state({
             let side = side.clone();
-            move || Some(side.clone())
+            Some(side.clone())
         });
         let empty_width = state(0u16);
         let empty_hints = derived(move || {
