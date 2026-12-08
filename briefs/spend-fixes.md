@@ -95,3 +95,9 @@ review each diff and do the runs.
 - Step 1 (`78d5b5d`, coder; tightened by me): `fable_only_buckets_scale_by_the_ratio_of_the_two_scales`
   in `tests/spend.rs`, the main file's Fable buckets under the live scales: scoped = dollars × 0.0482,
   scoped / all = 2.07. 9 of 9 spend tests pass.
+- Step 2 (`73cbb0e` hub, `538f067` displays; coder): the hub sends three significant figures, so 0 means
+  no tokens; the app's `fmtShare` and the TUI's `share_text` show `0%` for 0 and `<0.001%` for a tiny
+  share. The hub test that appended 1M Opus tokens now allows 100 on 20,000 (three figures). 641 hub and
+  TUI tests pass. One full run had `claude-tui::starts a_folder_is_made_and_a_session_started_there_opens_
+  when_ready` fail after 32 s under parallel load; it passed alone and on the next full run (not this
+  brief's code). The app change is one formatter and is not yet seen on the Note20.
