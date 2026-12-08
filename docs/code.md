@@ -353,8 +353,9 @@
     is a session whose own turn is idle while one of its agents runs; `machine_tags` gives each hub a one- or
     two-letter tag in its own colour, shown on rows and hub lines once there are two hubs.
   - `src/side_ui.rs`: the session screen's left column (`Side`, 30 cells, `LEFT`): the title, the counts (one
-    `FactLine` per thing that needs the user) and the hubs, then the session list grouped by project (a `List`,
-    tuidom has no tree with marks: `entries` gives a `▾ claude  3` heading per project, folded by Enter or a click,
+    `FactLine` per thing that needs the user) and the hubs, then the session list grouped by project (a `List`:
+    tuidom's `Tree` has no bold label, no tone for its spinner and no coloured span after the label, which
+    the open session, `Mark::AgentSpinner` and the machine tag need; `entries` gives a `▾ claude  3` heading per project, folded by Enter or a click,
     and a row per session; `Mark`: a braille `Spinner` for a running turn (`Mark::AgentSpinner`, grey, when only its agents run), a `●` in a theme colour, `○` for stale,
     away or ended; the machine muted when more than one hub is paired; the open session bold; the selection is
     kept on an entry's key and follows a session opened from elsewhere). Under the list, pinned to the bottom,
@@ -527,13 +528,14 @@
     and focused, muted unfocused) and one `on_click` per item (selects it, and opens or closes a run, call or card),
     `gap: 1 0`, a `WhenScrolling` bar, `scroll_follow_end` bound to `following`; the wheel, PageUp/PageDown and the bar
     are tuidom's. The prompt `TextArea` (one row growing to six, vim mode, Enter sends while the `/` menu is closed,
-    its bar kept on unfocused through `style`) has a `FactLine` footer: the conversation, then its state (a
+    `bar: BarShown::Always`) has a `FactLine` footer: the conversation, then its state (a
     `SnakeSpinner` while busy), then the mode; below it a footer touching the box (where the view is at the left, hints
     by focus at the right, `esc normal` or `esc leave` in the box, fitted by `StatusBar` to the column's width; the
     column has `min_width: 0` so long facts can't widen it). Selecting text copies it. The `Pane` is fed on every store revision, agent switch and
     resize (a new agent starts a fresh one); while not following, `keep_place` scrolls to where the item
-    at the top before the change now is (tuidom has no scroll anchoring, ISSUES; this is the one place to
-    remove when it does). `on_scroll` sets the offset, `following` (at the model's end, not the layout's,
+    at the top before the change now is. tuidom's `scroll_anchor` and keyed virtual list hold nothing at
+    offset 0, where a history page usually lands (`g`, or a wheel faster than the hub), and either beside
+    `keep_place` moves the view twice (`briefs/tui-tuidom-pin.md`). `on_scroll` sets the offset, `following` (at the model's end, not the layout's,
     since a clamped scroll reports the old end) and asks the hub for older rows through the hub's
     `Link.outbox` when `wants_older` and `Older::More`. Keys: j/k/g/G (transcript: the pane's moves, then
     `scroll_to`; lists: tuidom's through `ListKeys`), Ctrl-d/u; `k`, `g`, Ctrl-u and an inbox
