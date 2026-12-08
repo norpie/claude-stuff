@@ -12,11 +12,11 @@ use tuidom_ui::{NodeRef, Signal, View, derived, fragment, node_ref, on_mount, st
 
 use crate::hubs::{self, SharedSessions};
 use crate::inbox_ui::age_text;
+use crate::nav;
 use crate::queue_ui::Queue;
 use crate::session_ui::Session;
 use crate::sessions::NoticeRow;
 use crate::ui::{bold, centered, group, grow, main_column, no_padding};
-use crate::{memo, nav};
 
 pub fn kind_word(kind: NotificationKind) -> &'static str {
     match kind {
@@ -211,7 +211,7 @@ impl NoticesScreen {
                 }
             }
         };
-        let has_rows = memo::settled(move || count.get() > 0);
+        let has_rows = derived(move || count.get() > 0);
         view! {
             box {
                 style: main_column(),

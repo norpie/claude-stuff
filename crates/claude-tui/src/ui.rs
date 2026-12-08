@@ -12,7 +12,7 @@ use tuidom_components::{
     CommandPalette, CommandPaletteProps, Fact, KeyHelp, KeyHelpProps, LabelTone, ListKeys,
     MenuItem, Theme, Toaster, ToasterProps, install_theme,
 };
-use tuidom_ui::{Callback, View, on_cleanup, provide_context, state, use_document, view};
+use tuidom_ui::{Callback, View, derived, on_cleanup, provide_context, state, use_document, view};
 use unicode_width::UnicodeWidthChar;
 
 use crate::board::{HubStatus, State};
@@ -20,7 +20,6 @@ use crate::git_ui::{self, GitScreen};
 use crate::hubs::{self, Links};
 use crate::hubs_ui::HubsScreen;
 use crate::inbox_ui::{Inbox, questions_text};
-use crate::memo;
 use crate::notices_ui::NoticesScreen;
 use crate::projects_ui::Projects;
 use crate::queue_ui::{Queue, review_text};
@@ -447,7 +446,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
 
     let tz = Arc::new(TimeZone::system());
     let links_for_session = links.clone();
-    let question_count = memo::settled({
+    let question_count = derived({
         let sessions = sessions.clone();
         move || {
             sessions.revision().get();
@@ -699,7 +698,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let hubs_open = hubs_screen.open;
     let start_open = starter.open;
     let projects_open = projects.open;
-    let screen_kind = memo::settled(move || {
+    let screen_kind = derived(move || {
         if git_open.get() {
             7
         } else if start_open.get() {

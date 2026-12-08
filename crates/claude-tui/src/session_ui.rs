@@ -32,7 +32,6 @@ use crate::agents_ui::{self, AgentEntry, AgentKey, AgentMark};
 use crate::answer::AnswerForm;
 use crate::footer::{Hint, fit_footer, fit_ranked};
 use crate::hubs::{self, Links, SharedSessions};
-use crate::memo;
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
@@ -1687,17 +1686,16 @@ impl Session {
         let width = self.width;
         let has_session = {
             let this = this.clone();
-            memo::settled(move || this.open.get().is_some())
+            derived(move || this.open.get().is_some())
         };
         let wide = {
             let this = this.clone();
-            memo::settled(move || this.wide())
+            derived(move || this.wide())
         };
         let agents_left = self.agents_left;
-        let list_shown = memo::settled(move || wide.get() || !agents_left.get());
-        let right_beside = memo::settled(move || wide.get() && has_session.get());
-        let agents_in_list =
-            memo::settled(move || !wide.get() && agents_left.get() && has_session.get());
+        let list_shown = derived(move || wide.get() || !agents_left.get());
+        let right_beside = derived(move || wide.get() && has_session.get());
+        let agents_in_list = derived(move || !wide.get() && agents_left.get() && has_session.get());
         let empty = side.empty();
         let side_h = state({
             let side = side.clone();

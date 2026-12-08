@@ -10,12 +10,13 @@ use tuidom_components::{
     Fact, FactLine, FactLineProps, Label, LabelProps, LabelTone, List, ListProps, ProgressBar,
     ProgressBarProps, Spinner, SpinnerProps, Tone,
 };
-use tuidom_ui::{Callback, Signal, View, derived, effect, on_mount, state, untracked, view};
+use tuidom_ui::{
+    Callback, Derived, Signal, View, derived, effect, on_mount, state, untracked, view,
+};
 
 use crate::board::{Board, SessionRow, State, group_rows};
 use crate::hubs::{self, SharedBoard, SharedSessions};
 use crate::inbox_ui::age_text;
-use crate::memo;
 use crate::queue_ui::{Queue, kind_tone, kind_word};
 use crate::session_ui::{Pane, Session, Target};
 use crate::ui::{bold, cell, grow, hub_text, hub_tone, muted, session_facts};
@@ -315,7 +316,7 @@ pub struct Side {
     board: SharedBoard,
     session: Session,
     tz: Arc<TimeZone>,
-    questions: Signal<usize>,
+    questions: Derived<usize>,
     folded: Signal<HashSet<String>>,
     selected: Signal<usize>,
 }
@@ -327,7 +328,7 @@ impl Side {
         board: SharedBoard,
         session: Session,
         tz: Arc<TimeZone>,
-        questions: Signal<usize>,
+        questions: Derived<usize>,
     ) -> Side {
         Side {
             sessions,
@@ -347,9 +348,9 @@ impl Side {
     }
 
     /// The paired hubs and the sessions listed, for the empty middle.
-    pub fn empty(&self) -> Signal<(&'static str, &'static str)> {
+    pub fn empty(&self) -> Derived<(&'static str, &'static str)> {
         let board = self.board.clone();
-        memo::settled(move || board.read(|b| empty_text(b.hub_count(), b.rows().len())))
+        derived(move || board.read(|b| empty_text(b.hub_count(), b.rows().len())))
     }
 
     fn activate(&self, entries: &[Entry], at: usize) {
@@ -549,7 +550,7 @@ impl Side {
                 bars_of(&accounts)
             })
         };
-        let has_bars = memo::settled(move || bars.with(|b| !b.is_empty()));
+        let has_bars = derived(move || bars.with(|b| !b.is_empty()));
         let teaser = {
             let sessions = self.sessions.clone();
             derived(move || {
@@ -558,10 +559,10 @@ impl Side {
                 sessions.read(|s| teaser_of(&s.queue_view(now), now))
             })
         };
-        let has_teaser = memo::settled(move || teaser.with(|t| !t.head.is_empty()));
-        let has_item = memo::settled(move || teaser.with(|t| t.item.is_some()));
-        let has_more = memo::settled(move || teaser.with(|t| t.more.is_some()));
-        let is_quiet = memo::settled(move || teaser.with(|t| t.quiet));
+        let has_teaser = derived(move || teaser.with(|t| !t.head.is_empty()));
+        let has_item = derived(move || teaser.with(|t| t.item.is_some()));
+        let has_more = derived(move || teaser.with(|t| t.more.is_some()));
+        let is_quiet = derived(move || teaser.with(|t| t.quiet));
         let head = derived(move || teaser.with(|t| t.head.clone()));
         let kind = derived(move || teaser.with(|t| t.item.as_ref().map(|i| i.kind.clone())));
         let kind_text = derived(move || kind.get().unwrap_or_default());

@@ -9,10 +9,10 @@ use tuidom_components::{
 use tuidom_ui::{NodeRef, Signal, View, derived, fragment, node_ref, on_mount, state, view};
 
 use crate::hubs::{self, SharedSessions};
+use crate::nav;
 use crate::session_ui::Session;
 use crate::sessions::InboxRow;
 use crate::ui::{bold, centered, group, grow, main_column, no_padding};
-use crate::{memo, nav};
 
 /// How long ago `asked_ms` was at `now_ms`: `now`, `5m`, `3h` or `2d`.
 pub fn age_text(asked_ms: u64, now_ms: u64) -> String {
@@ -189,7 +189,7 @@ impl Inbox {
                 }
             }
         };
-        let has_rows = memo::settled(move || count.get() > 0);
+        let has_rows = derived(move || count.get() > 0);
         view! {
             box {
                 style: main_column(),

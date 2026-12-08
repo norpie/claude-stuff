@@ -19,8 +19,8 @@ use tuidom_ui::{
 
 use crate::hubs::{self, Links, SharedSessions};
 use crate::inbox_ui::age_text;
+use crate::nav;
 use crate::ui::{bold, centered, group, grow, main_column, no_padding};
-use crate::{memo, nav};
 
 /// `QueueOpened` goes out at most this often (the app's rule).
 const OPENED_EVERY_MS: u64 = 60_000;
@@ -555,7 +555,7 @@ impl Queue {
             let this = this.clone();
             Some(this.clone())
         });
-        let has_rows = memo::settled(move || count.get() > 0);
+        let has_rows = derived(move || count.get() > 0);
         view! {
             box {
                 style: main_column(),
@@ -592,7 +592,7 @@ impl Queue {
     /// What the dialog holds for the item.
     fn dialog_body(&self) -> View {
         let this = self.clone();
-        let it = memo::settled({
+        let it = derived({
             let this = self.clone();
             move || this.current()
         });

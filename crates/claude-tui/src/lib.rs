@@ -6,7 +6,6 @@ pub mod git_ui;
 pub mod hubs;
 pub mod hubs_ui;
 pub mod inbox_ui;
-pub mod memo;
 pub mod nav;
 pub mod notices;
 pub mod notices_ui;

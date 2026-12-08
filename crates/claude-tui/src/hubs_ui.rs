@@ -18,9 +18,9 @@ use tuidom_ui::{
 
 use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
+use crate::nav;
 use crate::toasts::Toasts;
 use crate::ui::{bold, centered, grow, hub_text, hub_tone, main_column, no_padding};
-use crate::{memo, nav};
 
 /// One paired hub as the table shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -338,7 +338,7 @@ impl HubsScreen {
         let confirm_text = self.confirm_text;
         let submit = handle;
         let result = handle;
-        let has_rows = memo::settled(move || count.get() > 0);
+        let has_rows = derived(move || count.get() > 0);
         view! {
             box {
                 style: main_column(),
