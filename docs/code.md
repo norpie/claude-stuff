@@ -431,8 +431,8 @@
     that asks the hub for `Want::Folder` once per listing and reads the store until a reply or 21 s; entries
     carrying their branch as `detail`; `relative` turns a picked path into the hub's; `l`/`h` open and close
     through a `ListKeys` context; the picker has `selected`, `keep_root` and a `FilePickerRef` that `r` and a
-    made folder use to re-read one folder), `N` (a `New folder` `Modal` making inside the selected folder, the
-    root when none; the new folder is selected; its refusal as the input's `error`), `s` (the form for the
+    made folder use to re-read one folder), `N` (a `New folder` `Modal` making beside the selected folder, in
+    its parent (the root for a top-level row), and titled with where; the new folder is selected; its refusal as the input's `error`), `s` (the form for the
     selected folder), the form (a
     `SegmentedControl` for the model, a `Combobox` for the agent, a `Start` button; Ctrl-s starts from any of
     them) and this client's starts under it (`state_text`). `drive` is an effect that asks for the roots once,

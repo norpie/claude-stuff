@@ -76,11 +76,10 @@ async fn a_folder_is_made_and_a_session_started_there_opens_when_ready() {
     h.press(KeyCode::Enter);
     wait_for(&mut h, "New folder", false).await;
     wait_for(&mut h, "fresh", true).await;
-    // `plain` was selected, so the folder is made inside it, and the new one is selected.
-    assert!(hub.root.join("plain").join("fresh").is_dir());
+    assert!(hub.root.join("fresh").is_dir());
 
-    // plain, fresh, proj: Enter on proj opens its form, with a model.
-    h.type_text("j");
+    // fresh, plain, proj: Enter on proj opens its form, with a model.
+    h.type_text("jj");
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Model", true).await;
     h.press(KeyCode::Right);
@@ -258,20 +257,30 @@ async fn backspace_at_the_root_leaves_the_root_in_place() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn n_makes_the_folder_in_the_selected_one_and_keeps_it_open() {
+async fn n_makes_the_folder_beside_the_selected_one_and_names_where() {
     let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
     std::fs::create_dir(hub.root.join("plain").join("inner")).unwrap();
     browse(&mut h).await;
-    h.type_text("l");
-    wait_for(&mut h, "inner", true).await;
-    // `plain` is the selected row.
+    // A top-level row: the folder goes in the root, which the dialog names.
     h.type_text("N");
+    let root_name = hub.root.file_name().unwrap().to_string_lossy().into_owned();
+    wait_for(&mut h, &format!("New folder in {root_name}"), true).await;
+    h.type_text("top");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "New folder", false).await;
+    assert!(hub.root.join("top").is_dir());
+
+    // A child of an open folder: the folder goes in that folder, which stays open.
+    h.type_text("gl");
+    wait_for(&mut h, "inner", true).await;
+    h.type_text("j");
+    h.type_text("N");
+    wait_for(&mut h, "New folder in plain", true).await;
     h.type_text("kid");
     h.press(KeyCode::Enter);
     wait_for(&mut h, "New folder", false).await;
     wait_for(&mut h, "kid", true).await;
     assert!(hub.root.join("plain").join("kid").is_dir());
-    assert!(!hub.root.join("kid").exists());
     assert!(h.screen().contains("inner"), "{}", h.screen());
 }
 

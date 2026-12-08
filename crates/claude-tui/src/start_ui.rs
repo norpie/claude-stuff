@@ -693,7 +693,7 @@ impl Starter {
             self.name_error.set("Name the folder".to_string());
             return;
         }
-        let path = self.selected_path(&root);
+        let path = self.new_folder_parent(&root);
         let want = Want::Created { root, path, name };
         *self.creating.lock().unwrap_or_else(|e| e.into_inner()) = Some(want.clone());
         self.ask(&hub, want);
@@ -758,6 +758,32 @@ impl Starter {
             }
             _ => {}
         }
+    }
+
+    /// Where `N` makes a folder: beside the selected one, in its parent under `root`; the root
+    /// when the selection is top-level or there is none. As the hub names it.
+    fn new_folder_parent(&self, root: &str) -> String {
+        let selected = self.selected_path(root);
+        match selected.rsplit_once('/') {
+            Some((parent, _)) => parent.to_string(),
+            None => String::new(),
+        }
+    }
+
+    /// The `New folder` dialog's title, naming where the folder goes.
+    fn new_folder_title(&self) -> String {
+        let Some(root) = self.root.get() else {
+            return "New folder".to_string();
+        };
+        let parent = self.new_folder_parent(&root);
+        let place = if parent.is_empty() {
+            Path::new(&root)
+                .file_name()
+                .map_or(root.clone(), |n| n.to_string_lossy().into_owned())
+        } else {
+            parent
+        };
+        format!("New folder in {place}")
     }
 
     /// The selected folder under `root` as the hub names it, empty for the root itself.
@@ -1085,6 +1111,10 @@ impl Starter {
             let this = this.clone();
             derived(move || this.title())
         };
+        let new_title = {
+            let this = this.clone();
+            derived(move || this.new_folder_title())
+        };
         let heads = {
             let this = this.clone();
             derived(move || this.head_lines())
@@ -1139,7 +1169,7 @@ impl Starter {
                 },
                 Modal {
                     open: naming,
-                    title: "New folder".to_string(),
+                    title: new_title.get(),
                     style: dialog_style(),
                     on_submit: move |_| handle.get().expect("the start handle is set").make_folder(),
                     TextInput {
