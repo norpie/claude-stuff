@@ -132,24 +132,28 @@ object Notices {
   private fun groupOf(kind: String) = "claude.${kindOf(kind)}"
 
   /**
-   * Posts the group's summary when two or more of its notifications stand, else takes it down. The
-   * count comes from what Android shows, so it holds without the Rust side, and `adding` and
+   * Posts the group's summary once two of its notifications stand and keeps it until none do: Android
+   * cancels a group's children with its summary, so taking it down over one child would take the child
+   * too. The count comes from what Android shows, so it holds without the Rust side, and `adding` and
    * `removing` stand in for a change Android may not list yet.
    */
   private fun refreshSummary(context: Context, kind: String, adding: String? = null, removing: String? = null) {
     val manager = context.getSystemService(NotificationManager::class.java)
     val group = "claude.$kind"
-    val tags = manager.activeNotifications
+    val summary = "group/$kind"
+    val active = manager.activeNotifications
+    val tags = active
       .filter { it.id == ID && it.notification.group == group }
       .mapNotNull { it.tag }
       .toMutableSet()
     if (adding != null) tags.add(adding)
     if (removing != null) tags.remove(removing)
-    val summary = "group/$kind"
-    if (tags.size < 2) {
+    if (tags.isEmpty()) {
       manager.cancel(summary, SUMMARY_ID)
       return
     }
+    val shown = active.any { it.id == SUMMARY_ID && it.tag == summary }
+    if (tags.size < 2 && !shown) return
     createChannels(context)
     val title = when (kind) {
       QUESTIONS -> R.string.group_questions
@@ -164,7 +168,6 @@ object Notices {
       .setGroup(group)
       .setGroupSummary(true)
       .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
-      .setAutoCancel(true)
       .setOnlyAlertOnce(true)
       .setContentIntent(open)
       .build()
