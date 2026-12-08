@@ -4,7 +4,7 @@
 
 ## In progress
 
-- Lead: deploying today's batch (hub, mod, TUI, usage, app).
+- Lead: idle; today's batch waits on your deploy (queue item `deploy`).
 
 ## Next
 
