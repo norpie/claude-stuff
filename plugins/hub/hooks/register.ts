@@ -6,7 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 type Any = any
 
-const MOD_VERSION = '0.11.0'
+const MOD_VERSION = '0.12.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -27,6 +27,14 @@ const NOTIFY_DESCRIPTION =
   "Sends a notification to the user's paired phone through the claude-hub on this machine. Use it " +
   'for something the user should know while away from the terminal (a result, a blocker). The ' +
   'result says whether a phone is connected now.'
+const ASK_TOOL = 'mcp__hub__ask'
+const ASK_DESCRIPTION =
+  "Puts a question on the user's paired phone, with up to three answer buttons and a field to type " +
+  'another answer, and returns at once with an id. It does not wait: the answer arrives later as a ' +
+  'prompt starting "The user answered your question". Carry on with other work or end your turn; do ' +
+  'not wait or poll for it.'
+const ASKS_KEPT = 20
+const ASK_KEEP_MS = 24 * 60 * 60 * 1000
 const REVIEW_TOOL = 'mcp__hub__review'
 const REVIEW_DESCRIPTION =
   "The user's review queue for this project, which they go through on their phone. Post or update " +
@@ -293,6 +301,9 @@ const S = {
   stopRun: undefined as { commandId: string } | undefined,
   // The session id each hub command was polled for, which its result goes under.
   commandSid: new Map<string, string>(),
+  // Questions asked with the `ask` tool and not answered yet, by id: posted again after each hello,
+  // since a hub that restarted has lost them.
+  asks: new Map<string, { body: Any; at: number }>(),
   dropped: 0,
   helloOwed: true,
   lastHelloId: '',
@@ -398,9 +409,26 @@ async function sendHello($: EngineInterface, id: string) {
   S.slashKey = ''
   $.clock.after(0, () => void slashSweep($))
   await agentSweep($)
+  await repostAsks($)
   // A hub that restarted knows nothing of the turns under way.
   if (S.mainTurn !== undefined) enqueue($, { type: 'turn_start', agent_id: null, at_ms: Date.now() })
   for (const agentId of S.agentTurns) enqueue($, { type: 'turn_start', agent_id: agentId, at_ms: Date.now() })
+}
+
+async function repostAsks($: EngineInterface) {
+  const now = Date.now()
+  for (const [askId, ask] of S.asks) {
+    if (now - ask.at > ASK_KEEP_MS) {
+      S.asks.delete(askId)
+      continue
+    }
+    try {
+      const reply = await post($, '/mod/question', ask.body)
+      if (reply.status === 'answered' || reply.status === 'closed') S.asks.delete(askId)
+    } catch {
+      // The next hello tries again.
+    }
+  }
 }
 
 async function flush($: EngineInterface) {
@@ -459,6 +487,7 @@ async function pollOnce($: EngineInterface) {
       if (!command?.command_id || S.commandsTaken.has(command.command_id)) continue
       S.commandsTaken.add(command.command_id)
       S.commandSid.set(String(command.command_id), polledId)
+      if (String(command.command_id).startsWith('answer-')) S.asks.delete(String(command.command_id).slice(7))
       void runCommand($, command)
     }
   } catch {
@@ -952,6 +981,25 @@ export const register: Register = on => {
     )
     await attempt(() =>
       $.tool.register({
+        name: 'ask',
+        description: ASK_DESCRIPTION,
+        isDeferred: false,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            question: { type: 'string', description: 'The question.' },
+            options: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Up to three answers to offer as buttons; the user can also type one.',
+            },
+          },
+          required: ['question'],
+        },
+      }),
+    )
+    await attempt(() =>
+      $.tool.register({
         name: 'review',
         description: REVIEW_DESCRIPTION,
         isDeferred: false,
@@ -1012,6 +1060,33 @@ export const register: Register = on => {
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       return { deny: `The notification was not sent: ${why}` }
+    }
+  })
+
+  on('tool.run', { tool: ASK_TOOL }, async ($, e) => {
+    const { question, options } = e as { question?: unknown; options?: unknown }
+    if (typeof question !== 'string' || !question.trim()) return { deny: 'ask needs a question' }
+    if (options !== undefined && (!Array.isArray(options) || options.some(o => typeof o !== 'string'))) {
+      return { deny: 'ask options must be a list of strings' }
+    }
+    if (!S.socketPath) return { deny: 'There is no hub on this machine to send through.' }
+    try {
+      const sessionId = await $.session.id()
+      const questionId = `ask-${Date.now()}-${Math.random().toString(16).slice(2, 8).padEnd(6, '0')}`
+      const body = { session_id: sessionId, question_id: questionId, question, options: options ?? [] }
+      const reply = await post($, '/mod/question', body)
+      if (!reply.known) return { deny: 'The hub does not know this session yet; try again in a moment.' }
+      if (reply.error) return { deny: `The hub refused the question: ${reply.error}` }
+      if (S.asks.size >= ASKS_KEPT) S.asks.delete(S.asks.keys().next().value as string)
+      S.asks.set(questionId, { body, at: Date.now() })
+      return {
+        result:
+          `Asked (${questionId}). Do not wait for it: the answer arrives later as a prompt starting ` +
+          '"The user answered your question".',
+      }
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err)
+      return { deny: why.endsWith(' 404') ? 'This hub has no ask.' : `The question was not sent: ${why}` }
     }
   })
 
