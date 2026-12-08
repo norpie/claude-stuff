@@ -163,3 +163,9 @@ worker reviews each diff, does the audits, docs, final checks and the live run.
   apart by the `--card` fill alone (`render.rs` `on_card`/`card_row`), no bar on them. One difference: a list
   that has lost focus also puts its muted bar over a `--muted` fill; the transcript's unfocused selection has
   the bar only. The guide's transcript paragraph doesn't ask for the fill, so it stays as it is.
+- 18:02 Step 1 (de5267e, coder): pin at 9b5058a (tuidom's origin/main), lock updated for the three crates,
+  nix hashes `sha256-GcYMNrCB…`. `derived` needing `PartialEq` broke the `derived(move || Some(this.clone()))`
+  screen handles (about 35); they are `state(Some(..))` now, which suits a handle that never changes.
+  `FileEntry::new` for the literal. claude-tui 331/331, lint clean. Two tests ran near 40 s on the first build
+  (`git the_selection_stays_in_view_while_pages_come_in`, `look the_place_stays_whole_with_the_box_focused`);
+  watched in later steps.
