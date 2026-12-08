@@ -54,6 +54,70 @@ version bumped and `docs/code.md` updated.
 
 ## Steps
 
-<The worker's spec, before any code.>
+Written 12-08 before any code. 12-08: `briefs/hub-flaky-tests.md` was dropped (9f1cd52), so
+`crates/claude-hub/src/server/clients.rs`, `src/client.rs` and `tests/serve.rs` are free to this brief too.
+
+The design: an `ask` is a real open question in the hub's state (one `Question`, its options), marked
+detached: no mod holds it, so it isn't abandoned for want of an ask (10 s idle) nor by a new copy of the mod,
+only by the session's end. It goes out as `QuestionOpened` and a `Question` notification, so the app (and an
+older app, and the TUI) shows it and answers it with `ClientMsg::Answer` as it does `AskUserQuestion`. The
+hub's `State::answer` on a detached question queues a prompt command `answer-<question id>` to the session
+("The user answered your question "<q>": <answer>") and closes the question, which withdraws the
+notification. The mod keeps its unanswered asks and posts them again after a hello (a hub restart loses
+them), dropping one when its `answer-` command arrives or the hub says it is settled.
+
+1. **Hub: detached questions** (`crates/claude-hub/src/state.rs`, `protocol.rs`, `server/mod.rs`,
+   `server/clients.rs`, `tests/serve.rs` or a new `tests/ask.rs`). `protocol.rs`: `QuestionRequest`
+   (`session_id`, `question_id`, `question`, `options: Vec<String>`) and `QuestionReply` (`known`, `status`:
+   the existing `AskStatus` as `open|answered|closed`, `error: Option<String>`). `state.rs`: `Asked.detached`;
+   `State::question(req, now)`: refuses (`bad_question`) an id not `ask-` followed by `[A-Za-z0-9-]`, 64 chars
+   at most, an empty question or one over 2000 chars, more than 3 options, an empty option or one over 100
+   chars; an open one with the same id answers `open` with no change; a settled one answers its outcome; else
+   opens it (`QuestionOpened`, the question notification); an ended session answers `closed`. The sweep's
+   idle close and `abandon_questions` on a new mod skip detached ones. `answer` on a detached question:
+   refuses `no_session` (a new `AnswerError::NoSession`) when the session has ended or doesn't run commands;
+   else `command(session, "answer-<id>", Prompt{text}, by, now)`, then closes it `Answered`. `server/mod.rs`:
+   `POST /mod/question` (unknown session: `known: false`). `clients.rs` `answer`: `publish_commands` after an
+   accepted answer. Tests: state unit tests (open, idempotent re-post, idle sweep and new mod keep it, answer
+   makes the command and withdraws the notification, a label and a typed text both accepted, ended
+   session refuses, the session's end closes it) and one through the server (`/mod/question`, a client
+   answers, `/mod/poll` returns the `answer-` prompt). Check: lint and `cargo nextest run -p claude-hub`.
+2. **Mod: the `ask` tool** (`plugins/hub/hooks/register.ts`). `mcp__hub__ask` (`question`, `options` up to
+   3), registered beside `notify`; its id `ask-<Date.now()>-<6 random hex>`; posts `/mod/question`; the
+   result says the id and that the answer arrives later as a prompt, not to wait; 404 answers "This hub has no
+   ask". `S.asks` (id to body, at most 20, dropped after 24 h) re-posted after each hello in `sendHello`;
+   dropped when the poll brings a command `answer-<id>`, or a re-post answers `answered`/`closed`.
+   `MOD_VERSION` 0.12.0. Check: I run it live (temp hub, `watch` client, haiku session): an ask shows on the
+   watch client, an answer from it reaches the session as a prompt, a hub restart re-raises an unanswered one.
+3. **Hub: watches kept** (`state.rs`, `server/mod.rs`, `server/clients.rs`). `watches.json` in the state dir
+   (atomic write as `config.rs` does): saved on a change (the `Watch` handler, and the sweep for drops).
+   Loaded at start into `State` as pending (device to sessions); `watching(device)` lists pending ones too;
+   a session's hello moves its pending watches to the real ones; `watch(.., false)` removes from both;
+   pending ones not confirmed `REMOVE_AFTER_MS` after the hub started are dropped. Tests: unit (restore,
+   promote at hello, off, expiry) and a server test (watch, stop the hub, start one on the same state dir,
+   `Watching` lists it and a turn end notifies). Check: lint, hub tests.
+4. **App, Rust side** (`crates/claude-app/src/hubs.rs`, `board.rs`, `notifications.rs`, `notifier.rs`,
+   `settings.rs`, `tests/hubs.rs`). (a) A refused answer from a notification is reposted: `answer_choice`
+   remembers question id to tag; an `AnswerResult` with `accepted: false` for it reposts the tag with the
+   reason (`Shown::repost` does nothing for a withdrawn one). (b) Quiet hours: `Held` keeps the held tags
+   (serde default; `count` kept for old files); at the window's end, when exactly one held tag still stands
+   in `Shown`, that post itself is posted instead of the count; two or more, the count as now; none, nothing.
+   (c) After a force-stop: at process start, before the first hub message is applied, the Kotlin side's
+   active tags (`NotifierPlugin.active`, step 5) are asked for and `Shown` drops posts not among them, so the
+   next snapshot posts them again. Not on Android (desktop): nothing dropped. Tests for (a) and (b) in
+   `tests/hubs.rs` or the modules; (c) a unit test of `Shown::keep_only`. Check: lint, `-p claude-app` tests.
+5. **App, Android and page** (`gen/android/.../Notices.kt`, `NotifierPlugin.kt`, `HubService.kt`,
+   `ui/app.js`, `ui/queue.js`). `NotifierPlugin.active` returns the tags of the app's active notifications
+   with id `Notices.ID`. A group per kind (`setGroup("questions"|"turns"|"notify"|"review")`) and a summary per
+   group (posted when two or more of its children stand, cancelled below that), tapping to home, or to
+   `claude-app://queue` for `review`; the service's notification in a group of its own. A link taken from a
+   notification (session or queue) leaves home under it in the history, so back goes home. Check: the APK
+   builds (`cargo tauri android build` as earlier stages did); the phone checks are mine.
+6. **Phone and live checks** (me; Note20 under `flock /tmp/note20.lock`). The good answer's run, each gap,
+   an older app (the APK from `main`) and mod 0.11.0 against the new hub. Findings below.
+7. **Notes** (me): `docs/code.md`, this brief's findings.
+
+Who builds: steps 1 to 5 write code across the hub, the mod and the app, so they go to a `coder`, one step at
+a time; steps 6 and 7 are runs and notes and stay with me.
 
 ## Findings
