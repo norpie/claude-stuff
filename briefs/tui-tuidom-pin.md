@@ -204,3 +204,10 @@ worker reviews each diff, does the audits, docs, final checks and the live run.
   36.2 s. **tuidom gap for the lead**: a `StatusBar` whose left side is empty never hides a hint (`fit` takes
   `least = min(left, left_min)` = 0), so the empty middle's `? keys` ran off at 80 columns; the TUI gives it
   a one-cell blank left with `left_min: 1`, commented.
+- 18:45 Step 7 (0418764, coder): the agents a `Tree` (`main` root, live agents under the nearest live
+  parent, a `done` node closed by default; ids `main`/agent id/`done`), marks by `TreeMark`, accent `●` for a
+  main or agent waiting on its live agents, warning only for a session waiting on the user. Hub facts and
+  project notes keyed `{index}:{text}`. `agents working` kept on one row by a zero-width joiner after the
+  space (`state_word`, used only by the sidebar fact): tuidom's wrap breaks after any whitespace grapheme,
+  U+00A0 included (`row_end` in its `text.rs`), a gap for the lead. Also new: Left on `main` folds every agent
+  (tuidom's default). 337/337, 42.1 s.
