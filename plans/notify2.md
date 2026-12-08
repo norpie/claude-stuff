@@ -51,7 +51,9 @@ Claude Code.
 
 ## Left open
 
-- From stage 3 (`briefs/done/notify2-s3-app.md`): Android groups the app's notifications once four stand and a tap on the group opens the home; a secure lock screen and the bare-process answer path not tried; an answer the hub refuses after sending isn't reposted; watches are lost when the app and hub restart together.
+- From stage 3: a secure lock screen and the bare-process answer path not tried.
+- From `briefs/done/notify2-s4-ask.md`: a refused answer's notification shows the bare reason code
+  (`no_session`); a summary can stay over a single notification after a swipe until the next post or cancel.
 
 ## Log
 
@@ -63,4 +65,5 @@ Claude Code.
 - 2026-12-04 19:53 Stage 3 started (`briefs/done/notify2-s3-app.md`).
 - 2026-12-04 20:27 Stage 3 landed (`briefs/done/notify2-s3-app.md`), exit met on the Note20: with the screen off, a question answered from its notification's button (20:14) and its reply field (20:15) reached the session within a second. Also seen: a channel per kind, terminal answers withdraw, a tap opens the session or the question and `Opened` withdraws, turn ends only when watched or phone-prompted and not while on screen, nothing twice after an app restart, an answer while the hub is down reposts with "offline", a hub restart re-sends the watch. With Do Not Disturb on, Android dropped them from the shade. 611 tests pass on `main`.
 - 2026-12-08 14:55 Switch-over started at the user's word: `claude-notify uninstall` on jupiter removed its hooks from `claude-config/settings.json` (shared with mars through this repo) and its MCP server from jupiter's user config. The nix module stays (decision 5). Still to do: the MCP server on mars, and a non-blocking `ask` in the hub's mod, which has only `notify` and `review`.
-- 2026-12-08 16:15 `ask` and the gaps left from stage 3 and from `queue` to a worker (`briefs/notify2-s4-ask.md`).
+- 2026-12-08 16:15 `ask` and the gaps left from stage 3 and from `queue` to a worker (`briefs/done/notify2-s4-ask.md`).
+- 2026-12-08 17:31 `ask` and the gaps landed (`briefs/done/notify2-s4-ask.md`), mod 0.12.0, checked on the Note20: a question with buttons while dozing, button and typed answers reaching the session as prompts; a refused answer reposted; watches kept in the hub's `watches.json`; a group per kind with the service apart, a tap on a group opening home; a held notification posted alone after quiet hours; back from a review item going home; a cleared shade or force-stop reposted. An older app and mod 0.11.0 still work. 1116 of 1118 on the rebased branch; the two claude-notify timing tests failed at load 26–32 and passed alone (129 of 129). Stage 4's exit now waits on a day with notifications only from the app.

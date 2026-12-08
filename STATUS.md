@@ -4,8 +4,7 @@
 
 ## In progress
 
-- Lead: running the workers below, started 16:15.
-- `notify2-s4-ask`: the mod's `ask` and the notification gaps (`briefs/notify2-s4-ask.md`).
+- Lead: deploying today's batch (hub, mod, TUI, usage, app).
 
 ## Next
 
@@ -16,7 +15,7 @@
 ## Milestones
 
 - `polish` the app from use: active; items 1–25 done, renamed Code Remote 12-05 (`plans/polish.md`)
-- `notify2` notifications through the app: active; stage 4 started 12-08: claude-notify off on jupiter, mars's MCP and a hub `ask` left (`plans/notify2.md`)
+- `notify2` notifications through the app: active; stage 4: claude-notify off, `ask` landed 12-08; exit after a day on the app's notifications alone (`plans/notify2.md`)
 - `global` one workflow: active; stages 1–3 and 5 done, stage 4 needs you (`plans/global.md`)
 - `usage` usage monitor: active; stage 4's backtest built, window B's at-reset numbers after 12-09 23:00Z (`plans/usage.md`)
 - `desktop` usage window: active; stage 4 from your use (`plans/desktop.md`)
