@@ -5,7 +5,7 @@
 ## In progress
 
 - Lead: today's batch waits on your deploy (queue item `deploy`).
-- `tui-tuidom-pin`: done but for the `/` menu flake (nix build fails 2 in 3); investigator on it (`briefs/tui-tuidom-pin.md`, last section), started 19:23.
+- `tui-tuidom-pin`: branch ready but for a tuidom race fix (`briefs/tui-tuidom-pin-resolve-check.patch` on the branch); waits on tuidom taking it, then pin move and 3 nix builds.
 
 ## Next
 
