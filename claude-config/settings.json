@@ -46,53 +46,8 @@
     "dataviz": "name-only",
     "claude-api": "name-only"
   },
-  "hooks": {
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "claude-notify hook",
-            "timeout": 30
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "claude-notify hook --wait",
-            "timeout": 43800,
-            "asyncRewake": true,
-            "rewakeMessage": "claude-notify: a question you asked on the user's phone was settled after your turn ended. This is from the user's phone, not a hook failure:",
-            "rewakeSummary": "answer from the phone"
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "claude-notify hook",
-            "timeout": 30
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "claude-notify hook",
-            "timeout": 30
-          }
-        ]
-      }
-    ]
+  "feedbackSurveyState": {
+    "lastShownTime": 1754326914232
   },
   "worktree": {
     "baseRef": "head"
@@ -134,8 +89,5 @@
   "autoCompactEnabled": true,
   "remoteControlAtStartup": true,
   "inputNeededNotifEnabled": true,
-  "agentPushNotifEnabled": true,
-  "feedbackSurveyState": {
-    "lastShownTime": 1754326914232
-  }
+  "agentPushNotifEnabled": true
 }

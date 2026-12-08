@@ -130,11 +130,15 @@ User's decisions (12-04):
 
 Stages and later decisions in `queue.md`.
 
-- State: active
+- State: closed 2026-12-08
 - Needs: `notify2` (stage 3: the app's notifications)
 - Optional: `tui` (a desktop view of the queue)
 - Exit: after a night of work the user clears the queue on the phone, and the next morning's lead knows from
   it what they've seen and answered without asking again.
+- Done: items stored per project in the hub, the mod's `review` tool, the app's home section with swipes, the
+  Open list, 48-hour history, answers routed to the project's lead and quiet hours. Since 12-05 the lead
+  reports through it and STATUS.md holds only milestones and work in progress; the user has cleared it from
+  the phone and the leads read back what was seen and answered.
 
 ## `git`: the session's repo, read-only, in the app
 

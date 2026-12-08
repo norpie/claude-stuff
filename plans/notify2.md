@@ -44,7 +44,7 @@ Claude Code.
 3. **App: Android notifications** (done 12-04 on the Note20). `POST_NOTIFICATIONS`, a channel per kind, a tap opening the session or the
    question, up to three answer buttons and a reply field for "Other", withdrawal. Exit: on the phone, with the
    screen off, a question answered from its notification reaches the session.
-4. **Switching over.** The hub's `notify` tool and a non-blocking `ask` cover what `claude-notify`'s MCP
+4. **Switching over** (started 12-08). The hub's `notify` tool and a non-blocking `ask` cover what `claude-notify`'s MCP
    tools did; `claude-notify` off in `~/repos/nix` for both machines. Exit: decision 1.
 
 ## Left open
@@ -60,3 +60,4 @@ Claude Code.
 - 2026-12-04 19:43 Stage 2 landed (`briefs/done/notify2-s2-hub.md`), exit met on a temp hub with `watch` and haiku sessions: questions, turn ends (watched or prompted from a device; a new one replaces the old, `Opened` withdraws), the mod's `notify` tool (mod 0.8.0); a reconnect shows nothing twice, a snapshot carries the standing ones; older apps and mod 0.7.0 still work. Choices: answering a question isn't prompting; watches are memory only; `notify` asks permission in manual mode. Stage 3 notes are in the brief's Findings.
 - 2026-12-04 19:53 Stage 3 started (`briefs/done/notify2-s3-app.md`).
 - 2026-12-04 20:27 Stage 3 landed (`briefs/done/notify2-s3-app.md`), exit met on the Note20: with the screen off, a question answered from its notification's button (20:14) and its reply field (20:15) reached the session within a second. Also seen: a channel per kind, terminal answers withdraw, a tap opens the session or the question and `Opened` withdraws, turn ends only when watched or phone-prompted and not while on screen, nothing twice after an app restart, an answer while the hub is down reposts with "offline", a hub restart re-sends the watch. With Do Not Disturb on, Android dropped them from the shade. 611 tests pass on `main`.
+- 2026-12-08 14:55 Switch-over started at the user's word: `claude-notify uninstall` on jupiter removed its hooks from `claude-config/settings.json` (shared with mars through this repo) and its MCP server from jupiter's user config. The nix module stays (decision 5). Still to do: the MCP server on mars, and a non-blocking `ask` in the hub's mod, which has only `notify` and `review`.

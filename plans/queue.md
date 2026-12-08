@@ -57,7 +57,7 @@ and Waiting on you.
 2. **App** (done). The home section with questions first and the queue after it, merged across hubs;
    swipes; the Open list; the 48-hour history; answering a decision, greyed out with a start link when its
    project has no session; quiet hours in the settings, with the one count notification at their end. Exit: checked on the Note20 against a temp hub.
-3. **Notes** (landed 12-05; exit after a night of work). LEAD.md's rules for posting to the queue; STATUS.md cut to milestones and work in
+3. **Notes** (done; exit met 12-08). LEAD.md's rules for posting to the queue; STATUS.md cut to milestones and work in
    progress. Exit: the plan's exit, after a night of work.
 
 ## Left open
@@ -73,3 +73,4 @@ and Waiting on you.
 - 2026-12-05 03:10 Stage 3's notes written on `worktree-queue-notes` (`05b36fb`), parked: they would send reports to a queue the user's hubs don't have until the deploy. At landing, STATUS.md is cut and its Finished, Problems and Waiting on you are posted as items.
 - 2026-12-05 04:25 Follow-ups landed (`briefs/done/queue-git-followups.md`), 753 tests on `main`, checked on the Note20: review notifications are the hub's with stable ids (`review-<item>-<updates>`), raised again on start for unseen decisions and problems, so a hub restart neither loses nor repeats one; the quiet-hours held count is kept in `held.json`. Open: an app older than this batch loses a review notification on a full snapshot; the first deploy changes the ids, so each standing one is posted once more; a force-stop or a cleared shade isn't reposted (any kind, older than this).
 - 2026-12-05 10:36 Hub nix build fixed (git for the tests, 9797fd6); the user tried the queue live (an answer to `logo` came back as a prompt) and answered `queue-notes`: land it. Stage 3 landed (2bdc868); STATUS.md cut to three sections, its other entries posted as items.
+- 2026-12-08 14:55 Closed at the user's word: the queue has been worked through from the phone and read back by the leads since 12-05.
