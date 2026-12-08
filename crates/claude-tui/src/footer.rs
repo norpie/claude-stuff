@@ -78,14 +78,14 @@ fn cut(text: &str, room: usize) -> String {
     out
 }
 
-/// The width of the first fact that has any text, in cells: what a footer keeps of its left side
-/// while its hints give way.
+/// What a footer keeps of its left side while its hints give way, in cells: the first fact that
+/// has any text, and a cell for the `…` `StatusBar` ends a cut left side with.
 pub fn first_fact_width(facts: &[Fact]) -> u16 {
     facts
         .iter()
         .map(fact_width)
         .find(|&w| w > 0)
-        .map_or(0, |w| u16::try_from(w).unwrap_or(u16::MAX))
+        .map_or(0, |w| u16::try_from(w + 1).unwrap_or(u16::MAX))
 }
 
 /// `hints` with the priority a `KeyHint` takes: the best ranked has the highest. `ranks` lists
@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn the_left_keeps_the_first_fact_that_has_text() {
         let facts = [Fact::new(""), Fact::new("line 1969/2160"), Fact::new("x")];
-        assert_eq!(first_fact_width(&facts), 14);
+        assert_eq!(first_fact_width(&facts), 15);
         assert_eq!(first_fact_width(&[]), 0);
     }
 }

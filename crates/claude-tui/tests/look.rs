@@ -648,4 +648,15 @@ async fn at_60_columns_the_footer_keeps_whole_hints_and_cuts_the_place() {
         "a hint cut short: {row:?}"
     );
     assert!(row.contains('\u{2026}'), "the place is not cut: {row:?}");
+    assert_first_fact_whole(&row);
+}
+
+/// The footer's first fact (`line 3/40`, `following`) is whole; only what follows it is cut.
+fn assert_first_fact_whole(row: &str) {
+    let before = row.split('\u{2026}').next().unwrap_or_default();
+    let kept = before.split(" · ").next().unwrap_or_default().trim();
+    assert!(
+        kept.ends_with(|c: char| c.is_ascii_digit()) || kept.ends_with("following"),
+        "the first fact is cut: {row:?}"
+    );
 }
