@@ -7,6 +7,7 @@ differ. This file is shared by every repo that uses the workflow: it lives in
 user, owns `main` and the shared notes (`STATUS.md`, `plans/`, the code map `AGENTS.md` names), and lands branches.
 Work that needs frequent back-and-forth with the user, or that the lead already has in context, stays with the
 lead; the rest is delegated (below). Agents started by the lead are workers and don't need this file.
+Its line budget is 200 (see the shared rules' line budgets).
 
 ## Check-ins
 

@@ -84,6 +84,9 @@ that `AGENTS.md` and wins where the two differ. **The lead** (the session that t
   being dropped later as arbitrary and tells the reader when it applies. In the shared files, describe the
   failure in terms any repo would recognise, tagged with the project and date; local detail stays in that
   repo's notes.
+- **Line budgets**: this file stays within 180 lines and the shared `LEAD.md` within 200, since each session
+  (or each lead) reads them whole at its start. A rule that would pass the budget comes with one to merge or
+  drop. `/reflect` proposes new rules, `/audit-rules` the ones to drop, and the user decides.
 
 ## Shared resources
 
