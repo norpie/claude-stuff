@@ -91,3 +91,52 @@ step 4 myself, since it is runs and captures.
 - 16:16 Step 1 (6558d37, coder): tool name and run text `--chart-2` (an ok `✓` too), agent tags and cards `--chart-5` bold, a background notice's summary `--chart-3`; a subagent report's summary stays plain. Unit test `each_kind_of_row_has_its_own_colour`, headless `session::a_reply_a_tool_a_subagent_and_a_background_notice_are_four_colours` (120 columns). claude-tui 328/328, lint clean.
 - 16:18 Step 2 (4aecc84, coder): `State::Agents` (own turn idle, an agent busy), word `agents working`, `Mark::AgentSpinner` the braille frames in `--muted-foreground` (a copy of tuidom's frames and 80 ms; its `Spinner` has no colour prop and doesn't export them). `agents_ui.rs` untouched. Headless test in `tests/board.rs`: own-turn and agents-only marks differ in foreground. claude-tui 329/329, lint clean.
 - 16:22 Step 3 (5f59362, coder): `machine_tags` and `Tag` in `side_ui.rs`, tags right-aligned in the widest tag's cells, the name gets `INNER - 5 - width - 1` (19 with one letter, 18 with two; was ~13), hub fact lines prefixed with the coloured tag, none with one hub. Unit test `a_tag_is_a_letter_then_two_then_a_place`; headless `board::a_long_name_keeps_nearly_the_whole_row_and_each_machines_tag_has_its_colour` (80 and 120). claude-tui 331/331, lint clean.
+- 16:25 Step 4, real run (debug build of 5f59362): two temp hubs (`claude-hub serve`, machines
+  `alpha` on 127.0.0.1:47911 and `beta` on :47912, state in `/tmp/tui-s7-run/{a,b}`), four sessions posted
+  through their mod sockets (`/tmp/tui-s7-run/populate.sh`, names from `custom-title` lines in fake
+  transcript files), a device `tui-s7` paired into `/tmp/tui-s7-run/tui`, the TUI in a private tmux server
+  `-L tui-s7`. No real hub, session or the `claude-hub` tmux session touched. Captures, with colour, in
+  `/tmp/tui-s7-run/cap/` (`*.ansi` for `cat` in a terminal, `*.txt` plain). The list with two hubs, 120
+  columns (`01`):
+
+  ```
+  A alpha connected
+  B beta connected
+
+   ▾ claude  3
+  ┃  ● Stage seven colours A
+     ⠇ Agents only, lead … A
+     ● A very long sessio… B
+   ▾ tandem  1
+     ⠇ Own turn running    B
+  ```
+
+  `A` is drawn in `--chart-2` (rgb 0,173,228), `B` in `--chart-3` (55,198,149); the agents-only spinner in
+  `--muted-foreground` (152,151,159), the own turn's in `--primary` (162,119,255). The same at 80 (`03`).
+  The transcript (`02`), 120 columns:
+
+  ```
+   I'll start a worker for it and keep an eye on the build.        <- foreground (222)
+   ✓ SendMessage  Step 2                                             <- ✓ and name blue, target plain
+   worker · Frame gen wiring to screen ✓ Agent                       <- tag pink (244,147,253), bold
+   "Frame gen" is waiting for a reply
+   ✓ Background command "cargo build" completed (exit code 0)        <- teal, both wrapped rows
+   ▸ 2 tool calls · Bash ×1 · Read ×1                                <- blue
+  ```
+
+  The agents-only session open (`04`): the sidebar's facts read `claude · main · alpha · agents working`,
+  wrapped inside the state (`agents` / `working` on two rows) at the 30-cell sidebar. Left as it is: the
+  fact line wraps by word and a shorter word would still wrap there. The TUI log had no warning or error.
+  The temp sessions went `away` after a few minutes without a mod polling; a second hello brought them
+  back for capture `04`.
+- Cleanup: tmux server `-L tui-s7` killed, both temp hubs stopped by PID (425832, 425833), their state and
+  the TUI's credentials deleted; captures and scripts kept in `/tmp/tui-s7-run/`. `ps` shows nothing from
+  the run.
+- Not done here (outside this brief's files): `docs/code.md` for `State::Agents`, `Mark::AgentSpinner`,
+  `machine_tags` and the kind colours in `render.rs`; `plans/tui.md` stage 7 item 1 and the two Left open
+  lines (name room, merged busy state) to close. `agents_ui.rs` still marks main with live agents and no
+  turn by a `--warning` dot, which the session list uses for "waiting on you".
+- 16:45 Final checks at bc91fba's code: lint clean. Workspace nextest: first run failed two claude-notify
+  tests (`ask::answer_waits_for_a_reply`, `wait::nothing_open_ends_at_once`, timing ones) and stopped;
+  claude-notify alone then passed 129/129, and a second full run passed 1097/1097. This branch doesn't touch
+  claude-notify; the two look like timing flakes under load, for the lead.
