@@ -278,7 +278,7 @@ worker reviews each diff, does the audits, docs, final checks and the live run.
 - 19:22 Fix after the live run (ae28cfc): agent labels cut to the tree's room with `…` again (the coder's
   step 7 had dropped the width; the tree clips without one). Unit test, claude-tui 338/338.
 
-## Investigator's brief: the `/` menu's `Suggestions` flake (open, stops this brief)
+## Investigator's brief: the `/` menu's `Suggestions` flake (cause found: a tuidom race; fix waits on the pin)
 
 **Symptom.** Tests that open the `/` menu fail now and then, and the nix package build fails on them: two of
 three `nix build .#claude-tui` runs at this branch's code failed in the check phase (`/tmp/tuipin/nix.txt`:
@@ -426,6 +426,17 @@ outputs in `/tmp/flake-out/`.
   but has the other slash-menu tests that failed here (`enter_completes…`, `down_then_enter…`,
   `the_slash_menu_filters…`, `the_menu_ranks…`, `look`'s two). With the mechanism absent from 2c0c79d's
   runtime, the cause is the new pin, not this branch's TUI code.
+- 20:04 **`nix build .#claude-tui` with the patch: 3 of 3 passed; without it: 1 of 3 failed.** A real
+  nix build can't reach a path outside its source, so in the throwaway checkout `/tmp/flake-fix` the
+  patched tuidom was copied to `crates/zz-tuidom` (excluded from the workspace), the `[patch]` pointed
+  there, `outputHashes` emptied (importCargoLock refuses a hash for a git dependency the lock no longer
+  has) and all of it staged, never committed. Each build was forced fresh by a throwaway `probeRunId`
+  attribute in `nix/claude-tui.nix`. Patched builds 1–3 (19:54–20:01) passed, the log showing tuidom
+  compiled from `crates/zz-tuidom`. Unpatched, the branch's own code with only the run id added,
+  built at the same time: builds 1 and 2 passed, build 3 failed
+  `prompts down_then_enter_runs_the_second_command_and_the_box_keeps_the_keyboard` in mode 1 (the menu
+  open over `/p` with `No matches`; `/tmp/flake-out/nixbase-3.txt`). With the worker's two failures in
+  three, unpatched builds have failed 3 times in 6, patched 0 in 3.
 
 **For the tuidom session, through the lead** (patch: `briefs/tui-tuidom-pin-resolve-check.patch`, against
 9b5058a, two files). `resolve_check` (`tuidom-ui/src/runtime/mod.rs`) can lose a write made on another
@@ -446,3 +457,18 @@ doesn't reach it: two threads reading one stale derived at once. `ensure_fresh` 
 before computing, so the second thread takes the old value as fresh, and a derived reading it there
 keeps that value (`mark_subscribers_changed` skips it as `Clean`). It needs deriveds read off the
 event task.
+
+**Where it stands** (20:05). The flake is tuidom's, from 9b5058a's `resolve_check`, and it isn't only a
+test flake: the app's event task and its hub tasks run on different threads of Tokio's multi-thread
+runtime, so a view can keep a stale value there too. Confidence is high: a deterministic tuidom test
+shows the loss and the fix; widened, the TUI fails every run without the fix and never with it at the
+same hit count; the probe's signature was printed by the natural failure; the old pin passed 40 of 40.
+The weakest link is mode 2's exact chain, read from the code rather than traced. Next, for the lead:
+pass the patch to the tuidom session; when it lands, move the three pins to that commit, update the
+hash in `nix/cargo-lock.nix`, and run `nix build .#claude-tui` three times. A TUI-side stopgap was
+weighed and not made: the hub's writes could go through a signal only one effect reads, which then
+sets `revision` on the event task, but it covers only the writers routed that way (the board's, the
+store's), and a write made inside an effect would no longer show to a read later in that effect. Until
+the pin moves, this branch's package build fails about one time in two. Scratch left in `/tmp`:
+`tuidom-probe` (9b5058a plus the patch), `tuidom-widen` (the switches), `tuidom-unit` (the patch and
+its test, where tuidom's tests ran), the scripts in `flake-scripts/` and outputs in `flake-out/`.
