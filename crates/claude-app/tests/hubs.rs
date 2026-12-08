@@ -1258,6 +1258,39 @@ async fn a_question_is_posted_with_buttons_and_answered_from_it() {
     hub.handle.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_the_hub_refuses_puts_the_notification_back_with_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
+    let hubs = Hubs::new(dir.path().join("app"), "test".into());
+    hubs.pair(&payload(&hub).await).await.unwrap();
+    let hub_id = hub.handle.hub_id.clone();
+    wait_for(&hubs, "connected", connected).await;
+    // This session doesn't run commands, so the hub can't take an answer to a detached question.
+    post(&hub.socket, "/mod/hello", hello("s1")).await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+    let reply = post(
+        &hub.socket,
+        "/mod/question",
+        json!({"session_id": "s1", "question_id": "ask-1-abc", "question": "Ship it?",
+               "options": ["Yes", "No"]}),
+    )
+    .await;
+    assert_eq!(reply["status"], "open");
+    let changes = wait_changes(&hubs, "the question's post", |c| !posts(c).is_empty()).await;
+    let tag = posts(&changes)[0].tag.clone();
+    assert_eq!(posts(&changes)[0].buttons, ["Yes", "No"]);
+
+    hubs.answer_choice(&hub_id, "s1", "ask-1-abc", Choice::Label("Yes".into()))
+        .unwrap();
+    let changes = wait_changes(&hubs, "the repost", |c| !posts(c).is_empty()).await;
+    let p = posts(&changes)[0];
+    assert_eq!(p.tag, tag);
+    assert_eq!(p.error.as_deref(), Some("no_session"));
+    assert!(cancels(&changes).is_empty());
+    hub.handle.stop().await;
+}
+
 fn queue_hello(id: &str, remote: &str) -> Value {
     json!({"session_id": id, "cwd": "/work/project", "repo_root": "/work/project",
            "repo_remote": remote, "branch": "main", "mod_version": "0.1.0", "started_ms": 1,
@@ -1472,9 +1505,31 @@ async fn review_notifications_post_and_quiet_hours_hold_them() {
     assert_eq!(posted, [("notify", "after")]);
     wait_for(&hubs, "two unseen", |v| v.queue.unseen.len() == 2).await;
 
-    // At the end one notification counts what is still unseen, once.
+    // At the end the one held notification is posted itself, once.
     hubs.quiet_tick(at(5, 59));
     assert!(hubs.take_notification_changes().is_empty());
+    hubs.quiet_tick(at(6, 0));
+    let changes = hubs.take_notification_changes();
+    let [Change::Post(lone)] = changes.as_slice() else {
+        panic!("{changes:#?}");
+    };
+    assert_eq!(lone.kind, "review");
+    assert!(
+        lone.link
+            .starts_with(&format!("claude-app://queue/{hub_id}/"))
+    );
+    assert_ne!(lone.link, format!("claude-app://queue/{hub_id}/{p1}"));
+    assert!(lone.at_ms > 0);
+    hubs.quiet_tick(at(6, 1));
+    assert!(hubs.take_notification_changes().is_empty());
+
+    // Two held ones are counted in one notification, which opening the queue takes down.
+    hubs.set_clock(Some(at(23, 0)));
+    post_item(&hub, "s1", "p3", "problem").await;
+    post_item(&hub, "s1", "p4", "problem").await;
+    wait_for(&hubs, "four unseen", |v| v.queue.unseen.len() == 4).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(posts(&hubs.take_notification_changes()).is_empty());
     hubs.quiet_tick(at(6, 0));
     let changes = hubs.take_notification_changes();
     let [Change::Post(count)] = changes.as_slice() else {
@@ -1482,13 +1537,9 @@ async fn review_notifications_post_and_quiet_hours_hold_them() {
     };
     assert_eq!(count.tag, "queue/quiet");
     assert_eq!(count.kind, "review");
-    assert_eq!(count.title, "2 items to review");
+    assert_eq!(count.title, "4 items to review");
     assert_eq!(count.link, "claude-app://queue");
     assert!(count.at_ms > 0);
-    hubs.quiet_tick(at(6, 1));
-    assert!(hubs.take_notification_changes().is_empty());
-
-    // Opening the queue takes it down.
     hubs.queue_opened(5_000_000);
     assert_eq!(cancels(&hubs.take_notification_changes()), ["queue/quiet"]);
     hub.handle.stop().await;
@@ -1553,8 +1604,8 @@ async fn a_held_count_survives_an_app_restart_and_waits_for_the_queue() {
     let [Change::Post(count)] = changes.as_slice() else {
         panic!("{changes:#?}");
     };
-    assert_eq!(count.tag, "queue/quiet");
-    assert_eq!(count.title, "1 item to review");
+    assert_eq!(count.kind, "review");
+    assert!(count.link.starts_with("claude-app://queue/"));
     hub.handle.stop().await;
 }
 

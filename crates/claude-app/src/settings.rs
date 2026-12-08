@@ -95,12 +95,18 @@ impl Settings {
     }
 }
 
+/// Held tags remembered.
+const HELD_TAGS_KEPT: usize = 200;
+
 /// Review notifications held back by the quiet hours. Kept in `held.json` beside the settings, so
 /// a restart during the night keeps the count.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Held {
     count: usize,
     inside: bool,
+    /// The tags held, most recent last; empty in a file an older app wrote.
+    #[serde(default)]
+    tags: Vec<String>,
     #[serde(skip)]
     path: Option<PathBuf>,
 }
@@ -129,21 +135,38 @@ impl Held {
     }
 
     /// A review notification arrived at `minute`: true (and counted) when the quiet hours hold it.
-    pub fn hold(&mut self, quiet: &Quiet, minute: u32) -> bool {
+    pub fn hold(&mut self, quiet: &Quiet, minute: u32, tag: &str) -> bool {
         if !quiet.contains(minute) {
             return false;
         }
         self.count += 1;
         self.inside = true;
+        self.tags.push(tag.to_string());
+        if self.tags.len() > HELD_TAGS_KEPT {
+            self.tags.remove(0);
+        }
         self.save();
         true
     }
 
-    /// The once-a-minute check. The first tick outside the window after one inside returns the
-    /// post that counts `unseen` items, when something was held and `unseen > 0`; either way the
-    /// held count is reset. `unseen` is `None` while no hub's queue has arrived: the state is left
+    /// The tags held and not yet posted.
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
+
+    /// The once-a-minute check. The first tick outside the window after one inside returns what
+    /// to post, then resets the held count. `standing` finds the post of a held tag still shown.
+    /// When tags were kept: none still standing posts nothing, exactly one posts that notification
+    /// itself, more post the count of `unseen` items (when `unseen > 0`). Without tags (a file an
+    /// older app wrote) the count is posted when something was held and `unseen > 0`. `unseen` is `None` while no hub's queue has arrived: the state is left
     /// alone, so a restart after the window doesn't spend the count on an empty queue.
-    pub fn tick(&mut self, quiet: &Quiet, minute: u32, unseen: Option<usize>) -> Option<Post> {
+    pub fn tick(
+        &mut self,
+        quiet: &Quiet,
+        minute: u32,
+        unseen: Option<usize>,
+        standing: &dyn Fn(&str) -> Option<Post>,
+    ) -> Option<Post> {
         let unseen = unseen?;
         if quiet.contains(minute) {
             if !self.inside {
@@ -157,8 +180,17 @@ impl Held {
         }
         self.inside = false;
         let held = std::mem::take(&mut self.count);
+        let tags = std::mem::take(&mut self.tags);
         self.save();
-        (held > 0 && unseen > 0).then(|| count_post(unseen))
+        if tags.is_empty() {
+            return (held > 0 && unseen > 0).then(|| count_post(unseen));
+        }
+        let mut alive: Vec<Post> = tags.iter().filter_map(|t| standing(t)).collect();
+        match alive.len() {
+            0 => None,
+            1 => alive.pop(),
+            _ => (unseen > 0).then(|| count_post(unseen)),
+        }
     }
 }
 
@@ -168,6 +200,12 @@ mod tests {
 
     fn quiet(on: bool, start: &str, end: &str) -> Quiet {
         Quiet::new(on, start, end).unwrap()
+    }
+
+    fn stands(tag: &str) -> Option<Post> {
+        let mut post = count_post(1);
+        post.tag = tag.into();
+        Some(post)
     }
 
     fn at(h: u32, m: u32) -> u32 {
@@ -241,9 +279,9 @@ mod tests {
     fn holding_counts_only_inside() {
         let q = quiet(true, "22:00", "06:00");
         let mut held = Held::default();
-        assert!(!held.hold(&q, at(12, 0)));
-        assert!(held.hold(&q, at(23, 0)));
-        assert!(held.hold(&q, at(3, 0)));
+        assert!(!held.hold(&q, at(12, 0), "h/a"));
+        assert!(held.hold(&q, at(23, 0), "h/a"));
+        assert!(held.hold(&q, at(3, 0), "h/a"));
         assert_eq!(held.count, 2);
     }
 
@@ -251,14 +289,15 @@ mod tests {
     fn the_count_posts_once_at_the_end() {
         let q = quiet(true, "22:00", "06:00");
         let mut held = Held::default();
-        assert!(held.hold(&q, at(23, 0)));
-        assert!(held.tick(&q, at(5, 59), Some(4)).is_none());
-        let post = held.tick(&q, at(6, 0), Some(4)).unwrap();
+        assert!(held.hold(&q, at(23, 0), "h/a"));
+        assert!(held.hold(&q, at(23, 5), "h/b"));
+        assert!(held.tick(&q, at(5, 59), Some(4), &stands).is_none());
+        let post = held.tick(&q, at(6, 0), Some(4), &stands).unwrap();
         assert_eq!(post.tag, "queue/quiet");
         assert_eq!(post.kind, "review");
         assert_eq!(post.title, "4 items to review");
         assert_eq!(post.link, "claude-app://queue");
-        assert!(held.tick(&q, at(6, 1), Some(4)).is_none());
+        assert!(held.tick(&q, at(6, 1), Some(4), &stands).is_none());
         assert_eq!(held.count, 0);
         assert_eq!(count_post(1).title, "1 item to review");
     }
@@ -267,13 +306,14 @@ mod tests {
     fn no_count_without_held_or_unseen() {
         let q = quiet(true, "22:00", "06:00");
         let mut held = Held::default();
-        assert!(held.tick(&q, at(23, 0), Some(3)).is_none());
-        assert!(held.tick(&q, at(6, 0), Some(3)).is_none());
+        assert!(held.tick(&q, at(23, 0), Some(3), &stands).is_none());
+        assert!(held.tick(&q, at(6, 0), Some(3), &stands).is_none());
 
-        assert!(held.hold(&q, at(23, 0)));
-        assert!(held.tick(&q, at(6, 0), Some(0)).is_none());
+        assert!(held.hold(&q, at(23, 0), "h/a"));
+        assert!(held.hold(&q, at(23, 5), "h/b"));
+        assert!(held.tick(&q, at(6, 0), Some(0), &stands).is_none());
         assert_eq!(held.count, 0);
-        assert!(held.tick(&q, at(6, 1), Some(3)).is_none());
+        assert!(held.tick(&q, at(6, 1), Some(3), &stands).is_none());
     }
 
     #[test]
@@ -282,11 +322,12 @@ mod tests {
         let path = dir.path().join("held.json");
         let q = quiet(true, "22:00", "06:00");
         let mut held = Held::load(&path);
-        assert!(held.hold(&q, at(23, 0)));
-        assert!(held.hold(&q, at(1, 0)));
+        assert!(held.hold(&q, at(23, 0), "h/a"));
+        assert!(held.hold(&q, at(1, 0), "h/b"));
         let mut held = Held::load(&path);
         assert_eq!((held.count, held.inside), (2, true));
-        assert!(held.tick(&q, at(6, 0), Some(2)).is_some());
+        assert_eq!(held.tags(), ["h/a", "h/b"]);
+        assert!(held.tick(&q, at(6, 0), Some(2), &stands).is_some());
         let held = Held::load(&path);
         assert_eq!((held.count, held.inside), (0, false));
         std::fs::write(&path, b"{nope").unwrap();
@@ -297,18 +338,45 @@ mod tests {
     fn a_tick_without_a_queue_changes_nothing() {
         let q = quiet(true, "22:00", "06:00");
         let mut held = Held::default();
-        assert!(held.hold(&q, at(23, 0)));
-        assert!(held.tick(&q, at(6, 0), None).is_none());
+        assert!(held.hold(&q, at(23, 0), "h/a"));
+        assert!(held.tick(&q, at(6, 0), None, &stands).is_none());
         assert_eq!((held.count, held.inside), (1, true));
-        assert!(held.tick(&q, at(6, 1), Some(3)).is_some());
+        assert!(held.tick(&q, at(6, 1), Some(3), &stands).is_some());
     }
 
     #[test]
     fn turning_the_hours_off_ends_them() {
         let q = quiet(true, "22:00", "06:00");
         let mut held = Held::default();
-        assert!(held.hold(&q, at(23, 0)));
+        assert!(held.hold(&q, at(23, 0), "h/a"));
+        assert!(held.hold(&q, at(23, 1), "h/b"));
         let off = quiet(false, "22:00", "06:00");
-        assert!(held.tick(&off, at(23, 1), Some(2)).is_some());
+        assert!(held.tick(&off, at(23, 1), Some(2), &stands).is_some());
+    }
+
+    #[test]
+    fn a_lone_held_post_is_posted_itself_and_gone_ones_do_not_count() {
+        let q = quiet(true, "22:00", "06:00");
+        let only = |t: &str| (t == "h/b").then(|| stands(t).unwrap());
+        let mut held = Held::default();
+        assert!(held.hold(&q, at(23, 0), "h/a"));
+        assert!(held.hold(&q, at(23, 5), "h/b"));
+        let post = held.tick(&q, at(6, 0), Some(5), &only).unwrap();
+        assert_eq!(post.tag, "h/b");
+        assert!(held.tags().is_empty());
+
+        assert!(held.hold(&q, at(23, 0), "h/a"));
+        assert!(held.tick(&q, at(6, 0), Some(5), &|_| None).is_none());
+    }
+
+    #[test]
+    fn a_file_without_tags_still_posts_the_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("held.json");
+        std::fs::write(&path, br#"{"count":1,"inside":true}"#).unwrap();
+        let q = quiet(true, "22:00", "06:00");
+        let mut held = Held::load(&path);
+        let post = held.tick(&q, at(6, 0), Some(3), &|_| None).unwrap();
+        assert_eq!(post.tag, "queue/quiet");
     }
 }

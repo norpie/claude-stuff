@@ -403,6 +403,10 @@ pub fn run() {
             listen_for_links(app)?;
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
+                // A force-stop or a cleared shade leaves posts recorded that Android no longer shows.
+                if let Some(active) = notifier::active(&handle).await {
+                    hubs.keep_only_active(&active);
+                }
                 for error in hubs.start_saved() {
                     keepalive::log(&format!("skipped saved hub: {error}"));
                 }

@@ -22,7 +22,7 @@ use tokio::task::JoinHandle;
 
 use crate::board::{self, HubBoard, HubKey, InboxItem, OlderAsk, SessionView, TranscriptHead};
 use crate::git::{GitDiffView, GitLogView, Graph, parse_diff};
-use crate::notifications::{Change, QUIET_TAG, Shown};
+use crate::notifications::{Change, QUIET_TAG, Shown, tag_of};
 use crate::queue::{self, HubQueue, QueueSource, QueueView};
 use crate::settings::{Held, Quiet, Settings};
 use crate::starts::{StartView, Starts, Waiting, Want};
@@ -213,6 +213,8 @@ pub struct Hubs {
     command_counter: AtomicU64,
     settings: Mutex<Settings>,
     held: Mutex<Held>,
+    /// Notification answers sent and not yet settled: (hub id, question id) to the tag.
+    answering: Mutex<BTreeMap<(String, String), String>>,
     /// A minute of the day standing in for the clock, for tests.
     clock: Mutex<Option<u32>>,
     /// When `QueueOpened` was last sent, to send it at most once a minute.
@@ -250,6 +252,7 @@ impl Hubs {
             command_counter: AtomicU64::new(0),
             settings: Mutex::new(settings),
             held: Mutex::new(held),
+            answering: Mutex::new(BTreeMap::new()),
             clock: Mutex::new(None),
             opened_sent_ms: Mutex::new(None),
             quiet_standing: AtomicBool::new(false),
@@ -415,14 +418,20 @@ impl Hubs {
             .any(|h| h.queue.loaded());
         let unseen = loaded.then(|| self.view().queue.unseen.len());
         let quiet = self.settings().quiet;
-        let post = self
-            .held
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .tick(&quiet, minute, unseen);
+        let post = {
+            let shown = self.shown();
+            self.held.lock().unwrap_or_else(|e| e.into_inner()).tick(
+                &quiet,
+                minute,
+                unseen,
+                &|tag| shown.post_of_tag(tag),
+            )
+        };
         if let Some(mut post) = post {
             post.at_ms = now_ms();
-            self.quiet_standing.store(true, Ordering::Relaxed);
+            if post.tag == QUIET_TAG {
+                self.quiet_standing.store(true, Ordering::Relaxed);
+            }
             self.queue_changes(vec![Change::Post(post)]);
         }
     }
@@ -556,12 +565,55 @@ impl Hubs {
             question.question.clone()
         };
         let (Choice::Label(answer) | Choice::Text(answer)) = choice;
-        self.answer(
+        let key = (hub_id.to_string(), question_id.to_string());
+        let tag = self.shown().tag_of_question(hub_id, question_id);
+        if let Some(tag) = tag {
+            self.answering
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key.clone(), tag);
+        }
+        let sent = self.answer(
             hub_id,
             session_id,
             question_id,
             Answers::from([(text, answer)]),
-        )
+        );
+        if sent.is_err() {
+            self.answering
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&key);
+        }
+        sent
+    }
+
+    /// The hub's verdict on an answer given from a notification: a refused one puts the
+    /// notification back with the reason.
+    fn answer_settled(&self, hub_id: &str, question_id: &str, accepted: bool, reason: &str) {
+        let tag = self
+            .answering
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&(hub_id.to_string(), question_id.to_string()));
+        if let (Some(tag), false) = (tag, accepted) {
+            self.repost(&tag, reason);
+        }
+    }
+
+    /// Drops the shown posts Android no longer has (`active`: the tags it shows), except those the
+    /// quiet hours are holding.
+    pub fn keep_only_active(&self, active: &[String]) {
+        let held = self
+            .held
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .tags()
+            .to_vec();
+        let dropped = self.shown().keep_only(active, &held);
+        if dropped > 0 {
+            crate::keepalive::log(&format!("{dropped} notifications are gone from Android"));
+        }
     }
 
     /// Starts or stops watching a session: its turn ends notify this device while watched.
@@ -1467,16 +1519,27 @@ impl Hubs {
                     }
                     hub.run_id = Some(info.run_id.clone());
                 }
+                if let ServerMsg::AnswerResult {
+                    question_id,
+                    accepted,
+                    reason,
+                    ..
+                } = &msg
+                {
+                    let why = reason.as_deref().unwrap_or("refused");
+                    self.answer_settled(hub_id, question_id, *accepted, why);
+                }
                 let queue_changed = hub.queue.apply(&msg);
                 let minute = self.minute();
                 let quiet = self.settings().quiet;
                 let applied =
                     self.shown()
-                        .apply(hub_id, &hub.machine, &msg, looking.as_deref(), &mut |_| {
-                            self.held
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .hold(&quiet, minute)
+                        .apply(hub_id, &hub.machine, &msg, looking.as_deref(), &mut |n| {
+                            self.held.lock().unwrap_or_else(|e| e.into_inner()).hold(
+                                &quiet,
+                                minute,
+                                &tag_of(hub_id, &n.id),
+                            )
                         });
                 for session_id in applied.opened {
                     let _ = hub.outbox.send(ClientMsg::Opened { session_id });

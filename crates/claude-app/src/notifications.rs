@@ -232,6 +232,33 @@ impl Shown {
         gone
     }
 
+    /// The shown post of `tag`.
+    pub fn post_of_tag(&self, tag: &str) -> Option<Post> {
+        self.posts.iter().find(|p| p.tag == tag).cloned()
+    }
+
+    /// The tag of the shown notification of a question on a hub.
+    pub fn tag_of_question(&self, hub_id: &str, question_id: &str) -> Option<String> {
+        self.posts
+            .iter()
+            .find(|p| p.hub_id == hub_id && p.question_id.as_deref() == Some(question_id))
+            .map(|p| p.tag.clone())
+    }
+
+    /// Forgets the posts whose tag is in neither `active` (what Android still shows) nor `held`
+    /// (held back by the quiet hours, never posted), so the next snapshot posts them again.
+    /// Returns how many were dropped.
+    pub fn keep_only(&mut self, active: &[String], held: &[String]) -> usize {
+        let before = self.posts.len();
+        self.posts
+            .retain(|p| active.contains(&p.tag) || held.contains(&p.tag));
+        let dropped = before - self.posts.len();
+        if dropped > 0 {
+            self.save();
+        }
+        dropped
+    }
+
     /// The shown notification again, with `error` as its sub text, after an answer that failed.
     pub fn repost(&mut self, tag: &str, error: &str) -> Option<Change> {
         let post = self.posts.iter_mut().find(|p| p.tag == tag)?;
@@ -711,6 +738,45 @@ mod tests {
         assert_eq!(p.error.as_deref(), Some("offline"));
         assert_eq!(p.buttons, ["a"]);
         assert!(s.repost("h/zzz", "x").is_none());
+    }
+
+    #[test]
+    fn keep_only_drops_posts_android_no_longer_shows() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = shown(dir.path());
+        for id in ["a", "b", "c"] {
+            let msg = event(Event::Notification(note(id, "s", NotificationKind::Turn)));
+            s.apply("h", "m", &msg, None, &mut |_| false);
+        }
+        let tags = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(s.keep_only(&tags(&["h/a"]), &tags(&["h/c"])), 1);
+        assert!(s.contains("h/a") && !s.contains("h/b") && s.contains("h/c"));
+        assert_eq!(shown(dir.path()).len(), 2);
+        // The next snapshot posts the dropped one again.
+        let snap = snapshot(vec![session(
+            "s",
+            vec![
+                note("a", "s", NotificationKind::Turn),
+                note("b", "s", NotificationKind::Turn),
+                note("c", "s", NotificationKind::Turn),
+            ],
+        )]);
+        assert_eq!(
+            posted(&s.apply("h", "m", &snap, None, &mut |_| false)),
+            ["h/b"]
+        );
+        assert_eq!(s.keep_only(&tags(&["h/a", "h/b"]), &[]), 1);
+    }
+
+    #[test]
+    fn a_question_is_found_by_its_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = shown(dir.path());
+        let msg = event(Event::Notification(question("n", "s", &["a"], false)));
+        s.apply("h", "m", &msg, None, &mut |_| false);
+        assert_eq!(s.tag_of_question("h", "q-n").as_deref(), Some("h/n"));
+        assert_eq!(s.tag_of_question("g", "q-n"), None);
+        assert_eq!(s.post_of_tag("h/n").unwrap().notification_id, "n");
     }
 
     #[test]

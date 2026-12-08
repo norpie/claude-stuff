@@ -34,6 +34,18 @@ pub async fn show<R: Runtime>(app: &AppHandle<R>, changes: Vec<Change>) {
     }
 }
 
+/// The tags of the notifications Android shows for the app: `None` on the desktop, or when the
+/// plugin can't say.
+pub async fn active<R: Runtime>(app: &AppHandle<R>) -> Option<Vec<String>> {
+    #[cfg(target_os = "android")]
+    return android::active(app).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        None
+    }
+}
+
 /// Opens a web link in the browser; the desktop only logs it.
 pub async fn open_url<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<(), String> {
     log(&format!("open {url}"));
@@ -130,6 +142,26 @@ mod android {
                     log(&format!("answer from {tag} failed: {error}"));
                     hubs.repost(&tag, &error);
                 }
+            }
+        }
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Active {
+        tags: Vec<String>,
+    }
+
+    pub async fn active<R: Runtime>(app: &AppHandle<R>) -> Option<Vec<String>> {
+        let notifier = app.try_state::<Notifier<R>>()?;
+        match notifier
+            .0
+            .run_mobile_plugin_async::<Active>("active", serde_json::json!({}))
+            .await
+        {
+            Ok(active) => Some(active.tags),
+            Err(e) => {
+                log(&format!("notification active failed: {e}"));
+                None
             }
         }
     }
