@@ -40,6 +40,55 @@ one turns out not to be a bug. Lint and tests pass.
 
 ## Steps
 
-<The worker's spec, before any code.>
+1. **Item 1, the Fable share (a test only; the cause is the daemon's old scale, see Findings).**
+   `crates/claude-usage/tests/spend.rs`: a test with a state shaped like the live one of 12-08 (all-models
+   scale 0.0233, Fable scale 0.0482, Fable factor 1.98, the fixture's windows): one Fable-only file's scoped
+   share divided by its all-models share equals the ratio of the two scales (2.07), and the scoped share is
+   its weighted dollars times the Fable scale. Build the `State` from the fixture's `state.json` with those
+   fields replaced (as the existing tests do), no new fixture file unless needed. Check: the test passes.
+2. **Item 2, tiny figures.** `crates/claude-hub/src/server/spend.rs`: `round` keeps three significant
+   figures instead of three decimals (0 and non-finite values unchanged), so a share under 0.001 % is sent
+   as itself; its doc comment says so. A unit test: 0.000432 → 0.000432, 6.5432 → 6.54, 0.0 → 0.0, and a
+   spend whose all-models figure is under 0.001 % comes out above 0 from `convert`. Display:
+   `crates/claude-app/ui/agents.js` `fmtShare` and `crates/claude-tui/src/usage_text.rs` `share_text`: 0 (or
+   less) shows `0%`, above 0 and under 0.001 `<0.001%`, the rest as now; fix the comment in `agents.js` that
+   says the hub sends 0; the TUI test `share_text(0.0)` becomes `0%`. Check: hub and TUI tests pass,
+   `node --check crates/claude-app/ui/agents.js`.
+3. **Item 3, ended sessions.** `crates/claude-hub/src/server/spend.rs`: an ended session is read on every
+   tick until `SETTLE` (60 s) after the first tick that saw it ended, then settled; a session that is live
+   again (resumed under the same id) is read again (today `settled` never clears). `tick` keeps its
+   signature and calls a `tick_at(now: Instant, ...)` the tests drive. Tests: (a) ended target read, a line
+   appended, a tick 10 s later counts it; (b) a tick past `SETTLE` settles it, a line appended after that is
+   not counted; (c) the same target live again counts it. Write (a) first and see it fail on the current
+   code (record that in Findings). Check: hub tests pass.
+4. **Item 4, `usage_by_project`'s default `from`.** `crates/claude-usage/src/mcp.rs`: `window_start` rounds
+   to the minute as `spend.rs` `minute` does (`round(Unit::Minute)`), so a reset at `23:00:00.155` gives
+   `from` `23:00:00`. A unit test in `mcp.rs` (`#[cfg(test)]`): a `Limit` with `resets_at`
+   `2026-12-09T23:00:00.155Z` gives `2026-12-02T23:00:00Z`, and one at `22:59:59.747Z` the same. Check:
+   usage tests pass (the `tests/mcp.rs` figures unchanged).
+5. **Lint and the full tests** (me), then the findings and code map line if anything moved.
+
+Built by a `coder`: four steps write code (the rule for three or more), each small and specified above; I
+review each diff and do the runs.
 
 ## Findings
+
+- 16:14 **Item 1, the cause: the daemon's Fable scale on 12-04, not `spend.rs`.** The temp hub of stage 2
+  read `/tmp/spend-s2/usage/state.json` (copied 12-04 19:29Z): `weekly_all` scale 0.01883,
+  `weekly_scoped:Fable` scale 0.000378 with `elsewhere` 20.8 of its 21 %, i.e. the calibration had put
+  nearly all of the Fable limit down to usage elsewhere and walked the scale to about a fiftieth. With that
+  state, `Rates::spend` gives the agent (`watch.log` line 171) 0.005 % all and about 0.0001 % Fable, which
+  is what was seen. `forecast_db` on a copy of that day's `usage.db` (`/tmp/spend-s2/usage/usage.db`) at
+  2026-12-04T19:29:36Z: the code before `f312d88` (`fix(usage): fit later elsewhere stretches with their own
+  offset`, landed 12-04 20:54, ten minutes after the stage-2 check) gives Fable 1 % = $2638 (scale 0.000379,
+  elsewhere 20.8, `/tmp/spend-fixes/old-code.log`); this branch's code on the same copy and time gives
+  1 % = $21.30, elsewhere 1.4. So the fault was the daemon's calibration, fixed in `f312d88`; `spend.rs` took
+  the scale it was given. At that $21.30 the agent's Fable share is about 0.0125 %, the expected 0.012.
+- **Today's state** (`~/.local/state/claude-usage/state.json` copied 16:10): all 0.02332, Fable 0.04818
+  (2.07×), factor 1.98, Fable `elsewhere` 1.4; scale × local usage from `usage.db` gives 57.5 % + 6.6
+  elsewhere = 64 % all and 20.9 % Fable, the readings. Window start for both 2026-12-02T23:00Z, no resets.
+- **Live before and after**, a real Fable agent (`~/.claude/projects/-home-norpie-repos-Leonida-tandem/
+  5de599e2-.../subagents/agent-a3b9462b1a28c4dda.jsonl`, 647 responses, `claude-fable-5-2`), recounted
+  with the daemon's rules in Python (`/tmp/spend-fixes-scripts/agent.py`): with the 12-04 state 5.56 % all,
+  0.112 % Fable; with today's 6.70 % all, 13.85 % Fable (2.07×, the scale ratio). No code change for item 1;
+  step 1 adds the test.
