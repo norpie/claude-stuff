@@ -58,6 +58,9 @@
   `images` (media type and size) in its rows.
   Mod 0.10.0: the `review` tool (`mcp__hub__review`: post, list, close), posting to `/mod/review`. Mod 0.11.0: each agent's
   `cwd` from `$.agent.list()`.
+  Mod 0.12.0: the `ask` tool (`mcp__hub__ask`: a question and up to three options, returns at once with an
+  `ask-` id), posting to `/mod/question`; unanswered asks (`S.asks`, 20 at most, 24 h) posted again after
+  each hello and dropped on their `answer-<id>` command or a settled reply.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
@@ -85,10 +88,14 @@
   - `src/state.rs`: sessions, agents, rows (200 per conversation, deduplicated by uuid), the numbered event
     buffer (2000), liveness sweep; no I/O, every call takes `now_ms`. Each session's standing notifications (`notify`, `opened`;
     raised on a question opened and on a main turn end for devices that `prompted` or `watch`; withdrawn on the
-    question's close, `opened`, a replacing turn, a cap of 32), `watch`/`watching` per device (memory only),
+    question's close, `opened`, a replacing turn, a cap of 32), `watch`/`watching` per device (saved by the server in `watches.json`; restored as pending until the
+    session's hello, dropped if unconfirmed: `restore_watches`, `take_watches_to_save`),
     `snapshot_for(device)`. Also each session's open questions and
     the last settled ones (`ask`, `ask_status`, `ask_ended`, `answer`, `AnswerError`); a question is abandoned
-    on a dropped ask, a new mod copy's hello, the session's end, or 10 s with no ask. Also each session's
+    on a dropped ask, a new mod copy's hello, the session's end, or 10 s with no ask. A detached question
+    (`question`, the mod's `ask`) is kept through idleness and a new mod copy, closed only by the session's end;
+    its answer becomes the prompt command `answer-<id>` (`AnswerError::NoSession` when the session has ended or
+    runs no commands). Also each session's
     last 64 commands (`command`, `take_commands`, `take_command_changes`, `recent_commands`, `command_status`); `sweep` refuses
     ones not taken in 30 s and loses ones taken with no word in 60 s. Each session's last slash command list; `live_sessions`. A turn start reopens an agent that had ended (a resume: `ended_ms` and
     `report_status` cleared, status `running`); a note is refused `agent_gone` only for a final status; a
@@ -105,7 +112,8 @@
     `Credentials`, and `Client` (token rotation, reconnect, resume; `outbox()` for messages to the hub); `updated_addresses` (the hub's list from
     `Welcome` replaces the saved one); keepalive in `next` (ping after 10 s of silence, dropped after 15 s more).
   - `src/server/mod.rs`: `serve(Config)`: the mod's HTTP router on a Unix socket (`/mod/hello`, `/mod/events`,
-    `/mod/poll` held 25 s, `/mod/ask` held up to the same and woken by any closed question, `/mod/notify`), the client
+    `/mod/poll` held 25 s, `/mod/ask` held up to the same and woken by any closed question, `/mod/question` (a detached question,
+    answered at once), `/mod/notify`); `watches.json` in the state dir (`save_watches`, `load_watches`), the client
     listener, sweep and title timers; the address list refreshed every 60 s and sent in `Welcome`;
     `Handle::stop` closes client connections; each session's transcript path from its hellos (kept after
     it ends), `serve_with_projects` (`serve` uses `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`). `/mod/poll` answers at once with pending commands
@@ -193,7 +201,8 @@
   launcher PNGs in `gen/android/.../mipmap-*` from them; the adaptive background is `#C9603A`. `tests/fixtures/resumed-agent.jsonl` the mod's hello and batches from a
     session whose sub-subagent is resumed.
   - `src/lib.rs`: the entry point (`run`, also the desktop binary's); the Tauri commands; the `board`
-    (coalesced, 100 ms), `transcript`, `link` and `usage` events; deep links `claude-app://session/<id>[?q=<question>]`;
+    (coalesced, 100 ms), `transcript`, `link` and `usage` events; deep links `claude-app://session/<id>[?q=<question>]`, `claude-app://queue[/<hub>/<item>]` and
+    `claude-app://home` (a group summary's; `takeLink` in `ui/app.js` opens each over home, so back goes home);
     the barcode-scanner plugin on Android. The `watch` command; each pass of the loop hands the notification
     changes to `notifier::show`.
   - `src/hubs.rs`: the paired hubs: credentials per hub in `<app data>/hubs/<hub id>.json`
@@ -205,7 +214,9 @@
     `start_session`. `HubView.down_since_ms` (the first failure since the last connection); live sessions sort
     before stale ones. The queued notification changes (`take_notification_changes`), `Opened` on
     `open_transcript` and on coming to the foreground with a transcript open (`set_foreground`),
-    `answer_choice` (`Choice`: a label or typed text, for a one-question ask), `repost`, `watch` and each hub's
+    `answer_choice` (`Choice`: a label or typed text, for a one-question ask; a refused one reposts its
+    notification with the reason, `answer_settled`, `tag_of_question`), `repost`, `keep_only_active` (at start:
+    posts Android no longer shows are dropped from `Shown`, so they're posted again), `watch` and each hub's
     `watching` (`SessionView.watched`), sent again after a hub restart (new `run_id`). The queue: a `HubQueue` per hub,
     `BoardView.queue`, `queue_mark`, `queue_answer`, `queue_opened` (at most once a minute, cancels the count),
     `settings`/`set_settings`, `quiet_tick`, `set_clock` (tests), `local_minute` (jiff's system zone; on Android
@@ -214,7 +225,7 @@
     `buttons` for one to three options of a single-select question, `reply` when under three), `Change`,
     `Shown` (the shown ones in `<data>/notifications.json`, 200 kept; `apply` per hub message: new, withdrawn,
     session removed, a snapshot's standing set; `looking`, the session on screen, isn't posted and its turn and
-    notify ones get `Opened`), `forget_hub`, `repost` (with an error). Kind `review` with the link
+    notify ones get `Opened`), `forget_hub`, `repost` (with an error), `keep_only`, `post_of_tag`. Kind `review` with the link
     `claude-app://queue/<hub>/<item>`, the `hold` argument of `Shown::apply`, `count_post` (tag `queue/quiet`). `Shown::apply` also lists
     the snapshot's hub-level notifications; `SessionRemoved` leaves `review` posts.
   - `src/notifier.rs`: the `notifier` plugin (Android: `NotifierPlugin`): posts and cancels (logged as
@@ -233,7 +244,8 @@
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
     the default network, and the logcat lines (tag `claude-app`).
   - `src/settings.rs`: `<data>/settings.json`: `Quiet` (on, `HH:MM` start and end, wrapping midnight; default
-    on, 23:00–08:00), `Held` (review notifications held in the window, the count post at its end). `Held` is kept
+    on, 23:00–08:00), `Held` (review notifications held in the window with their tags; at its end the one post itself when
+    exactly one still stands, else the count post). `Held` is kept
     in `<data>/held.json`; `tick` takes `None` until some hub's queue has arrived (`HubQueue::loaded`).
   - git: the pure parts are `claude_transcript::git` (below). `starts.rs` `Want::GitLog`/`GitCommit`/`GitStatus`/`GitDiff`, matched on what
     the reply echoes; `hubs.rs` `git_log` (the one open log: tips, commits held, lanes, an epoch; `more`
@@ -287,8 +299,10 @@
     and requesting `ACCESS_LOCAL_NETWORK`, without which Android 17 blocks LAN connections), themes, icons,
     `gradle.properties`, the manifest's permissions, ML Kit keep rules in `app/proguard-rules.pro` (R8 broke
     the scanner). `capabilities/android.json` grants the scanner on Android only. `Notices.kt` (channels
-    `questions`, `turns`, `notify`; drawing; `restate` of a shown one through `recoverBuilder`),
-    `NotifierPlugin.kt`, `NotifierPlugin.open` (a URL in the browser), channel `review` in `Notices.kt`, `AnswerReceiver.kt` (a button or reply: "Sending…", then to Rust; with no Rust side in
+    `questions`, `turns`, `notify`; drawing; `restate` of a shown one through `recoverBuilder`; a group per kind, `claude.<channel>`, with a summary,
+    id 3 and tag `group/<kind>`, from two children until none, counted from `activeNotifications` corrected by
+    the last 5 s of posts and cancels, since Android cancels a group's children with its summary; `activeTags`),
+    `NotifierPlugin.kt` (`active`: the shown tags), `NotifierPlugin.open` (a URL in the browser), channel `review` in `Notices.kt`, `AnswerReceiver.kt` (a button or reply: "Sending…", then to Rust; with no Rust side in
     the process, "Open the app to answer"); `MainActivity` asks `POST_NOTIFICATIONS` once; the manifest's
     permission and receiver.
 - `crates/claude-transcript/`: what a client shows of a session, shared by `claude-app` and `claude-tui` (lib; depends on `claude-hub` without its `server` feature). `CommandState` (in `src/lib.rs`, with `From<CommandStatus>`), and the modules moved out of `claude-app` unchanged:
@@ -579,5 +593,5 @@
 - `nix/android-shell.nix`: `nix develop .#android`, the SDK, NDK, JDK and Rust Android targets; the SDK
   versions must match what Gradle asks for. `nix/android-scripts.nix`: `claude-app-apk` (build and sign to
   `target/claude-app.apk`, key in `~/.local/share/claude-app/`) and `claude-app-install` (adb). `gen/android/.../HubService.kt`: the foreground service (`specialUse`) and its
-  notification channel `connection`; `KeepAlivePlugin.kt`: the plugin's `start`, `stop`, `setNetworkHandler`,
+  notification channel `connection`, in a group of its own (`claude.connection`); `KeepAlivePlugin.kt`: the plugin's `start`, `stop`, `setNetworkHandler`,
   and the one-time battery exemption request.
