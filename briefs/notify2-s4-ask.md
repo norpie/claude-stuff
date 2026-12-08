@@ -155,3 +155,97 @@ tmux `-L asks6` in `/tmp/ask-s6/root/proj` with this worktree's mod (0.12.0), th
   `main`). The client protocol is unchanged on this branch (the new types are mod-side; a refused answer's
   reason is a string), so it stands for any app before this branch. Paired by typing the payload (Samsung's
   keyboard again put a space after `?`; removed with ctrl+home, 18 right, forward-delete) at 16:58.
+- **The app's notifications were off** (16:59): the first ask was posted by the app (`n1`) and suppressed by
+  Android ("Suppressing notification from package local.claude.app by user request"):
+  `POST_NOTIFICATIONS` `granted=false`, app-op `POST_NOTIFICATION: ignore`, `userSet=false`, though stage 3
+  granted it on 12-06. Granted for the run (`pm grant`), to revoke at the end.
+- **Older app, ask with the screen off** (17:00 to 17:01): screen off (`Dozing`); `mcp__hub__ask` "Which
+  cream with it?" (Whipped, Clotted, None) returned at once with its id; the old app posted it at 17:00:39.7
+  while dozing (channel `questions`, 3 actions; `03`, `04`). Woken, Clotted tapped: the hub closed it
+  "Answered by phone", the command `answer-<id>` went Pending, Delivered, Done, the session got "The user
+  answered your question "Which cream with it?": Clotted", and the app cancelled the notification (`n2`).
+- **New app over it, a cleared shade reposted** (17:01:55): `adb install -r` of `19a114c`'s APK kept the
+  pairing and the permission and cleared the app's notifications, as a force-stop does, with the first ask
+  (`n1`) still open. At start: "1 notifications are gone from Android", then `n1` posted again (17:02:05).
+- **New app, typed answer with the screen off** (17:02 to 17:03): screen off; "What should the cat be
+  called?" (Tom, Felix) posted at 17:02:29.4 while dozing (`n3`). With `n1` it made two standing questions:
+  the app posted the summary (id 3, tag `group/questions`, group `claude.questions`), and Samsung showed the
+  two as one "Code Remote" group with a count of 2, the service's notification apart (`06`, `07`). Woken,
+  the cat question expanded, Other, "Whiskers" typed, Send (`08` to `10`): the session got "The user
+  answered your question "What should the cat be called?": Whiskers", `n3` cancelled at 17:03:31.7.
+- **Bug found, fixed (17:04)**: `n1`, still open, left the shade with `n3`. `dumpsys notification`'s archive
+  (newest first: `n1`, `group/questions`, `n3`; `/tmp/ask-s6/dumpsys-2.txt`) shows the cause: with one child
+  left, `refreshSummary` cancelled the summary, and Android cancels a group's children with its summary. The
+  same held for a tap on the summary, which was auto-cancel. Fix in `Notices.kt`: the summary is posted at
+  two children and kept (its count updated) until none stand; no auto-cancel.
+- **The fix on the phone** (17:05 to 17:06, APK of `743a7de`): the install cleared the shade again; at start
+  "2 notifications are gone from Android" and both (`n1`, the old mod's notify `n4`) posted again. A second
+  question ("Tea or coffee?", `n5`) brought the summary; Tea tapped: the session got the answer, `n5`
+  cancelled, and `n1` stayed, with the summary over it (`11`).
+- **Previous mod (0.11.0, `main`'s `plugins/hub`) against the new hub** (17:04 to 17:05): a second session
+  in `/tmp/ask-s6/root/old`; hello accepted, `notify` ("Sent; 1 device(s) connected", posted on the phone
+  as `n4`), `review` ("Posted q1 (new)"); it lists only those two tools, no `ask`.
+- **A refused answer reposted** (17:07): a hello with `commands: false` and a `/mod/question` sent by curl to
+  the mod socket (session `fake-nocmd-1`); Yes tapped on the phone; the hub logged "refused: no_session"
+  and the app posted the notification again with its buttons and `no_session` as its sub text (`13`). The
+  sub text is the bare code, not a sentence. The hub opens a detached question for a session that runs
+  no commands, where any answer will be refused; only a mod that has `ask` (0.12.0, which runs commands)
+  sends one, so this is reachable only by hand.
+- Samsung's shade showed the two standing questions apart once, right after the repost, and as one group
+  ("Code Remote", 2) when opened again (`14`): a stale view.
+- **Bug found, fixed (17:10): a tap on the group didn't open home.** With the app left on the `old`
+  session, a tap on the "Code Remote" group brought the app back on that session (`16-17.png`). The
+  summary's intent was MainActivity with no data, and links reach the page only as deep-link URLs
+  (`lib.rs` `listen_for_links`), so whatever Samsung fires, the page has nothing to act on. Fix: the summary
+  opens `claude-app://home` (a new deep-link host in `tauri.conf.json`), and `takeLink` in `ui/app.js`
+  replaces the current history entry with home and routes.
+- **The home link on the phone** (17:11, APK of `23db1c4`): the app left on the `old` session, the two
+  questions grouped (`18-19.png`), a tap on the group: `START ... dat=claude-app://home/...` and the page
+  on home (`20`); both questions and the summary still stood after the tap.
+- **Back from a queue item goes home** (17:12): app left on the `old` session; the old mod posted a problem
+  ("Back test", `review-q2-0`); its notification tapped opened the review item (`21`); Back gave home
+  (`22`), not the session below it and not out of the app.
+- **Watches kept when the app and the hub restart together** (17:12 to 17:13): the bell on the `old`
+  session; `watches.json` in the state dir held `{"af7371b2...":["a5a368a9-..."]}`. Hub stopped by its PID
+  and `am force-stop local.claude.app` at 17:13:01; a new hub on the same state dir (log `hub2.log`), the
+  app started: "3 notifications are gone from Android", the mods' hellos re-raised the `proj` ask and the
+  app posted it and the review item again (the hand-made `fake` question, with no mod behind it, didn't
+  come back). A prompt typed into `old` in the terminal: its turn end was posted (`n2`, 17:13:28). The app
+  held no watch to re-send: its list starts empty at process start (`hubs.rs` 1376) and is only re-sent
+  from memory after a hub restart (1513), so the watch came from the hub's file.
+- **Quiet hours, one held** (17:14 to 17:20): the app's quiet hours were on, 23:00 to 08:00 (to set back);
+  set to 17:00 to 17:20 through the time pickers (`25`). The old mod posted a problem ("Held in quiet
+  hours", `q3`) at 17:15: no notification for it.
+- **Quiet hours, the end** (17:20:10): `review-q3-0` itself was posted ("Problem: Held in quiet hours"),
+  not a count. With `review-q2-0` it made two review notifications, so the `group/review` summary went up.
+  The quiet hours were set back to On, 23:00 to 08:00 (17:21, `26-crop.png`).
+- **Bug found, fixed (17:22): a summary left over after unpairing.** Remove (tap, then "Remove?" within a
+  few seconds) at 17:21:55: `hubs []`, `service: stop`, every child cancelled, but `group/review` stood
+  alone. Unpairing cancels the tags one after another, and Android applies a cancel later than
+  `cancel()` returns, so the second `refreshSummary` still counted the first child. Fix in `Notices.kt`:
+  the tags posted or cancelled in the last 5 s (with their group) are laid over `activeNotifications`
+  when counting, in place of the single `adding`/`removing` tag.
+- **The fix on the phone** (17:23, APK of `0d112c8`): paired again; the two review items posted 15 ms apart
+  brought their summary; Remove at 17:23:49: the three children cancelled, `hubs []`, and nothing of the
+  app's left in `dumpsys notification` (the service's own notification included).
+- **Clean-up** (17:24): the APK of `0d112c8` stays installed on the Note20, unpaired. Set back as recorded:
+  `POST_NOTIFICATIONS` revoked (`granted=false`, app-op `ignore`), DND to priority (`zen_mode` 1); the
+  screen timeout (600000) and stay-awake (7) were never changed and read the same. The tmux server and the
+  hub stopped by PID; `~/.claude/projects/-tmp-ask-s4-root-proj`, `-tmp-ask-s6-root-old` and
+  `-tmp-ask-s6-root-proj` deleted. The old run's `/tmp/ask-s4` hub, `watch` and tmux, left running
+  from the live run of steps 1 and 2, were found and stopped at 16:57.
+
+### Phone run, what it showed
+
+Every point of the good answer held on the Note20: an ask shown with its buttons with the screen off, a button
+answer and a typed one each reaching the session as a prompt, the notification withdrawn; the older app and
+the previous mod against the new hub; each gap shown fixed (a refused answer reposted, watches kept across a
+restart of both, notifications grouped per kind with a summary that opens home, one held notification posted
+alone, back from a queue item going home, a cleared shade reposted). The run found three faults in step 5's
+group summary, each fixed and checked on the phone: cancelling the summary over the last child took the child
+with it (`743a7de`), the summary's tap had no link the page could follow (`23db1c4`), and quick cancels left
+an empty summary (`0d112c8`).
+
+Still open, small: a refused answer's sub text is the bare code (`no_session`); the hub opens a detached
+question for a session that runs no commands (reachable only by hand); a summary can stand over a lone child
+until the next post or cancel when the user swipes children away (no code of ours runs then).
