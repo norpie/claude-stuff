@@ -37,6 +37,54 @@ opened one of the user's sessions): use temp hubs.
 
 ## Steps
 
-<The worker's spec, before any code.>
+Colours come from the theme's palette only (`--chart-N`, `--muted-foreground`), by role: tuidom's guide
+keeps `--primary` for focus and `--success`/`--warning`/`--destructive` for status, so the kind colours are
+the chart series, which are for categories. In the dark palette `--chart-1` is `--primary` and `--chart-4`
+equals `--warning`, so those two are not used; `--chart-2` (blue, 230), `--chart-3` (teal, 165) and
+`--chart-5` (pink, 324) are. Each step ends with `nix develop -c cargo nextest run -p claude-tui` passing and
+the lint clean, then a commit.
+
+1. **Row colours** (`src/render.rs`, `src/transcript_pane.rs` only if a test needs it, `tests/look.rs` or
+   `tests/session.rs`). Kinds and their colour:
+   - a tool call (`Item::Tool`'s glyph-and-name, a run header's `N tool calls · …` text): the name, and the
+     run's text, in `--chart-2`; the target stays plain foreground; failure stays `--destructive`.
+   - a message to the user (`Item::Reply`): unchanged, plain foreground, the brightest text on screen.
+   - a subagent's message: the speaker tag (`worker · …`) of an `Item::Report` with `from`, the header of an
+     agent's card (`Item::Prompt` with `from` an agent, closed or open) and `Item::Agent`'s agent type, in
+     `--chart-5`, still bold.
+   - a background task's notice (`Item::Report` without `from`, e.g. `Background command … completed`): its
+     summary in `--chart-3`.
+   Unit tests in `render.rs`: each kind's distinguishing span has its colour, and the four colours (the
+   reply's being none) are pairwise different. A headless test with a temp hub at 120 columns: a session with
+   a reply, a tool call, a subagent report and a background notice; the cells at each row's first letter
+   have four different foregrounds.
+2. **A session's own busy state** (`src/board.rs`, `src/side_ui.rs`, `src/ui.rs`, `src/session_ui.rs` if a
+   match needs the new arm, `tests/board.rs`). `State::Agents` (the session's own turn idle, an agent's
+   running) between `Busy` and `Idle` in `state_of`; `state_word` `agents working`. `Mark::AgentSpinner`: the
+   same braille frames as tuidom's `Spinner` at the same 80 ms, drawn with the `frames` primitive in
+   `--muted-foreground` (tuidom's `Spinner` has no colour prop), so the lead's own turn is the purple spinner
+   and agents-only a grey one. Unit tests: `state_of` and `mark_of` for both; the board test
+   (`AgentUpdated` busy, the session's `busy` false) gives `Agents`. Headless test: two sessions, one with
+   its own turn, one with only an agent busy; the two marks' cells differ in foreground.
+3. **Machine tags** (`src/side_ui.rs`, `tests/board.rs`). `machine_tags(machines) -> BTreeMap<String, Tag>`
+   over the hubs' machines and the rows' machines, sorted: the tag is the first letter, upper-case; where two
+   machines share it, the first two letters (`Ma`, `Me`); where those clash too, the first letter and the
+   machine's place (`M1`, `M2`). The colour is `--chart-2`, `--chart-3`, `--chart-5` by sorted place,
+   cycling. `Entry::Session`'s `machine: bool` becomes `tag: Option<Tag>`; the row is `  ● name…  T`, the
+   tag right-aligned in its own cells (the widest tag's), so the name gets `room - tag width - 1` (19 or 20
+   of 21 cells, against ~13 now). The hubs' fact lines under the title get the hub's tag before them in its
+   colour, so the letters can be learnt. With one hub, no tag (as now, no machine). Unit tests: tags for
+   `jupiter, mars`, `mars, mercury`, `mars, mars2`; the room for the name. Headless test with two temp hubs
+   at 80 and 120: a long name keeps at least 19 cells, both tags show and their foregrounds differ.
+4. **Captures and findings** (this brief only). A real run in a private tmux server (`-L tui-s7`) with two
+   temp hubs (`claude-hub serve`, machines `alpha` and `beta`), sessions and events posted through their sockets, a TUI paired into a
+   temp `--dir`: `tmux capture-pane -e` of the transcript (step 1), a row with only agents busy (step 2) and
+   the list with two hubs (step 3), saved under `/tmp/tui-s7-run/cap/` and quoted (plain text) here. Not the
+   user's hubs, sessions or the `claude-hub` tmux session. Lint, the workspace tests.
+
+Built by a `coder` for steps 1-3 (three steps that write code, as the rules ask); I review each diff and run
+step 4 myself, since it is runs and captures.
 
 ## Findings
+
+- 16:12 Start. Branch `worktree-tui-s7-day` at f111dc9, tuidom pin 2c0c79d. Read the board, side and render code; the palette is tuidom's `Palette::dark()` (`theme/palette.rs` at the pin).
