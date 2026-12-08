@@ -38,7 +38,7 @@ orchestrates them all through the hubs.
 9. **Machine tags (user, 2026-12-08).** With several hubs, a session row shows its machine as a short coloured
    tag (one or two letters), so the name keeps nearly all of the left column.
 10. **tuidom's issues (user, 2026-12-08)** are fixed by tuidom's own session; the TUI keeps its stopgaps until
-    the pin moves past each fix.
+    the pin moves past each fix. Done 12-08: pinned at 1331f6e, stopgaps replaced (`briefs/done/tui-tuidom-pin.md`).
 
 ## Stages
 
@@ -246,3 +246,12 @@ Proposed by the lead, 2026-12-05.
   expected to close 12-07.
 - 2026-12-08 16:15 Stage 7's first batch to a worker (`briefs/tui-s7-day.md`): row colours, a session's own busy state, machine tags (decision 9).
 - 2026-12-08 16:55 Stage 7's first batch landed (`briefs/done/tui-s7-day.md`): rows coloured by kind, `agents working` as a session state with a grey spinner, machine tags (the name gets 19 of 21 cells). 1103 of 1104 on the rebased branch; the one failure, a hub stop under 1 s that took 1.9 s at load 40–60, passed alone. Open: `agents working` wraps in the 30-cell sidebar; `agents_ui` marks a main with idle turn and live agents with the warning dot the list uses for waiting on you.
+- 20:27 (12-08) tuidom pin landed at 1331f6e (`briefs/done/tui-tuidom-pin.md`): the `/` menu (Tab, Ctrl-n/p,
+  description match), the start screen's picker, growing table columns, coloured git lanes and paged log,
+  tuidom's status bar, the agents column as a tree with the accent dot. Kept with reasons: the transcript's
+  place-keeping and the session list as a List. The 9b5058a pin brought a race in tuidom's `resolve_check`
+  (a stale derived after a write from another thread; the `/` menu flake, nix build failing about 1 in 2);
+  fixed in tuidom 1331f6e from the investigator's patch. Lint clean, workspace 1133/1133, `nix build
+  .#claude-tui` 3/3. Open for tuidom's session: a made folder isn't selected after a refresh, an empty-left
+  status bar never hides hints, wrapping breaks at a no-break space, the picker doesn't expose open folders,
+  and a second race (two threads reading one stale derived), all in the brief.

@@ -5,7 +5,6 @@
 ## In progress
 
 - Lead: today's batch waits on your deploy (queue item `deploy`).
-- `tui-tuidom-pin`: branch ready but for a tuidom race fix (`briefs/tui-tuidom-pin-resolve-check.patch` on the branch); waits on tuidom taking it, then pin move and 3 nix builds.
 
 ## Next
 
