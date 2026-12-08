@@ -486,6 +486,8 @@ impl Starter {
                         if let (Some(root), Want::Created { path, .. }) = (self.root.get(), &want) {
                             let parent = folder_at(&root, path);
                             self.folders.refresh(&parent);
+                            // tuidom (9b5058a) drops this for the first row: the refreshed listing
+                            // isn't in yet, and a refresh doesn't hold a pending selection.
                             self.selected.set(Some(parent.join(&c.name)));
                         }
                     }
