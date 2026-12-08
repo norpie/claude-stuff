@@ -224,3 +224,15 @@ worker reviews each diff, does the audits, docs, final checks and the live run.
   **tuidom gap for the lead**: an anchor mode that holds at offset 0 too (a chat paging history in at the
   top wants it), for `scroll_anchor` and for `VirtualList::key`. Until then the transcript builds every
   item on open (fine to a few thousand rows, stage 5b's figures).
+- 18:57 **Open: a rare slash-menu failure under load.** Seen four times in about 25 full `claude-tui` runs
+  since step 3 (twice by the coder in steps 4 and 6, once in my `--stress-count 4` run: `prompts
+  a_word_only_in_a_description_lists_the_command`, `the_menu_ranks_a_prefix_first_and_esc_closes_it`,
+  `ctrl_n_then_enter_completes_the_second_command`), each a 30 s `wait_for` with the menu not showing the
+  command. The coder's capture: the menu open over `/staging` showing `No matches`, so `Menu::Items` was
+  there and ranked to nothing. Not reproduced since: 15 runs of `prompts` alone, 12 full runs
+  (`--stress-count 4` then 8), and 6 runs of `prompts`+`session`+`look` at 96 test threads, all passed. One
+  of the failing tests (`the_menu_ranks…`) predates this branch; whether it failed at the old pin is
+  unknown. Hypotheses, untested: the menu items reaching `Suggestions` after its ranking ran and the new
+  equal-skip in `derived` (f7e3ae9 on) leaving the ranking stale; or the commands answer arriving from a
+  request asked before the test's `slash_commands` event landed. Next look: a probe logging `Suggestions`'
+  `items` and `query` as its `order` recomputes, run under `--stress-count`.
