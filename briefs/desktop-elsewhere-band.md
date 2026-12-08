@@ -120,3 +120,10 @@ step; step 5 and the screenshot runs stay with me.
   window (as before this change).
 - Open: the light `--elsewhere` (#A29D90) is close to `--m-other` (#8F8C83), the colour of a model outside
   the five known ones. The hatch keeps them apart on the chart, but not in the strip, where both are solid.
+- 18:25 Step 5: `nix build .#claude-usage` passes. Lint is clean. Workspace tests: 1124/1126. The two failures
+  are claude-notify timing asserts under the parallel load: `ask.rs:335` (`answer_waits_for_a_reply`,
+  elapsed < 3 s) and `wait.rs:167` (`nothing_open_ends_at_once`, elapsed < 5 s), the same ones the coder saw.
+  `-p claude-notify` alone: 129/129. This branch doesn't touch that crate; left for the lead.
+- Not done: the real window (Tauri) wasn't opened, since the user's window is up; the design page renders the
+  same `ui/` files. The live `state.json` has no `elsewhere` until the daemon runs this build; until then the
+  window shows no band (the field defaults to empty).
