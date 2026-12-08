@@ -10,7 +10,7 @@ use crate::api::LimitKind;
 use crate::daemon::{self, STATE_FILE, State, limit_key};
 use crate::jsonl::ProjectBucket;
 use crate::mcp::Pricing;
-use crate::predict::WEEK;
+use crate::predict::{ElsewhereRise, WEEK};
 use crate::store::{DB_FILE, Store};
 
 pub const STEP: SignedDuration = SignedDuration::from_hours(1);
@@ -37,6 +37,9 @@ pub struct History {
     pub windows: Vec<Window>,
     /// Per model, largest total first.
     pub models: Vec<ModelSeries>,
+    /// What the limit counted that the logs don't explain, per step like a model's `values` (in
+    /// percent; all zeros in `usd` or without a fit).
+    pub elsewhere: Vec<f64>,
     /// Each limit's API readings in the range, keyed like `state.forecasts`.
     pub readings: BTreeMap<String, Vec<(Timestamp, f64)>>,
 }
@@ -144,6 +147,11 @@ pub fn build(state: State, store: &Store, windows: usize, now: Timestamp) -> any
         })
         .collect();
     models.sort_by(|a, b| b.total.total_cmp(&a.total));
+    let elsewhere = if unit == "percent" {
+        bin_rises(&state.elsewhere, from, now.min(end), steps)
+    } else {
+        vec![0.0; steps]
+    };
 
     let windows = bounds
         .windows(2)
@@ -201,9 +209,50 @@ pub fn build(state: State, store: &Store, windows: usize, now: Timestamp) -> any
             unit,
             windows,
             models,
+            elsewhere,
             readings,
         },
     })
+}
+
+/// `rises` spread evenly over their spans and binned into `steps` steps of [`STEP`] from `from`,
+/// each rise clipped to `[from, upto]` and keeping its share of the span that is left. A rise
+/// with no span goes whole to the step holding its end.
+pub fn bin_rises(
+    rises: &[ElsewhereRise],
+    from: Timestamp,
+    upto: Timestamp,
+    steps: usize,
+) -> Vec<f64> {
+    let mut out = vec![0.0; steps];
+    let step = STEP.as_secs();
+    let (from_s, upto_s) = (from.as_second(), upto.as_second());
+    for r in rises {
+        let (a, b) = (r.from.as_second(), r.at.as_second());
+        if b <= a {
+            if (from_s..=upto_s).contains(&b)
+                && let Some(slot) = out.get_mut(((b - from_s) / step) as usize)
+            {
+                *slot += r.percent;
+            }
+            continue;
+        }
+        let (lo, hi) = (a.max(from_s), b.min(upto_s));
+        if lo >= hi {
+            continue;
+        }
+        let per_second = r.percent / (b - a) as f64;
+        let first = (lo - from_s) / step;
+        let last = (hi - 1 - from_s) / step;
+        for i in first..=last {
+            let start = from_s + i * step;
+            let overlap = hi.min(start + step) - lo.max(start);
+            if let Some(slot) = out.get_mut(i as usize) {
+                *slot += per_second * overlap as f64;
+            }
+        }
+    }
+    out
 }
 
 /// `claude-opus-5-5` → `Opus 5.5`; ids of another shape are kept.
@@ -250,6 +299,79 @@ mod tests {
         assert_eq!(display_name("claude-haiku-5"), "Haiku 5");
         assert_eq!(display_name("<synthetic>"), "<synthetic>");
         assert_eq!(display_name("claude-opus-latest"), "claude-opus-latest");
+    }
+
+    fn t(s: i64) -> Timestamp {
+        Timestamp::from_second(1_000_000 + s).unwrap()
+    }
+
+    fn rise(from: i64, at: i64, percent: f64) -> ElsewhereRise {
+        ElsewhereRise {
+            from: t(from),
+            at: t(at),
+            percent,
+        }
+    }
+
+    fn close(got: &[f64], want: &[f64]) {
+        assert_eq!(got.len(), want.len(), "{got:?}");
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 1e-9, "{got:?} against {want:?}");
+        }
+    }
+
+    #[test]
+    fn a_rise_inside_one_step_lands_in_it() {
+        let h = STEP.as_secs();
+        let got = bin_rises(&[rise(h + 60, h + 600, 2.0)], t(0), t(4 * h), 5);
+        close(&got, &[0.0, 2.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_rise_across_three_steps_splits_by_overlap() {
+        let h = STEP.as_secs();
+        // A quarter step into step 0, all of step 1, a quarter step into step 2.
+        let (a, b) = (3 * h / 4, 2 * h + h / 4);
+        let got = bin_rises(&[rise(a, b, 6.0)], t(0), t(4 * h), 5);
+        close(&got, &[1.0, 4.0, 1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_rise_before_the_start_is_dropped_and_one_straddling_it_is_cut() {
+        let h = STEP.as_secs();
+        let before = rise(-3 * h, -h, 5.0);
+        let straddle = rise(-h, h, 4.0);
+        let got = bin_rises(&[before, straddle], t(0), t(2 * h), 3);
+        close(&got, &[2.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_rise_after_the_end_is_cut_and_an_instant_one_goes_to_its_step() {
+        let h = STEP.as_secs();
+        let got = bin_rises(
+            &[rise(h, 3 * h, 4.0), rise(h / 2, h / 2, 1.0)],
+            t(0),
+            t(2 * h),
+            3,
+        );
+        close(&got, &[1.0, 2.0, 0.0]);
+    }
+
+    #[test]
+    fn no_rises_is_all_zero() {
+        close(&bin_rises(&[], t(0), t(100 * STEP.as_secs()), 4), &[0.0; 4]);
+    }
+
+    #[test]
+    fn the_bins_sum_to_the_rises_inside_the_range() {
+        let h = STEP.as_secs();
+        let rises = [
+            rise(10, 5 * h + 77, 3.0),
+            rise(5 * h + 77, 6 * h, 1.5),
+            rise(7 * h, 7 * h + 1, 0.25),
+        ];
+        let got: f64 = bin_rises(&rises, t(0), t(8 * h), 9).iter().sum();
+        assert!((got - 4.75).abs() < 1e-9, "{got}");
     }
 
     #[test]
