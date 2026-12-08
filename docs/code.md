@@ -429,9 +429,11 @@
   - `src/start_ui.rs`: the start screen (`Starter`; `n` on the board, palette `New session`): `Stage` hub and
     root (a `List` each), the folders (a `FilePicker` in `PickMode::Folder` over `HubFolders`, a `FileSource`
     that asks the hub for `Want::Folder` once per listing and reads the store until a reply or 21 s; entries
-    named with their branch; `relative` turns a picked path into the hub's; `l`/`h` open and close through a
-    `ListKeys` context; the picker is keyed on a counter that `r` and a made folder bump, since it caches
-    listings), `N` (a `New folder` `Modal` making under the root, its refusal as the input's `error`), the form (a
+    carrying their branch as `detail`; `relative` turns a picked path into the hub's; `l`/`h` open and close
+    through a `ListKeys` context; the picker has `selected`, `keep_root` and a `FilePickerRef` that `r` and a
+    made folder use to re-read one folder), `N` (a `New folder` `Modal` making inside the selected folder, the
+    root when none; the new folder is selected; its refusal as the input's `error`), `s` (the form for the
+    selected folder), the form (a
     `SegmentedControl` for the model, a `Combobox` for the agent, a `Start` button; Ctrl-s starts from any of
     them) and this client's starts under it (`state_text`). `drive` is an effect that asks for the roots once,
     picks a lone root, toasts a made folder or a failed start and opens the session of a watched start once it

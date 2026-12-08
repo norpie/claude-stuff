@@ -53,7 +53,7 @@ async fn board(hello_timeout: Duration) -> (common::TempHub, tempfile::TempDir, 
 /// On the folder list of the hub's only root.
 async fn browse(h: &mut Harness) {
     h.type_text("n");
-    wait_for(h, "proj  dev", true).await;
+    wait_for(h, "proj/  dev", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -76,10 +76,11 @@ async fn a_folder_is_made_and_a_session_started_there_opens_when_ready() {
     h.press(KeyCode::Enter);
     wait_for(&mut h, "New folder", false).await;
     wait_for(&mut h, "fresh", true).await;
-    assert!(hub.root.join("fresh").is_dir());
+    // `plain` was selected, so the folder is made inside it, and the new one is selected.
+    assert!(hub.root.join("plain").join("fresh").is_dir());
 
-    // fresh, plain, proj: Enter on proj opens its form, with a model.
-    h.type_text("jj");
+    // plain, fresh, proj: Enter on proj opens its form, with a model.
+    h.type_text("j");
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Model", true).await;
     h.press(KeyCode::Right);
@@ -187,7 +188,7 @@ async fn the_new_folder_dialog_is_cancelled_with_escape_and_the_screen_keeps_its
     h.press(KeyCode::Esc);
     wait_for(&mut h, "New folder", false).await;
     // q went to the field, not the screen, and the list has the keys again.
-    assert!(h.screen().contains("proj  dev"), "{}", h.screen());
+    assert!(h.screen().contains("proj/  dev"), "{}", h.screen());
     h.type_text("j");
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Model", true).await;
@@ -246,11 +247,42 @@ async fn l_and_right_open_a_folder_and_h_closes_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn backspace_above_the_root_shows_the_refusal_in_place_of_the_folders() {
+async fn backspace_at_the_root_leaves_the_root_in_place() {
     let (_hub, _dir, mut h) = board(Duration::from_secs(60)).await;
     browse(&mut h).await;
     h.press(KeyCode::Backspace);
-    wait_for(&mut h, "(outside the root)", true).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let screen = h.screen();
+    assert!(screen.contains("proj/  dev"), "{screen}");
+    assert!(!screen.contains("outside the root"), "{screen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn n_makes_the_folder_in_the_selected_one_and_keeps_it_open() {
+    let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    std::fs::create_dir(hub.root.join("plain").join("inner")).unwrap();
+    browse(&mut h).await;
+    h.type_text("l");
+    wait_for(&mut h, "inner", true).await;
+    // `plain` is the selected row.
+    h.type_text("N");
+    h.type_text("kid");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "New folder", false).await;
+    wait_for(&mut h, "kid", true).await;
+    assert!(hub.root.join("plain").join("kid").is_dir());
+    assert!(!hub.root.join("kid").exists());
+    assert!(h.screen().contains("inner"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn s_starts_in_the_selected_folder() {
+    let (_hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    browse(&mut h).await;
+    h.type_text("j");
+    h.type_text("s");
+    wait_for(&mut h, "Model", true).await;
+    wait_for(&mut h, "proj", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

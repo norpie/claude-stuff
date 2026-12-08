@@ -14,9 +14,9 @@ use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::{Color, FlexDirection, FlexGap, JustifyContent, Length, Overflow, Style};
 use tuidom_components::{
     Button, ButtonProps, ButtonVariant, Combobox, ComboboxProps, FileEntry, FilePicker,
-    FilePickerProps, FileSource, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, List,
-    ListProps, Modal, ModalProps, PickMode, SegmentedControl, SegmentedControlProps, StatusBar,
-    StatusBarProps, TextInput, TextInputProps,
+    FilePickerProps, FilePickerRef, FileSource, KeyHint, KeyHintProps, Label, LabelProps,
+    LabelTone, List, ListProps, Modal, ModalProps, PickMode, SegmentedControl,
+    SegmentedControlProps, StatusBar, StatusBarProps, TextInput, TextInputProps, file_picker_ref,
 };
 use tuidom_ui::{
     NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount,
@@ -88,9 +88,7 @@ impl HubFolders {
     }
 
     async fn listing(&self, folder: &Path) -> Result<Vec<FileEntry>, String> {
-        let Some(path) = relative(&self.root, folder) else {
-            return Err("outside the root".to_string());
-        };
+        let path = relative(&self.root, folder).unwrap_or_default();
         let want = Want::Folder {
             root: self.root.to_string_lossy().into_owned(),
             path,
@@ -116,7 +114,7 @@ impl HubFolders {
     }
 }
 
-/// The folders of a reply, named `name` or `name  branch` for a git folder.
+/// The folders of a reply; a git folder has its branch (or `git`) as detail.
 fn entries(folder: &Path, msg: ServerMsg) -> Result<Vec<FileEntry>, String> {
     let ServerMsg::Folder(listing) = msg else {
         return Err("unexpected reply".to_string());
@@ -128,12 +126,12 @@ fn entries(folder: &Path, msg: ServerMsg) -> Result<Vec<FileEntry>, String> {
         .folders
         .into_iter()
         .map(|f| {
-            let name = match (&f.branch, f.git) {
-                (Some(branch), _) => format!("{}  {branch}", f.name),
-                (None, true) => format!("{}  git", f.name),
-                (None, false) => f.name.clone(),
+            let detail = match (&f.branch, f.git) {
+                (Some(branch), _) => branch.clone(),
+                (None, true) => "git".to_string(),
+                (None, false) => String::new(),
             };
-            FileEntry::new(name, folder.join(&f.name), true)
+            FileEntry::new(f.name.clone(), folder.join(&f.name), true).detail(detail)
         })
         .collect())
 }
@@ -142,6 +140,15 @@ fn entries(folder: &Path, msg: ServerMsg) -> Result<Vec<FileEntry>, String> {
 impl FileSource for HubFolders {
     async fn list(&self, folder: &Path) -> Result<Vec<FileEntry>, String> {
         self.listing(folder).await
+    }
+}
+
+/// `path` under `root` as the picker names it.
+fn folder_at(root: &str, path: &str) -> PathBuf {
+    if path.is_empty() {
+        PathBuf::from(root)
+    } else {
+        Path::new(root).join(path)
     }
 }
 
@@ -176,8 +183,10 @@ pub struct Starter {
     name_error: Signal<String>,
     /// Progress only (`Making the folder…`).
     note: Signal<String>,
-    /// Counts the picker's mounts: a new one starts from fresh listings.
-    picker: Signal<u64>,
+    /// The folder selected in the picker, which `N` makes a folder in and `s` starts in.
+    selected: Signal<Option<PathBuf>>,
+    /// Reads a folder of the picker again.
+    folders: FilePickerRef,
     model_sel: Signal<usize>,
     agent_sel: Signal<Option<usize>>,
     /// Starts sent from here, to open once ready: hub and start id.
@@ -218,7 +227,8 @@ impl Starter {
             name: state(String::new()),
             name_error: state(String::new()),
             note: state(String::new()),
-            picker: state(0),
+            selected: state(None),
+            folders: file_picker_ref(),
             model_sel: state(0),
             agent_sel: state(Some(0)),
             watched: Arc::new(Mutex::new(Vec::new())),
@@ -277,6 +287,7 @@ impl Starter {
         self.agent_sel.set(Some(0));
         self.path.set(String::new());
         self.root.set(None);
+        self.selected.set(None);
     }
 
     /// Opens the screen on the first step.
@@ -472,7 +483,11 @@ impl Starter {
                     None => {
                         self.naming.set(false);
                         self.toasts.info(&format!("Made {}", c.name));
-                        self.picker.update(|n| *n += 1);
+                        if let (Some(root), Want::Created { path, .. }) = (self.root.get(), &want) {
+                            let parent = folder_at(&root, path);
+                            self.folders.refresh(&parent);
+                            self.selected.set(Some(parent.join(&c.name)));
+                        }
                     }
                 }
             }
@@ -678,11 +693,8 @@ impl Starter {
             self.name_error.set("Name the folder".to_string());
             return;
         }
-        let want = Want::Created {
-            root,
-            path: String::new(),
-            name,
-        };
+        let path = self.selected_path(&root);
+        let want = Want::Created { root, path, name };
         *self.creating.lock().unwrap_or_else(|e| e.into_inner()) = Some(want.clone());
         self.ask(&hub, want);
         self.note.set("Making the folder…".to_string());
@@ -730,15 +742,30 @@ impl Starter {
                 self.name_error.set(String::new());
                 self.naming.set(true);
             }
-            KeyCode::Char('s') => self.enter_form_at_root(),
-            KeyCode::Char('r') => self.picker.update(|n| *n += 1),
+            KeyCode::Char('s') => {
+                if let Some(root) = self.root.get() {
+                    self.path.set(self.selected_path(&root));
+                    self.enter_form();
+                }
+            }
+            KeyCode::Char('r') => {
+                if let Some(root) = self.root.get() {
+                    self.folders.refresh(Path::new(&root));
+                    if let Some(selected) = self.selected.get() {
+                        self.folders.refresh(&selected);
+                    }
+                }
+            }
             _ => {}
         }
     }
 
-    fn enter_form_at_root(&self) {
-        self.path.set(String::new());
-        self.enter_form();
+    /// The selected folder under `root` as the hub names it, empty for the root itself.
+    fn selected_path(&self, root: &str) -> String {
+        self.selected
+            .get()
+            .and_then(|p| relative(Path::new(root), &p))
+            .unwrap_or_default()
     }
 
     /// The model choices (None is the hub's default) and the agent choices (None: no agent).
@@ -955,24 +982,6 @@ impl Starter {
         }
     }
 
-    /// The picker, mounted again whenever `picker` counts up.
-    fn browse_keyed(&self) -> View {
-        let handle = {
-            let this = self.clone();
-            state(Some(this.clone()))
-        };
-        let picker = self.picker;
-        let versions = derived(move || vec![picker.get()]);
-        view! {
-            box {
-                style: grow(),
-                each _, n in versions.get() key = n {
-                    { handle.get().expect("the start handle is set").browse_view() }
-                },
-            }
-        }
-    }
-
     /// The folders under the root, in a `FilePicker` with `h` and `l` closing and opening.
     fn browse_view(&self) -> View {
         let wrap = self.wrap_browse;
@@ -1003,6 +1012,7 @@ impl Starter {
             state(Some(this.clone()))
         };
         let root = PathBuf::from(root);
+        let (selected, folders) = (self.selected, self.folders);
         view! {
             box {
                 ref: wrap,
@@ -1011,6 +1021,9 @@ impl Starter {
                     root: root.clone(),
                     mode: PickMode::Folder,
                     source: source.clone(),
+                    selected: Some(selected),
+                    handle: Some(folders),
+                    keep_root: true,
                     on_pick: move |picked: PathBuf| {
                         handle.get().expect("the start handle is set").pick(&picked)
                     },
@@ -1110,7 +1123,7 @@ impl Starter {
                         match stage.get() {
                             Stage::Hub => { handle.get().expect("the start handle is set").list_view(handle.get().expect("the start handle is set").wrap_hub) },
                             Stage::Root => { handle.get().expect("the start handle is set").list_view(handle.get().expect("the start handle is set").wrap_root) },
-                            Stage::Browse => { handle.get().expect("the start handle is set").browse_keyed() },
+                            Stage::Browse => { handle.get().expect("the start handle is set").browse_view() },
                             Stage::Form => { handle.get().expect("the start handle is set").form_view() },
                         },
                     },
@@ -1340,10 +1353,12 @@ mod tests {
     }
 
     #[test]
-    fn a_listing_names_git_folders_with_their_branch() {
+    fn a_listing_gives_git_folders_their_branch_as_detail() {
         let found = entries(Path::new("/r"), ServerMsg::Folder(listing(None))).unwrap();
         let names: Vec<&str> = found.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["proj  dev", "plain"]);
+        assert_eq!(names, ["proj", "plain"]);
+        assert_eq!(found[0].detail, "dev");
+        assert_eq!(found[1].detail, "");
         assert_eq!(found[0].path, Path::new("/r/proj"));
         assert!(found.iter().all(|e| e.dir));
     }
