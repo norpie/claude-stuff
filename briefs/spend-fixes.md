@@ -92,3 +92,6 @@ review each diff and do the runs.
   with the daemon's rules in Python (`/tmp/spend-fixes-scripts/agent.py`): with the 12-04 state 5.56 % all,
   0.112 % Fable; with today's 6.70 % all, 13.85 % Fable (2.07×, the scale ratio). No code change for item 1;
   step 1 adds the test.
+- Step 1 (`78d5b5d`, coder; tightened by me): `fable_only_buckets_scale_by_the_ratio_of_the_two_scales`
+  in `tests/spend.rs`, the main file's Fable buckets under the live scales: scoped = dollars × 0.0482,
+  scoped / all = 2.07. 9 of 9 spend tests pass.
