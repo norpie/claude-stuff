@@ -419,6 +419,13 @@ outputs in `/tmp/flake-out/`.
   the lost write isn't the menu's alone, any view two steps below an off-thread write can keep a stale
   value. That holds for the app too: `main.rs` runs on Tokio's multi-thread runtime, so the hub tasks
   write `revision` on other threads than the event task's.
+- 19:51 **The old pin doesn't flake.** `main` (96b275e, tuidom 2c0c79d) in a detached checkout at
+  `/tmp/flake-main`: the repro loop, `cargo test -p claude-tui --test prompts --test look`, passed 40
+  runs of 40 (19:24–19:51, running beside my other loops, load 5–16). This branch at 9b5058a failed 1
+  in 12 in the same period (19:36), the worker's 1 in 9 before. `main` lacks the Tab and Ctrl-n tests,
+  but has the other slash-menu tests that failed here (`enter_completes…`, `down_then_enter…`,
+  `the_slash_menu_filters…`, `the_menu_ranks…`, `look`'s two). With the mechanism absent from 2c0c79d's
+  runtime, the cause is the new pin, not this branch's TUI code.
 
 **For the tuidom session, through the lead** (patch: `/tmp/tuipin/tuidom-resolve-check.patch`, against
 9b5058a, two files). `resolve_check` (`tuidom-ui/src/runtime/mod.rs`) can lose a write made on another
