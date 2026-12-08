@@ -61,25 +61,25 @@ that `AGENTS.md` and wins where the two differ. **The lead** (the session that t
 - **A script the workflow runs** (a queue, a lock wrapper, a check-in) is committed on a branch and used once
   for real before it reaches `main`. (tandem, 11-30: of six script commits made straight to `main`, two fixed
   the first; 12-02: a script needed a fix four minutes after landing.)
-- From a worktree under `.claude/worktrees/`, relative paths that leave the repo don't reach what they do from
-  the main checkout: write them in full.
 
 ## Rules
 
 - **Commits**: commit finished work without being asked, with explicit paths (`git commit -- <paths>`), no
-  attribution lines, never pushed. Never a bare `git stash`.
+  attribution lines, never pushed.
 - **Never let a deletion depend on a possibly empty variable**: delete literal paths, or write `"${DIR:?}"`.
 - **Matching processes**: `pgrep -f` and `pkill -f` match their own shell's command line when the pattern is in
-  it, and `pkill -f` can kill the agent's own shell that way. Stop a process by its PID, and never wait on one
-  with `pgrep -f`: the loop finds itself and never ends.
+  it, and `pkill -f` can kill the agent's own shell that way. Stop a process by its PID, and a waiting loop of
+  your own by its task (TaskStop) or its PID; never wait on one with `pgrep -f`: the loop finds itself and never
+  ends. (claude, 12-05: two `pkill -f` calls to end the caller's own wait loops.)
 - **Leave nothing running**: before the final report, stop every background task you started (TaskStop) and
   every process you started with `&` (by the PID you saved when starting it). Name in the report anything left
   running on purpose. (tandem: a worker waited on a build with a `pgrep -f` loop, which matched itself and ran
   on for hours after the worker had finished.)
 - **No retry loops**: don't wrap a command in a loop that retries it on failure. A failure stops and gets
   read; a download or build that failed once fails the same way the next hundred times.
-- **Writing**: plain language, sparse comments (only constraints and reasons the code can't show), times from
-  `date +%H:%M`.
+- **Writing**: plain language, sparse comments (only constraints and reasons the code can't show), times in
+  notes and logs from `date +%H:%M` run when writing them, never from memory. (claude, 12-08: a stage logged
+  at 00:41 whose commit says 00:36.)
 - **A new rule** is written with the incident behind it: when, what happened, what it cost. That keeps it from
   being dropped later as arbitrary and tells the reader when it applies. In the shared files, describe the
   failure in terms any repo would recognise, tagged with the project and date; local detail stays in that

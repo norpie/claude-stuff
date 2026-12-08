@@ -39,6 +39,8 @@ The tests pass with no failures; any failure is real. There are no known skips.
   and get shared dependency versions from `[workspace.dependencies]` in the root `Cargo.toml`.
 - **The shared workflow is edited here**: `workflow/RULES.md`, `workflow/LEAD.md` and `claude-config/` are
   read by every repo that uses the workflow, so a change to them is a change to all of those repos.
+- **The patched Claude Code**: the installed one is `nix/claude-code-patched.nix`, whose patches match one
+  version. Check the version a `flake.lock` update brings before switching (`nix/claude-code-patches/README.md`).
 
 ## Shared resources
 
