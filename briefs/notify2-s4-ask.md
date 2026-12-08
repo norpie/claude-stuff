@@ -140,3 +140,18 @@ this worktree's mod (0.12.0), the user's mod off in `--settings`. Logs `/tmp/ask
   question "Which colour should the shed be painted?": Green" as a prompt and answered it.
 - **Typed answer.** A second ask (Tom, Felix), answered "Whiskers, obviously": the same route, the prompt
   carried the typed text.
+
+### Phone run (step 6), from 16:57 (Note20 over adb Wi-Fi, `ANDROID_SERIAL=192.168.1.19:5555`)
+
+Temp hub `/tmp/ask-s6` (debug build at `19a114c`, `0.0.0.0:47991`, address `192.168.1.94:47991`, own socket,
+state dir, empty config; PID in `hub.pid`, the listener's own, not the shell's; log `hub.log`), a haiku session in
+tmux `-L asks6` in `/tmp/ask-s6/root/proj` with this worktree's mod (0.12.0), the user's mod off in
+`--settings`. Screenshots in `/tmp/ask-s6/shots/`. Taps by `adb shell input` at coordinates from
+`uiautomator dump`.
+
+- **Phone settings before the run** (16:57): `zen_mode` 1 (DND, priority), `screen_off_timeout` 600000,
+  `stay_on_while_plugged_in` 7. DND turned off for the run (`cmd notification set_dnd off`), to set back.
+- **Older app**: the APK installed on the Note20 since 12-06 19:51 (notify2 stage 3's `6332360`, older than
+  `main`). The client protocol is unchanged on this branch (the new types are mod-side; a refused answer's
+  reason is a string), so it stands for any app before this branch. Paired by typing the payload (Samsung's
+  keyboard again put a space after `?`; removed with ctrl+home, 18 right, forward-delete) at 16:58.
