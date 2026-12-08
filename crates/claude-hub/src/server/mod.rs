@@ -182,6 +182,8 @@ struct Shared {
     /// The review queue. Lock order: `state`, then `queue`.
     queue: Mutex<Queue>,
     queue_path: PathBuf,
+    /// Where the devices' watches are kept between runs.
+    watches_path: PathBuf,
     /// `ServerMsg::QueueChanged`, to every client; sent with both locks held.
     queue_tx: broadcast::Sender<ServerMsg>,
 }
@@ -296,6 +298,19 @@ impl Shared {
         }
     }
 
+    /// Writes the watches to disk if they changed. Called with the state lock held.
+    fn save_watches(&self, state: &mut State) {
+        let Some(watches) = state.take_watches_to_save() else {
+            return;
+        };
+        let saved = serde_json::to_vec(&watches)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| config::write_atomic(&self.watches_path, &bytes, 0o600));
+        if let Err(e) = saved {
+            eprintln!("watches not saved: {e:#}");
+        }
+    }
+
     /// Called with the state lock held, so events reach the broadcast in sequence order.
     fn publish(&self, events: Vec<Numbered>) {
         for event in events {
@@ -393,6 +408,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     let devices_path = config.state_dir.join("clients.json");
     let devices = Devices::load(&devices_path)?;
     let queue_path = config.state_dir.join("queue.json");
+    let watches_path = config.state_dir.join("watches.json");
     let queue = Queue::load(&queue_path, now_ms());
 
     let mod_listener = bind_socket(&config.socket).await?;
@@ -423,6 +439,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     let found = addresses::detect(&config.addresses, addr.port()).await;
     let first_usage = usage::first(&usage).await;
     let mut state = State::new(hub.clone());
+    state.restore_watches(load_watches(&watches_path));
     for item in queue.items() {
         let open = matches!(item.kind, QueueKind::Decision | QueueKind::Problem)
             && item.seen_ms.is_none()
@@ -463,6 +480,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         usage: watch::channel(first_usage).0,
         queue: Mutex::new(queue),
         queue_path,
+        watches_path,
         queue_tx: broadcast::channel(BROADCAST_CAPACITY).0,
     });
     eprintln!("mod socket {}", config.socket.display());
@@ -910,6 +928,16 @@ fn expire_queue(sh: &Shared) {
     sh.publish_queue(&queue, Vec::new(), removed);
 }
 
+type Watches = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
+
+/// `watches.json`: device id to the sessions it watches. A missing or unreadable file is no watches.
+fn load_watches(path: &std::path::Path) -> Watches {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
 async fn sweep_loop(sh: Arc<Shared>) {
     let mut tick = tokio::time::interval(SWEEP_EVERY);
     loop {
@@ -919,6 +947,7 @@ async fn sweep_loop(sh: Arc<Shared>) {
             let out = state.sweep(now_ms());
             sh.publish(out);
             sh.publish_commands(&mut state);
+            sh.save_watches(&mut state);
         }
         expire_queue(&sh);
         let dir = sh.images_dir.clone();

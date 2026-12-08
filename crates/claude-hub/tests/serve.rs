@@ -2626,6 +2626,42 @@ async fn a_watching_device_gets_the_turn_notification_and_another_does_not() {
 }
 
 #[tokio::test]
+async fn watches_survive_a_hub_restart_and_a_hello_confirms_them() {
+    let hub = start(Duration::from_secs(1)).await;
+    post(&hub.socket, "/mod/hello", hello("sess-1"), true).await;
+    let mut device = Device::new(&hub).await;
+    let (mut ws, _) = device.login(&hub, None).await;
+    watching(&mut ws).await;
+    send(
+        &mut ws,
+        &ClientMsg::Watch {
+            session_id: "sess-1".into(),
+            watch: true,
+        },
+    )
+    .await;
+    assert_eq!(watching(&mut ws).await, ["sess-1"]);
+    let Hub {
+        handle,
+        state_dir,
+        _dir,
+        ..
+    } = hub;
+    handle.stop().await;
+    assert!(state_dir.join("watches.json").is_file());
+
+    let hub = start_in(_dir, state_dir, Duration::from_secs(1)).await;
+    let (mut ws, _) = device.login(&hub, None).await;
+    assert_eq!(watching(&mut ws).await, ["sess-1"]);
+    post(&hub.socket, "/mod/hello", hello("sess-1"), true).await;
+    turn_ended(&hub, "sess-1").await;
+    let (_, turn) = next_notification(&mut ws).await;
+    assert_eq!(turn.kind, claude_hub::protocol::NotificationKind::Turn);
+    assert_eq!(turn.devices, [device.id.clone()]);
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
 async fn a_resume_gets_no_notification_again_and_a_fresh_login_finds_the_standing_ones() {
     let hub = start(Duration::from_secs(1)).await;
     post(&hub.socket, "/mod/hello", hello("sess-1"), true).await;

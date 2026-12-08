@@ -516,7 +516,9 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
         }
         Ok(ClientMsg::Usage) => Some(ServerMsg::Usage(sh.usage.borrow().clone())),
         Ok(ClientMsg::Watch { session_id, watch }) => {
-            let session_ids = sh.state().watch(device.id, &session_id, watch);
+            let mut state = sh.state();
+            let session_ids = state.watch(device.id, &session_id, watch);
+            sh.save_watches(&mut state);
             Some(ServerMsg::Watching { session_ids })
         }
         Ok(ClientMsg::Opened { session_id }) => {

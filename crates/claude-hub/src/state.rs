@@ -160,8 +160,13 @@ pub struct State {
     log: Log,
     /// Commands as they changed, for the server to send to clients ([`State::take_command_changes`]).
     command_changes: Vec<CommandInfo>,
-    /// The sessions each device watches, by device id. Memory only.
+    /// The sessions each device watches, by device id.
     watches: BTreeMap<String, BTreeSet<String>>,
+    /// Watches read from the last run's file whose session hasn't said hello yet; a hello moves
+    /// them to `watches`, and `REMOVE_AFTER_MS` after the hub started the rest are dropped.
+    pending_watches: BTreeMap<String, BTreeSet<String>>,
+    /// The watches (both kinds) changed since [`State::take_watches_to_save`].
+    watches_dirty: bool,
     /// The standing review notifications, oldest first. The hub's, not a session's, so they
     /// outlive their poster.
     reviews: Vec<Notification>,
@@ -780,6 +785,8 @@ impl State {
             },
             command_changes: Vec::new(),
             watches: BTreeMap::new(),
+            pending_watches: BTreeMap::new(),
+            watches_dirty: false,
             reviews: Vec::new(),
         }
     }
@@ -834,6 +841,7 @@ impl State {
                 prompted: BTreeSet::new(),
             });
         let new_mod = s.mod_started_ms != hello.started_ms;
+        let confirmed = hello.session_id.clone();
         s.mod_started_ms = hello.started_ms;
         s.runs_commands = hello.commands;
         let info = &mut s.info;
@@ -854,6 +862,17 @@ impl State {
         s.inactive_since_ms = None;
         self.log
             .push(Event::SessionUpdated(s.info.clone()), &mut out);
+        for (device, sessions) in &mut self.pending_watches {
+            if sessions.remove(&confirmed) {
+                self.watches
+                    .entry(device.clone())
+                    .or_default()
+                    .insert(confirmed.clone());
+                self.watches_dirty = true;
+            }
+        }
+        self.pending_watches
+            .retain(|_, sessions| !sessions.is_empty());
         // A new copy of the mod (a reload) has lost the hooks that were asking.
         if new_mod {
             abandon_questions(s, &mut self.log, &mut out, false);
@@ -1381,12 +1400,20 @@ impl State {
                 remove.push(id.clone());
             }
         }
+        if !self.pending_watches.is_empty()
+            && now.saturating_sub(self.hub.started_ms) >= REMOVE_AFTER_MS
+        {
+            self.pending_watches.clear();
+            self.watches_dirty = true;
+        }
         for id in remove {
             self.sessions.remove(&id);
-            self.watches.retain(|_, sessions| {
-                sessions.remove(&id);
-                !sessions.is_empty()
-            });
+            for map in [&mut self.watches, &mut self.pending_watches] {
+                map.retain(|_, sessions| {
+                    self.watches_dirty |= sessions.remove(&id);
+                    !sessions.is_empty()
+                });
+            }
             self.log
                 .push(Event::SessionRemoved { session_id: id }, &mut out);
         }
@@ -1553,25 +1580,54 @@ impl State {
     pub fn watch(&mut self, device_id: &str, session_id: &str, on: bool) -> Vec<String> {
         if on {
             if self.sessions.contains_key(session_id) {
-                self.watches
+                self.watches_dirty |= self
+                    .watches
                     .entry(device_id.to_string())
                     .or_default()
                     .insert(session_id.to_string());
             }
-        } else if let Some(sessions) = self.watches.get_mut(device_id) {
-            sessions.remove(session_id);
-            if sessions.is_empty() {
-                self.watches.remove(device_id);
+        } else {
+            for map in [&mut self.watches, &mut self.pending_watches] {
+                if let Some(sessions) = map.get_mut(device_id) {
+                    self.watches_dirty |= sessions.remove(session_id);
+                    if sessions.is_empty() {
+                        map.remove(device_id);
+                    }
+                }
             }
         }
         self.watching(device_id)
     }
 
+    /// The sessions the device watches, including restored ones that haven't said hello yet.
     pub fn watching(&self, device_id: &str) -> Vec<String> {
-        self.watches
-            .get(device_id)
-            .map(|s| s.iter().cloned().collect())
-            .unwrap_or_default()
+        let mut all: BTreeSet<&String> = BTreeSet::new();
+        for map in [&self.watches, &self.pending_watches] {
+            all.extend(map.get(device_id).into_iter().flatten());
+        }
+        all.into_iter().cloned().collect()
+    }
+
+    /// Loads the last run's watches as pending ones. Call before any session says hello.
+    pub fn restore_watches(&mut self, saved: BTreeMap<String, BTreeSet<String>>) {
+        self.pending_watches = saved
+            .into_iter()
+            .filter(|(_, sessions)| !sessions.is_empty())
+            .collect();
+    }
+
+    /// Every watch, pending ones too, if any changed since the last call.
+    pub fn take_watches_to_save(&mut self) -> Option<BTreeMap<String, BTreeSet<String>>> {
+        if !std::mem::take(&mut self.watches_dirty) {
+            return None;
+        }
+        let mut all = self.watches.clone();
+        for (device, sessions) in &self.pending_watches {
+            all.entry(device.clone())
+                .or_default()
+                .extend(sessions.iter().cloned());
+        }
+        Some(all)
     }
 
     /// Rows of every conversation of a session come in `at_ms` order, ties kept as stored.
@@ -2714,6 +2770,50 @@ mod tests {
         assert!(st.sessions["s2"].questions.is_empty());
         let (reply, _) = st.question(detached_req("s2", "ask-2"), 16).unwrap();
         assert_eq!(reply.status, AskStatus::Closed);
+    }
+
+    fn saved(pairs: &[(&str, &[&str])]) -> BTreeMap<String, BTreeSet<String>> {
+        pairs
+            .iter()
+            .map(|(d, ss)| (d.to_string(), ss.iter().map(|s| s.to_string()).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn watches_are_saved_when_they_change_and_restored_as_pending() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        assert_eq!(st.take_watches_to_save(), None);
+        st.watch("d1", "s1", true);
+        assert_eq!(st.take_watches_to_save(), Some(saved(&[("d1", &["s1"])])));
+        assert_eq!(st.take_watches_to_save(), None);
+        st.watch("d1", "nope", true);
+        assert_eq!(st.take_watches_to_save(), None);
+
+        let mut st = state();
+        st.restore_watches(saved(&[("d1", &["s1"]), ("d2", &[])]));
+        assert_eq!(st.watching("d1"), ["s1"]);
+        assert!(st.watching("d2").is_empty());
+        assert_eq!(st.take_watches_to_save(), None);
+        // Until the hello, a turn end notifies nobody; after it, the device.
+        st.hello(hello("s1"), 10);
+        assert_eq!(st.watching("d1"), ["s1"]);
+        assert_eq!(st.take_watches_to_save(), Some(saved(&[("d1", &["s1"])])));
+        assert!(st.pending_watches.is_empty());
+        assert_eq!(st.watches["d1"].len(), 1);
+    }
+
+    #[test]
+    fn a_pending_watch_is_removed_by_watch_off_and_expires() {
+        let mut st = state();
+        st.restore_watches(saved(&[("d1", &["s1", "s2"])]));
+        assert_eq!(st.watch("d1", "s1", false), ["s2"]);
+        assert_eq!(st.take_watches_to_save(), Some(saved(&[("d1", &["s2"])])));
+        st.sweep(REMOVE_AFTER_MS - 1);
+        assert_eq!(st.watching("d1"), ["s2"]);
+        st.sweep(REMOVE_AFTER_MS);
+        assert!(st.watching("d1").is_empty());
+        assert_eq!(st.take_watches_to_save(), Some(saved(&[])));
     }
 
     fn prompt(text: &str) -> Action {
