@@ -41,12 +41,37 @@ Back each point with times, run names or commits.
 ## Output
 
 Give the reflection in the conversation, in the user's writing style (`~/.claude/CLAUDE.md`): a short verdict,
-a table of the agents, what worked, what didn't, and proposed changes. Changes to `AGENTS.md`, the agents or
-this skill are proposals until the user says to make them. The shared rules, the lead's shared notes, the agents
-and this skill are shared by every repo and live in `/home/norpie/repos/claude/` (`workflow/` and
-`claude-config/`), linked from `~/.claude/`. Make changes in a worktree of
-the repo that holds the file (`git worktree add -b worktree-<name> .claude/worktrees/<name> main`) so the lead's
-`main` is left alone, commit there, and tell the user the branch to have that repo's lead merge.
+a table of the agents, what worked, what didn't, and proposed changes.
+
+### Proposed rules
+
+Label each proposed rule (a new one, a change, or one to drop) **shared** or **project**:
+
+- **Shared**: it would hold in any repo that uses the workflow, because the failure came from how sessions,
+  agents, locks, worktrees or the lead work, not from this repo's code, devices or data. It goes to
+  `/home/norpie/repos/claude/workflow/RULES.md`, or to `/home/norpie/repos/claude/workflow/LEAD.md` when only the
+  lead acts on it, whichever repo the session was in. Word it so any repo would recognise the failure, and tag
+  its incident with the project and date: `(tandem, 11-30: ...)`.
+- **Project**: it names this repo's files, commands, devices, crates or data, or the failure can't happen
+  elsewhere. It goes to the reviewed repo's `AGENTS.md`, or its `LEAD.md` when only the lead acts on it.
+
+When unsure, say so and give the project label: a project rule can be moved up later, while a shared one
+spreads a repo's quirk to every repo.
+
+Each proposal names its label, the target file and the place in it, the text, and the incident with its times.
+Before proposing a new rule, read the target file: if a rule there already covers the case, propose changing
+that one instead (the rule exists and was broken or too vague, which is its own finding). `RULES.md` and the
+shared `LEAD.md` have line budgets, written in `RULES.md`; give the file's line count after the change, and if
+it passes the budget, name the rule to merge or drop to make room.
+
+### Making the changes
+
+The proposals stay proposals until the user says which to make. The shared rules, the lead's shared notes, the
+agents and this skill are shared by every repo and live in `/home/norpie/repos/claude/` (`workflow/` and
+`claude-config/`), linked from `~/.claude/`. Make changes in a worktree of the repo that holds the file
+(`git -C <repo> worktree add -b worktree-<name> .claude/worktrees/<name> main`) so its lead's `main` is left
+alone, commit there, and tell the user the branch to have that repo's lead merge. Shared and project changes
+after another repo's session are two branches, one in each repo.
 
 Name the worktree after the reviewed repo and the window's first and last local dates:
 `reflect-<repo>-<MM-DD>-to-<MM-DD>`, or `reflect-<repo>-<MM-DD>` for a single day (`reflect-tandem-11-30`,
