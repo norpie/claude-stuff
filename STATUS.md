@@ -4,7 +4,8 @@
 
 ## In progress
 
-- Lead: idle; today's batch waits on your deploy (queue item `deploy`).
+- Lead: today's batch waits on your deploy (queue item `deploy`).
+- `tui-tuidom-pin`: tuidom pin to its fixes, the TUI's stopgaps out (`briefs/tui-tuidom-pin.md`), started 17:50.
 
 ## Next
 
