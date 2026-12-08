@@ -47,8 +47,9 @@ use crate::history::Anchors;
 use crate::pairing::Fingerprint;
 use crate::protocol::{
     Action, AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello,
-    HubInfo, ModEvent, ModReply, NotifyReply, NotifyRequest, QueueItem, QueueKind, QueueProject,
-    ReviewAction, ReviewReply, ReviewRequest, ServerMsg, StartInfo, UsageInfo,
+    HubInfo, ModEvent, ModReply, NotifyReply, NotifyRequest, QuestionReply, QuestionRequest,
+    QueueItem, QueueKind, QueueProject, ReviewAction, ReviewReply, ReviewRequest, ServerMsg,
+    StartInfo, UsageInfo,
 };
 use crate::state::{Numbered, State};
 use crate::title::TitleReader;
@@ -475,6 +476,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         .route("/mod/events", post(mod_events))
         .route("/mod/poll", post(mod_poll))
         .route("/mod/ask", post(mod_ask))
+        .route("/mod/question", post(mod_question))
         .route("/mod/notify", post(mod_notify))
         .route("/mod/review", post(mod_review))
         .route("/admin/pair", post(admin::pair))
@@ -771,6 +773,26 @@ async fn mod_ask(
             }
         }
     }
+}
+
+async fn mod_question(
+    AxumState(sh): AxumState<Arc<Shared>>,
+    body: Bytes,
+) -> Result<Json<QuestionReply>, ApiError> {
+    let req: QuestionRequest = parse(&body)?;
+    let mut state = sh.state();
+    let reply = match state.question(req, now_ms()) {
+        Ok((reply, out)) => {
+            sh.publish(out);
+            reply
+        }
+        Err(_) => QuestionReply {
+            known: false,
+            status: AskStatus::Closed,
+            error: None,
+        },
+    };
+    Ok(Json(reply))
 }
 
 async fn mod_notify(

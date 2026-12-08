@@ -326,6 +326,27 @@ pub struct AskReply {
     pub answers: Option<Answers>,
 }
 
+/// `POST /mod/question`: the mod's `ask` tool. Opens a detached question and answers at once; the
+/// answer reaches the session later as a prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuestionRequest {
+    pub session_id: String,
+    /// `ask-` and letters, digits and dashes, 64 characters at most.
+    pub question_id: String,
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuestionReply {
+    pub known: bool,
+    pub status: AskStatus,
+    /// `bad_question`: the request was refused.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 /// A question waiting for an answer, as clients see it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OpenQuestion {

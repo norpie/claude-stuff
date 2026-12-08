@@ -1038,9 +1038,11 @@ fn answer(
 ) -> ServerMsg {
     let result = {
         let mut state = sh.state();
-        state
-            .answer(&session_id, &question_id, answers, device_name)
-            .map(|out| sh.publish(out))
+        let result = state
+            .answer(&session_id, &question_id, answers, device_name, now_ms())
+            .map(|out| sh.publish(out));
+        sh.publish_commands(&mut state);
+        result
     };
     if let Err(e) = result {
         eprintln!(

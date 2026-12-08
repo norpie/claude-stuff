@@ -1001,6 +1001,83 @@ async fn command_result(hub: &Hub, id: &str, status: &str, reason: Option<&str>)
 }
 
 #[tokio::test]
+async fn a_detached_question_is_answered_by_a_client_and_reaches_the_session_as_a_prompt() {
+    let hub = start(Duration::from_secs(2)).await;
+    let mut phone = connect(&hub).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        hello_runs_commands("sess-1"),
+        true,
+    )
+    .await;
+    let body = json!({"session_id": "sess-1", "question_id": "ask-1-abc",
+                      "question": "Ship it?", "options": ["Yes", "No"]});
+    let (code, reply) = post(&hub.socket, "/mod/question", body.clone(), true).await;
+    assert_eq!(code, 200);
+    assert_eq!(reply["known"], true);
+    assert_eq!(reply["status"], "open");
+    let ServerMsg::Event {
+        event: Event::QuestionOpened(open),
+        ..
+    } = next_question_msg(&mut phone).await
+    else {
+        panic!("expected the question to open");
+    };
+    assert_eq!(open.questions[0].options[0].label, "Yes");
+    let (_, again) = post(&hub.socket, "/mod/question", body, true).await;
+    assert_eq!(again["status"], "open");
+
+    let (_, unknown) = post(
+        &hub.socket,
+        "/mod/question",
+        json!({"session_id": "nope", "question_id": "ask-1", "question": "q"}),
+        true,
+    )
+    .await;
+    assert_eq!(unknown["known"], false);
+
+    send(
+        &mut phone,
+        &ClientMsg::Answer {
+            session_id: "sess-1".into(),
+            question_id: "ask-1-abc".into(),
+            answers: [("Ship it?".to_string(), "Yes".to_string())].into(),
+        },
+    )
+    .await;
+    let mut got = [
+        next_question_msg(&mut phone).await,
+        next_question_msg(&mut phone).await,
+    ];
+    got.sort_by_key(|m| matches!(m, ServerMsg::AnswerResult { .. }));
+    assert_eq!(outcome_of(&got[0]), QuestionOutcome::Answered);
+    assert_eq!(accepted(&got[1]), (true, None));
+
+    let (_, polled) = post(
+        &hub.socket,
+        "/mod/poll",
+        json!({"session_id": "sess-1"}),
+        true,
+    )
+    .await;
+    assert_eq!(
+        polled["commands"],
+        json!([{"command_id": "answer-ask-1-abc", "type": "prompt",
+                "text": "The user answered your question \"Ship it?\": Yes"}])
+    );
+    let (_, settled) = post(
+        &hub.socket,
+        "/mod/question",
+        json!({"session_id": "sess-1", "question_id": "ask-1-abc", "question": "Ship it?"}),
+        true,
+    )
+    .await;
+    assert_eq!(settled["status"], "answered");
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
 async fn a_command_wakes_the_held_poll_and_every_client_follows_it() {
     let hub = start(Duration::from_secs(2)).await;
     let mut phone = connect(&hub).await;

@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use crate::protocol::{
     Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, Block, CommandInfo, CommandStatus,
     Ended, Event, EventBatch, Hello, HubInfo, ModCommand, ModEvent, Notification, NotificationKind,
-    NotificationQuestion, OpenQuestion, QuestionOutcome, QuestionSide, QueueItem, QueueKind,
-    QueueProject, Role, Row, ServerMsg, SessionInfo, SessionState, SlashCommand, SpendInfo,
+    NotificationQuestion, OpenQuestion, Question, QuestionOption, QuestionOutcome, QuestionReply,
+    QuestionRequest, QuestionSide, QueueItem, QueueKind, QueueProject, Role, Row, ServerMsg,
+    SessionInfo, SessionState, SlashCommand, SpendInfo,
 };
 
 pub const ROWS_PER_CONVERSATION: usize = 200;
@@ -100,6 +101,9 @@ struct Asked {
     /// Asks from the mod being held now.
     holds: u32,
     last_ask_ms: u64,
+    /// Posted by the mod's `ask` tool: no hook holds it, so only the session's end abandons it, and
+    /// an answer goes to the session as a prompt.
+    detached: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -117,6 +121,8 @@ pub enum AnswerError {
     /// The question was settled already.
     Stale,
     BadAnswer,
+    /// A detached question's answer has no session to go to.
+    NoSession,
 }
 
 impl AnswerError {
@@ -126,6 +132,7 @@ impl AnswerError {
             AnswerError::UnknownQuestion => "unknown_question",
             AnswerError::Stale => "stale",
             AnswerError::BadAnswer => "bad_answer",
+            AnswerError::NoSession => "no_session",
         }
     }
 }
@@ -579,7 +586,7 @@ fn apply_event(
         ModEvent::SlashCommands { commands } => s.slash = Some(commands),
         ModEvent::End { reason, at_ms } => {
             s.slash = None;
-            abandon_questions(s, log, out);
+            abandon_questions(s, log, out, true);
             settle_commands(s, changes, CommandStatus::Refused, "session_ended", now);
             let before = s.info.clone();
             let ended_ms = if at_ms > 0 { at_ms } else { now };
@@ -669,11 +676,35 @@ fn close_question(
     });
 }
 
-fn abandon_questions(s: &mut Session, log: &mut Log, out: &mut Vec<Numbered>) {
-    let ids: Vec<String> = s.questions.keys().cloned().collect();
+/// Closes the session's open questions; `detached` ones only when `detached` is set.
+fn abandon_questions(s: &mut Session, log: &mut Log, out: &mut Vec<Numbered>, detached: bool) {
+    let ids: Vec<String> = s
+        .questions
+        .iter()
+        .filter(|(_, q)| detached || !q.detached)
+        .map(|(id, _)| id.clone())
+        .collect();
     for id in ids {
         close_question(s, log, out, &id, QuestionOutcome::Gone, None, None);
     }
+}
+
+/// What `ask` accepts: an id of `ask-` and up to 60 letters, digits and dashes, a question and
+/// options of sane length, at most three options.
+fn valid_detached(req: &QuestionRequest) -> bool {
+    let id_ok = req.question_id.len() <= 64
+        && req.question_id.strip_prefix("ask-").is_some_and(|rest| {
+            !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
+    let chars = |t: &str| t.chars().count();
+    id_ok
+        && !req.question.trim().is_empty()
+        && chars(&req.question) <= 2000
+        && req.options.len() <= 3
+        && req
+            .options
+            .iter()
+            .all(|o| !o.trim().is_empty() && chars(o) <= 100)
 }
 
 /// Every answer names one of the question's texts and says something.
@@ -825,7 +856,7 @@ impl State {
             .push(Event::SessionUpdated(s.info.clone()), &mut out);
         // A new copy of the mod (a reload) has lost the hooks that were asking.
         if new_mod {
-            abandon_questions(s, &mut self.log, &mut out);
+            abandon_questions(s, &mut self.log, &mut out, false);
             // The new copy doesn't know what the old one took, nor which queued prompt is whose.
             let changes = &mut self.command_changes;
             for c in s
@@ -981,12 +1012,80 @@ impl State {
                 open: open.clone(),
                 holds: 1,
                 last_ask_ms: now,
+                detached: false,
             },
         );
         self.log.push(Event::QuestionOpened(open.clone()), &mut out);
         let n = question_notification(s, &open, now);
         raise(s, &mut self.log, &mut out, n);
         Ok((AskStatus::Open, None, out))
+    }
+
+    /// The mod's `ask` tool: opens a detached question, or says where the one with this id stands.
+    /// `Err(Unknown)`: no such session.
+    pub fn question(
+        &mut self,
+        req: QuestionRequest,
+        now: u64,
+    ) -> Result<(QuestionReply, Vec<Numbered>), Unknown> {
+        let s = self.sessions.get_mut(&req.session_id).ok_or(Unknown)?;
+        let mut out = Vec::new();
+        let reply = |status, error: Option<&str>| QuestionReply {
+            known: true,
+            status,
+            error: error.map(str::to_string),
+        };
+        if !valid_detached(&req) {
+            return Ok((reply(AskStatus::Closed, Some("bad_question")), out));
+        }
+        touch_session(s, &mut self.log, &mut out, now);
+        if s.info.ended.is_some() {
+            return Ok((reply(AskStatus::Closed, None), out));
+        }
+        if s.questions.contains_key(&req.question_id) {
+            return Ok((reply(AskStatus::Open, None), out));
+        }
+        if let Some(done) = settled(s, &req.question_id) {
+            let status = match done.outcome {
+                QuestionOutcome::Answered => AskStatus::Answered,
+                _ => AskStatus::Closed,
+            };
+            return Ok((reply(status, None), out));
+        }
+        let open = OpenQuestion {
+            session_id: req.session_id,
+            question_id: req.question_id.clone(),
+            agent_id: None,
+            questions: vec![Question {
+                question: req.question,
+                header: String::new(),
+                options: req
+                    .options
+                    .into_iter()
+                    .map(|label| QuestionOption {
+                        label,
+                        description: None,
+                        preview: None,
+                    })
+                    .collect(),
+                multi_select: false,
+                extra: Default::default(),
+            }],
+            asked_ms: now,
+        };
+        s.questions.insert(
+            req.question_id,
+            Asked {
+                open: open.clone(),
+                holds: 0,
+                last_ask_ms: now,
+                detached: true,
+            },
+        );
+        self.log.push(Event::QuestionOpened(open.clone()), &mut out);
+        let n = question_notification(s, &open, now);
+        raise(s, &mut self.log, &mut out, n);
+        Ok((reply(AskStatus::Open, None), out))
     }
 
     /// Where a question stands for the mod, with no side effects. `None`: unknown session.
@@ -1046,6 +1145,7 @@ impl State {
         question_id: &str,
         answers: Answers,
         by: &str,
+        now: u64,
     ) -> Result<Vec<Numbered>, AnswerError> {
         let s = self
             .sessions
@@ -1061,6 +1161,21 @@ impl State {
         if !valid_answers(&asked.open, &answers) {
             return Err(AnswerError::BadAnswer);
         }
+        if asked.detached {
+            if s.info.ended.is_some() || !s.runs_commands {
+                return Err(AnswerError::NoSession);
+            }
+            let (question, answer) = answers.iter().next().expect("validated as not empty");
+            let text = format!("The user answered your question \"{question}\": {answer}");
+            let action = Action::Prompt {
+                text,
+                images: Vec::new(),
+            };
+            let command_id = format!("answer-{question_id}");
+            self.command(session_id, &command_id, action, by, now)
+                .map_err(|_| AnswerError::NoSession)?;
+        }
+        let s = self.sessions.get_mut(session_id).expect("checked above");
         let mut out = Vec::new();
         close_question(
             s,
@@ -1218,7 +1333,9 @@ impl State {
                 .questions
                 .iter()
                 .filter(|(_, q)| {
-                    q.holds == 0 && now.saturating_sub(q.last_ask_ms) >= QUESTION_IDLE_MS
+                    !q.detached
+                        && q.holds == 0
+                        && now.saturating_sub(q.last_ask_ms) >= QUESTION_IDLE_MS
                 })
                 .map(|(id, _)| id.clone())
                 .collect();
@@ -2268,7 +2385,7 @@ mod tests {
         let mut st = state();
         st.hello(hello("s1"), 0);
         st.ask(ask_req("s1", "q1"), 10).unwrap();
-        let out = st.answer("s1", "q1", answers("Blue"), "phone").unwrap();
+        let out = st.answer("s1", "q1", answers("Blue"), "phone", 0).unwrap();
         let (outcome, given, by) = closed(&out[0]);
         assert_eq!(outcome, QuestionOutcome::Answered);
         assert_eq!(given, Some(answers("Blue")));
@@ -2285,7 +2402,7 @@ mod tests {
             (AskStatus::Answered, Some(answers("Blue")))
         );
         assert_eq!(
-            st.answer("s1", "q1", answers("Red"), "tablet"),
+            st.answer("s1", "q1", answers("Red"), "tablet", 0),
             Err(AnswerError::Stale)
         );
         // The mod confirms what reached the model: nothing new.
@@ -2313,7 +2430,7 @@ mod tests {
         assert_eq!(outcome, QuestionOutcome::AnsweredInTerminal);
         assert_eq!(given, Some(answers("Red")));
         assert_eq!(
-            st.answer("s1", "q1", answers("Blue"), "phone"),
+            st.answer("s1", "q1", answers("Blue"), "phone", 0),
             Err(AnswerError::Stale)
         );
         assert_eq!(st.ask_status("s1", "q1"), Some((AskStatus::Closed, None)));
@@ -2326,7 +2443,7 @@ mod tests {
         let mut st = state();
         st.hello(hello("s1"), 0);
         st.ask(ask_req("s1", "q1"), 10).unwrap();
-        st.answer("s1", "q1", answers("Blue"), "phone").unwrap();
+        st.answer("s1", "q1", answers("Blue"), "phone", 0).unwrap();
         let out = st
             .apply(
                 batch("s1", vec![done("q1", QuestionSide::Terminal, Some("Red"))]),
@@ -2346,27 +2463,30 @@ mod tests {
         st.ask(ask_req("s1", "q1"), 10).unwrap();
         let wrong_key = Answers::from([("Which size?".to_string(), "L".to_string())]);
         assert_eq!(
-            st.answer("s1", "q1", wrong_key, "p"),
+            st.answer("s1", "q1", wrong_key, "p", 0),
             Err(AnswerError::BadAnswer)
         );
         assert_eq!(
-            st.answer("s1", "q1", answers("  "), "p"),
+            st.answer("s1", "q1", answers("  "), "p", 0),
             Err(AnswerError::BadAnswer)
         );
         assert_eq!(
-            st.answer("s1", "q1", Answers::new(), "p"),
+            st.answer("s1", "q1", Answers::new(), "p", 0),
             Err(AnswerError::BadAnswer)
         );
         assert_eq!(
-            st.answer("s1", "q9", answers("Red"), "p"),
+            st.answer("s1", "q9", answers("Red"), "p", 0),
             Err(AnswerError::UnknownQuestion)
         );
         assert_eq!(
-            st.answer("s9", "q1", answers("Red"), "p"),
+            st.answer("s9", "q1", answers("Red"), "p", 0),
             Err(AnswerError::UnknownSession)
         );
         // Free text, the "Other" answer, is fine.
-        assert!(st.answer("s1", "q1", answers("Green, please"), "p").is_ok());
+        assert!(
+            st.answer("s1", "q1", answers("Green, please"), "p", 0)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -2380,7 +2500,7 @@ mod tests {
         let out = st.ask_ended("s1", "q1", true, 13);
         assert_eq!(closed(&out[0]).0, QuestionOutcome::Gone);
         assert_eq!(
-            st.answer("s1", "q1", answers("Red"), "p"),
+            st.answer("s1", "q1", answers("Red"), "p", 0),
             Err(AnswerError::Stale)
         );
         let (status, _, out) = st.ask(ask_req("s1", "q1"), 14).unwrap();
@@ -2445,6 +2565,155 @@ mod tests {
         assert!(st.sweep(long + QUESTION_IDLE_MS - 1).is_empty());
         let out = st.sweep(long + QUESTION_IDLE_MS);
         assert_eq!(closed(&out[0]).0, QuestionOutcome::Gone);
+    }
+
+    fn detached_req(session: &str, id: &str) -> QuestionRequest {
+        QuestionRequest {
+            session_id: session.into(),
+            question_id: id.into(),
+            question: "Ship it?".into(),
+            options: vec!["Yes".into(), "No".into()],
+        }
+    }
+
+    fn detached_answer(text: &str) -> Answers {
+        [("Ship it?".to_string(), text.to_string())].into()
+    }
+
+    #[test]
+    fn a_detached_question_opens_once_with_its_notification() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let (reply, out) = st.question(detached_req("s1", "ask-1-ab"), 10).unwrap();
+        assert_eq!((reply.known, reply.status), (true, AskStatus::Open));
+        assert!(
+            out.iter()
+                .any(|(_, e)| matches!(e, Event::QuestionOpened(_)))
+        );
+        let n = out
+            .iter()
+            .find_map(|(_, e)| match e {
+                Event::Notification(n) => Some(n.clone()),
+                _ => None,
+            })
+            .expect("a notification");
+        assert_eq!(n.kind, NotificationKind::Question);
+        assert_eq!(n.question.unwrap().options, ["Yes", "No"]);
+        // The same id again changes nothing.
+        let (reply, out) = st.question(detached_req("s1", "ask-1-ab"), 20).unwrap();
+        assert_eq!(reply.status, AskStatus::Open);
+        assert!(out.is_empty());
+        assert_eq!(open_ids(&st), ["ask-1-ab"]);
+        assert!(st.question(detached_req("nope", "ask-1"), 0).is_err());
+    }
+
+    #[test]
+    fn a_detached_question_refuses_a_malformed_request() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let bad = |st: &mut State, f: &dyn Fn(&mut QuestionRequest)| {
+            let mut req = detached_req("s1", "ask-1");
+            f(&mut req);
+            let (reply, out) = st.question(req, 1).unwrap();
+            assert_eq!(reply.error.as_deref(), Some("bad_question"));
+            assert!(out.is_empty());
+        };
+        bad(&mut st, &|r| r.question_id = "q1".into());
+        bad(&mut st, &|r| r.question_id = "ask-".into());
+        bad(&mut st, &|r| r.question_id = "ask-a b".into());
+        bad(&mut st, &|r| {
+            r.question_id = format!("ask-{}", "a".repeat(61))
+        });
+        bad(&mut st, &|r| r.question = "  ".into());
+        bad(&mut st, &|r| r.question = "x".repeat(2001));
+        bad(&mut st, &|r| r.options = vec!["a".into(); 4]);
+        bad(&mut st, &|r| r.options = vec![String::new()]);
+        bad(&mut st, &|r| r.options = vec!["x".repeat(101)]);
+        assert!(open_ids(&st).is_empty());
+        let mut ok = detached_req("s1", &format!("ask-{}", "a".repeat(60)));
+        ok.options = Vec::new();
+        assert!(st.question(ok, 1).unwrap().0.error.is_none());
+    }
+
+    #[test]
+    fn idleness_and_a_new_mod_keep_a_detached_question() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.question(detached_req("s1", "ask-1"), 10).unwrap();
+        let out = st.sweep(10 + 100 * QUESTION_IDLE_MS);
+        assert!(
+            !out.iter()
+                .any(|(_, e)| matches!(e, Event::QuestionClosed { .. }))
+        );
+        let mut reloaded = hello("s1");
+        reloaded.started_ms = 99;
+        st.hello(reloaded, 20);
+        assert_eq!(open_ids(&st), ["ask-1"]);
+    }
+
+    #[test]
+    fn answering_a_detached_question_prompts_the_session_and_withdraws_the_notification() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.question(detached_req("s1", "ask-1"), 10).unwrap();
+        // A label and typed text are both accepted.
+        for (id, text) in [("ask-1", "Yes"), ("ask-2", "only on Friday")] {
+            if id == "ask-2" {
+                st.question(detached_req("s1", id), 11).unwrap();
+            }
+            let out = st
+                .answer("s1", id, detached_answer(text), "phone", 30)
+                .unwrap();
+            assert_eq!(closed(&out[0]).0, QuestionOutcome::Answered);
+            assert_eq!(withdrawn(&out).len(), 1);
+            let changes = st.take_command_changes();
+            assert_eq!(changes[0].command_id, format!("answer-{id}"));
+            assert_eq!(
+                changes[0].action,
+                prompt(&format!(
+                    "The user answered your question \"Ship it?\": {text}"
+                ))
+            );
+        }
+        assert!(open_ids(&st).is_empty());
+        let (reply, _) = st.question(detached_req("s1", "ask-1"), 40).unwrap();
+        assert_eq!(reply.status, AskStatus::Answered);
+        assert_eq!(
+            st.answer("s1", "ask-1", detached_answer("No"), "p", 50),
+            Err(AnswerError::Stale)
+        );
+    }
+
+    #[test]
+    fn a_detached_answer_needs_a_live_session_that_runs_commands() {
+        let mut st = state();
+        let mut quiet = hello("s1");
+        quiet.commands = false;
+        st.hello(quiet, 0);
+        st.question(detached_req("s1", "ask-1"), 10).unwrap();
+        assert_eq!(
+            st.answer("s1", "ask-1", detached_answer("Yes"), "p", 20),
+            Err(AnswerError::NoSession)
+        );
+        assert_eq!(open_ids(&st), ["ask-1"]);
+
+        st.hello(hello("s2"), 0);
+        st.question(detached_req("s2", "ask-1"), 10).unwrap();
+        st.apply(
+            batch(
+                "s2",
+                vec![ModEvent::End {
+                    reason: None,
+                    at_ms: 0,
+                }],
+            ),
+            15,
+        )
+        .unwrap();
+        // The end closed it.
+        assert!(st.sessions["s2"].questions.is_empty());
+        let (reply, _) = st.question(detached_req("s2", "ask-2"), 16).unwrap();
+        assert_eq!(reply.status, AskStatus::Closed);
     }
 
     fn prompt(text: &str) -> Action {
@@ -2998,7 +3267,7 @@ mod tests {
         let mut st = state();
         st.hello(hello("s1"), 0);
         st.ask(ask_req("s1", "q1"), 1).unwrap();
-        let out = st.answer("s1", "q1", answers("Blue"), "phone").unwrap();
+        let out = st.answer("s1", "q1", answers("Blue"), "phone", 0).unwrap();
         assert_eq!(withdrawn(&out), [("r1-n1", "settled")]);
 
         st.ask(ask_req("s1", "q2"), 2).unwrap();
