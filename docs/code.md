@@ -20,7 +20,8 @@
   - `src/predict.rs` and `src/predict/`: calibration, per-model factors, profile, projection, the backtest.
   - `src/waybar.rs`: the module JSON from `state.json`.
   - `src/mcp.rs`: the MCP server over stdio (`rmcp`): `usage_now`, `usage_history`, `usage_by_model`,
-    `usage_by_project`, from `state.json` and the database opened read-only.
+    `usage_by_project`, from `state.json` and the database opened read-only; their default `from` (`window_start`) is
+    rounded to the minute.
   - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals, the backtest, `scoped_replay` (hourly forecasts replayed from a database copy), and `db_backtest` (the predictor against linear on the recorded readings, through `backtest::replay_limits`).
 - `crates/claude-usage-app/`: the usage window (milestone `desktop`), a Tauri 2 app, binary
   `claude-usage-app [--toggle]`, built with plain cargo (`build.rs` runs `tauri-build`; `tauri.conf.json`,
@@ -140,7 +141,9 @@
   - `src/server/spend.rs`: every 10 s (`UsageConfig.spend_every`) each session's and agent's spend from its
     transcripts (`Spender`), sent through `State::set_spend` (`spend_targets` lists the files);
     `protocol.rs` `Spend`, `ScopedSpend`, `SpendInfo` (`own`, `total` with everything under it),
-    `SessionInfo.spend`, `Agent.spend`; `watch` prints `spend <total>% (own <own>%)`.
+    `SessionInfo.spend`, `Agent.spend`; `watch` prints `spend <total>% (own <own>%)`. Figures go out to three
+    significant figures (0 means no tokens). An ended session's files are read until `SETTLE` (60 s) after its
+    end, and again if it comes back live.
   - `src/server/projects.rs`: known projects and past sessions from the projects folder: `Cache` (per file by
     length and mtime, read incrementally: cwd from the head, first prompt, titles), `list` (sessions grouped by
     a cwd under a root with no hidden part, newest first, with live counts), `sessions` (a project's last 50),

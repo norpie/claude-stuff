@@ -7,7 +7,6 @@
 - Lead: running the workers below, started 16:15.
 - `notify2-s4-ask`: the mod's `ask` and the notification gaps (`briefs/notify2-s4-ask.md`).
 - `tui-s7-day`: row colours, busy state, machine tags (`briefs/tui-s7-day.md`).
-- `spend-fixes`: Fable share, tiny shares, ended sessions, default `from` (`briefs/spend-fixes.md`).
 
 ## Next
 
