@@ -211,3 +211,16 @@ worker reviews each diff, does the audits, docs, final checks and the live run.
   space (`state_word`, used only by the sidebar fact): tuidom's wrap breaks after any whitespace grapheme,
   U+00A0 included (`row_end` in its `text.rs`), a gap for the lead. Also new: Left on `main` folds every agent
   (tuidom's default). 337/337, 42.1 s.
+- 18:53 **Step 8 dropped** (rows 5 and 6 of the table stay as they are: a keyed `each` and
+  `Session::keep_place`). 8a, `scroll_anchor(true)` on the transcript with `Place::Keep` removed, failed
+  `look a_history_page_arriving_above_keeps_the_top_row`: after `g` the view is at offset 0, and tuidom's
+  anchor holds nothing at offset 0 by design (`~/repos/tuidom/docs/scrolling.md`, "At offset zero nothing is
+  held"), so the page that arrives shows above and the row the user was on moves down by its height. The
+  keyed virtual list of 8b has the same rule (`VirtualList::key` docs: "a list at offset zero holds
+  nothing"). Offset 0 is the transcript's usual case for a page arriving: history is asked within a screen
+  of the top, so `g`, or a wheel faster than the hub, gets there first. Holding offset 0 in the app beside
+  tuidom's anchor double-moved the view (an attempt kept the old anchor for offset 0 only and landed at
+  row 30 against the page's 12: the engine's anchor re-applied after the app's `scroll_to`). Not committed.
+  **tuidom gap for the lead**: an anchor mode that holds at offset 0 too (a chat paging history in at the
+  top wants it), for `scroll_anchor` and for `VirtualList::key`. Until then the transcript builds every
+  item on open (fine to a few thousand rows, stage 5b's figures).
