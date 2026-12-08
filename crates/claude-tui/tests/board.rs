@@ -560,3 +560,46 @@ async fn the_other_screens_open_from_the_transcript_and_esc_comes_back() {
     }
     hub.handle.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_with_only_agents_busy_has_a_grey_spinner_and_its_own_turn_a_purple_one() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    hub.hello("s2", "/work/beta", "dev").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "dev", true).await;
+    hub.events("s1", json!([{"type": "turn_start", "at_ms": 2}]))
+        .await;
+    hub.events(
+        "s2",
+        json!([{"type": "agent", "id": "a1", "agent_type": "Explore",
+                "description": "look around", "status": "running"},
+               {"type": "turn_start", "agent_id": "a1", "at_ms": 2}]),
+    )
+    .await;
+    let mark = |h: &mut Harness, name: &str| {
+        let (x, y) = h.find_text(name).expect("the row is on screen");
+        let c = h.cell(x - 2, y).expect("the mark's cell");
+        (c.text.clone(), format!("{:?}", c.fg))
+    };
+    let braille =
+        |s: &str| !s.is_empty() && s.chars().all(|c| ('\u{2800}'..='\u{28ff}').contains(&c));
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let own = mark(&mut h, "main");
+        let agents = mark(&mut h, "dev");
+        if braille(&own.0) && braille(&agents.0) {
+            assert_ne!(own.1, agents.1, "{}", h.screen());
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no spinners:\n{}",
+            h.screen()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    hub.handle.stop().await;
+}

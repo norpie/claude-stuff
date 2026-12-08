@@ -81,11 +81,17 @@ pub fn entries(rows: Vec<SessionRow>, folded: &HashSet<String>, machines: bool) 
     out
 }
 
+/// tuidom's `Spinner` frames and pace, which it doesn't export.
+const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const SPINNER_INTERVAL: std::time::Duration = std::time::Duration::from_millis(80);
+
 /// The mark in front of a session's name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
     /// A turn is running: tuidom's braille spinner.
     Spinner,
+    /// Only the session's agents are running: the same frames in `--muted-foreground`.
+    AgentSpinner,
     /// A `●` in a theme colour.
     Dot(&'static str),
     /// A `○` for a session that may be out of date.
@@ -100,6 +106,7 @@ pub fn mark_of(row: &SessionRow) -> Mark {
         State::Stale | State::Away | State::Ended => Mark::Ring,
         State::Waiting => Mark::Dot("--warning"),
         State::Busy => Mark::Spinner,
+        State::Agents => Mark::AgentSpinner,
         State::Idle => Mark::Dot("--muted-foreground"),
     }
 }
@@ -424,6 +431,9 @@ impl Side {
                             text("  "),
                             match mark {
                                 Mark::Spinner => { view! { Spinner {} } },
+                                Mark::AgentSpinner => { view! {
+                                    frames(SPINNER_FRAMES, SPINNER_INTERVAL) { style: colored("--muted-foreground") }
+                                } },
                                 Mark::Dot(var) => { view! { text("●") { style: colored(var) } } },
                                 Mark::Ring => { view! { text("○") { style: colored("--muted-foreground") } } },
                             },
@@ -715,6 +725,10 @@ mod tests {
     #[test]
     fn marks_follow_the_state() {
         assert_eq!(mark_of(&row("h", "a", "p", State::Busy)), Mark::Spinner);
+        assert_eq!(
+            mark_of(&row("h", "a", "p", State::Agents)),
+            Mark::AgentSpinner
+        );
         assert_eq!(
             mark_of(&row("h", "a", "p", State::Waiting)),
             Mark::Dot("--warning")

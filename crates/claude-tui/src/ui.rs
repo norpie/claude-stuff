@@ -63,6 +63,7 @@ pub fn state_word(state: State) -> &'static str {
         State::Away => "away",
         State::Waiting => "waiting",
         State::Busy => "busy",
+        State::Agents => "agents working",
         State::Idle => "idle",
     }
 }
@@ -844,5 +845,6 @@ mod tests {
     fn state_words() {
         assert_eq!(state_word(State::Waiting), "waiting");
         assert_eq!(state_word(State::Stale), "stale");
+        assert_eq!(state_word(State::Agents), "agents working");
     }
 }

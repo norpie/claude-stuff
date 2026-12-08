@@ -60,6 +60,8 @@ pub enum State {
     /// An open question waits for the user.
     Waiting,
     Busy,
+    /// The session's own turn is idle but an agent is running.
+    Agents,
     Idle,
 }
 
@@ -351,8 +353,8 @@ pub(crate) fn failed(agent: &Agent) -> bool {
         && agent.report_status.as_deref() != Some("completed")
 }
 
-/// What a session is doing: `waiting` has an open question, `agents_busy` a running agent with a
-/// turn going.
+/// What a session is doing: `waiting` has an open question, `agents_busy` a running agent while
+/// the session's own turn is idle.
 pub(crate) fn state_of(
     info: &SessionInfo,
     waiting: bool,
@@ -367,8 +369,10 @@ pub(crate) fn state_of(
         State::Away
     } else if waiting {
         State::Waiting
-    } else if info.busy || agents_busy {
+    } else if info.busy {
         State::Busy
+    } else if agents_busy {
+        State::Agents
     } else {
         State::Idle
     }
@@ -679,7 +683,11 @@ mod tests {
             1,
         );
         board.apply(HUB, &turn(Some("a1"), true), 1);
+        assert_eq!(states(&board), [State::Agents]);
+        board.apply(HUB, &turn(None, true), 1);
         assert_eq!(states(&board), [State::Busy]);
+        board.apply(HUB, &turn(None, false), 1);
+        assert_eq!(states(&board), [State::Agents]);
         assert!(board.rows()[0].agents[0].busy);
         board.apply(HUB, &turn(Some("a1"), false), 1);
         assert_eq!(states(&board), [State::Idle]);
