@@ -98,3 +98,8 @@ step; step 5 and the screenshot runs stay with me.
 - 18:02 Step 1 done (`a5ec027`): `ElsewhereRise`, `Elsewhere::rises`, `elsewhere_series`,
   `LimitForecast.elsewhere`; `added_to` rewritten on `rises` with the same output. claude-usage tests
   175/175, lint clean.
+- 18:15 Step 2 done (`d486eac`): `State.elsewhere` (weekly_all's rises, serde default), `forecast_from_store`
+  factored out of `Poller::forecast`. Daemon tests 26/26. Workspace run: 1119/1120 with `--no-fail-fast`;
+  claude-notify timing tests (`answer_waits_for_a_reply`, once `nothing_open_ends_at_once`) failed under the
+  parallel load, a different one per run, and passed 129/129 run alone. Not this change's (nothing there reads
+  claude-usage); left for the lead.
