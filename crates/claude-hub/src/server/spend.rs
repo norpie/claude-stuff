@@ -193,9 +193,14 @@ fn info(rates: &Rates, own: Vec<&Buckets>, total: Vec<&Buckets>) -> SpendInfo {
     }
 }
 
-/// To 0.001 %: a small agent's share is often under 0.01 %.
+/// To three significant figures, so a share under 0.001 % is sent as itself and not as 0. Zero and
+/// non-finite values are unchanged.
 fn round(x: f64) -> f64 {
-    (x * 1000.0).round() / 1000.0
+    if x == 0.0 || !x.is_finite() {
+        return x;
+    }
+    let scale = 10f64.powi(2 - x.abs().log10().floor() as i32);
+    (x * scale).round() / scale
 }
 
 fn convert(f: Figures) -> Spend {
@@ -282,6 +287,26 @@ pub(super) async fn run(sh: Arc<Shared>, usage_dir: Option<PathBuf>, every: Dura
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn round_keeps_three_significant_figures() {
+        assert_eq!(round(0.000432), 0.000432);
+        assert_eq!(round(0.0004321987), 0.000432);
+        assert_eq!(round(6.5432), 6.54);
+        assert_eq!(round(0.0), 0.0);
+        assert!(round(f64::NAN).is_nan());
+        assert_eq!(round(f64::INFINITY), f64::INFINITY);
+    }
+
+    #[test]
+    fn a_tiny_share_is_not_sent_as_zero() {
+        let spend = convert(Figures {
+            all: 0.0004321,
+            scoped: vec![("Fable".into(), 0.0000123)],
+        });
+        assert_eq!(spend.all, 0.000432);
+        assert!(spend.scoped[0].percent > 0.0);
+    }
 
     const SESSION: &str = "session";
 
@@ -421,8 +446,8 @@ mod tests {
             .session
             .clone()
             .unwrap();
-        // 1M opus input tokens at $4 per million, times the all-models scale of 5000.
-        assert!((after.own.all - before.own.all - 20_000.0).abs() < 0.011);
+        // 1M opus input tokens at $4 per million, times the all-models scale of 5000, to three figures.
+        assert!((after.own.all - before.own.all - 20_000.0).abs() < 100.0);
 
         spender.tick(Some(&usage), None, &[]);
         assert!(spender.sessions.is_empty());
