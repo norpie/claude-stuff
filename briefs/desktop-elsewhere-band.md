@@ -103,3 +103,5 @@ step; step 5 and the screenshot runs stay with me.
   claude-notify timing tests (`answer_waits_for_a_reply`, once `nothing_open_ends_at_once`) failed under the
   parallel load, a different one per run, and passed 129/129 run alone. Not this change's (nothing there reads
   claude-usage); left for the lead.
+- 18:16 Step 3 done (`13cfb40`): `History.elsewhere` per step through `view::bin_rises` (rises spread over
+  their span, binned by overlap, clipped to `[from, min(now, end)]`; zeros in `usd`). claude-usage 182/182.
