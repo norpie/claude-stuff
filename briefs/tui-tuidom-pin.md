@@ -174,3 +174,18 @@ worker reviews each diff, does the audits, docs, final checks and the live run.
   `look` and `usage` at load average 350 (other repos' builds): 85 s against 6–9 s for every other test.
   Its time is the fixture, `long_repo(120)`, 240 `git` processes before the screen opens; the paging loop
   after it has its own 30 s limit and passed. Load, not the pin.
+- 18:26 Step 3 (3fc32fb, 2e3b2b9, coder): `Suggestions` with `Hints::Descriptions`, `max_width` the box's
+  width and `menu_keys` (Up/Ctrl-p, Down/Ctrl-n, Enter/Tab, Esc); `items_for` no longer pads or cuts. The
+  query is now the text after `/`: description search sees hints, which have no `/`. Tests for Tab, Ctrl-n,
+  Ctrl-p (the palette's key stays shut while the menu is open), a description word, a 300-character hint at
+  80 columns, Tab with the menu closed. Two prompts tests failed once in a full run under load (the menu not
+  shown within 30 s) and passed alone and in the next full run: watched.
+- 18:26 Step 4 (640f10a, coder): the picker with `selected`, a `FilePickerRef` and `keep_root`; remount
+  counter and `outside the root` gone; branch as detail; `N` refreshes the parent and selects the new folder.
+  **Corrected**: the picker always has a row selected (its first on open; tuidom moves a selection it can't
+  show to the first row), so `N` "inside the selected folder" could never make a folder at the root, the
+  common case (a new project in `~/repos`). `FilePicker` doesn't expose which folders are open, so "inside
+  when open" isn't possible either (a tuidom gap for the lead: `expanded` not exposed). Step 4b: `N` makes
+  the folder beside the selected one, in its parent (the root for a top-level row), and the `New folder`
+  modal names where (the path under the root, or the root's own name); `s` keeps starting in the selected
+  folder.
