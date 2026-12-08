@@ -156,3 +156,10 @@ worker reviews each diff, does the audits, docs, final checks and the live run.
   `projects_ui.rs` notes keyed by text (`Loading…  mars` for two hubs named alike). Fixed in step 7. The
   start screen's head lines are one per stage and differ in text.
 
+- 18:05 **The transcript against tuidom's guide** (row 13; `~/repos/tuidom/docs/look-and-feel.md`, "A
+  transcript", at 9b5058a). It follows it: a column on the base that follows its end, a blank row between
+  items (`gap: 1 0`), the bar (`accent_bar()`, `--primary`) beside the selected item alone and
+  `--muted-foreground` while the pane lacks focus (`session_ui.rs` `item_style`), the user's prompts set
+  apart by the `--card` fill alone (`render.rs` `on_card`/`card_row`), no bar on them. One difference: a list
+  that has lost focus also puts its muted bar over a `--muted` fill; the transcript's unfocused selection has
+  the bar only. The guide's transcript paragraph doesn't ask for the fill, so it stays as it is.
