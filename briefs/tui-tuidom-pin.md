@@ -380,3 +380,15 @@ outputs in `/tmp/flake-out/`.
   with `No matches` for 30 s), and its one probe line came from that test's thread: a node left `Check`
   while its source was `Check` again (`/tmp/flake-out/probe-12.txt`). So the probe's signature shows
   in the failing run, in the failing test, and nowhere else in 12 runs.
+- 19:38 Arm B, widened with the fix on: 6 of 6 runs passed, but with no probe line in any, so these
+  runs didn't hit the window and say little alone; an alternating A/B loop follows. A first run of
+  the exact patch (`/tmp/tuidom-probe` now 9b5058a plus the patch) failed only
+  `look a_long_transcript_fills_and_scrolls_quickly` (worst wheel tick 125 ms against its 100 ms) at
+  load average 16 from four of my loops at once: load, not the race. Loops now run fewer at a time.
+- 19:39 **The package's check phase with the patch: 5 of 5 passed.** The nix build's check runs
+  `cargo test -j 24 --profile release --target x86_64-unknown-linux-gnu --offline -p claude-tui`
+  (`cargoCheckHook flags` in `/tmp/tuipin/nix3.txt`): every test binary, each binary's tests in one
+  process. The same command in `/tmp/flake-fix` (a checkout of this branch with the `[patch]` on
+  `/tmp/tuidom-unit`, 9b5058a plus the patch) passed 5 runs of 5, about 17 s each. A real `nix build`
+  can't take a `[patch]` to a path outside the source, so the package itself waits for the pin to move
+  to a tuidom commit with the fix. Baseline at 9b5058a unpatched, same command, next.
