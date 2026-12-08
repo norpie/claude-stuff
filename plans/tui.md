@@ -79,7 +79,7 @@ Proposed by the lead, 2026-12-05.
    user does in the app is missing from the TUI.
 7. **A day through the TUI.** The user works through it alone for a day, and what's missing or wrong is fixed
    as in `polish`. Exit: decision 1. The list, numbered as the user gives it:
-   - [ ] 1. **Glanceable transcript.** Colour to tell kinds of row apart at a glance: a tool call, a message
+   - [x] 1. **Glanceable transcript.** Colour to tell kinds of row apart at a glance: a tool call, a message
      to the user, a subagent's message, a background task's notice. In the user's screenshot (12-06) they
      read nearly alike: the lead's replies, `✓ SendMessage …`, `worker · Frame gen wiring to screen ✓ Agent
      … is waiting …` and `✓ Background command … completed` are all the same plain grey.
@@ -95,8 +95,6 @@ Proposed by the lead, 2026-12-05.
 
 - tuidom `Tree` rows can't hold a coloured mark or spinner; the session list and agents are `List`s drawing
   their own mark (filed in tuidom's ISSUES.md, uncommitted there).
-- With two hubs, the 30-cell left column leaves ~13 cells for a session's name after the machine.
-- A session's row spins while any of its agents is busy (the board merges the two states).
 - Mouse clicks and copy on select untried live (tmux can't send clicks); headless tests cover the clicks.
 - claude-hub's nix test phase failed three times under load (`tests/serve.rs`, `Connection reset by peer`,
   a different test each time) during `app-done-agents`, only while the machine was locked up by builds in
@@ -247,3 +245,4 @@ Proposed by the lead, 2026-12-05.
 - 12-06 23:17 Stage 3's exit met: the user is switching to the TUI for good in place of Claude Code. Stage 7
   expected to close 12-07.
 - 2026-12-08 16:15 Stage 7's first batch to a worker (`briefs/tui-s7-day.md`): row colours, a session's own busy state, machine tags (decision 9).
+- 2026-12-08 16:55 Stage 7's first batch landed (`briefs/done/tui-s7-day.md`): rows coloured by kind, `agents working` as a session state with a grey spinner, machine tags (the name gets 19 of 21 cells). 1103 of 1104 on the rebased branch; the one failure, a hub stop under 1 s that took 1.9 s at load 40–60, passed alone. Open: `agents working` wraps in the 30-cell sidebar; `agents_ui` marks a main with idle turn and live agents with the warning dot the list uses for waiting on you.

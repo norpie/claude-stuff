@@ -327,11 +327,13 @@
   pinned in the root `Cargo.toml`).
   - `src/board.rs`: every paired hub's sessions folded from `client::Update`s (`Board::apply`), and the rows
     the screen shows (`rows`: sessions not ended, with state and running agents; `ended_count`), `groups`
-    (`Group`s: the rows by project, in the board's order), `hub_count`, `SessionRow::label`.
+    (`Group`s: the rows by project, in the board's order), `hub_count`, `SessionRow::label`. `State::Agents`
+    is a session whose own turn is idle while one of its agents runs; `machine_tags` gives each hub a one- or
+    two-letter tag in its own colour, shown on rows and hub lines once there are two hubs.
   - `src/side_ui.rs`: the session screen's left column (`Side`, 30 cells, `LEFT`): the title, the counts (one
     `FactLine` per thing that needs the user) and the hubs, then the session list grouped by project (a `List`,
     tuidom has no tree with marks: `entries` gives a `▾ claude  3` heading per project, folded by Enter or a click,
-    and a row per session; `Mark`: a braille `Spinner` for a running turn, a `●` in a theme colour, `○` for stale,
+    and a row per session; `Mark`: a braille `Spinner` for a running turn (`Mark::AgentSpinner`, grey, when only its agents run), a `●` in a theme colour, `○` for stale,
     away or ended; the machine muted when more than one hub is paired; the open session bold; the selection is
     kept on an entry's key and follows a session opened from elsewhere). Under the list, pinned to the bottom,
     the usage bars (`bars_of`: the label in 5 cells, a `ProgressBar` toned by level, the percent; one row per
@@ -452,7 +454,8 @@
     `hubs::default_device_name(dir)`: `tui@<host>`, or `tui@<host>:<folder>` outside the default dir) from a code in a `Modal` (`hubs::pair`, `connect`, `Links::add`), `x` removes behind a
     `ConfirmDialog` (link stopped, credentials file deleted, `Board::remove_hub`, `Sessions::forget_hub`; the hub
     keeps the device until revoked), `r` reconnects.
-  - `src/render.rs`: pure; an `Item` as styled lines at a width (`item_lines(item, width, expanded, tz)`, every
+  - `src/render.rs`: pure; rows coloured by kind (tool calls `--chart-2`, agent tags and cards `--chart-5`,
+    background notices `--chart-3`, the lead's replies plain); an `Item` as styled lines at a width (`item_lines(item, width, expanded, tz)`, every
     row the transcript pane draws, no blank line before or after): a prompt (or a prompt or note from elsewhere) is a
     `--card` box with a fill row above and below and its text `INDENT` (1) cell in, in line with the prompt box's
     text; everything else is indented that much. A message from an agent is a card headed `type · description  time`,
