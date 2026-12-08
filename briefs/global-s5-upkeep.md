@@ -38,6 +38,24 @@ follows the user's writing rules. No Rust, so no lint or tests.
 
 ## Steps
 
-<The worker's spec, before any code.>
+1. **The budget.** `workflow/RULES.md` gets one line under its opening section giving its budget (180 lines)
+   and what to do at the limit (merge or drop a rule before adding one); `workflow/LEAD.md` gets the same line
+   with its own number (200). Check: `wc -l` under each budget, the line reads plainly.
+2. **`/reflect` labels and routes.** `claude-config/skills/reflect/SKILL.md`: each proposed rule is labelled
+   shared or project, with the test for each; shared ones go to `/home/norpie/repos/claude/workflow/RULES.md`
+   (or the shared `LEAD.md`), project ones to the reviewed repo's `AGENTS.md` or `LEAD.md`; a proposal says
+   the file's line count against its budget and what it would merge or drop to stay under. Check: the skill
+   read through against the user's writing rules.
+3. **`/audit-rules`.** New `claude-config/skills/audit-rules/SKILL.md` and `rules.py`: the script lists the
+   rules of a file with their incident tags and line spans, and searches session logs (user, assistant text
+   and tool results) since a date for given patterns, printing session, time, role and a snippet. The skill
+   reads the rules, picks search terms per rule, runs the searches, and reports per rule: recurred,
+   contradicted, possibly no longer needed, or fine; proposals only. Check: `rules.py` runs on `RULES.md` and
+   on this repo's logs.
+4. **Runs.** `/reflect` once on a session of this repo, from the worktree's copy, and `/audit-rules` once on
+   this repo's logs; both outputs summarised in Findings, nothing applied. Check: the reflection shows
+   labelled proposals; the audit report covers every rule in `RULES.md`.
+
+Built by me: only step 3 has code (one small script), the rest is prose and runs, so a coder isn't worth it.
 
 ## Findings
