@@ -321,3 +321,39 @@ or logging in `Suggestions`' `order` under `cargo test -p claude-tui --test prom
 tuidom, or a TUI change that avoids it with the reason; then 3 of 3 `nix build .#claude-tui` passing. Repro
 command: `for i in $(seq 1 15); do nix develop -c cargo test -p claude-tui --test prompts --test look >
 /tmp/out.txt 2>&1 || break; done` (fails within about 10 iterations here).
+
+### Investigator's findings
+
+Investigator from 19:23, on branch `worktree-agent-a2f397b00799dc11d` reset to `b1dd503`. tuidom probes in
+`/tmp/tuidom-probe` (a clone at 9b5058a), pointed at by an uncommitted `[patch]` in `Cargo.toml`; a copy
+for unit tests in `/tmp/tuidom-unit`. Repro loops: `/tmp/flake-scripts/loop.sh` and `probe-loop.sh`,
+outputs in `/tmp/flake-out/`.
+
+- 19:29 **Reading at the new pin: a lost write in `resolve_check`** (hypothesis, under test). The old
+  pin's runtime (2c0c79d, `computed.rs`) has a dirty bit only; 9b5058a's has `Clean`/`Check`/`Dirty`.
+  `resolve_check(X)` refreshes X's sources in order, then takes the write lock and sets X `Clean`. A hub
+  task's write on a Tokio worker that lands between the refresh of a source D and that lock runs
+  `mark_dirty`: D goes `Dirty`, and D's subscribers are pushed as `Check`; X is `Check` already, so the
+  walk stops there and queues nothing. Then `resolve_check` sets X `Clean`. X holds a value from before
+  the write and nothing will move it: D's later recompute only moves `Check` subscribers to `Dirty`
+  (`mark_subscribers_changed`), and with the equal-skip a D whose value doesn't change again never
+  passes anything on. In the TUI, D is `menu` (reads `revision`, which the hub writes from its tasks),
+  X is `menu_items` (or the `Suggestions` `items` prop effect), while `menu_open`, also under `menu`,
+  is recomputed fresh: the menu open with no items, mode 1. The same lost write on the prop effect
+  behind `submit_on_enter` or on `Suggestions`' `row` effect would give mode 2. This needs no second
+  thread computing a derived, only a write from another thread, which the hub does all the time.
+- 19:30 **The lost write reproduced in a tuidom unit test** (`/tmp/tuidom-unit`, `runtime/tests.rs`,
+  `a_write_landing_while_a_check_settles_still_reaches_the_reader`). The TUI's shape in five nodes:
+  `menu` (reads `revision`), `items` (reads `menu`, then a derived `later`), `open` (reads `menu`), an
+  effect on each of `items` and `open`, in a session. A write dirties `later`; on the drain, `items`'
+  check refreshes `menu` (clean), then `later`, whose compute writes `revision` from a spawned thread
+  and joins it: the write lands exactly in the window. At 9b5058a it fails every time with `(items,
+  open) = (false, true)`, the effects having seen `open` true and `items` stale, and `items.get()`
+  afterwards still false: mode 1's shape.
+- 19:31 **Fix in tuidom** (`/tmp/tuipin/tuidom-resolve-check.patch`, against 9b5058a): `resolve_check`
+  checks, under the lock where it would set the node `Clean`, whether any source it refreshed has gone
+  stale again (not `Clean`); if so it sets the node `Dirty`, so it recomputes or reruns and reads the
+  source afresh. (A first version looped back over the sources instead; it passed too, but could spin
+  on a derived whose compute writes a signal it reads.) With it the new test passes; tuidom's workspace
+  tests 1996 passed, 0 failed (`cargo test --workspace` in `/tmp/tuidom-unit`); fmt and clippy
+  (`-p tuidom-ui --all-targets -D warnings`) clean.
