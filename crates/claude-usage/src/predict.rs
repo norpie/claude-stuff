@@ -443,7 +443,7 @@ pub fn calibrate(
 /// scale errors aren't taken for usage elsewhere. A reset that gives back all of the limit's usage
 /// starts the series again from zero; one that gives back some models' keeps it, since which models
 /// the usage elsewhere was on isn't known.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Elsewhere {
     pub points: Vec<ElsewherePoint>,
 }
@@ -471,32 +471,69 @@ impl Elsewhere {
             .map_or((0.0, 0.0), |p| (p.percent, p.lower))
     }
 
+    /// Each increase of the series, with the span [`Elsewhere::added_to`] spreads it over: the
+    /// time since the reading before it in the same series, or the series' start. Falls are left
+    /// out.
+    pub fn rises(&self) -> Vec<ElsewhereRise> {
+        let mut rises = Vec::new();
+        let mut prev: Option<&ElsewherePoint> = None;
+        for p in &self.points {
+            let (from, before) = match prev {
+                Some(q) if q.resets_at == p.resets_at && q.since == p.since => (q.at, q.percent),
+                _ => (p.since, 0.0),
+            };
+            let percent = p.percent - before;
+            if percent > 0.0 {
+                rises.push(ElsewhereRise {
+                    from,
+                    at: p.at,
+                    percent,
+                });
+            }
+            prev = Some(p);
+        }
+        rises
+    }
+
     /// `usage` with the elsewhere percent added as usage at `scale`, each increase spread evenly
     /// over the time since the reading before it (or the series' start).
     pub fn added_to(&self, usage: &Usage, scale: f64) -> Usage {
         let mut extra = Vec::new();
-        let mut prev: Option<&ElsewherePoint> = None;
-        for p in &self.points {
-            let at = p.at.as_second();
-            let (from, before) = match prev {
-                Some(q) if q.resets_at == p.resets_at && q.since == p.since => {
-                    (q.at.as_second(), q.percent)
-                }
-                _ => (p.since.as_second(), 0.0),
-            };
-            let increase = p.percent - before;
-            let minutes = ((at - from) / 60).max(1);
-            if increase > 0.0 && scale > 0.0 {
-                let each = increase / scale / minutes as f64;
+        if scale > 0.0 {
+            for r in self.rises() {
+                let from = r.from.as_second();
+                let minutes = ((r.at.as_second() - from) / 60).max(1);
+                let each = r.percent / scale / minutes as f64;
                 extra.extend((0..minutes).map(|m| (from + m * 60, each)));
             }
-            prev = Some(p);
         }
         if extra.is_empty() {
             return usage.clone();
         }
         usage.with_points(extra)
     }
+}
+
+/// An increase of the elsewhere series: `percent` more between `from` and `at`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ElsewhereRise {
+    pub from: Timestamp,
+    pub at: Timestamp,
+    pub percent: f64,
+}
+
+/// The elsewhere series [`forecast_with_resets`] fits for `readings`, `None` where it can't fit
+/// one.
+pub fn elsewhere_series(
+    readings: &[Reading],
+    usage: &Usage,
+    spec: &LimitSpec,
+    resets: &[Reset],
+    now: Timestamp,
+) -> Option<Elsewhere> {
+    let mut known: Vec<Reading> = readings.iter().filter(|r| r.at <= now).cloned().collect();
+    known.sort_by_key(|r| r.at);
+    calibrate_elsewhere(&known, usage, spec, resets, now).map(|(_, e)| e)
 }
 
 /// Elsewhere usage up to this many percent is put down to whole-percent readings and scale error.

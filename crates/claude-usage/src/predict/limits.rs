@@ -3,9 +3,9 @@
 use jiff::{SignedDuration, Timestamp};
 
 use super::{
-    Exclusion, Forecast, LimitReset, LimitSpec, ModelFactor, Params, Reading, Reset, Scope,
-    ShareReading, Usage, WEEK, Weights, detect_resets, fit_factors_with_resets,
-    forecast_with_resets, limit_resets, readings,
+    Elsewhere, Exclusion, Forecast, LimitReset, LimitSpec, ModelFactor, Params, Reading, Reset,
+    Scope, ShareReading, Usage, WEEK, Weights, detect_resets, elsewhere_series,
+    fit_factors_with_resets, forecast_with_resets, limit_resets, readings,
 };
 use crate::api::{LimitKind, Snapshot};
 use crate::jsonl::Bucket;
@@ -22,6 +22,8 @@ pub struct LimitForecast {
     pub excluded: Vec<String>,
     /// The limit's resets in the window forecast, oldest first.
     pub resets: Vec<LimitReset>,
+    /// The usage the logs don't explain, as fitted for `forecast`; also when the limit is blocked.
+    pub elsewhere: Option<Elsewhere>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -101,6 +103,7 @@ pub fn forecast_limits(
                         forecast: None,
                         excluded: Vec::new(),
                         resets: Vec::new(),
+                        elsewhere: None,
                     };
                 }
             };
@@ -119,9 +122,11 @@ pub fn forecast_limits(
                 all.as_ref(),
                 params,
             );
+            let elsewhere = elsewhere_series(&rs, &usage(&scope), &spec, &given, now);
             LimitForecast {
                 kind: l.kind.clone(),
                 model: l.model.clone(),
+                elsewhere,
                 resets: in_window(found, f.as_ref()),
                 forecast: f,
                 excluded: Vec::new(),

@@ -2,7 +2,8 @@
 
 use claude_usage::jsonl::{Bucket, Counts};
 use claude_usage::predict::{
-    Forecast, LimitSpec, Params, Projection, Reading, Scope, Usage, Weights, calibrate, forecast,
+    Forecast, LimitSpec, Params, Projection, Reading, Scope, Usage, Weights, calibrate,
+    elsewhere_series, forecast,
 };
 use jiff::Timestamp;
 
@@ -207,4 +208,32 @@ fn uneven_usage_with_nothing_elsewhere_keeps_the_scale() {
         cal.scale
     );
     assert!(p.elsewhere < 5.0, "elsewhere {}", p.elsewhere);
+}
+
+#[test]
+fn the_rises_sum_to_the_projected_elsewhere() {
+    let (now, stretch) = (100.0, (40.0, 60.0));
+    let spec = LimitSpec::default();
+    let usage = local(now, stretch);
+    let rs = readings(&usage, now, stretch, 1.0);
+    let p = projected(forecast(at(now), &spec, &rs, &usage, &Params::default()));
+    let series = elsewhere_series(&rs, &usage, &spec, &[], at(now)).unwrap();
+    let rises = series.rises();
+    assert!(!rises.is_empty());
+    assert!(
+        rises
+            .iter()
+            .all(|r| r.from >= at(0.0) && r.from <= r.at && r.at <= at(now))
+    );
+    let sum: f64 = rises.iter().map(|r| r.percent).sum();
+    assert!(
+        (sum - p.elsewhere).abs() < 1e-9,
+        "{sum} against {}",
+        p.elsewhere
+    );
+
+    let usage = local(now, (0.0, 0.0));
+    let rs = readings(&usage, now, (0.0, 0.0), 0.0);
+    let series = elsewhere_series(&rs, &usage, &spec, &[], at(now)).unwrap();
+    assert!(series.rises().is_empty());
 }
