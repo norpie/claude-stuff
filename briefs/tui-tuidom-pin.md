@@ -119,7 +119,9 @@ ISSUES. Commit per step (Conventional Commits, scope `tui`).
    space in the word if tuidom's wrap keeps it whole, else another way that does; check by a test).
    The session list (`side_ui.rs`) stays a `List`: see Findings for why. Tests: the agents tree's marks and
    nesting (pure tests in `agents_ui.rs` adjusted to the node shape), Enter on `N done` opens it and on an
-   agent opens its transcript (headless), the sidebar fact at 30 cells on one row.
+   agent opens its transcript (headless), the sidebar fact at 30 cells on one row. Also the two keyed
+   `each`es that can repeat a key (Findings, "Keyed each audit"): `side_ui.rs` hub facts and
+   `projects_ui.rs` notes, keyed with the hub id or the index as well.
 8. **The transcript.** `src/session_ui.rs`, `src/transcript_pane.rs`. 8a: the transcript's scroll box gets
    `scroll_anchor(true)` and `keep_place`'s `Place::Keep` path goes (a selected or fresh place,
    `Place::At`, still scrolls). Check: the history-paging tests (`tests/session.rs`: the view holds when a
@@ -140,3 +142,17 @@ Who builds: steps 1 to 8 write code in many files, so a `coder` builds them, one
 worker reviews each diff, does the audits, docs, final checks and the live run.
 
 ## Findings
+
+- 17:58 **The session list stays a `List`** (row 1 of the table). `Tree` would lose three things the list
+  draws: the open session in bold (a node has a `tone`, no weight), the grey spinner for a session whose
+  agents alone are working (`TreeMark::Spinner` is always `--primary`, with no tone), and the machine tag in
+  its hub's colour after the name (`detail` is muted only; the tag could go into the mark's spans, ahead of
+  the name, which changes the look decision 9 settled). Headings with their counts would fit. New tuidom
+  gaps for the lead, not filed there: a tone for `TreeMark::Spinner`; a bold (or spans) label per node.
+- 18:00 **Keyed `each` audit** (row 12), at 2c0c79d's code, 19 keyed `each`es in `src/`. Index keys, fixed
+  hint keys (`key+label`), bar keys, figure lines by index and the transcript's `id:version` can't repeat
+  (item ids are the hub's, unique in a conversation). Two can: `side_ui.rs` hub facts keyed by the hub's
+  line text (`mars  connected`), the same for two hubs on one machine name in one state; and
+  `projects_ui.rs` notes keyed by text (`Loading…  mars` for two hubs named alike). Fixed in step 7. The
+  start screen's head lines are one per stage and differ in text.
+
