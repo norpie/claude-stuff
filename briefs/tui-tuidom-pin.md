@@ -275,3 +275,49 @@ worker reviews each diff, does the audits, docs, final checks and the live run.
     drawn joining at `main 4`'s row, `●─┼─╯`) is `lane_text`'s, unchanged here.
   - Cleanup: tmux server `-L tuipin` killed, hubs stopped by PID (256030, 256031), hub state and the TUI's
     credentials deleted; `ps` shows nothing from the run; no warnings or errors in the TUI's or hubs' logs.
+- 19:22 Fix after the live run (ae28cfc): agent labels cut to the tree's room with `…` again (the coder's
+  step 7 had dropped the width; the tree clips without one). Unit test, claude-tui 338/338.
+
+## Investigator's brief: the `/` menu's `Suggestions` flake (open, stops this brief)
+
+**Symptom.** Tests that open the `/` menu fail now and then, and the nix package build fails on them: two of
+three `nix build .#claude-tui` runs at this branch's code failed in the check phase (`/tmp/tuipin/nix.txt`:
+`prompts tab_completes_the_highlighted_command_while_the_menu_is_open`; `/tmp/tuipin/nix2.txt`: `look
+the_slash_menus_rows_reach_the_boxs_right_edge`), the third passed (`nix3.txt`). Under nextest it is rarer
+(about 4 in 40 full `claude-tui` runs); under `cargo test`, where a test binary's tests share one process
+and so one tuidom runtime, `--test prompts --test look` failed once in 9 runs (`/tmp/tuipin/ct-fail-ctrl-n.txt`)
+and `--test prompts` once in 3. Two failure modes:
+
+1. **The menu open with `No matches`** where its items must match, and staying so for 30 s. In `nix2.txt` the
+   box holds just `/`: an empty query shows every item in `Suggestions`, so `Suggestions` held no items while
+   `open` was true. The TUI opens the menu only when `Menu::Items` exists (`session_ui.rs`, `menu_open`), and
+   `menu_items` is derived from the same `menu`.
+2. **Enter not taken by the menu** (`ct-fail-ctrl-n.txt`, `ctrl_n_then_enter_completes_the_second_command`):
+   the rows were shown (`Pongs` on screen), then Ctrl-n and Enter sent `/p` as a prompt. A probe effect in
+   `session_ui.rs` (removed) printed the app's side right: `open=true items=2 menu=Items(2) query="p"`, then
+   `Hidden` after the send. So the app gave `Suggestions` its items and it was open; Enter fell through to the
+   `TextArea`, which `Suggestions` leaves it only when no row is highlighted (`suggestions/mod.rs`, `choose`).
+
+**Evidence and where.** tuidom at 9b5058a: `tuidom-components/src/suggestions/mod.rs` (`order`, `shown`
+and the `row` effect setting the first match), `tuidom-ui/src/runtime/computed.rs` (`ensure_fresh`) and
+`runtime/mod.rs` (`mark_dirty`, `mark_subscribers_changed`, `resolve_check`). One reading of the runtime,
+unproven: `ensure_fresh` marks a derived `Clean` before it computes, so a second thread reading it
+meanwhile takes the old value as fresh; if that reader is itself a derived it stores a value from the old
+input and is `Clean`, and `mark_subscribers_changed` leaves `Clean` subscribers alone ("it is the one
+reading `id` right now, or it has read the new value already"), so it stays stale. That would give mode 1
+(a stale `order`/`shown`) and possibly mode 2 (a stale `row`). The hub tasks write the store's revision
+signal from Tokio worker threads; `cargo test` puts every test's runtime into one process, which fits the
+nix check phase failing more often than nextest. Not shown: whether two threads really compute one derived
+at once here.
+
+**Ruled out.** Load alone: 15 runs of `prompts` and 6 runs of `prompts`+`session`+`look` at 96 threads
+under nextest all passed. The app's inputs to `Suggestions` (probe above, mode 2). The commands arriving
+late: in both captures the hub had the list before the menu opened (mode 1 shows `/`, mode 2 shows the rows).
+**Not known**: whether it happens at the old pin (2c0c79d); the menu was on `Suggestions` there too, with
+Enter only, and `the_menu_ranks_a_prefix_first_and_esc_closes_it` predates this branch and failed once.
+
+**A good answer.** The mechanism, shown by a probe in tuidom (a test in `runtime/tests.rs` with two threads,
+or logging in `Suggestions`' `order` under `cargo test -p claude-tui --test prompts` repeated), and a fix in
+tuidom, or a TUI change that avoids it with the reason; then 3 of 3 `nix build .#claude-tui` passing. Repro
+command: `for i in $(seq 1 15); do nix develop -c cargo test -p claude-tui --test prompts --test look >
+/tmp/out.txt 2>&1 || break; done` (fails within about 10 iterations here).
