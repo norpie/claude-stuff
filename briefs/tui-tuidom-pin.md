@@ -198,3 +198,9 @@ worker reviews each diff, does the audits, docs, final checks and the live run.
   Question, two lanes in two foregrounds. 339/339, 36.6 s quiet. To correct in the next round: the lane
   palette is `--primary`, `--success`, `--warning`, `--destructive`, `--ring`, muted, which gives lanes the
   guide's status meanings; the chart series `--chart-1`…`--chart-5` instead.
+- 18:40 Lane fix (89d3c9b): the chart series. Step 6 (3994a1e, coder): the footer a `StatusBar` (`left_min`
+  the first fact's width, `KeyHint` priorities from the ranks via `footer::with_priority`), `fit_footer` and
+  its tests gone, `fit_ranked` kept; the prompt's `bar: BarShown::Always`, `prompt_bar()` gone. 334/334,
+  36.2 s. **tuidom gap for the lead**: a `StatusBar` whose left side is empty never hides a hint (`fit` takes
+  `least = min(left, left_min)` = 0), so the empty middle's `? keys` ran off at 80 columns; the TUI gives it
+  a one-cell blank left with `left_min: 1`, commented.
