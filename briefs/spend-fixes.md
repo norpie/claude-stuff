@@ -101,3 +101,8 @@ review each diff and do the runs.
   TUI tests pass. One full run had `claude-tui::starts a_folder_is_made_and_a_session_started_there_opens_
   when_ready` fail after 32 s under parallel load; it passed alone and on the next full run (not this
   brief's code). The app change is one formatter and is not yet seen on the Note20.
+- Step 3 (`54edbca`, coder): item 3 was a real fault. With `tick_at` passing through and the old logic, a
+  line appended to an ended session after its one read was missed (test (a): 161 before, 161 after), and a
+  session live again under the same id was never read again (test (c), the same). Now an ended session is
+  read on each tick until `SETTLE` (60 s) after the first tick that saw it ended, and live again clears it.
+  318 hub tests pass.
