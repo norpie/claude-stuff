@@ -92,3 +92,6 @@ Who builds: steps 1-4 write code, so they go to a `coder` (the rule for three or
 step; step 5 and the screenshot runs stay with me.
 
 ## Findings
+
+- 17:58 A copy of the live state for the runs: `/tmp/elsewhere-band/live/` (`state.json`, and `usage.db` through
+  SQLite's backup API from the live file opened `mode=ro`). Its `weekly_all`: current 67.0, elsewhere 7.03.
