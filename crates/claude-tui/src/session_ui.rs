@@ -2155,7 +2155,6 @@ fn panel_area() -> Style {
     style
 }
 
-/// The prompt box's bar, drawn focused or not; the cursor alone shows focus.
 /// The `/` menu's keys: the arrows and Ctrl-p and Ctrl-n move, Enter and Tab choose.
 fn menu_keys() -> SuggestionKeys {
     let plain = |code| (code, KeyModifiers::empty());
@@ -2168,6 +2167,7 @@ fn menu_keys() -> SuggestionKeys {
     }
 }
 
+/// The prompt box's bar, drawn focused or not; the cursor alone shows focus.
 fn prompt_bar() -> Style {
     let mut style = Style::new();
     style.border(accent_bar());

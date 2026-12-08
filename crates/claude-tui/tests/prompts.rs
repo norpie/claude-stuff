@@ -210,6 +210,45 @@ async fn ctrl_n_then_enter_completes_the_second_command() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ctrl_p_moves_the_highlight_up_and_leaves_the_palette_shut() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    hub.slash_commands(
+        "s1",
+        &[
+            ("ping", "Pings", false),
+            ("pong", "Pongs", false),
+            ("pung", "Pungs", false),
+        ],
+    )
+    .await;
+    h.type_text("i");
+    h.type_text("/p");
+    wait_for(&mut h, "Pungs", true).await;
+    let ctrl = |h: &mut Harness, c| h.press_with(KeyCode::Char(c), KeyModifiers::CONTROL);
+    ctrl(&mut h, 'n');
+    ctrl(&mut h, 'n');
+    ctrl(&mut h, 'p');
+    assert!(!h.screen().contains("Type a command"), "{}", h.screen());
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Pongs", false).await;
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    assert_eq!(command["text"], "/pong");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tab_with_the_menu_closed_leaves_the_box_for_the_next_pane() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    hub.slash_commands("s1", &[("ping", "Pings", false)]).await;
+    h.type_text("i");
+    h.type_text("hello");
+    wait_for(&mut h, "esc normal", true).await;
+    h.press(KeyCode::Tab);
+    wait_for(&mut h, "esc normal", false).await;
+    assert!(h.screen().contains("hello"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_word_only_in_a_description_lists_the_command() {
     let (hub, _dir, mut h) = open_session(Value::Null).await;
     hub.slash_commands(
