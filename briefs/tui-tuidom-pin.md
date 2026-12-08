@@ -368,8 +368,15 @@ outputs in `/tmp/flake-out/`.
   `prompts` (`ctrl_n_then_enter…`, `down_then_enter…`, `enter_completes_from_the_menu`,
   `the_slash_menu_filters…`), each in mode 2 (`/p` or `/pi` sent where the menu should have completed
   `/pong` or `/ping`), and all 9 probe lines came from those four tests' threads, none from the 39 that
-  passed (`/tmp/flake-out/widenA-1.txt`). **Mode 2's chain**: the `TextArea`'s `submit_on_enter` prop
-  is kept by an effect reading `!menu_open`; it settles `Clean` over a `menu_open` the hub's write has
-  just made stale, then `menu_open` turns true through `Suggestions`' own `open` prop effect, and
-  `mark_subscribers_changed` passes the `Clean` effect by. The menu shows open (the `Suggestions` side
-  is fresh) while the box still submits on Enter.
+  passed (`/tmp/flake-out/widenA-1.txt`). **Mode 2's likely chain** (read from the code; the probe
+  names slot ids, not nodes): the `TextArea`'s `submit_on_enter` prop is kept by an effect reading
+  `!menu_open`; it settles `Clean` over a `menu_open` the hub's write has just made stale, then
+  `menu_open` turns true through `Suggestions`' own `open` prop effect, and `mark_subscribers_changed`
+  passes the `Clean` effect by. The menu shows open (the `Suggestions` side is fresh) while the box
+  still submits on Enter.
+- 19:36 **Caught unwidened.** The detector alone (`TUIDOM_PROBE`, no widening, no fix) on this branch,
+  `cargo test -p claude-tui --test prompts --test look` repeated: runs 1–11 passed with no probe line;
+  run 12 failed `ctrl_n_then_enter_completes_the_second_command` in mode 1 (the menu open over `/p`
+  with `No matches` for 30 s), and its one probe line came from that test's thread: a node left `Check`
+  while its source was `Check` again (`/tmp/flake-out/probe-12.txt`). So the probe's signature shows
+  in the failing run, in the failing test, and nowhere else in 12 runs.
