@@ -200,22 +200,26 @@ function windowData(w) {
   const i1 = Math.ceil((stop - FROM) / STEP);
   const times = [];
   for (let i = i0; i <= i1; i++) times.push(new Date(Math.max(+start, Math.min(+stop, +FROM + i * STEP))));
-  const rows = MODELS.map((m) => {
+  const series = (values) => {
     const hourly = [], cum = [];
     let acc = 0;
     cum.push(0);
     for (let i = i0; i < i1; i++) {
-      const v = m.values[i] ?? 0;
+      const v = values[i] ?? 0;
       hourly.push(v);
       acc += v;
       cum.push(acc);
     }
-    return { m, hourly, cum };
-  }).filter((r) => r.cum[r.cum.length - 1] >= 0.05);
+    return { hourly, cum };
+  };
+  const rows = MODELS.map((m) => ({ m, ...series(m.values) }))
+    .filter((r) => r.cum[r.cum.length - 1] >= 0.05);
+  const rest = series(H.elsewhere ?? []);
+  const other = rest.cum[rest.cum.length - 1] >= 0.05 ? rest : null;
   const readings = (H.readings.weekly_all ?? [])
     .map(([t, p]) => [new Date(t), p])
     .filter(([t]) => t >= start && t <= end);
-  return { start, end, stop, times, rows, readings };
+  return { start, end, stop, times, rows, else: other, readings };
 }
 
 function renderLegend(d) {
@@ -226,6 +230,14 @@ function renderLegend(d) {
     const i = el("i");
     i.style.background = colorOf(r.m.id);
     s.append(i, r.m.name, " ", el("b", {}, fmtPct(r.cum[r.cum.length - 1], 1)));
+    lg.append(s);
+  }
+  if (d.else) {
+    const s = el("span", {
+      class: "else",
+      title: "Usage the limit counted that the logs here don't explain: claude.ai, other machines",
+    });
+    s.append(el("i"), "Elsewhere", " ", el("b", {}, fmtPct(d.else.cum[d.else.cum.length - 1], 1)));
     lg.append(s);
   }
   if (d.readings.length) {
@@ -302,7 +314,7 @@ function renderChart() {
   const isCurrent = shown() === H.windows.length - 1;
   const f = S.forecasts?.weekly_all;
   const showForecast = isCurrent && f?.state === "projected";
-  const top = d.rows.reduce((a, r) => a + r.cum[r.cum.length - 1], 0);
+  const top = d.rows.reduce((a, r) => a + r.cum[r.cum.length - 1], 0) + (d.else?.cum[d.else.cum.length - 1] ?? 0);
   const maxRead = d.readings.reduce((a, [, p]) => Math.max(a, p), 0);
   const ymax = niceMax(Math.max(top, maxRead));
   const y = (v) => pad.t + (1 - v / ymax) * (Hc - pad.t - pad.b);
@@ -337,8 +349,29 @@ function renderChart() {
     r.cum.forEach((v, i) => (base[i] += v));
     layers.push({ r, lo, hi: [...base] });
   }
+  if (d.else) {
+    const lo = [...base];
+    d.else.cum.forEach((v, i) => (base[i] += v));
+    layers.push({ r: d.else, lo, hi: [...base], other: true });
+  }
   const pts = (arr) => arr.map((v, i) => `${x(d.times[i]).toFixed(1)},${y(v).toFixed(1)}`);
-  for (const { r, lo, hi } of layers) {
+  const defs = svg("defs");
+  const hatch = svg("pattern", { id: "hatch-else", width: 5, height: 5, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
+  const hatchLine = svg("line", { x1: 0, y1: 0, x2: 0, y2: 5 });
+  hatchLine.style.stroke = "var(--elsewhere)";
+  hatchLine.style.strokeWidth = "1.1";
+  hatch.append(hatchLine);
+  defs.append(hatch);
+  chart.append(defs);
+  for (const { r, lo, hi, other } of layers) {
+    if (other) {
+      const dpath = `M${pts(hi).join("L")}L${pts(lo).reverse().join("L")}Z`;
+      const tint = svg("path", { d: dpath });
+      tint.style.fill = "var(--elsewhere)";
+      tint.style.fillOpacity = "0.10";
+      chart.append(tint, svg("path", { d: dpath, fill: "url(#hatch-else)" }));
+      continue;
+    }
     const c = colorOf(r.m.id);
     const area = svg("path", {
       d: `M${pts(hi).join("L")}L${pts(lo).reverse().join("L")}Z`,
@@ -348,10 +381,17 @@ function renderChart() {
     chart.append(area);
   }
   // edges drawn after the fills, each with a surface-colored underlay for the gap between layers
-  for (const { r, hi } of layers) {
+  for (const { r, hi, other } of layers) {
     const dpath = `M${pts(hi).join("L")}`;
     chart.append(svg("path", { d: dpath, fill: "none", stroke: "var(--card)", "stroke-width": 3.5, "stroke-linejoin": "round" }));
-    chart.append(svg("path", { d: dpath, fill: "none", stroke: colorOf(r.m.id), "stroke-width": 1.75, "stroke-linejoin": "round" }));
+    const edge = svg("path", { d: dpath, fill: "none", "stroke-width": other ? 1.25 : 1.75, "stroke-linejoin": "round" });
+    if (other) {
+      edge.style.stroke = "var(--elsewhere)";
+      edge.setAttribute("stroke-dasharray", "4 3");
+    } else {
+      edge.setAttribute("stroke", colorOf(r.m.id));
+    }
+    chart.append(edge);
   }
 
   // readings: the API gives whole percents, so the line runs through the point where each step
@@ -386,17 +426,21 @@ function renderChart() {
 
   // the hourly strip
   const sy = (v, m) => Hs - (v / m) * (Hs - 2);
-  const totals = d.rows[0]?.hourly.map((_, i) => d.rows.reduce((a, r) => a + r.hourly[i], 0)) ?? [];
+  const all = d.else ? [...d.rows, d.else] : d.rows;
+  const totals = all[0]?.hourly.map((_, i) => all.reduce((a, r) => a + r.hourly[i], 0)) ?? [];
   const smax = Math.max(0.5, ...totals);
   for (let i = 0; i < totals.length; i++) {
     let acc = 0;
     const x0 = x(d.times[i]), x1 = x(d.times[i + 1]);
     const bw = Math.max(1, x1 - x0 - 1);
-    for (const r of d.rows) {
+    for (const r of all) {
       const v = r.hourly[i];
       if (v <= 0) continue;
       const yTop = sy(acc + v, smax), yBot = sy(acc, smax);
-      strip.append(svg("rect", { x: x0, y: yTop, width: bw, height: Math.max(0.5, yBot - yTop), fill: colorOf(r.m.id), rx: 0.5 }));
+      const seg = svg("rect", { x: x0, y: yTop, width: bw, height: Math.max(0.5, yBot - yTop), rx: 0.5 });
+      if (r.m) seg.setAttribute("fill", colorOf(r.m.id));
+      else seg.style.fill = "var(--elsewhere)";
+      strip.append(seg);
       acc += v;
     }
   }
@@ -425,6 +469,14 @@ function renderChart() {
     cross.setAttribute("visibility", "visible");
     tip.replaceChildren(el("div", { class: "tip-time" }, whenFmt.format(t)));
     let total = 0;
+    if (d.else) {
+      const row = el("div", { class: "tip-row" });
+      const sw = el("i"); sw.className = "else-sw";
+      const hour = i > 0 ? d.else.hourly[i - 1] : 0;
+      row.append(sw, el("span", {}, "Elsewhere"), el("span", {}, fmtPct(d.else.cum[i], 1)));
+      if (hour > 0.05) row.append(el("small", {}, ` +${hour.toFixed(1)}`));
+      tip.append(row);
+    }
     for (const r of [...d.rows].reverse()) {
       const row = el("div", { class: "tip-row" });
       const sw = el("i"); sw.style.background = colorOf(r.m.id);
@@ -437,6 +489,11 @@ function renderChart() {
     const tr = el("div", { class: "tip-row total" });
     tr.append(el("i"), el("span", {}, "Claude Code here"), el("span", {}, fmtPct(total, 1)));
     tip.append(tr);
+    if (d.else) {
+      const er = el("div", { class: "tip-row" });
+      er.append(el("i"), el("span", {}, "With elsewhere"), el("span", {}, fmtPct(total + d.else.cum[i], 1)));
+      tip.append(er);
+    }
     const rd = [...d.readings].reverse().find(([rt]) => rt <= t);
     if (rd) {
       const rr = el("div", { class: "tip-row" });

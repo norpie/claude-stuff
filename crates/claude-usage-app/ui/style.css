@@ -23,6 +23,7 @@
   --m-haiku: #9A5FB8;
   --m-sonnet: #5A8A30;
   --m-other: #8F8C83;
+  --elsewhere: #A29D90;
 
   --serif: "Source Serif 4", "Tiempos Text", Georgia, serif;
   --sans: "Inter", system-ui, sans-serif;
@@ -40,7 +41,7 @@
     --shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 24px 60px -12px rgba(0,0,0,.6), 0 2px 8px rgba(0,0,0,.3);
     --fill-alpha: .26;
     --m-opus: #E0784F; --m-fable: #5B95D8; --m-fable-old: #C2922F; --m-haiku: #B07FD0;
-    --m-sonnet: #78A848; --m-other: #85827A;
+    --m-sonnet: #78A848; --m-other: #85827A; --elsewhere: #8E8A7F;
   }
 }
 :root[data-theme="dark"] {
@@ -51,7 +52,7 @@
   --shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 24px 60px -12px rgba(0,0,0,.6), 0 2px 8px rgba(0,0,0,.3);
   --fill-alpha: .26;
   --m-opus: #E0784F; --m-fable: #5B95D8; --m-fable-old: #C2922F; --m-haiku: #B07FD0;
-  --m-sonnet: #78A848; --m-other: #85827A;
+  --m-sonnet: #78A848; --m-other: #85827A; --elsewhere: #8E8A7F;
 }
 
 * { box-sizing: border-box; }
@@ -125,6 +126,10 @@ button { font: inherit; color: inherit; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .legend b { color: var(--ink); font-weight: 500; }
+.legend .else i, .tip-row i.else-sw {
+  background: repeating-linear-gradient(135deg, var(--elsewhere) 0 1.2px, transparent 1.2px 3.2px);
+  box-shadow: inset 0 0 0 1px var(--elsewhere);
+}
 .legend .ref i { height: 0; border-radius: 0; border-top: 1.5px solid var(--ink-2); width: 12px; }
 .legend .fc i { height: 0; border-radius: 0; border-top: 1.5px dashed var(--accent); width: 12px; }
 
