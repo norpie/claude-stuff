@@ -55,6 +55,88 @@ hubs in a private tmux server with captures in the brief, as stage 7 did: never 
 
 ## Steps
 
-<The worker's spec, before any code.>
+Written 17:55 by the worker. Each step's check: `nix develop -c cargo nextest run -p claude-tui` passes and
+the lint (AGENTS.md) is clean, plus what the step names. tuidom's API for each fix: its doc comments
+(`~/repos/tuidom/tuidom-components/src/<component>/mod.rs`) and `docs/scrolling.md`, `docs/virtualization.md`.
+Each stopgap's code is deleted in the step that replaces it, with the comments that pointed at tuidom's
+ISSUES. Commit per step (Conventional Commits, scope `tui`).
+
+1. **Pin and build.** `Cargo.toml` (the three tuidom revs to `9b5058a5…`, full hash from
+   `git -C ~/repos/tuidom rev-parse 9b5058a`), `Cargo.lock` (`cargo update -p tuidom -p tuidom-components
+   -p tuidom-ui` only), `nix/cargo-lock.nix` (the five hashes: put a fake one, run
+   `nix build .#claude-tui`, take the hash it reports, stop the build once it starts compiling), and the
+   compile fixes in `crates/claude-tui/` and any other crate the pin breaks: `FileEntry::new` (then set
+   `detail` on the value) for the struct literal, no `Eq` on types holding `TreeNode`, `PartialEq` for
+   `derived` values. No behaviour change. Check: the build and tests as before.
+2. **Derived instead of `memo::settled`.** `src/memo.rs` deleted; each `memo::settled(..)` (26, in
+   `side_ui.rs`, `git_ui.rs`, `session_ui.rs` and others) becomes `derived(..)`; the docs line in the
+   module that says why goes too. Check: the git log's existing test that the table keeps its scroll on a new
+   page (`tests/git.rs`) and the side column tests pass unchanged.
+3. **The `/` menu.** `src/slash_menu.rs`, the `Suggestions` in `src/session_ui.rs` (and its key handling
+   there or in `prompt_ui.rs`). `Suggestions` gets `hints: Hints::Descriptions`, `max_width` the box's
+   width, a `highlight` signal if the app needs it, and `keys: SuggestionKeys { up: [Up, Ctrl-p], down:
+   [Down, Ctrl-n], choose: [Enter, Tab], dismiss: [Esc] }`. `items_for` stops padding and cutting: the hint
+   is the description's first line and the origin, as now, unpadded (`cut`, the width logic and their tests
+   go; keep `query_of`). Tab with the menu closed still moves to the next pane. Tests (headless, in
+   `tests/prompts.rs` or wherever the menu's tests are): Tab with the menu open completes the highlighted
+   command into the box; Ctrl-n then Enter completes the second; a word only in a command's description
+   lists it; a 300-character description on an 80-column screen ends inside the screen.
+4. **The start screen's picker.** `src/start_ui.rs` (and `src/projects_ui.rs` if it uses the picker).
+   `FilePicker` gets `selected: Some(signal)`, `handle: Some(file_picker_ref())`, `keep_root: true`.
+   `N` makes the folder inside the selected folder (the root when nothing is selected) and `s` opens the
+   start form for the selected folder; after a folder is made, `handle.refresh(parent)` replaces the
+   remount-by-counter and fresh source (delete those), and the new folder is selected. A folder's git
+   branch goes in `FileEntry::detail`, not in `name`. The source's `outside the root` refusal goes (keep a
+   plain error if the hub refuses). Tests: with a subfolder selected, `N` + a name makes `<sub>/<name>` on
+   the hub and the picker shows it without losing the subfolder's open state; `s` on a selected subfolder
+   opens the form for that path; a branch shows as detail and the entry's name is the bare folder name;
+   Backspace at the root leaves the root.
+5. **Tables and the git log.** `src/git_ui.rs`, `src/inbox_ui.rs`, `src/projects_ui.rs`, `src/hubs_ui.rs`.
+   `Column::grow()` on each table's free-text column (git Subject and both Path columns, inbox Question,
+   projects Path and the resume table's Name, hubs Addresses), its current width as the minimum. The git
+   graph cells through `cell_spans`, each lane in its own colour (the lane palette the app or `claude-transcript`
+   already has for lanes, or a small fixed palette of theme vars if none), ref labels in the Subject cell
+   with the current branch in `--primary`. Paging: `on_reach_end` with `end_within` (a screen's worth of
+   rows) asks the next page; delete the "selection near the end" rule in the refresh. Tests: on a 200-column
+   screen the git Subject (and inbox Question) shows text the fixed width used to cut; two lanes' graph
+   cells draw in two different foregrounds; scrolling the table to its end by PageDown or the wheel
+   without moving the selection asks the second page (the fake hub sees `skip` = page size).
+6. **Footer and prompt bar.** `src/footer.rs`, `src/session_ui.rs`, `src/prompt_ui.rs`. The footer's
+   `StatusBar` gets the place facts as `left` with `left_min`, and every hint as a `KeyHint` with
+   `priority` from the current ranks; `fit_footer` and its tests go (`fit_ranked` stays: the sidebar uses it).
+   The `TextArea` gets `bar: BarShown::Always`; the `accent_bar()`/`--ring` merge in its style goes. Tests:
+   the existing footer and look tests, adjusted only where they asserted `fit_footer`'s own cut; at 60
+   columns the footer shows whole hints only and the place fact cut with `…`; the bar is drawn on the
+   prompt's rows while the transcript has focus.
+7. **Agents on `Tree`; marks.** `src/agents_ui.rs`, `src/session_ui.rs`, `src/ui.rs` (state word). The
+   right column's agents become a `Tree`: `main` the root node, live agents nested under their nearest live
+   parent, `N done` a node holding the finished ones (collapsed by default, Enter or Right opens it); marks
+   as `TreeMark::Spinner` for a running turn, else `TreeMark::text("●", tone)`; ended agents
+   `LabelTone::Muted`. Selection by node id (`main`, the agent id, `done`) instead of the index; Enter on an
+   agent shows its conversation as now. Mark change from stage 7: a main with an idle turn and live agents,
+   and an agent with a live child, get a `●` in `LabelTone::Accent`, not `Warning`; `Warning` stays for a
+   session waiting on the user. The sidebar's `agents working` stays on one row at 30 cells (a no-break
+   space in the word if tuidom's wrap keeps it whole, else another way that does; check by a test).
+   The session list (`side_ui.rs`) stays a `List`: see Findings for why. Tests: the agents tree's marks and
+   nesting (pure tests in `agents_ui.rs` adjusted to the node shape), Enter on `N done` opens it and on an
+   agent opens its transcript (headless), the sidebar fact at 30 cells on one row.
+8. **The transcript.** `src/session_ui.rs`, `src/transcript_pane.rs`. 8a: the transcript's scroll box gets
+   `scroll_anchor(true)` and `keep_place`'s `Place::Keep` path goes (a selected or fresh place,
+   `Place::At`, still scrolls). Check: the history-paging tests (`tests/session.rs`: the view holds when a
+   page comes in) pass. 8b: the keyed `each` becomes a `virtual_list` with stride 1 over the pane's lines
+   (each item's lines plus its blank gap row, so the pane model's row numbers stay the container's
+   offsets), `.key(|i| "<item id>:<version>:<line>")`, the row built from `transcript_pane` (`locate`),
+   with the selection gutter, the card fill, the spinner on a running tool's first line and clicks as
+   `transcript_item` draws them now. With keys the list holds its place itself, so `scroll_anchor` from 8a
+   goes. Tests: the session tests unchanged; a 5000-item transcript opens with fewer than 200 transcript
+   rows mounted (count nodes under the pane); a history page in front leaves the top line on its row. If
+   8b's line keys or offsets fight the pane model, stop at 8a and write it up.
+
+After the coder: the worker audits keyed `each` keys for repeats and the transcript against tuidom's guide
+(Findings), updates `docs/code.md`, runs the workspace lint and tests and `nix build .#claude-tui`, and
+does the live run against temp hubs in a private tmux server.
+
+Who builds: steps 1 to 8 write code in many files, so a `coder` builds them, one step at a time; the
+worker reviews each diff, does the audits, docs, final checks and the live run.
 
 ## Findings
