@@ -169,3 +169,8 @@ worker reviews each diff, does the audits, docs, final checks and the live run.
   `FileEntry::new` for the literal. claude-tui 331/331, lint clean. Two tests ran near 40 s on the first build
   (`git the_selection_stays_in_view_while_pages_come_in`, `look the_place_stays_whole_with_the_box_focused`);
   watched in later steps.
+- 18:15 Step 2 (efee1db, coder): `memo.rs` gone, each `settled` a `derived` (`Side`'s `questions` and `empty`
+  are `Derived` now), its code-map lines removed. 331/331, lint clean. The slow git test timed alone with
+  `look` and `usage` at load average 350 (other repos' builds): 85 s against 6–9 s for every other test.
+  Its time is the fixture, `long_repo(120)`, 240 `git` processes before the screen opens; the paging loop
+  after it has its own 30 s limit and passed. Load, not the pin.
