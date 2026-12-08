@@ -54,11 +54,12 @@ const Agents = (() => {
     return h("span", { class: `ctx ${level}` }, bar, h("span", { class: "ctx-fig" }, fig));
   }
 
-  // A share of the weekly limit: one decimal from 1%, up to three below it; the hub rounds
-  // anything under 0.001 to 0.
+  // A share of the weekly limit: one decimal from 1%, up to three below it; 0 is "0%" and
+  // anything above 0 but under 0.001 is "<0.001%".
   function fmtShare(v) {
+    if (!(v > 0)) return "0%";
     if (v >= 1) return `${v.toFixed(1)}%`;
-    if (v > 0 && v.toFixed(3) !== "0.000") return `${Number(v.toFixed(3))}%`;
+    if (v.toFixed(3) !== "0.000") return `${Number(v.toFixed(3))}%`;
     return "<0.001%";
   }
 

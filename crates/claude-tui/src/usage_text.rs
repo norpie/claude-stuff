@@ -256,9 +256,11 @@ pub fn role_text(entry: &UsageEntry, shown_machines: &[String], now_ms: i64) -> 
 
 /// A share of the weekly limit: one decimal from 1%, up to three below it.
 pub fn share_text(v: f64) -> String {
-    if v >= 1.0 {
+    if v <= 0.0 {
+        "0%".to_string()
+    } else if v >= 1.0 {
         format!("{v:.1}%")
-    } else if v > 0.0 && format!("{v:.3}") != "0.000" {
+    } else if format!("{v:.3}") != "0.000" {
         let rounded: f64 = format!("{v:.3}").parse().unwrap_or(v);
         format!("{rounded}%")
     } else {
@@ -491,7 +493,7 @@ mod tests {
         assert_eq!(share_text(0.1234), "0.123%");
         assert_eq!(share_text(0.0004), "<0.001%");
         assert_eq!(share_text(0.00001), "<0.001%");
-        assert_eq!(share_text(0.0), "<0.001%");
+        assert_eq!(share_text(0.0), "0%");
     }
 
     #[test]
