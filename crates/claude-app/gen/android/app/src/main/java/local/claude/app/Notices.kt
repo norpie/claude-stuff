@@ -161,7 +161,7 @@ object Notices {
       REVIEW -> R.string.group_review
       else -> R.string.group_notify
     }
-    val open = if (kind == REVIEW) openIntent(context, summary, "claude-app://queue") else homeIntent(context, summary)
+    val open = openIntent(context, summary, if (kind == REVIEW) "claude-app://queue" else "claude-app://home")
     val built = NotificationCompat.Builder(context, kind)
       .setSmallIcon(android.R.drawable.stat_notify_chat)
       .setContentTitle(context.getString(title, tags.size))
@@ -172,12 +172,6 @@ object Notices {
       .setContentIntent(open)
       .build()
     manager.notify(summary, SUMMARY_ID, built)
-  }
-
-  private fun homeIntent(context: Context, tag: String): PendingIntent {
-    val intent = Intent(context, MainActivity::class.java)
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-    return PendingIntent.getActivity(context, code(tag, 2), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
   }
 
   private fun channelOf(kind: String) = when (kind) {

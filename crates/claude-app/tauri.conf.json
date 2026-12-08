@@ -44,6 +44,13 @@
           ],
           "host": "queue",
           "appLink": false
+        },
+        {
+          "scheme": [
+            "claude-app"
+          ],
+          "host": "home",
+          "appLink": false
         }
       ]
     }

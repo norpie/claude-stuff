@@ -387,6 +387,13 @@ function openFromLink(target) {
 function takeLink(link) {
   let url;
   try { url = new URL(link); } catch { return; }
+  if (url.protocol === "claude-app:" && url.hostname === "home") {
+    if (location.hash !== "" && location.hash !== "#") {
+      history.replaceState(null, "", location.pathname);
+      route();
+    }
+    return;
+  }
   if (url.protocol === "claude-app:" && url.hostname === "queue") {
     openFromLink(Queue.linkHash(url));
     return;
