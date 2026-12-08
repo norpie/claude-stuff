@@ -5,7 +5,7 @@
 ## In progress
 
 - Lead: today's batch waits on your deploy (queue item `deploy`).
-- `tui-tuidom-pin`: tuidom pin to its fixes, the TUI's stopgaps out (`briefs/tui-tuidom-pin.md`), started 17:50.
+- `tui-tuidom-pin`: done but for the `/` menu flake (nix build fails 2 in 3); investigator on it (`briefs/tui-tuidom-pin.md`, last section), started 19:23.
 
 ## Next
 
