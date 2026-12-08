@@ -392,3 +392,8 @@ outputs in `/tmp/flake-out/`.
   `/tmp/tuidom-unit`, 9b5058a plus the patch) passed 5 runs of 5, about 17 s each. A real `nix build`
   can't take a `[patch]` to a path outside the source, so the package itself waits for the pin to move
   to a tuidom commit with the fix. Baseline at 9b5058a unpatched, same command, next.
+- 19:42 Baseline, the same check-phase command at 9b5058a unpatched (this worktree, no `[patch]`):
+  0 of 5 failed. Outside nix, at today's load (about 8), the check phase doesn't fail often enough
+  for 5 runs to tell the patch from no patch; nix's two failures in three came at an unknown load
+  (the worker saw 350 earlier in the day). The evidence that discriminates is the unit test, the
+  probe in the failing run, and the widened runs.
