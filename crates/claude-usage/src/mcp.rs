@@ -556,7 +556,8 @@ fn window_start(l: &Limit) -> Option<Timestamp> {
     } else {
         WEEK
     };
-    l.resets_at?.checked_sub(length).ok()
+    let start = l.resets_at?.checked_sub(length).ok()?;
+    Some(start.round(Unit::Minute).unwrap_or(start))
 }
 
 fn weekly_window_start(state: &State) -> Option<Timestamp> {
@@ -714,4 +715,30 @@ pub fn serve(usage: Usage) -> anyhow::Result<()> {
         service.waiting().await?;
         anyhow::Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn weekly(resets_at: &str) -> Limit {
+        Limit {
+            kind: LimitKind::WeeklyAll,
+            group: None,
+            label: "Weekly".into(),
+            model: None,
+            percent: 10.0,
+            resets_at: Some(resets_at.parse().unwrap()),
+            severity: None,
+            active: true,
+        }
+    }
+
+    #[test]
+    fn the_default_from_is_the_windows_first_minute() {
+        let want: Timestamp = "2026-12-02T23:00:00Z".parse().unwrap();
+        for reset in ["2026-12-09T23:00:00.155Z", "2026-12-09T22:59:59.747Z"] {
+            assert_eq!(window_start(&weekly(reset)), Some(want), "{reset}");
+        }
+    }
 }
