@@ -112,7 +112,8 @@ review each diff and do the runs.
 - Step 5: lint clean on the whole workspace. A first full run: 782 of 783 passed before nextest stopped,
   the failure `claude-notify::wait nothing_open_ends_at_once` (`tests/wait.rs:167`, an under-5 s timing
   assert; claude-notify is untouched here) while the machine was loaded; then the disk filled (0 MB free
-  in /tmp) and stopped the rerun.
+  in /tmp) and stopped the rerun. After the lead freed space, the full rerun (`--no-fail-fast`) passed
+  1099 of 1099, 0 skipped, in 222 s.
 - **For `docs/code.md`**: `server/spend.rs` figures go out to three significant figures (0 means no
   tokens), and an ended session's files are read until `SETTLE` (60 s) after the end, again if it is live
   again; `mcp.rs` `window_start` is to the minute.
