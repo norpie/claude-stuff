@@ -1269,7 +1269,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1668,7 +1668,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 9.0.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3597,7 +3597,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4576,7 +4576,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4936,7 +4936,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 [[package]]
 name = "tuidom"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=9b5058a0997f6684b88666af14ca9f0cf786522d#9b5058a0997f6684b88666af14ca9f0cf786522d"
+source = "git+https://github.com/norpie/tuidom?rev=1331f6e085f8624a599c31175c5321183a40ee57#1331f6e085f8624a599c31175c5321183a40ee57"
 dependencies = [
  "crossterm",
  "dashmap",
@@ -4958,7 +4958,7 @@ dependencies = [
 [[package]]
 name = "tuidom-components"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=9b5058a0997f6684b88666af14ca9f0cf786522d#9b5058a0997f6684b88666af14ca9f0cf786522d"
+source = "git+https://github.com/norpie/tuidom?rev=1331f6e085f8624a599c31175c5321183a40ee57#1331f6e085f8624a599c31175c5321183a40ee57"
 dependencies = [
  "async-trait",
  "pulldown-cmark",
@@ -4973,7 +4973,7 @@ dependencies = [
 [[package]]
 name = "tuidom-macros"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=9b5058a0997f6684b88666af14ca9f0cf786522d#9b5058a0997f6684b88666af14ca9f0cf786522d"
+source = "git+https://github.com/norpie/tuidom?rev=1331f6e085f8624a599c31175c5321183a40ee57#1331f6e085f8624a599c31175c5321183a40ee57"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4983,7 +4983,7 @@ dependencies = [
 [[package]]
 name = "tuidom-ui"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=9b5058a0997f6684b88666af14ca9f0cf786522d#9b5058a0997f6684b88666af14ca9f0cf786522d"
+source = "git+https://github.com/norpie/tuidom?rev=1331f6e085f8624a599c31175c5321183a40ee57#1331f6e085f8624a599c31175c5321183a40ee57"
 dependencies = [
  "tokio",
  "tracing",
@@ -4994,7 +4994,7 @@ dependencies = [
 [[package]]
 name = "tuidom-ui-macros"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=9b5058a0997f6684b88666af14ca9f0cf786522d#9b5058a0997f6684b88666af14ca9f0cf786522d"
+source = "git+https://github.com/norpie/tuidom?rev=1331f6e085f8624a599c31175c5321183a40ee57#1331f6e085f8624a599c31175c5321183a40ee57"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5457,7 +5457,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
