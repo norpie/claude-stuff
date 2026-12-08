@@ -4,6 +4,7 @@
 use tuidom_components::{LabelTone, TreeMark, TreeNode};
 
 use crate::sessions::TreeRow;
+use crate::ui::cell;
 
 /// The id of the session's own conversation in the tree.
 pub const MAIN: &str = "main";
@@ -40,9 +41,25 @@ fn label_of(row: &TreeRow) -> String {
     }
 }
 
-/// The tree: `rows` is the session's tree in order; `waiting` is a session waiting on the user.
-/// Empty when there are no rows.
-pub fn nodes(rows: &[TreeRow], waiting: bool) -> Vec<TreeNode> {
+/// The tree: `rows` is the session's tree in order; `waiting` is a session waiting on the user;
+/// `width` is the column's inner width, which labels are cut to with `…`. Empty when there are no
+/// rows.
+pub fn nodes(rows: &[TreeRow], waiting: bool, width: usize) -> Vec<TreeNode> {
+    let mut nodes = shape(rows, waiting);
+    cut_labels(&mut nodes, width, 0);
+    nodes
+}
+
+/// A row is the list's bar, two cells a level, the fold marker and the mark, each with its space.
+fn cut_labels(nodes: &mut [TreeNode], width: usize, depth: usize) {
+    let room = width.saturating_sub(1 + 2 * depth + 2 + 2).max(1);
+    for node in nodes {
+        node.label = cell(&node.label, room).trim_end().to_string();
+        cut_labels(&mut node.children, width, depth + 1);
+    }
+}
+
+fn shape(rows: &[TreeRow], waiting: bool) -> Vec<TreeNode> {
     if rows.is_empty() {
         return Vec::new();
     }
@@ -166,7 +183,7 @@ mod tests {
 
     #[test]
     fn done_agents_fold_into_one_node_under_main() {
-        let tree = nodes(&sample(), false);
+        let tree = nodes(&sample(), false, 40);
         assert_eq!(ids(&tree), ["main"]);
         let main = &tree[0];
         assert_eq!(ids(&main.children), ["a", "b", "done"]);
@@ -186,17 +203,17 @@ mod tests {
 
     #[test]
     fn marks_follow_what_each_is_doing() {
-        let tree = nodes(&sample(), false);
+        let tree = nodes(&sample(), false, 40);
         let main = &tree[0];
         // Agents are live and no turn runs in main: the accent dot, not the warning one.
         assert_eq!(main.mark, TreeMark::text("●", LabelTone::Accent));
         assert_eq!(main.children[0].mark, TreeMark::Spinner);
         assert_eq!(main.children[1].mark, TreeMark::text("●", LabelTone::Muted));
-        let alone = nodes(&sample()[..1], false);
+        let alone = nodes(&sample()[..1], false, 40);
         assert_eq!(alone[0].mark, TreeMark::text("●", LabelTone::Muted));
-        let waiting = nodes(&sample()[..1], true);
+        let waiting = nodes(&sample()[..1], true, 40);
         assert_eq!(waiting[0].mark, TreeMark::text("●", LabelTone::Warning));
-        let busy = nodes(&[row(None, 0, true, false, false)], false);
+        let busy = nodes(&[row(None, 0, true, false, false)], false, 40);
         assert_eq!(busy[0].mark, TreeMark::Spinner);
     }
 
@@ -208,7 +225,7 @@ mod tests {
             row(Some("b"), 2, false, true, false),
             row(Some("c"), 3, true, false, false),
         ];
-        let tree = nodes(&rows, false);
+        let tree = nodes(&rows, false, 40);
         let a = &tree[0].children[0];
         assert_eq!(a.id, "a");
         // `a` waits on its live child `c`, which sits under it because `b` is done.
@@ -220,7 +237,7 @@ mod tests {
 
     #[test]
     fn nodes_with_children_open_on_their_own_except_the_done_node() {
-        let tree = nodes(&sample(), false);
+        let tree = nodes(&sample(), false, 40);
         let mut open = opening(&tree);
         open.sort();
         assert_eq!(open, ["main"]);
@@ -233,5 +250,14 @@ mod tests {
         assert_eq!(agent_of("a1"), Some(Some("a1".to_string())));
         assert_eq!(node_id(None), "main");
         assert_eq!(node_id(Some("a1")), "a1");
+    }
+
+    #[test]
+    fn labels_are_cut_to_the_room_left_at_their_depth() {
+        // `Explore  look` is 13 cells; at depth 1 a 20-cell column leaves 20 - 7 = 13.
+        let tree = nodes(&sample(), false, 20);
+        assert_eq!(tree[0].children[0].label, "Explore  look");
+        let tree = nodes(&sample(), false, 18);
+        assert_eq!(tree[0].children[0].label, "Explore  l…");
     }
 }

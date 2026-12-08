@@ -947,7 +947,7 @@ impl Session {
 
     /// The agents tree.
     fn agent_nodes(&self) -> Vec<TreeNode> {
-        agents_ui::nodes(&self.tree(), self.main_waiting())
+        agents_ui::nodes(&self.tree(), self.main_waiting(), TREE_WIDTH)
     }
 
     /// Enter on a node: `N done` opens or closes; an agent's conversation is shown already, so
