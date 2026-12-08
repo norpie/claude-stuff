@@ -629,7 +629,7 @@ async fn a_long_name_keeps_nearly_the_whole_row_and_each_machines_tag_has_its_co
         });
         wait_for(&mut h, "mars connected", true).await;
         wait_for(&mut h, "jupiter connected", true).await;
-        wait_for(&mut h, "abcdefgh", true).await;
+        wait_for(&mut h, "alpha  2", true).await;
         let screen = h.screen();
         let rows: Vec<&str> = screen.lines().filter(|l| l.contains("abcdefgh")).collect();
         assert_eq!(rows.len(), 2, "{screen}");
