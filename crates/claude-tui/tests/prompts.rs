@@ -19,9 +19,9 @@ async fn pair_with(dir: &Path, hub: &common::TempHub) {
     );
 }
 
-fn mount(dir: &Path) -> Harness {
+fn mount_at(dir: &Path, width: u16) -> Harness {
     let dir = dir.to_path_buf();
-    Harness::new(WIDTH, HEIGHT, move || ui::root(dir))
+    Harness::new(width, HEIGHT, move || ui::root(dir))
 }
 
 /// Waits until the screen has `needle` (or, with `present` false, no longer has it).
@@ -44,6 +44,13 @@ async fn wait_for(h: &mut Harness, needle: &str, present: bool) {
 /// A paired hub with a command-running session `s1` in `/work/alpha`, the screen on its
 /// transcript.
 async fn open_session(events: Value) -> (common::TempHub, tempfile::TempDir, Harness) {
+    open_session_at(events, WIDTH).await
+}
+
+async fn open_session_at(
+    events: Value,
+    width: u16,
+) -> (common::TempHub, tempfile::TempDir, Harness) {
     let hub = common::start("testbox").await;
     hub.hello_runs_commands("s1", "/work/alpha", "main").await;
     hub.say("s1", "u1", None, "user", "hello there").await;
@@ -52,7 +59,7 @@ async fn open_session(events: Value) -> (common::TempHub, tempfile::TempDir, Har
     }
     let dir = tempfile::tempdir().unwrap();
     pair_with(dir.path(), &hub).await;
-    let mut h = mount(dir.path());
+    let mut h = mount_at(dir.path(), width);
     wait_for(&mut h, "alpha", true).await;
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Message the session", true).await;
@@ -169,6 +176,69 @@ async fn enter_completes_from_the_menu() {
     h.press(KeyCode::Enter);
     let command = only(hub.poll_commands("s1").await);
     assert_eq!(command["text"], "/ping now");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tab_completes_the_highlighted_command_while_the_menu_is_open() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    hub.slash_commands("s1", &[("ping", "Pings", false), ("pong", "Pongs", false)])
+        .await;
+    h.type_text("i");
+    h.type_text("/p");
+    wait_for(&mut h, "Pongs", true).await;
+    h.press(KeyCode::Tab);
+    wait_for(&mut h, "Pongs", false).await;
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    assert_eq!(command["text"], "/ping");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_n_then_enter_completes_the_second_command() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    hub.slash_commands("s1", &[("ping", "Pings", false), ("pong", "Pongs", false)])
+        .await;
+    h.type_text("i");
+    h.type_text("/p");
+    wait_for(&mut h, "Pongs", true).await;
+    h.press_with(KeyCode::Char('n'), KeyModifiers::CONTROL);
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Pongs", false).await;
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    assert_eq!(command["text"], "/pong");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_word_only_in_a_description_lists_the_command() {
+    let (hub, _dir, mut h) = open_session(Value::Null).await;
+    hub.slash_commands(
+        "s1",
+        &[
+            ("ping", "Pings", false),
+            ("deploy", "Ships to staging", false),
+        ],
+    )
+    .await;
+    h.type_text("i");
+    h.type_text("/staging");
+    wait_for(&mut h, "/deploy", true).await;
+    assert!(!h.screen().contains("/ping"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_description_ends_inside_an_80_column_screen() {
+    let (hub, _dir, mut h) = open_session_at(Value::Null, 80).await;
+    let long = "x".repeat(300);
+    hub.slash_commands("s1", &[("ping", long.as_str(), false)])
+        .await;
+    h.type_text("i");
+    h.type_text("/");
+    wait_for(&mut h, "/ping", true).await;
+    let screen = h.screen();
+    let line = screen.lines().find(|l| l.contains("/ping")).unwrap();
+    assert!(line.contains("xx\u{2026}"), "{screen}");
+    assert!(line.chars().count() <= 80, "{line:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

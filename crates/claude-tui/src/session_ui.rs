@@ -18,10 +18,11 @@ use tuidom::style::{
 };
 use tuidom_components::{
     Button, ButtonProps, ButtonVariant, Checkbox, CheckboxProps, ConfirmDialog, ConfirmDialogProps,
-    Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, List,
-    ListProps, Modal, ModalProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps,
-    SnakeSpinner, SnakeSpinnerProps, Spinner, SpinnerProps, StatusBar, StatusBarProps, Suggestions,
-    SuggestionsProps, TextArea, TextAreaProps, TextInput, TextInputProps, VimMode, accent_bar,
+    Fact, FactLine, FactLineProps, Hints, KeyHint, KeyHintProps, Label, LabelProps, LabelTone,
+    List, ListProps, Modal, ModalProps, RadioGroup, RadioGroupProps, Scrollable, ScrollableProps,
+    SnakeSpinner, SnakeSpinnerProps, Spinner, SpinnerProps, StatusBar, StatusBarProps,
+    SuggestionKeys, Suggestions, SuggestionsProps, TextArea, TextAreaProps, TextInput,
+    TextInputProps, VimMode, accent_bar,
 };
 use tuidom_ui::{
     Callback, NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount,
@@ -37,7 +38,7 @@ use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
 use crate::sessions::{Head, TreeRow};
 use crate::side_ui::Side;
-use crate::slash_menu::items_for;
+use crate::slash_menu::{items_for, query_of};
 use crate::toasts::Toasts;
 use crate::transcript_pane::{Anchor, Pane as PaneModel, Row};
 use crate::ui::{bold, centered, grow, main_column, muted, no_padding, state_word};
@@ -1608,15 +1609,13 @@ impl Session {
             if menu.with(|m| *m == Menu::Hidden) {
                 String::new()
             } else {
-                typed
+                query_of(&typed).unwrap_or(&typed).to_string()
             }
         });
         let main_width = state(0u16);
         let menu_items = derived(move || {
-            let typed = query.get();
-            let width = usize::from(main_width.get());
             menu.with(|m| match m {
-                Menu::Items(list) => items_for(list, &typed, width),
+                Menu::Items(list) => items_for(list),
                 _ => Vec::new(),
             })
         });
@@ -1843,6 +1842,9 @@ impl Session {
                                 items: menu_items.get(),
                                 query: query.get(),
                                 open: menu_open.get(),
+                                hints: Hints::Descriptions,
+                                max_width: Some(main_width.get()),
+                                keys: Some(menu_keys()),
                                 anchor: prompt_wrap,
                                 input: prompt_wrap,
                                 on_choose: move |i: usize| {
@@ -2154,6 +2156,18 @@ fn panel_area() -> Style {
 }
 
 /// The prompt box's bar, drawn focused or not; the cursor alone shows focus.
+/// The `/` menu's keys: the arrows and Ctrl-p and Ctrl-n move, Enter and Tab choose.
+fn menu_keys() -> SuggestionKeys {
+    let plain = |code| (code, KeyModifiers::empty());
+    let ctrl = |c| (KeyCode::Char(c), KeyModifiers::CONTROL);
+    SuggestionKeys {
+        up: vec![plain(KeyCode::Up), ctrl('p')],
+        down: vec![plain(KeyCode::Down), ctrl('n')],
+        choose: vec![plain(KeyCode::Enter), plain(KeyCode::Tab)],
+        dismiss: vec![plain(KeyCode::Esc)],
+    }
+}
+
 fn prompt_bar() -> Style {
     let mut style = Style::new();
     style.border(accent_bar());

@@ -411,10 +411,9 @@
     `cell_text`; Enter opens it in its transcript through `Session::show_question`), `age_text`,
     `questions_text` (the board title's count).
   - `src/slash_menu.rs`: pure; the `/` menu: `query_of` (the text after `/` while it has no space) and
-    `items_for(commands, query, box_width)` (each command as a `MenuItem`, `/name` with the first line of its
-    description and its origin as the hint, every hint cut with `…` or padded to one width so the list is
-    the box's width and the hints start in one column; `Suggestions` right-aligns hints and has no width
-    limit, tuidom ISSUES). tuidom's `Suggestions` ranks them.
+    `items_for(commands)` (each command as a `MenuItem`, `/name` with the first line of its description and its
+    origin as the hint). `Suggestions` (`Hints::Descriptions`, `max_width` the box's width, `menu_keys` in
+    `session_ui.rs`: Up/Ctrl-p, Down/Ctrl-n, Enter/Tab, Esc) ranks them by label and description and cuts them.
   - `src/footer.rs`: pure, measured in cells (`unicode-width`, as tuidom lays text out); `fit_footer(facts,
     hints, ranks, width)`: the best-ranked key hints that fit (at least two, or one when two would cut the
     first fact), drawn in their order, and the left facts dropped from the end, then cut with `…`, for the
