@@ -18,11 +18,11 @@ use serde::{Deserialize, Serialize};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
-use crate::api::{self, ApiError, Credentials, Limit, Snapshot};
+use crate::api::{self, ApiError, Credentials, Limit, LimitKind, Snapshot};
 use crate::jsonl::{Bucket, Ingester};
 use crate::predict::{
-    self, Forecast, LimitForecast as PredictedLimit, LimitReset, Method, Params, ResetKind, Scope,
-    Weights,
+    self, ElsewhereRise, Forecast, LimitForecast as PredictedLimit, LimitReset, Method, Params,
+    ResetKind, Scope, Weights,
 };
 use crate::shared::{Import, Shared};
 use crate::store::{DB_FILE, Recount, Store};
@@ -197,6 +197,10 @@ pub struct State {
     /// limits without one are left out.
     #[serde(default)]
     pub resets: BTreeMap<String, Vec<ResetState>>,
+    /// The increases of the usage the logs don't explain on `weekly_all`, over the history,
+    /// oldest first; empty without a fit.
+    #[serde(default)]
+    pub elsewhere: Vec<ElsewhereRise>,
     /// The JSONL ingest of this poll; null when the daemon doesn't read the logs.
     pub ingest: Option<IngestState>,
     /// The exchange with other hosts; null when the daemon runs without a shared dir.
@@ -393,6 +397,7 @@ pub struct Forecasted {
     pub forecasts: BTreeMap<String, Option<LimitForecast>>,
     pub factors: BTreeMap<String, f64>,
     pub resets: BTreeMap<String, Vec<ResetState>>,
+    pub elsewhere: Vec<ElsewhereRise>,
 }
 
 /// Forecasts every limit of `latest` at `now` through [`predict::forecast_limits`], from the
@@ -478,10 +483,51 @@ pub fn forecasts(
             (key, forecast)
         })
         .collect();
+    let elsewhere = all
+        .limits
+        .iter()
+        .find(|f| f.kind == LimitKind::WeeklyAll && f.model.is_none())
+        .and_then(|f| f.elsewhere.as_ref())
+        .map(|e| e.rises())
+        .unwrap_or_default();
     Forecasted {
         forecasts,
         factors,
         resets,
+        elsewhere,
+    }
+}
+
+/// [`forecasts`] from what `store` keeps of the last [`HISTORY`] before `now` (or before
+/// `latest`'s fetch, if that is later). A store that can't be read leaves every limit without a
+/// forecast, logged to `warnings`.
+pub fn forecast_from_store(
+    store: &Store,
+    latest: &Snapshot,
+    now: Timestamp,
+    warnings: &mut Vec<String>,
+) -> Forecasted {
+    // `now` was taken before the fetch, so the reading just stored is a little after it.
+    let now = now.max(latest.fetched_at);
+    let from = now.checked_sub(HISTORY).unwrap_or(Timestamp::MIN);
+    let loaded = (|| {
+        let snapshots = store.snapshots(from, now)?;
+        let buckets = store.buckets(from)?;
+        let span = store.bucket_span()?;
+        anyhow::Ok((snapshots, buckets, span))
+    })();
+    match loaded {
+        Ok((snapshots, buckets, span)) => {
+            let coverage_start = span.map(|(first, _)| first.max(from));
+            forecasts(now, latest, &snapshots, &buckets, coverage_start, warnings)
+        }
+        Err(e) => {
+            warnings.push(format!("forecast: {e:#}"));
+            Forecasted {
+                forecasts: latest.limits.iter().map(|l| (limit_key(l), None)).collect(),
+                ..Forecasted::default()
+            }
+        }
     }
 }
 
@@ -668,6 +714,7 @@ impl Poller {
             forecasts,
             factors,
             resets,
+            elsewhere,
         } = self.forecast(now, &mut warnings);
         let forecast_time = started.elapsed();
 
@@ -682,6 +729,7 @@ impl Poller {
             forecasts,
             factors,
             resets,
+            elsewhere,
             ingest,
             shared,
         };
@@ -794,28 +842,7 @@ impl Poller {
         let Some(latest) = &self.last else {
             return Default::default();
         };
-        // `now` was taken before the fetch, so the reading just stored is a little after it.
-        let now = now.max(latest.fetched_at);
-        let from = now.checked_sub(HISTORY).unwrap_or(Timestamp::MIN);
-        let loaded = (|| {
-            let snapshots = self.store.snapshots(from, now)?;
-            let buckets = self.store.buckets(from)?;
-            let span = self.store.bucket_span()?;
-            anyhow::Ok((snapshots, buckets, span))
-        })();
-        match loaded {
-            Ok((snapshots, buckets, span)) => {
-                let coverage_start = span.map(|(first, _)| first.max(from));
-                forecasts(now, latest, &snapshots, &buckets, coverage_start, warnings)
-            }
-            Err(e) => {
-                warnings.push(format!("forecast: {e:#}"));
-                Forecasted {
-                    forecasts: latest.limits.iter().map(|l| (limit_key(l), None)).collect(),
-                    ..Forecasted::default()
-                }
-            }
-        }
+        forecast_from_store(&self.store, latest, now, warnings)
     }
 }
 

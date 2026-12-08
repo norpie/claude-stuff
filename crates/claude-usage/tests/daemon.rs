@@ -162,6 +162,7 @@ fn a_successful_poll_is_recorded_and_written_out() {
         forecasts: poll.state.forecasts.clone(),
         factors: poll.state.factors.clone(),
         resets: BTreeMap::new(),
+        elsewhere: Vec::new(),
         ingest: None,
         shared: None,
     };
@@ -329,6 +330,7 @@ fn the_state_file_is_replaced_whole() {
         forecasts: BTreeMap::new(),
         factors: BTreeMap::new(),
         resets: BTreeMap::new(),
+        elsewhere: Vec::new(),
         ingest: None,
         shared: None,
     };
@@ -663,4 +665,47 @@ fn three_hosts_in_lock_step_make_one_call_per_interval() {
             assert_settled(&calls, 6_000, 12_000, 100, &context);
         }
     }
+}
+
+#[test]
+fn readings_ahead_of_the_logs_put_rises_in_the_state_and_old_files_still_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let projects = dir.path().join("projects");
+    let first: Timestamp = "2026-11-08T00:00:00Z".parse().unwrap();
+    synthetic_logs(&projects, first, t0());
+    let mut p = poller(dir.path()).with_projects(projects).unwrap();
+    let poll = p.poll(t0(), valid_credentials(), fixture_at(t0())).unwrap();
+    assert!(
+        poll.state.elsewhere.is_empty(),
+        "{:?}",
+        poll.state.elsewhere
+    );
+
+    let later = t0() + SignedDuration::from_hours(2);
+    let ahead = move |_: &Credentials| {
+        let mut snapshot = parse_snapshot(FIXTURE, later).unwrap();
+        for l in &mut snapshot.limits {
+            if l.kind == LimitKind::WeeklyAll {
+                l.percent += 8.0;
+            }
+        }
+        Ok(snapshot)
+    };
+    let poll = p.poll(later, valid_credentials(), ahead).unwrap();
+    let rises = &poll.state.elsewhere;
+    assert!(!rises.is_empty());
+    let total: f64 = rises.iter().map(|r| r.percent).sum();
+    assert!(total > 3.0, "{total}");
+    assert!(rises.iter().all(|r| r.from <= r.at && r.at <= later));
+    assert!(rises.windows(2).all(|w| w[0].at <= w[1].at));
+    assert_eq!(
+        read_state(&dir.path().join("state.json")).unwrap(),
+        poll.state
+    );
+
+    let text = fs::read_to_string(dir.path().join("state.json")).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    json.as_object_mut().unwrap().remove("elsewhere").unwrap();
+    let old: State = serde_json::from_value(json).unwrap();
+    assert!(old.elsewhere.is_empty());
 }
