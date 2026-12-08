@@ -43,6 +43,52 @@ read as "not a model". Lint and tests pass; `nix build .#claude-usage` passes.
 
 ## Steps
 
-<The worker's spec, before any code.>
+Written 17:57. What the code does now: the per-reading series exists only inside
+`predict::forecast_with_resets` (`calibrate_elsewhere` returns an `Elsewhere` with one `ElsewherePoint` per
+reading over the 8 weeks of `HISTORY`); only the current window's last value reaches `state.json`
+(`forecasts.weekly_all.elsewhere`), and nothing reaches the store. So the series is exposed from the state.
+
+Between points it is a ramp: `Elsewhere::added_to`, which is how the predictor itself feeds elsewhere into the
+profile and the pace, spreads each rise evenly over the time since the reading before it (or since the
+series' start). The band does the same, so what is drawn is what the forecast counts. Falls of the fitted
+value (the `min(percent)` cap after a partial reset) are skipped there, and are skipped here too.
+
+1. **predict: the rises.** `crates/claude-usage/src/predict.rs`, `src/predict/limits.rs`,
+   `tests/predict_elsewhere.rs`. A `pub struct ElsewhereRise { from, at, percent }` (serde) and
+   `Elsewhere::rises()`: each positive increase, with the span `added_to` spreads it over. `added_to` is
+   rewritten on `rises()` with no change in what it returns. `pub fn elsewhere_series(readings, usage, spec,
+   resets, now) -> Option<Elsewhere>` (= `calibrate_elsewhere(..).map(|(_, e)| e)`). `limits::LimitForecast`
+   gets `elsewhere: Option<Elsewhere>` from that call with the same arguments as its forecast, so it exists
+   also when the limit is blocked. No change to fitting. Check: the existing predict tests pass unchanged; a
+   new test in `predict_elsewhere.rs` on its stretch-of-remote-usage case: the rises in the current window sum
+   to `Projection::elsewhere` (within 1e-9), lie inside the window, and are empty with no remote usage.
+2. **daemon: the series in `state.json`.** `src/daemon.rs`, `tests/daemon.rs`. `Forecasted.elsewhere` and
+   `State.elsewhere: Vec<ElsewhereRise>` (`#[serde(default)]`, no version bump): `weekly_all`'s rises over
+   the history, oldest first, empty without a fit. The store-reading part of `Poller::forecast` becomes a pub
+   `daemon::forecast_from_store(store, latest, now, warnings)` so an example can refit a copy (step 4). Check:
+   a daemon test where the readings run ahead of the logged tokens gets non-empty `elsewhere` in the written
+   state; a state.json without the field still reads; lint and tests.
+3. **view: the per-step series.** `src/view.rs` (tests in its `mod tests` or `tests/view.rs`).
+   `History.elsewhere: Vec<f64>`, same length and steps as a model's `values`: each rise spread evenly over
+   `[from, at]` and binned by overlap with each step, clipped to `[History.from, min(now, end)]`; all zeros
+   (or empty) when `unit` is `usd` or there are no rises. Check: tests with known rises: a rise inside one
+   step, one across three steps (split by overlap), one before `from` (dropped), no rises (all zero); the
+   sum over a window equals the rises' sum in it.
+4. **the window: the band.** `crates/claude-usage-app/ui/app.js`, `ui/style.css`,
+   `crates/claude-usage/examples/view_export.rs`, `design/usage-window/export.sh`. In `windowData` an
+   elsewhere row built like a model's (hourly, cum) when its total in the window is >= 0.05, drawn last on
+   top of the stack in a neutral colour (`--elsewhere`, from the ink greys, with a light diagonal hatch so it
+   reads as "not a model"), its own legend entry with its total after the models, a row in the hover readout
+   (above the models, with the "Claude Code here" total unchanged and a new total with elsewhere beside the
+   measured value), and a segment in the hourly strip. The y-max counts it. `view_export --refit` recomputes
+   the state's forecasts from a copy of the store with `forecast_from_store` (for a state.json written by a
+   daemon from before step 2), so the design page can show real data. Check: the design page on a fresh export
+   (copy of the live dir, refit) in light and dark, current and a past window, screenshots in the brief; the
+   stack plus band meets the measured line within about a percent.
+5. **Wrap-up** (me). `docs/code.md` (claude-usage, claude-usage-app parts), the brief's Findings, `nix build
+   .#claude-usage`, lint and the workspace tests.
+
+Who builds: steps 1-4 write code, so they go to a `coder` (the rule for three or more), resumed step by
+step; step 5 and the screenshot runs stay with me.
 
 ## Findings
