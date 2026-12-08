@@ -236,3 +236,42 @@ worker reviews each diff, does the audits, docs, final checks and the live run.
   equal-skip in `derived` (f7e3ae9 on) leaving the ranking stale; or the commands answer arriving from a
   request asked before the test's `slash_commands` event landed. Next look: a probe logging `Suggestions`'
   `items` and `query` as its `order` recomputes, run under `--stress-count`.
+- 19:06 Checks at 776b13e's code: workspace lint clean; workspace nextest 1124/1124 (45 s, one slow).
+  `nix build .#claude-tui` **failed** in its check phase on the slash-menu flake: `prompts
+  tab_completes_the_highlighted_command_while_the_menu_is_open` (`/tmp/tuipin/nix.txt`), the screen again
+  the menu open over `/p` with `No matches` though `ping` and `pong` were sent. The hub's log in that
+  failure: the client connected twice (the pairing connection, then the TUI's) and `history s1 before u1:
+  unknown_session`; nothing else. So `Menu::Items` reached the screen (the menu only opens on items) and
+  `Suggestions` ranked them to nothing and stayed so for 30 s. My reading: `Suggestions`' `order` derived
+  kept a ranking from before its `items` arrived. Unproven; it needs a probe inside tuidom, which this brief
+  can't edit. A second `nix build` runs to see how often it bites the package build.
+- 19:06 Live run (debug build of 776b13e, then fae0ed3 for the footer): two temp hubs (`claude-hub serve`,
+  `alpha` :47931 and `beta` :47932, `--config` files with roots `/tmp/tuipin/run/roots`, `tmux` and `claude`
+  set to `/bin/false`, an empty usage dir, a private hub tmux socket), sessions posted through their mod
+  sockets (`/tmp/tuipin/run/populate.sh`, from stage 7's), device `tuipin` paired into a temp dir, the TUI
+  in tmux server `-L tuipin` at 120x36. No real hub, session or tmux server touched. Captures in
+  `/tmp/tuipin/run/cap/`.
+  - Agents tree (`01`): `▾ ● main` / `▾ ● coder  Step one` / `⠼ Explore  Find the cal` / `▸ 1 done`; main's
+    and coder's `●` in `--primary` (162,119,255), not warning; the sidebar reads `claude · main · alpha ·`
+    then `agents working` whole on the next row. The Explore label is clipped at the column's edge with no
+    `…` (the tree clips; the old list cut with `…`).
+  - `/` menu (`02`, `03`): `/deploy   Ships the build to staging`, the hints in one column, long ones cut
+    with `…` inside the box's width; `staging` lists `/deploy`; `/`, Ctrl-n, Tab put `/review` in the box.
+  - Footer: in the box after a Tab the footer read `line 1/…  enter send  alt+enter new line  esc normal`:
+    `left_min` was the first fact's width, and `StatusBar`'s `…` took its last cell. Fixed (fae0ed3:
+    `first_fact_width` adds the ellipsis's cell; `look at_60…` now asserts the first fact whole); live after:
+    `following …  enter show  i message  esc list  ? keys`.
+  - Start screen (`05`–`07`): `▸ claude/  main`, `▸ tandem/  dev` (branch as detail); Enter on `claude`
+    opened the form there; with `tandem` open and `sub` selected, `N` titled `New folder in tandem` and made
+    `tandem/made-live` on disk, shown under the still open `tandem`. **Not met**: the made folder isn't
+    selected, the selection goes to the first row (`claude`). `FilePickerRef::refresh` keeps the old listing
+    until the new one arrives and a selection naming no row then moves to the first row; only a folder still
+    `Loading` holds a pending selection (`file_picker/mod.rs`, the effect after "The root's `loading…`").
+    A tuidom gap for the lead: a selection written for an entry a refresh is about to bring. The write stays
+    in `start_ui.rs` with a comment (c507c3e) so it works once tuidom holds it. The coder's test checks the
+    folder is made and shown, not selected.
+  - Git (`08`): the Subject column takes the width (to 120); lanes in `--chart-1`/`-2`/`-3` on unselected
+    rows, the selected row in its own colours. The graph's shape for this repo (`side` forked from `main 3`
+    drawn joining at `main 4`'s row, `●─┼─╯`) is `lane_text`'s, unchanged here.
+  - Cleanup: tmux server `-L tuipin` killed, hubs stopped by PID (256030, 256031), hub state and the TUI's
+    credentials deleted; `ps` shows nothing from the run; no warnings or errors in the TUI's or hubs' logs.
