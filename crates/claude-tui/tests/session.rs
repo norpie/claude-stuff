@@ -785,3 +785,54 @@ async fn a_closed_run_with_a_running_call_has_a_spinner_in_its_header() {
     assert_eq!(h.cell(x - 4, y).unwrap().text, "▸", "{screen}");
     hub.handle.stop().await;
 }
+
+/// The foreground of the first cell of the row holding `text`.
+fn row_fg(h: &mut Harness, text: &str) -> String {
+    let (x, y) = h
+        .find_text(text)
+        .unwrap_or_else(|| panic!("no {text:?}:\n{}", h.screen()));
+    format!("{:?}", h.cell(x, y).unwrap().fg)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_a_tool_a_subagent_and_a_background_notice_are_four_colours() {
+    let (hub, _dir, mut h) = board_with_session_at(120).await;
+    let notice = |task: &str, summary: &str| {
+        format!(
+            "<task-notification><task-id>{task}</task-id><status>completed</status>\
+             <summary>{summary}</summary></task-notification>"
+        )
+    };
+    hub.events(
+        "s1",
+        json!([
+            {"type": "agent", "id": "a1", "agent_type": "worker",
+             "description": "build", "status": "running"},
+            {"type": "row", "uuid": "t1", "at_ms": 3, "role": "assistant", "door": "response",
+             "blocks": [{"type": "tool_use", "id": "tool1", "name": "Grep",
+                         "input": {"pattern": "needle"}}]},
+            {"type": "row", "uuid": "t2", "at_ms": 4, "role": "user", "door": "tool-result",
+             "blocks": [{"type": "tool_result", "tool_use_id": "tool1", "is_error": false,
+                         "text": "found"}]},
+            {"type": "row", "uuid": "n1", "at_ms": 5, "role": "user", "door": "queue",
+             "blocks": [{"type": "text", "text": notice("a1", "Subagentnote")}]},
+            {"type": "row", "uuid": "n2", "at_ms": 6, "role": "user", "door": "queue",
+             "blocks": [{"type": "text", "text": notice("bg9", "Backgroundnote")}]}
+        ]),
+    )
+    .await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Backgroundnote", true).await;
+    let colours = [
+        row_fg(&mut h, "the board is fixed"),
+        row_fg(&mut h, "Grep"),
+        row_fg(&mut h, "worker · build"),
+        row_fg(&mut h, "Backgroundnote"),
+    ];
+    for (i, a) in colours.iter().enumerate() {
+        for b in &colours[i + 1..] {
+            assert_ne!(a, b, "{colours:?}\n{}", h.screen());
+        }
+    }
+    hub.handle.stop().await;
+}

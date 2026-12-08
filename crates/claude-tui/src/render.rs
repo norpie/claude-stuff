@@ -27,6 +27,18 @@ fn muted() -> SpanStyle {
     plain().color(Color::var("--muted-foreground"))
 }
 
+fn tool_colour() -> SpanStyle {
+    plain().color(Color::var("--chart-2"))
+}
+
+fn notice_colour() -> SpanStyle {
+    plain().color(Color::var("--chart-3"))
+}
+
+fn agent_colour() -> SpanStyle {
+    plain().color(Color::var("--chart-5"))
+}
+
 fn warning() -> SpanStyle {
     plain().color(Color::var("--warning"))
 }
@@ -398,7 +410,7 @@ pub fn item_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> V
         && !expanded
     {
         // A closed agent card is its header row alone.
-        let header = on_card(header(speaker_tag(from), plain().bold(), *at_ms, tz));
+        let header = on_card(header(speaker_tag(from), agent_colour().bold(), *at_ms, tz));
         return vec![card_row(header, width)];
     }
     let mut out = Vec::new();
@@ -463,7 +475,10 @@ pub fn run_lines(tools: &[Item], open: bool, width: usize) -> Vec<Line> {
     if running {
         line.push(Span::new("◌ ", muted()));
     }
-    line.push(Span::plain(cut(&text, width.saturating_sub(lead).max(1))));
+    line.push(Span::new(
+        cut(&text, width.saturating_sub(lead).max(1)),
+        tool_colour(),
+    ));
     vec![line]
 }
 
@@ -489,7 +504,11 @@ fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<L
                     via.by.as_deref().unwrap_or("another device")
                 ));
             }
-            let mut out = vec![on_card(header(label, plain().bold(), *at_ms, tz))];
+            let label_style = match from {
+                Some(from) if from.kind == SpeakerKind::Agent => agent_colour().bold(),
+                _ => plain().bold(),
+            };
+            let mut out = vec![on_card(header(label, label_style, *at_ms, tz))];
             out.extend(wrapped(text, &plain(), card_width).into_iter().map(on_card));
             out
         }
@@ -519,7 +538,11 @@ fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<L
             let fixed = 2 + text_width(name) + if word.is_empty() { 0 } else { 2 + word.len() };
             let room = width.saturating_sub(fixed + 2);
             let target = one_line(target);
-            let mut line = vec![glyph(*state), Span::new(name.clone(), plain().bold())];
+            let mut mark = glyph(*state);
+            if *state == ToolState::Ok {
+                mark.style = tool_colour();
+            }
+            let mut line = vec![mark, Span::new(name.clone(), tool_colour().bold())];
             if !target.is_empty() && room > 0 {
                 line.push(Span::plain(format!("  {}", cut(&target, room))));
             }
@@ -582,7 +605,7 @@ fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<L
                 .saturating_sub(text_width(agent_type) + 2 + 2 + word.len())
                 .max(1);
             let mut out = vec![vec![
-                Span::new(agent_type.clone(), plain().bold()),
+                Span::new(agent_type.clone(), agent_colour().bold()),
                 Span::plain(format!("  {}", cut(&one_line(description), room))),
                 Span::new(format!("  {word}"), style),
             ]];
@@ -605,10 +628,18 @@ fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<L
             };
             let mut line = Vec::new();
             if let Some(from) = from {
-                line.push(Span::new(format!("{} ", speaker_tag(from)), plain().bold()));
+                line.push(Span::new(
+                    format!("{} ", speaker_tag(from)),
+                    agent_colour().bold(),
+                ));
             }
             line.push(glyph(state));
-            line.push(Span::plain(one_line(summary)));
+            let summary_style = if from.is_some() {
+                plain()
+            } else {
+                notice_colour()
+            };
+            line.push(Span::new(one_line(summary), summary_style));
             let mut out = wrapped_line(line, width);
             if let Some(text) = text {
                 out.extend(markdown_lines(text, width));
@@ -1089,5 +1120,108 @@ mod tests {
         );
         assert!(lines[..4].iter().all(is_filled));
         assert!(!is_filled(&lines[4]));
+    }
+
+    fn colour_of(lines: &[Line], text: &str) -> Option<Color> {
+        lines
+            .iter()
+            .flatten()
+            .find(|s| s.text.contains(text))
+            .unwrap_or_else(|| panic!("no span with {text:?} in {lines:?}"))
+            .style
+            .color
+            .clone()
+    }
+
+    fn agent_speaker() -> Speaker {
+        Speaker {
+            kind: SpeakerKind::Agent,
+            agent_id: Some("a1".into()),
+            agent_type: Some("worker".into()),
+            description: Some("Build".into()),
+        }
+    }
+
+    #[test]
+    fn each_kind_of_row_has_its_own_colour() {
+        let w = 60;
+        let tool_item = tool(ToolState::Ok, None);
+        let tool_colour = colour_of(&item_lines(&tool_item, w, false, &utc()), "Read");
+        assert_eq!(tool_colour, Some(Color::var("--chart-2")));
+        let run = run_lines(&[tool_item], false, w);
+        assert_eq!(colour_of(&run, "1 tool calls"), tool_colour);
+
+        let from_agent = Item::Report {
+            id: "r".into(),
+            at_ms: 0,
+            from: Some(agent_speaker()),
+            agent_id: Some("a1".into()),
+            summary: "Agent is waiting".into(),
+            status: "completed".into(),
+            text: None,
+        };
+        let report = item_lines(&from_agent, w, false, &utc());
+        let agent_colour = colour_of(&report, "worker · Build");
+        assert_eq!(agent_colour, Some(Color::var("--chart-5")));
+        assert!(
+            report[0]
+                .iter()
+                .any(|s| s.text.contains("worker") && s.style.bold)
+        );
+        assert_eq!(colour_of(&report, "Agent is waiting"), None);
+
+        let card = Item::Prompt {
+            id: "p".into(),
+            at_ms: 0,
+            text: "do it".into(),
+            from: Some(agent_speaker()),
+            via: None,
+        };
+        assert_eq!(
+            colour_of(&item_lines(&card, w, false, &utc()), "worker"),
+            agent_colour
+        );
+        assert_eq!(
+            colour_of(&item_lines(&card, w, true, &utc()), "worker"),
+            agent_colour
+        );
+        let call = Item::Agent {
+            id: "a".into(),
+            at_ms: 0,
+            agent_type: "Explore".into(),
+            description: "Find it".into(),
+            agent_id: None,
+            background: false,
+            report: None,
+            state: ToolState::Ok,
+        };
+        assert_eq!(
+            colour_of(&item_lines(&call, w, false, &utc()), "Explore"),
+            agent_colour
+        );
+
+        let background = Item::Report {
+            id: "b".into(),
+            at_ms: 0,
+            from: None,
+            agent_id: None,
+            summary: "Background command done".into(),
+            status: "completed".into(),
+            text: None,
+        };
+        let notice_colour = colour_of(
+            &item_lines(&background, w, false, &utc()),
+            "Background command",
+        );
+        assert_eq!(notice_colour, Some(Color::var("--chart-3")));
+
+        let reply_colour = colour_of(&item_lines(&reply("hi"), w, false, &utc()), "hi");
+        assert_eq!(reply_colour, None);
+        let all = [tool_colour, agent_colour, notice_colour, reply_colour];
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
     }
 }
