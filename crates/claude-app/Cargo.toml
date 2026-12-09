@@ -20,8 +20,10 @@ jiff.workspace = true
 pulldown-cmark.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tauri.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
+ureq.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 tauri-plugin-barcode-scanner.workspace = true
