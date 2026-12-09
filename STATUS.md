@@ -5,7 +5,7 @@
 ## In progress
 
 - `timing-tests`: a worker on the timing-bound tests that fail under load, since 12-10 00:10 (`briefs/timing-tests.md`).
-- `usage`: a worker on the scale fit that runs low and reports local usage as "elsewhere" (`briefs/usage-scale-low.md`), since 12-10 00:16.
+- `usage`: a worker on the scale fit that runs low and reports local usage as "elsewhere" (`briefs/usage-scale-low.md`), then the cache-read weight (decision 11), since 12-10 00:16.
 - Landed 12-09 17:53: self-compact 0.2.0, the `context` tool and the lead's nudge past 150k (`briefs/done/self-context.md`); running sessions pick it up on restart.
 
 ## Next

@@ -78,6 +78,8 @@ Per limit, from the samples and the token history:
     synced into `~/.claude`. A daemon skips its API poll when another host stored a reading within the
     interval, so the account isn't polled three times as often. Usage none of them sees (claude.ai, the
     desktop app) stays the "elsewhere" stream.
+11. **Cache reads (user, 2026-12-10).** Percent of a limit counts cache reads at a third of list price (0.033 of
+    the input price), which fits both recorded weeks better. Dollar figures at list price keep 0.1.
 
 ## Stages
 
@@ -324,3 +326,4 @@ Per limit, from the samples and the token history:
 - 2026-12-07 08:50 Database backtest landed (`2cfb2f6`..`7da94b1`, `briefs/usage-backtest.md`): `examples/db_backtest.rs` over `backtest::replay_limits`, each hour replayed from data cut at that hour (a test checks there is no look-ahead); 1092 tests pass. Window A at reset, MAE predictor / linear: all models 7.8 / 7.7, Fable 7.2 / 1.9 (linear overshot a limit that reached 100, and the cap scores it a hit). The predictor beats linear at +6 h and +24 h in both windows (+24 h all models: A 10.1 / 21.1, B so far 3.9 / 12.7). The spread is too narrow (all models within 1 / 2 spreads 55% / 76% against 68% / 95%). The 12-04 107% → 88% swing was intensity decaying through quiet nights the profile expected busy, not a burst; Fable stays inflated after going unused because the 24 h prior holds intensity at 0.4 or more. Half-life and prior variants trade A against B, so no default changed. The exit waits on B's at-reset numbers: rerun after 12-09 23:00Z with the command in the brief.
 - 2026-12-10 00:08 Backtest rerun with window B complete (`briefs/usage-backtest.md`). At reset, MAE predictor / linear: all models 12.8 / 10.1, Fable 31.2 / 31.9. The predictor still wins at +6 h (1.7 / 2.5, 2.0 / 3.3) and +24 h (4.4 / 9.0, 8.3 / 14.0). The all-models forecast ran about 20 points low with one to four days left, as 43 of the 99 points came in the last two days, so burst damping is dropped. The spread is far too narrow (47% / 59% within 1 / 2). A 12 h intensity prior is better at reset on both limits in both windows, but was picked after seeing them: default unchanged, tested on window C.
 - 2026-12-10 00:16 The unexplained usage (7.4 points at 12-09 02:26, 10.6 at the week's end) is the daemon's scale fitting about 10% low: a plain fit of the readings against the logs leaves 1.5 points. Separately, cache reads seem to count at about a third of list price, which fits the readings better and leaves the forecasts as they are. `briefs/usage-scale-low.md`.
+- 2026-12-10 00:18 The user chose the lower cache-read weight (decision 11). The worker on `briefs/usage-scale-low.md` makes it after the scale fix, as both change the same files.
