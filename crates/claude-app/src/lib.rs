@@ -3,6 +3,7 @@
 
 pub mod board;
 pub use claude_transcript::{commands, git, queue, usage};
+pub mod dictation;
 pub mod hubs;
 pub mod keepalive;
 pub mod notifications;
@@ -398,6 +399,7 @@ pub fn run() {
                 "quiet hours use the zone {}",
                 hubs::local_zone_name()
             ));
+            app.manage(dictation::for_app(app.handle(), &data_dir));
             let hubs = Hubs::new(hubs::hubs_dir(&data_dir), hubs::device_name());
             app.manage(Arc::clone(&hubs));
             listen_for_links(app)?;
@@ -496,6 +498,10 @@ pub fn run() {
             set_settings,
             open_url,
             take_link,
+            dictation::dictation_status,
+            dictation::dictation_download,
+            dictation::dictation_cancel,
+            dictation::dictation_delete,
         ])
         .run(tauri::generate_context!())
         .expect("the Tauri app failed to start");
