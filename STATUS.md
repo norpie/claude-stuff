@@ -4,7 +4,7 @@
 
 ## In progress
 
-- Lead: nothing running; polish 26–28 installed on the S24 (13:47).
+- Lead: four read-only jobs on `reflections/2026-12-09-usage-week.md` items 1, 3, 4 and 10 (cost per result, the Fable runs, the 7.4% elsewhere, the 1-hour cache), from 16:27.
 
 ## Next
 
