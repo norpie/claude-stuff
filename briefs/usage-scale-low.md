@@ -5,7 +5,7 @@ Role: worker. Branch: `worktree-usage-scale` from `main`. Files it may touch: `c
 
 ## Where it stands
 
-Mechanism found (Findings), spec written (Steps), code next. The work is on `worktree-usage-scale`, checked out in
+Step 1 (the scale fit and the level) is done and checked, see Findings; step 2 (the cache-read weight) is next. The work is on `worktree-usage-scale`, checked out in
 `.claude/worktrees/agent-a0451177fa5c9a6ee`: the harness ties the worker to that directory. The evidence below is
 the lead's, from 00:16 on 12-10.
 
@@ -105,3 +105,47 @@ The level has a fault of its own: a running maximum with a fixed 1-point toleran
 right scale (0.0256) it still says 3.6 points at B's end, from a 4% mismatch over 98 points.
 
 The lead's plain fit holds up: by blocks, 0.0254 in A and 0.0261 in B, with the daemon's own Fable factor.
+
+**Step 1 done** (00:41). `fit_blocks` and `elsewhere_levels` replace `fit_stretches`, `envelope` and the rounds. The
+level's reference is the reading with the least gain, and a spell ends once its gain falls 2 points.
+
+| cache reads at 0.1 | elsewhere before | after | 1% before | after |
+|---|---|---|---|---|
+| A's end (12-02 22:50Z), all | 7.5 | 0.0 | $43.73 | $41.16 |
+| B's end (12-09 22:30Z), all | 10.6 | 0.0 | $42.16 (0.0237) | $39.03 (0.0256) |
+| B's end, Fable | 1.4 | 0.0 | $20.17 | $19.76 |
+
+Known streams added to the stored readings of a copy, judged at the last reading under 98%
+(`briefs/usage-scale-low/streams.py`):
+
+| stream | added | before | after |
+|---|---|---|---|
+| A, 1%/h for 12 h | 12.0 | 19.6 | 13.0 |
+| A, 5%/h for 3 h | 15.0 | 22.6 | 16.3 |
+| B, 1%/h for 10 h overnight | 10.0 | 16.7 | 10.8 |
+| B, 1%/h for 24 h | 24.0 | 27.2 | 25.2 |
+| B, 0.5%/h for 48 h | 24.0 | 27.4 | 24.3 |
+| B, 4%/h for 5 h | 20.0 | 24.1 | 21.6 |
+| B, 0.5%/h for 8 h | 4.0 | 12.6 | 5.2 |
+| B, 0.15%/h all week | 22.1 | 25.7 | 20.3 |
+
+Limits: a spell that gains under 2 points, or runs under a fifth of the local usage's rate, isn't reported. Found
+spells read 1 to 2 points high, since a spell runs from its lowest to its highest reading. A stream
+all week long is partly taken for a higher scale (0.0287), as nothing in the readings tells the two apart.
+
+Tests (`tests/predict_elsewhere.rs`): 40 seeds of uneven usage each with nothing elsewhere, 15 points elsewhere, and a window
+first read late. The scale is within 8% for every seed and 3% on average; elsewhere is 0, 14 to 19, and 0. The old code
+fails all three (scale down to 0.72 of the truth). The old test allowed 10% and 5 points on one seed.
+
+Backtest, MAE at reset / +6 h / +24 h (`db_backtest`, defaults):
+
+| | A all | A Fable | B all | B Fable |
+|---|---|---|---|---|
+| before | 7.8 / 3.7 / 10.1 | 7.2 / 5.9 / 14.7 | 12.8 / 1.7 / 4.4 | 31.2 / 2.0 / 8.3 |
+| after | 7.5 / 3.7 / 10.0 | 7.4 / 5.9 / 14.7 | 13.1 / 1.7 / 4.4 | 30.9 / 2.0 / 8.1 |
+
+So "no worse" holds at +6 h and +24 h; at reset two rows gain 0.3 and two lose 0.2 and 0.3. B's all-models forecast was
+already too low, and the elsewhere that wasn't there had been raising it.
+
+`tests/daemon.rs` had one change: a state was compared with its JSON read back, and `serde_json` reads some floats
+one digit off; the new scale happened to be one. Both sides now go through JSON.
