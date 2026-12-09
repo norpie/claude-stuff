@@ -9,7 +9,7 @@ Mechanism found (Findings), spec written (Steps), code next. The work is on `wor
 `.claude/worktrees/agent-a0451177fa5c9a6ee`: the harness ties the worker to that directory. The evidence below is
 the lead's, from 00:16 on 12-10.
 
-Added by the lead at about 00:20, the user's decision: cache reads count at a third of list price (0.033 of the input
+Added by the lead between 00:17 and 00:21, the user's decision: cache reads count at a third of list price (0.033 of the input
 price) when usage becomes percent of a limit. It comes after the scale fix, as its own commit (step 2), and
 replaces the last paragraph of "What a good answer looks like". Figures labelled list price stay at 0.1.
 `src/mcp.rs`, `src/spend.rs`, `src/view.rs`, `src/daemon.rs` and their tests are in scope for it.
@@ -58,6 +58,7 @@ fits to cumulative counts in two windows, so the figure is approximate.
 3. The backtest (`db_backtest`) no worse than in `briefs/usage-backtest.md`.
 
 The cache-read weight isn't part of this: it changes the split in the spend views, and the user decides it.
+(Decided since; see "Where it stands".)
 
 ## Steps
 
@@ -82,7 +83,7 @@ Built by me: two code steps, both following from the analysis here.
 
 ## Findings
 
-**Mechanism** (00:40; `forecast_db` at 12-09 22:30Z with the fit's points dumped, replayed in
+**Mechanism** (00:26; `forecast_db` at 12-09 22:30Z with the fit's points dumped, replayed in
 `briefs/usage-scale-low/mech.py`). Reproduced: first fit 0.02575, then 0.02486, 0.02392, 0.02373, 0.02372;
 elsewhere 3.2 at the first fit's scale, then 6.4, 9.9, 10.6. Two faults feed each other:
 
@@ -95,11 +96,12 @@ elsewhere 3.2 at the first fit's scale, then 6.4, 9.9, 10.6. Two faults feed eac
    Without those 48 readings the same code settles at 0.0261 with 2.0 points elsewhere.
 2. *The cuts are one-sided.* A stretch ends where the percent runs ahead of the usage, and never where it lags,
    so upward drift is dropped between stretches while downward drift stays inside them. B's later stretches
-   give 0.0260, 0.0254, 0.0237, 0.0229 as the scale falls. This starts the walk and is the same
-   selection as the three earlier runaways. Fitting scale and level together can't be made safe by tuning: scale
+   give 0.0260, 0.0254, 0.0237, 0.0229 as the scale falls. The first fault starts the walk (B still gives 0.0260
+   in the first round) and this one speeds it up; it is the kind of selection behind the earlier runaways. On
+   A's readings alone, where the first fault can't act, it gives 0.0252 and 3.2 points at A's end. Fitting scale and level together can't be made safe by tuning: scale
    0 with the level equal to the percent fits any readings exactly.
 
 The level has a fault of its own: a running maximum with a fixed 1-point tolerance keeps every upward drift. At the
 right scale (0.0256) it still says 3.6 points at B's end, from a 4% mismatch over 98 points.
 
-The lead's plain fit holds up: 0.0255 in A and 0.0262 in B by blocks, through 0.0263 and 0.0265 by steps.
+The lead's plain fit holds up: by blocks, 0.0254 in A and 0.0261 in B, with the daemon's own Fable factor.
