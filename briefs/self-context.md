@@ -97,3 +97,15 @@ is queued into the first turn).
   turn.complete\n</system-reminder>` before the prompt's text. The model quoted it. The same append at
   `turn.start` also arrives, in that turn. Returning a changed `text` from `turn.start` does nothing (the
   model saw no note). The nudge uses the append at `turn.complete`.
+
+### Step 2: the `context` tool (17:48)
+
+`claude -p --model haiku` with `--plugin-dir` this worktree's `plugins/self-compact` and the probe; the main
+session and a general-purpose subagent each called `context` and the probe in one message.
+
+- Main: `Context: 15,657 tokens. / Window: 1,000,000 tokens. / Auto-compaction at 317,000 tokens (301,343 to
+  go).` The probe at the same moment: `context {tokens 15657, window 1000000}`, `autoCompactThreshold` 317000.
+- Subagent `ac249ae804671be1e`: `Context: 18,941 tokens. / Window: 1,000,000 tokens. / Auto-compaction at
+  about 317,000 tokens (298,059 to go, estimated from the settings).` The probe's `$.agent.list()`:
+  `tokenCount` 18941, `contextWindowSize` 1000000; `$.session.usage()` in the same call gave 40780 (the main
+  loop's), which the tool rightly doesn't use for an agent.

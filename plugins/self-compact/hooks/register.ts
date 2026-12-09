@@ -1,6 +1,13 @@
 import type { EngineInterface, Register } from 'claude-code'
 
+type Any = any
+
 const TOOL = 'mcp__self-compact__compact'
+const CONTEXT_TOOL = 'mcp__self-compact__context'
+
+const CONTEXT_DESCRIPTION =
+  "Report your own context: the tokens it holds now, the model's context window, and the " +
+  'point where auto-compaction fires.'
 
 const DESCRIPTION =
   'Compact your own conversation context. Call this at a natural break, such as after ' +
@@ -35,7 +42,18 @@ export const register: Register = on => {
         required: ['focus'],
       },
     })
+    await $.tool.register({
+      name: 'context',
+      description: CONTEXT_DESCRIPTION,
+      isDeferred: false,
+      inputSchema: { type: 'object', properties: {} },
+    })
     return next(e)
+  })
+
+  on('tool.run', { tool: CONTEXT_TOOL }, async ($, e) => {
+    const agentId = (e as { agentId?: string }).agentId
+    return { result: await describeContext($, agentId) }
   })
 
   on('tool.run', { tool: TOOL }, ($, e) => {
@@ -80,4 +98,69 @@ async function compactThenContinue($: EngineInterface, focus: string) {
     }
   }
   $.ui.toast(`self-compact: compaction failed: ${String(lastError)}`)
+}
+
+const fmt = (n: number) => n.toLocaleString('en-US')
+
+function num(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+}
+
+async function describeContext($: EngineInterface, agentId: string | undefined): Promise<string> {
+  const usage: Any = await $.session.usage({ breakdown: 'summary' } as Any)
+  const b = usage?.context?.breakdown
+  const threshold = num(b?.autoCompactThreshold)
+  const rawMax = num(b?.rawMaxTokens)
+  const autoCompact = b?.isAutoCompactEnabled !== false && threshold !== undefined
+
+  if (agentId === undefined) {
+    const tokens = num(usage?.context?.tokens)
+    if (tokens === undefined) return 'Your context size is not known yet: no request has finished.'
+    return report(tokens, num(usage?.context?.window), autoCompact ? threshold : undefined, false)
+  }
+
+  const agent: Any = ((await $.agent.list()) as Any[]).find(a => a.id === agentId)
+  const tokens = num(agent?.tokenCount)
+  if (tokens === undefined) {
+    return `Your context size is not known: agent ${agentId} has no figures in the agent list yet.`
+  }
+  const window = num(agent.contextWindowSize)
+  let at: number | undefined
+  if (autoCompact && threshold !== undefined && rawMax !== undefined && window !== undefined) {
+    at = await agentCompactAt($, window, agent.model, b?.autocompactSource, threshold, rawMax)
+  }
+  return report(tokens, window, at, true)
+}
+
+function report(tokens: number, window: number | undefined, at: number | undefined, estimate: boolean) {
+  const lines = [`Context: ${fmt(tokens)} tokens.`]
+  if (window !== undefined) lines.push(`Window: ${fmt(window)} tokens.`)
+  if (at === undefined) {
+    lines.push('Auto-compaction: off or not known.')
+  } else {
+    const about = estimate ? 'about ' : ''
+    const how = estimate ? ', estimated from the settings' : ''
+    lines.push(`Auto-compaction at ${about}${fmt(at)} tokens (${fmt(Math.max(at - tokens, 0))} to go${how}).`)
+  }
+  return lines.join('\n')
+}
+
+// Claude Code reports the threshold for the main loop only. An agent's point is its window capped by
+// the autoCompactWindow set for its model, less the main loop's buffer; an agent definition's own
+// autoCompactWindow isn't read.
+async function agentCompactAt(
+  $: EngineInterface,
+  window: number,
+  model: unknown,
+  source: unknown,
+  threshold: number,
+  rawMax: number,
+) {
+  let configured: number | undefined = rawMax
+  if (source !== 'env') {
+    const settings: Any = await $.settings.read()
+    const id = typeof model === 'string' ? model.replace(/\[.*\]$/, '') : ''
+    configured = num(settings?.modelSettings?.[id]?.autoCompactWindow) ?? num(settings?.autoCompactWindow)
+  }
+  return Math.min(window, configured ?? window) - (rawMax - threshold)
 }
