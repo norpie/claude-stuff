@@ -1,10 +1,10 @@
-# Status (2026-12-09 13:45)
+# Status (2026-12-09 13:47)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- Lead: nothing running; the APK from `main` (polish 26–28) waits on the S24 install (queue item `s24-install`).
+- Lead: nothing running; polish 26–28 installed on the S24 (13:47).
 
 ## Next
 
