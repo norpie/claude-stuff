@@ -54,4 +54,34 @@ left open.
 
 ## Steps
 
+Written 13:15. What the code does now: `board.rs` shapes the card's list (`Session::view` calls
+`agent_tree(Some(FINISHED_SHOWN))`: every running agent plus the three latest-ended finished ones, the rest
+counted in `finished_hidden`, which `app.js` `agentList` draws as "N earlier finished"); `tree` holds every
+agent for the tree screen. The app's `ui/usage.js` chart has no elsewhere series; the hub's view already
+carries `history.elsewhere` (the live `state.json` has 101 rises).
+
+1. **26: the card keeps running agents only.** `crates/claude-app/src/board.rs`, `ui/app.js`,
+   `tests/hubs.rs`. The card's list is the running agents and, to nest them, their finished ancestors; an
+   agent that is done with all its agents done is not on it. `FINISHED_SHOWN` and `finished_hidden` go, and
+   with them the "N earlier finished" line. `tree` unchanged. Check: board unit tests rewritten for the rule
+   (all done gives an empty list with the tree full; a running child keeps its finished parent; finished
+   siblings and finished children of a running agent are dropped); `tests/hubs.rs` reads the finished agent
+   from `tree`; lint and the workspace tests.
+2. **27: the elsewhere band in the app.** `crates/claude-app/ui/usage.js`, `ui/style.css`. Ported from
+   `crates/claude-usage-app/ui/app.js`: `windowData`'s `else` row (from `H.elsewhere ?? []`, kept when its
+   window total is >= 0.05), the y-max counting it, the band on top of the stack (10% tint, 45-degree hatch,
+   dashed edge), its legend entry and total, a strip segment, readout rows "Elsewhere" (above the models) and
+   "With elsewhere" (after "Claude Code here"); `--elsewhere` in both palettes as on the desktop. The
+   finger-following readout untouched. Check: the page's JS parses (`node --check`), and step 3.
+3. **On the Note20** (runs). A temp hub (own socket, port, state dir, `usage_dir` a copy of the daemon's
+   state in `/tmp/polish-board-usage/usage/`), sessions and agents posted to its mod socket as
+   `tests/hubs.rs` does (no Claude Code session needed, so no project folders), APK from this branch through
+   `adb reverse`. Screenshots: a card with all agents done (no rows), one with a running agent, the tree screen
+   with the finished ones, the usage screen with the band, legend and readout; one against a view without
+   `elsewhere` is covered by the `?? []` path (an older hub) and checked by editing nothing else.
+4. **Wrap-up**: Findings (choices for 26, screenshots copied to `briefs/polish-board-usage/`, lines for
+   `docs/code.md`, what is open), lint and tests.
+
+Who builds: I do. Two steps write code, each a few dozen lines; the rest is runs on the phone.
+
 ## Findings
