@@ -337,6 +337,9 @@ pub struct Speaker {
     pub agent_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// A session's name, or the socket it sends from when it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -344,6 +347,7 @@ pub struct Speaker {
 pub enum SpeakerKind {
     Lead,
     Agent,
+    Session,
 }
 
 impl Speaker {
@@ -353,6 +357,18 @@ impl Speaker {
             agent_id: None,
             agent_type: None,
             description: None,
+            name: None,
+        }
+    }
+
+    /// Another Claude session, by the name it gave or the socket it sends from.
+    fn session(name: &str) -> Speaker {
+        Speaker {
+            kind: SpeakerKind::Session,
+            agent_id: None,
+            agent_type: None,
+            description: None,
+            name: Some(name.to_string()),
         }
     }
 
@@ -366,6 +382,7 @@ impl Speaker {
             description: known
                 .map(|i| i.description.clone())
                 .filter(|d| !d.is_empty()),
+            name: None,
         }
     }
 }
@@ -710,21 +727,70 @@ fn first_text(row: &Row) -> Option<&str> {
     })
 }
 
-/// A message between agents, as the delivered row or the bare queue row has it.
+/// A message between agents or sessions, as the delivered row or the bare queue row has it.
 fn is_message(row: &Row) -> bool {
     first_text(row).is_some_and(|t| {
         t.starts_with(MESSAGE_FROM_AGENT)
             || t.starts_with(MESSAGE_FROM_LEAD)
             || t.starts_with("<agent-message")
+            || t.starts_with("<cross-session-message")
     })
 }
 
-/// Who sent a message between agents and what it says; the sender is None for the lead.
-fn parse_message(text: &str) -> Option<(Option<String>, String)> {
+/// Who sent a message.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Sender {
+    Lead,
+    Agent(String),
+    Session(String),
+}
+
+/// A session as its message names it: `from-name`, else `from`, a socket path as `session <pid>`.
+fn session_label(from: Option<&str>, name: Option<&str>) -> String {
+    if let Some(name) = name.filter(|n| !n.is_empty()) {
+        return name.to_string();
+    }
+    let from = from.unwrap_or_default();
+    match from
+        .strip_prefix("uds:")
+        .and_then(|p| p.rsplit('/').next())
+        .and_then(|f| f.strip_suffix(".sock"))
+    {
+        Some(pid) => format!("session {pid}"),
+        None => from.to_string(),
+    }
+}
+
+/// The value of attribute `key` in a tag's attribute text.
+fn attr<'a>(attrs: &'a str, key: &str) -> Option<&'a str> {
+    let mut rest = attrs;
+    while let Some(eq) = rest.find("=\"") {
+        let name = rest[..eq].trim();
+        let after = &rest[eq + 2..];
+        let end = after.find('"')?;
+        if name == key {
+            return Some(&after[..end]);
+        }
+        rest = &after[end + 1..];
+    }
+    None
+}
+
+/// Who sent a message and what it says.
+fn parse_message(text: &str) -> Option<(Sender, String)> {
     if text.starts_with(MESSAGE_FROM_LEAD) {
         let body = text.split_once('\n')?.1.trim();
         let body = body.strip_suffix(MESSAGE_TAIL).unwrap_or(body);
-        return Some((None, body.trim().to_string()));
+        return Some((Sender::Lead, body.trim().to_string()));
+    }
+    if let Some(open) = text.find("<cross-session-message") {
+        let rest = &text[open + "<cross-session-message".len()..];
+        let (attrs, rest) = rest.split_once('>')?;
+        let body = rest
+            .find("</cross-session-message>")
+            .map_or(rest, |end| &rest[..end]);
+        let label = session_label(attr(attrs, "from"), attr(attrs, "from-name"));
+        return Some((Sender::Session(label), body.trim().to_string()));
     }
     let open = text.find("<agent-message from=\"")?;
     let rest = &text[open + "<agent-message from=\"".len()..];
@@ -732,8 +798,12 @@ fn parse_message(text: &str) -> Option<(Option<String>, String)> {
     let body = rest
         .find("</agent-message>")
         .map_or(rest, |end| &rest[..end]);
-    let from = (from != "main").then(|| from.to_string());
-    Some((from, body.trim().to_string()))
+    let sender = if from == "main" {
+        Sender::Lead
+    } else {
+        Sender::Agent(from.to_string())
+    };
+    Some((sender, body.trim().to_string()))
 }
 
 fn slash_item(id: String, at_ms: u64, name: &str, args: &str) -> Item {
@@ -797,8 +867,9 @@ fn user_items(
             at_ms: row.at_ms,
             text: body,
             from: Some(match from {
-                Some(id) => Speaker::agent(&id, cx),
-                None => Speaker::lead(),
+                Sender::Agent(id) => Speaker::agent(&id, cx),
+                Sender::Session(name) => Speaker::session(&name),
+                Sender::Lead => Speaker::lead(),
             }),
             via: None,
         });
@@ -970,8 +1041,18 @@ fn call_item(
             id: id.to_string(),
             at_ms: row.at_ms,
             name: tool_name(name),
-            target: target(name, input, cx.cwd),
-            input: input_text(name, input),
+            target: if name == "SendMessage" {
+                send_message_target(input, cx).unwrap_or_else(|| target(name, input, cx.cwd))
+            } else {
+                target(name, input, cx.cwd)
+            },
+            input: if name == "SendMessage"
+                && let Some(message) = str_field(input, "message")
+            {
+                message
+            } else {
+                input_text(name, input)
+            },
             output: result.map(|(text, _, _)| text.to_string()),
             state,
             truncated: result.is_some_and(|(_, _, t)| t),
@@ -1175,6 +1256,26 @@ fn strip_ansi(text: &str) -> String {
         }
     }
     out
+}
+
+/// Where a `SendMessage` goes: `→ <who>`, with its summary after a dot. An agent of this session
+/// reads as its type and description, a `uds:` socket as `session <pid>`.
+fn send_message_target(input: &Value, cx: &Context<'_>) -> Option<String> {
+    let to = str_field(input, "to")?;
+    let who = match cx
+        .agents
+        .values()
+        .find(|a| a.info.id == to || a.info.name.as_deref() == Some(to.as_str()))
+    {
+        Some(a) if a.info.description.is_empty() => a.info.agent_type.clone(),
+        Some(a) => format!("{} · {}", a.info.agent_type, a.info.description),
+        None => session_label(Some(&to), None),
+    };
+    let line = match str_field(input, "summary").filter(|s| !s.trim().is_empty()) {
+        Some(summary) => format!("→ {who} · {summary}"),
+        None => format!("→ {who}"),
+    };
+    Some(first_line(&line, TARGET_CHARS))
 }
 
 fn str_field(value: &Value, key: &str) -> Option<String> {
@@ -2159,5 +2260,144 @@ mod tests {
         };
         assert_eq!(text, "sub ran twice");
         assert_eq!(from.as_ref().unwrap().description.as_deref(), Some("Build"));
+    }
+
+    const SESSION_FROM: &str = "uds:/run/user/1000/cc-socks/425439.sock";
+
+    fn from_session(body: &str, attrs: &str) -> String {
+        format!("<cross-session-message {attrs}>\n{body}\n</cross-session-message>")
+    }
+
+    fn session_prompts(rows: Vec<Row>) -> Vec<(String, Speaker)> {
+        let f = Fixture::new();
+        items(&conversation(rows), None, &f.cx())
+            .into_iter()
+            .filter_map(|i| match i {
+                Item::Prompt {
+                    text,
+                    from: Some(from),
+                    ..
+                } => Some((text, from)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_delivered_message_from_a_session_shows_its_body_and_name() {
+        let attrs = format!("from=\"{SESSION_FROM}\" from-name=\"peer-a\" from-mode=\"bypass\"");
+        let body = format!(
+            "Another Claude session sent a message:\n{}\n\nThis came from another Claude session. Reply if needed.",
+            from_session("hello there", &attrs)
+        );
+        let mut r = typed("d", "prompt", &body);
+        r.is_meta = true;
+        let got = session_prompts(vec![r]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, "hello there");
+        assert_eq!(got[0].1.kind, SpeakerKind::Session);
+        assert_eq!(got[0].1.name.as_deref(), Some("peer-a"));
+    }
+
+    #[test]
+    fn a_message_from_a_session_while_working_shows_its_body() {
+        let attrs = format!("from=\"{SESSION_FROM}\" from-name=\"peer-a\"");
+        let body = format!(
+            "Another Claude session sent a message while you were working:\n{}\n\nNote.",
+            from_session("stop that", &attrs)
+        );
+        let mut r = typed("d", "prompt", &body);
+        r.is_meta = true;
+        let got = session_prompts(vec![r]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, "stop that");
+        assert_eq!(got[0].1.name.as_deref(), Some("peer-a"));
+    }
+
+    #[test]
+    fn a_queued_and_a_delivered_message_from_a_session_show_once() {
+        let queued_attrs = format!(
+            "from=\"{SESSION_FROM}\" hop-chain=\"9470efbf\" from-name=\"peer-a\" from-mode=\"bypass\""
+        );
+        let delivered_attrs =
+            format!("from=\"{SESSION_FROM}\" from-name=\"peer-a\" from-mode=\"bypass\"");
+        let queue = typed("q", "queue", &from_session("hello", &queued_attrs));
+        let mut delivered = typed(
+            "d",
+            "prompt",
+            &format!(
+                "Another Claude session sent a message:\n{}\n\nNote.",
+                from_session("hello", &delivered_attrs)
+            ),
+        );
+        delivered.is_meta = true;
+        let got = session_prompts(vec![queue, delivered]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, "hello");
+        assert_eq!(got[0].1.name.as_deref(), Some("peer-a"));
+    }
+
+    #[test]
+    fn a_message_from_a_session_without_a_name_is_named_by_its_socket() {
+        let attrs = format!("from=\"{SESSION_FROM}\"");
+        let got = session_prompts(vec![typed("q", "queue", &from_session("hi", &attrs))]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].1.name.as_deref(), Some("session 425439"));
+
+        let got = session_prompts(vec![typed(
+            "q",
+            "queue",
+            &from_session("hi", "from=\"peer-b\""),
+        )]);
+        assert_eq!(got[0].1.name.as_deref(), Some("peer-b"));
+    }
+
+    fn send_message_tool(f: &Fixture, input: Value) -> (String, String) {
+        let c = conversation(vec![row(
+            "a",
+            Role::Assistant,
+            vec![call("t1", "SendMessage", input)],
+        )]);
+        match items(&c, None, &f.cx()).remove(0) {
+            Item::Tool {
+                name,
+                target,
+                input,
+                ..
+            } => {
+                assert_eq!(name, "SendMessage");
+                (target, input)
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_outgoing_message_to_a_session_reads_as_a_message_to_it() {
+        let f = Fixture::new();
+        let (target, input) = send_message_tool(
+            &f,
+            json!({"to": "uds:/run/user/1000/cc-socks/677949.sock", "message": "go ahead", "summary": "approval"}),
+        );
+        assert_eq!(target, "→ session 677949 · approval");
+        assert_eq!(input, "go ahead");
+
+        let (target, input) = send_message_tool(&f, json!({"to": "peer-a", "message": "ping"}));
+        assert_eq!(target, "→ peer-a");
+        assert_eq!(input, "ping");
+    }
+
+    #[test]
+    fn an_outgoing_message_to_an_agent_names_its_type_and_description() {
+        let mut f = Fixture::new();
+        let mut a = agent("ag1", "worker", "Build");
+        a.info.name = Some("builder".into());
+        f.agents.insert("ag1".into(), a);
+        let (by_id, _) =
+            send_message_tool(&f, json!({"to": "ag1", "message": "m", "summary": "s"}));
+        assert_eq!(by_id, "→ worker · Build · s");
+        let (by_name, input) = send_message_tool(&f, json!({"to": "builder", "message": "m"}));
+        assert_eq!(by_name, "→ worker · Build");
+        assert_eq!(input, "m");
     }
 }

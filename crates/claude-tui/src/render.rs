@@ -250,6 +250,7 @@ fn markdown_lines(text: &str, width: usize) -> Vec<Line> {
 fn speaker_tag(from: &Speaker) -> String {
     match from.kind {
         SpeakerKind::Lead => "lead".to_string(),
+        SpeakerKind::Session => from.name.clone().unwrap_or_else(|| "session".to_string()),
         SpeakerKind::Agent => {
             let kind = from.agent_type.as_deref().unwrap_or("agent");
             match from.description.as_deref() {
@@ -903,6 +904,7 @@ mod tests {
                 agent_id: Some("a1".into()),
                 agent_type: Some("coder".into()),
                 description: Some("Build".into()),
+                name: None,
             }),
             via: None,
         };
@@ -1139,6 +1141,7 @@ mod tests {
             agent_id: Some("a1".into()),
             agent_type: Some("worker".into()),
             description: Some("Build".into()),
+            name: None,
         }
     }
 
