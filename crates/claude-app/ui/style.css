@@ -799,3 +799,16 @@ html.wide:not(.detail):not(.scanning) .empty-mark { display: block; position: fi
 html.wide:not(.detail):not(.scanning) .empty-mark rect { fill: var(--accent); }
 html.wide:not(.detail):not(.scanning) .empty-mark path { fill: #fff; }
 html.wide:not(.detail):not(.scanning) body { background: var(--desk); }
+
+/* #usage across the width: hero and chart left, the rest right. The wrappers vanish elsewhere. */
+.u-left, .u-right { display: contents; }
+html.wide.full #usage { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; align-content: start; align-items: start;
+  width: 100%; max-width: 1400px; margin: 0 auto; }
+html.wide.full #usage > .titlebar, html.wide.full #usage > .u-tabs { grid-column: 1 / -1; }
+html.wide.full #usage > .u-left, html.wide.full #usage > .u-right { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+
+@media (max-height: 500px) {
+  #u-chart { height: clamp(150px, calc(100vh - 170px), 240px); }
+  .usage .hero-num { font-size: 40px; }
+  .usage .hero-num .pct { font-size: 22px; }
+}
