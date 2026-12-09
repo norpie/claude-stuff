@@ -342,6 +342,7 @@ fn event_line(event: &Event, now_ms: u64, tz: &TimeZone) -> String {
             agent_id,
             busy,
             reason,
+            ..
         } => {
             let mut text = if *busy { "busy" } else { "idle" }.to_string();
             if let Some(reason) = reason {
@@ -1784,6 +1785,7 @@ mod tests {
             context: None,
             cleared_from: None,
             spend: None,
+            active_ms: None,
         }
     }
 
@@ -1975,6 +1977,7 @@ mod tests {
                 agent_id: agent_id.map(Into::into),
                 busy,
                 reason: reason.map(Into::into),
+                at_ms: None,
             })
         };
         assert_eq!(turn(None, true, None), "22:13:20 01234567 main turn busy");

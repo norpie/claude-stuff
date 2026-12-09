@@ -740,6 +740,7 @@ fn turn(
                 agent.ended_ms = None;
                 agent.report_status = None;
                 agent.busy = true;
+                s.info.active_ms = Some(now);
                 if is_final(&agent.info.status) || agent.info.status == "waiting" {
                     agent.info.status = "running".into();
                 }
@@ -750,6 +751,7 @@ fn turn(
                     return false;
                 }
                 agent.busy = busy;
+                s.info.active_ms = Some(now);
             }
         }
         None => {
@@ -757,6 +759,7 @@ fn turn(
                 return false;
             }
             s.info.busy = busy;
+            s.info.active_ms = Some(now);
         }
     }
     log.push(
@@ -765,6 +768,7 @@ fn turn(
             agent_id,
             busy,
             reason,
+            at_ms: Some(now),
         },
         out,
     );
@@ -824,6 +828,7 @@ impl State {
                     context: None,
                     cleared_from: None,
                     spend: None,
+                    active_ms: None,
                 },
                 agents: BTreeMap::new(),
                 rings: HashMap::new(),
@@ -3332,6 +3337,25 @@ mod tests {
         }
         st.apply(batch(id, vec![turn_start(), say]), now).unwrap();
         st.apply(batch(id, vec![turn_end(reason)]), now).unwrap()
+    }
+
+    #[test]
+    fn a_turn_start_and_end_stamp_the_session_and_the_event() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        assert_eq!(st.sessions["s1"].info.active_ms, None);
+        let at = |out: &[Numbered]| {
+            out.iter().find_map(|(_, e)| match e {
+                Event::Turn { at_ms, .. } => Some(*at_ms),
+                _ => None,
+            })
+        };
+        let out = st.apply(batch("s1", vec![turn_start()]), 40).unwrap();
+        assert_eq!(at(&out), Some(Some(40)));
+        assert_eq!(st.sessions["s1"].info.active_ms, Some(40));
+        let out = st.apply(batch("s1", vec![turn_end("stop")]), 90).unwrap();
+        assert_eq!(at(&out), Some(Some(90)));
+        assert_eq!(st.sessions["s1"].info.active_ms, Some(90));
     }
 
     #[test]

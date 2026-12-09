@@ -1113,6 +1113,7 @@ mod tests {
             context: None,
             cleared_from: None,
             spend: None,
+            active_ms: None,
         }
     }
 
@@ -1282,6 +1283,7 @@ mod tests {
                 agent_id: agent_id.map(str::to_string),
                 busy,
                 reason: None,
+                at_ms: None,
             })
         };
         assert!(s.apply(HUB, &turn(Some("a1"), true)));

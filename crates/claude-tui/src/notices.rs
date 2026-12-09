@@ -93,6 +93,7 @@ mod tests {
                 context: None,
                 cleared_from: None,
                 spend: None,
+                active_ms: None,
             },
             agents: Vec::new(),
             rows: Vec::new(),

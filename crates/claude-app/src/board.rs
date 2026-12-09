@@ -867,6 +867,7 @@ mod tests {
             context: None,
             cleared_from: None,
             spend: None,
+            active_ms: None,
         }
     }
 
@@ -1270,6 +1271,7 @@ mod tests {
                 agent_id: None,
                 busy: true,
                 reason: None,
+                at_ms: None,
             })
         ));
         assert!(board.views(&HUB)[0].busy);
@@ -1281,6 +1283,7 @@ mod tests {
                 agent_id: None,
                 busy: true,
                 reason: None,
+                at_ms: None,
             })
         ));
 
@@ -1410,6 +1413,7 @@ mod tests {
             agent_id: Some("c1".into()),
             busy: true,
             reason: None,
+            at_ms: None,
         }));
         let v = &board.views(&HUB)[0];
         let p = v.agents.iter().find(|a| a.id == "p").unwrap();
@@ -1536,6 +1540,7 @@ mod tests {
             agent_id: Some("w".into()),
             busy: true,
             reason: None,
+            at_ms: None,
         }));
         let v = &board.views(&HUB)[0];
         let w = v.tree.iter().find(|a| a.id == "w").unwrap();

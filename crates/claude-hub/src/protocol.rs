@@ -557,6 +557,9 @@ pub struct SessionInfo {
     /// `own`: the main conversation; `total`: with every agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend: Option<SpendInfo>,
+    /// When a turn of the session or one of its agents last started or ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_ms: Option<u64>,
 }
 
 /// What a notification is about.
@@ -1564,6 +1567,9 @@ pub enum Event {
         agent_id: Option<String>,
         busy: bool,
         reason: Option<String>,
+        /// When the turn started or ended, as the hub saw it.
+        #[serde(default)]
+        at_ms: Option<u64>,
     },
     Gap {
         session_id: String,
@@ -1850,6 +1856,7 @@ mod tests {
             context: None,
             cleared_from: None,
             spend: None,
+            active_ms: None,
         }
     }
 
@@ -2016,6 +2023,7 @@ mod tests {
                     agent_id: Some("a1".into()),
                     busy: true,
                     reason: None,
+                    at_ms: None,
                 },
             },
             ServerMsg::Event {
