@@ -135,6 +135,11 @@ pairing with `ptbox`. All of it is stopped, unpaired and removed at the end, alo
   count is `history.state.level`; `start.js`'s `replace` and `startIn` keep it. The image viewer's entry
   copies the level of the screen under it (it covers the window, so no side tap can come then). Not yet
   seen on the phone. Step 3 sent.
+- Step 3 (`d45e272`) wrapped the usage cards in `.u-left`/`.u-right`, `display: contents` outside wide.
+  That took the cards out of `.screen > * { flex-shrink: 0 }`, so on an upright phone they could shrink
+  instead of scrolling; fixed in `a15e19b`. Step 4 (`56ebae0`): the short-window transcript head and the
+  820 px cap from 1300 px wide (the composer's hint and error lose their 4 px inset there). 13:33: APK build
+  for step 5.
 
 ### The layout
 
