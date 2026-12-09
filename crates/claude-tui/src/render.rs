@@ -39,6 +39,17 @@ fn agent_colour() -> SpanStyle {
     plain().color(Color::var("--chart-5"))
 }
 
+fn session_colour() -> SpanStyle {
+    plain().color(Color::var("--chart-4"))
+}
+
+fn speaker_colour(from: &Speaker) -> SpanStyle {
+    match from.kind {
+        SpeakerKind::Session => session_colour(),
+        _ => agent_colour(),
+    }
+}
+
 fn warning() -> SpanStyle {
     plain().color(Color::var("--warning"))
 }
@@ -407,11 +418,16 @@ pub fn item_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> V
         from: Some(from),
         ..
     } = item
-        && from.kind == SpeakerKind::Agent
+        && matches!(from.kind, SpeakerKind::Agent | SpeakerKind::Session)
         && !expanded
     {
-        // A closed agent card is its header row alone.
-        let header = on_card(header(speaker_tag(from), agent_colour().bold(), *at_ms, tz));
+        // A closed agent or session card is its header row alone.
+        let header = on_card(header(
+            speaker_tag(from),
+            speaker_colour(from).bold(),
+            *at_ms,
+            tz,
+        ));
         return vec![card_row(header, width)];
     }
     let mut out = Vec::new();
@@ -506,7 +522,7 @@ fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<L
                 ));
             }
             let label_style = match from {
-                Some(from) if from.kind == SpeakerKind::Agent => agent_colour().bold(),
+                Some(from) if from.kind != SpeakerKind::Lead => speaker_colour(from).bold(),
                 _ => plain().bold(),
             };
             let mut out = vec![on_card(header(label, label_style, *at_ms, tz))];
@@ -631,7 +647,7 @@ fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<L
             if let Some(from) = from {
                 line.push(Span::new(
                     format!("{} ", speaker_tag(from)),
-                    agent_colour().bold(),
+                    speaker_colour(from).bold(),
                 ));
             }
             line.push(glyph(state));
@@ -915,6 +931,30 @@ mod tests {
         let open = text_of(&item_lines(&item, 40, true, &utc()));
         assert_eq!(open[1].trim_end(), " coder · Build  00:00");
         assert!(open.iter().any(|l| l.contains("do it")), "{open:?}");
+    }
+
+    #[test]
+    fn a_prompt_from_a_session_is_headed_by_its_name_alone() {
+        let item = Item::Prompt {
+            id: "p".into(),
+            at_ms: 0,
+            text: "do it".into(),
+            from: Some(Speaker {
+                kind: SpeakerKind::Session,
+                agent_id: None,
+                agent_type: None,
+                description: None,
+                name: Some("peer-a".into()),
+            }),
+            via: None,
+        };
+        let closed = item_lines(&item, 40, false, &utc());
+        assert_eq!(text_of(&closed).len(), 1);
+        assert_eq!(text_of(&closed)[0].trim_end(), " peer-a  00:00");
+        let open = text_of(&item_lines(&item, 40, true, &utc()));
+        assert_eq!(open[1].trim_end(), " peer-a  00:00");
+        assert!(open.iter().any(|l| l.contains("do it")), "{open:?}");
+        assert_eq!(colour_of(&closed, "peer-a"), Some(Color::var("--chart-4")),);
     }
 
     #[test]

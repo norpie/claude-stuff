@@ -101,7 +101,7 @@ fn foldable(item: &Item) -> bool {
         Item::Tool { .. } => true,
         Item::Prompt {
             from: Some(from), ..
-        } => from.kind == SpeakerKind::Agent,
+        } => matches!(from.kind, SpeakerKind::Agent | SpeakerKind::Session),
         _ => false,
     }
 }

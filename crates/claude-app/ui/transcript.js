@@ -404,11 +404,13 @@ const Transcript = (() => {
   }
 
   function openSpeaker(from) {
+    if (from.kind === "session") return;
     if (from.kind === "agent" && from.agent_id) openAgent(from.agent_id);
     else if (key) go(route({ hub_id: key.hub_id, session_id: key.session_id }));
   }
 
   function speakerTag(from) {
+    if (from.kind === "session") return [h("span", { class: "a-type session" }, from.name || "session")];
     return [
       h("span", { class: "a-type" }, from.kind === "lead" ? "lead" : from.agent_type || "agent"),
       from.description ? h("span", { class: "a-desc" }, from.description) : null,
@@ -498,7 +500,7 @@ const Transcript = (() => {
         from
           ? h("button", { class: "who who-from", onclick: () => openSpeaker(from) }, speakerTag(from), when)
           : h("div", { class: "who" }, label + via, when),
-        h("div", { class: `bubble ${from && from.kind === "agent" ? "from-agent" : ""}` }, rest, chips));
+        h("div", { class: `bubble ${from && from.kind === "agent" ? "from-agent" : from && from.kind === "session" ? "from-session" : ""}` }, rest, chips));
     },
 
     reply(it) {

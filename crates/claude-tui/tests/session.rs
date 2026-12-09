@@ -756,6 +756,31 @@ async fn a_message_from_an_agent_is_a_card_closed_to_its_header() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_message_from_another_session_is_a_card_headed_by_its_name() {
+    let (hub, _dir, mut h) = board_with_session_at(120).await;
+    hub.events(
+        "s1",
+        json!([
+            {"type": "row", "uuid": "m1", "at_ms": 20, "role": "user", "door": "prompt", "is_meta": true,
+             "blocks": [{"type": "text", "text":
+                "Another Claude session sent a message:\n<cross-session-message from=\"uds:/run/user/1000/cc-socks/425439.sock\" from-name=\"peer-a\" from-mode=\"bypass\">\nhello from the peer\n</cross-session-message>\n\nThis came from another Claude session."}]}
+        ]),
+    )
+    .await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "peer-a", true).await;
+    let screen = h.screen();
+    eprintln!("a closed card:\n{screen}");
+    assert!(!screen.contains("hello from the peer"), "{screen}");
+    assert!(!screen.contains("cross-session-message"), "{screen}");
+    h.click_text("peer-a");
+    wait_for(&mut h, "hello from the peer", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "hello from the peer", false).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_closed_run_with_a_running_call_has_a_spinner_in_its_header() {
     let (hub, _dir, mut h) = board_with_session_at(120).await;
     hub.events(
