@@ -14,7 +14,7 @@
 
 ## Milestones
 
-- `polish` the app from use: active; items 1–25 done, renamed Code Remote 12-05 (`plans/polish.md`)
+- `polish` the app from use: active; items 1–25 done, 26–27 open, renamed Code Remote 12-05 (`plans/polish.md`)
 - `notify2` notifications through the app: active; stage 4: claude-notify off, `ask` landed 12-08; exit after a day on the app's notifications alone (`plans/notify2.md`)
 - `global` one workflow: active; stages 1–3 and 5 done, stage 4 needs you (`plans/global.md`)
 - `usage` usage monitor: active; stage 4's backtest built, window B's at-reset numbers after 12-09 23:00Z (`plans/usage.md`)

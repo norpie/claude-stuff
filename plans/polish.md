@@ -74,6 +74,13 @@ The list, numbered as the user gave it. Batches are formed from it as work start
   rounded rays, white on terracotta, with a different ray count and shapes of its own. A few rays run on through
   a thin neck into a smaller splotch of their own, as a lead connects to its workers. The launcher icon at
   every density (user, 12-05). App.
+- [ ] 26. **Finished agents off the board.** A session's card on the home screen still lists agents long done
+  (a worker and its coder, both `done`, under an idle session). An agent that is done, with all its own
+  agents done, leaves the card; the agent tree screen keeps it (item 22 folds it there). App.
+- [ ] 27. **Elsewhere on the app's usage chart.** The desktop window draws the usage the models don't account
+  for (claude.ai chats and the like) as a hatched grey band; the app's chart, drawn from the same code, doesn't.
+  The hub passes the view's JSON through, so a hub built from `main` already sends `elsewhere`; the app's
+  `ui/usage.js` needs the band, legend total, hourly-strip segment and readout rows. App.
 
 ## Left open
 
@@ -82,6 +89,7 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-04 The first eight items from the user.
 - 2026-12-05 01:39 Item 24 from the user, for after `queue`.
 - 2026-12-05 01:46 Item 25 (the logo) from the user.
+- 2026-12-09 01:03 Items 26 and 27 from the user, for the next day, with a screenshot of the board card.
 - 2026-12-05 03:15 Items 24 and 25 to a worker (`briefs/polish-end-logo.md`); `queue` stage 2 has landed.
 - 2026-12-04 00:32 Test phone: Note20 Ultra (Android 13), `adb -s R5CN807MWEY`; package lists need `--user 0` (a Secure Folder is user 150).
 - 2026-12-04 01:10 Items 1, 4, 8 landed (`briefs/done/polish-quick.md`): hint sentences are short tags (full list in the brief; the stop confirmation no longer warns that a running Bash keeps going); no scrollbar anywhere, which needed each screen to scroll inside its own element since the WebView draws its own bar for page scrolling; a queued prompt gives way to its row whatever the hub's state. On the Note20 the queued case showed once each time, but the user's ordering (row before `done`) didn't reproduce, so #8 rests on its unit test; a prompt whose text Claude Code changes (merged or rewritten) would still show twice.
