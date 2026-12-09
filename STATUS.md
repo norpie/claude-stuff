@@ -4,7 +4,8 @@
 
 ## In progress
 
-- Lead: nothing running; the usage-week follow-up is in `reflections/2026-12-09-usage-week.md` (16:33).
+- Lead: drafting the usage-week workflow changes (`reflections/2026-12-09-usage-week.md`).
+- Worker `self-context`: a `context` tool and a compaction nudge in the self-compact plugin (`briefs/self-context.md`), from 17:40.
 
 ## Next
 
