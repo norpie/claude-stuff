@@ -188,4 +188,6 @@ The lead's judgement, with no fixed number. It weighs:
   only said why when the user asked the next day.)
 - **Compaction** (the `self-compact` plugin's `compact`): when the user likely won't be back within the hour the
   prompt cache lasts, such as at the end of a work session, compaction is the lead's last action of the turn.
-  Not while the user is likely to reply.
+  Not while the user is likely to reply. Also past about 150k (the plugin's note says when), at the next
+  natural break: after a landing or a finished discussion, not mid-question. (claude, 12-09: lead calls past
+  150k were 5.2% of the week at up to 4× the cost of one under 100k; the Opus compaction window was 500k.)
