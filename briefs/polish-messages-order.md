@@ -132,3 +132,10 @@ Steps 1–5 write code: a `coder` builds them (five code steps); step 6 is runs 
 - **21:27 Step 2 done** (`170aa78` cherry-picked, coder): claude-tui + claude-transcript 418/418, lint clean,
   `node --check`. TUI: `session_colour()` (`--chart-4`). App: the coder used `--good`, which reads as a
   success state; I changed it to `--m-fable` (blue), since the palette has no spare colour.
+- **Step 3 done** (`b63ef3e`): claude-hub 328/328. `active_ms` changes emit no `SessionUpdated`; clients take
+  it from `Event::Turn.at_ms` and from the next snapshot.
+- **21:30 Step 4 done** (`38b4bb6`): transcript + tui 425/425. Tests that leaned on the old order were
+  reordered (`tests/board.rs` five setups by hello order, `tests/notices.rs` `kk` for `jj`,
+  `rows_group_by_project_and_name_themselves`); `tests/common/mod.rs` `TempHub::hello` sleeps 3 ms so hellos
+  don't tie on the clock. A `SessionUpdated` keeps the client's `active_ms` when the new info has none. Two
+  early runs failed on a vanished `/tmp/nix-shell.*` dir (another session's shell ending), not seen again.
