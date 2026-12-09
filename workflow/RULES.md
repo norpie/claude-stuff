@@ -119,6 +119,11 @@ need them.
   they must, the lead sequences them.
 - **Findings go into the worker's own brief file** (or the commit messages) as it works, so that someone else
   can pick the work up and a context compaction loses nothing you would have to re-run.
+- **A brief opens with where it stands**: a short section at the top, kept current, that a new agent reads
+  first. Once the run-by-run record passes a few hundred lines, it moves to `briefs/<name>-log.md`, read when
+  needed. At the start, read the brief and the files it names in one turn, as parallel calls. (tandem, 12-09:
+  briefs of 600–2,000 lines, up to 191k characters, read in 300-line ranges; investigators reached 150k of
+  context in a median 7 minutes, and paid for every later call at that size.)
 - **The final report is the message to the lead**, and is brief: what changed, the commits, the tests run and
   their results, and what is still open. Mid-run, message the lead (`SendMessage` to `main`; there is no
   `team-lead`) only for something it must act on: a blocker, a shared-file conflict, a finding that affects
