@@ -82,12 +82,15 @@ The list, numbered as the user gave it. Batches are formed from it as work start
   for (claude.ai chats and the like) as a hatched grey band; the app's chart, drawn from the same code, doesn't.
   The hub passes the view's JSON through, so a hub built from `main` already sends `elsewhere`; the app's
   `ui/usage.js` needs the band, legend total, hourly-strip segment and readout rows. App.
-- [ ] 28. **Tablet screens.** The app is laid out for a phone held upright; on a tablet (or a phone turned
+- [x] 28. **Tablet screens.** The app is laid out for a phone held upright; on a tablet (or a phone turned
   sideways) it should use the width, for instance the board or session list beside the open transcript, and
   the usage chart wider. Checked on the Note20 turned sideways, and on a tablet or an emulator if one is on adb. App.
 
 ## Left open
 
+- From 28: Back leaves the app after a display-size or density change recreates the activity (Wry's back
+  callback isn't registered again); from 1300 px the composer's hint and error lines lose their inset; a
+  sideways phone with the keyboard open not tried.
 ## Log
 
 - 2026-12-04 The first eight items from the user.
@@ -112,3 +115,4 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-09 01:50 `tui`, `notify2` and `desktop` closed; their changes from use come here as items.
 - 2026-12-09 13:14 Items 26 and 27 to a worker (`briefs/polish-board-usage.md`); 28 to another (`briefs/polish-tablet.md`), which plans while the first changes `app.js` and codes after it lands.
 - 2026-12-09 13:28 Items 26 and 27 landed (`briefs/done/polish-board-usage.md`, screenshots beside it), checked on the Note20 against a temp hub: a card lists an agent only while it or one under it runs, a finished one kept only above a running one (in `board.rs`, so the tree screen keeps every agent); the app's chart has the elsewhere band, legend total, strip segment and readout rows, and draws as before without `elsewhere`. Workspace 1134/1134. Open: in light mode elsewhere's grey is close to the strip's other-model grey (as on the desktop); an older hub without `elsewhere` not run, only the same path with it removed.
+- 2026-12-09 13:45 Item 28 landed (`briefs/done/polish-tablet.md`, screenshots beside it), checked on the Note20 upright, sideways and at tablet sizes (800 and 1280 px): from 720 px home is a side pane beside what it opens, usage full width in two columns, Back closes the right pane, a side-pane tap replaces it, rotation keeps the screen and scroll; a phone sideways gets a tighter transcript head and a chart fitted to the height. Workspace 1134/1134 on the rerun; the first run failed `claude-app::hubs an_unreachable_hub_is_marked_and_its_sessions_go_stale`, with no Rust changed, its second sighting today (also in `hub-exit-dialog`'s run). `polish` 1–28 done.

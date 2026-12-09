@@ -1,10 +1,10 @@
-# Status (2026-12-09 13:28)
+# Status (2026-12-09 13:45)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- Worker `polish-tablet`: item 28 (`briefs/polish-tablet.md`), from 13:14; coding from 13:28.
+- Lead: the APK from `main` for the S24 (polish 26–28).
 
 ## Next
 
@@ -13,6 +13,6 @@
 
 ## Milestones
 
-- `polish` the app, TUI, notifications and usage window from use: active; items 1–27 done, 28 open (`plans/polish.md`)
+- `polish` the app, TUI, notifications and usage window from use: active; items 1–28 done, the list empty until your next ones (`plans/polish.md`)
 - `usage` usage monitor: active; stage 4's backtest built, window B's at-reset numbers after 12-09 23:00Z (`plans/usage.md`)
 - `tui`, `notify2`, `global`, `desktop` closed 12-09; `patch`, `queue` closed 12-08; `git`, `spend` closed 12-06; `hub`, `app` closed 12-03; `notify` closed 11-30; `setup` closed 11-29

@@ -265,6 +265,13 @@
   - `ui/`: the static page (the usage window's palette and fonts, copied); `app.js` home (inbox, board,
     machines), pairing (scan on Android, paste everywhere), routes and links, screens by URL hash for Android's
     back; `sessionState` gives `stale` for a session whose hub is unreachable (`since`, `unreachable`);
+    from 720 px wide (`wide`, a `matchMedia`) home stays as a side pane beside every other screen except usage
+    (`html.wide`, `html.detail`, `html.full`; `--side` in `style.css`, `#empty-mark` in `index.html`);
+    `history.state.level`, the entries above home, kept by `route()` and `go()`, and a tap in the side pane
+    with a screen open goes back to home first (`fromSide`, `fromSideThen`), so Back from what it opens returns
+    home (`start.js`'s own `history.state.depth` is separate); `style.css` puts usage in two columns there
+    (`.u-left`/`.u-right`, `display: contents` on phones), fits a phone held sideways (`max-height: 500px`)
+    and caps the transcript at 820 px from 1300 px wide;
     `transcript.js` the transcript screen (virtual list, question forms, the composer for prompts
     and notes with images (picker, paste, scaled to 1568 px, JPEG 0.85) and the slash menu, abort with its confirmation, command items, older pages asked for near the top with the view held
     still as they land); `start.js` the new-session screens (`#new` machines, roots with a Projects card, a folder with the model,
