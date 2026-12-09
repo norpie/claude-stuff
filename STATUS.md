@@ -1,14 +1,14 @@
-# Status (2026-12-09 01:50)
+# Status (2026-12-09 13:14)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- Lead: nothing running; the 12-08 batch is deployed.
+- Worker `polish-board-usage`: items 26, 27 (`briefs/polish-board-usage.md`), from 13:14.
+- Worker `polish-tablet`: item 28 (`briefs/polish-tablet.md`), from 13:14; code after 26–27 land.
 
 ## Next
 
-- `polish` items 26–28 to a worker.
 - `usage` stage 4: rerun the backtest after 12-09 23:00Z for window B at reset (`briefs/usage-backtest.md`).
 - `usage` burst damping after the backtest rerun, if its numbers call for it.
 
