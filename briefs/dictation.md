@@ -10,7 +10,7 @@ Spike done (Findings): v2 decodes 30 s in 3–4 s on the Note20 at 4 threads, pe
 AAR comes in through nix `fetchurl`, APK +26.6 MB. Step 1 committed; steps 2–4 go to a coder.
 Spike files (not committed): `/tmp/dict-spike/` (bench.c, the clips, the models, the AARs); on the Note20
 `/data/local/tmp/dict/` (1.3 GB, to remove at the end). Step 2 done (3ed9245, 2a6405f; 8 tests); step 3
-with the coder (20:04). The full workspace run fails timing tests in claude-notify/claude-hub under load
+done (5e54fc7, ef35181); step 4 with the coder (20:22). The full workspace run fails timing tests in claude-notify/claude-hub under load
 (not ours; told the lead 20:06, log `/tmp/dict-spike/nextest1.log`).
 Device settings changed: none so far.
 
