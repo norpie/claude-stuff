@@ -110,7 +110,7 @@ session and a general-purpose subagent each called `context` and the probe in on
   `tokenCount` 18941, `contextWindowSize` 1000000; `$.session.usage()` in the same call gave 40780 (the main
   loop's), which the tool rightly doesn't use for an agent.
 
-### Step 3: the nudge (17:53)
+### Step 3: the nudge (17:52)
 
 - **The module check**: Claude Code refuses a hooks module that passes `$` to a function not declared at the
   top level, or calls `$.env.get` with a non-literal name (the plugin silently had no tools; `claude -p
@@ -130,3 +130,17 @@ session and a general-purpose subagent each called `context` and the probe in on
   threshold at 25k; no `plugin_note` in its transcript or the main one (main stayed at 22.8k).
 - `/compact` typed in a stream-json session fires `session.compact` (trigger `manual`) but no
   `turn.complete`.
+
+### Result and what is open
+
+Commits on `worktree-self-context`: `34330bb` (steps), `3301582` (probe findings), `406ad1e` (the `context`
+tool), `73efbd8` (the nudge), and the last one naming the test variables in the comment. The runs above
+are the plugin's first real use; it hasn't been loaded into any running session.
+
+- Not tried: the nudge followed by the model's own `compact` call in an interactive session (`$.session.compact`
+  isn't available in `-p`). On a turn where `compact` was called the nudge is skipped, so the two don't
+  meet; the compaction path itself is unchanged.
+- A subagent's compaction point is an estimate from the settings, like the hub's, without the agent
+  definition's own `autoCompactWindow`.
+- The installed plugin (directory marketplace on this repo) should pick this up once `main` has it, version 0.2.0; not checked. Running sessions keep the old module
+  until restarted.

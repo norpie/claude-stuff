@@ -22,7 +22,7 @@ const ATTEMPTS = 10
 const RETRY_MS = 500
 
 // The main session gets a note to compact once its context passes NUDGE_AT, then again after each
-// further NUDGE_STEP. The environment variables lower them for tests.
+// further NUDGE_STEP. SELF_COMPACT_NUDGE_AT and SELF_COMPACT_NUDGE_STEP lower them for tests.
 const NUDGE_AT = 150_000
 const NUDGE_STEP = 50_000
 
