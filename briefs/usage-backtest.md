@@ -164,3 +164,40 @@ nix develop -c cargo run --release -p claude-usage --example db_backtest -- /tmp
 **Stage 4's exit** ("better than linear on the API samples"): met for the +6 h and +24 h horizons in both
 windows; not met at reset in window A (tie on all, behind on Fable through the cap). It waits on B's
 at-reset numbers.
+
+### Rerun with window B complete (00:08, 12-10)
+
+On `/tmp/usage-backtest/usage-1210.db`, the command above plus `--variant 48 12`. B ended at 99% (all models) and
+22% (Fable). MAE, predictor / linear:
+
+| window B | at reset | 0–1 day left | 1–2 days | 2–3 days | +6 h | +24 h |
+|---|---|---|---|---|---|---|
+| all | 12.8 / 10.1 | 10.5 / 11.1 | 21.1 / 19.1 | 21.5 / 17.3 | 1.7 / 2.5 | 4.4 / 9.0 |
+| Fable | 31.2 / 31.9 | 2.6 / 1.7 | 6.0 / 5.0 | 11.4 / 10.6 | 2.0 / 3.3 | 8.3 / 14.0 |
+
+**At reset** the predictor loses on all models and ties on Fable. For all models it forecast too low from the
+second day on (mean error −4, −12, −20, −22, −21, −10 points by day): with one to three days left it said
+72–83%, and 43 of the 99 points then came in the last two days. Linear was low too, by a little less.
+
+**Spread**: all models within 1 / 2 spreads 47% / 59%. With one to three days left it claimed ±2 to 13 points
+against errors of 16 to 27. This is the clearest fault both windows show.
+
+**Burst damping**: not called for. It lowers forecasts after busy hours, and the all-models forecast was already
+too low. Fable's
+overshoot after its first-day burst is real, but a shorter half-life doesn't fix it (31.1) and makes A worse.
+
+**Variants**, predictor MAE at reset, then +24 h:
+
+| variant | A all | A Fable | B all | B Fable |
+|---|---|---|---|---|
+| default | 7.8, 10.1 | 7.2, 14.7 | 12.8, 4.4 | 31.2, 8.3 |
+| prior 12 h | 4.9, 9.3 | 2.1, 13.9 | 12.4, 5.1 | 28.5, 8.1 |
+| 48 h, prior 12 h | 5.5, 9.2 | 2.4, 13.9 | 10.8, 5.8 | 31.1, 9.1 |
+| half-life 48 h | 7.0, 9.7 | 6.0, 14.2 | 11.1, 4.9 | 32.8, 8.8 |
+| half-life 12 h | 12.3, 11.7 | 13.9, 16.6 | 14.3, 3.9 | 31.1, 8.3 |
+
+A 12 h prior is better at reset in all four, at a cost of 0.7 points at +24 h on B's all models. It was picked
+after seeing these two windows, and it still loses to linear on B, so the default stays. The test for it is
+window C (ends 12-16 23:00Z): the same command, default against `--prior 12`.
+
+**Stage 4's exit**: met at +6 h; met at +24 h but for a tie on A's Fable; not met at reset.
