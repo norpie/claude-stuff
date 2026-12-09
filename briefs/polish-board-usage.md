@@ -94,3 +94,60 @@ Who builds: I do. Two steps write code, each a few dozen lines; the rest is runs
   (`setup`; `keep` re-sends their hellos every 15 s, PID in `keep.pid`): `pbu-done` (worker and its coder,
   both done) and `pbu-run` (a done Explore; a running worker with a running coder, the coder's done
   Explore, and the worker's done chore). No Claude Code session, so no project folders to clean up.
+- 13:25 Note20 setting changed for a light-mode shot: `cmd uimode night` was `yes`; set back to `yes` after.
+
+### On the Note20 (13:22 to 13:25)
+
+APK from `60f5952` (built 13:22), Note20 over Wi-Fi, `pbu-hub` through `adb reverse tcp:47986`, paired by
+typing the payload (the part after `?` typed first, then Home and `claude-hub://pair?`, which avoids the
+keyboard's space after `?`). Another worker's hub `ptbox` was paired on the phone throughout and left alone.
+Screenshots in `briefs/polish-board-usage/`:
+
+- 26: `26-board.png`: `alpha` (pbu-hub, worker and coder done) has no agent rows; `beta` (pbu-hub) shows
+  only `worker` running with `coder` running under it: the done Explore beside them, the coder's done Explore
+  and the worker's done chore are gone. `26-tree.png`: the tree screen of `beta` still has the chore and the
+  Explore under the running coder, and the done top-level Explore folded under `1 done`.
+- 27: `27-usage-dark.png`: the hatched grey band on top of the stack, `Elsewhere 7.9%` in the legend after
+  the models; models 57.5 + 10.7 + 4.6 + 7.9 = 80.7 against 80 measured. `27-readout-dark.png` and
+  `27-readout-light.png`: a tap at Tue 04:00 shows Elsewhere 5.5% above the models, "Claude Code here" 53.3%,
+  "With elsewhere" 58.7%, Measured 58%; the readout stays after the finger lifts. `27-earlier-dark.png`:
+  26 Nov – 2 Dec with its band (7.6%). `27-no-elsewhere-dark.png`: with `elsewhere` removed from the copied
+  `state.json` (the hub resends on the change), the chart draws as before the change: no band, no legend
+  entry. A view JSON without the field at all (an older hub) takes the same path through `H.elsewhere ?? []`.
+- Unpaired `pbu-hub` in the app afterwards, `adb reverse` for 47986 removed, hub and `keep` loop stopped by
+  PID. Night mode back to `yes`.
+
+### Decisions for 26
+
+- **All agents done: no rows.** The card says what the session is doing now; a done agent is history, and
+  the tree screen (one tap from the transcript header, "N agents") keeps it with its figures. The "N earlier
+  finished" line went too: with no finished agents on the card there is nothing to count, and decision 2
+  rules out hint prose.
+- **A running agent's finished siblings and children don't show.** The rule is per agent: on the card while
+  it or one of its agents runs. So a finished agent stays only as the parent a running one hangs under
+  (worker done, its coder still running), since dropping it would lift the coder to the top and lose who
+  started it. The same rule applies at every depth, which is what the brief's "an agent that is done, with
+  all its own agents done, leaves the card" says.
+- Shaped in `src/board.rs` (`Session::agent_tree(running_only)`), not in `app.js`, so `SessionView.agents`
+  means the same to every reader and the tests cover it. `SessionView.finished_hidden` and
+  `FINISHED_SHOWN` are gone; `app.js` `agentList` lost its `hidden` argument and `.a-more` its CSS.
+
+### For `docs/code.md` (the lead adds these)
+
+- `src/board.rs`: replace "agent tree, finished agents folded" with "`SessionView.agents` the card's list:
+  running agents under their finished ancestors (`agent_tree(true)`); `SessionView.tree` every agent".
+- `ui/usage.js`: after "the desktop window's hero, chart, pace and projects copied from
+  `crates/claude-usage-app/ui/app.js`", add "with the elsewhere band (`windowData`'s `else`, from
+  `history.elsewhere`; none when the hub sends none), its legend total, strip segment and readout rows".
+
+### Tests (13:28, at `60f5952`)
+
+Lint clean. `cargo nextest run --workspace`: 1134 passed, 0 skipped. `node --test
+crates/claude-app/tests/agents.test.mjs`: 3 passed.
+
+### Open
+
+- The light `--elsewhere` (#A29D90) sits close to `--m-other` (#8F8C83) in the strip, as on the desktop
+  (`briefs/done/desktop-elsewhere-band.md`); copied unchanged so the two stay alike.
+- The desktop's legend entry has a hover title explaining elsewhere; the phone has no hover and, under
+  decision 2, no hint prose, so it has none.
