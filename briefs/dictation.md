@@ -92,6 +92,11 @@ Kotlin is `app/src/main/java/local/claude/app/`. The model: Parakeet TDT 0.6B v2
      (sherpa-onnx's `WaveReader`) instead of the mic, after the permission step. Logged when used.
    - Rust commands `dictation_start`, `dictation_stop` (returns the text), `dictation_cancel_recording`;
      on the desktop they return an error. `dictation_delete` calls `release` first on Android.
+   - From step 2's review: a read stalled on a dead connection holds cancel and delete (ureq has no
+     per-read timeout). `delete` waits at most 2 s for the download thread, then removes the files anyway;
+     a cancelled thread never renames a part or sets an error afterwards. Log (keepalive's `log`) each
+     file's request and response status (200 or 206), so the device run shows a resume through Hugging
+     Face's redirect kept its `Range`.
    Check: the lint and tests; `claude-app-apk` builds.
 4. **The page**: `ui/settings.js`, `ui/index.html`, `ui/transcript.js`, `ui/style.css`; a node test in
    `tests/` if the cursor insertion is a pure function worth one.
