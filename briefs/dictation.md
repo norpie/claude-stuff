@@ -8,7 +8,9 @@ if the build needs it, `Cargo.lock`, this brief. Milestone `dictation` (`plans/d
 
 Spike done (Findings): v2 decodes 30 s in 3–4 s on the Note20 at 4 threads, peak 1.1 GB; the sherpa-onnx
 AAR comes in through nix `fetchurl`, APK +26.6 MB. Step 1 committed; steps 2–4 go to a coder.
-Spike files (not committed): `/tmp/dict-spike/` (bench.c, the clips, the models, the AARs).
+Spike files (not committed): `/tmp/dict-spike/` (bench.c, the clips, the models, the AARs); on the Note20
+`/data/local/tmp/dict/` (1.3 GB, to remove at the end). Step 2 with the coder (started 19:58).
+Device settings changed: none so far.
 
 ## The deliverable
 
