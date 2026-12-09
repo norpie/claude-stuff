@@ -144,3 +144,13 @@ characters and carry 58% of the text; almost none reach the 30k cap. Re-reading 
 session is 18% of single-file reads, about 4% of all output. So most of the output is deliberate reading of
 code and notes, and quiet flags or a cap on output would save little; the long tandem briefs read in large
 `sed -n` ranges are the clearest excess.
+
+### The small calls (17:27; `small.py`, `notool.py`)
+
+Logs at about 17:30: 38,646 calls, 10,060 of them under 200 output tokens (thinking included), costing 16.3% of
+the 77.5% logged. Each one's cost is the context it re-reads. What they did: a turn that ends with no tool
+3.5% (mostly a subagent waiting on a background task or its coder's message, or the lead on a notice);
+reading files and searching (`sed`, `Read`, `cat`, `grep`, `tail`, `ls`) 7.5%; waits and locks 0.6%; builds
+and tests 0.5%; the rest in small amounts (git, `date`, `ps`, ToolSearch). Only 211 small calls used more than
+one tool at once. 48% stand alone between larger calls, 25% come in pairs and 27% in runs of three or more.
+Waiting can't be batched, but consecutive small reads can go out as parallel tool calls in one turn.
