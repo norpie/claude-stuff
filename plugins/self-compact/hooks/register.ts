@@ -21,11 +21,21 @@ const DESCRIPTION =
 const ATTEMPTS = 10
 const RETRY_MS = 500
 
+// The main session gets a note to compact once its context passes NUDGE_AT, then again after each
+// further NUDGE_STEP. The environment variables lower them for tests.
+const NUDGE_AT = 150_000
+const NUDGE_STEP = 50_000
+
+const nudges = { at: NUDGE_AT, step: NUDGE_STEP, next: NUDGE_AT }
+
 export const register: Register = on => {
   // Set by the tool, taken by the main loop's next turn.complete.
   let requested: string | undefined
 
   on('session.start', async ($, e, next) => {
+    nudges.at = positive(await $.env.get('SELF_COMPACT_NUDGE_AT')) ?? NUDGE_AT
+    nudges.step = positive(await $.env.get('SELF_COMPACT_NUDGE_STEP')) ?? NUDGE_STEP
+    nudges.next = nudges.at
     await $.tool.register({
       name: 'compact',
       description: DESCRIPTION,
@@ -66,7 +76,11 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    if (e.agentId !== undefined || requested === undefined) return done
+    if (e.agentId !== undefined) return done
+    if (requested === undefined) {
+      await nudge($)
+      return done
+    }
     const focus = requested
     requested = undefined
     if (e.reason !== 'answer') {
@@ -76,6 +90,41 @@ export const register: Register = on => {
     $.clock.after(RETRY_MS, () => void compactThenContinue($, focus))
     return done
   })
+
+  on('session.compact', async ($, e, next) => {
+    const result = await next(e)
+    const ev = e as Any
+    if (ev.agentId === undefined && ev.trigger !== 'precompute' && result?.skip === undefined) {
+      nudges.next = nudges.at
+    }
+    return result
+  })
+}
+
+// A note appended at turn.complete is held by the engine and sent beside the next prompt.
+async function nudge($: EngineInterface) {
+  try {
+    const usage: Any = await $.session.usage()
+    const tokens = num(usage?.context?.tokens)
+    if (tokens === undefined) return
+    if (tokens < nudges.at) {
+      nudges.next = nudges.at
+      return
+    }
+    if (tokens < nudges.next) return
+    nudges.next = tokens - ((tokens - nudges.at) % nudges.step) + nudges.step
+    const text =
+      `Your context is at ${Math.round(tokens / 1000)}k tokens. Compact it with the compact tool ` +
+      'at the next natural break, not mid-step or while waiting on the user.'
+    await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } } as Any)
+  } catch (err) {
+    $.ui.toast(`self-compact: context check failed: ${String(err)}`)
+  }
+}
+
+function positive(text: unknown): number | undefined {
+  const n = Number(text)
+  return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
 async function compactThenContinue($: EngineInterface, focus: string) {

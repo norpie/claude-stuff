@@ -109,3 +109,24 @@ session and a general-purpose subagent each called `context` and the probe in on
   about 317,000 tokens (298,059 to go, estimated from the settings).` The probe's `$.agent.list()`:
   `tokenCount` 18941, `contextWindowSize` 1000000; `$.session.usage()` in the same call gave 40780 (the main
   loop's), which the tool rightly doesn't use for an agent.
+
+### Step 3: the nudge (17:53)
+
+- **The module check**: Claude Code refuses a hooks module that passes `$` to a function not declared at the
+  top level, or calls `$.env.get` with a non-literal name (the plugin silently had no tools; `claude -p
+  --debug` named the line). So the nudge is a top-level function and its state a module-level object.
+- **The run**: `SELF_COMPACT_NUDGE_AT=25000 SELF_COMPACT_NUDGE_STEP=10000`, eight prompts through
+  `drive.py` (session `bccb74bb-51d9-4afa-b11d-4fe560aeb982`, transcript in
+  `~/.claude/projects/-tmp-selfctx-scratch/`). Main context at each `turn.complete`: 15.5k, 48.7k, 48.9k,
+  65.3k, 65.4k, `/compact` (64.9k to 6.7k), 22.6k, 23.6k.
+  - After the 48.7k turn the next request carried, as sent to the API:
+    `<system-reminder>\nNote from the self-compact plugin, not from the user:\nYour context is at 49k tokens.
+    Compact it with the compact tool at the next natural break, not mid-step or while waiting on the
+    user.\n</system-reminder>`, and the model quoted it.
+  - None after the 48.9k turn (under the next mark, 55k). After the 65.3k turn: the same with `65k`.
+  - None after the compaction, in either of the two turns after it (the transcript has no further
+    `plugin_note`; the model's one "note" there was Claude Code's own post-compaction file note).
+- **Subagents**: a general-purpose agent read 87 KB (its last request read 62.7k from cache) with the
+  threshold at 25k; no `plugin_note` in its transcript or the main one (main stayed at 22.8k).
+- `/compact` typed in a stream-json session fires `session.compact` (trigger `manual`) but no
+  `turn.complete`.
