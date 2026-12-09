@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::client::Update;
 use claude_hub::protocol::{Agent, Event, ServerMsg, SessionInfo};
+use claude_transcript::order::by_activity;
 
 /// Where a hub's connection stands.
 #[derive(Debug, Clone, PartialEq)]
@@ -176,7 +177,9 @@ impl Board {
         }
     }
 
-    /// Sessions that haven't ended, by project, then machine, then first seen.
+    /// Sessions that haven't ended: those with a turn running (or waiting on a question, or with a
+    /// running agent) first, then the rest by last activity, newest first. A project's sessions
+    /// follow its first one. Ties keep the hub and session id order.
     pub fn rows(&self) -> Vec<SessionRow> {
         let mut rows: Vec<(u64, SessionRow)> = Vec::new();
         for (hub_id, hub) in &self.hubs {
@@ -188,7 +191,7 @@ impl Board {
                 let mut agents: Vec<&Agent> = s.agents.values().filter(|a| !finished(a)).collect();
                 agents.sort_by_key(|a| (a.info.started_ms.unwrap_or(a.first_seen_ms), &a.info.id));
                 rows.push((
-                    s.info.first_seen_ms,
+                    s.info.active_ms.unwrap_or(s.info.last_hello_ms),
                     SessionRow {
                         hub_id: hub_id.clone(),
                         session_id: session_id.clone(),
@@ -216,15 +219,15 @@ impl Board {
                 ));
             }
         }
-        rows.sort_by(|(a_seen, a), (b_seen, b)| {
-            (&a.project, &a.machine, a_seen, &a.session_id).cmp(&(
-                &b.project,
-                &b.machine,
-                b_seen,
-                &b.session_id,
-            ))
-        });
-        rows.into_iter().map(|(_, row)| row).collect()
+        by_activity(
+            rows,
+            |(_, row)| row.project.as_str(),
+            |(_, row)| matches!(row.state, State::Busy | State::Waiting | State::Agents),
+            |(active, _)| *active,
+        )
+        .into_iter()
+        .map(|(_, row)| row)
+        .collect()
     }
 
     /// Sessions that haven't ended, grouped by project.
@@ -287,7 +290,11 @@ impl Hub {
             Event::SessionUpdated(info) => {
                 self.sessions
                     .entry(info.session_id.clone())
-                    .and_modify(|s| s.info = info.clone())
+                    .and_modify(|s| {
+                        let kept = s.info.active_ms;
+                        s.info = info.clone();
+                        s.info.active_ms = s.info.active_ms.or(kept);
+                    })
                     .or_insert_with(|| Session::new(info.clone()));
             }
             Event::SessionRemoved { session_id } => {
@@ -307,9 +314,11 @@ impl Hub {
                 session_id,
                 agent_id,
                 busy,
+                at_ms,
                 ..
             } => {
                 if let Some(s) = self.sessions.get_mut(session_id) {
+                    s.info.active_ms = at_ms.or(s.info.active_ms);
                     match agent_id {
                         Some(id) if *busy => {
                             s.agent_busy.insert(id.clone());
@@ -819,23 +828,71 @@ mod tests {
         assert!(board.rows()[0].stale);
     }
 
+    fn active(id: &str, project: &str, busy: bool, active_ms: u64) -> SessionState {
+        let mut i = info(id);
+        i.repo_root = Some(format!("/r/{project}"));
+        i.busy = busy;
+        i.active_ms = Some(active_ms);
+        state(i)
+    }
+
+    fn ids(board: &Board) -> Vec<String> {
+        board.rows().into_iter().map(|r| r.session_id).collect()
+    }
+
     #[test]
-    fn rows_sort_by_project_machine_first_seen() {
-        let mk = |id: &str, root: &str, machine: &str, seen: u64| {
-            let mut i = info(id);
-            i.repo_root = Some(root.into());
-            i.machine = machine.into();
-            i.first_seen_ms = seen;
-            state(i)
-        };
+    fn running_sessions_come_first_then_idle_newest_first() {
         let board = live(vec![
-            mk("d", "/r/zeta", "jupiter", 1),
-            mk("c", "/r/alpha", "mars", 1),
-            mk("b", "/r/alpha", "jupiter", 9),
-            mk("a", "/r/alpha", "jupiter", 2),
+            active("old", "a", false, 5),
+            active("new", "b", false, 50),
+            active("run", "c", true, 1),
         ]);
-        let ids: Vec<_> = board.rows().into_iter().map(|r| r.session_id).collect();
-        assert_eq!(ids, ["a", "b", "c", "d"]);
+        assert_eq!(ids(&board), ["run", "new", "old"]);
+    }
+
+    #[test]
+    fn a_session_without_a_turn_time_is_ordered_by_its_last_hello() {
+        let mut quiet = info("quiet");
+        quiet.repo_root = Some("/r/q".into());
+        quiet.last_hello_ms = 30;
+        let board = live(vec![active("a", "a", false, 10), state(quiet)]);
+        assert_eq!(ids(&board), ["quiet", "a"]);
+    }
+
+    #[test]
+    fn a_project_follows_its_first_session() {
+        let board = live(vec![
+            active("a1", "alpha", false, 40),
+            active("b1", "beta", false, 30),
+            active("a2", "alpha", false, 10),
+        ]);
+        assert_eq!(ids(&board), ["a1", "a2", "b1"]);
+        let groups = board.groups();
+        let shape: Vec<_> = groups.iter().map(|g| (&*g.project, g.rows.len())).collect();
+        assert_eq!(shape, [("alpha", 2), ("beta", 1)]);
+    }
+
+    #[test]
+    fn a_turn_with_its_time_moves_a_session_up() {
+        let mut board = live(vec![
+            active("a", "alpha", false, 40),
+            active("b", "beta", false, 30),
+        ]);
+        assert_eq!(ids(&board), ["a", "b"]);
+        let turn = |busy: bool, at_ms: Option<u64>| {
+            event(Event::Turn {
+                session_id: "b".into(),
+                agent_id: None,
+                busy,
+                reason: None,
+                at_ms,
+            })
+        };
+        board.apply(HUB, &turn(true, Some(90)), 0);
+        board.apply(HUB, &turn(false, Some(95)), 0);
+        assert_eq!(ids(&board), ["b", "a"]);
+        board.apply(HUB, &turn(true, None), 0);
+        assert_eq!(ids(&board), ["b", "a"]);
     }
 
     #[test]
@@ -858,10 +915,10 @@ mod tests {
         let board = live(vec![state(info("s1")), state(info("s2")), state(other)]);
         let groups = board.groups();
         let shape: Vec<_> = groups.iter().map(|g| (&*g.project, g.rows.len())).collect();
-        assert_eq!(shape, [("beta", 1), ("claude", 2)]);
-        assert_eq!(groups[0].rows[0].label(), "zzzzzzzz");
-        assert_eq!(groups[1].rows[0].label(), "Fix the board");
-        let mut branch_only = groups[1].rows[0].clone();
+        assert_eq!(shape, [("claude", 2), ("beta", 1)]);
+        assert_eq!(groups[1].rows[0].label(), "zzzzzzzz");
+        assert_eq!(groups[0].rows[0].label(), "Fix the board");
+        let mut branch_only = groups[0].rows[0].clone();
         branch_only.name = None;
         assert_eq!(branch_only.label(), "main");
         assert_eq!(board.hub_count(), 1);

@@ -84,6 +84,8 @@ impl TempHub {
                           "mod_version": "0.1.0", "started_ms": 1});
         let (status, reply) = post(&self.socket, "/mod/hello", body).await;
         assert_eq!((status, &reply["known"]), (200, &json!(true)));
+        // The board orders idle sessions by their last hello, so each one gets its own millisecond.
+        tokio::time::sleep(Duration::from_millis(3)).await;
     }
 
     /// A batch of mod events for a session that has said hello.

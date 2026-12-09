@@ -3,6 +3,7 @@
 
 pub mod commands;
 pub mod git;
+pub mod order;
 pub mod queue;
 pub mod slash;
 pub mod starts;

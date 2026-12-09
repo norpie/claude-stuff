@@ -176,9 +176,10 @@ async fn a_stopped_hub_shows_unreachable_while_the_other_stays_live() {
 /// Three sessions of one project, named by their branch: the list is `alpha`, `aaa`, `bbb`, `ccc`.
 async fn three_in_one_project() -> (common::TempHub, tempfile::TempDir, Harness) {
     let hub = common::start("testbox").await;
-    hub.hello("s1", "/work/alpha", "aaa").await;
-    hub.hello("s2", "/work/alpha", "bbb").await;
+    // The newest comes first on the board.
     hub.hello("s3", "/work/alpha", "ccc").await;
+    hub.hello("s2", "/work/alpha", "bbb").await;
+    hub.hello("s1", "/work/alpha", "aaa").await;
     let dir = tempfile::tempdir().unwrap();
     pair_with(dir.path(), &hub).await;
     let mut h = mount(dir.path());
@@ -253,8 +254,8 @@ async fn the_palette_and_help_open_and_the_empty_screen_says_so() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_selection_stays_on_its_session_when_a_line_is_added_above() {
     let hub = common::start("testbox").await;
-    hub.hello("s1", "/work/beta", "bb").await;
     hub.hello("s2", "/work/gamma", "gg").await;
+    hub.hello("s1", "/work/beta", "bb").await;
     let dir = tempfile::tempdir().unwrap();
     pair_with(dir.path(), &hub).await;
 
@@ -286,7 +287,7 @@ async fn the_selection_stays_on_its_session_when_a_line_is_added_above() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_list_taller_than_the_screen_scrolls_to_keep_the_selection_in_view() {
     let hub = common::start("testbox").await;
-    for i in 0..30 {
+    for i in (0..30).rev() {
         hub.hello(&format!("s{i:02}"), "/work/proj", &format!("p{i:02}"))
             .await;
     }
@@ -478,8 +479,8 @@ async fn h_and_tab_take_the_agents_back_to_the_list_at_80_columns() {
 #[tokio::test(flavor = "multi_thread")]
 async fn esc_from_the_transcript_focuses_the_list_and_keeps_the_session_open() {
     let hub = common::start("testbox").await;
-    hub.hello("s1", "/work/alpha", "aaa").await;
     hub.hello("s2", "/work/alpha", "bbb").await;
+    hub.hello("s1", "/work/alpha", "aaa").await;
     hub.say("s1", "u1", None, "user", "hello there").await;
     let dir = tempfile::tempdir().unwrap();
     pair_with(dir.path(), &hub).await;
@@ -510,8 +511,8 @@ async fn esc_from_the_transcript_focuses_the_list_and_keeps_the_session_open() {
 #[tokio::test(flavor = "multi_thread")]
 async fn enter_on_a_heading_folds_its_sessions_and_a_click_on_a_session_opens_it() {
     let hub = common::start("testbox").await;
-    hub.hello("s1", "/work/alpha", "aaa").await;
     hub.hello("s2", "/work/beta", "bbb").await;
+    hub.hello("s1", "/work/alpha", "aaa").await;
     hub.say("s1", "u1", None, "user", "hello there").await;
     let dir = tempfile::tempdir().unwrap();
     pair_with(dir.path(), &hub).await;

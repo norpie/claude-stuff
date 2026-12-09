@@ -132,7 +132,7 @@ async fn w_watches_the_session_and_a_turn_end_then_notifies() {
     hub.hello("s2", "/work/beta", "main").await;
     h.press(KeyCode::Esc);
     wait_for(&mut h, "▾ beta", true).await;
-    h.type_text("jj");
+    h.type_text("kk");
     h.press(KeyCode::Enter);
     wait_for(&mut h, "main · testbox · idle", true).await;
     wait_for(&mut h, "beta", true).await;
