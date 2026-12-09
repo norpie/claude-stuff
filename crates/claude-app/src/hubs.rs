@@ -1442,19 +1442,7 @@ impl Hubs {
             });
         }
         views.sort_by(|a, b| a.machine.cmp(&b.machine).then(a.hub_id.cmp(&b.hub_id)));
-        sessions.sort_by(|a, b| {
-            let gone = |s: &SessionView| s.ended || !s.connected;
-            gone(a).cmp(&gone(b)).then_with(|| {
-                if gone(a) {
-                    b.last_ms.cmp(&a.last_ms)
-                } else {
-                    b.live
-                        .cmp(&a.live)
-                        .then_with(|| a.project.cmp(&b.project))
-                        .then(a.first_seen_ms.cmp(&b.first_seen_ms))
-                }
-            })
-        });
+        let sessions = order_sessions(sessions);
         inbox.sort_by_key(|q| q.asked_ms);
         starts.sort_by_key(|s| s.sent_ms);
         let sources: Vec<QueueSource<'_>> = hubs
@@ -1710,9 +1698,98 @@ pub fn local_zone_name() -> String {
         .map_or_else(|| "unnamed zone".to_string(), str::to_string)
 }
 
+/// The board's order: live sessions of reachable hubs, then those of unreachable ones, each by
+/// activity (running first, then the most recently active, a project's sessions together); then
+/// the ended and disconnected ones, the latest first.
+fn order_sessions(sessions: Vec<SessionView>) -> Vec<SessionView> {
+    let (mut gone, current): (Vec<_>, Vec<_>) =
+        sessions.into_iter().partition(|s| s.ended || !s.connected);
+    let (reachable, stale): (Vec<_>, Vec<_>) = current.into_iter().partition(|s| s.live);
+    gone.sort_by_key(|s| std::cmp::Reverse(s.last_ms));
+    let by_activity = |part: Vec<SessionView>| {
+        claude_transcript::order::by_activity(
+            part,
+            |s| s.project.as_str(),
+            |s| s.running,
+            |s| s.active_ms,
+        )
+    };
+    let mut out = by_activity(reachable);
+    out.extend(by_activity(stale));
+    out.extend(gone);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn view(id: &str, project: &str, running: bool, active_ms: u64) -> SessionView {
+        SessionView {
+            hub_id: "h".into(),
+            session_id: id.into(),
+            machine: "m".into(),
+            project: project.into(),
+            cwd: String::new(),
+            branch: None,
+            name: None,
+            connected: true,
+            busy: running,
+            ended: false,
+            live: true,
+            first_seen_ms: 0,
+            last_ms: active_ms,
+            active_ms,
+            running,
+            agents: Vec::new(),
+            model: None,
+            context: None,
+            tree: Vec::new(),
+            cleared_to: None,
+            watched: false,
+            spend: None,
+        }
+    }
+
+    fn ids(sessions: Vec<SessionView>) -> Vec<String> {
+        order_sessions(sessions)
+            .into_iter()
+            .map(|s| s.session_id)
+            .collect()
+    }
+
+    #[test]
+    fn running_sessions_first_then_the_most_recently_active() {
+        let got = ids(vec![
+            view("old", "a", false, 5),
+            view("new", "b", false, 50),
+            view("run", "c", true, 1),
+        ]);
+        assert_eq!(got, ["run", "new", "old"]);
+    }
+
+    #[test]
+    fn a_project_stays_together_behind_its_first_session() {
+        let got = ids(vec![
+            view("a1", "a", false, 40),
+            view("b1", "b", false, 30),
+            view("a2", "a", false, 10),
+        ]);
+        assert_eq!(got, ["a1", "a2", "b1"]);
+    }
+
+    #[test]
+    fn stale_hubs_and_gone_sessions_come_after_the_live_ones() {
+        let mut stale = view("stale", "a", true, 99);
+        stale.live = false;
+        let mut ended = view("ended", "a", false, 200);
+        ended.ended = true;
+        ended.connected = false;
+        let mut away = view("away", "a", false, 100);
+        away.connected = false;
+        let got = ids(vec![ended, away, stale, view("live", "b", false, 1)]);
+        assert_eq!(got, ["live", "stale", "ended", "away"]);
+    }
 
     #[test]
     fn markdown_keeps_no_markup_from_the_text() {

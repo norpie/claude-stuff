@@ -202,7 +202,11 @@ impl HubBoard {
             Event::SessionUpdated(info) => {
                 self.sessions
                     .entry(info.session_id.clone())
-                    .and_modify(|s| s.info = info.clone())
+                    .and_modify(|s| {
+                        let kept = s.info.active_ms;
+                        s.info = info.clone();
+                        s.info.active_ms = s.info.active_ms.or(kept);
+                    })
                     .or_insert_with(|| Session::new(info.clone()));
                 Changed::BOTH
             }
@@ -225,12 +229,19 @@ impl HubBoard {
                 session_id,
                 agent_id,
                 busy,
+                at_ms,
                 ..
             } => match self.sessions.get_mut(session_id) {
-                Some(s) => Changed::both_if(match agent_id {
-                    Some(id) => s.agent_busy.insert(id.clone(), *busy) != Some(*busy),
-                    None => std::mem::replace(&mut s.info.busy, *busy) != *busy,
-                }),
+                Some(s) => {
+                    let moved = at_ms.is_some() && at_ms != &s.info.active_ms;
+                    s.info.active_ms = at_ms.or(s.info.active_ms);
+                    Changed::both_if(
+                        match agent_id {
+                            Some(id) => s.agent_busy.insert(id.clone(), *busy) != Some(*busy),
+                            None => std::mem::replace(&mut s.info.busy, *busy) != *busy,
+                        } || moved,
+                    )
+                }
                 None => Changed::NONE,
             },
             Event::Row { session_id, row } => match self.sessions.get_mut(session_id) {
@@ -673,6 +684,10 @@ pub struct SessionView {
     pub first_seen_ms: u64,
     /// When it ended or was last heard from, for ordering the ones no longer running.
     pub last_ms: u64,
+    /// When a turn of it last started or ended, else when it was last heard from.
+    pub active_ms: u64,
+    /// A turn runs: its own, an agent's, or a question waits for an answer.
+    pub running: bool,
     /// The agents that run, under their finished ancestors when those are known.
     pub agents: Vec<AgentView>,
     pub model: Option<String>,
@@ -727,6 +742,11 @@ impl Session {
                 .ended
                 .as_ref()
                 .map_or(info.last_hello_ms, |e| e.at_ms.max(info.last_hello_ms)),
+            active_ms: info.active_ms.unwrap_or(info.last_hello_ms),
+            running: info.ended.is_none()
+                && (info.busy
+                    || !self.open.is_empty()
+                    || self.agent_busy.values().any(|busy| *busy)),
             agents,
             model: info.model.clone(),
             context: info.context.clone(),
@@ -1246,6 +1266,54 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_stamps_the_session_and_a_question_or_an_agent_makes_it_run() {
+        let mut board = HubBoard::default();
+        let state = SessionState {
+            info: info("s1"),
+            agents: Vec::new(),
+            rows: Vec::new(),
+            questions: Vec::new(),
+            notifications: Vec::new(),
+        };
+        board.apply(&snapshot(vec![state]));
+        let v = &board.views(&HUB)[0];
+        assert_eq!((v.active_ms, v.running), (20, false));
+
+        let turn = |busy: bool, agent: Option<&str>, at_ms: Option<u64>| {
+            event(Event::Turn {
+                session_id: "s1".into(),
+                agent_id: agent.map(str::to_string),
+                busy,
+                reason: None,
+                at_ms,
+            })
+        };
+        board.apply(&turn(true, None, Some(500)));
+        let v = &board.views(&HUB)[0];
+        assert_eq!((v.active_ms, v.running), (500, true));
+        board.apply(&turn(false, None, Some(600)));
+        let v = &board.views(&HUB)[0];
+        assert_eq!((v.active_ms, v.running), (600, false));
+        board.apply(&turn(false, None, None));
+        assert_eq!(board.views(&HUB)[0].active_ms, 600);
+
+        board.apply(&event(Event::SessionUpdated(info("s1"))));
+        assert_eq!(board.views(&HUB)[0].active_ms, 600);
+
+        board.apply(&event(Event::QuestionOpened(question("q1"))));
+        assert!(board.views(&HUB)[0].running);
+        board.apply(&closed("q1", QuestionOutcome::Gone));
+        assert!(!board.views(&HUB)[0].running);
+
+        board.apply(&event(Event::AgentUpdated {
+            session_id: "s1".into(),
+            agent: agent("a1", None, 30, None),
+        }));
+        board.apply(&turn(true, Some("a1"), Some(700)));
+        assert!(board.views(&HUB)[0].running);
+    }
+
+    #[test]
     fn snapshot_then_events() {
         let mut board = HubBoard::default();
         let state = SessionState {
@@ -1275,6 +1343,7 @@ mod tests {
             })
         ));
         assert!(board.views(&HUB)[0].busy);
+        assert!(board.views(&HUB)[0].running);
         // The same state again changes nothing.
         assert!(!shown(
             &mut board,
