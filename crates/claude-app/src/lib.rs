@@ -386,6 +386,7 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init());
     builder
         .plugin(keepalive::init())
+        .plugin(dictation::init())
         .plugin(notifier::init())
         .manage(PendingLink::default())
         .setup(|app| {
@@ -502,6 +503,9 @@ pub fn run() {
             dictation::dictation_download,
             dictation::dictation_cancel,
             dictation::dictation_delete,
+            dictation::dictation_start,
+            dictation::dictation_stop,
+            dictation::dictation_cancel_recording,
         ])
         .run(tauri::generate_context!())
         .expect("the Tauri app failed to start");

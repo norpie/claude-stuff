@@ -1,6 +1,7 @@
-//! The speech model for dictation: downloaded on request into the app's private storage, kept
+//! Dictation: the speech model, downloaded on request into the app's private storage, kept
 //! there, and deleted on request. Android is the only place the model is used, so `available` is
-//! true only there.
+//! true only there. `DictationPlugin` in `gen/android` records the microphone and runs the model;
+//! [`start`], [`stop`] and [`cancel_recording`] drive it.
 //!
 //! The state is read from disk: a file is installed when it sits at its final name with its
 //! size, and a download in progress is the `.part` files' lengths. A download resumes from them.
@@ -15,10 +16,16 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Emitter, Runtime, State};
+
+use crate::keepalive::log;
 
 /// Progress goes to the page no more often than this.
 const EMIT_EVERY: Duration = Duration::from_millis(250);
+
+/// How long [`Dictation::delete`] waits for the download thread to stop.
+const DELETE_WAIT: Duration = Duration::from_secs(2);
 
 const CHUNK: usize = 64 * 1024;
 
@@ -182,8 +189,18 @@ impl Dictation {
             })
         };
         if let Some(handle) = handle {
-            let _ = handle.join();
+            // A read stalled on a dead connection can't see the cancel; don't wait for it.
+            let start = Instant::now();
+            while !handle.is_finished() && start.elapsed() < DELETE_WAIT {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if handle.is_finished() {
+                let _ = handle.join();
+            } else {
+                log("dictation: the download didn't stop in time, removing its files anyway");
+            }
         }
+        self.0.lock().running = None;
         let removed = match fs::remove_dir_all(&self.0.dir) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 Err(format!("couldn't remove the speech model: {e}"))
@@ -231,15 +248,28 @@ impl Inner {
     }
 
     /// The download thread: each missing file in turn, then the state is settled.
-    fn run(&self, cancel: &AtomicBool) {
+    fn run(&self, cancel: &Arc<AtomicBool>) {
         let result = self.fetch_all(cancel);
+        let cancelled = cancel.load(Ordering::Relaxed);
         let mut state = self.lock();
-        if let Err(Stop::Failed(message)) = result {
+        if let Err(Stop::Failed(message)) = result
+            && !cancelled
+        {
             state.error = Some(message);
         }
-        state.running = None;
+        // A delete that gave up waiting has already cleared this download, and a new one may be
+        // running by now.
+        let ours = state
+            .running
+            .as_ref()
+            .is_some_and(|r| Arc::ptr_eq(&r.cancel, cancel));
+        if ours {
+            state.running = None;
+        }
         drop(state);
-        self.emit_status();
+        if ours {
+            self.emit_status();
+        }
     }
 
     fn fetch_all(&self, cancel: &AtomicBool) -> Result<(), Stop> {
@@ -252,6 +282,9 @@ impl Inner {
             .into();
         let mut last_emit = Instant::now();
         for file in &self.model.files {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Stop::Cancelled);
+            }
             if len(&self.dir.join(&file.name)) == Some(file.size) {
                 continue;
             }
@@ -296,6 +329,11 @@ impl Inner {
                 request = request.header("Range", format!("bytes={have}-"));
             }
             let response = request.call().map_err(|e| download_failed(&e))?;
+            log(&format!(
+                "dictation: {} from byte {have}: response {}",
+                file.name,
+                response.status()
+            ));
             let mut out = if have > 0 && response.status() == 206 {
                 OpenOptions::new().append(true).open(&part)
             } else {
@@ -322,6 +360,9 @@ impl Inner {
                 }
             }
             out.flush().map_err(write_failed)?;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Stop::Cancelled);
         }
 
         let size = len(&part).unwrap_or(0);
@@ -385,13 +426,138 @@ pub fn dictation_cancel(dictation: State<'_, Dictation>) {
     dictation.cancel();
 }
 
-/// Removes the model; waits for a running download to stop first.
+/// Removes the model; frees the recognizer and waits for a running download to stop first.
 #[tauri::command]
-pub async fn dictation_delete(dictation: State<'_, Dictation>) -> Result<(), String> {
+pub async fn dictation_delete(
+    app: tauri::AppHandle,
+    dictation: State<'_, Dictation>,
+) -> Result<(), String> {
+    release(&app).await;
     let dictation = dictation.inner().clone();
     tauri::async_runtime::spawn_blocking(move || dictation.delete())
         .await
         .map_err(|e| format!("{e}"))?
+}
+
+/// Starts recording, asking for the microphone first if needed. A refusal comes back as the
+/// words to show.
+#[tauri::command]
+pub async fn dictation_start(
+    app: tauri::AppHandle,
+    dictation: State<'_, Dictation>,
+) -> Result<(), String> {
+    let dir = dictation.dir().to_string_lossy().into_owned();
+    start(&app, &dir).await
+}
+
+/// Ends the recording and returns what was said.
+#[tauri::command]
+pub async fn dictation_stop(app: tauri::AppHandle) -> Result<String, String> {
+    stop(&app).await
+}
+
+/// Drops the recording without transcribing it.
+#[tauri::command]
+pub async fn dictation_cancel_recording(app: tauri::AppHandle) -> Result<(), String> {
+    cancel_recording(&app).await
+}
+
+pub fn init<R: Runtime>() -> TauriPlugin<R> {
+    Builder::new("dictation")
+        .setup(|app, api| {
+            #[cfg(target_os = "android")]
+            android::setup(app, api)?;
+            #[cfg(not(target_os = "android"))]
+            let _ = (app, api);
+            Ok(())
+        })
+        .build()
+}
+
+#[cfg(not(target_os = "android"))]
+const ONLY_ANDROID: &str = "dictation works only on Android";
+
+pub async fn start<R: Runtime>(app: &tauri::AppHandle<R>, model_dir: &str) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return android::call::<_, ()>(app, "start", serde_json::json!({ "modelDir": model_dir }))
+        .await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, model_dir);
+        Err(ONLY_ANDROID.into())
+    }
+}
+
+pub async fn stop<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    return android::call::<_, android::Text>(app, "stop", serde_json::json!({}))
+        .await
+        .map(|t| t.text);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Err(ONLY_ANDROID.into())
+    }
+}
+
+pub async fn cancel_recording<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return android::call::<_, ()>(app, "cancel", serde_json::json!({})).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Err(ONLY_ANDROID.into())
+    }
+}
+
+/// Frees the recognizer; nothing to do where there is none.
+pub async fn release<R: Runtime>(app: &tauri::AppHandle<R>) {
+    #[cfg(target_os = "android")]
+    if let Err(e) = android::call::<_, ()>(app, "release", serde_json::json!({})).await {
+        log(&format!("dictation: release failed: {e}"));
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = app;
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    use serde::Deserialize;
+    use serde::de::DeserializeOwned;
+    use tauri::plugin::{PluginApi, PluginHandle};
+    use tauri::{AppHandle, Manager, Runtime};
+
+    struct Bridge<R: Runtime>(PluginHandle<R>);
+
+    #[derive(Deserialize)]
+    pub struct Text {
+        pub text: String,
+    }
+
+    pub fn setup<R: Runtime>(
+        app: &AppHandle<R>,
+        api: PluginApi<R, ()>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let handle = api.register_android_plugin("local.claude.app", "DictationPlugin")?;
+        app.manage(Bridge(handle));
+        Ok(())
+    }
+
+    /// Runs a plugin command; the error is the plugin's message as it rejected.
+    pub async fn call<R: Runtime, T: DeserializeOwned + Send + 'static>(
+        app: &AppHandle<R>,
+        command: &str,
+        args: serde_json::Value,
+    ) -> Result<T, String> {
+        let bridge = app
+            .try_state::<Bridge<R>>()
+            .ok_or("dictation isn't running")?;
+        bridge
+            .0
+            .run_mobile_plugin_async::<T>(command, args)
+            .await
+            .map_err(|e| e.to_string())
+    }
 }
 
 /// The app's download: its status goes to the page as `dictation` events.
@@ -691,6 +857,36 @@ mod tests {
         assert!(!status.installed);
         assert_eq!(status.bytes_done, 0);
         d.delete().unwrap();
+    }
+
+    #[test]
+    fn delete_does_not_wait_for_a_stalled_read() {
+        let f = fixture();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    let mut out = stream;
+                    let _ = out.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 102400\r\n\r\nabc");
+                    std::thread::sleep(Duration::from_secs(8));
+                });
+            }
+        });
+        let d = f.dictation(f.model(&base_url));
+        d.download();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(d.status().downloading);
+        let start = Instant::now();
+        d.delete().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(4));
+        let status = d.status();
+        assert!(!status.downloading && status.error.is_none() && !d.dir().exists());
     }
 
     #[test]
