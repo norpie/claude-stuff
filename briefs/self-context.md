@@ -1,0 +1,55 @@
+# Brief: let a session see its own context size, and nudge the lead to compact
+
+Role: worker. Branch: `worktree-self-context` from `main`. Files it may touch: `plugins/self-compact/`
+(`hooks/register.ts`, `hooks/hooks.json`, `.claude-plugin/plugin.json`, a README if it needs one), this brief.
+
+## The symptom
+
+A model in Claude Code doesn't know how large its own context is: the status line shows it to the user, not
+to the model. The usage week (`reflections/2026-12-09-usage-week.md`, "The leads' context") found that calls
+past 150k cost 1.7–3.8× one under 100k, and leads spent 5.2% of the week past 150k. Leads compact
+themselves often (58 of 64 compactions, the `compact` tool of this plugin), but only when they think of it.
+The user's decision (12-09): the lead compacts at the next natural break once past about 150k, and the
+model needs to know its size for that.
+
+What has to exist:
+1. A tool in this plugin, `context`, that returns the caller's context: tokens held now, the model's window,
+   and the point where auto-compaction fires. For the main session these come from `$.session.usage()` and
+   its `summary` breakdown. For a subagent calling it, its own figure from `$.agent.list()`'s `tokenCount`, if
+   the `tool.run` event says which agent called (check; if it doesn't, the tool says it only knows the main
+   session's).
+2. A nudge for the main session only: after a turn in which the context passes 150,000 tokens, the model
+   gets one short note on its next turn ("context is at N k; compact at the next natural break, not mid-step
+   or while waiting on the user"), repeated only after each further 50k, and reset by a compaction. The
+   threshold should be easy to change in one place. Subagents get no nudge (they reach 150k in a median 7–11
+   minutes, so a nudge there would interrupt their first work).
+
+## The evidence
+
+- `plugins/self-compact/hooks/register.ts`: the existing `compact` tool, registered on `session.start` with
+  `$.tool.register`, run on `tool.run`, and the compaction on `turn.complete` (main session only:
+  `e.agentId !== undefined` returns early).
+- `briefs/done/polish-agents.md`, Findings "Where the figures come from": a probe mod logged
+  `$.session.usage()` (`context.tokens`, `context.window`), `$.session.usage({ breakdown: 'summary' })`
+  (`autoCompactThreshold`, `rawMaxTokens`) and `$.agent.list()` (`tokenCount`, `contextWindowSize`), with the
+  meaning of each checked against the API's usage. The hub mod uses the same calls (`plugins/hub/hooks/`).
+- The mod API's types: ask Claude Code's installed package or the hub plugin's build where they are; don't
+  search the filesystem from `/` (`claude-config/CLAUDE.md`, "Finding files").
+- How a mod adds text to the model's next turn is for you to find (`$.session.append`, a tool result, a hook's
+  additional context); `briefs/done/polish-agents2.md` notes what `$.session.append` reaches.
+
+## What a good answer looks like
+
+- In a throwaway `claude -p` session (a cheap model is fine; `--plugin-dir` or however the probe in
+  `polish-agents.md` loaded its mod), the `context` tool's figures match `$.session.usage()`, and a subagent
+  calling it gets its own or the stated limit.
+- The nudge shown once when a test session passes a threshold lowered for the test, again after the next
+  step, and not after a compaction. Show the note's text as the model received it, from the transcript.
+- A plugin the workflow runs is committed on a branch and used once for real before it reaches `main`
+  (`workflow/RULES.md`): the run above is that use. Never load it into the user's running sessions, hubs or
+  tmux. Stop everything you started before reporting.
+- Findings and the commits in this brief.
+
+## Steps
+
+## Findings
