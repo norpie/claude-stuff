@@ -44,8 +44,8 @@ function agentState(a) {
 }
 
 // The agent tree; with `open`, each agent is a button that opens its transcript.
-function agentList(agents, hidden, open) {
-  if (!agents.length && !hidden) return null;
+function agentList(agents, open) {
+  if (!agents.length) return null;
   return h("ul", { class: "agents" },
     agents.map((a) => {
       const failed = !a.running && a.status !== "completed";
@@ -58,9 +58,8 @@ function agentList(agents, hidden, open) {
         h("span", { class: "a-state" }, agentState(a)),
         open ? h("span", { class: "chev" }, "›") : null);
       return h("li", { class: `agent ${a.running ? "running" : "done"} ${a.busy ? "busy" : ""} ${failed ? "failed" : ""}` },
-        line, agentList(a.children, 0, open));
-    }),
-    hidden ? h("li", { class: "a-more" }, `${hidden} earlier finished`) : null);
+        line, agentList(a.children, open));
+    }));
 }
 
 function questionsOf(s) {
@@ -84,7 +83,7 @@ function sessionCard(s) {
     s.name ? h("div", { class: "s-name" }, s.name) : null,
     h("div", { class: "s-meta" }, meta.join(" · "),
       asks ? h("span", { class: "s-asks" }, asks === 1 ? "1 question" : `${asks} questions`) : null),
-    agentList(s.agents, s.finished_hidden));
+    agentList(s.agents));
 }
 
 function renderInbox() {

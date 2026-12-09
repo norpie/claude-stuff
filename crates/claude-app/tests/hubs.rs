@@ -145,7 +145,10 @@ async fn pair_see_sessions_and_reconnect() {
     )
     .await;
     wait_for(&hubs, "the agent to finish", |v| {
-        v.sessions.len() == 1 && !v.sessions[0].busy && !v.sessions[0].agents[0].running
+        v.sessions.len() == 1
+            && !v.sessions[0].busy
+            && v.sessions[0].agents.is_empty()
+            && !v.sessions[0].tree[0].running
     })
     .await;
 

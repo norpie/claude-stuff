@@ -138,7 +138,6 @@ textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--acce
 .agent.done > .a-line .a-desc { color: var(--ink-3); }
 .agent.failed > .a-line .a-state { color: var(--crit); }
 .agent.busy > .a-line .a-state { color: var(--accent); }
-.a-more { font-size: 12px; color: var(--ink-3); }
 
 .earlier { margin-top: 10px; }
 .earlier summary { color: var(--ink-3); font-size: 13px; padding: 8px 0 4px; border-top: 1px solid var(--rule); list-style: none; }

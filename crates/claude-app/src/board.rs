@@ -12,9 +12,6 @@ use serde::Serialize;
 use crate::commands::Commands;
 use crate::transcript::{self, Conversation, Item, Older, PageOutcome, Sent, Settled};
 
-/// How many finished agents a session keeps on show, besides the running ones.
-const FINISHED_SHOWN: usize = 3;
-
 #[derive(Debug, Clone)]
 struct Session {
     info: SessionInfo,
@@ -676,9 +673,8 @@ pub struct SessionView {
     pub first_seen_ms: u64,
     /// When it ended or was last heard from, for ordering the ones no longer running.
     pub last_ms: u64,
+    /// The agents that run, under their finished ancestors when those are known.
     pub agents: Vec<AgentView>,
-    /// Finished agents not on show.
-    pub finished_hidden: usize,
     pub model: Option<String>,
     /// The main conversation's context.
     pub context: Option<ContextInfo>,
@@ -712,8 +708,8 @@ pub struct AgentView {
 impl Session {
     fn view(&self, hub: &HubKey<'_>) -> SessionView {
         let info = &self.info;
-        let (agents, finished_hidden) = self.agent_tree(Some(FINISHED_SHOWN));
-        let (tree, _) = self.agent_tree(None);
+        let agents = self.agent_tree(true);
+        let tree = self.agent_tree(false);
         SessionView {
             hub_id: hub.hub_id.to_string(),
             session_id: info.session_id.clone(),
@@ -732,7 +728,6 @@ impl Session {
                 .as_ref()
                 .map_or(info.last_hello_ms, |e| e.at_ms.max(info.last_hello_ms)),
             agents,
-            finished_hidden,
             model: info.model.clone(),
             context: info.context.clone(),
             tree,
@@ -742,19 +737,32 @@ impl Session {
         }
     }
 
-    /// Running agents and the last `limit` finished (all of them for `None`), each under its
-    /// parent when the parent is on show too. An agent whose parent isn't known or shown sits at
-    /// the top.
-    fn agent_tree(&self, limit: Option<usize>) -> (Vec<AgentView>, usize) {
-        let mut done: Vec<&Agent> = self.agents.values().filter(|a| finished(a)).collect();
-        done.sort_by_key(|a| std::cmp::Reverse(a.ended_ms));
-        let take = limit.unwrap_or(usize::MAX);
-        let hidden = done.len().saturating_sub(take);
+    /// The session's agents, each under its parent when the parent is on show too; an agent whose
+    /// parent isn't known or shown sits at the top. With `running_only`, an agent is on show only
+    /// while it or one of its agents runs.
+    fn agent_tree(&self, running_only: bool) -> Vec<AgentView> {
+        let mut keep: BTreeSet<&str> = BTreeSet::new();
+        for a in self
+            .agents
+            .values()
+            .filter(|a| !running_only || !finished(a))
+        {
+            let mut at = Some(a);
+            while let Some(agent) = at {
+                if !keep.insert(agent.info.id.as_str()) {
+                    break;
+                }
+                at = agent
+                    .info
+                    .parent_id
+                    .as_deref()
+                    .and_then(|p| self.agents.get(p));
+            }
+        }
         let mut shown: Vec<&Agent> = self
             .agents
             .values()
-            .filter(|a| !finished(a))
-            .chain(done.into_iter().take(take))
+            .filter(|a| keep.contains(a.info.id.as_str()))
             .collect();
         shown.sort_by_key(|a| (a.info.started_ms.unwrap_or(a.first_seen_ms), &a.info.id));
 
@@ -785,7 +793,7 @@ impl Session {
                 tree.push(self.agent_view(a, &children, &mut seen));
             }
         }
-        (tree, hidden)
+        tree
     }
 
     fn agent_view<'a>(
@@ -1283,7 +1291,9 @@ mod tests {
                 agent: agent("a1", None, 30, Some(40)),
             })
         ));
-        let a = &board.views(&HUB)[0].agents[0];
+        let v = &board.views(&HUB)[0];
+        assert!(v.agents.is_empty());
+        let a = &v.tree[0];
         assert!(!a.running);
         assert_eq!(a.status, "completed");
 
@@ -1368,7 +1378,7 @@ mod tests {
     }
 
     #[test]
-    fn agents_nest_under_their_parent_and_old_ones_fold() {
+    fn the_card_keeps_running_agents_under_their_parents() {
         let mut board = HubBoard::default();
         let state = SessionState {
             info: info("s1"),
@@ -1387,13 +1397,13 @@ mod tests {
         };
         board.apply(&snapshot(vec![state]));
         let v = &board.views(&HUB)[0];
-        // Shown: the running p, c1, orphan and the last three finished (c2, old3, old2).
-        assert_eq!(v.finished_hidden, 1);
+        // Finished agents leave the card: c2 under the running p, and old1 to old3 beside it.
         let top: Vec<&str> = v.agents.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(top, ["old2", "old3", "p", "orphan"]);
+        assert_eq!(top, ["p", "orphan"]);
         let p = v.agents.iter().find(|a| a.id == "p").unwrap();
         let kids: Vec<&str> = p.children.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(kids, ["c1", "c2"]);
+        assert_eq!(kids, ["c1"]);
+        assert_eq!(v.tree.len(), 5);
 
         board.apply(&event(Event::Turn {
             session_id: "s1".into(),
@@ -1450,7 +1460,6 @@ mod tests {
         assert_eq!(v.context.as_ref().unwrap().tokens, 90_000);
 
         let ids = |list: &[AgentView]| list.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
-        assert_eq!(v.finished_hidden, 2);
         assert_eq!(ids(&v.tree), ["old1", "old2", "old3", "p"]);
         let p = v.tree.iter().find(|a| a.id == "p").unwrap();
         assert_eq!(ids(&p.children), ["c"]);
@@ -1463,9 +1472,9 @@ mod tests {
         assert_eq!(deep.usage.as_ref().unwrap().output, 77);
         assert_eq!((deep.started_ms, deep.ended_ms), (12, Some(30)));
 
-        // The card keeps the three latest-ended finished agents (deep, c, old3) and the running p.
-        assert_eq!(ids(&v.agents), ["old3", "p"]);
-        assert_eq!(v.agents[1].children[0].children[0].id, "deep");
+        // The card has the running p alone: c and deep are done.
+        assert_eq!(ids(&v.agents), ["p"]);
+        assert!(v.agents[0].children.is_empty());
     }
 
     #[test]
@@ -1532,9 +1541,9 @@ mod tests {
         let w = v.tree.iter().find(|a| a.id == "w").unwrap();
         assert!(w.running && w.busy);
         assert_eq!((w.status.as_str(), w.ended_ms), ("waiting", None));
-        // It isn't counted among the finished agents the card folds.
-        assert_eq!(v.finished_hidden, 1);
-        assert!(v.agents.iter().any(|a| a.id == "w"));
+        // It stays on the card, where finished agents don't.
+        let card: Vec<&str> = v.agents.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(card, ["w"]);
 
         let mut done = agent("w", None, 10, Some(20));
         done.report_status = Some("completed".into());
@@ -1546,6 +1555,51 @@ mod tests {
         let w = v.tree.iter().find(|a| a.id == "w").unwrap();
         assert!(!w.running);
         assert_eq!((w.status.as_str(), w.ended_ms), ("completed", Some(20)));
+        assert!(v.agents.is_empty());
+    }
+
+    #[test]
+    fn a_running_agent_keeps_its_finished_ancestors_on_the_card() {
+        let mut board = HubBoard::default();
+        let state = SessionState {
+            info: info("s1"),
+            agents: vec![
+                agent("worker", None, 10, Some(40)),
+                agent("coder", Some("worker"), 11, Some(30)),
+                agent("explore", Some("coder"), 12, None),
+                agent("sibling", Some("worker"), 13, Some(20)),
+                agent("loop", Some("loop2"), 14, None),
+                agent("loop2", Some("loop"), 15, Some(16)),
+            ],
+            rows: Vec::new(),
+            questions: Vec::new(),
+            notifications: Vec::new(),
+        };
+        board.apply(&snapshot(vec![state]));
+        let v = &board.views(&HUB)[0];
+        let ids = |list: &[AgentView]| list.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        // The running explore keeps the done coder and worker above it; the done sibling goes.
+        // Agents whose parents form a cycle are both kept and placed once.
+        assert_eq!(ids(&v.agents), ["worker", "loop"]);
+        assert_eq!(ids(&v.agents[0].children), ["coder"]);
+        assert_eq!(ids(&v.agents[0].children[0].children), ["explore"]);
+        assert_eq!(ids(&v.agents[1].children), ["loop2"]);
+
+        let mut done = agent("explore", Some("coder"), 12, Some(50));
+        done.report_status = Some("completed".into());
+        board.apply(&event(Event::AgentUpdated {
+            session_id: "s1".into(),
+            agent: done,
+        }));
+        let mut done = agent("loop", Some("loop2"), 14, Some(50));
+        done.report_status = Some("completed".into());
+        board.apply(&event(Event::AgentUpdated {
+            session_id: "s1".into(),
+            agent: done,
+        }));
+        let v = &board.views(&HUB)[0];
+        assert!(v.agents.is_empty());
+        assert_eq!(ids(&v.tree), ["worker", "loop"]);
     }
 
     #[test]
