@@ -73,3 +73,27 @@ What has to exist:
 Two of these steps write code, and step 1 is a probe, so the work stays with me rather than a coder.
 
 ## Findings
+
+### Step 1: the probe (17:47, Claude Code 2.1.332)
+
+A throwaway mod (`/tmp/selfctx/probe`, not committed) in `claude -p --model haiku` sessions in
+`/tmp/selfctx/scratch`, with `self-compact@claude-stuff` and `hub@claude-stuff` off through `--settings`, and
+`/tmp/selfctx/drive.py` feeding stream-json prompts one turn at a time (sent all at once, the second prompt
+is queued into the first turn).
+
+- **`tool.run` names the calling agent**: a subagent's call carries `agentId` (`ab9af8e92718ab508`); the
+  main session's has none. The event's other fields are `tool` and `tool_use_id`.
+- **The figures**: `$.session.usage().context` is `{ tokens, window, percent }` for the main conversation
+  even when a subagent calls (40306 = 2 + 25018 + 15286, the main loop's last request, while the agent's own
+  `tokenCount` was 18475). The `summary` breakdown is at `usage.context.breakdown`: `autoCompactThreshold`
+  317000, `rawMaxTokens` 350000, `autocompactSource` `settings`, `isAutoCompactEnabled`, `model`. `$.agent.list()`
+  gives each running agent's `tokenCount` and `contextWindowSize` (1,000,000 for haiku). So the tool can
+  report a subagent's own tokens and window; its compaction point is the settings estimate the hub uses
+  (`agentCompactAt` in `plugins/hub/hooks/register.ts`).
+- **Reaching the next turn**: `$.session.append({ message: { type: 'user', content: [text] } })` from the
+  main `turn.complete` (after `next`) is stored as an `isMeta` user row and held (`plugin_note` attachment,
+  `heldContent`); with the next prompt it is sent beside it, as the API request shows:
+  `<system-reminder>\nNote from the selfctx-probe plugin, not from the user:\nPROBE-NOTE-A appended at
+  turn.complete\n</system-reminder>` before the prompt's text. The model quoted it. The same append at
+  `turn.start` also arrives, in that turn. Returning a changed `text` from `turn.start` does nothing (the
+  model saw no note). The nudge uses the append at `turn.complete`.
