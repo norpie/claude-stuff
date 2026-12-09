@@ -183,3 +183,35 @@ Build route:
   both; left at the default. The Rust library is byte-identical to `main`'s.
 - Neither stop condition holds (30 s in 3–4 s; nothing large committed), so the feature goes ahead without
   asking the lead.
+
+### On the Note20 (12-09 20:17–20:23), step 4's APK (48.97 MB)
+
+A temporary hub (`target/debug/claude-hub serve` on :47950, state in `/tmp/dict-hub`, machine `dict-test`)
+with one fake session: `/mod/hello` and `/mod/events` by curl over the mod socket, and a curl loop on
+`/mod/poll` to keep it live. Paired by paste; the Samsung keyboard put a space after `?` in the payload
+(`unsupported pairing payload version`), so the payload went in as `pair?&v=1&...`.
+
+- **Download**: Download showed "Downloading the speech model: 145 MB of 661 MB" with a bar and Cancel
+  (about 25 MB/s here). Cancel at 258 MB: "Resume (258 MB so far)". Resume, then the app force-stopped
+  mid-download at 354 MB, reopened: "Resume (354 MB so far)". Resume finished: "Installed, 661 MB". Log:
+  `encoder.int8.onnx from byte 0: 200`, `from byte 258053051: 206`, `from byte 354010558: 206`, then the
+  small files `200`: the `Range` survives Hugging Face's redirect to its CDN, and the hash over the resumed
+  parts passed.
+- **Permission**: the first mic tap showed Android's "Allow Code Remote to record audio?". Don't allow: the
+  toast "Microphone access was refused: allow it in Android's settings for Claude" and the button back to
+  idle. The app is called "Code Remote" on Android, so the text now says that (5c36e89). A second tap asked
+  again; "While using the app" granted it.
+- **The real mic**: recording showed the red stop square and Android's green mic dot; 5 s of a quiet room,
+  stopped: "recognizer loaded in 2681 ms", "5 s decoded in 518 ms", nothing inserted (silence). Nobody
+  spoke: no sound source was at hand that wouldn't play into the user's room.
+- **Dictating a sentence** (the test path, `dictation-test.wav` in the app's external files dir): with
+  "Note:" typed in the composer, 10 s of the LibriVox clip gave "Note: four, the Commander five, Method and
+  Discipline The moral law causes the people to be in complete accord with their ruler," in the composer,
+  spaced after the colon, the spinner on the mic while it decoded; "10 s decoded in 908 ms". The 30 s
+  clip: "30 s decoded in 3225 ms" (the model already loaded).
+- **Delete**: Delete, then "Delete the model" (with Cancel): the card back to "Speech model (...), 661 MB,
+  kept on this phone" and Download; the session's composer without the mic button.
+- Cleanup: the composer emptied (nothing sent), the test hub removed in the app and stopped by PID with its
+  poll loop, `/data/local/tmp/dict` and the test clip deleted. `RECORD_AUDIO` set back to not granted with
+  its user-set flags cleared, as before the run (revoking it restarted the app). The Note20's screen timeout
+  (600000 ms) was read, not changed. The Note20 keeps step 4's APK installed.
