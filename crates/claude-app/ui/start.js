@@ -52,7 +52,7 @@ const NewSession = (() => {
     route();
   }
   function replace(hash) {
-    history.replaceState({ depth: depth() }, "", hash);
+    history.replaceState({ ...history.state, depth: depth() }, "", hash);
     route();
   }
 
@@ -528,7 +528,7 @@ const NewSession = (() => {
     const id = await invoke("start_session", {
       hubId: hub, root: opts.roots[at.index], path: at.path, model: opts.default_model ?? null, agent: null,
     });
-    history.replaceState({ depth: 0 }, "", `#start/${enc(hub)}/${enc(id)}`);
+    history.replaceState({ depth: 0, level: history.state && history.state.level }, "", `#start/${enc(hub)}/${enc(id)}`);
     route();
   }
 

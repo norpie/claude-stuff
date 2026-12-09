@@ -327,9 +327,9 @@ function levelOf(hash) {
   return t ? (t.key.agent_id ? 2 : 0) : -1;
 }
 
-// Entries above home in the current history entry (history.state.depth), so a tap in the side pane can
+// Entries above home in the current history entry (history.state.level), so a tap in the side pane can
 // unwind to home before it opens something.
-let depth = 0;
+let level = 0;
 
 function go(target) {
   const here = location.hash;
@@ -338,13 +338,13 @@ function go(target) {
   if (from < 0 || to < 0) { location.hash = target; return; }
   const chain = (history.state && history.state.chain) || [];
   if (to > from) {
-    history.pushState({ chain: [...chain, here], depth: depth + 1 }, "", target);
+    history.pushState({ chain: [...chain, here], level: level + 1 }, "", target);
   } else if (to < from) {
     const at = chain.map(baseHash).lastIndexOf(baseHash(target));
     if (at >= 0) { history.go(at - chain.length); return; }
-    history.replaceState({ chain, depth }, "", target);
+    history.replaceState({ chain, level }, "", target);
   } else {
-    history.replaceState({ chain, depth }, "", target);
+    history.replaceState({ chain, level }, "", target);
   }
   route();
 }
@@ -364,12 +364,12 @@ function route() {
   }
   const atHome = hash === "" || hash === "#";
   if (atHome) {
-    depth = 0;
-  } else if (history.state && typeof history.state.depth === "number") {
-    depth = history.state.depth;
+    level = 0;
+  } else if (history.state && typeof history.state.level === "number") {
+    level = history.state.level;
   } else {
-    depth += 1;
-    history.replaceState({ ...(history.state || {}), depth }, "");
+    level += 1;
+    history.replaceState({ ...(history.state || {}), level }, "");
   }
   const transcript = Transcript.parse(hash);
   NewSession.routed(hash);
@@ -401,8 +401,8 @@ function route() {
 
 // A link from a notification opens over home, so back goes home whatever was on screen.
 function openFromLink(target) {
-  if (location.hash !== "" && location.hash !== "#") history.replaceState({ depth: 0 }, "", location.pathname);
-  depth = 0;
+  if (location.hash !== "" && location.hash !== "#") history.replaceState({ level: 0 }, "", location.pathname);
+  level = 0;
   location.hash = target;
 }
 
@@ -411,7 +411,7 @@ function takeLink(link) {
   try { url = new URL(link); } catch { return; }
   if (url.protocol === "claude-app:" && url.hostname === "home") {
     if (location.hash !== "" && location.hash !== "#") {
-      history.replaceState({ depth: 0 }, "", location.pathname);
+      history.replaceState({ level: 0 }, "", location.pathname);
       route();
     }
     return;
@@ -531,9 +531,9 @@ $("home").addEventListener("click", () => {
 }, true);
 
 function fromSideThen(open) {
-  if (fromSide && depth > 0) {
+  if (fromSide && level > 0) {
     afterHome = open;
-    history.go(-depth);
+    history.go(-level);
   } else {
     open();
   }
@@ -544,14 +544,14 @@ window.addEventListener("hashchange", () => {
     const open = afterHome;
     afterHome = null;
     if (location.hash === "" || location.hash === "#") {
-      depth = 0;
+      level = 0;
       open();
       return;
     }
-  } else if (fromSide && depth > 0 && !(history.state && typeof history.state.depth === "number")) {
+  } else if (fromSide && level > 0 && !(history.state && typeof history.state.level === "number")) {
     const target = location.hash;
     afterHome = () => { location.hash = target; };
-    history.go(-(depth + 1));
+    history.go(-(level + 1));
     return;
   }
   route();
