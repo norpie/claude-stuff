@@ -114,3 +114,14 @@ Read-only jobs; their scratch output is in `/tmp/usage-result/` and `/tmp/usage-
   Leads already get 1 h on the plan; subagents wrote 86.6M tokens at 5 m and none at 1 h in three days. Writes
   at 1 h cost 2× input against 1.25×, so all subagents at 1 h would add about 6% of a week to save 3.5%; only
   agents that idle 5–60 minutes gain.
+
+### How fast agents reach 150k (16:43; `ctx.py`, `fill.py`, `out.py`)
+
+167 of 321 subagent runs reached 150k context, at a median of 9 minutes and about 50 calls (31% of their run
+time), starting from 15–20k. Investigators: 7 minutes, 40 calls; 20.1 of their 22.7% came after 150k, and 81 of
+645 edits and 14 of 297 commits before it. Workers: 10 minutes; 16.3 of 29.1% after, 248 of 780 commits
+before. Coders: 11 minutes; 104 of 206 commits before. So a handoff at 150k would stop most runs before their
+first result. The climb is steady, about 2.5k a call: up to 150k, a run's context is roughly its own output
+(35–53k tokens) and tool output (35–49k), and Bash output is 64–86% of the tool output (log and file reads
+through grep, cat, tail and sed). Investigators also read briefs: tandem's `FRAMEGEN-GHOST-2.md` is 191k
+characters (about 48k tokens), `SCRAMBLE.md` 67k, `ROUTE-GLITCH.md` 62k.
