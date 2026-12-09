@@ -165,3 +165,14 @@ to 45 minutes stays inside the lead's 1-hour cache. The rewrite after a gap was 
 subagent spend a day. A 1-hour cache for subagents writes at 2× instead of 1.25×: over this week workers
 would break even (5.79% of writes at 5 minutes against 5.75% at 1 hour), and investigators (3.16 against 3.74),
 coders and the rest would pay more. Not worth setting for any agent type.
+
+### The leads' context (17:33; `lead.py`)
+
+Leads were 12.4% of the week. Per call, in thousandths of the week: 1.2 under 100k, 1.6 at 100–150k, 2.1 at
+150–200k, 2.7 at 200–300k, 3.6 at 300–400k, 4.6 past 400k. Calls past 150k: 2,006 of 7,348, costing 5.2%.
+Compactions: 53 of 56 were the lead's own (`compact` or `/compact`), at a median 116k, leaving a median 34k.
+The tandem lead's 13 compactions were 12 of its own over several nights; its cost is its length, not
+the compactions. The auto-compaction window is 350k, and 500k for Opus (`modelSettings` in
+`~/.claude/settings.json`), so a lead on Opus that doesn't compact itself reaches 400k+ (the tuidom lead,
+465k, once). Holding every lead under about 150k would have cost about 2.5% instead of 5.2%, less the
+compactions themselves.
