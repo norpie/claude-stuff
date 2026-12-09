@@ -97,7 +97,7 @@ class DictationPlugin(private val activity: Activity) : Plugin(activity) {
     if (getPermissionState(MIC) == PermissionState.GRANTED) {
       begin(invoke)
     } else {
-      invoke.reject("Microphone access was refused: allow it in Android's settings for Claude")
+      invoke.reject("Microphone access was refused: allow it in Android's settings for Code Remote")
     }
   }
 
