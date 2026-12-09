@@ -248,6 +248,14 @@
     `oneshot`s); re-exports `claude_transcript::starts` (`Want`, `Starts`, `StartView`).
   - `src/hubs.rs` also has `markdown_html` (Markdown to HTML for the page; raw HTML shown as text, links and images reduced to their text).
   - `slash`, `transcript`, `commands`, `queue`, `usage` and `git` are re-exported from `claude-transcript` (`pub use` in `lib.rs`).
+  - `src/dictation.rs`: dictation (milestone `dictation`): the Parakeet TDT 0.6B v2 int8 model (`Model::parakeet`,
+    each file's size and SHA-256) downloaded on request into `<data>/dictation/`, resumed from its `.part`
+    files, checked, deleted; the state read from disk (`Status`, `available` only on Android) and sent as the
+    `dictation` event; the `dictation_*` commands, and `start`/`stop`/`cancel_recording` driving
+    `DictationPlugin.kt` (`gen/android/...`: `AudioRecord` at 16 kHz, sherpa-onnx's `OfflineRecognizer`, the
+    model loaded while recording and kept 2 minutes). `ui/dictation.js` the shared state and where the text
+    goes (`tests/dictation.test.mjs`); the Dictation card in `settings.js` and the composer's mic button in
+    `transcript.js`.
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
     the default network, and the logcat lines (tag `claude-app`).
@@ -610,7 +618,7 @@
     answer.
   - `src/install.rs`: merging the hooks (`ENTRIES`) into Claude Code's `settings.json` and registering the MCP
     server.
-- `nix/android-shell.nix`: `nix develop .#android`, the SDK, NDK, JDK and Rust Android targets; the SDK
+- `nix/android-shell.nix`: `nix develop .#android`, the SDK, NDK, JDK and Rust Android targets; `SHERPA_ONNX_AAR` (sherpa-onnx's release AAR, pinned by hash; `build.gradle.kts` needs it); the SDK
   versions must match what Gradle asks for. `nix/android-scripts.nix`: `claude-app-apk` (build and sign to
   `target/claude-app.apk`, key in `~/.local/share/claude-app/`) and `claude-app-install` (adb). `gen/android/.../HubService.kt`: the foreground service (`specialUse`) and its
   notification channel `connection`, in a group of its own (`claude.connection`); `KeepAlivePlugin.kt`: the plugin's `start`, `stop`, `setNetworkHandler`,
