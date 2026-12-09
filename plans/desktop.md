@@ -85,6 +85,8 @@ module. An expanded view of `claude-usage`, nothing else.
 
 ## Left open
 
+- Stage 4 (polish from use): moved to `polish`.
+
 ## Log
 
 - 21:31 Brainstorm with the user: decisions 1–8. The lead chose Tauri with a static web frontend (decision 9)
@@ -135,3 +137,4 @@ module. An expanded view of `claude-usage`, nothing else.
   rows. On a refitted copy of 12-08: band 7.07 (= the forecast's elsewhere), models 60.42 + band = 67.50 vs
   67.01 read; previous window 7.5. Shows once the daemon runs this build. Open nit: the light grey is close to
   the unknown-model grey in the hourly strip, where neither is hatched.
+- 2026-12-09 01:50 Closed: the user calls it done; stage 4's polish from use goes to `polish`.

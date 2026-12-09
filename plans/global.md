@@ -66,6 +66,8 @@ learned.
 
 ## Left open
 
+- Stage 4's keyboard half: dropped (the user, 12-09: likely not to continue as a project).
+
 ## Log
 
 - 2026-12-05 00:03 Milestone drafted from the user's agreement to the proposal. `strategist-fallback` added
@@ -103,3 +105,4 @@ learned.
   (dc, Leonida) are not changed here.
 - 2026-12-08 16:20 Stage 5 landed (`briefs/done/global-s5-upkeep.md`): line budgets (`RULES.md` 180, now 167; shared `LEAD.md` 200, now 191), `/reflect` labels proposals shared or project and routes them, `/audit-rules` with `rules.py` (list, search over a repo's session logs), linked at `~/.claude/skills/audit-rules` and checked by `/install-workflow`. The first audit's proposals wait on the user: `pkill -f` came back twice on 12-05; the bare `git stash` and worktree full-paths rules may be redundant with Claude Code's own instructions.
 - 2026-12-08 16:27 The user had all four audit proposals applied: the bare `git stash` and worktree full-paths rules dropped, `pkill -f` names TaskStop for one's own wait loops, times from `date` at writing, and AGENTS.md's note on the patched Claude Code's version.
+- 2026-12-09 01:50 Closed: the user calls it done. Tandem is converted; keyboard isn't and likely won't continue as a project.

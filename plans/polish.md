@@ -1,6 +1,7 @@
 # Plan: `polish`, the app from use (2026-12-04)
 
-PLAN.md's `polish`: what the user wants changed or added in the app after using it, kept as a running list and
+PLAN.md's `polish`: what the user wants changed or added in the app after using it (from 12-09 also the TUI,
+the app's notifications and the desktop usage window, whose milestones closed), kept as a running list and
 worked in batches. Items that need the hub say so.
 
 ## Where it starts
@@ -108,3 +109,4 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-04 19:52 Item 23 landed (`briefs/done/polish-images.md`), checked on the Note20 against a temp hub: the mod and history pages kept only a tool result's text; rows now carry each image's type and size and the app fetches it on demand (about 115 KB, 0–8 ms); `SendUserFile` files are read from disk, sniffed, 10 MB cap; mod 0.9.0. Open: no real `SendUserFile` seen (a crafted transcript instead), an image-only Read row still says `(empty)` when expanded, the backward scan untimed on a large transcript.
 - 2026-12-05 03:20 Items 24 and 25 landed (`briefs/done/polish-end-logo.md`, screenshots in `briefs/done/polish-end-logo/`), checked on the Note20 against a temp hub: the End confirm has Keep / End / End + new, which stops the session and starts a new one in its folder with the default model, the new transcript replacing the old in history; hidden when no root holds the folder. The logo: a white splotch of nine rounded rays on terracotta, two more rays necking into two small splotches (a lead and two workers), from `icons/logo.py` and `icons/render.sh`; the home title's dot is now the logo. Open: the logo is the user's to accept; dark mode's accent is a shade lighter than the icon; a failed start after End + new goes back home, not to a folder (not tried live).
 - 2026-12-05 10:52 Renamed to Code Remote (a6a1e16); review screens spaced and quiet hours moved to a settings page behind a gear on home (`briefs/done/queue-ui-spacing.md`), checked on the Note20, installed on the S24.
+- 2026-12-09 01:50 `tui`, `notify2` and `desktop` closed; their changes from use come here as items.

@@ -20,11 +20,13 @@ installed through nix. Stages in `usage.md`.
 A small floating window with the usage figures and their history (a stacked chart per model), opened from the
 waybar module, shipped in the `claude-usage` package. Stages in `desktop.md`.
 
-- State: active
+- State: closed (2026-12-09)
 - Needs: `usage` (stage 3: the data exists)
 - Optional: none
 - Exit: the window shows the history and live figures from the nix build, and the user likes its look and
   feel.
+- Done: the usage window from the nix build, with per-model history and the elsewhere band. Called done by the user
+  12-09; changes from use go to `polish`.
 
 ## `hub`: session hub on each machine
 
@@ -67,15 +69,18 @@ The app keeps its hub connections in the background with a foreground service an
 notifications itself: questions answered from the notification, turns ending in watched sessions, Claude's own
 `notify`. Replaces `claude-notify` and ntfy for Claude Code. Stages in `notify2.md`.
 
-- State: active
+- State: closed (2026-12-09)
 - Needs: `hub`, `app`
 - Optional: none
 - Exit: for a day the user's Claude Code notifications come only from the app, with `claude-notify` off on
   both machines, and a question is answered from a notification.
+- Done: the app's notifications in place of `claude-notify` and ntfy, questions answered from them, `claude-notify`
+  off on both machines. Called done by the user 12-09; changes from use go to `polish`.
 
 ## `polish`: the app from use
 
-The user's list of changes and additions after using the app, worked in batches. Stages in `polish.md`.
+The user's list of changes and additions after using the app, the TUI, the app's notifications and the usage
+window (from 12-09), worked in batches. Stages in `polish.md`.
 
 - State: active
 - Needs: `app`
@@ -168,21 +173,26 @@ The lead-and-workers workflow kept here once and imported by every repo that use
 user level, generic rules imported into each repo's `AGENTS.md`, `/install-workflow` to set a repo up or convert
 a copy, and upkeep through `/reflect` and `/audit-rules`. Stages in `global.md`.
 
-- State: active
+- State: closed (2026-12-09)
 - Needs: none
 - Optional: none
 - Exit: this repo, tandem and keyboard carry no copied shared rules or agents; a change to `RULES.md` shows in a
   session in each; `/install-workflow` sets up a new repo with no hand edits beyond its questions.
+- Done: the workflow kept here and imported by this repo and tandem (converted with `/install-workflow`). Keyboard
+  isn't converted: the user expects it not to continue. Called done by the user 12-09.
 
 ## `tui`: one TUI for every session
 
 Every Claude Code session lives in a hidden tmux pane, and one TUI built on tuidom-ui (`~/repos/tuidom`)
 orchestrates them all through the hubs. Decisions and stages in `tui.md`.
 
-- State: active
+- State: closed (2026-12-09)
 - Needs: `hub`
 - Optional: `app` (the protocol settled by a first client)
 - Exit: the user works through the TUI alone for a day, with no session attached directly.
+- Done: the TUI orchestrating every session through the hubs on tuidom 1331f6e; the user works through it. Called
+  done by the user 12-09; changes from use go to `polish`, tuidom's gaps to
+  `~/repos/tuidom/briefs/claude-tui-gaps.md`.
 
 ## `notify`: notifications to the phone (was 3)
 

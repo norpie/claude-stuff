@@ -255,3 +255,4 @@ Proposed by the lead, 2026-12-05.
   .#claude-tui` 3/3. Open for tuidom's session: a made folder isn't selected after a refresh, an empty-left
   status bar never hides hints, wrapping breaks at a no-break space, the picker doesn't expose open folders,
   and a second race (two threads reading one stale derived), all in the brief.
+- 2026-12-09 01:50 Closed: the user calls it done; changes from use go to `polish`. tuidom's gaps, the two stopgaps' included, are in `~/repos/tuidom/briefs/claude-tui-gaps.md` (left uncommitted there for its session).
