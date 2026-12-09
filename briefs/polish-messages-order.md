@@ -129,3 +129,6 @@ Steps 1–5 write code: a `coder` builds them (five code steps); step 6 is runs 
 - **21:18 Step 1 done** (`0897abe`, coder): claude-transcript 78/78, lint clean. `parse_message` returns a
   private `Sender`; the SendMessage target is built in `call_item` (`target` has no `Context`). A SendMessage's
   output (the tool's JSON `success` for an agent) still shows as the call's output.
+- **21:27 Step 2 done** (`170aa78` cherry-picked, coder): claude-tui + claude-transcript 418/418, lint clean,
+  `node --check`. TUI: `session_colour()` (`--chart-4`). App: the coder used `--good`, which reads as a
+  success state; I changed it to `--m-fable` (blue), since the palette has no spare colour.
