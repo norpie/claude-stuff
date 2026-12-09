@@ -345,6 +345,10 @@ function go(target) {
   route();
 }
 
+// From 720px wide, home stays beside whatever else is open (style.css, html.wide).
+const wide = window.matchMedia("(min-width: 720px)");
+wide.addEventListener("change", () => route());
+
 // Screens by the URL's hash, so Android's back gesture goes back a screen.
 function route() {
   const hash = location.hash;
@@ -361,7 +365,13 @@ function route() {
   Queue.routed(hash);
   Settings.routed(hash);
   Git.routed(hash);
-  $("home").hidden = !(hash === "" || hash === "#");
+  const atHome = hash === "" || hash === "#";
+  const full = hash === "#usage" || hash === "#scan";
+  const root = document.documentElement;
+  root.classList.toggle("wide", wide.matches);
+  root.classList.toggle("detail", !atHome);
+  root.classList.toggle("full", full);
+  $("home").hidden = !(atHome || (wide.matches && !full));
   $("pair").hidden = !(hash === "#pair" || hash === "#scan");
   $("session").hidden = !transcript;
   document.documentElement.classList.toggle("in-transcript", !!transcript);
@@ -371,7 +381,7 @@ function route() {
     renderTranscriptHead(Transcript.head());
   } else {
     Transcript.close();
-    for (const s of document.querySelectorAll(".screen")) s.scrollTop = 0;
+    for (const s of document.querySelectorAll(".screen")) if (!(wide.matches && s.id === "home")) s.scrollTop = 0;
   }
 }
 

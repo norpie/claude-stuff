@@ -784,3 +784,18 @@ html.scanning .screen { display: none; }
 .dl.dl-hunk { background: var(--accent-soft); color: var(--accent); }
 .dl.dl-note { color: var(--ink-3); font-style: italic; }
 .g-cut { margin-top: 8px; color: var(--warn); font-size: 12.5px; text-align: center; }
+
+/* Two panes from 720px wide: home is the side pane, the open screen fills the rest. #usage is full width. */
+html.wide { --side: clamp(320px, 36vw, 400px); }
+html.wide #home { background: var(--surface); position: fixed; top: 0; bottom: 0; left: 0; width: var(--side); height: auto; border-right: 1px solid var(--rule); }
+html.wide.detail .screen:not(#home) { margin-left: var(--side); }
+html.wide .transcript, html.wide .gscreen { left: var(--side); }
+html.wide .toast { left: calc(var(--side) + 16px); }
+html.wide.full { --side: 0px; }
+html.wide.full .screen { margin-left: 0; }
+.empty-mark { display: none; }
+html.wide:not(.detail):not(.scanning) .empty-mark { display: block; position: fixed; top: 50%; left: calc(var(--side) + (100vw - var(--side)) / 2);
+  width: 120px; height: 120px; margin: -60px 0 0 -60px; opacity: .1; pointer-events: none; }
+html.wide:not(.detail):not(.scanning) .empty-mark rect { fill: var(--accent); }
+html.wide:not(.detail):not(.scanning) .empty-mark path { fill: #fff; }
+html.wide:not(.detail):not(.scanning) body { background: var(--desk); }
