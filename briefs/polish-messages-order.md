@@ -8,8 +8,10 @@ a time the hub doesn't send yet (say so in Findings first), this brief. Not `doc
 
 ## Where it stands
 
-21:15 Spec written (Steps below); the hub change for item 30 is in Findings. Branch
-`worktree-agent-a9864daec2a5e6279` (the worker's worktree, not the name above).
+Done (21:39). Items 29 and 30 built (steps 1-5 by a coder), checked on the Note20 against a temp hub, lint
+clean, workspace 1163/1163 on `44effe2`. Branch `worktree-agent-a9864daec2a5e6279`. Open: a SendMessage to an
+agent still shows the tool's JSON `success` as its output; with no turn since the hub started, a session's
+place falls back to `last_hello_ms`; no live TUI run (its tests only).
 
 ## The symptom
 
