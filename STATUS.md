@@ -4,7 +4,7 @@
 
 ## In progress
 
-- Lead: drafting the usage-week workflow changes (`reflections/2026-12-09-usage-week.md`).
+- Lead: nothing running; usage-week workflow changes landed (18:01).
 - Landed 12-09 17:53: self-compact 0.2.0, the `context` tool and the lead's nudge past 150k (`briefs/done/self-context.md`); running sessions pick it up on restart.
 
 ## Next
