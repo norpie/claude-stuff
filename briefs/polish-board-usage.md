@@ -85,3 +85,12 @@ carries `history.elsewhere` (the live `state.json` has 101 rises).
 Who builds: I do. Two steps write code, each a few dozen lines; the rest is runs on the phone.
 
 ## Findings
+
+- 13:19 Steps 1 (`f62f8c4`) and 2 (`60f5952`) done; claude-app tests 73/73, lint clean.
+- Run setup: temp hub `pbu-hub` (this branch's `claude-hub`, `/tmp/polish-board-usage/hub/`, socket
+  `hub/mod.sock`, `127.0.0.1:47986`, PID in `hub/hub.pid`), `usage_dir` a copy of the daemon's state in
+  `/tmp/polish-board-usage/usage/` (`usage.db` through SQLite's backup API from the live file opened
+  read-only). Two made-up sessions posted to the mod socket by `/tmp/polish-board-usage/scripts/mod.py`
+  (`setup`; `keep` re-sends their hellos every 15 s, PID in `keep.pid`): `pbu-done` (worker and its coder,
+  both done) and `pbu-run` (a done Explore; a running worker with a running coder, the coder's done
+  Explore, and the worker's done chore). No Claude Code session, so no project folders to clean up.
