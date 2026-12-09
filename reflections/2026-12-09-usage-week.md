@@ -125,3 +125,12 @@ first result. The climb is steady, about 2.5k a call: up to 150k, a run's contex
 (35–53k tokens) and tool output (35–49k), and Bash output is 64–86% of the tool output (log and file reads
 through grep, cat, tail and sed). Investigators also read briefs: tandem's `FRAMEGEN-GHOST-2.md` is 191k
 characters (about 48k tokens), `SCRAMBLE.md` 67k, `ROUTE-GLITCH.md` 62k.
+
+### Workers against coders (17:09; `deleg.py`)
+
+59 worker runs handed steps to a Sonnet coder: 12.9% of the week in the workers and 4.8% in their coders,
+for 966 code edits (183 by the workers). 110 workers built alone: 16.5% for 940 code edits. Per code edit
+(any Edit or Write outside `.md`, `.txt` and `.json`) that is 0.0184% against 0.0176%: no saving. A delegating
+worker still costs a median 0.147% while making 2 edits itself; the spec, the review of each step and the
+fast-forwards take what Sonnet saves. The 0.085% per brief for coders counts only the coder, not the
+worker behind it. Edits are a rough measure of work, and the delegated briefs may be larger.
