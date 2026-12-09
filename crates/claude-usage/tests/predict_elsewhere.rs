@@ -141,26 +141,25 @@ fn the_pace_and_the_projection_include_usage_elsewhere() {
     );
 }
 
-#[test]
-fn uneven_usage_with_nothing_elsewhere_keeps_the_scale() {
-    // Busy and idle hours with uneven amounts, read every 5 minutes, over two windows. The limit
-    // counts each busy hour at up to `MISMATCH` more or less than the weights do, as it does for
-    // sessions heavy on cache reads or on output, so the readings stray from the scaled usage by
-    // more than the tolerance at times. Before stretches got their own offsets the scale fell below a
-    // tenth of `SCALE` here, with 41 of the last reading's 45% put elsewhere; with this seed it now
-    // settles 8% low, the worst of the seeds tried, since faster-counted hours still read as elsewhere.
+/// Where [`uneven`]'s readings end, hours into its last window.
+const UNEVEN_TO: f64 = WEEK_H as f64 - 60.0;
+
+/// Busy and idle hours with uneven amounts, read every 5 minutes, over the window before `reset()`'s
+/// and that one up to `UNEVEN_TO`. The limit counts each busy hour at up to 40% more or less than
+/// the weights do, as it does for sessions heavy on cache reads or on output. `elsewhere` is the
+/// percent used elsewhere by an hour of the last window.
+fn uneven(mut seed: u64, elsewhere: impl Fn(f64) -> f64) -> (Usage, Vec<Reading>) {
     const MISMATCH: f64 = 0.4;
-    let mut seed: u64 = 7;
+    let week = WEEK_H as f64;
     let mut next = move || {
         seed = seed
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
         (seed >> 33) as f64 / (1u64 << 31) as f64
     };
-    let to = 2.0 * WEEK_H as f64 - 60.0;
     let (mut buckets, mut counted) = (Vec::new(), Vec::new());
-    let mut h = -(WEEK_H as f64);
-    while h < to {
+    let mut h = -week;
+    while h < UNEVEN_TO {
         let busy = next() < 0.6;
         let mismatch = 1.0 + MISMATCH * (2.0 * next() - 1.0);
         for m in 0..12 {
@@ -181,33 +180,77 @@ fn uneven_usage_with_nothing_elsewhere_keeps_the_scale() {
         h += 1.0;
     }
     let weights = Weights::default();
-    let usage = Usage::from_buckets(&buckets, &weights, &Scope::All)
-        .with_coverage_start(at(-(WEEK_H as f64)));
+    let usage = Usage::from_buckets(&buckets, &weights, &Scope::All).with_coverage_start(at(-week));
     let counted = Usage::from_buckets(&counted, &weights, &Scope::All);
     let mut rs = Vec::new();
-    let mut h = 1.0 / 12.0;
-    while h <= to {
-        let window = (h / WEEK_H as f64).floor();
-        let start = at(window * WEEK_H as f64);
-        let end = at((window + 1.0) * WEEK_H as f64);
+    let mut h = -week + 1.0 / 12.0;
+    while h <= UNEVEN_TO {
+        let (start, end) = if h < 0.0 { (-week, 0.0) } else { (0.0, week) };
+        let outside = if h < 0.0 { 0.0 } else { elsewhere(h) };
         rs.push(Reading {
             at: at(h),
-            percent: (SCALE * counted.between(start, at(h))).floor().min(100.0),
-            resets_at: end,
+            percent: (SCALE * counted.between(at(start), at(h)) + outside)
+                .floor()
+                .min(100.0),
+            resets_at: at(end),
             unattributed: Some(0.0),
         });
         h += 1.0 / 12.0;
     }
-    let now = at(to);
-    let spec = LimitSpec::default();
-    let cal = calibrate(&rs, &usage, &spec, now).unwrap();
-    let p = projected(forecast(now, &spec, &rs, &usage, &Params::default()));
-    assert!(
-        (cal.scale / SCALE - 1.0).abs() < 0.1,
-        "scale {} against {SCALE}",
-        cal.scale
-    );
-    assert!(p.elsewhere < 5.0, "elsewhere {}", p.elsewhere);
+    (usage, rs)
+}
+
+/// The fitted scale over `SCALE`, and the percent elsewhere at the last reading.
+fn fitted(usage: &Usage, rs: &[Reading]) -> (f64, f64) {
+    let (now, spec) = (at(UNEVEN_TO), LimitSpec::default());
+    let cal = calibrate(rs, usage, &spec, now).unwrap();
+    let p = projected(forecast(now, &spec, rs, usage, &Params::default()));
+    (cal.scale / SCALE, p.elsewhere)
+}
+
+/// [`fitted`] for 40 seeds of readings from `make`: every scale within 8%, 3% on average, so the
+/// error leans to neither side, and every percent elsewhere in `elsewhere`.
+fn assert_fits(
+    make: impl Fn(u64) -> (Usage, Vec<Reading>),
+    elsewhere: std::ops::RangeInclusive<f64>,
+) {
+    let mut sum = 0.0;
+    for seed in 1..=40 {
+        let (usage, rs) = make(seed);
+        let (scale, found) = fitted(&usage, &rs);
+        assert!((scale - 1.0).abs() < 0.08, "seed {seed}: scale x{scale}");
+        assert!(elsewhere.contains(&found), "seed {seed}: elsewhere {found}");
+        sum += scale;
+    }
+    let mean = sum / 40.0;
+    assert!((mean - 1.0).abs() < 0.03, "mean scale x{mean}");
+}
+
+#[test]
+fn uneven_usage_with_nothing_elsewhere_keeps_the_scale() {
+    assert_fits(|seed| uneven(seed, |_| 0.0), 0.0..=0.0);
+}
+
+#[test]
+fn usage_elsewhere_is_found_beside_uneven_local_usage() {
+    // 15% over 15 hours in the middle of the local usage.
+    let outside = |h: f64| (h - 50.0).clamp(0.0, 15.0);
+    assert_fits(|seed| uneven(seed, outside), 14.0..=19.0);
+}
+
+#[test]
+fn a_window_first_read_late_does_not_set_the_scale() {
+    // The window before is read only in its last 4 hours, and there at 8% less than the rest says:
+    // far from the window's start, so least squares would give it most of the weight.
+    let late = |seed| {
+        let (usage, mut rs) = uneven(seed, |_| 0.0);
+        rs.retain(|r| r.at >= at(-4.0));
+        for r in rs.iter_mut().filter(|r| r.at < at(0.0)) {
+            r.percent = (0.92 * r.percent).floor();
+        }
+        (usage, rs)
+    };
+    assert_fits(late, 0.0..=0.0);
 }
 
 #[test]

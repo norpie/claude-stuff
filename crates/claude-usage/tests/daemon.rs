@@ -698,10 +698,10 @@ fn readings_ahead_of_the_logs_put_rises_in_the_state_and_old_files_still_read() 
     assert!(total > 3.0, "{total}");
     assert!(rises.iter().all(|r| r.from <= r.at && r.at <= later));
     assert!(rises.windows(2).all(|w| w[0].at <= w[1].at));
-    assert_eq!(
-        read_state(&dir.path().join("state.json")).unwrap(),
-        poll.state
-    );
+    // serde_json can read a float back one digit off, so both sides go through it.
+    let json = serde_json::to_string(&poll.state).unwrap();
+    let read = read_state(&dir.path().join("state.json")).unwrap();
+    assert_eq!(read, serde_json::from_str(&json).unwrap());
 
     let text = fs::read_to_string(dir.path().join("state.json")).unwrap();
     let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();

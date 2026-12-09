@@ -419,8 +419,9 @@ pub struct Calibration {
     pub rms_error: f64,
 }
 
-/// Fits the scale per limit by least squares through the origin: each reading's attributed
-/// percent against the weighted usage from its window's start to the reading.
+/// Fits the scale per limit: the typical rise of the attributed percent per weighted unit over
+/// blocks of usage ([`fit_blocks`]), or least squares through the origin while there is too little
+/// usage for that.
 ///
 /// The attributed percent leaves out the usage the JSONL doesn't see (claude.ai, Claude Code on
 /// other machines): see [`Elsewhere`]. Readings at 100% are capped, so they are used only when
@@ -437,10 +438,10 @@ pub fn calibrate(
 /// Readings' percent that the local tokens don't explain, per reading, oldest first.
 ///
 /// Its lower bound is the breakdown's non-Claude-Code rows when the reading has them, otherwise
-/// increments that came with no JSONL tokens in the half hour before them. On top of that, within
-/// each window, it is the smallest non-decreasing series that keeps every reading within
-/// [`ELSEWHERE_TOLERANCE`] of the scaled local usage plus it, so whole-percent steps and small
-/// scale errors aren't taken for usage elsewhere. A reset that gives back all of the limit's usage
+/// increments that came with no JSONL tokens in the half hour before them. On top of that come the
+/// spells in which the percent gained more than [`ELSEWHERE_TOLERANCE`] plus [`ELSEWHERE_DRIFT`] of
+/// the scaled local usage in the same spell, so whole-percent steps and differences in how the
+/// limit and the weights count tokens aren't taken for usage elsewhere. A reset that gives back all of the limit's usage
 /// starts the series again from zero; one that gives back some models' keeps it, since which models
 /// the usage elsewhere was on isn't known.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -536,12 +537,16 @@ pub fn elsewhere_series(
     calibrate_elsewhere(&known, usage, spec, resets, now).map(|(_, e)| e)
 }
 
-/// Elsewhere usage up to this many percent is put down to whole-percent readings and scale error.
-pub const ELSEWHERE_TOLERANCE: f64 = 1.0;
-/// At most this many rounds of fitting the scale and the elsewhere series in turn; they stop
-/// once the scale moves by less than `ELSEWHERE_CONVERGED` of itself.
-const ELSEWHERE_ROUNDS: usize = 50;
-const ELSEWHERE_CONVERGED: f64 = 1e-4;
+/// A spell's gain up to this many percent is put down to whole-percent readings and token mix.
+pub const ELSEWHERE_TOLERANCE: f64 = 2.0;
+/// So is this share of the scaled local usage in the spell.
+pub const ELSEWHERE_DRIFT: f64 = 0.2;
+/// The usage in a block of [`fit_blocks`], in percent at the first estimate of the scale.
+const BLOCK_PERCENT: f64 = 5.0;
+/// A block this many percent from the median scale, for each [`BLOCK_PERCENT`] in it, is left out.
+const BLOCK_TOLERANCE: f64 = 1.5;
+/// With fewer blocks than this, one spell of usage elsewhere could be the median.
+const MIN_BLOCKS: usize = 3;
 
 /// One reading as the calibration sees it.
 struct Point {
@@ -561,9 +566,8 @@ struct Point {
 
 /// [`calibrate`], with the elsewhere series at the fitted scale.
 ///
-/// The scale and the series are fitted in turn. The scale is fitted on stretches where the series
-/// stays flat ([`fit_stretches`]), so the level of the series never enters the fit, only where it
-/// rises: an estimate of it that is off by a constant can't pull the scale.
+/// The scale never depends on the series. Fitting the two together has no safe answer: a scale of
+/// zero with everything elsewhere matches any readings.
 fn calibrate_elsewhere(
     readings: &[Reading],
     usage: &Usage,
@@ -572,23 +576,24 @@ fn calibrate_elsewhere(
     now: Timestamp,
 ) -> Option<(Calibration, Elsewhere)> {
     let points = calibration_points(readings, usage, spec, resets, now);
-    let lower: Vec<f64> = points.iter().map(|p| p.lower).collect();
-    let mut cal = fit(&points, &lower)?;
-    let mut elsewhere = lower;
-    if !cal.lower_bound_only {
-        for _ in 0..ELSEWHERE_ROUNDS {
-            let (levels, _) = envelope(&points, cal.scale);
-            let Some(next) = fit_stretches(&points, &levels) else {
-                break;
-            };
-            let moved = (next.scale - cal.scale).abs() / cal.scale;
-            cal = next;
-            if moved < ELSEWHERE_CONVERGED {
-                break;
-            }
+    let mut cal = fit(&points)?;
+    let elsewhere = if cal.lower_bound_only {
+        points.iter().map(|p| p.lower).collect()
+    } else {
+        if let Some(scale) = fit_blocks(&points, cal.scale) {
+            cal.scale = scale;
         }
-        elsewhere = envelope(&points, cal.scale).1;
-    }
+        let levels = elsewhere_levels(&points, cal.scale);
+        let errors: Vec<f64> = points
+            .iter()
+            .zip(&levels)
+            .filter(|(p, _)| !p.capped && p.usage > 0.0)
+            .map(|(p, e)| (p.percent - e - cal.scale * p.usage).powi(2))
+            .collect();
+        cal.readings_used = errors.len();
+        cal.rms_error = (errors.iter().sum::<f64>() / errors.len().max(1) as f64).sqrt();
+        levels
+    };
     let series = Elsewhere {
         points: points
             .iter()
@@ -605,13 +610,12 @@ fn calibrate_elsewhere(
     Some((cal, series))
 }
 
-/// Least squares through the origin of each reading's percent less `elsewhere` against its usage
-/// since the window start.
-fn fit(points: &[Point], elsewhere: &[f64]) -> Option<Calibration> {
+/// Least squares through the origin of each reading's percent less its lower bound elsewhere
+/// against its usage since the window start.
+fn fit(points: &[Point]) -> Option<Calibration> {
     let attributed: Vec<(f64, f64, bool)> = points
         .iter()
-        .zip(elsewhere)
-        .map(|(p, e)| ((p.percent - e).max(0.0), p.usage, p.capped))
+        .map(|p| ((p.percent - p.lower).max(0.0), p.usage, p.capped))
         .collect();
     let used: Vec<(f64, f64)> = attributed
         .iter()
@@ -632,62 +636,52 @@ fn fit(points: &[Point], elsewhere: &[f64]) -> Option<Calibration> {
     })
 }
 
-/// The scale from the stretches of each window where `levels` stays the same: the first from the
-/// window start (its percent less the level against its usage), later ones with an offset of their
-/// own (each reading's percent and usage less their means over the stretch). A reset ends a stretch;
-/// one that gave back everything starts the next like a window start.
+/// The scale from blocks of about [`BLOCK_PERCENT`] of usage at `first`, a rough scale: the median
+/// of the blocks' percent per unit, then the pooled percent per unit of the blocks near it. `None`
+/// with fewer than [`MIN_BLOCKS`].
 ///
-/// A later stretch starts at a reading whose percent ran ahead of the scaled usage, high by
-/// selection. Measuring the stretch's rises from that reading biased the scale low, which raised
-/// the levels more often, and the rounds of [`calibrate_elsewhere`] walked the scale towards zero.
-fn fit_stretches(points: &[Point], levels: &[f64]) -> Option<Calibration> {
-    struct Stretch {
-        end: i64,
-        resets: usize,
-        since: i64,
-        level: f64,
-        from_start: bool,
-        members: Vec<(f64, f64)>,
-    }
-    let mut stretches: Vec<Stretch> = Vec::new();
-    for (p, &level) in points.iter().zip(levels) {
-        if p.capped {
-            continue;
+/// Blocks are cut by usage alone and left out on both sides alike. Cutting or choosing them by the
+/// percent favours one sign of its error, which biases the scale. A block counts for at most one
+/// block's usage: a window first read late is a single one from its start, whatever its size.
+fn fit_blocks(points: &[Point], first: f64) -> Option<f64> {
+    let size = BLOCK_PERCENT / first;
+    let mut blocks: Vec<(f64, f64)> = Vec::new();
+    let mut prev: Option<&Point> = None;
+    let mut from = (0.0, 0.0);
+    for p in points.iter().filter(|p| !p.capped) {
+        let here = (p.percent - p.lower, p.usage);
+        if prev.is_none_or(|q| q.end != p.end || q.since != p.since) {
+            from = (0.0, 0.0);
+        } else if prev.is_some_and(|q| q.resets != p.resets) {
+            from = here;
         }
-        match stretches.last_mut() {
-            Some(s) if s.end == p.end && s.resets == p.resets && s.level == level => {
-                s.members.push((p.percent, p.usage));
-            }
-            last => {
-                let from_start = !last.is_some_and(|s| s.end == p.end && s.since == p.since);
-                stretches.push(Stretch {
-                    end: p.end,
-                    resets: p.resets,
-                    since: p.since,
-                    level,
-                    from_start,
-                    members: vec![(p.percent, p.usage)],
-                });
-            }
+        prev = Some(p);
+        if here.1 - from.1 >= size {
+            blocks.push((here.0 - from.0, here.1 - from.1));
+            from = here;
         }
     }
-    let mut pairs = Vec::new();
-    for s in &stretches {
-        if s.from_start {
-            pairs.extend(
-                s.members
-                    .iter()
-                    .filter(|(_, u)| *u > 0.0)
-                    .map(|(p, u)| (p - s.level, *u)),
-            );
-        } else if s.members.len() > 1 {
-            let n = s.members.len() as f64;
-            let percent = s.members.iter().map(|(p, _)| p).sum::<f64>() / n;
-            let usage = s.members.iter().map(|(_, u)| u).sum::<f64>() / n;
-            pairs.extend(s.members.iter().map(|(p, u)| (p - percent, u - usage)));
+    if blocks.len() < MIN_BLOCKS {
+        return None;
+    }
+    blocks.sort_by(|a, b| (a.0 / a.1).total_cmp(&(b.0 / b.1)));
+    let half = blocks.iter().map(|(_, u)| u.min(size)).sum::<f64>() / 2.0;
+    let mut passed = 0.0;
+    let (percent, usage) = blocks.iter().find(|(_, u)| {
+        passed += u.min(size);
+        passed >= half
+    })?;
+    let median = percent / usage;
+    let (mut percent, mut usage) = (0.0, 0.0);
+    for (p, u) in &blocks {
+        let sizes = (u / size).max(1.0);
+        if (p - median * u).abs() <= BLOCK_TOLERANCE * sizes {
+            percent += p / sizes;
+            usage += u / sizes;
         }
     }
-    least_squares(&pairs)
+    let scale = percent / usage;
+    (scale > 0.0).then_some(scale)
 }
 
 fn least_squares(pairs: &[(f64, f64)]) -> Option<Calibration> {
@@ -708,34 +702,49 @@ fn least_squares(pairs: &[(f64, f64)]) -> Option<Calibration> {
     })
 }
 
-/// The elsewhere series at `scale` (see [`Elsewhere`]) as `(levels, estimate)`. The levels rise
-/// only past the tolerance, which keeps them from following the scale's own error; once they have
-/// risen, the estimate adds the tolerance back. Capped readings say nothing about it.
-fn envelope(points: &[Point], scale: f64) -> (Vec<f64>, Vec<f64>) {
+/// The elsewhere series at `scale` (see [`Elsewhere`]), one level per point. Capped readings say
+/// nothing about it.
+///
+/// A spell is measured from the reading with the least gain, the drift allowance taken off, since
+/// the last spell. It ends once the gain has fallen [`ELSEWHERE_TOLERANCE`] below its highest.
+fn elsewhere_levels(points: &[Point], scale: f64) -> Vec<f64> {
     let mut levels = Vec::with_capacity(points.len());
-    let mut estimate = Vec::with_capacity(points.len());
-    let (mut e, mut detected) = (0.0, false);
     let mut series = None;
+    // Percent found in finished spells, and in all spells up to now.
+    let (mut before, mut found) = (0.0, 0.0);
+    // The reading the next or current spell is measured from, and the current one's highest gain:
+    // each as the percent the local usage leaves, and that less the drift allowance.
+    let mut from = (0.0, 0.0);
+    let mut highest: Option<(f64, f64)> = None;
+    let mut level = 0.0f64;
     for p in points {
         if series != Some((p.end, p.since)) {
-            (e, detected) = (0.0, false);
             series = Some((p.end, p.since));
+            (before, found, from, highest, level) = (0.0, 0.0, (0.0, 0.0), None, 0.0);
         }
-        let excess = p.percent - scale * p.usage;
-        if !p.capped && excess - ELSEWHERE_TOLERANCE > e {
-            e = excess - ELSEWHERE_TOLERANCE;
-            detected = true;
+        if !p.capped {
+            let left = p.percent - p.lower - scale * p.usage;
+            let here = (left, left - ELSEWHERE_DRIFT * scale * p.usage);
+            match highest {
+                None if here.1 <= from.1 => from = here,
+                None if here.1 - from.1 > ELSEWHERE_TOLERANCE => highest = Some(here),
+                None => {}
+                Some(h) if here.0 > h.0 => highest = Some(here),
+                Some(h) if here.1 < h.1 - ELSEWHERE_TOLERANCE => {
+                    before = found;
+                    from = here;
+                    highest = None;
+                }
+                Some(_) => {}
+            }
+            if let Some(h) = highest {
+                found = before + h.0 - from.0;
+            }
         }
-        e = e.max(p.lower);
-        levels.push(e);
-        let shown = if detected {
-            (e + ELSEWHERE_TOLERANCE).min(p.percent)
-        } else {
-            e
-        };
-        estimate.push(shown);
+        level = level.max(p.lower + found).min(p.percent.max(level));
+        levels.push(level);
     }
-    (levels, estimate)
+    levels
 }
 
 /// The readings up to `now` that fall inside their window, oldest first.
