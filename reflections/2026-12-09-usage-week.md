@@ -88,3 +88,29 @@ the rest.
    much. The lead is only 10.5% of the week, so this matters less than it feels.
 10. **The 7.4% outside Claude Code.** claude.ai, the desktop app or another machine; find out which before the
     next window.
+
+## Follow-up, 12-09 16:33 (items 1, 3, 4 and 7, 10 above)
+
+Read-only jobs; their scratch output is in `/tmp/usage-result/` and `/tmp/usage-elsewhere/`.
+
+- **Cost per result (4).** Logs at 15:27Z: 75.8% of the week over 402 runs. Of the 62.2% matched to briefs, 72%
+  went to briefs whose work landed, 22% to briefs still open (29 of them, mostly tandem investigations), 4% to
+  a finding only (MESH-VRAM) and 1% reverted (FRAMEGEN-PACE). Leads 12.0%, unmatched 1.7%. Per closed brief:
+  worker 0.18%, coder 0.085%, chore 0.055%, Opus investigator 0.42%, Fable investigator 2.55%. About 0.07% per
+  landed code commit. Runs that hit compaction: 58 of 402, carrying 40.5% of the spend; 18 of the top 20.
+  Parked work is undercounted (184 deleted branch names), and investigators' "landed" means their shared
+  branch landed, not that they wrote the code.
+- **The Fable runs (3).** ROUTE-GLITCH found the mechanism two Opus runs hadn't and left `busy` in use (2
+  glitch frames in 10 runs against 11–14), but not zero, and SCRAMBLE (12-08) is likely the same race. Four
+  compactions, ran to 07:01. MESH-VRAM landed nothing: the page-mapping finding ended the approach, and most
+  of its cost came after it; `briefs/done/KIND-C.md` had warned of the same. Both argue for a stop to check in
+  with the lead more than against Fable.
+- **The 7.4% (10).** Not claude.ai, cowork or the desktop app: the API's breakdown puts 100% on Claude Code in
+  every reading. Mars 0.2 points. About 3 points are the all-models scale fitting low (0.02356 against the
+  share data's 0.0247, 5%). About 4 points are unexplained, a steady 10% of jupiter's spend: venus (no
+  daemon) or a token-weight error. Mars's shared buckets stop at 12-08 14:45Z.
+- **1-hour cache (7).** `experimental: cacheTtl: 1h` in an agent's frontmatter, or
+  `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h` for all (https://code.claude.com/docs/en/prompt-caching.md).
+  Leads already get 1 h on the plan; subagents wrote 86.6M tokens at 5 m and none at 1 h in three days. Writes
+  at 1 h cost 2× input against 1.25×, so all subagents at 1 h would add about 6% of a week to save 3.5%; only
+  agents that idle 5–60 minutes gain.
