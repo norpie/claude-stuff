@@ -129,6 +129,12 @@ pairing with `ptbox`. All of it is stopped, unpaired and removed at the end, alo
 - 13:30: step 1 reviewed and fast-forwarded (`f742528`; `node --check`, `agents.test.mjs` 3 pass; not yet
   seen on the phone). The empty pane's mark is centred on `100vw`, which may sit off-centre by the cutout
   inset in landscape: check in step 5. Step 2 sent.
+- Step 2 (`b67dffa`, fixed by `953d531`): the coder first reused `history.state.depth`, which `start.js`
+  already uses for "screens since the new-session flow began" (openSession goes back that many). Sharing it
+  would have sent a start begun from a transcript back home instead of to that transcript, so the global
+  count is `history.state.level`; `start.js`'s `replace` and `startIn` keep it. The image viewer's entry
+  copies the level of the screen under it (it covers the window, so no side tap can come then). Not yet
+  seen on the phone. Step 3 sent.
 
 ### The layout
 
