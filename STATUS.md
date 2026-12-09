@@ -12,6 +12,7 @@
 
 - `usage` stage 4: rerun the backtest after 12-09 23:00Z for window B at reset (`briefs/usage-backtest.md`).
 - `usage` burst damping after the backtest rerun, if its numbers call for it.
+- `timing-tests`: timing-bound tests that fail under load, after dictation (`briefs/timing-tests.md`).
 
 ## Milestones
 
