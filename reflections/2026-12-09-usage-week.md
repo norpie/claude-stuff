@@ -108,7 +108,8 @@ Read-only jobs; their scratch output is in `/tmp/usage-result/` and `/tmp/usage-
 - **The 7.4% (10).** Not claude.ai, cowork or the desktop app: the API's breakdown puts 100% on Claude Code in
   every reading. Mars 0.2 points. About 3 points are the all-models scale fitting low (0.02356 against the
   share data's 0.0247, 5%). About 4 points are unexplained, a steady 10% of jupiter's spend; venus was off all
-  week (user), which leaves a token-weight error as the likely cause. Mars's shared buckets stop at 12-08 14:45Z.
+  week (user), which left a token-weight error as the likely cause. (12-10: it is the daemon's
+  scale fit, about 10% low; the logs account for all but about 1.5 points. `briefs/usage-scale-low.md`.) Mars's shared buckets stop at 12-08 14:45Z.
 - **1-hour cache (7).** `experimental: cacheTtl: 1h` in an agent's frontmatter, or
   `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h` for all (https://code.claude.com/docs/en/prompt-caching.md).
   Leads already get 1 h on the plan; subagents wrote 86.6M tokens at 5 m and none at 1 h in three days. Writes
