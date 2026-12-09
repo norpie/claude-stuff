@@ -167,6 +167,17 @@ Stages and later decisions in `git.md`.
   branches and merges drawn, paged, each commit's files and diffs, and the uncommitted changes; the hub reads
   git on a blocking thread. The user checked it on the S24 after the deploy (12-06).
 
+## `dictation`: speech to text in the app's composer
+
+Dictation in the phone app's composer: English only, on the device, with a model downloaded on request from
+the settings screen. Tap to record, tap to stop, and the text goes in at the cursor. Stages in `dictation.md`.
+
+- State: active
+- Needs: `app`
+- Optional: none
+- Exit: on the S24, the user dictates a prompt into a session's composer with the model downloaded from
+  settings, and finds it good enough to use.
+
 ## `global`: one workflow for every repo
 
 The lead-and-workers workflow kept here once and imported by every repo that uses it: roles, hook and skills at
