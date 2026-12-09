@@ -8,7 +8,8 @@ a time the hub doesn't send yet (say so in Findings first), this brief. Not `doc
 
 ## Where it stands
 
-Not started. `plans/polish.md` items 29 and 30.
+21:15 Spec written (Steps below); the hub change for item 30 is in Findings. Branch
+`worktree-agent-a9864daec2a5e6279` (the worker's worktree, not the name above).
 
 ## The symptom
 
@@ -60,4 +61,68 @@ envelopes, not the ky-* projects' text.
 
 ## Steps
 
+1. **Messages between sessions in the transcript** (`crates/claude-transcript/src/transcript.rs`).
+   - `SpeakerKind::Session` and a field `name: Option<String>` on `Speaker` (skipped when None): a message's
+     sender as `from-name`, else `from` (a `uds:/…/<pid>.sock` reads as `session <pid>`).
+   - `is_message` also takes rows starting `<cross-session-message`; `parse_message` returns who sent it (agent,
+     lead or session) and the body between the open tag's `>` and `</cross-session-message>`, whatever
+     attributes the tag has (`from`, `hop-chain`, `from-name`, `from-mode`, any order). Both first lines ("sent
+     a message:" and "sent a message while you were working:") and the bare queue form.
+   - The dedupe key leaves `hop-chain` out (the queue row has it, the delivered one doesn't): key on the kind,
+     the shown sender and the body.
+   - An outgoing `SendMessage` stays `Item::Tool` with `name` `SendMessage`, `target` `→ <who>` plus
+     ` · <summary>` when there is one (who: an agent known in `cx.agents` by id or `name` reads as its type and
+     description, a `uds:` path as `session <pid>`, else `to` as given), and `input` the message text alone.
+     `ListAgents` is left as it is (empty target, its listing as output, which reads well).
+   - Tests (made-up bodies in the real envelopes): delivered, delivered while working, bare queue row with
+     hop-chain then delivered (shows once), from without from-name, outgoing SendMessage to a session, to an
+     agent, with and without summary.
+   - Check: `nix develop -c cargo nextest run -p claude-transcript`.
+2. **The message's look in both clients.** TUI `crates/claude-tui/src/render.rs`: a session's message is a
+   card like an agent's (closed to its header, opens on Enter or a click), headed by the sender's name in a colour
+   of its own (`--chart-3`'s neighbour is taken by notices: use `--chart-4`), no kind word. App `ui/transcript.js`
+   `speakerTag`/`openSpeaker` and `ui/style.css`: the tag is the sender's name, the bubble gets `from-session`
+   (border in another colour than `from-agent`), a tap does nothing. Check: a TUI test in
+   `crates/claude-tui/tests/session.rs` like `a_message_from_an_agent_is_a_card_closed_to_its_header`, plus a
+   render unit test; `node --check` on the JS.
+3. **The hub's last activity** (`crates/claude-hub`: `protocol.rs`, `state.rs`, `watch.rs` where it builds
+   events; every `SessionInfo {…}` literal in the workspace). `SessionInfo.active_ms: Option<u64>` (serde default,
+   skipped when None) set to `now` whenever `turn()` changes a busy flag (the session's or an agent's), and
+   `Event::Turn` gains `at_ms: Option<u64>` (serde default) with the same time. Check: a state.rs test that a
+   turn start and end set `active_ms` and the event's `at_ms`; workspace builds.
+4. **The order** (pure, shared: `crates/claude-transcript/src/order.rs`, exported from `lib.rs`).
+   `by_activity<T>(items: Vec<T>, project: impl Fn(&T) -> &str, running: impl Fn(&T) -> bool,
+   active_ms: impl Fn(&T) -> u64) -> Vec<T>`: sort running first, then `active_ms` newest first (ties keep the
+   input order), then gather each project's items behind its first one, keeping that order. TUI
+   `crates/claude-tui/src/board.rs` `rows()`: running is `Busy`, `Waiting` or `Agents`; activity is
+   `active_ms`, else `last_hello_ms`; the client sets `info.active_ms` from `Event::Turn.at_ms`. Check:
+   unit tests for `by_activity`, and `rows_sort_by_project_machine_first_seen` replaced by one for the new order
+   (running first, idle newest first, a group following its first session, a Turn moving a session up).
+5. **The app's order** (`crates/claude-app/src/board.rs`, `src/hubs.rs`'s sort): `SessionView.active_ms` (as in
+   step 4, also set from `Event::Turn.at_ms`); the live sessions (not ended, connected) ordered with
+   `by_activity`, running being `busy`, a running agent, or an open question; reachable hubs' sessions still
+   before stale ones; ended or away ones stay as they are (by `last_ms`). Check: a test in `board.rs` or
+   `hubs.rs`; `ui/app.js` needs no change if it keeps the order it gets.
+6. **Runs** (mine): the app on the Note20 against a temp hub fed a recorded session with a cross-session
+   message and an outgoing SendMessage, and two sessions whose order flips with a turn; screenshots. Lint and the
+   full workspace tests.
+
+Steps 1–5 write code: a `coder` builds them (five code steps); step 6 is runs and stays with me.
+
 ## Findings
+
+- **No last-activity time in the protocol (21:15).** `SessionInfo` has `first_seen_ms`, `last_hello_ms` and
+  `busy`; `Event::Turn` has no time. A client's own clock on `Turn` would be lost on a reconnect and wrong for
+  events replayed after a resume. So the hub gets `SessionInfo.active_ms` and `Event::Turn.at_ms` (step 3); both
+  optional, so older hubs and clients still work (a missing one falls back to `last_hello_ms`). The hub keeps
+  sessions in memory, so after a hub restart every session falls back until its next turn. No mod change.
+- **What the clients show now (21:15).** A delivered `<cross-session-message>` row starts with "Another Claude
+  session sent a message", so `is_message` takes it, but `parse_message` looks only for `<agent-message
+  from="`, returns None, and the row falls through as the user's prompt with the tag and boilerplate. The queue
+  copy (bare tag) isn't a message at all, so both show. An outgoing `SendMessage` is a generic tool: its target
+  is the first string field of the input (`message`'s first line, keys sorted), its input the JSON. `ListAgents`
+  has no input; its result is a readable listing.
+- **Real forms (ky-* transcripts, read only).** The queue row carries `hop-chain="…"` between `from` and
+  `from-name`; the delivered copy and the `queued_command` attachment don't. Delivered rows are `isMeta` user
+  rows with string content. Outgoing `to` is a session name (`bi-lead`), a `uds:` socket path, or an agent id
+  or name; the result for a session is `“<summary>” → <to> (…)`, for an agent a JSON `success`.
