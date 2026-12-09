@@ -75,10 +75,10 @@ The list, numbered as the user gave it. Batches are formed from it as work start
   rounded rays, white on terracotta, with a different ray count and shapes of its own. A few rays run on through
   a thin neck into a smaller splotch of their own, as a lead connects to its workers. The launcher icon at
   every density (user, 12-05). App.
-- [ ] 26. **Finished agents off the board.** A session's card on the home screen still lists agents long done
+- [x] 26. **Finished agents off the board.** A session's card on the home screen still lists agents long done
   (a worker and its coder, both `done`, under an idle session). An agent that is done, with all its own
   agents done, leaves the card; the agent tree screen keeps it (item 22 folds it there). App.
-- [ ] 27. **Elsewhere on the app's usage chart.** The desktop window draws the usage the models don't account
+- [x] 27. **Elsewhere on the app's usage chart.** The desktop window draws the usage the models don't account
   for (claude.ai chats and the like) as a hatched grey band; the app's chart, drawn from the same code, doesn't.
   The hub passes the view's JSON through, so a hub built from `main` already sends `elsewhere`; the app's
   `ui/usage.js` needs the band, legend total, hourly-strip segment and readout rows. App.
@@ -111,3 +111,4 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-05 10:52 Renamed to Code Remote (a6a1e16); review screens spaced and quiet hours moved to a settings page behind a gear on home (`briefs/done/queue-ui-spacing.md`), checked on the Note20, installed on the S24.
 - 2026-12-09 01:50 `tui`, `notify2` and `desktop` closed; their changes from use come here as items.
 - 2026-12-09 13:14 Items 26 and 27 to a worker (`briefs/polish-board-usage.md`); 28 to another (`briefs/polish-tablet.md`), which plans while the first changes `app.js` and codes after it lands.
+- 2026-12-09 13:28 Items 26 and 27 landed (`briefs/done/polish-board-usage.md`, screenshots beside it), checked on the Note20 against a temp hub: a card lists an agent only while it or one under it runs, a finished one kept only above a running one (in `board.rs`, so the tree screen keeps every agent); the app's chart has the elsewhere band, legend total, strip segment and readout rows, and draws as before without `elsewhere`. Workspace 1134/1134. Open: in light mode elsewhere's grey is close to the strip's other-model grey (as on the desktop); an older hub without `elsewhere` not run, only the same path with it removed.

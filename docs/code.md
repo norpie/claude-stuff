@@ -241,7 +241,7 @@
     http/https in the browser).
   - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
     settled questions and this app's answers; the session, agent, inbox and transcript views (project name
-    from the hub's `project_name`, agent tree, finished agents folded; `SessionView.cleared_to` (via `view_of`), `HubView.features`; `SessionView.tree` with every agent, the model and context; an agent
+    from the hub's `project_name`, `SessionView.agents` the card's list (running agents under their finished ancestors, `agent_tree(true)`); `SessionView.cleared_to` (via `view_of`), `HubView.features`; `SessionView.tree` with every agent, the model and context; an agent
     that reported but waits on a shell counts as running; `SessionView.spend`, `AgentView.spend`); routes `ServerMsg::History` to its conversation, `unknown_row`
     retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes. `SessionView.cwd`. `HubBoard::live_projects` (project ids with a live session).
   - `src/starts.rs`: `Waiting` (requests the hub answers to this app alone, handed their replies over tokio
@@ -271,7 +271,8 @@
     agent, start and new-folder forms; `#new/<hub>/p/<root>/<path>` a project: Continue, past sessions, a live
     one opens its transcript; `#start/<hub>/<id>` a start's steps); `usage.js` the home screen's usage line and the usage screen
     (`#usage`: the desktop window's hero, chart, pace and projects copied from
-    `crates/claude-usage-app/ui/app.js`, one tab per account, what each machine sent; `evenPace` and the
+    `crates/claude-usage-app/ui/app.js`, with the elsewhere band (`windowData`'s `else`, from `history.elsewhere`;
+    none when the hub sends none), its legend total, strip segment and readout rows; one tab per account, what each machine sent; `evenPace` and the
     `.meter-pace` mark on the weekly bars and the home line; `Usage.week(hub_id)`, `Usage.onChange`); `agents.js` the agent
     tree (`#agents/<hub>/<session>`: the lead's context against its compaction point, every agent nested with
     state, run time, model, tokens and context), opened from the transcript header; first-level agents whose subtree has finished go under one `N done`
