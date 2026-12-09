@@ -134,3 +134,13 @@ for 966 code edits (183 by the workers). 110 workers built alone: 16.5% for 940 
 worker still costs a median 0.147% while making 2 edits itself; the spec, the review of each step and the
 fast-forwards take what Sonnet saves. The 0.085% per brief for coders counts only the coder, not the
 worker behind it. Edits are a rough measure of work, and the delegated briefs may be larger.
+
+### What the command output is (17:24; `bashout.py`, `reread.py`)
+
+32,003 Bash results, 66.4M characters, every project, leading `cd` ignored. Reading files makes up most of
+it: `sed -n` 29.6%, `cat` 17.8%, `grep` 13.0%, `ls` 3.2%. Tests and builds are 2.7% and 2.6%, at about 800
+characters a call, so they are already quiet. git 10%, python scripts 5.6%. 12% of calls return over 5k
+characters and carry 58% of the text; almost none reach the 30k cap. Re-reading a file already read in the same
+session is 18% of single-file reads, about 4% of all output. So most of the output is deliberate reading of
+code and notes, and quiet flags or a cap on output would save little; the long tandem briefs read in large
+`sed -n` ranges are the clearest excess.
