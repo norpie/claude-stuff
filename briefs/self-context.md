@@ -52,4 +52,24 @@ What has to exist:
 
 ## Steps
 
+1. **Probe** (no repo files; a throwaway mod in `/tmp/selfctx/`). In `claude -p --model haiku` with the
+   installed `self-compact@claude-stuff` and `hub@claude-stuff` off: does `tool.run` carry `agentId` for a
+   subagent's call; what `$.session.usage()` (with and without the `summary` breakdown) and `$.agent.list()`
+   give; which way of adding text to the main model's next turn arrives (`$.session.append` of a user row at
+   `turn.complete` or `turn.start`, or a changed `turn.start` event), and how it reads in the transcript.
+   Ends with the answers in Findings.
+2. **The `context` tool**: `plugins/self-compact/hooks/register.ts`, `.claude-plugin/plugin.json` (the
+   description). Registered beside `compact`; for the main session tokens, window and auto-compaction point
+   from `$.session.usage`; for a subagent its own `tokenCount` and window if step 1 says the caller is known,
+   with the compaction point stated as an estimate or left out. Check: a throwaway run where the main session
+   and a subagent call it, the figures compared with the probe's `$.session.usage()` / `$.agent.list()`.
+3. **The nudge**: `register.ts`. One constant for the threshold (150,000) and one for the step (50,000); at
+   each main `turn.complete` read the context, and when it has passed the next mark, queue one note for the
+   next main turn by the way step 1 found; a compaction (`session.compact` on main) resets the marks.
+   Subagents get none. Check: a throwaway multi-turn session with the threshold lowered (an environment
+   override read through `$.env.get`, so the test runs the committed code): the note once past the mark, again
+   past the next, not after a compaction; the note's text quoted from the transcript.
+
+Two of these steps write code, and step 1 is a probe, so the work stays with me rather than a coder.
+
 ## Findings
