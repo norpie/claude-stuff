@@ -802,6 +802,7 @@ html.wide:not(.detail):not(.scanning) body { background: var(--desk); }
 
 /* #usage across the width: hero and chart left, the rest right. The wrappers vanish elsewhere. */
 .u-left, .u-right { display: contents; }
+.u-left > *, .u-right > * { flex-shrink: 0; }
 html.wide.full #usage { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; align-content: start; align-items: start;
   width: 100%; max-width: 1400px; margin: 0 auto; }
 html.wide.full #usage > .titlebar, html.wide.full #usage > .u-tabs { grid-column: 1 / -1; }
