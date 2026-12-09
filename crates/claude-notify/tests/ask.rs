@@ -17,6 +17,7 @@ use serde_json::json;
 
 const REPLY_TOKEN: &str = "tk_reply";
 const FULL_TOKEN: &str = "tk_full";
+const POLL: Duration = Duration::from_millis(50);
 
 fn t0() -> Timestamp {
     "2026-11-30T14:00:00Z".parse().unwrap()
@@ -63,7 +64,7 @@ impl World {
             .with_state_dir(self.state_dir())
             .with_session(Some("s1".into()))
             .with_clock(move || *now.lock().unwrap())
-            .with_poll_every(Duration::from_millis(50))
+            .with_poll_every(POLL)
     }
 
     fn server(&self) -> NotifyServer {
@@ -313,26 +314,33 @@ async fn answer_waits_for_a_reply() {
     let server = w.server();
     let id = ask(&server, "Deploy now?", &["yes", "no"]).await;
 
+    let wait = Duration::from_secs(1);
     let started = Instant::now();
-    let t = answer(&server, &id, Some(1)).await;
+    let t = answer(&server, &id, Some(wait.as_secs())).await;
     assert!(t.starts_with("pending:"), "{t}");
     let took = started.elapsed();
-    assert!(
-        took >= Duration::from_secs(1) && took < Duration::from_secs(3),
-        "{took:?}"
-    );
+    assert!(took >= wait, "{took:?}");
+    // Bounded by its polls, which a loaded machine can only make fewer.
+    let polls = w.stub.gets().len() as u128;
+    let most = wait.as_millis() / POLL.as_millis() + 1;
+    assert!(polls > 1 && polls <= most, "{polls} polls in {took:?}");
 
     let stub = &w.stub;
+    let wait = Duration::from_secs(120);
     let started = Instant::now();
-    let waiter = server.answer(Parameters(answer_params(&id, Some(10))));
+    let waiter = server.answer(Parameters(answer_params(&id, Some(wait.as_secs()))));
     let delayed = async {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        let before = stub.gets().len();
+        // The second read is the first after a sleep.
+        while stub.gets().len() < before + 2 && started.elapsed() < wait {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         stub.reply(&format!("claude-reply-test-{id}"), "yes");
     };
     let (r, ()) = tokio::join!(waiter, delayed);
     let t = text(&r.unwrap());
     assert!(t.ends_with(r#"on the phone: "yes"."#), "{t}");
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(started.elapsed() < wait);
 }
 
 #[tokio::test]

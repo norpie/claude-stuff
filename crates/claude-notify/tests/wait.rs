@@ -133,10 +133,9 @@ fn answered_text(id: &str, answer: &str) -> String {
 #[test]
 fn nothing_open_ends_at_once() {
     let w = World::new();
-    let slow = Options {
-        poll: Duration::from_secs(30),
-        ..opts("a")
-    };
+    // Long enough that only a waiter that slept can take this long.
+    let poll = Duration::from_secs(120);
+    let slow = Options { poll, ..opts("a") };
     let start = Instant::now();
     let out = wait::wait(STOP, &w.env(&[]), clock(1), &slow).unwrap();
     assert_eq!(out, Waited::Done("nothing open for this session".into()));
@@ -164,7 +163,7 @@ fn nothing_open_ends_at_once() {
         .unwrap();
     let out = wait::wait(STOP, &w.env(&[]), clock(1), &slow).unwrap();
     assert_eq!(out, Waited::Done("nothing open for this session".into()));
-    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(start.elapsed() < poll);
     assert!(!w.slot(&session_key()).exists());
 }
 
