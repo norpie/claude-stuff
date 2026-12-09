@@ -118,6 +118,11 @@ copy of the daemon's state in `/tmp/polish-tablet/usage`), two haiku sessions (`
 - Restoring the phone: the first `settings put system accelerometer_rotation 1`, sent right after `wm size`
   and `wm density`, read back 0; sent again it held. Read every value back before giving the lock up.
 
+Left running for step 5, while the hold lasts: the hub (PID in `/tmp/polish-tablet/hub.pid`), the two
+sessions in the tmux server at `/tmp/polish-tablet/tmux.sock`, `adb reverse tcp:47971`, and the Note20's
+pairing with `ptbox`. All of it is stopped, unpaired and removed at the end, along with
+`~/.claude/projects/-tmp-polish-tablet-root-alpha` and `-beta`.
+
 ### The layout
 
 - **Breakpoint 720 px wide.** The Note20 sideways (~830) and a tablet either way (800, 1280) get two panes;
