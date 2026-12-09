@@ -6,13 +6,18 @@ if the build needs it, `Cargo.lock`, this brief. Milestone `dictation` (`plans/d
 
 ## Where it stands
 
-Spike done (Findings): v2 decodes 30 s in 3–4 s on the Note20 at 4 threads, peak 1.1 GB; the sherpa-onnx
-AAR comes in through nix `fetchurl`, APK +26.6 MB. Step 1 committed; steps 2–4 go to a coder.
-Spike files (not committed): `/tmp/dict-spike/` (bench.c, the clips, the models, the AARs); on the Note20
-`/data/local/tmp/dict/` (1.3 GB, to remove at the end). Step 2 done (3ed9245, 2a6405f; 8 tests); step 3
-done (5e54fc7, ef35181); step 4 with the coder (20:22). The full workspace run fails timing tests in claude-notify/claude-hub under load
-(not ours; told the lead 20:06, log `/tmp/dict-spike/nextest1.log`).
-Device settings changed: none so far.
+Done (20:26), on branch `worktree-agent-a80b1403140deaf34`, ready to land. Spike: Parakeet v2 decodes 30 s
+in 3–4 s on the Note20 at 4 threads, peak RSS 1.1 GB; sherpa-onnx's AAR is pinned in nix (`SHERPA_ONNX_AAR`),
+and the APK grows from 21.0 MB to 49.0 MB. The feature passed on the Note20 (Findings): download, cancel,
+resume after a force-stop, the checksum, the mic permission, a dictated clip in the composer, delete, and
+the button gone. Lint clean; 1143 workspace tests and 14 node tests pass; `claude-app-apk` builds.
+
+Open: nobody has spoken into a real mic (the test path fed a file; the real mic recorded a quiet room), so
+the user's check on the S24 is the first spoken test. The desktop's lack of a card and a button holds by
+construction (`available` is false off Android) and wasn't seen on the page. `docs/code.md` needs
+`src/dictation.rs`, `ui/dictation.js` and `DictationPlugin.kt` (the lead's file). Full workspace runs failed
+timing tests in claude-notify/claude-hub under parallel load (told the lead; log `/tmp/dict-spike/nextest1.log`).
+Nothing is left running. The coder's worktree is removed. Device settings are as they were.
 
 ## The deliverable
 
