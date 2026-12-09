@@ -50,6 +50,9 @@ stdenvNoCC.mkDerivation {
     chmod 555 $out/bin/.claude-wrapped
     substitute ${claude-code}/bin/claude $out/bin/claude \
       --replace-fail ${claude-code}/bin/.claude-wrapped $out/bin/.claude-wrapped
+    # nixpkgs prefixes LD_LIBRARY_PATH with alsa-lib for voice mode, unused here; the export reached every
+    # command Claude runs.
+    sed -i '/LD_LIBRARY_PATH/d' $out/bin/claude
     chmod 555 $out/bin/claude
     runHook postInstall
   '';
@@ -58,6 +61,7 @@ stdenvNoCC.mkDerivation {
   installCheckPhase = ''
     runHook preInstallCheck
     HOME=$TMPDIR $out/bin/claude --version | grep -F "${claude-code.version} (CC, patched)"
+    ! grep -q -e alsa-lib -e LD_LIBRARY_PATH $out/bin/claude
     runHook postInstallCheck
   '';
 
