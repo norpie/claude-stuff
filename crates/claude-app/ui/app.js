@@ -327,6 +327,10 @@ function levelOf(hash) {
   return t ? (t.key.agent_id ? 2 : 0) : -1;
 }
 
+// Entries above home in the current history entry (history.state.depth), so a tap in the side pane can
+// unwind to home before it opens something.
+let depth = 0;
+
 function go(target) {
   const here = location.hash;
   const from = levelOf(here);
@@ -334,13 +338,13 @@ function go(target) {
   if (from < 0 || to < 0) { location.hash = target; return; }
   const chain = (history.state && history.state.chain) || [];
   if (to > from) {
-    history.pushState({ chain: [...chain, here] }, "", target);
+    history.pushState({ chain: [...chain, here], depth: depth + 1 }, "", target);
   } else if (to < from) {
     const at = chain.map(baseHash).lastIndexOf(baseHash(target));
     if (at >= 0) { history.go(at - chain.length); return; }
-    history.replaceState({ chain }, "", target);
+    history.replaceState({ chain, depth }, "", target);
   } else {
-    history.replaceState({ chain }, "", target);
+    history.replaceState({ chain, depth }, "", target);
   }
   route();
 }
@@ -358,6 +362,15 @@ function route() {
     $("scanner").hidden = true;
     invoke("plugin:barcode-scanner|cancel").catch(() => {});
   }
+  const atHome = hash === "" || hash === "#";
+  if (atHome) {
+    depth = 0;
+  } else if (history.state && typeof history.state.depth === "number") {
+    depth = history.state.depth;
+  } else {
+    depth += 1;
+    history.replaceState({ ...(history.state || {}), depth }, "");
+  }
   const transcript = Transcript.parse(hash);
   NewSession.routed(hash);
   Usage.routed(hash);
@@ -365,7 +378,6 @@ function route() {
   Queue.routed(hash);
   Settings.routed(hash);
   Git.routed(hash);
-  const atHome = hash === "" || hash === "#";
   const full = hash === "#usage" || hash === "#scan";
   const root = document.documentElement;
   root.classList.toggle("wide", wide.matches);
@@ -389,7 +401,8 @@ function route() {
 
 // A link from a notification opens over home, so back goes home whatever was on screen.
 function openFromLink(target) {
-  if (location.hash !== "" && location.hash !== "#") history.replaceState(null, "", location.pathname);
+  if (location.hash !== "" && location.hash !== "#") history.replaceState({ depth: 0 }, "", location.pathname);
+  depth = 0;
   location.hash = target;
 }
 
@@ -398,7 +411,7 @@ function takeLink(link) {
   try { url = new URL(link); } catch { return; }
   if (url.protocol === "claude-app:" && url.hostname === "home") {
     if (location.hash !== "" && location.hash !== "#") {
-      history.replaceState(null, "", location.pathname);
+      history.replaceState({ depth: 0 }, "", location.pathname);
       route();
     }
     return;
@@ -500,12 +513,49 @@ document.addEventListener("click", (e) => {
     if (history.length <= 1) location.hash = ""; else history.back();
   }
 });
-$("new-open").addEventListener("click", () => NewSession.push("#new"));
+$("new-open").addEventListener("click", () => fromSideThen(() => NewSession.push("#new")));
 $("pair-open").addEventListener("click", () => { location.hash = "#pair"; });
 $("pair-go").addEventListener("click", () => pair($("payload").value));
 $("scan").hidden = !android;
 $("scan").addEventListener("click", scan);
-window.addEventListener("hashchange", route);
+
+// A tap in the side pane with a screen open replaces that screen: go back to home first, then open the
+// target, so Back from it returns home and nothing of the old screen stays under it.
+// The flag outlives the click by 100ms: hashchange is a separate task and can come after a 0ms timer.
+let fromSide = false;
+let afterHome = null;
+$("home").addEventListener("click", () => {
+  if (!wide.matches || !document.documentElement.classList.contains("detail")) return;
+  fromSide = true;
+  setTimeout(() => { fromSide = false; }, 100);
+}, true);
+
+function fromSideThen(open) {
+  if (fromSide && depth > 0) {
+    afterHome = open;
+    history.go(-depth);
+  } else {
+    open();
+  }
+}
+
+window.addEventListener("hashchange", () => {
+  if (afterHome) {
+    const open = afterHome;
+    afterHome = null;
+    if (location.hash === "" || location.hash === "#") {
+      depth = 0;
+      open();
+      return;
+    }
+  } else if (fromSide && depth > 0 && !(history.state && typeof history.state.depth === "number")) {
+    const target = location.hash;
+    afterHome = () => { location.hash = target; };
+    history.go(-(depth + 1));
+    return;
+  }
+  route();
+});
 // A connection may have died while the page was away or the network changed. On Android the
 // Rust side already reconnects on the activity's resume.
 window.addEventListener("online", () => invoke("reconnect"));
