@@ -55,5 +55,11 @@ pkgs.mkShell {
   JAVA_HOME = jdk.home;
   # Gradle fetches aapt2 from Maven as a generic Linux binary, which doesn't run on NixOS; the SDK's
   # own runs.
-  GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${sdk}/build-tools/${buildToolsVersion}/aapt2";
+  # Dictation's speech recognizer: sherpa-onnx has no Android artifact on a Maven repository, so its
+  # release AAR (onnxruntime linked in statically) is pinned here; the Gradle build reads this path.
+  SHERPA_ONNX_AAR = pkgs.fetchurl {
+    url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar";
+    hash = "sha256-CopzOu7E2ijwoiN1YG7hx9i5xxJbq9cHqaDU46OXUIc=";
+  };
+  GRADLE_OPTS ="-Dorg.gradle.project.android.aapt2FromMavenOverride=${sdk}/build-tools/${buildToolsVersion}/aapt2";
 }

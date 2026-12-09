@@ -57,6 +57,10 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    // The app ships for arm64 only; the sherpa-onnx AAR carries every ABI.
+    packaging {
+        jniLibs.excludes += listOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+    }
 }
 
 kotlin {
@@ -75,6 +79,7 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    implementation(files(System.getenv("SHERPA_ONNX_AAR") ?: error("SHERPA_ONNX_AAR is unset: build inside nix develop .#android")))
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")

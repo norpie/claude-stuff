@@ -24,3 +24,5 @@
 -keep class com.google.mlkit.** { *; }
 -keep class com.google.android.gms.internal.mlkit_vision_** { *; }
 -keep class com.google.android.gms.vision.** { *; }
+# sherpa-onnx's native code reads its config classes' fields by name through JNI.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
