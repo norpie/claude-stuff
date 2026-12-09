@@ -126,3 +126,6 @@ Steps 1–5 write code: a `coder` builds them (five code steps); step 6 is runs 
   `from-name`; the delivered copy and the `queued_command` attachment don't. Delivered rows are `isMeta` user
   rows with string content. Outgoing `to` is a session name (`bi-lead`), a `uds:` socket path, or an agent id
   or name; the result for a session is `“<summary>” → <to> (…)`, for an agent a JSON `success`.
+- **21:18 Step 1 done** (`0897abe`, coder): claude-transcript 78/78, lint clean. `parse_message` returns a
+  private `Sender`; the SendMessage target is built in `call_item` (`target` has no `Context`). A SendMessage's
+  output (the tool's JSON `success` for an agent) still shows as the call's output.
