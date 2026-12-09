@@ -52,11 +52,14 @@ async fn start(poll_hold: Duration) -> Hub {
 }
 
 async fn start_in(dir: tempfile::TempDir, state_dir: PathBuf, poll_hold: Duration) -> Hub {
-    let socket = dir.path().join("mod.sock");
+    let config = config(&dir.path().join("mod.sock"), &state_dir, poll_hold);
+    start_with(dir, config).await
+}
+
+async fn start_with(dir: tempfile::TempDir, config: Config) -> Hub {
+    let (socket, state_dir) = (config.socket.clone(), config.state_dir.clone());
     let projects = dir.path().join("projects");
-    let handle = serve_with_projects(config(&socket, &state_dir, poll_hold), Some(projects))
-        .await
-        .unwrap();
+    let handle = serve_with_projects(config, Some(projects)).await.unwrap();
     Hub {
         handle,
         socket,
@@ -928,7 +931,15 @@ async fn the_hub_answers_pings_so_a_quiet_client_stays_connected() {
 
 #[tokio::test]
 async fn stopping_the_hub_closes_open_client_connections() {
-    let hub = start(Duration::from_secs(1)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(
+        &dir.path().join("mod.sock"),
+        &dir.path().join("state"),
+        Duration::from_secs(1),
+    );
+    // Only the stop can close the connection that hasn't logged in.
+    config.first_message_timeout = Duration::from_secs(3600);
+    let hub = start_with(dir, config).await;
     let mut ws = connect(&hub).await;
     assert!(matches!(
         next_msg(&mut ws).await,
@@ -939,15 +950,15 @@ async fn stopping_the_hub_closes_open_client_connections() {
         .await
         .unwrap();
 
-    let start = Instant::now();
+    // On the paused clock a timeout that runs out counts in full and a slow machine doesn't.
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
     hub.handle.stop().await;
-    assert!(
-        start.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        start.elapsed()
-    );
+    let took = start.elapsed();
+    tokio::time::resume();
+    assert!(took < Duration::from_secs(1), "{took:?}");
     for ws in [&mut ws, &mut silent] {
-        let end = tokio::time::timeout(Duration::from_secs(1), async {
+        let end = tokio::time::timeout(Duration::from_secs(60), async {
             loop {
                 match ws.next().await {
                     None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
