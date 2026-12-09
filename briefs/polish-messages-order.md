@@ -139,3 +139,31 @@ Steps 1–5 write code: a `coder` builds them (five code steps); step 6 is runs 
   `rows_group_by_project_and_name_themselves`); `tests/common/mod.rs` `TempHub::hello` sleeps 3 ms so hellos
   don't tie on the clock. A `SessionUpdated` keeps the client's `active_ms` when the new info has none. Two
   early runs failed on a vanished `/tmp/nix-shell.*` dir (another session's shell ending), not seen again.
+- **Step 5 done** (`b67cce0`): claude-app 86/86. `SessionView.active_ms`/`running` (busy, an open question or
+  a busy agent); `hubs.rs` `order_sessions`: live sessions of reachable hubs, then of stale hubs, each
+  `by_activity`, then ended or away by `last_ms`. `ui/app.js` unchanged (it filters, keeping the order).
+
+### On the Note20 (21:35 to 21:37)
+
+APK from `b67cce0`; temp hub `pmobox` (this branch's `claude-hub`, `/tmp/polish-messages-order/hub/`, socket
+`mod.sock`, `127.0.0.1:47993` through `adb reverse`); three made-up sessions posted by
+`/tmp/polish-messages-order/scripts/mod.py` (`pmo-a1`, `pmo-a2` in `/tmp/pmo/alpha`, `pmo-b1` in
+`/tmp/pmo/beta`; `keep` re-sends hellos every 15 s), `pmo-b1` with a ListAgents call, a SendMessage to
+`alpha-lead` with its session result, and a cross-session message as a queue row (with `hop-chain`) then
+delivered. Screenshots in `briefs/polish-messages-order/`:
+
+- `10-a2-running.png`: a turn started on the second alpha session puts it at the top, `working`, its project's
+  other session under it, beta last. `11-a2-ended.png`: once its turn ends it stays on top (newest).
+  `12-all-turned.png`: after a turn each on a2, a1, b1 in that order: beta, then alpha's two; the same after a
+  keep-alive round 20 s later.
+- `20-transcript.png`: the message shows once, as a blue `alpha-lead` tag over a bubble with a blue left
+  border holding only the body; SendMessage reads `SendMessage → alpha-lead · Ask whether login…`;
+  ListAgents as before. `21-sendmessage-open.png`: opened, its input is the message text alone and its output
+  the session result line.
+- Seen on the way: with no turn yet, a session's place comes from `last_hello_ms`, which this script's
+  keep-alive hellos refresh every 15 s, so turnless sessions swapped places under a tap (a tap meant for beta
+  opened alpha). The real mod says hello once per run and keeps contact by polling (`hellos` counts stay low),
+  so this is the script's doing; still, after a hub restart every session falls back to `last_hello_ms` until
+  its next turn.
+- Phone settings read and left as they were: screen timeout 600000, night mode yes. `pmobox` removed in the
+  app afterwards, `adb reverse` for 47993 removed, hub (PID 293010) and keep loop (PID 293493) stopped.
