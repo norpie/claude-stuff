@@ -20,3 +20,12 @@
 - Keep commits atomic: one logical change each, which builds and passes its tests on its own. Split unrelated changes into separate commits.
 - Use a rebase flow for branches: rebase a branch onto its target and fast-forward it in, so history stays linear and has no merge commits.
 - If a repository's instructions or contributing guide set a different commit or branching convention, follow that instead. Past commits that drifted from these rules don't count as one.
+
+# Finding files
+
+- Never search from `/` or the whole home directory: the disks hold about 20 TB, so such a search runs for
+  minutes and its output is mostly noise. Ask the tool that owns the file where it is: `cargo metadata` or
+  `$CARGO_HOME` (not a guessed `~/.cargo`) for a crate's source, `nix eval`/`nix path-info` or the store path
+  in a wrapper for a nix package, `command -v` and `readlink -f` for a binary, the package manager for the
+  rest. Failing that, search only the few directories the file could be in. (claude, 12-09: a lead ran
+  `find /` for the Claude Code plugin API's type file.)
