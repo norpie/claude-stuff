@@ -123,6 +123,13 @@ sessions in the tmux server at `/tmp/polish-tablet/tmux.sock`, `adb reverse tcp:
 pairing with `ptbox`. All of it is stopped, unpaired and removed at the end, along with
 `~/.claude/projects/-tmp-polish-tablet-root-alpha` and `-beta`.
 
+### Progress
+
+- 13:2x: rebased onto main 9e567ec after the hold lifted; coder started on step 1.
+- 13:30: step 1 reviewed and fast-forwarded (`f742528`; `node --check`, `agents.test.mjs` 3 pass; not yet
+  seen on the phone). The empty pane's mark is centred on `100vw`, which may sit off-centre by the cutout
+  inset in landscape: check in step 5. Step 2 sent.
+
 ### The layout
 
 - **Breakpoint 720 px wide.** The Note20 sideways (~830) and a tablet either way (800, 1280) get two panes;
