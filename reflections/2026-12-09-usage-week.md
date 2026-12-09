@@ -1,0 +1,90 @@
+# Usage over the week of 12-03 to 12-10
+
+Written 12-09 02:26, three quarters into the weekly window (12-02 23:00Z to 12-09 23:00Z), at 74% of the
+weekly all-models limit. Of that 74%, 66.6% is in the Claude Code logs of this machine; the other 7.4% came from
+claude.ai or other apps and can't be broken down. All figures below are percent of the weekly limit, weighted
+like the usage daemon (list price per token kind, Fable at its fitted factor of 1.95); the scripts reproduce the
+daemon's total for the window to within 0.3%.
+
+The scripts are in `2026-12-09-usage-week/`: `scan.py` then `an.py` and `an2.py` for the split by mode,
+`scan2.py` then `an3.py` for the rest. They write to `/tmp/usage-week/`; `START` in `scan.py` sets the window.
+
+## Where the week went
+
+| Kind of task | % of week |
+| --- | --- |
+| Building (worker, coder, chore) | 30.5 |
+| Investigating (investigator, -opus, on Fable or Opus) | 20.7 |
+| Lead conversations | 10.5 |
+| Planning (strategist, surveyor) | 4.4 |
+
+By when, with "present" meaning a prompt typed or a phone answer in any session in the last 30 minutes:
+
+| Mode | % of week | Active hours | % per hour | Mostly |
+| --- | --- | --- | --- | --- |
+| User present | 39.5 | 90 | 0.44 | building 54%, the lead 20%, investigating 20% |
+| Tandem, left running (nights, one day) | 20.3 | 36 | 0.56 | investigating 64%; a third on Fable |
+| Other work after the user left | 6.7 | 27 | 0.25 | `claude` workers finishing |
+
+The tandem nights:
+
+| Night | How it was started | Spend | Per hour |
+| --- | --- | --- | --- |
+| 12-02 → 03 | planned in conversation, no `/goal` | 10.4% in 7.5 h | 1.38%, Fable investigators 6.7% |
+| 12-06 → 07 and the next day | planned, no `/goal` | about 4.0% | about 0.3% |
+| 12-07 → 08 | `/goal` | 4.3% from 00:30 to 08:33 | about 0.5% |
+| 12-08 → 09 | `/goal` | 0.6% by 02:00 (still running) | |
+
+A `/goal` night costs about what a working day does per hour. The night's lead takes 7% of it; its agents take
+the rest.
+
+## Findings
+
+- **The conversation is cheap; what it starts is not.** 501 prompts cost 8.1% in the lead's own tokens: a median
+  of 0.007% a prompt, mean 0.016%. A prompt sent when the lead's context is past 150k costs 0.042% on average,
+  against 0.009% under 60k.
+- **A few runs carry the week.** 270 agent runs, median 0.09% each, but the top 10 cost 16.9% and the top 20
+  23.1%. The top runs nearly all reached about 315k context, so they ran into compaction. The two Fable
+  investigators of 12-02 (ROUTE-GLITCH finish 6.7%, MESH-VRAM 2.6%) cost 9.2% between them.
+- **Per run by type:** Opus worker median 0.14% (138 runs, 26% of the week in total), Opus investigator 0.56%,
+  Fable investigator 4.6%, Sonnet coder 0.06%, surveyor 0.35%, Fable strategist 0.73%.
+- **Cost per call follows context size.** Per call, in thousandths of a percent: 0.96 under 50k, 1.7 at
+  100–150k, 3.4 at 200–300k, 4.2 past 300k. Calls past 200k are 26% of the week.
+- **Re-reading the cache is most of the cost.** Cache reads are about two thirds of the spend in every mode
+  (86% of a night lead's), output 15–18%, cache writes most of the rest.
+- **Many calls do little.** 26% of calls write under 200 output tokens and cost 13.9%, 8.7% of it on Bash steps.
+  Each such step still re-reads the whole context.
+- **Cache expiry during waits.** Cache writes are 11.6%; 3.5% of that is an agent rewriting its context after
+  more than 5 minutes idle (the 5-minute cache has lapsed), mostly gaps of 5–15 minutes on tandem builds and
+  runs.
+- **Command output fills the contexts.** Bash returned 89% of all tool-result text (56M characters, about 2k a
+  call). Agents also read 918 images, mostly tandem screenshots. All of it stays in context for every later call.
+
+## To investigate, largest first
+
+1. **A cost limit for investigators.** After about 1% or 2 hours, an investigator writes its state to the brief
+   and stops for the lead to decide whether to go on. The top 20 runs are 23% of the week, and the "when work is
+   stuck" signs don't catch a long run that still makes progress.
+2. **Hand off to a fresh agent at about 150k instead of running to compaction.** Calls past 200k are 26% of the
+   week at up to 4× the per-call cost of a fresh agent. The brief already carries the state; check what a
+   handoff loses compared with a compaction.
+3. **Fable investigators only on escalation, and checked against their result.** Two runs cost 9.2% on one
+   night. Did ROUTE-GLITCH and MESH-VRAM produce fixes that held? That answer decides whether this is waste or
+   the price of a hard problem.
+4. **Measure cost per result.** Match agent runs to briefs and git history: spend per brief closed, per commit
+   landed, and on work later reverted or parked. Without this, points 1–3 are judged on cost alone. A `triage`
+   job.
+5. **Shorter command output.** A rule or hook for `tail`, quiet flags and `grep` over whole logs, and a look at
+   which commands return the most text (likely build and test logs on tandem). Screenshots: downscale them, or
+   compare them by script before an agent reads them.
+6. **Fewer one-step calls.** Batch checks into one command or a state script; find the agents with the most
+   calls under 200 output tokens and see what they were doing.
+7. **Cache during waits.** Either keep waits under 5 minutes or give subagents the 1-hour cache (2× input price
+   to write against 1.25×, so it pays only for agents that idle 5–60 minutes, as the tandem ones do). Check
+   whether Claude Code allows the 1-hour cache for subagents.
+8. **Opus workers against Sonnet coders.** Workers are the largest category at 26%. See which worker runs were
+   mostly spec'd steps that a Sonnet coder could have done at about half the per-run cost.
+9. **Lead context.** Compact the leads earlier, or start fresh leads more often; prompts past 150k cost 4.5× as
+   much. The lead is only 10.5% of the week, so this matters less than it feels.
+10. **The 7.4% outside Claude Code.** claude.ai, the desktop app or another machine; find out which before the
+    next window.
