@@ -407,6 +407,19 @@ html.scanning .screen { display: none; }
 .c-send:disabled { opacity: .4; }
 .c-stop { background: var(--card); box-shadow: inset 0 0 0 1.5px var(--crit); }
 .c-stop i { width: 13px; height: 13px; border-radius: 3px; background: var(--crit); }
+.c-mic { flex: none; width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--rule); background: var(--card);
+  color: var(--ink-2); display: inline-flex; align-items: center; justify-content: center; }
+.c-mic svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.c-mic i { display: none; width: 13px; height: 13px; border-radius: 3px; background: var(--crit); }
+.c-mic:disabled { opacity: .4; }
+.c-mic.recording { border-color: transparent; box-shadow: inset 0 0 0 1.5px var(--crit); }
+.c-mic.recording svg { display: none; }
+.c-mic.recording i { display: block; animation: c-mic-pulse 1.2s ease-in-out infinite; }
+.c-mic.busy svg { display: none; }
+.c-mic.busy i { display: block; width: 16px; height: 16px; border-radius: 50%; background: none;
+  border: 2px solid var(--rule); border-top-color: var(--accent); animation: c-mic-spin .8s linear infinite; }
+@keyframes c-mic-pulse { 50% { opacity: .35; } }
+@keyframes c-mic-spin { to { transform: rotate(360deg); } }
 .c-error { margin: 0 4px; font-size: 12.5px; color: var(--crit); }
 .c-error:empty { display: none; }
 .c-attach { flex: none; width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--rule); background: var(--card);
@@ -690,6 +703,10 @@ html.scanning .screen { display: none; }
 .q-start { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .q-nosession { margin: 0; font-size: 13.5px; color: var(--ink-2); }
 .q-start-note { margin: 0; font-size: 12.5px; color: var(--crit); overflow-wrap: anywhere; }
+.dict-bar { height: 6px; border-radius: 3px; background: var(--rule); overflow: hidden; }
+.dict-bar > div { height: 100%; width: 0; background: var(--accent); }
+.dict-actions { display: flex; align-items: center; gap: 14px; }
+.dict-actions .primary { flex: 1; }
 .quiet-on { font-size: 13px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
 .quiet-times { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; color: var(--ink-2); }
 .quiet-times input { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 6px 8px; }

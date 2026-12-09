@@ -815,6 +815,8 @@ const Transcript = (() => {
 
   function close() {
     if (!key) return;
+    if (mic === "recording") invoke("dictation_cancel_recording").catch(() => {});
+    if (mic === "recording" || mic === "starting") { micRun++; mic = "idle"; renderMic(); }
     saveDraft();
     key = null;
     $("compose").hidden = true;
@@ -1066,6 +1068,7 @@ const Transcript = (() => {
     $("c-stop").hidden = !m.stop;
     if (!m.stop) $("c-confirm").hidden = true;
     refreshSend();
+    renderMic();
     renderSlash();
     if (wasHidden && stick) schedule();
   }
@@ -1092,6 +1095,64 @@ const Transcript = (() => {
       refreshSend();
     }
   }
+
+  // ---- the mic: tap to record, tap again to stop; the text goes in at the cursor ----
+
+  let mic = "idle"; // idle, starting (permission, microphone), recording, transcribing
+  let micRun = 0; // changes when the recording is dropped, so a late answer is ignored
+
+  function renderMic() {
+    const b = $("c-mic");
+    const s = Dictation.get();
+    b.hidden = !(s.available && s.installed) || $("compose").hidden;
+    b.disabled = mic === "starting" || mic === "transcribing" || (mic === "idle" && text.disabled);
+    b.classList.toggle("recording", mic === "recording");
+    b.classList.toggle("busy", mic === "starting" || mic === "transcribing");
+    b.setAttribute("aria-label", mic === "recording" ? "Stop dictating" : "Dictate");
+  }
+
+  // The dictated words go into the composer the recording began in, even if the page has moved on.
+  function insertDictated(route0, words) {
+    if (draftKey() === route0) {
+      const r = Dictation.insertAt(text.value, text.selectionStart, text.selectionEnd, words);
+      text.value = r.text;
+      text.setSelectionRange(r.cursor, r.cursor);
+      text.dispatchEvent(new Event("input"));
+      return;
+    }
+    const old = drafts.get(route0) || "";
+    drafts.set(route0, Dictation.insertAt(old, old.length, old.length, words).text);
+  }
+
+  $("c-mic").addEventListener("click", async () => {
+    $("c-error").textContent = "";
+    if (mic === "idle") {
+      const run = ++micRun;
+      mic = "starting";
+      renderMic();
+      try {
+        await invoke("dictation_start");
+      } catch (e) {
+        if (run === micRun) { mic = "idle"; renderMic(); toast(String(e)); }
+        return;
+      }
+      if (run !== micRun) { invoke("dictation_cancel_recording").catch(() => {}); return; }
+      mic = "recording";
+      renderMic();
+    } else if (mic === "recording") {
+      const run = micRun;
+      const from = draftKey();
+      mic = "transcribing";
+      renderMic();
+      try {
+        insertDictated(from, await invoke("dictation_stop"));
+      } catch (e) {
+        toast(String(e));
+      }
+      if (run === micRun) { mic = "idle"; renderMic(); }
+    }
+  });
+  Dictation.onChange(renderMic);
 
   text.addEventListener("input", () => { grow(); refreshSend(); renderSlash(); });
   text.addEventListener("paste", (e) => {

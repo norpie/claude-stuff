@@ -578,6 +578,8 @@ Usage.onChange(() => {
 listen("board", (e) => { board = e.payload; render(); });
 listen("transcript", (e) => Transcript.apply(e.payload));
 listen("link", () => checkLink());
+listen("dictation", (e) => Dictation.receive(e.payload));
+Dictation.refresh();
 // The first answer can come after a newer event.
 let usageHeard = false;
 listen("usage", (e) => { usageHeard = true; Usage.receive(e.payload); });

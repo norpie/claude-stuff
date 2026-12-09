@@ -6,6 +6,7 @@
 <title>Code Remote</title>
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="style.css">
+<script src="dictation.js" defer></script>
 <script src="transcript.js" defer></script>
 <script src="start.js" defer></script>
 <script src="usage.js" defer></script>
@@ -69,6 +70,18 @@
       <input type="time" id="quiet-end" aria-label="Quiet hours end">
     </div>
     <p class="hint">Review notifications wait until the end; then one says how many are waiting.</p>
+  </section>
+  <section class="card" id="dict-card" hidden>
+    <div class="card-head">
+      <h2>Dictation</h2>
+    </div>
+    <p class="hint" id="dict-text"></p>
+    <div class="dict-bar" id="dict-bar" hidden><div id="dict-fill"></div></div>
+    <p class="status error" id="dict-error" hidden></p>
+    <div class="dict-actions">
+      <button class="primary" id="dict-main"></button>
+      <button class="text-btn" id="dict-cancel" hidden>Cancel</button>
+    </div>
   </section>
 </main>
 
@@ -231,6 +244,7 @@
       <input type="file" id="c-file" accept="image/*" multiple hidden>
       <button class="c-stop" id="c-stop" aria-label="Stop the turn" hidden><i></i></button>
       <textarea id="c-text" rows="1" spellcheck="true" autocapitalize="sentences"></textarea>
+      <button class="c-mic" id="c-mic" aria-label="Dictate" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><i></i></button>
       <button class="c-send" id="c-send" aria-label="Send">&#8593;</button>
     </div>
     <p class="c-error" id="c-error"></p>
