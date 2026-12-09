@@ -813,3 +813,21 @@ html.wide.full #usage > .u-left, html.wide.full #usage > .u-right { display: fle
   .usage .hero-num { font-size: 40px; }
   .usage .hero-num .pct { font-size: 22px; }
 }
+
+/* A phone sideways: the transcript head and composer take less of the height. */
+@media (max-height: 500px) {
+  .t-bar { padding: 6px 16px 4px 10px; min-height: 44px; }
+  .t-title h1 { font-size: 18px; }
+  .t-treebtn { padding: 5px 0; }
+  .t-treebtn.spend { flex-direction: row; gap: 12px; }
+  .t-treebtn.spend .halves { flex: 1; width: auto; min-width: 0; }
+  .t-treebtn.spend .t-line { flex: none; }
+  .t-agent-head { padding: 4px 0; }
+  .compose { padding-bottom: 8px; }
+}
+
+/* A transcript pane over about 900px wide (the window less the side pane): readable line lengths. */
+@media (min-width: 1300px) {
+  html.wide .t-list, html.wide .t-start, html.wide .t-end, html.wide .compose > * {
+    width: 100%; max-width: 820px; margin-left: auto; margin-right: auto; }
+}
