@@ -4,7 +4,7 @@
 
 ## In progress
 
-- Lead: the APK from `main` for the S24 (polish 26–28).
+- Lead: nothing running; the APK from `main` (polish 26–28) waits on the S24 install (queue item `s24-install`).
 
 ## Next
 
