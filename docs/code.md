@@ -78,7 +78,7 @@
     `ModEvent::Unknown` keeps a later mod's batches readable. Also `Projects`/`ProjectSessions` (`ProjectList`, `KnownProject`,
     `PastSession`), `Start.resume`/`StartInfo.resume`, `SlashCommands` (`SlashCommandList`, `SlashCommand`,
     `ModEvent::SlashCommands`), `Action::Prompt.images` (`PromptImage`), `ModCommand.images`. `Agent.busy`, `HubInfo.features`,
-    `Hello`/`SessionInfo` `cleared_from`, `ClientMsg::Image` → `ServerMsg::Image(ImageData)`, `Action::Stop`. Notifications: `Notification`, `NotificationKind`,
+    `Hello`/`SessionInfo` `cleared_from`, `SessionInfo.active_ms` and `Event::Turn.at_ms` (set by `state.rs` `turn` when a turn of the session or an agent starts or ends; the board's order), `ClientMsg::Image` → `ServerMsg::Image(ImageData)`, `Action::Stop`. Notifications: `Notification`, `NotificationKind`,
     `NotificationQuestion`, `Event::Notification`/`NotificationWithdrawn`, `SessionState.notifications`,
     `ClientMsg::Watch`/`Opened`, `ServerMsg::Watching`, `NotifyRequest`/`NotifyReply`. Tool images: `Block::ToolResult.images`
     (`ResultImage`: media type, decoded bytes), `ToolImageRef`, `ClientMsg::ToolImage` answered by
@@ -350,11 +350,13 @@
     further right is pulled into the node's column; free columns closed up at each row's end, the shift drawn
     as a diagonal in the row's `down` segments), `GraphRow`, `Seg`; `parse_diff` into `DiffLine`s;
     `GitLogView`, `GitDiffView`.
+  - `src/order.rs`: the board's order, shared by the TUI and the app (`by_activity`: running first, then by
+    last activity, newest first; each project's sessions together, projects by their first).
   - `src/transcript.rs`: rows per conversation and the page's transcript items (tool pairing, agent reports,
     questions, markdown to HTML); what lies before a conversation's first kept row (`Older`), the request
     for the next older page (`ask_older`, skipping rows no transcript has), the merge of a page by uuid
     (`apply_page`); a session with no file yet (`unknown_session`) is at its start. `Speaker` and `from` on `Item::Prompt`/`Item::Report`: a subagent's
-    prompts are its supervisor's; messages between agents are prompts from their sender, shown once; a
+    prompts are its supervisor's; messages between agents are prompts from their sender, shown once; a `<cross-session-message>` is a card from the sending session (`from-name`, else `session <pid>`), its queued and delivered copies shown once; an outgoing SendMessage reads `SendMessage → <who> · <summary>`; a
     sub-subagent's notice copied into the main queue is left out. `Item::Tool.images` (`ToolImage`: index, label), fetched with the
     `tool_image` command (`hubs.rs`, `starts.rs` `Want::ToolImage`). `Item::Slash`: a command row or a typed
     `/name args` line in the main conversation, with `via` once a sent command marks it. Queue rows are counted
@@ -365,7 +367,7 @@
   pinned in the root `Cargo.toml`).
   - `src/board.rs`: every paired hub's sessions folded from `client::Update`s (`Board::apply`), and the rows
     the screen shows (`rows`: sessions not ended, with state and running agents; `ended_count`), `groups`
-    (`Group`s: the rows by project, in the board's order), `hub_count`, `SessionRow::label`. `State::Agents`
+    (`Group`s: the rows by project, in `order::by_activity`'s order), `hub_count`, `SessionRow::label`. `State::Agents`
     is a session whose own turn is idle while one of its agents runs; `machine_tags` gives each hub a one- or
     two-letter tag in its own colour, shown on rows and hub lines once there are two hubs.
   - `src/side_ui.rs`: the session screen's left column (`Side`, 30 cells, `LEFT`): the title, the counts (one

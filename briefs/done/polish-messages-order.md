@@ -152,7 +152,7 @@ APK from `b67cce0`; temp hub `pmobox` (this branch's `claude-hub`, `/tmp/polish-
 `/tmp/polish-messages-order/scripts/mod.py` (`pmo-a1`, `pmo-a2` in `/tmp/pmo/alpha`, `pmo-b1` in
 `/tmp/pmo/beta`; `keep` re-sends hellos every 15 s), `pmo-b1` with a ListAgents call, a SendMessage to
 `alpha-lead` with its session result, and a cross-session message as a queue row (with `hop-chain`) then
-delivered. Screenshots in `briefs/polish-messages-order/`:
+delivered. Screenshots in `briefs/done/polish-messages-order/`:
 
 - `10-a2-running.png`: a turn started on the second alpha session puts it at the top, `working`, its project's
   other session under it, beta last. `11-a2-ended.png`: once its turn ends it stays on top (newest).

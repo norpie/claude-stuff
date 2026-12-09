@@ -85,10 +85,10 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - [x] 28. **Tablet screens.** The app is laid out for a phone held upright; on a tablet (or a phone turned
   sideways) it should use the width, for instance the board or session list beside the open transcript, and
   the usage chart wider. Checked on the Note20 turned sideways, and on a tablet or an emulator if one is on adb. App.
-- [ ] 29. **Messages between sessions.** Sessions message each other now (SendMessage, ListAgents); the TUI and
+- [x] 29. **Messages between sessions.** Sessions message each other now (SendMessage, ListAgents); the TUI and
   the app show a `<cross-session-message>` as the user's prompt with the raw tag. Show it as a message from that
   session, as `<agent-message>` already is, and outgoing ones as messages to it. TUI and app.
-- [ ] 30. **The board ordered by activity.** Running sessions at the top, then idle ones from the most recently
+- [x] 30. **The board ordered by activity.** Running sessions at the top, then idle ones from the most recently
   active to the longest idle. TUI and app.
 
 ## Left open
@@ -96,6 +96,8 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - From 28: Back leaves the app after a display-size or density change recreates the activity (Wry's back
   callback isn't registered again); from 1300 px the composer's hint and error lines lose their inset; a
   sideways phone with the keyboard open not tried.
+- From 29: a SendMessage to an agent still shows the tool's raw JSON `success` when opened. From 30: a session
+  with no turn since the hub started is placed by its last hello; the TUI checked by its tests only.
 ## Log
 
 - 2026-12-04 The first eight items from the user.
@@ -123,4 +125,5 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-09 13:45 Item 28 landed (`briefs/done/polish-tablet.md`, screenshots beside it), checked on the Note20 upright, sideways and at tablet sizes (800 and 1280 px): from 720 px home is a side pane beside what it opens, usage full width in two columns, Back closes the right pane, a side-pane tap replaces it, rotation keeps the screen and scroll; a phone sideways gets a tighter transcript head and a chart fitted to the height. Workspace 1134/1134 on the rerun; the first run failed `claude-app::hubs an_unreachable_hub_is_marked_and_its_sessions_go_stale`, with no Rust changed, its second sighting today (also in `hub-exit-dialog`'s run). `polish` 1–28 done.
 - 2026-12-09 13:47 APK from `main` 9652eb2 (polish 26–28) installed on the S24 over Wi-Fi.
 - 2026-12-09 20:07 Three more timing-bound tests failed once each under load during dictation's runs (`claude-notify` ask and wait, `claude-hub` serve), with the stale-hub test's two: brief `briefs/timing-tests.md`, queued after dictation.
-- 2026-12-09 21:12 Items 29 and 30 from the user, to a worker (`briefs/polish-messages-order.md`).
+- 2026-12-09 21:12 Items 29 and 30 from the user, to a worker (`briefs/done/polish-messages-order.md`).
+- 2026-12-09 21:40 Items 29 and 30 landed (0897abe..76e6b80, `briefs/done/polish-messages-order.md`, screenshots beside it), checked on the Note20 against a temp hub: a `<cross-session-message>` shows once as a card under the sending session's name with only its body, an outgoing SendMessage reads `SendMessage → <who> · <summary>`; a session moves to the top when its turn starts. The hub now stamps turns (`SessionInfo.active_ms`, `Event::Turn.at_ms`), so the order survives a reconnect; older hubs and clients still work. Workspace 1163/1163, lint clean.
