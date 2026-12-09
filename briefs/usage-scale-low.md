@@ -5,7 +5,14 @@ Role: worker. Branch: `worktree-usage-scale` from `main`. Files it may touch: `c
 
 ## Where it stands
 
-Not started. The evidence below is the lead's, from 00:16 on 12-10.
+Mechanism found (Findings), spec written (Steps), code next. The work is on `worktree-usage-scale`, checked out in
+`.claude/worktrees/agent-a0451177fa5c9a6ee`: the harness ties the worker to that directory. The evidence below is
+the lead's, from 00:16 on 12-10.
+
+Added by the lead at about 00:20, the user's decision: cache reads count at a third of list price (0.033 of the input
+price) when usage becomes percent of a limit. It comes after the scale fix, as its own commit (step 2), and
+replaces the last paragraph of "What a good answer looks like". Figures labelled list price stay at 0.1.
+`src/mcp.rs`, `src/spend.rs`, `src/view.rs`, `src/daemon.rs` and their tests are in scope for it.
 
 ## The symptom
 
@@ -51,3 +58,48 @@ fits to cumulative counts in two windows, so the figure is approximate.
 3. The backtest (`db_backtest`) no worse than in `briefs/usage-backtest.md`.
 
 The cache-read weight isn't part of this: it changes the split in the spend views, and the user decides it.
+
+## Steps
+
+1. **The fit and the level** (`src/predict.rs`, `tests/predict_elsewhere.rs`).
+   - Scale: no rounds. Cut each window's readings (between resets) into blocks of local usage worth about 5% of
+     the limit, the size set from the plain fit through the origin. The cuts depend on usage only, never on the
+     percent. Take the median of the blocks' percent per unit, weighted by usage with a block counting for
+     at most one block size, so a window first read late can't outweigh the rest. Then pool the blocks within
+     1.5 points of the median (both sides alike). With fewer than 3 blocks, the plain fit.
+   - Level: at that scale, the level rises when the percent has gained more than 2 points plus 20% of the scaled
+     local usage since a reference (the lowest point since the last rise), so a drift in how the limit counts
+     tokens isn't taken for usage elsewhere, whatever it adds up to over a week.
+   - Check: tests for a window first read late, and for a known outside stream on uneven usage, which
+     fail before; `forecast_db` at both windows' ends; `db_backtest` against `briefs/usage-backtest.md`; known
+     streams added to the real readings.
+2. **Cache reads at 0.033 of the input price for limits** (`src/predict.rs`, `src/daemon.rs`, `src/mcp.rs`,
+   `src/spend.rs`, `src/view.rs`, examples, tests). `Weights` gets a list form and a limit form; the state carries
+   the cache-read weight its scales were fitted with, defaulting to 0.1 when absent, and readers use it.
+   Check: an old state file's percents are unchanged and its `list_usd` too; the same runs as step 1.
+
+Built by me: two code steps, both following from the analysis here.
+
+## Findings
+
+**Mechanism** (00:40; `forecast_db` at 12-09 22:30Z with the fit's points dumped, replayed in
+`briefs/usage-scale-low/mech.py`). Reproduced: first fit 0.02575, then 0.02486, 0.02392, 0.02373, 0.02372;
+elsewhere 3.2 at the first fit's scale, then 6.4, 9.9, 10.6. Two faults feed each other:
+
+1. *The weights of the fit collapse onto one unrepresentative window.* A window's first stretch is fitted through the
+   origin, later ones from their own means. The 11-25 window was first read in its last hours (48 readings, 79 to
+   87%, at $3312 to $3668), so it counts as a first stretch with every reading far from the origin. It gives 0.0237,
+   8% under both windows that were read whole; nothing read says why. Its share of the fit's weight goes 0.43,
+   0.88, 0.97, 0.98 over the rounds, because each new level cuts A and B into shorter stretches, and a short
+   stretch measured from its mean has almost no weight. The scale ends at that window's 0.0237.
+   Without those 48 readings the same code settles at 0.0261 with 2.0 points elsewhere.
+2. *The cuts are one-sided.* A stretch ends where the percent runs ahead of the usage, and never where it lags,
+   so upward drift is dropped between stretches while downward drift stays inside them. B's later stretches
+   give 0.0260, 0.0254, 0.0237, 0.0229 as the scale falls. This starts the walk and is the same
+   selection as the three earlier runaways. Fitting scale and level together can't be made safe by tuning: scale
+   0 with the level equal to the percent fits any readings exactly.
+
+The level has a fault of its own: a running maximum with a fixed 1-point tolerance keeps every upward drift. At the
+right scale (0.0256) it still says 3.6 points at B's end, from a 4% mismatch over 98 points.
+
+The lead's plain fit holds up: 0.0255 in A and 0.0262 in B by blocks, through 0.0263 and 0.0265 by steps.
