@@ -6,7 +6,9 @@ if the build needs it, `Cargo.lock`, this brief. Milestone `dictation` (`plans/d
 
 ## Where it stands
 
-Not started.
+Spike done (Findings): v2 decodes 30 s in 3–4 s on the Note20 at 4 threads, peak 1.1 GB; the sherpa-onnx
+AAR comes in through nix `fetchurl`, APK +26.6 MB. Step 1 committed; steps 2–4 go to a coder.
+Spike files (not committed): `/tmp/dict-spike/` (bench.c, the clips, the models, the AARs).
 
 ## The deliverable
 
@@ -35,7 +37,80 @@ check, and delete. Stored in the app's private storage.
 
 ## Steps
 
-<Yours, before any code, after the spike.>
+Paths below are under `crates/claude-app/` unless they start with `nix/`; `app/` is `gen/android/app/`,
+Kotlin is `app/src/main/java/local/claude/app/`. The model: Parakeet TDT 0.6B v2 int8, base URL
+`https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/main/`, files:
+
+| file | bytes | sha256 |
+| --- | --- | --- |
+| `encoder.int8.onnx` | 652282309 | `92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b` |
+| `decoder.int8.onnx` | 7257753 | `4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41` |
+| `joiner.int8.onnx` | 1739080 | `77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428` |
+| `tokens.txt` | 9384 | `ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d` |
+
+1. **The library in the build** (done in the spike, by me): `nix/android-shell.nix` (`SHERPA_ONNX_AAR`),
+   `app/build.gradle.kts` (the dependency, other ABIs excluded), `app/proguard-rules.pro` (keep
+   `com.k2fsa.sherpa.onnx.**`). Check: `claude-app-apk` builds; the APK's growth noted in Findings.
+2. **Download, in Rust**: new `src/dictation.rs`; `Cargo.toml` (`ureq` and `sha2`, workspace versions; add
+   `sha2` to the root `Cargo.toml`'s `[workspace.dependencies]`); `src/lib.rs` (commands); `Cargo.lock`.
+   - The model's files as a table (name, size, sha256) and a base URL, both passed in so tests can point
+     at a local server. Kept in `<data>/dictation/parakeet-tdt-0.6b-v2-int8/`.
+   - Status from disk plus the running download: `{ available, installed, bytes_total, bytes_done,
+     downloading, error }`. `available` is true only on Android. `installed` = every file present at its
+     final name with its size (hashes are checked once, when a file completes, not on every status).
+   - Download on a thread (blocking `ureq`): each missing file to `<name>.part`, resumed from the part's
+     length with a `Range` header (a 200 instead of 206 starts the file over; a part as long as the file
+     skips the request); hashed as it is written (rehash the existing part's bytes first when resuming);
+     on completion a wrong size or hash deletes the part and stops with an error naming the file, a right
+     one renames it. Progress reaches the page as a `dictation` event (the status), at most every 250 ms
+     and at the end. Cancel sets a flag checked between chunks and keeps the parts. Only one download at
+     a time. Delete cancels any download, waits for it, removes the directory.
+   - Commands: `dictation_status`, `dictation_download`, `dictation_cancel`, `dictation_delete`.
+   - Tests (in the module or `tests/dictation.rs`) against a local `std::net::TcpListener` server that
+     serves small fake files and honours `Range` (and a mode that ignores it): a fresh download installs;
+     a cancel then download resumes with a `Range` request from the part's length and installs; a server
+     ignoring `Range` still ends installed; a wrong hash leaves no part, not installed, and the error names
+     the file; delete removes it all; status counts bytes from parts.
+   Check: the lint and tests from `AGENTS.md`.
+3. **Recording and transcription, on Android**: new Kotlin `DictationPlugin.kt`; new `src/dictation.rs`
+   bridge part (or `src/dictation/` split if it grows) in the `keepalive.rs`/`notifier.rs` shape
+   (`register_android_plugin`, `run_mobile_plugin_async`), registered in `src/lib.rs`;
+   `app/src/main/AndroidManifest.xml` (`RECORD_AUDIO`).
+   - Plugin commands: `start { modelDir }` asks `RECORD_AUDIO` through Tauri's plugin permission API
+     (`@TauriPlugin(permissions = [Permission(strings = [RECORD_AUDIO], alias = "microphone")])`,
+     `requestPermissionForAlias` with a `@PermissionCallback`); a refusal rejects with a message the page
+     shows as is ("Microphone access was refused: allow it in Android's settings for Claude"). Granted:
+     `AudioRecord` at 16 kHz mono PCM 16-bit (`VOICE_RECOGNITION` source) on a thread into a growing float
+     buffer, and the recognizer (`OfflineRecognizer`, `assetManager` null, nemo transducer config, 4
+     threads, greedy search) created on another thread if not already held. `stop` ends the recording,
+     waits for the recognizer, decodes, resolves `{ text }` (trimmed). `cancel` drops the recording.
+     `release` frees the recognizer (called by delete); the recognizer is also freed 2 minutes after its
+     last use. Recording stops by itself at 5 minutes.
+   - A test path: if `getExternalFilesDir(null)/dictation-test.wav` exists, `start` reads its samples
+     (sherpa-onnx's `WaveReader`) instead of the mic, after the permission step. Logged when used.
+   - Rust commands `dictation_start`, `dictation_stop` (returns the text), `dictation_cancel_recording`;
+     on the desktop they return an error. `dictation_delete` calls `release` first on Android.
+   Check: the lint and tests; `claude-app-apk` builds.
+4. **The page**: `ui/settings.js`, `ui/index.html`, `ui/transcript.js`, `ui/style.css`; a node test in
+   `tests/` if the cursor insertion is a pure function worth one.
+   - Settings: a Dictation card, hidden unless `available`. Not installed: "Speech model (Parakeet,
+     English), 661 MB, kept on this phone" and Download (Resume, with the bytes so far, when parts exist).
+     Downloading: a progress bar with MB done of total and Cancel. An error in words with Retry.
+     Installed: "Installed, 661 MB" and Delete (with a confirm). Updated from the `dictation` event.
+   - Composer: a mic button beside Send, shown only when `available && installed` (status read when the
+     transcript opens and on the `dictation` event). Tap: recording (the button shows it, e.g. red with a
+     stop square); tap again: transcribing (disabled, a spinner or "…"); then the text inserted at the
+     cursor (replacing a selection, a space added between it and a word before or after), the cursor after
+     it, the same input handling as typing (resize, draft). An error shows as the app's toast. Leaving the
+     transcript while recording cancels the recording.
+   Check: the lint and tests; `node --test crates/claude-app/tests/`; the desktop app starts and shows no
+   card and no button; `claude-app-apk` builds.
+5. **On the Note20** (me): install, download from settings (and cancel/resume once), dictate a sentence
+   through the test path and once by the mic if a sound source is at hand, the text in the composer, delete
+   the model, the button gone. Notes and timings in Findings.
+
+Steps 2 to 4 write code, so a `coder` builds them, resumed step by step; step 1 is done in the spike and
+step 5 is runs on the device, so both stay with me.
 
 ## What a good answer looks like
 
@@ -54,3 +129,48 @@ runs. Never the S24. Audio for the timings can be generated or a public-domain r
 a test path that transcribes a file is fine to keep if it's small.
 
 ## Findings
+
+### Spike (12-09 19:45–)
+
+Timings on the Note20 (Exynos 990, 8 cores, 11 GB) with sherpa-onnx v2.0.4's Android libraries (the
+`android.tar.bz2` release's `jniLibs/arm64-v8a`, the same code as the AAR), driven by a small C program over
+the C API (`/tmp/dict-spike/src/bench.c`, NDK clang; the termux CLI build needs a newer libc++ than NDK 29's).
+Clips: 16 kHz mono cuts at 1:00 of LibriVox's *Art of War* ch. 1 (public domain), 10/30/60 s. Peak memory is
+`toybox time -v`'s max RSS of the whole process. "Load" is creating the recognizer (reading 661 MB of model).
+
+| model, threads | load | 10 s | 30 s | 60 s | peak RSS (10 / 30 / 60 s run) |
+| --- | --- | --- | --- | --- | --- |
+| v2, 4 | 4.9–6.4 s | 1.39 s | 3.30 s | 7.69 s | 0.85 / 1.09 / 1.44 GB |
+| v2, 4, one process, all clips | 3.9 s | 0.74 s | 3.17 s, 3.68 s again | 9.13 s | 1.58 GB |
+| v2, 2 / 6 / 8 (30 s) | 4.9 / 3.0 / 4.7 s | | 4.52 / 2.55 / 4.49 s | | 1.09 GB |
+| v3, 4 | 4.5–6.5 s | 1.36 s | 4.10 s | 7.56 s | 0.86 / 1.10 / 1.45 GB |
+
+- A 30 s clip decodes in about 3–4 s at 4 threads, under the brief's 5 s bar. Runs vary by about ±30%
+  (thermal, page cache); 6 threads was fastest once but not tried twice, 8 is slower (the little cores).
+  4 threads is the default.
+- Loading takes 4–6 s on top, so the recognizer is created when recording starts (in parallel with speech)
+  and kept for a while after, not per clip.
+- Memory: about 0.85 GB with the model loaded, growing with clip length to 1.4 GB at 60 s. Fine on the
+  Note20 (5.7 GB available at the time); the model is released when idle.
+- Accuracy: v2 had the text right with punctuation and casing on all three clips. v3 heard "Commander" as
+  "COMDER"/"CMDE" and dropped all punctuation and casing on the 60 s clip. **v2 it is**, as decided.
+- Model files (Hugging Face `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8`, served one by one with
+  LFS sha256): `encoder.int8.onnx` 652,282,309 B `92a10bd9…a8b`, `decoder.int8.onnx` 7,257,753 B `4d097bae…41`,
+  `joiner.int8.onnx` 1,739,080 B `77a29f3e…428`, `tokens.txt` 9,384 B (no LFS; sha256 to compute). Total
+  661 MB; no archive to extract. Full hashes in the Steps.
+
+Build route:
+- sherpa-onnx has no Android artifact on Maven Central; JitPack's `com.github.k2-fsa:sherpa-onnx` is the JVM
+  build (desktop natives), not Android. The route is the GitHub release AAR, pinned by nix `fetchurl` in
+  `nix/android-shell.nix` as `SHERPA_ONNX_AAR`, read by `app/build.gradle.kts` as `implementation(files(..))`.
+  Nothing large is committed.
+- Of the two AARs, `sherpa-onnx-static-link-onnxruntime-2.0.4.aar` (42 MB, sha256 `0a8a733a…087`) has one
+  `libsherpa-onnx-jni.so` per ABI (26.5 MB for arm64) against 29.2 MB for the shared one's jni + onnxruntime.
+  Other ABIs are excluded in `packaging.jniLibs`. R8 needs `-keep class com.k2fsa.sherpa.onnx.** { *; }`
+  since the JNI side reads the config classes' fields by name.
+- **APK growth**: `claude-app-apk` built with it (19:55): 21.0 MB → 47.6 MB (+26.6 MB): the library stored
+  uncompressed (26.5 MB, as AGP does for minSdk ≥ 23 so it loads straight from the APK) and the dex +75 KB.
+  `useLegacyPackaging = true` would ship it deflated (9.8 MB) but extract it at install, so the phone holds
+  both; left at the default. The Rust library is byte-identical to `main`'s.
+- Neither stop condition holds (30 s in 3–4 s; nothing large committed), so the feature goes ahead without
+  asking the lead.
