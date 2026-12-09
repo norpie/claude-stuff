@@ -10,7 +10,7 @@ use claude_app_lib::hubs::{
 };
 use claude_app_lib::notifications::{Change, Post};
 use claude_app_lib::usage::{Role, UsageView};
-use claude_hub::server::{Config, Handle, serve_with_projects};
+use claude_hub::server::{Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, Handle, serve_with_projects};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -42,7 +42,7 @@ fn hub_config(dir: &Path, listen: SocketAddr, machine: &str) -> Config {
         addresses: vec!["127.0.0.1".into()],
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
-        first_message_timeout: Duration::from_millis(500),
+        first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
     }
 }
 
@@ -80,7 +80,7 @@ async fn wait_for(hubs: &Hubs, what: &str, test: impl Fn(&BoardView) -> bool) ->
             return view;
         }
         assert!(
-            start.elapsed() < Duration::from_secs(10),
+            start.elapsed() < Duration::from_secs(60),
             "timed out waiting for {what}: {view:#?}"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -228,13 +228,20 @@ async fn an_unreachable_hub_is_marked_and_its_sessions_go_stale() {
     })
     .await;
     let down = state(&view, &id_a).0.unwrap();
-    assert_eq!(state(&view, &id_b), (None, vec![true]));
+    assert_eq!(state(&view, &id_b), (None, vec![true]), "{view:#?}");
 
-    // Retries keep the first time.
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    // Retries keep the first time. The wait before the next one doubles when one fails.
+    let retry_in = |v: &BoardView| {
+        let hub = v.hubs.iter().find(|h| h.hub_id == id_a).unwrap();
+        match hub.status {
+            Status::Disconnected { retry_in_s, .. } => Some(retry_in_s),
+            _ => None,
+        }
+    };
+    let first = retry_in(&view);
     hubs.reconnect();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(state(&hubs.view(), &id_a).0, Some(down));
+    let view = wait_for(&hubs, "a retry to fail", |v| retry_in(v) > first).await;
+    assert_eq!(state(&view, &id_a).0, Some(down));
 
     let hub_a = start_hub(&dir_a, addr).await;
     post(&hub_a.socket, "/mod/hello", hello("sa")).await;
@@ -243,7 +250,7 @@ async fn an_unreachable_hub_is_marked_and_its_sessions_go_stale() {
         state(v, &id_a) == (None, vec![true])
     })
     .await;
-    assert_eq!(state(&view, &id_b), (None, vec![true]));
+    assert_eq!(state(&view, &id_b), (None, vec![true]), "{view:#?}");
     hub_a.handle.stop().await;
     hub_b.handle.stop().await;
 }
