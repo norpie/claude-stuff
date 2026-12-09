@@ -118,14 +118,14 @@ copy of the daemon's state in `/tmp/polish-tablet/usage`), two haiku sessions (`
 - Restoring the phone: the first `settings put system accelerometer_rotation 1`, sent right after `wm size`
   and `wm density`, read back 0; sent again it held. Read every value back before giving the lock up.
 
-Left running for step 5, while the hold lasts: the hub (PID in `/tmp/polish-tablet/hub.pid`), the two
+Left running until step 5 (all stopped at 13:41, see below): the hub (PID in `/tmp/polish-tablet/hub.pid`), the two
 sessions in the tmux server at `/tmp/polish-tablet/tmux.sock`, `adb reverse tcp:47971`, and the Note20's
 pairing with `ptbox`. All of it is stopped, unpaired and removed at the end, along with
 `~/.claude/projects/-tmp-polish-tablet-root-alpha` and `-beta`.
 
 ### Progress
 
-- 13:2x: rebased onto main 9e567ec after the hold lifted; coder started on step 1.
+- Between 13:20 and 13:30: rebased onto main 9e567ec after the hold lifted; coder started on step 1.
 - 13:30: step 1 reviewed and fast-forwarded (`f742528`; `node --check`, `agents.test.mjs` 3 pass; not yet
   seen on the phone). The empty pane's mark is centred on `100vw`, which may sit off-centre by the cutout
   inset in landscape: check in step 5. Step 2 sent.
@@ -140,6 +140,69 @@ pairing with `ptbox`. All of it is stopped, unpaired and removed at the end, alo
   instead of scrolling; fixed in `a15e19b`. Step 4 (`56ebae0`): the short-window transcript head and the
   820 px cap from 1300 px wide (the composer's hint and error lose their 4 px inset there). 13:33: APK build
   for step 5.
+
+### Step 5: on the Note20 (13:34 to 13:41)
+
+The APK from `56ebae0` (the code as it lands; later commits are notes), the same temp hub and sessions.
+Screenshots `briefs/polish-tablet/after-*.png`.
+
+- **Upright phone**: home (`after-20-home-up`), transcript (`after-30-mid-up`) and usage
+  (`after-44-usage-up-scrolled`: full-size cards that scroll, so the `display: contents` fix holds) look
+  as before.
+- **Phone sideways** (`user_rotation 1`, ~830 x 360): home in the side pane with the faint mark in the
+  empty right pane (`after-21-home-land`; the mark is centred despite the cutout inset). A session opens
+  beside it (`after-22-transcript-land`): the tighter head leaves the list about 60% of the height (was
+  ~40%). Usage takes the width, hero and chart left, Pace/Projects/Machines right, and the chart fits the
+  height once scrolled to (`after-32`, `after-33`).
+- **Navigation**: session → `1 agents ›` (tree) → the agent → `Session ›` went back to the session, and
+  Back from there landed home (`after-26-back-after-side` is the same state). With the agent open (three
+  levels deep), the side pane's settings button opened Settings in the right pane; Back from it went
+  straight home.
+- **Rotation**: a transcript scrolled half-way, turned upright, shows the transcript alone at the same
+  place; turned back, the side pane returns and the place holds (`after-30`, `after-31`).
+- **Tablet** (`wm size 1600x2560`, `wm density 320`): upright 800 px gets the two panes
+  (`after-35-tablet-up-session`); sideways 1280 px likewise (`after-36`), and usage across it (`after-42`).
+- **Back leaves the app after a `wm density` change** (seen twice: once from a session at tablet size, once
+  from usage after setting the density back). The app went to the background with its page still on the
+  screen, so the WebView's back callback wasn't consulted. After a fresh start at the same size, Back from a
+  session and from usage returned home. The density change recreates the activity (density isn't in the
+  manifest's `configChanges`), and Wry's `WryActivity` registers its back callback in `setWebView`, which
+  the recreated activity seemingly doesn't get. This doesn't come from this branch, and a real tablet never
+  changes density. A user changing the display size or font scale would hit it, though. Not fixed: it's
+  in `gen/` or Wry. Left open.
+- An accident while checking: after one of those exits, my two taps meant for "Remove" landed on the
+  launcher and opened YouTube on a promo page; it was closed with Home and force-stopped, nothing accepted.
+- After the run: the hub removed in the app (`No hub`), `adb reverse` removed, the hub and the tmux server
+  stopped by PID and socket, `~/.claude/projects/-tmp-polish-tablet-root-{alpha,beta}` deleted. Phone
+  settings read back as before: size override 1080x2316, density 420, `accelerometer_rotation` 1 (again
+  needed a second `put` after the `wm` commands), `user_rotation` 0.
+
+### Checks
+
+- Lint clean. `node --test crates/claude-app/tests/agents.test.mjs` 3 pass.
+- `cargo nextest run --workspace`: the first run stopped at `claude-app::hubs
+  an_unreachable_hub_is_marked_and_its_sessions_go_stale` (assertion `left == right`, 9.2 s), right after
+  the clippy build; the rerun with `--no-fail-fast` passed 1134/1134. This branch changes no Rust, and
+  `briefs/done/hub-exit-dialog.md` saw the same test fail once after a full clippy build and then pass:
+  timing under load, worth a brief of its own if it comes back.
+
+### Lines for `docs/code.md`
+
+- `ui/app.js`: from 720 px wide (`wide`, a `matchMedia`) home stays as a side pane beside every other
+  screen except usage (`html.wide`, `html.detail`, `html.full`); `history.state.level`, the entries above
+  home, kept by `route()` and `go()`; a tap in the side pane with a screen open goes back to home first
+  (`fromSide`, `fromSideThen`, the `hashchange` handler), so Back from what it opens returns home.
+  `start.js`'s own `history.state.depth` (screens since the new-session flow began) is separate.
+- `ui/style.css`: the two panes under `html.wide` (`--side`), the empty pane's mark (`#empty-mark` in
+  `index.html`), usage in two columns (`.u-left`/`.u-right`, `display: contents` on phones),
+  `max-height: 500px` for a phone sideways (tighter transcript head, chart fitted to the height), the
+  transcript capped at 820 px from 1300 px wide.
+
+### Left open
+
+- Back after an activity recreation (a density or display-size change) leaves the app (above).
+- From 1300 px wide, the composer's hint and error lines lose their 4 px inset under the 820 px cap.
+- The landscape phone's keyboard wasn't tried: with it open, the list gets little height.
 
 ### The layout
 
