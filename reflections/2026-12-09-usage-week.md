@@ -154,3 +154,14 @@ reading files and searching (`sed`, `Read`, `cat`, `grep`, `tail`, `ls`) 7.5%; w
 and tests 0.5%; the rest in small amounts (git, `date`, `ps`, ToolSearch). Only 211 small calls used more than
 one tool at once. 48% stand alone between larger calls, 25% come in pairs and 27% in runs of three or more.
 Waiting can't be batched, but consecutive small reads can go out as parallel tool calls in one turn.
+
+### Waits and the cache (17:31; `gaps.py`, `ttl.py`)
+
+The 45-minute Bash limit (12-02 12:52) did no measurable harm. In subagents, a command still goes to the
+background after 3 minutes, and since 11-29 only 8 of 447 gaps over 5 minutes were a tool call running
+in the foreground. The rest were turns that ended to wait: woken by a background task's notice (mean gap 12
+minutes) or by a message, mostly a coder's step report (24 minutes). In the lead, a foreground command of up
+to 45 minutes stays inside the lead's 1-hour cache. The rewrite after a gap was 3.4% of this week, 5–9% of
+subagent spend a day. A 1-hour cache for subagents writes at 2× instead of 1.25×: over this week workers
+would break even (5.79% of writes at 5 minutes against 5.75% at 1 hour), and investigators (3.16 against 3.74),
+coders and the rest would pay more. Not worth setting for any agent type.
