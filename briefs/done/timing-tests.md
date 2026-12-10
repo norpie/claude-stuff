@@ -5,7 +5,7 @@ the test helpers they use, this brief.
 
 ## Where it stands
 
-Done (12-10 01:06), not landed. All four reproduced under load, were fixed and passed 40 of 40 loaded runs each.
+Done (12-10 01:06) and landed. All four reproduced under load, were fixed and passed 40 of 40 loaded runs each.
 
 ## The symptom
 
