@@ -5,7 +5,7 @@ Role: worker. Branch: `worktree-usage-scale` from `main`. Files it may touch: `c
 
 ## Where it stands
 
-Step 1 (the scale fit and the level) is done and checked, see Findings; step 2 (the cache-read weight) is next. The work is on `worktree-usage-scale`, checked out in
+Both steps are done and checked, see Findings; nothing is merged or deployed. The work is on `worktree-usage-scale`, checked out in
 `.claude/worktrees/agent-a0451177fa5c9a6ee`: the harness ties the worker to that directory. The evidence below is
 the lead's, from 00:16 on 12-10.
 
@@ -149,3 +149,58 @@ already too low, and the elsewhere that wasn't there had been raising it.
 
 `tests/daemon.rs` had one change: a state was compared with its JSON read back, and `serde_json` reads some floats
 one digit off; the new scale happened to be one. Both sides now go through JSON.
+
+**Step 2 done** (01:08). `Weights::list()` (reads at 0.1) and `Weights::limits()` (0.033) replace `Weights::default()`, so
+each use says which it means. Forecasts, fits, factors and the splits by project, model and session use `limits`;
+`list_usd`, and the view's dollars before any scale is fitted, use `list`.
+
+State file: nothing checks its `version`, so a hub or app that hasn't restarted would read a new scale with old weights
+and nearly double every percent.
+- `scale` keeps its meaning, percent per dollar at list price, converted from the fitted scale over the last
+  week's tokens (`predict::list_price_scale`). Old readers use it with their 0.1 and get the right total.
+- New: `limit_scale` per forecast (the fitted one) and `cache_read_weight` on the state. New readers use those two
+  together; without the weight in the file they use `scale` with 0.1, as before.
+- The MCP's `scale_percent_per_usd` is still `scale`, so it is true to its name; `cache_read_weight` is
+  beside it and the note says how they differ.
+
+Checked on copies of the live state and database (window B's total over all models): the old daemon's file in a new
+reader 89.42 (its own low scale, unchanged), a refitted file in a new reader 99.51, the same file without the fields an old
+reader ignores 99.48. The split between models shifts by up to 0.5 points there.
+
+| cache reads at 0.033 | elsewhere | 1% at list price | fitted scale |
+|---|---|---|---|
+| A's end, all | 0.0 | $38.44 | 0.0457 |
+| B's end, all | 0.0 | $37.70 | 0.0467 |
+| B's end, Fable | 0.0 | $18.85 | 0.0941 |
+
+Backtest, MAE at reset / +6 h / +24 h:
+
+| | A all | A Fable | B all | B Fable |
+|---|---|---|---|---|
+| `briefs/usage-backtest.md` | 7.8 / 3.7 / 10.1 | 7.2 / 5.9 / 14.7 | 12.8 / 1.7 / 4.4 | 31.2 / 2.0 / 8.3 |
+| step 1 | 7.5 / 3.7 / 10.0 | 7.4 / 5.9 / 14.7 | 13.1 / 1.7 / 4.4 | 30.9 / 2.0 / 8.1 |
+| steps 1 and 2 | 7.4 / 3.7 / 10.0 | 6.2 / 5.8 / 14.4 | 12.8 / 1.7 / 4.4 | 31.1 / 2.0 / 8.3 |
+
+With both, none of these errors is above the old one. The spread stays too narrow (all models within 1 / 2 spreads: A 61% / 82%, B 47% /
+57%; B was 47% / 59%).
+
+Known streams again, added → found: 12 → 12.9, 15 → 16.0, 10 → 10.6, 24 → 24.6, 24 → 23.6, 20 → 20.7, 4 → 5.1, and the
+all-week one 22.1 → 18.9.
+
+`examples/backtest.rs` printed limit units with a dollar sign; it now says units.
+
+**For the lead.**
+- Deploying: no migration; the daemon refits on its first poll. Any order of restarts is safe.
+- `docs/code.md`: under the predictor, the scale is fitted by `fit_blocks` and elsewhere by `elsewhere_levels`, apart
+  from each other; `Weights::list` against `Weights::limits`; the state's `limit_scale` and `cache_read_weight`.
+- `briefs/done/m1-pace.md` item 6 and `briefs/done/usage-fable-scale.md` describe the fit this replaces.
+- Not explained: why the 11-25 window reads 8% under the others. It was first read at 79%, so an earlier reset or unlogged
+  difference before that can't be told apart. It no longer matters to the fit.
+
+**Tests** (01:09). Lint passes. Full workspace run: 1165 of 1168 pass, under a load average of about 140; `claude-notify::ask
+answer_waits_for_a_reply` failed its 3 s bound and two `claude-tui::git` paging tests timed out at 120 s. A second run
+(this crate's 187 tests and those three) passed all but `answer_waits_for_a_reply`, which then passed 3 of 3 alone in 1.4 s;
+it is in `briefs/timing-tests.md`, and `claude-notify` doesn't use this crate. The two `claude-tui` tests took 53 and 62 s
+even when they passed, and aren't in that brief.
+
+Commits: `d4a5adf` (step 1), `12a2ce4` (step 2).
