@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Checks workflow-checkin's report on agents against stand-in transcripts, in a scratch repo with a home of its own.
+# Usage: checkin-test.sh <workflow-checkin>
+# shellcheck disable=SC2016
+set -euo pipefail
+
+checkin=$(realpath "$1")
+tmp=$(realpath "$(mktemp -d)")
+export HOME=$tmp/home GIT_CONFIG_NOSYSTEM=1
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME
+trap 'rm -rf "${tmp:?}"' EXIT
+mkdir "$HOME"
+git config --global user.name test
+git config --global user.email test@example.invalid
+git config --global init.defaultBranch main
+
+fail() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+ok() { echo "ok: $*"; }
+
+repo=$tmp/repo
+git init -q "$repo"
+git -C "$repo" commit -q --allow-empty -m init
+projects=$HOME/.claude/projects/${repo//[^a-zA-Z0-9]/-}/a-session/subagents
+mkdir -p "$projects"
+
+transcript=
+entry() { # <entry as JSON, without its timestamp> [date]
+    jq -c --arg at "$(date -u -d "${2-now}" +%FT%T.123Z)" '. + {timestamp: $at}' <<<"$1" >>"$transcript"
+}
+says_text() { entry '{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}'; }
+calls_tool() { entry '{"type":"assistant","message":{"stop_reason":"tool_use","content":[]}}'; }
+tool_result() { entry "{\"type\":\"user\",\"message\":{\"content\":[]},\"toolUseResult\":$1}" "${2-now}"; }
+new_agent() { # <id> <minutes since its last write>
+    transcript=$projects/agent-$1.jsonl
+    : >"$transcript"
+}
+aged() { touch -d "$2 minutes ago" "$projects/agent-$1.jsonl"; }
+report() { (cd "$repo" && "$checkin" 2>&1 | grep '^agent:' || true); }
+reports() { # <id> <pattern> <what the case shows>
+    report | grep -q "agent-$1).*$2" || fail "$3: expected a line on agent-$1 matching $2, got: $(report)"
+    ok "$3"
+}
+silent() { # <id> <what the case shows>
+    ! report | grep -q "agent-$1)" || fail "$2: unexpected line on agent-$1: $(report)"
+    ok "$2"
+}
+
+new_agent waits
+tool_result '{"backgroundTaskId":"b1"}'
+tool_result '{"isAsync":true,"agentId":"a1"}'
+says_text
+aged waits 60
+reports waits 'waited on its own background work (a1 b1) for 60 min' "an agent waiting on real work past 45 minutes is reported"
+aged waits 30
+silent waits "an agent waiting for less than 45 minutes isn't"
+
+new_agent ended
+tool_result '{"backgroundTaskId":"b1"}'
+entry '{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-id>b1</task-id> <status>completed</status>"}}'
+says_text
+aged ended 120
+silent ended "an agent whose work has ended isn't reported"
+
+new_agent stopped
+tool_result '{"backgroundTaskId":"b1"}'
+tool_result '{"message":"stopped","task_id":"b1","task_type":"local_bash"}'
+says_text
+aged stopped 120
+silent stopped "an agent that stopped its own task isn't reported"
+
+new_agent expired
+tool_result '{"taskId":"m1","timeoutMs":600000,"persistent":false}' '3 hours ago'
+says_text
+aged expired 120
+silent expired "an agent whose Monitor passed its timeout isn't reported"
+
+new_agent quoted
+tool_result '{"stdout":"{\"toolUseResult\":{\"backgroundTaskId\":\"b9\"}} Command running in background with ID: ''b9"}'
+says_text
+aged quoted 120
+silent quoted "an agent that only quoted another transcript isn't reported"
+
+new_agent stuck
+calls_tool
+aged stuck 30
+reports stuck 'working, no transcript write for 30 min' "an agent working with no write for 20 minutes is reported"
+aged stuck 5
+silent stuck "an agent working with a recent write isn't"

@@ -53,5 +53,6 @@ symlinkJoin {
     export PATH=${lib.makeBinPath inputs}:$PATH
     ${lib.getExe bash} ${../workflow/tools/lock-test.sh} $out/bin/workflow-lock
     ${lib.getExe bash} ${../workflow/tools/land-test.sh} $out/bin/workflow-land
+    ${lib.getExe bash} ${../workflow/tools/checkin-test.sh} $out/bin/workflow-checkin
   '';
 }

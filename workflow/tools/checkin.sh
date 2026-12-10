@@ -33,20 +33,29 @@ if [[ -n $shared ]]; then
 fi
 
 # Claude Code keeps a session's subagents in ~/.claude/projects/<path, non-alphanumerics as ->/<session>/subagents/
-# agent-<id>.jsonl. An agent that has ended its turn is waiting when a run it started in the background (Bash,
-# moved to the background, or Monitor) has no task notification with a final status yet. One the agent stopped with
-# TaskStop gets none.
+# agent-<id>.jsonl. An agent that has ended its turn is waiting when a task it started (a background run, a Monitor or
+# an agent) has no task notification with a final status yet. The tasks are read from the fields Claude Code records,
+# as `agent_busy` in land.sh does, since a transcript can quote another one's text. A task stopped with TaskStop and a
+# Monitor past its timeout get no final status, so they count as ended.
 projects="$HOME/.claude/projects/${main//[^a-zA-Z0-9]/-}"
 now=$(date +%s)
 while IFS= read -r log; do
     idle=$(((now - $(stat -c %Y "$log")) / 60))
     meta=${log%.jsonl}.meta.json
     what="$(jq -r '"\(.agentType // "agent") \"\(.description // "")\""' "$meta" 2>/dev/null || echo agent) ($(basename -- "$log" .jsonl))"
-    pending=$(jq -rRs '
-        [scan("(?:in background with ID: |background \\(ID: |Monitor started \\(task )([a-z0-9]+)") | .[0]] as $started
-        | [scan("<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>).){0,600}?<status>(?:completed|failed|killed|stopped)") | .[0]] as $ended
-        | [scan("Successfully stopped task: ([a-z0-9]+)") | .[0]] as $stopped
-        | ($started - $ended - $stopped) | unique | join(" ")' "$log")
+    pending=$(jq -nRr '
+        [inputs | fromjson?] as $entries
+        | [$entries[] | select(.type == "user") | (.timestamp // "") as $at | .toolUseResult | objects
+            | .backgroundTaskId, (select(.isAsync == true) | .agentId),
+                (select(.persistent == true or (.timeoutMs | type) != "number"
+                    or ($at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) + .timeoutMs / 1000 > now) | .taskId)
+            | strings] as $started
+        | [$entries[] | select(.type == "user") | .toolUseResult | objects | .task_id | strings] as $stopped
+        | [$entries[] | ., (.attachment | objects) | select(.origin.kind? == "task-notification")
+            | (.message.content?, .prompt?) | if type == "array" then .[] | .text? else . end | strings
+            | scan("<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)")
+            | .[0]] as $ended
+        | $started - $stopped - $ended | unique | join(" ")' "$log" 2>/dev/null || true)
     if tail -n 1 "$log" | jq -e 'select(.type == "assistant" and .message.stop_reason == "end_turn")' >/dev/null 2>&1; then
         [[ -n $pending ]] || continue
         ((idle < 45)) || say "agent: $what has waited on its own background work ($pending) for ${idle} min"

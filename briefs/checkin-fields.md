@@ -5,7 +5,7 @@ Role: chore. Branch: your worktree's, from `main`. Files it may touch: `workflow
 
 ## Where it stands
 
-Not started.
+Done: `checkin.sh` uses the `agent_busy` jq program; `checkin-test.sh` (8 cases) runs in the nix build. Build passed.
 
 ## The symptom
 
@@ -32,3 +32,7 @@ behind it are in `briefs/done/land-s1.md`.
 - Don't land the branch, install or deploy. Stop processes only by a PID you started.
 
 ## Findings
+
+- Before: `agent: worker "Running work, crons, context maximum" (agent-a7e7b7a06795d3bd4) has waited on its own background work (bfuy02m5f bnymzk0b0) for 941 min`, then the housekeeping line. After: only the housekeeping line.
+- `checkin-test.sh` passes on the new script; on the old one it fails its first case.
+- `nix build --no-link .#claude-workflow` through `workflow-lock --build` passed (shellcheck and both test scripts included).
