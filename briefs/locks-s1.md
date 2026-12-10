@@ -43,4 +43,43 @@ Don't install or deploy anything, and don't touch the phone or `/tmp/note20.lock
 
 ## Steps
 
+1. **The script.** Files: `workflow/tools/lock.sh`, `workflow/resources.toml`. Ends when shellcheck passes and each
+   form runs by hand against a temporary `XDG_RUNTIME_DIR`.
+   - A first argument that isn't an option runs the present code unchanged: xr's `record.py` relies on its `exec`.
+     From inside one of the new locks it is refused unless the repo's lock is already held.
+   - The new forms stay as the command's parent, hold the locks on descriptors closed for the command, pass HUP,
+     INT, TERM and QUIT on and exit with its status. The command gets SIGTERM if its `workflow-lock` is killed
+     (`setpriv --pdeathsig`), so a SIGKILL doesn't leave it running without the lock.
+   - The machine is two files. Everyone takes `machine.gate` alone, then `machine.lock` (shared for `--build`, alone
+     for the others), then lets go of the gate. The kernel serves exclusive waiters in order, so a build that comes
+     after a quiet run waits behind it.
+   - A named resource is `need-<name>.gate`, `.lock` and `.first`. Ordinary waiters queue on the gate. A `--first`
+     one takes `.first` and waits on the lock itself; whoever heads the gate's queue hands the lock back if `.first`
+     is held, keeps its place, and waits on `.first`. All waits block; nothing polls. `--first` without `--need` is
+     refused, and it doesn't affect the machine's queue.
+   - What is held is in `WORKFLOW_LOCKS` as `pid:start ticks:what`, and an entry counts only while that process
+     lives, so a daemon left by a command doesn't believe it still holds the lock.
+   - From inside the machine's lock: `--build` runs at once; `--quiet`, `--load` and a name not held are refused.
+     From inside a named resource only: the machine may still be taken (it comes last), another name may not.
+   - A holder file for each holder, `<lock>.<pid>.holder`, shown only while its process lives. The session is the name in
+     `~/.claude/sessions/$CLAUDE_PID.json`.
+   - `--load`: `systemd-run --user --scope` with `RuntimeMaxSec=180` and a 5 s stop timeout, the scope stopped when
+     the command ends. SIGTERM stops the scope at once, since a stopped Bash call is killed about a second after it
+     (Findings). `WORKFLOW_LOCK_LOAD_SECONDS` can only shorten the limit.
+2. **The test script and the package.** Files: `workflow/tools/lock-test.sh`, `nix/claude-workflow.nix`. Ends with
+   `nix build .#claude-workflow` having run it, and 10 runs in a row passing. It waits on states (a blocked `flock`, a file),
+   not on times. The scope check is a separate argument, since the sandbox has no systemd.
+3. **Real runs and notes.** Files: `workflow/README.md`, `docs/code.md`, `nix/home-manager-workflow.nix` if its text is out
+   of date, this brief. Ends with the `--load` run, the long wait in a Bash call, one real build through the
+   script, and the module checks.
+
+Built by the worker: one script and its test, and the rest is runs.
+
 ## Findings
+
+- 16:13, what a Bash call offers for the holder's name: `CLAUDE_PID`, and `~/.claude/sessions/$CLAUDE_PID.json` has the
+  session's `name`, which is the address `SendMessage` takes. `CLAUDE_CODE_SESSION_ID` is an id a session may not look
+  up. A subagent's call carries its lead's values, and messages to a subagent go to its lead anyway; nothing in the
+  environment names the subagent, so the holder file adds the worktree.
+- 16:13, stopping a background Bash call (TaskStop) sends SIGTERM, then SIGKILL between 1 and 2 seconds later.
+- 16:13, xr is the one other repo found using the form without options (`AGENTS.md`, `tools/record.py`).
