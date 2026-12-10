@@ -5,7 +5,7 @@ Role: worker. Branch: `worktree-usage-scale` from `main`. Files it may touch: `c
 
 ## Where it stands
 
-Both steps are done and checked, see Findings; nothing is merged or deployed. The work is on `worktree-usage-scale`, checked out in
+Both steps are done, checked and landed (12-10 01:14), see Findings; not deployed. The commits named below were rebased: `5347819` and `9f9b393` on `main`. The work is on `worktree-usage-scale`, checked out in
 `.claude/worktrees/agent-a0451177fa5c9a6ee`: the harness ties the worker to that directory. The evidence below is
 the lead's, from 00:16 on 12-10.
 
@@ -24,7 +24,7 @@ Claude Code in every reading, mars used 0.2 points, and venus was off all week (
 
 Data: `/tmp/usage-backtest/usage-1210.db`, a copy of the live database (make a new one with the command in
 `briefs/usage-backtest.md` if it's gone). Window A is 11-29 23:52Z to 12-02 23:00Z, B the week after it. The
-scripts are in `briefs/usage-scale-low/` (numpy and scipy; run them from that directory). They fit the percent at
+scripts are in `briefs/done/usage-scale-low/` (numpy and scipy; run them from that directory). They fit the percent at
 each step of `weekly_all` against the logged tokens at list price, with Fable on its own scale.
 
 | | scale (% per $) | Fable factor | unexplained at B's end |
@@ -84,7 +84,7 @@ Built by me: two code steps, both following from the analysis here.
 ## Findings
 
 **Mechanism** (00:26; `forecast_db` at 12-09 22:30Z with the fit's points dumped, replayed in
-`briefs/usage-scale-low/mech.py`). Reproduced: first fit 0.02575, then 0.02486, 0.02392, 0.02373, 0.02372;
+`briefs/done/usage-scale-low/mech.py`). Reproduced: first fit 0.02575, then 0.02486, 0.02392, 0.02373, 0.02372;
 elsewhere 3.2 at the first fit's scale, then 6.4, 9.9, 10.6. Two faults feed each other:
 
 1. *The weights of the fit collapse onto one unrepresentative window.* A window's first stretch is fitted through the
@@ -116,7 +116,7 @@ level's reference is the reading with the least gain, and a spell ends once its 
 | B's end, Fable | 1.4 | 0.0 | $20.17 | $19.76 |
 
 Known streams added to the stored readings of a copy, judged at the last reading under 98%
-(`briefs/usage-scale-low/streams.py`):
+(`briefs/done/usage-scale-low/streams.py`):
 
 | stream | added | before | after |
 |---|---|---|---|

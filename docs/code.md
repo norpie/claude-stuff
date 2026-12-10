@@ -18,7 +18,10 @@
   - `src/daemon.rs`: the poll loop, backoff, `state.json`; `daemon::forecasts` is the one call into the
     predictor, `forecast_from_store` feeds it from a store (the poll, and `view_export --refit`).
     `State.elsewhere` is `weekly_all`'s elsewhere series as rises (`ElsewhereRise`) over the history.
-  - `src/predict.rs` and `src/predict/`: calibration, per-model factors, profile, projection, the backtest.
+  - `src/predict.rs` and `src/predict/`: calibration, per-model factors, profile, projection, the backtest. The
+    scale comes from `fit_blocks` and the usage elsewhere from `elsewhere_levels`, neither from the other. `Weights::list`
+    is dollars at list price, `Weights::limits` what limits count (cache reads at a third); `state.json` has the fitted
+    `limit_scale` and its `cache_read_weight` beside the list-price `scale` that older readers use.
     `Elsewhere` (the usage the logs don't explain, per reading), `Elsewhere::rises` (each increase with the
     span `added_to` spreads it over), `elsewhere_series`; `limits::LimitForecast.elsewhere`.
   - `src/view.rs`: the usage window's data (`View`): hourly usage per model as percent of `weekly_all`,

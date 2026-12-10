@@ -1,16 +1,16 @@
-# Status (2026-12-10 01:06)
+# Status (2026-12-10 01:14)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- `usage`: a worker on the scale fit that runs low and reports local usage as "elsewhere" (`briefs/usage-scale-low.md`), then the cache-read weight (decision 11), since 12-10 00:16.
+- Lead: nothing running; the `usage` scale fix and cache-read weight landed 01:14, not deployed (`briefs/done/usage-scale-low.md`).
 - Landed 12-09 17:53: self-compact 0.2.0, the `context` tool and the lead's nudge past 150k (`briefs/done/self-context.md`); running sessions pick it up on restart.
 
 ## Next
 
 - `usage` stage 4: the spread, too narrow in both windows; the 12 h prior is tested on window C after 12-16 23:00Z (`briefs/usage-backtest.md`).
-- `timing-tests` follow-up: the 300–500 ms login timeout in the other test hubs, and the dropped-login race that may force a client to pair again (`briefs/done/timing-tests.md`).
+- `timing-tests` follow-up: the 300–500 ms login timeout in the other test hubs, and the dropped-login race that may force a client to pair again, and two `claude-tui::git` paging tests that take about a minute and time out at 120 s under load (`briefs/done/timing-tests.md`).
 
 ## Milestones
 
