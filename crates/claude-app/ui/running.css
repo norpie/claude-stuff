@@ -1,11 +1,11 @@
 /* Background tasks and cron jobs (ui/running.js) */
 
 /* An idle lead with work going: a hollow dot that pulses, apart from busy's filled one. */
-.state.agents, .state.tasks { color: var(--accent); }
-.state.tasks { color: var(--ink-2); }
-.state.agents i, .state.tasks i { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor;
+.state.run-agents, .state.run-tasks { color: var(--accent); }
+.state.run-tasks { color: var(--ink-2); }
+.state.run-agents i, .state.run-tasks i { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor;
   animation: breathe 1.6s ease-in-out infinite; }
-.state.tasks i { animation-duration: 2.6s; }
+.state.run-tasks i { animation-duration: 2.6s; }
 
 /* The header's strip: one line inside the agents button. */
 .run-strip { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; font-size: 12.5px; color: var(--ink-3); }

@@ -17,8 +17,8 @@ const Running = (() => {
   // The word for a live, connected session whose own turn is idle: an agent is busy, or a task runs.
   function state(s) {
     if (!s.live || !s.connected || s.ended || s.busy) return null;
-    if (busy(s.agents)) return ["agents", "agents working"];
-    if ((s.tasks || []).length) return ["tasks", "tasks running"];
+    if (busy(s.agents)) return ["run-agents", "agents working"];
+    if ((s.tasks || []).length) return ["run-tasks", "tasks running"];
     return null;
   }
 

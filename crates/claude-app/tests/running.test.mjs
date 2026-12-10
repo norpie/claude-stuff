@@ -53,12 +53,12 @@ test("the state word: agents first, then tasks, nothing for a busy, ended or sta
   const R = load();
   assert.equal(R.state(session()), null);
   assert.equal(R.state(session({ crons: [cron("c1")] })), null, "cron jobs alone leave it idle");
-  assert.deepEqual(plain(R.state(session({ tasks: [task("b1")] }))), ["tasks", "tasks running"]);
-  assert.deepEqual(plain(R.state(session({ agents: [agent(true)] }))), ["agents", "agents working"]);
+  assert.deepEqual(plain(R.state(session({ tasks: [task("b1")] }))), ["run-tasks", "tasks running"]);
+  assert.deepEqual(plain(R.state(session({ agents: [agent(true)] }))), ["run-agents", "agents working"]);
   assert.equal(R.state(session({ agents: [agent(false)] })), null);
   assert.deepEqual(
     plain(R.state(session({ tasks: [task("b1")], agents: [agent(false, [agent(false, [agent(true)])])] }))),
-    ["agents", "agents working"],
+    ["run-agents", "agents working"],
     "a busy agent nested deep counts, and wins over tasks",
   );
   for (const off of [{ busy: true }, { ended: true }, { connected: false }, { live: false }]) {
