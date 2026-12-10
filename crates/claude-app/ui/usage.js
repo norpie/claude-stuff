@@ -277,6 +277,9 @@ const Usage = (() => {
   const shownWin = () => win ?? H.windows.length - 1;
   // The last touch or pointer over the plot, kept so an update redraws the readout.
   let hover = null;
+  // The chart's size as last drawn, whatever asked for the drawing.
+  let drawnSize = "";
+  const chartSize = () => `${$("u-chart").clientWidth}x${$("u-chart").clientHeight}`;
 
   function windowData(w) {
     const start = new Date(w.start), end = new Date(w.end);
@@ -386,6 +389,7 @@ const Usage = (() => {
     chart.replaceChildren();
     strip.replaceChildren();
     const W = chart.clientWidth, Hc = chart.clientHeight, Hs = strip.clientHeight;
+    drawnSize = chartSize();
     const pad = { l: 30, r: 8, t: 8, b: 20 };
     const x = (t) => pad.l + ((+t - +d.start) / (+d.end - +d.start)) * (W - pad.l - pad.r);
 
@@ -709,11 +713,8 @@ const Usage = (() => {
   document.addEventListener("pointerdown", (ev) => {
     if (visible && renderChart.hide && !ev.target.closest("#u-plot")) renderChart.hide();
   });
-  let drawnSize = "";
   new ResizeObserver(() => {
-    const c = $("u-chart");
-    const size = `${c.clientWidth}x${c.clientHeight}`;
-    if (visible && V && size !== drawnSize) { drawnSize = size; renderChart(); }
+    if (visible && V && chartSize() !== drawnSize) renderChart();
   }).observe($("u-chart"));
   $("usage-line").addEventListener("click", () => { location.hash = "#usage"; });
 
