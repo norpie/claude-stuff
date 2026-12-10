@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::protocol::{
-    Action, Agent, Answers, ClientMsg, ContextInfo, Event, HistoryPage, OpenQuestion, QueueProject,
-    Row, ServerMsg, SessionInfo, SpendInfo, TokenUsage,
+    Action, Agent, Answers, BackgroundTask, ClientMsg, ContextInfo, Event, HistoryPage,
+    OpenQuestion, QueueProject, Row, ServerMsg, SessionInfo, SpendInfo, TokenUsage,
 };
+use claude_transcript::running::cron_words;
 use serde::Serialize;
 
 use crate::commands::Commands;
@@ -686,8 +687,13 @@ pub struct SessionView {
     pub last_ms: u64,
     /// When a turn of it last started or ended, else when it was last heard from.
     pub active_ms: u64,
-    /// A turn runs: its own, an agent's, or a question waits for an answer.
+    /// A turn runs: its own, an agent's, a question waits for an answer, or a background task runs.
     pub running: bool,
+    /// What the session has running in the background; empty unless its hub is reachable and the
+    /// session is connected and hasn't ended.
+    pub tasks: Vec<BackgroundTask>,
+    /// The session's cron jobs, on the same terms as `tasks`.
+    pub crons: Vec<CronView>,
     /// The agents that run, under their finished ancestors when those are known.
     pub agents: Vec<AgentView>,
     pub model: Option<String>,
@@ -700,6 +706,16 @@ pub struct SessionView {
     /// This device watches the session, so its turn ends notify it.
     pub watched: bool,
     pub spend: Option<SpendInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CronView {
+    pub id: String,
+    /// The schedule in words (`claude_transcript::running::cron_words`).
+    pub words: String,
+    pub prompt: String,
+    pub recurring: bool,
+    pub next_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -725,6 +741,22 @@ impl Session {
         let info = &self.info;
         let agents = self.agent_tree(true);
         let tree = self.agent_tree(false);
+        let live = hub.connected && info.connected && info.ended.is_none();
+        let tasks = if live { info.tasks.clone() } else { Vec::new() };
+        let crons = if live {
+            info.crons
+                .iter()
+                .map(|c| CronView {
+                    id: c.id.clone(),
+                    words: cron_words(c),
+                    prompt: c.prompt.clone(),
+                    recurring: c.recurring,
+                    next_ms: c.next_ms,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         SessionView {
             hub_id: hub.hub_id.to_string(),
             session_id: info.session_id.clone(),
@@ -746,7 +778,10 @@ impl Session {
             running: info.ended.is_none()
                 && (info.busy
                     || !self.open.is_empty()
-                    || self.agent_busy.values().any(|busy| *busy)),
+                    || self.agent_busy.values().any(|busy| *busy)
+                    || !tasks.is_empty()),
+            tasks,
+            crons,
             agents,
             model: info.model.clone(),
             context: info.context.clone(),
@@ -1313,6 +1348,75 @@ mod tests {
         }));
         board.apply(&turn(true, Some("a1"), Some(700)));
         assert!(board.views(&HUB)[0].running);
+    }
+
+    #[test]
+    fn tasks_and_crons_reach_the_view_only_while_live_and_only_tasks_make_it_run() {
+        let task = BackgroundTask {
+            id: "b1".into(),
+            kind: "shell".into(),
+            description: "sleep".into(),
+            command: None,
+            started_ms: Some(5),
+        };
+        let cron = |recurring: bool, human: &str, expression: &str| claude_hub::protocol::CronJob {
+            id: "c1".into(),
+            cron: expression.into(),
+            human: human.into(),
+            prompt: "check".into(),
+            recurring,
+            next_ms: Some(9),
+        };
+        let with = |f: &dyn Fn(&mut SessionInfo)| {
+            let mut i = info("s1");
+            i.tasks = vec![task.clone()];
+            i.crons = vec![cron(true, "Every 2 minutes", "*/2 * * * *")];
+            f(&mut i);
+            let mut board = HubBoard::default();
+            board.apply(&snapshot(vec![SessionState {
+                info: i,
+                agents: Vec::new(),
+                rows: Vec::new(),
+                questions: Vec::new(),
+                notifications: Vec::new(),
+            }]));
+            board
+        };
+        let v = &with(&|_| {}).views(&HUB)[0].clone();
+        assert_eq!(v.tasks, std::slice::from_ref(&task));
+        assert!(v.running);
+        assert_eq!(v.crons.len(), 1);
+        assert_eq!(v.crons[0].words, "every 2 minutes");
+        assert_eq!((v.crons[0].recurring, v.crons[0].next_ms), (true, Some(9)));
+
+        let board = with(&|_| {});
+        let down = HubKey {
+            connected: false,
+            ..HUB
+        };
+        let v = &board.views(&down)[0];
+        assert!(v.tasks.is_empty() && v.crons.is_empty() && !v.running);
+        let v = &with(&|i| i.connected = false).views(&HUB)[0].clone();
+        assert!(v.tasks.is_empty() && v.crons.is_empty() && !v.running);
+        let ended = with(&|i| {
+            i.ended = Some(Ended {
+                reason: None,
+                at_ms: 1,
+            })
+        });
+        let v = &ended.views(&HUB)[0];
+        assert!(v.tasks.is_empty() && v.crons.is_empty() && !v.running);
+
+        // Cron jobs alone don't make it run, and a one-shot keeps the words of its time.
+        let v = &with(&|i| {
+            i.tasks.clear();
+            i.crons = vec![cron(false, "31 01 10 12 *", "31 01 10 12 *")];
+        })
+        .views(&HUB)[0]
+            .clone();
+        assert!(!v.running && v.tasks.is_empty());
+        assert_eq!(v.crons[0].words, "10 Dec at 01:31");
+        assert!(!v.crons[0].recurring);
     }
 
     #[test]

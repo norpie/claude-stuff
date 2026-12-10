@@ -1741,6 +1741,8 @@ mod tests {
             last_ms: active_ms,
             active_ms,
             running,
+            tasks: Vec::new(),
+            crons: Vec::new(),
             agents: Vec::new(),
             model: None,
             context: None,
