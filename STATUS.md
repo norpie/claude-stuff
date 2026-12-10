@@ -5,7 +5,7 @@
 ## In progress
 
 - `polish` 31, 33, 37: the chart on the tablet, 0.1% precision, Enter to send (`briefs/polish-app-tablet.md`), since 12-10 01:25.
-- `polish` 32, 34, 35: agents' context maximum, what the lead has running, cron jobs (`briefs/session-running.md`), since 12-10 01:25.
+- `polish` 34, 35: the app's part of what the lead has running and cron jobs (`briefs/session-running.md`); 32 and the hub and TUI landed 01:59, not deployed.
 - `polish` 36 landed 01:33: self-compact 0.3.0 with `rename`, and the rule in `workflow/LEAD.md`; running sessions pick it up on restart (`briefs/done/self-rename.md`).
 - The `usage` scale fix and cache-read weight landed 01:14, not deployed (`briefs/done/usage-scale-low.md`).
 - Landed 12-09 17:53: self-compact 0.2.0, the `context` tool and the lead's nudge past 150k (`briefs/done/self-context.md`); running sessions pick it up on restart.
