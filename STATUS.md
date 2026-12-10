@@ -4,7 +4,7 @@
 
 ## In progress
 
-- `land` stage 3, tandem: the lead is writing the brief, since 12-10 18:16 (`plans/land.md`).
+- `land` stage 3, tandem's `scripts/check`: a worker since 12-10 18:16 (`briefs/land-s3.md`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked (`plans/polish.md`).
 

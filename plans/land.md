@@ -53,7 +53,8 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
      end then.
 3. **Tandem**, the hardest case. Exit: a branch with GPU tests lands through it.
    - [ ] `scripts/check` takes the card only for its GPU tests.
-   - [ ] Who writes the follow-up notes the landing chore commits today.
+   - [x] Who writes the follow-up notes the landing chore commits today: the lead, on `main` after the landing (the lead's
+     default; a commit of notes repeats no check).
 4. **The rest.** Exit: the plan's exit.
    - [ ] `/install-workflow` writes the scripts, and its `check.py` reports repos without them.
    - [ ] `LEAD.md`'s landing section cut to the command and what the lead still decides.
@@ -80,3 +81,4 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
   frontend tests, the build) and the branch landed with `workflow-land`. `scripts/up` now takes the build lock itself,
   refuses a worktree and waits until both services answer. It ran for real in ky-bi (2fd7375): 28 s, with nothing to
   rebuild. Stage 3 doesn't wait for ky-legal's run.
+- 2026-12-10 18:16 Stage 3 started: `briefs/land-s3.md`.
