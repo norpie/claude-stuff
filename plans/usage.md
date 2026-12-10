@@ -80,6 +80,9 @@ Per limit, from the samples and the token history:
     desktop app) stays the "elsewhere" stream.
 11. **Cache reads (user, 2026-12-10).** Percent of a limit counts cache reads at a third of list price (0.033 of
     the input price), which fits both recorded weeks better. Dollar figures at list price keep 0.1.
+12. **One usage answer for every lead (user, 2026-12-10).** `usage_now` says `spend`, `normal` or `hold`, so leads
+   that read the same figures act the same way. The thresholds are in `workflow/LEAD.md`, How many agents; the
+   12 hours in `hold` is a default.
 
 ## Stages
 
@@ -153,6 +156,9 @@ Per limit, from the samples and the token history:
    and "when do I run out" from the tools on jupiter.
    - [x] Projects in the token data; `claude-usage mcp` with four tools
    - [x] Deployed and in use (user, 2026-12-02)
+9. **Advice for leads (decision 12)** (in progress). `usage_now` gives the answer with its reason, the agents active
+   now and how many fit until the reset. Needs: none. Files: `crates/claude-usage/`. Exit: replayed over 12-09, it
+   says `spend` through the evening, and the tests pass (`briefs/usage-advice.md`).
 
 `desktop` (the desktop app) needs this one closed.
 

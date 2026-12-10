@@ -1,10 +1,12 @@
-# Status (2026-12-10 14:16)
+# Status (2026-12-10 15:30)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- Lead: nothing running; `polish` 31–39 landed, waiting on your deploy (`plans/polish.md`).
+- `usage` stage 9: worker on `usage_now`'s spend/normal/hold answer, from 15:30 (`briefs/usage-advice.md`).
+- Another lead is planning the system-wide resource queue with you.
+- `polish` 31–39 landed, waiting on your deploy (`plans/polish.md`).
 
 ## Next
 
@@ -15,5 +17,5 @@
 ## Milestones
 
 - `polish` the app, TUI, notifications and usage window from use: active; items 1–39 done, the list empty until your next ones (`plans/polish.md`)
-- `usage` usage monitor: active; stage 4: beats linear at +6 h and +24 h, not at reset (`plans/usage.md`)
+- `usage` usage monitor: active; stages 4 and 9; stage 4: beats linear at +6 h and +24 h, not at reset (`plans/usage.md`)
 - `dictation` closed 12-10; `tui`, `notify2`, `global`, `desktop` closed 12-09; `patch`, `queue` closed 12-08; `git`, `spend` closed 12-06; `hub`, `app` closed 12-03; `notify` closed 11-30; `setup` closed 11-29
