@@ -76,6 +76,7 @@
   "effortLevel": "high",
   "modelSettings": {
     "claude-opus-5-5": {
+      "autoCompactWindow": 250000,
       "effortLevel": "medium"
     }
   },
