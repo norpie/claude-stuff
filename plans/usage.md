@@ -82,7 +82,9 @@ Per limit, from the samples and the token history:
     the input price), which fits both recorded weeks better. Dollar figures at list price keep 0.1.
 12. **One usage answer for every lead (user, 2026-12-10).** `usage_now` says `spend`, `normal` or `hold`, so leads
    that read the same figures act the same way. The thresholds are in `workflow/LEAD.md`, How many agents; the
-   12 hours in `hold` is a default.
+   12 hours in `hold` is a default. After the replay (user, same day): `spend` lasts until the forecast reaches 100%,
+   there is no `hold` in the week's first 24 hours, and how many more fit is given only with `spend`, over at least
+   an hour.
 
 ## Stages
 
@@ -156,12 +158,12 @@ Per limit, from the samples and the token history:
    and "when do I run out" from the tools on jupiter.
    - [x] Projects in the token data; `claude-usage mcp` with four tools
    - [x] Deployed and in use (user, 2026-12-02)
-9. **Advice for leads (decision 12)** (landed; its exit waits on the user's answer about `spend`). `usage_now` gives the answer with its reason, the agents active
+9. **Advice for leads (decision 12)** (landed; waits on the deploy). `usage_now` gives the answer with its reason, the agents active
    now and how many fit until the reset. Needs: none. Files: `crates/claude-usage/`. Exit: replayed over 12-09, it
    says `spend` through the evening, and the tests pass (`briefs/done/usage-advice.md`).
    - [x] The answer, the active agents and how many fit, in `usage_now`
    - [x] The cost of an agent-hour measured: 0.24%, leads counted
-   - [ ] `spend` through the evening: the replay turns to `normal` at 22:25, once the forecast passes 95%
+   - [x] `spend` through the evening, after the user's four changes to the rule
    - [ ] Deployed
 
 `desktop` (the desktop app) needs this one closed.
@@ -339,3 +341,4 @@ Per limit, from the samples and the token history:
 - 2026-12-10 00:18 The user chose the lower cache-read weight (decision 11). The worker on `briefs/done/usage-scale-low.md` makes it after the scale fix, as both change the same files.
 - 2026-12-10 01:14 Landed (`5347819`, `9f9b393`, `briefs/done/usage-scale-low.md`): the scale is fitted from blocks of usage, apart from the elsewhere level, and limits count cache reads at 0.033 (decision 11). Window B's elsewhere goes from 10.6 to 0, 1% from $42 to $38 at list price; known outside streams added to the readings come back within about a point. Limits: a spell under 2 points, or slower than a fifth of local usage, isn't reported, and one spread over the whole week reads about 3 of 22 points low. Backtest at reset, all / Fable: A 7.4 / 6.2, B 12.8 / 31.1, none worse than before. The spread is unchanged (B 47% / 57% within 1 / 2). State files work between old and new programs both ways. 1168 tests pass.
 - 2026-12-10 15:40 Stage 9 landed (`a8335d4`..`a857f83`, `briefs/done/usage-advice.md`); 1195 tests pass. An agent-hour costs 0.24% of the week with leads counted (0.35 counted subagents only); `LEAD.md` corrected. Replay of 12-09: `spend` from 12:00 to 22:20, then `normal` to the reset, with the week ending at 99%. Hourly from 11-30, every `hold` fell in the new week's first day (12-03 02:00 to 12-04 02:00) and was a false alarm. Four changes to the rule are with the user; the thresholds stay as given until then.
+- 2026-12-10 15:44 The user took all four changes to the rule (decision 12). Replayed: 12-09 is `spend` from 12:00 to the reset, and of the 25 hourly `hold`s since 11-30 three are left, 12-04 00:00 to 02:00, just past the first 24 hours.

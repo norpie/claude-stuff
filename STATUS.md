@@ -4,7 +4,7 @@
 
 ## In progress
 
-- `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, waiting on your deploy and your answer on the rule (`briefs/done/usage-advice.md`).
+- `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, waiting on your deploy (`briefs/done/usage-advice.md`).
 - Another lead is planning the system-wide resource queue with you.
 - `polish` 31–39 landed, waiting on your deploy (`plans/polish.md`).
 
