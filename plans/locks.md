@@ -90,9 +90,10 @@ phone are used by one session at a time across repos, and everything else runs s
      default. (tandem: a default-on probe caused hours of hangs that were taken for the code's.)
    - [x] A timing series run with builds waiting in another repo; its `.busy` files show none beside it.
 3. **The other repos.** Exit: every active repo's command table uses the lock.
-   - [ ] tuidom, seer and the ky repos; `postgres` registered and used by the suites that need it.
-   - [ ] `/install-workflow` writes the lock into a new repo's commands.
-   - [ ] After a week, count the timing runs spoiled by a build and the repo each came from (decision 2).
+   - [x] tuidom, seer, xr, the ky repos and the two dc-utils mods; `postgres`, `dc-utils` and `glasses` registered and
+     used by the commands that need them.
+   - [x] `/install-workflow` writes the lock into a new repo's commands.
+   - [ ] After a week (12-17), count the timing runs spoiled by a build and the repo each came from (decision 2).
 
 ## Left open
 
@@ -113,3 +114,9 @@ phone are used by one session at a time across repos, and everything else runs s
   between or after the runs, having waited 76 to 78 s. A run by hand takes only the card, not the machine; behind a
   quiet run that has the card and waits for builds, it waits for both. One of the worker's checks stopped tandem's
   real queue runner (found by name with `pgrep -f`); its queue was empty. It is left for the user to start again.
+- 2026-12-10 17:42 Stage 3's command tables changed in 12 repos, with no session running in them. Two names beyond the
+  plan: `dc-utils`, since ky-bi's and dc-utils-extended's notes named a lock for that checkout that no command took any
+  more, and `glasses`, which xr kept under its repo's own lock. seer's browser tests start a Postgres of their own and
+  take only `--build`. Tried: ky-auth's and ky-notify's suites through the new commands (pass), and ky-auth's waiting
+  for a `postgres` holder in another repo. The other repos' commands were not run. The ky repos' `scripts/up.sh` take
+  the lock from their callers; the scripts themselves are `land`'s. The week's count is what is left.
