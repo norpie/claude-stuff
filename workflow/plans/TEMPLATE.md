@@ -15,7 +15,8 @@ PLAN.md's `<id>`: <what it is for>.
 
 ## Stages
 
-1. **<Name>** (done). <What it does and how it's checked.> Exit: <check>.
+1. **<Name>** (done). <What it does and how it's checked.> Needs: <stages, or none>. Files: <what it touches>.
+   Exit: <check>. <Look point: what the user looks at before later stages build on it, if any.>
    - [x] <item>
    - [x] <item>
 2. **<Name>** (in progress). <...>

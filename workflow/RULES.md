@@ -48,9 +48,12 @@ that `AGENTS.md` and wins where the two differ. **The lead** (the session that t
   you for what would have been items; entries under Finished and Problems stay until the user has gone over
   them with the lead, then the lead removes them. If it grows past a screen, merge entries rather than add
   lines.
-- **When the user is away**, the lead doesn't wait on a decision only they can make: it posts it as a decision
-  with the default the plan names, keeps that default, and goes on with work that doesn't depend on it. An
-  answer arrives later as a prompt.
+- **An approved plan runs to its end**, whether the user is there or away. The lead stops only for something
+  irreversible or outside the repo that the plan didn't approve, something only the user can do, a decision with
+  no safe default, or a **look point**: a place the plan marks for the user to look before later stages build on
+  it, proposed while planning. Any other decision is posted with the default the plan names, which holds until
+  an answer arrives as a prompt; meanwhile work that doesn't depend on it goes on. A new milestone needs the
+  user's go unless they approved it ahead. (12-09: some leads paused after every stage, others ran the whole plan.)
 - **Estimates**: none beyond "the next few hours", and only for work in the current session, backed by how it
   has gone so far. Asked for more, say what is left and what it depends on.
 

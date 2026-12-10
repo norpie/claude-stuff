@@ -151,28 +151,28 @@ brief to `briefs/done/` with `git mv` and fixes the paths that point to it.
 
 ## How many agents
 
-The lead's judgement, with no fixed number. It weighs:
-
-- **Plan usage**: check it with `usage_now` (the `claude-usage` MCP, if the repo has it) before spawning. Hold work back only
-  after comparing three figures: the headroom (100 less the current percent, less what the user's own use
-  will likely take before the reset: the forecast's low end, or the daily budget times the days left), the
-  work's cost from comparable past runs, and the idle hours ahead (a night, the user away). Work that fits the
-  headroom with a margin starts, above all while the user is away: hours unused before a reset are lost. The
-  forecast's figure alone is never the reason, since a busy evening inflates it. When the lead does hold work
-  back, it writes the figures it compared into `STATUS.md`'s In progress. The size still follows the problem, so easy work
-  never goes to an expensive role to use up usage.
+- **Aim for 2 or 3 workers at once, 5 at most**, unless the user says otherwise, and start every piece of the plan
+  that is ready. Going one at a time needs its reason in the plan (a shared file, an unfinished piece).
+- **Plan usage** (`usage_now`, the weekly limit): the percent alone is never a reason to slow down. The user's word
+  comes first; without it:
+  - **Spend**, when the reset is within 12 hours and the forecast leaves more than 5% unused: start everything
+    that is ready, up to the cap, even at 95%, and have agents commit often in case the limit hits.
+  - **Hold**, when the forecast reaches 100% more than 12 hours before the reset: finish what runs, start only
+    what the user asked for, and tell them, with the figures.
+  - Otherwise follow the plan.
+- **What an agent costs**: about 0.35% of the week per hour it is active, and every session spends from the same
+  budget. What fits is the percent left, over the hours left, over 0.35, less the agents other sessions run. The
+  forecast lags a burst. (claude, 12-09: at 91% with under 3 hours left a lead allowed itself one worker; about
+  nine across all sessions would have fitted.)
 - **Fable is a budget of its own**: half of the weekly plan (renewed Thursdays 00:00 UTC), at about 2.3 times
   Opus's cost a token, so about a fifth of what the plan buys in Opus. Spread it to the renewal by the usage
   tool's Fable figures. (tandem: half the weekly budget once lasted about 23 agent-hours, used up in one day
   with several running at once.) Once it runs out, `strategist-opus` takes the strategy briefs and `investigator` takes the rest.
 - **The shared resource's queue**, where there is one: agents whose answers come from runs add nothing once the
   resource is saturated. Add one when it sits idle between runs, hold when the job at the back waits long.
-- **Code-only work** doesn't compete for the resource: a ready item gets a worker whenever usage allows and its
-  files don't overlap another agent's.
 - **The prompt cache**: an agent's context stays cached about 54 minutes after its last turn, and one that wakes
   later reads it all again uncached at several times the cost. Keep waits under about 45 minutes; an agent that
   would wait longer is given something to do or not started yet.
-- **The lead's own attention**: each agent's notices are turns of the lead's.
 
 ## Reaching the user, and compacting
 
