@@ -236,7 +236,7 @@ pub fn bars_of(accounts: &[usage_text::AccountText]) -> Vec<Bar> {
                 label: cell(&l.short, 5).trim_end().to_string(),
                 fraction: l.fraction,
                 level: l.level,
-                percent: format!("{}%", (l.fraction * 100.0).round()),
+                percent: usage_text::pct(l.fraction * 100.0),
             });
         }
     }
@@ -644,7 +644,7 @@ impl Side {
                                     tone: level_tone(bar.level),
                                     style: bar_track(),
                                 },
-                                text(format!(" {:>4}", bar.percent)),
+                                text(format!(" {:>6}", bar.percent)),
                             }
                         },
                     },
@@ -736,10 +736,10 @@ fn bar_row() -> Style {
     style
 }
 
-/// The room left of the label and the percent: 5, a space, the bar, a space, 4.
+/// The room left of the label and the percent: 5, a space, the bar, a space, 6.
 fn bar_track() -> Style {
     let mut style = Style::new();
-    style.width(Length::Cells(u16::try_from(INNER - 11).unwrap_or(1)));
+    style.width(Length::Cells(u16::try_from(INNER - 13).unwrap_or(1)));
     style.flex_shrink(0.0);
     style
 }

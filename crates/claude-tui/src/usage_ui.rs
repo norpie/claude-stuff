@@ -89,10 +89,10 @@ pub fn spend_cell(row: &SpendRow, column: usize) -> String {
         0 => row.project.clone(),
         1 => row.name.clone().unwrap_or_default(),
         2 => row.machine.clone(),
-        3 => usage_text::share_text(row.spend.own.all),
-        4 => usage_text::share_text(row.spend.total.all),
+        3 => usage_text::pct(row.spend.own.all),
+        4 => usage_text::pct(row.spend.total.all),
         _ => usage_text::fable(&row.spend.total)
-            .map(usage_text::share_text)
+            .map(usage_text::pct)
             .unwrap_or_default(),
     }
 }

@@ -3,6 +3,7 @@
 //! The words follow the app's usage page.
 
 use claude_hub::protocol::{ContextInfo, Spend};
+pub use claude_hub::watch::pct;
 use claude_transcript::usage::{Role, Shown, UsageEntry};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -94,10 +95,6 @@ fn when(at_ms: i64, tz: &TimeZone) -> String {
         .unwrap_or_default()
 }
 
-fn pct(v: f64) -> String {
-    format!("{}%", v.round())
-}
-
 fn level_of(severity: &Value) -> Level {
     match severity.as_str() {
         Some("critical") => Level::Critical,
@@ -132,7 +129,7 @@ fn forecast_line(f: &Value, tz: &TimeZone) -> Option<String> {
     let mut parts = Vec::new();
     let mut at = format!("expected {} at reset", pct(expected.min(100.0)));
     if let Some(spread) = f["spread"].as_f64() {
-        at.push_str(&format!(" ± {}", spread.round()));
+        at.push_str(&format!(" ± {spread:.1}"));
     }
     parts.push(at);
     if let Some(t) = ms(&f["crosses_at"]) {
@@ -141,7 +138,7 @@ fn forecast_line(f: &Value, tz: &TimeZone) -> Option<String> {
         parts.push(format!("could run out {}", when(t, tz)));
     }
     if let Some(budget) = f["daily_budget"].as_f64() {
-        parts.push(format!("budget {budget:.1}% a day"));
+        parts.push(format!("budget {} a day", pct(budget)));
     }
     if let Some(t) = ms(&f["pace_crosses_at"]) {
         parts.push(format!("at this pace 100% {}", when(t, tz)));
@@ -254,20 +251,6 @@ pub fn role_text(entry: &UsageEntry, shown_machines: &[String], now_ms: i64) -> 
     }
 }
 
-/// A share of the weekly limit: one decimal from 1%, up to three below it.
-pub fn share_text(v: f64) -> String {
-    if v <= 0.0 {
-        "0%".to_string()
-    } else if v >= 1.0 {
-        format!("{v:.1}%")
-    } else if format!("{v:.3}") != "0.000" {
-        let rounded: f64 = format!("{v:.3}").parse().unwrap_or(v);
-        format!("{rounded}%")
-    } else {
-        "<0.001%".to_string()
-    }
-}
-
 /// The Fable limit's share in a spend, when it has one.
 pub fn fable(spend: &Spend) -> Option<f64> {
     spend
@@ -317,19 +300,19 @@ pub fn context_lines(ctx: &ContextInfo) -> Vec<String> {
 pub fn plan_lines(own: &Spend, total: &Spend, has_agents: bool) -> Vec<String> {
     let mut lines = if has_agents {
         vec![
-            format!("{} own", share_text(own.all)),
-            format!("{} with agents", share_text(total.all)),
+            format!("{} own", pct(own.all)),
+            format!("{} with agents", pct(total.all)),
         ]
     } else {
-        vec![share_text(total.all), String::new()]
+        vec![pct(total.all), String::new()]
     };
     if let Some(f) = fable(total)
         && let Some(last) = lines.last_mut()
     {
         if last.is_empty() {
-            *last = format!("Fable {}", share_text(f));
+            *last = format!("Fable {}", pct(f));
         } else {
-            last.push_str(&format!(" · Fable {}", share_text(f)));
+            last.push_str(&format!(" · Fable {}", pct(f)));
         }
     }
     lines
@@ -409,10 +392,10 @@ mod tests {
         assert_eq!(all.label, "Weekly · all models");
         assert_eq!(all.level, Level::Normal);
         assert_eq!(all.fraction, 0.41);
-        assert_eq!(all.figures, "41% → 88%  resets in 3 d 21 h");
+        assert_eq!(all.figures, "41.0% → 87.8%  resets in 3 d 21 h");
         let line = all.forecast.as_deref().unwrap();
         assert!(
-            line.starts_with("expected 88% at reset ± 21 · could run out "),
+            line.starts_with("expected 87.8% at reset ± 20.9 · could run out "),
             "{line}"
         );
         assert!(line.contains("budget 15.3% a day"), "{line}");
@@ -426,7 +409,7 @@ mod tests {
         assert_eq!(fable.label, "Weekly · Fable");
         assert_eq!(fable.level, Level::Critical);
         assert!(
-            fable.figures.starts_with("90%  blocked until "),
+            fable.figures.starts_with("90.0%  blocked until "),
             "{}",
             fable.figures
         );
@@ -450,7 +433,7 @@ mod tests {
         let a = account(&shown(bare), NOW, &TimeZone::UTC);
         assert!(a.stale);
         assert_eq!(a.limits.len(), 1);
-        assert_eq!(a.limits[0].figures, "12%");
+        assert_eq!(a.limits[0].figures, "12.0%");
         assert_eq!(a.limits[0].forecast, None);
         let empty = account(&shown(json!({})), NOW, &TimeZone::UTC);
         assert!(empty.limits.is_empty());
@@ -488,12 +471,12 @@ mod tests {
 
     #[test]
     fn shares_follow_the_apps_rule() {
-        assert_eq!(share_text(12.34), "12.3%");
-        assert_eq!(share_text(1.0), "1.0%");
-        assert_eq!(share_text(0.1234), "0.123%");
-        assert_eq!(share_text(0.0004), "<0.001%");
-        assert_eq!(share_text(0.00001), "<0.001%");
-        assert_eq!(share_text(0.0), "0%");
+        assert_eq!(pct(12.34), "12.3%");
+        assert_eq!(pct(1.0), "1.0%");
+        assert_eq!(pct(0.1234), "0.1%");
+        assert_eq!(pct(0.049), "<0.1%");
+        assert_eq!(pct(0.00001), "<0.1%");
+        assert_eq!(pct(0.0), "0%");
     }
 
     #[test]

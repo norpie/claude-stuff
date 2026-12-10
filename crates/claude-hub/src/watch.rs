@@ -160,9 +160,23 @@ fn agent_summary(agent: &Agent) -> String {
     out
 }
 
-/// `spend <total>% (own <own>%)`, then each scoped limit's the same way.
+/// A share of a usage limit, to a tenth of a percent: `0%` for none, `<0.1%` for one that would
+/// round to `0.0%`.
+pub fn pct(v: f64) -> String {
+    if v <= 0.0 {
+        return "0%".to_string();
+    }
+    let tenths = format!("{v:.1}");
+    if tenths == "0.0" {
+        "<0.1%".to_string()
+    } else {
+        format!("{tenths}%")
+    }
+}
+
+/// `spend <total> (own <own>)`, then each scoped limit's the same way.
 fn spend_text(s: &SpendInfo) -> String {
-    let mut out = format!("spend {}% (own {}%)", s.total.all, s.own.all);
+    let mut out = format!("spend {} (own {})", pct(s.total.all), pct(s.own.all));
     for t in &s.total.scoped {
         let own = s
             .own
@@ -170,7 +184,12 @@ fn spend_text(s: &SpendInfo) -> String {
             .iter()
             .find(|o| o.model == t.model)
             .map_or(0.0, |o| o.percent);
-        out.push_str(&format!(" {} {}% (own {own}%)", t.model, t.percent));
+        out.push_str(&format!(
+            " {} {} (own {})",
+            t.model,
+            pct(t.percent),
+            pct(own)
+        ));
     }
     out
 }
@@ -683,16 +702,16 @@ fn usage_lines(usage: &UsageInfo, tz: &TimeZone) -> Vec<String> {
         let forecast = &state["forecasts"][&key];
         let ahead = match forecast["state"].as_str() {
             Some("projected") => format!(
-                ", {:.0}% expected at the reset",
-                forecast["expected_at_reset"].as_f64().unwrap_or(0.0)
+                ", {} expected at the reset",
+                pct(forecast["expected_at_reset"].as_f64().unwrap_or(0.0))
             ),
             Some("blocked") => ", blocked".to_string(),
             _ => String::new(),
         };
         out.push(format!(
-            "  {} {:.0}%{ahead}",
+            "  {} {}{ahead}",
             limit["label"].as_str().unwrap_or(&key),
-            limit["percent"].as_f64().unwrap_or(0.0)
+            pct(limit["percent"].as_f64().unwrap_or(0.0))
         ));
     }
     out
@@ -1981,6 +2000,16 @@ mod tests {
             agent_summary(&a),
             "Explore running look around  haiku  ctx 12.3k  out 800"
         );
+    }
+
+    #[test]
+    fn percents_have_one_decimal_and_a_small_share_is_not_none() {
+        assert_eq!(
+            [95.0, 100.0, 10.64, 0.156, 0.05].map(pct),
+            ["95.0%", "100.0%", "10.6%", "0.2%", "0.1%"]
+        );
+        assert_eq!([0.049, 0.0004].map(pct), ["<0.1%", "<0.1%"]);
+        assert_eq!(pct(0.0), "0%");
     }
 
     #[test]

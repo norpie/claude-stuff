@@ -182,11 +182,11 @@ async fn the_left_column_shows_a_bar_per_limit_at_both_widths() {
         assert!(left.trim_end().ends_with('%'), "{left:?}");
         let fable = screen.lines().find(|l| l.contains("Fable")).unwrap();
         let left: String = fable.chars().take(30).collect();
-        assert!(left.trim_end().ends_with("21%"), "{left:?}");
-        // The bar is a track on another background than the column's, 15 cells from the sixth.
+        assert!(left.trim_end().ends_with("21.0%"), "{left:?}");
+        // The bar is a track on another background than the column's, 13 cells from the sixth.
         let (_, y) = h.find_text("Week").unwrap();
         let card = h.cell(1, y).unwrap().bg;
-        for x in 8..22 {
+        for x in 8..20 {
             assert_ne!(h.cell(x, y).unwrap().bg, card, "no track at {x}:\n{screen}");
         }
     }
