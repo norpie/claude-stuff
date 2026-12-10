@@ -53,6 +53,8 @@ const TERMINAL_ONLY = new Set(['diff'])
 const WINDOWS = { plugin: 'hub', key: 'windows' } as const
 const RUNNING = { plugin: 'hub', key: 'running' } as const
 const CRON_WATCH_MS = 10_000
+// Claude Code gives all the hooks of an exit 1.5 s together.
+const EXIT_FLUSH_MS = 500
 const LIST_MAX = 50
 const LINE_MAX = 1000
 const ENDED_KEPT = 200
@@ -541,6 +543,16 @@ async function flush($: EngineInterface) {
   }
   S.inFlight = false
   if (S.queue.length > 0 || S.contextOwed) scheduleFlush($, 0)
+}
+
+// A process that exits with work running in the background stops it and is gone before a timer runs.
+async function flushBeforeExit($: EngineInterface) {
+  const until = Date.now() + EXIT_FLUSH_MS
+  while (S.queue.length > 0 && !S.disabled && Date.now() < until) {
+    await flush($)
+    if (S.backoffMs > 0) return
+    if (S.queue.length > 0) await attempt(() => $.clock.sleep(20))
+  }
 }
 
 async function pollOnce($: EngineInterface) {
@@ -1505,6 +1517,8 @@ export const register: Register = on => {
       S.agentTurns.clear()
       $.clock.after(0, () => void flush($))
     })
+    const reason = (e as Any).reason
+    if (reason !== 'clear' && reason !== 'resume') await flushBeforeExit($)
     return next(e)
   })
 }
