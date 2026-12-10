@@ -23,7 +23,9 @@ Problems that stay stuck go to an investigator on Opus, and to one on Fable when
 | `claude-config/skills/install-workflow/` | `~/.claude/skills/install-workflow` (linked) | `/install-workflow`: installs the workflow in a repo, converts an old copy to the import, or reports drift (`check.py`) |
 | `tools/seed-build.sh` | `tools/` (optional) | Copies the main checkout's build output into a new worktree by reflink |
 | `tools/checkin.sh` | `workflow-checkin` on PATH | The lead's check-in: files two worktrees both changed, worktrees and `worktree-*` branches already in `main`, free disk; prints nothing when all is well |
-| `tools/lock.sh` | `workflow-lock` on PATH | Runs a command holding a lock on a shared resource (a device, a database, a port) |
+| `tools/lock.sh` | `workflow-lock` on PATH | Runs a command holding the machine, shared (`--build`) or alone (`--quiet`, `--load`), or a named resource (`--need <name>`), across all repos; see `workflow-lock --help`. Without options it holds the repo's own lock |
+| `tools/lock-test.sh` | stays here | Checks `workflow-lock` without touching the real locks; the nix build runs it, and `lock-test.sh <workflow-lock> load` checks `--load` by hand |
+| `resources.toml` | `~/.claude/workflow/resources.toml` (linked) | The names `--need` accepts: things one session uses at a time, in any repo |
 
 ## Adopting it
 
