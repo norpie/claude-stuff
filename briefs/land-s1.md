@@ -7,7 +7,7 @@ they name the tools), `workflow/README.md`, `docs/code.md` (its lines on the wor
 
 ## Where it stands
 
-Not started.
+Spec written (Steps, below); step 1 under way since 17:50.
 
 ## The symptom
 
@@ -77,4 +77,36 @@ that looked for a process by name stopped the user's real one.
 
 ## Findings
 
+- **What feeds the flake's checks**: the four Rust packages read `crates/`, `Cargo.*` and their files in `nix/`; the
+  module checks read `nix/home-manager*.nix`, `nix/module-checks.nix` and the packages. A change to `crates/` gets the
+  lint and the tests and no release builds of the packages: `LEAD.md` has those built before a deploy. A change to the
+  nix files or to `flake.nix`/`flake.lock` gets `nix flake check`, which builds all of them.
+  It takes 4 s when nothing is to be built.
+- `flake.lock` isn't in `AGENTS.md`'s list for the lint and tests, but it picks the toolchain and the libraries;
+  `.config/nextest.toml` sets how the tests run. The script counts both.
+- `claude-code-patched` is not in the flake's checks, so its own files get a `nix build` of it. A `flake.lock` change
+  doesn't: `AGENTS.md` has that checked before switching, and it shouldn't hold back other work.
+- The harness's lock on a worktree names its process: `claude agent <name> (pid <pid> start <start ticks>)`. A lock
+  whose process has gone is left over from a session that ended, so it counts as no agent.
+
+Decisions on what the brief leaves open:
+- **After a stop the branch is as it was before the rebase whose check didn't pass.** When the check did pass and only
+  the fast-forward didn't happen (`main` moved twice, or its checkout refused), the branch stays at the tested commit,
+  so the next try uses that pass.
+- **The failing part** of a check's output is what follows the last line starting with `== `, which `scripts/check`
+  prints before each step; at most its last 60 lines.
+- A signal that comes once the fast-forward has begun lets the landing finish.
+- Logs and records older than 30 days are deleted.
+
 ## Steps
+
+1. **`scripts/check`.** Files: `scripts/check`. Ends with: the steps it picks for a few past commits' file lists, and a
+   run with nothing to check.
+2. **`workflow-land` with its tests, packaged.** Files: `workflow/tools/land.sh`, `workflow/tools/land-test.sh`,
+   `nix/claude-workflow.nix`, `nix/home-manager-workflow.nix` (its description names the tools). Exit codes: 0 landed or
+   passed, 1 unexpected, 2 usage or something missing, 3 not clean, 4 agent still running, 5 conflict, 6 check failed,
+   7 `main` moved twice, 130/143 stopped. Ends with: `nix build .#claude-workflow`, which runs shellcheck and the tests.
+3. **The notes, then the real run.** Files: `workflow/README.md`, `docs/code.md`, this brief. Ends with: the branch's
+   own `workflow-land --check` passing here.
+
+Built by the worker: two steps write code, and the command and its tests are worked out together.
