@@ -1,6 +1,9 @@
 import type { EngineInterface, Register } from 'claude-code'
+import type { Windows } from '../types'
 
 type Any = any
+
+const WINDOWS = { plugin: 'self-compact', key: 'windows' } as const
 
 const TOOL = 'mcp__self-compact__compact'
 const CONTEXT_TOOL = 'mcp__self-compact__context'
@@ -44,6 +47,7 @@ export const register: Register = on => {
     nudges.at = positive(await $.env.get('SELF_COMPACT_NUDGE_AT')) ?? NUDGE_AT
     nudges.step = positive(await $.env.get('SELF_COMPACT_NUDGE_STEP')) ?? NUDGE_STEP
     nudges.next = nudges.at
+    await attempt(() => currentWindows($))
     await $.tool.register({
       name: 'compact',
       description: DESCRIPTION,
@@ -106,6 +110,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId !== undefined) return done
+    await attempt(() => currentWindows($))
     if (newName !== undefined) {
       void rename($, newName)
       newName = undefined
@@ -218,15 +223,17 @@ async function describeContext($: EngineInterface, agentId: string | undefined):
     return report(tokens, num(usage?.context?.window), autoCompact ? threshold : undefined, false)
   }
 
-  const agent: Any = ((await $.agent.list()) as Any[]).find(a => a.id === agentId)
+  const agents = (await $.agent.list()) as Any[]
+  const agent = agents.find(a => a.id === agentId)
   const tokens = num(agent?.tokenCount)
   if (tokens === undefined) {
     return `Your context size is not known: agent ${agentId} has no figures in the agent list yet.`
   }
   const window = num(agent.contextWindowSize)
   let at: number | undefined
-  if (autoCompact && threshold !== undefined && rawMax !== undefined && window !== undefined) {
-    at = await agentCompactAt($, window, agent.model, b?.autocompactSource, threshold, rawMax)
+  if (autoCompact && threshold !== undefined && rawMax !== undefined) {
+    const own = await agentWindow($, agents, agent, await currentWindows($))
+    if (own !== undefined) at = own - (rawMax - threshold)
   }
   return report(tokens, window, at, true)
 }
@@ -244,22 +251,92 @@ function report(tokens: number, window: number | undefined, at: number | undefin
   return lines.join('\n')
 }
 
-// Claude Code reports the threshold for the main loop only. An agent's point is its window capped by
-// the autoCompactWindow set for its model, less the main loop's buffer; an agent definition's own
-// autoCompactWindow isn't read.
-async function agentCompactAt(
-  $: EngineInterface,
-  window: number,
-  model: unknown,
-  source: unknown,
-  threshold: number,
-  rawMax: number,
-) {
-  let configured: number | undefined = rawMax
-  if (source !== 'env') {
-    const settings: Any = await $.settings.read()
-    const id = typeof model === 'string' ? model.replace(/\[.*\]$/, '') : ''
-    configured = num(settings?.modelSettings?.[id]?.autoCompactWindow) ?? num(settings?.autoCompactWindow)
+// Claude Code reads the window settings once, at the session's start, and again only on /autocompact, which
+// shows as a new window for the main loop on the same model. `$.state` keeps them over a hot reload.
+async function currentWindows($: EngineInterface): Promise<Windows> {
+  const usage: Any = await attempt(() => $.session.usage({ breakdown: 'summary' } as Any))
+  const b = usage?.context?.breakdown
+  const mainModel = typeof b?.model === 'string' ? modelId(b.model) : undefined
+  const mainWindow = num(b?.rawMaxTokens)
+  const { value: saved } = await $.state.get(WINDOWS)
+  if (saved !== undefined && (mainModel === undefined || mainWindow === undefined)) return saved
+  if (saved !== undefined && saved.mainModel === mainModel && saved.mainWindow === mainWindow) return saved
+  const reread = saved === undefined || (saved.mainModel === mainModel && saved.mainWindow !== undefined)
+  const now: Windows = { ...(reread ? await readWindows($) : saved) }
+  if (mainModel !== undefined && mainWindow !== undefined) Object.assign(now, { mainModel, mainWindow })
+  await $.state.set(WINDOWS, now)
+  return now
+}
+
+async function readWindows($: EngineInterface): Promise<Windows> {
+  const settings: Any = await $.settings.read()
+  const found: Windows = { models: {} }
+  const env = positive(await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'))
+  if (env !== undefined) found.env = env
+  const all = num(settings?.autoCompactWindow)
+  if (all !== undefined) found.all = all
+  for (const [id, model] of Object.entries((settings?.modelSettings ?? {}) as Any)) {
+    const w = num((model as Any)?.autoCompactWindow)
+    if (w !== undefined) found.models[id] = w
   }
-  return Math.min(window, configured ?? window) - (rawMax - threshold)
+  return found
+}
+
+// The least of the model's window, the one set for the model, and those in the definitions of the agent
+// and every agent above it. A fork has its parent's.
+async function agentWindow(
+  $: EngineInterface,
+  agents: Any[],
+  agent: Any,
+  set: Windows,
+): Promise<number | undefined> {
+  const parent = agents.find(a => a.id === agent.parentId)
+  if (agent.type === 'fork') {
+    if (parent !== undefined) return agentWindow($, agents, parent, set)
+    if (agent.parentId === undefined) return set.mainWindow
+  }
+  let window = num(agent.contextWindowSize)
+  if (window === undefined) return undefined
+  const id = typeof agent.model === 'string' ? modelId(agent.model) : ''
+  const configured = id === set.mainModel ? set.mainWindow : (set.env ?? set.models[id] ?? set.all)
+  window = Math.min(window, configured ?? window)
+  for (let a = agent; a !== undefined; a = agents.find(up => up.id === a.parentId)) {
+    window = Math.min(window, (await definitionWindow($, a)) ?? window)
+  }
+  return window
+}
+
+// The definition Claude Code would pick: the nearest project folder's, then the user's.
+async function definitionWindow($: EngineInterface, agent: Any): Promise<number | undefined> {
+  const type = String(agent.type ?? '')
+  if (!type || /[:/]/.test(type)) return undefined
+  const root = (await attempt(() => $.session.repo()))?.root
+  const dirs: string[] = []
+  for (let dir: string = agent.cwd ?? (await $.session.cwd()); dir; ) {
+    dirs.push(`${dir}/.claude/agents`)
+    const parent = dir.replace(/\/[^/]*$/, '')
+    if (dir === root || parent === dir) break
+    dir = parent
+  }
+  const home = await $.env.get('HOME')
+  const config = (await $.env.get('CLAUDE_CONFIG_DIR')) || (home ? `${home}/.claude` : undefined)
+  if (config) dirs.push(`${config}/agents`)
+  for (const dir of dirs) {
+    const text = await attempt(() => $.fs.read(`${dir}/${type}.md`))
+    if (typeof text !== 'string') continue
+    const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
+    const found = head && /^autoCompactWindow:\s*(\d+)\s*$/m.exec(head[1] ?? '')
+    return found ? Number(found[1]) : undefined
+  }
+  return undefined
+}
+
+const modelId = (model: string) => model.replace(/\[.*\]$/, '')
+
+async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await fn()
+  } catch {
+    return undefined
+  }
 }
