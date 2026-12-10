@@ -160,10 +160,10 @@ brief to `briefs/done/` with `git mv` and fixes the paths that point to it.
   - **Hold**, when the forecast reaches 100% more than 12 hours before the reset: finish what runs, start only
     what the user asked for, and tell them, with the figures.
   - Otherwise follow the plan.
-- **What an agent costs**: about 0.35% of the week per hour it is active, and every session spends from the same
-  budget. What fits is the percent left, over the hours left, over 0.35, less the agents other sessions run. The
-  forecast lags a burst. (claude, 12-09: at 91% with under 3 hours left a lead allowed itself one worker; about
-  nine across all sessions would have fitted.)
+- **What an agent costs**: about 0.24% of the week per active hour, averaged over leads and subagents; an Opus
+  subagent alone about 0.34, Fable 1 or more. Every session spends from the same budget. What fits is the percent
+  left, over the hours left, over 0.24, less the sessions and subagents already active. The forecast lags a burst.
+  (claude, 12-09: at 91%, under 3 hours left, a lead allowed itself one worker; about twelve agents in all fitted.)
 - **Fable is a budget of its own**: half of the weekly plan (renewed Thursdays 00:00 UTC), at about 2.3 times
   Opus's cost a token, so about a fifth of what the plan buys in Opus. Spread it to the renewal by the usage
   tool's Fable figures. (tandem: half the weekly budget once lasted about 23 agent-hours, used up in one day

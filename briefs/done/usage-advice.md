@@ -6,8 +6,8 @@ Role: worker. Branch: the harness's own (`worktree-agent-<id>`) from `main`. Fil
 
 ## Where it stands
 
-Built, with the cost of an agent-hour at 0.24% instead of 0.35% (leads counted). Open, for the user: the four points
-under "For the user to decide" in Findings. `LEAD.md`'s 0.35 is the lead's to correct.
+Built, with the cost of an agent-hour at 0.24% instead of 0.35% (leads counted). Landed 12-10. Open, for the user: the four points
+under "For the user to decide" in Findings. `LEAD.md` now says 0.24.
 
 ## The symptom
 

@@ -1,10 +1,10 @@
-# Status (2026-12-10 15:30)
+# Status (2026-12-10 15:40)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- `usage` stage 9: worker on `usage_now`'s spend/normal/hold answer, from 15:30 (`briefs/usage-advice.md`).
+- `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, waiting on your deploy and your answer on the rule (`briefs/done/usage-advice.md`).
 - Another lead is planning the system-wide resource queue with you.
 - `polish` 31–39 landed, waiting on your deploy (`plans/polish.md`).
 
