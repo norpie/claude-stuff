@@ -25,6 +25,9 @@ Problems that stay stuck go to an investigator on Opus, and to one on Fable when
 | `tools/checkin.sh` | `workflow-checkin` on PATH | The lead's check-in: files two worktrees both changed, worktrees and `worktree-*` branches already in `main`, free disk; prints nothing when all is well |
 | `tools/lock.sh` | `workflow-lock` on PATH | Runs a command holding the machine, shared (`--build`) or alone (`--quiet`, `--load`), or a named resource (`--need <name>`), across all repos; see `workflow-lock --help`. Without options it holds the repo's own lock |
 | `tools/lock-test.sh` | stays here | Checks `workflow-lock` without touching the real locks; the nix build runs it, and `lock-test.sh <workflow-lock> load` checks `--load` by hand |
+| `tools/land.sh` | `workflow-land` on PATH | `workflow-land <branch>` lands a branch: rebases it onto `main` in its worktree, runs the repo's `scripts/check`, fast-forwards `main`, removes the worktree and the branch. A worker runs `workflow-land --check` before it reports, and the landing then checks only what has changed since. Exit codes are in `--help` |
+| `tools/land-test.sh` | stays here | Checks `workflow-land` in scratch repos; the nix build runs it |
+| a repo's own `scripts/check` | `scripts/` in the repo | Everything a landing needs. It gets a commit known to be good and runs the steps that the files changed between it and `HEAD` can affect, each under the `workflow-lock` it needs. It prints `== <step>` before each one, as `workflow-land` shows what follows the last such line when it fails. This repo's is an example |
 | `resources.toml` | `~/.claude/workflow/resources.toml` (linked) | The names `--need` accepts: things one session uses at a time, in any repo |
 
 ## Adopting it
@@ -38,7 +41,7 @@ Run `/install-workflow` in the repo; it does the steps below and asks for what i
 2. Start with `triage` and `worker`. Add `coder`, `chore`, the investigator and the worktree cleanup rules once more than
    one agent runs at a time.
 3. `workflow/`, the roles, hook and `/reflect` are linked into `~/.claude` once per machine (paths in the table), and
-   `workflow-checkin` and `workflow-lock` come from `programs.claude-workflow.enable` in this flake's
+   `workflow-checkin`, `workflow-lock` and `workflow-land` come from `programs.claude-workflow.enable` in this flake's
    home-manager module. A repo that needs a role on another model puts its own copy under the same name in
    its `.claude/agents/`, which overrides the shared one.
 4. Keep `workflow-lock` and the run-queue section of `AGENTS.md` only if the repo has a resource two sessions

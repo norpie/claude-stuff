@@ -613,10 +613,14 @@
   additions for this repo), `STATUS.md`, `plans/`, `briefs/`: the working notes.
 - `workflow/`, linked as `~/.claude/workflow`: `RULES.md` (the shared rules every adopting repo's `AGENTS.md`
   imports), `LEAD.md` (the lead's shared notes), and templates for a new repo; `workflow/tools/` holds the
-  scripts packaged as `workflow-checkin` and `workflow-lock` (`nix/claude-workflow.nix`, enabled by
+  scripts packaged as `workflow-checkin`, `workflow-lock` and `workflow-land` (`nix/claude-workflow.nix`, enabled by
   `programs.claude-workflow` in `nix/home-manager-workflow.nix`). `workflow-lock` (`lock.sh`) keeps its locks and
   holder files in `$XDG_RUNTIME_DIR/workflow-locks/` and takes resource names from `workflow/resources.toml`;
   `lock-test.sh` checks it and runs in the nix build, except for `--load`, which needs systemd.
+  `workflow-land` (`land.sh`, checked by `land-test.sh` in the same build) lands a branch; its logs and the commits
+  that passed are in `$XDG_STATE_HOME/workflow-land/<repo>-<hash of its path>/`.
+- `scripts/check`: what `workflow-land` runs here: the lint and the tests, and the nix builds and flake checks, each
+  only when a file it depends on has changed.
 - `claude-config/settings.json`: the global Claude Code settings, linked from `~/.claude/settings.json`.
 - `claude-config/CLAUDE.md`: the global instructions for every project, linked from `~/.claude/CLAUDE.md`.
 - `claude-config/output-styles/`: the output styles (`plain-engineering.md` is the one `settings.json` selects),
