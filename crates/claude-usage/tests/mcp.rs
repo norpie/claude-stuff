@@ -210,6 +210,53 @@ async fn usage_now_gives_each_limit_its_forecast_and_the_readings_age() {
 }
 
 #[tokio::test]
+async fn usage_now_advises_leads_and_counts_this_machines_agents() {
+    let w = world();
+    let at = now() + SignedDuration::from_secs(90);
+    let projects = w.state_dir.parent().unwrap().join("active");
+    let agents = projects.join("p/s/subagents");
+    fs::create_dir_all(&agents).unwrap();
+    let recent = line(&at.to_string(), "r", "claude-opus-5-5", 1, None);
+    fs::write(projects.join("p/s.jsonl"), &recent).unwrap();
+    fs::write(agents.join("agent-a.jsonl"), &recent).unwrap();
+
+    let srv = UsageServer::new(usage(&w.state_dir).with_projects(projects));
+    let a = ok(srv.usage_now().await.unwrap())["advice"].take();
+    assert_eq!(a["limit"], "weekly_all");
+    assert!(
+        ["normal", "hold"].contains(&a["answer"].as_str().unwrap()),
+        "{a}"
+    );
+    assert!(
+        a["why"]
+            .as_str()
+            .unwrap()
+            .contains("The weekly limit is at")
+    );
+    assert_eq!(a["active_agents"]["total"], 2);
+    assert_eq!(a["active_agents"]["sessions"], 1);
+    assert_eq!(a["active_agents"]["subagents"], 1);
+    assert_eq!(a["more_agents_fit"], 0);
+    assert!(a["notes"].as_str().unwrap().contains("on this machine"));
+
+    // Without transcripts the answer stands, and the fit is left out.
+    let a = ok(server(&w).usage_now().await.unwrap())["advice"].take();
+    assert!(a["answer"].is_string());
+    assert!(a["active_agents"].is_null() && a["more_agents_fit"].is_null());
+    assert!(a["notes"].as_str().unwrap().contains("can't be counted"));
+
+    let late = usage(&w.state_dir).at(now() + SignedDuration::from_hours(1));
+    let a = ok(UsageServer::new(late).usage_now().await.unwrap())["advice"].take();
+    assert!(a["answer"].is_null());
+    assert!(
+        a["why"]
+            .as_str()
+            .unwrap()
+            .contains("stale, from 60 minutes ago")
+    );
+}
+
+#[tokio::test]
 async fn usage_history_thins_the_window_to_at_most_200_points() {
     let w = world();
     let srv = server(&w);

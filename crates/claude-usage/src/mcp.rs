@@ -1,7 +1,8 @@
 //! `claude-usage mcp`: an MCP server over stdio for Claude Code sessions.
 //!
-//! It reads only what the daemon writes, `state.json` and `usage.db` (opened read-only, again on
-//! each call), and never calls the usage endpoint. Each tool returns one JSON object as text.
+//! It reads what the daemon writes, `state.json` and `usage.db` (opened read-only, again on each
+//! call), and Claude Code's transcripts for the agents active now, and never calls the usage
+//! endpoint. Each tool returns one JSON object as text.
 //! [`Usage`] holds the tools' logic, so it can be called without a transport; [`UsageServer`]
 //! puts it behind the protocol.
 
@@ -20,6 +21,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::advice;
 use crate::api::{Limit, LimitKind};
 use crate::daemon::{self, LimitForecast, STATE_FILE, State};
 use crate::jsonl::{Counts, ProjectBucket};
@@ -35,6 +37,7 @@ const UNKNOWN_PROJECT: &str = "(unknown)";
 #[derive(Debug, Clone)]
 pub struct Usage {
     state_dir: PathBuf,
+    projects: Option<PathBuf>,
     tz: TimeZone,
     now: Option<Timestamp>,
 }
@@ -79,9 +82,16 @@ impl Usage {
     pub fn new(state_dir: PathBuf) -> Self {
         Self {
             state_dir,
+            projects: None,
             tz: TimeZone::system(),
             now: None,
         }
+    }
+
+    /// Counts the active agents from the transcripts under `dir`.
+    pub fn with_projects(mut self, dir: PathBuf) -> Self {
+        self.projects = Some(dir);
+        self
     }
 
     /// Local times in `tz` instead of the system's.
@@ -141,6 +151,7 @@ impl Usage {
         if let Some(sh) = &state.shared {
             out.insert("reading_from_host".into(), json!(sh.snapshot_from));
         }
+        out.insert("advice".into(), self.advice(&state, now));
         let limits: Vec<Value> = state
             .snapshot
             .iter()
@@ -158,6 +169,53 @@ impl Usage {
             ),
         );
         Ok(Value::Object(out))
+    }
+
+    /// The answer for leads on `weekly_all`, the agents active now and how many more fit.
+    fn advice(&self, state: &State, now: Timestamp) -> Value {
+        let advice = advice::advise(state, now, &self.tz);
+        let active = match &self.projects {
+            Some(dir) => advice::active_agents(dir, now)
+                .map_err(|e| format!("{} can't be read: {e}", dir.display())),
+            None => Err("there is no transcripts dir".into()),
+        };
+        let fit = match (&advice, &active) {
+            (Ok(a), Ok(active)) => Some(advice::more_agents(
+                a.current,
+                a.resets_at.duration_since(now),
+                active.total(),
+            )),
+            _ => None,
+        };
+        let (answer, why) = match advice {
+            Ok(a) => (Some(a.answer), a.why),
+            Err(why) => (None, why),
+        };
+        let (active, note) = match active {
+            Ok(a) => (
+                json!({"total": a.total(), "sessions": a.sessions, "subagents": a.subagents}),
+                "`active_agents` had a response in the last 10 minutes on this machine; those on \
+                 other machines aren't counted."
+                    .to_string(),
+            ),
+            Err(e) => (
+                Value::Null,
+                format!("The active agents can't be counted: {e}."),
+            ),
+        };
+        json!({
+            "limit": "weekly_all",
+            "answer": answer,
+            "why": why,
+            "active_agents": active,
+            "more_agents_fit": fit,
+            "notes": format!(
+                "{note} `more_agents_fit` is how many more could be active without a pause until \
+                 the reset, at {}% of the week an hour each; few are, so it runs low far from the \
+                 reset.",
+                advice::AGENT_HOUR
+            ),
+        })
     }
 
     fn limit_now(&self, state: &State, l: &Limit) -> Value {
@@ -658,12 +716,14 @@ impl UsageServer {
     }
 
     #[tool(
-        description = "Claude plan usage now, per limit (weekly_all, weekly_scoped:<model>, \
-                       session): the API's last percent; the forecast at the reset with its \
-                       spread and range; when it reaches 100% on the forecast and at the current \
-                       pace; the pace in percent per hour; the daily budget that lands at 100% \
-                       at the reset; the reset time; whether it is blocked; limit resets used \
-                       this window; the share used outside the logged Claude Code sessions \
+        description = "Read `advice` before deciding how many agents to run: `spend`, `normal` \
+                       or `hold` on the weekly limit and why, the agents active now and how many \
+                       more fit. Also, per limit (weekly_all, weekly_scoped:<model>, session): \
+                       the API's last percent; the forecast at the reset with its spread and \
+                       range; when it reaches 100% on the forecast and at the current pace; the \
+                       pace in percent per hour; the daily budget that lands at 100% at the \
+                       reset; the reset time; whether it is blocked; limit resets used this \
+                       window; the share used outside the logged Claude Code sessions \
                        ('elsewhere'); and the reading's age and the daemon's status. Use it for \
                        'when do I run out' and 'how much is left'."
     )]

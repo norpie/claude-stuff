@@ -62,11 +62,15 @@ enum Command {
         state_dir: Option<PathBuf>,
     },
     /// Serve usage to Claude Code sessions as an MCP server over stdio, from the daemon's
-    /// state.json and usage.db (read only; the usage endpoint is never called).
+    /// state.json and usage.db and from the JSONL logs (read only; the usage endpoint is never
+    /// called).
     Mcp {
         /// Directory with state.json and usage.db [default: as for `daemon`].
         #[arg(long)]
         state_dir: Option<PathBuf>,
+        /// Claude Code's JSONL logs, for counting the active agents [default: as for `daemon`].
+        #[arg(long)]
+        projects_dir: Option<PathBuf>,
     },
 }
 
@@ -124,11 +128,18 @@ fn main() -> anyhow::Result<()> {
             println!("{}", serde_json::to_string(&output)?);
             Ok(())
         }
-        Command::Mcp { state_dir } => {
+        Command::Mcp {
+            state_dir,
+            projects_dir,
+        } => {
             let dir = state_dir
                 .or_else(store::default_state_dir)
                 .context("no state dir: neither XDG_STATE_HOME nor HOME is set")?;
-            mcp::serve(mcp::Usage::new(dir))
+            let mut usage = mcp::Usage::new(dir);
+            if let Some(projects) = projects_dir.or_else(daemon::default_projects_dir) {
+                usage = usage.with_projects(projects);
+            }
+            mcp::serve(usage)
         }
     }
 }

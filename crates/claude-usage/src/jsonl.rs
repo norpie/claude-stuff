@@ -263,7 +263,9 @@ impl Ingester {
 pub struct Response {
     /// `"<message.id> <requestId>"`.
     pub key: String,
-    /// The minute of the line's timestamp.
+    /// The line's timestamp.
+    pub at: Timestamp,
+    /// The minute of `at`.
     pub minute: Timestamp,
     /// Tokens per model, from `iterations` when there are some, else the top level.
     pub counts: BTreeMap<String, Counts>,
@@ -300,6 +302,7 @@ fn response(line: Line) -> Option<Response> {
     }
     Some(Response {
         key: format!("{id} {}", line.request_id.unwrap_or_default()),
+        at: timestamp,
         minute: floor_minute(timestamp),
         counts,
         cwd: line.cwd,

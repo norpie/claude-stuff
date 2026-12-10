@@ -253,6 +253,12 @@ fn unblocked_at(views: &[View]) -> Option<Timestamp> {
     unscoped.or_else(|| views.iter().filter_map(until).min())
 }
 
+/// Whether the last poll failed or the reading is older than [`STALE_AFTER`].
+pub fn is_stale(state: &State, now: Timestamp) -> bool {
+    let age = state.fetched_at.map(|t| now.duration_since(t));
+    state.status != Status::Ok || age.is_none_or(|a| a > STALE_AFTER)
+}
+
 /// The module's output for `state` (or why there is none) at `now`, times shown in `tz`.
 pub fn render(state: Result<&State, &str>, now: Timestamp, tz: &TimeZone) -> Output {
     let state = match state {
@@ -274,8 +280,7 @@ pub fn render(state: Result<&State, &str>, now: Timestamp, tz: &TimeZone) -> Out
     } else if views.iter().any(View::is_blocked) {
         class.push("partly-blocked");
     }
-    let age = state.fetched_at.map(|t| now.duration_since(t));
-    let stale = state.status != Status::Ok || age.is_none_or(|a| a > STALE_AFTER);
+    let stale = is_stale(state, now);
     if stale {
         class.push("stale");
     }
