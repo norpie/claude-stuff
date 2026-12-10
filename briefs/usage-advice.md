@@ -4,6 +4,10 @@ Role: worker. Branch: the harness's own (`worktree-agent-<id>`) from `main`. Fil
 `docs/code.md`, this brief. Another lead is planning a system-wide resource queue in this repo: if its work reaches
 `crates/claude-usage/` while you run, say so instead of merging around it.
 
+## Where it stands
+
+Spec written; step 1 in progress.
+
 ## The symptom
 
 Several leads read the same usage figures and act differently. On the evening of 12-09 the weekly limit stood at
@@ -52,5 +56,25 @@ Nothing yet.
 - The lint and the full tests from `AGENTS.md`. Other sessions share this machine, so no load tests.
 
 ## Steps
+
+1. **The answer, the count and what fits** (`src/advice.rs`, `src/jsonl.rs`, `src/mcp.rs`, `src/waybar.rs`, `src/main.rs`,
+   `src/lib.rs`, `tests/advice.rs`, `tests/mcp.rs`). `advice::advise(state, now)` gives the answer or why there is none,
+   from `weekly_all`'s forecast in `state.json`. Stale is what waybar calls stale: the last poll wasn't ok, or the
+   reading is over 15 minutes old. A reset already past gives no answer either. At 100% the limit counts as reached now:
+   `hold` with over 12 hours to go, else `normal`, and the sentence says it is used up.
+   `advice::active_agents(projects, now)` counts transcripts with a response in the last 10 minutes, reading only the
+   ends of files written since then: a file under `subagents/` is a subagent, any other a session. The count needs
+   `Response` to keep its exact time beside its minute. `usage_now` gets a top-level `advice` object, and
+   `claude-usage mcp` a `--projects-dir` like the daemon's.
+   Check: unit tests for each answer, both 12-hour edges, the 95% edge, stale data, the count's 10-minute edge.
+2. **The replay and the cost** (`examples/advice_replay.rs`). On a copy of the database and the transcripts (read
+   only): agent-hours (10-minute slots, leads and subagents) against the percent used, per day and per week; then the
+   answer, count and fit every 5 minutes over a range, each forecast made from data cut at that time. The measured
+   cost goes into step 1's constant.
+   Check: the 12-09 table and the cost over every day with transcripts, in Findings.
+3. **The real run** (`docs/code.md`, this brief). `usage_now` over stdio from the built binary on a copy of the state.
+   Check: its output in Findings; lint and full tests.
+
+Built by: this worker. Only two steps write code, and the rest is runs and reading them.
 
 ## Findings
