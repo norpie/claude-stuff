@@ -9,6 +9,11 @@ it for percents, `crates/claude-usage/src/waybar.rs` and `main.rs`, the percent 
 Another worker (`briefs/session-running.md`) changes the hub's mod, protocol and TUI now and adds to the app's
 session screens once this lands, so keep app edits outside those three items small.
 
+## Where it stands
+
+31, 33 and 37 are built, committed and checked on the Note20. Left: the user's check of Enter with the real keyboard
+on the tablet, and what is under "Open" at the end.
+
 ## The symptom
 
 - **31. The chart breaks on the tablet in landscape.** On the usage screen (Redmi Pad Pro, two columns) the chart
@@ -80,3 +85,125 @@ Who builds: me. Step 2 is the end of finding its cause, steps 3 and 4 are one fo
 step 5 hangs on what the device reports, so there are no three separate steps of code to hand over.
 
 ## Findings
+
+### 31: the cause (01:28)
+
+Shown with the real page in headless Chrome at 1280 x 750 (a stub for Tauri, usage from a copy of the daemon's state).
+The grid isn't involved: the card keeps its width, only the drawing in it is too wide.
+
+`route()` unhides usage and draws it before it sets `html.full`, so each opening first draws at the width the screen has
+without the two columns. The `ResizeObserver` is there to correct that, but it compared the chart's size with the size
+**it** had last drawn, and no other drawing updated that value. On the first opening the sizes differ and it redraws. On
+the second they're equal, so the too-wide drawing stays until the next reading (up to 5 minutes) or a rotation.
+
+| Opened | Chart's box | Drawn |
+| --- | --- | --- |
+| first time | 724 | 724 |
+| again from home | 724 | 1212 |
+| again from a screen beside home | 724 | 812 |
+| again, tablet upright | 428 | 732 |
+
+In the user's screenshot the axis ends at about 1019 of 1568 px, which at 1280 CSS px wide is a drawing of about 812:
+the third row. On a phone nothing changes width between the two moments, so it never showed there. Item 28 opened usage
+once per size.
+
+**Fix** (`fefb53a`): `renderChart` records the size it drew, so the observer compares with what is on screen. All 13
+openings, rotations, splits and readings tried then draw at the box's size.
+
+**The desktop window** has no such fault in the width. Its height had a relative: in one column (under 520 px wide)
+the Projects list was drawn after the chart was measured, so going to a week with more or fewer projects left the chart
+31 px too tall or short. Fixed by drawing the list first (`b32f313`).
+
+### 33: what changed
+
+- One rule, `fmtPct` in `ui/percent.js` (the app), the same function in the desktop's `app.js`, `claude_hub::watch::pct`
+  (the hub's `watch` and the TUI) and `claude_usage::waybar::pct` (waybar and `claude-usage snapshot`): `95.0%`, `0.2%`,
+  `<0.1%`, `0%`. `tests/percent.test.mjs` runs both pages' copies.
+- The spread has a decimal too (`± 20.9`). Pace and daily budget go through the same rule.
+- The TUI's side column: the percent has 6 cells (`100.0%`), so the bar is 13 cells, not 15.
+- The app's hero under 430 px wide went from 52 to 42 px: at 360 px the longer figures pushed "Resets in" onto five
+  lines. `style.css`.
+- Left whole: context fill (`45k of 160k · 28%`), which isn't plan usage, a limit's own 100%, axis labels, MCP and JSON
+  values, and the daemon's log lines in the journal (`daemon.rs`, outside this brief).
+- No notification shows a usage percent: neither `claude-hub` nor `claude-notify` writes one.
+
+### 37: what tells the keyboards apart
+
+Not the page. Enter as the app's own WebView (159) gets it on the Note20; `keyCode` is 13 and `isComposing` false in
+every row:
+
+| Keyboard app | Enter from | `code` at keydown |
+| --- | --- | --- |
+| Gboard | its on-screen key | `Enter` |
+| Gboard | a simulated physical keyboard | `Enter` |
+| Samsung | its on-screen key | empty |
+| Samsung | a simulated physical keyboard | empty (Samsung's app replaces the key with one of its own) |
+| Gboard | `adb shell input keyevent 66` | empty |
+
+The first version went by `code` and sent on Gboard's on-screen Enter. `Activity.dispatchKeyEvent` is too late as well:
+it saw nothing with Gboard and only the key's release with Samsung.
+
+Android shows a device's key to the views in `dispatchKeyEventPreIme`, before the keyboard app has it. Logged there:
+
+| Enter from | Seen before the keyboard app |
+| --- | --- |
+| on-screen key, Gboard and Samsung | no |
+| `adb shell input keyevent 66` | yes, from a virtual device (id -1, no scan code) |
+| simulated physical keyboard | yes, from a real device (scan code 28) |
+
+**Built** (`4cf28d3`): `HardwareEnter.kt` wraps the WebView in a view that notes such an Enter from a non-virtual device
+and passes it on unchanged. Its JavaScript interface has one method, `latest()`: the press's number, negative for a
+held key's repeat, 0 once it is over 500 ms old. `ui/enter.js` uses each number once and decides. Without a noted press
+Enter adds a newline. Ctrl+Enter adds a newline whichever keyboard it is from. On the desktop page every Enter is taken
+for a physical one.
+
+- A word still being composed: both keyboard apps end it before the Enter arrives, so the whole word is sent.
+- A held Enter repeats about every 50 ms **without** `repeat` set in the page, so the repeats are told from the number.
+- The slash menu has no highlighted row or arrow keys. Enter takes its first row.
+
+### On the Note20 (02:05)
+
+The branch's APK against a temporary hub; the keyboard simulated with `adb shell uinput`, which registers an input device
+in the kernel. "Sent" was read from the hub's log.
+
+| Check | Gboard | Samsung |
+| --- | --- | --- |
+| On-screen Enter | newline | newline |
+| Physical Enter after an on-screen one | sent | sent |
+| Physical Enter in the middle of a word | sent whole | sent whole |
+| On-screen Enter after a physical one sent | newline | newline |
+| Ctrl+Enter, Shift+Enter | newline | newline |
+| Enter held down | sent once | sent once |
+| Enter held down on `/con` | `/context` filled in, not sent | the same |
+
+Pictures: `enter-gboard.jpg`, `enter-samsung.jpg`. The on-screen Enter after a physical one came seconds later, so it
+shows the age limit; that a press counts only once within the 500 ms is shown by `tests/enter.test.mjs` alone.
+
+Not shown by a simulated keyboard: the tablet's own keyboard app and Android version, and a keyboard whose maker's
+software sends Enter another way.
+
+31 and 33 at the tablet's size (1600 x 2560, density 320): the chart fits its card on the first and second opening in
+both orientations and after rotating (`chart-after-landscape.jpg`, `chart-after-upright.jpg`). Split and full width and a
+later reading were checked in headless Chrome only. The home card's forecast wrapped onto a second line in the tablet's
+upright side pane; fixed (`b9d2904`) and looked at in landscape and on the phone, not again upright.
+
+### Tests (02:05)
+
+Lint clean, node tests 27 of 27, `cargo nextest` 1169 of 1169. A full run earlier in the night, on the percent commits
+with the machine busy, took 186 s instead of 38 and had 2 failures in `claude-tui::answers`
+(`a_send_that_cannot_go_is_a_toast_and_the_modal_stays`, `a_single_question_shows_its_header_once`): connection refused
+on the test hub's socket, `tests/common/mod.rs:59`. The cause wasn't looked into.
+
+### For the code map
+
+- `ui/percent.js`: the usage percent format. `ui/enter.js`: what Enter does in the composer.
+- `gen/android/.../HardwareEnter.kt`: notes Enter presses from a physical keyboard for `ui/enter.js`.
+
+### Open
+
+- The user's check with the real keyboard on the tablet.
+- When a keyboard connects while the composer has the focus, the focus can jump to the Back button (seen with Samsung's
+  keyboard, and the same without `HardwareEnter`'s view). Letters are then lost and Enter presses Back.
+- The desktop window under 520 px wide, or at 560 px tall, is too short for its content and the chart runs over the
+  cards. It does so on `main` too.
+- The two `claude-tui::answers` failures above.
