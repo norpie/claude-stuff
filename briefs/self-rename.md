@@ -48,8 +48,22 @@ Nothing yet.
    `custom-title` row; no request sent after the turn's last one; a second turn works and what it's sent; a
    rename in the middle of a turn with steps after it; rename with compact in one turn; an interrupted turn; empty,
    multi-line and overlong names; a subagent's call; `claude -p`.
-3. **The `context` fix**: `register.ts`, with the rule the lead passes on. Check: a subagent whose definition sets
-   `autoCompactWindow` calls `context`.
+3. **The `context` fix**, in its own commit: `register.ts`, with the rule below. Check: subagents whose definitions
+   set `autoCompactWindow` above and below the configured window, a nested one, a fork, one on another model, and the
+   settings file changed mid-session, each calling `context`.
+
+   The lead's rule (from the session-running worker's reading of 2.1.332's code, not yet checked with a real agent),
+   which replaces what the brief says about 217k being wrong for a 350k definition:
+   - An agent's window is the least of the model's context window, the session's configured window for the agent's
+     model, its definition's `autoCompactWindow`, and the definition windows of every agent above it. A definition
+     only lowers it. A `fork` takes its parent's window as is.
+   - Configured: `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else `modelSettings.<model>.autoCompactWindow`, else the
+     top-level `autoCompactWindow`, else the model's default. Read once at session start; only `/autocompact` makes
+     a running session read them again. The plugin reads them live, which is the bug.
+   - It compacts at the window less 33k, which is `rawMaxTokens - autoCompactThreshold` of the main loop.
+   - In the plugin: for an agent on the main session's model, `rawMaxTokens` is the configured window. For other
+     models, the settings as read at load, kept in `$.state` so a hot reload doesn't read them again, and read again
+     when the main session's `rawMaxTokens` changes with its model unchanged.
 
 Two steps write code and the rest is runs, so the work stays with me rather than a coder.
 
