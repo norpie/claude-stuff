@@ -19,6 +19,8 @@ Briefs and the findings written into them are in `briefs/`: open ones there, fin
 | Lint (before every commit) | `workflow-lock --build nix develop -c sh -c 'cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings'` |
 | Tests | `workflow-lock --build nix develop -c cargo nextest run --workspace` |
 | Build | `workflow-lock --build nix develop -c cargo build --workspace` |
+| Check a branch before reporting it (runs the steps of `scripts/check` that its changes need) | `workflow-land --check` |
+| Land a branch (the lead, from the main checkout) | `workflow-land <branch>` |
 | Run (build first, as this one holds no lock) | `nix develop -c cargo run -p <crate>` |
 
 The toolchain comes from `flake.nix` and `rust-toolchain.toml`. Run cargo through `nix develop -c` (or a shell

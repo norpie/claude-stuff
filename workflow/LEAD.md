@@ -49,13 +49,16 @@ Its line budget is 200 (see the shared rules' line budgets).
 
 ## Landing branches
 
+- **In a repo with `scripts/check`**, the lead reviews the branch and then runs `workflow-land <branch>` from the main
+  checkout, in the background. It rebases, checks, fast-forwards and cleans up; `--help` explains its exit codes. The
+  steps by hand below are for the other repos. The notes and the brief's move to `briefs/done/` stay the lead's.
 - Workers commit on their branch, and the lead reviews it, rebases it onto `main` (in the worker's worktree, once
   the worker is done), runs the lint and the tests there, and once they pass fast-forwards `main` to that commit
   with `git merge --ff-only`. `main` is then what was tested, so nothing is rerun on it. (seer, 12-09: five
   stages were on `main` before their tests ran.) History stays linear: no merge commits. Where the
-  tests are slow or use a shared resource, the lead rebases onto a branch `land-<item>` made from `main` instead, a `chore` checks it out in its worktree, runs the lint and the tests and commits the follow-up notes
-  (status, the milestone's log, the brief moved to `briefs/done/` with `git mv` and the paths to it fixed), and
-  the lead fast-forwards `main` once they pass. A parked brief stays in `briefs/`.
+  tests are slow or use a shared resource, the lead rebases onto a branch `land-<item>` made from `main` instead, a
+  `chore` checks it out, runs the lint and the tests and commits the follow-up notes (status, the milestone's log,
+  the brief's move), and the lead fast-forwards `main` once they pass. A parked brief stays in `briefs/`.
 - **A branch rebased onto a `main` that moved since its tests ran** gets the lint and the tests again on the
   rebased branch, in its worktree, before `main` is fast-forwarded: two branches landed back to back can each
   pass alone and fail together when one adds a field the other's tests build by hand.
@@ -72,10 +75,9 @@ Its line budget is 200 (see the shared rules' line budgets).
   changed only an app's config, markup and styles landed on a device check and an app build; the suites
   don't parse those files and nothing broke, but the rule as it stood said they should have run.)
 - Once a branch is landed, the lead removes its worktree and branch
-  (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`, which refuses a branch
-  not in `main`). A worktree still locked by a running agent is left until that agent ends. Before removing
-  it, check that the agent left nothing running: its last notice says whether it stopped with background work,
-  and `ps -eo pid,etime,cmd` shows what it started by hand; stop leftovers by PID.
+  (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`), once its agent has ended.
+  First check that the agent left nothing running: its last notice says whether it stopped with background work, and
+  `ps -eo pid,etime,cmd` shows what it started by hand; stop leftovers by PID.
 - **After each landing, tell the running agents it could affect**: compare what it fixed or changed with each
   one's symptom and files. An agent that wasn't told a merge held its fix found the same bug again half an
   hour later.

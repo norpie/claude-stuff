@@ -60,7 +60,8 @@ that `AGENTS.md` and wins where the two differ. **The lead** (the session that t
 ## Commands and checks
 
 - The lint and tests are the ones in `AGENTS.md`'s command table, run for changes to the code and build files
-  it lists. A change that touches none of these (notes, agent definitions, scripts, config) skips them.
+  it lists. A change that touches none of these (notes, agent definitions, scripts, config) skips them. In a repo
+  with `scripts/check`, a worker commits, then runs `workflow-land --check`, which picks them, before it reports.
 - **A script the workflow runs** (a queue, a lock wrapper, a check-in) is committed on a branch and used once
   for real before it reaches `main`. (tandem, 11-30: of six script commits made straight to `main`, two fixed
   the first; 12-02: a script needed a fix four minutes after landing.)
