@@ -1,0 +1,61 @@
+# Plan: `land`, the same landing steps in every repo (2026-12-10)
+
+PLAN.md's `land`: every lead lands work with the same command, and only the contents of each repo's scripts differ.
+
+## Where it starts
+
+- Each lead writes its own chain of rebase, test, merge and cleanup. From another session's reading of recent
+  sessions: seer mostly fast-forwards and then tests on `main`; ky-legal tests in `land-*` worktrees but landed some
+  branches without a rerun; tandem gives landing to a chore, since its tests need the graphics card.
+- The user finds switching between repos hard because each lead works differently.
+- ky-bi and ky-legal already have `scripts/up.sh`.
+- Full test commands had medians of about 10 s to 4 min when leads ran them, and up to 12 min here.
+
+## Decisions
+
+1. **The exit (user, 2026-12-10).** Every active repo lands through `workflow-land`, and leads no longer write their
+   own rebase and merge commands.
+2. **Workers run the full check once before they report, and landing checks too** (user, 2026-12-10, passed on by the
+   other session).
+3. **After a landing that affects the running copy the lead runs `scripts/up`**, and asks first if it knows the user is
+   looking at that copy (user, 2026-12-10, passed on by the other session).
+4. **After `locks` (user, 2026-12-10)**, as a milestone of its own.
+5. **Order (user, 2026-12-10)**: this repo, ky-legal, tandem, then the rest.
+
+## Design
+
+- **`scripts/check`** (per repo): everything a landing needs. Each step takes only the locks it needs, so tandem's
+  lint doesn't hold the card and `workflow-land` needs to know nothing about locks. It skips what the changed files
+  can't affect, such as the tests for a change to notes (default).
+- **`scripts/up`** (per repo, where something runs): rebuilds, restarts, and checks that it answers.
+- **`workflow-land <branch>`** (shared, run in the background by the lead):
+  1. Wait for any other landing in the repo.
+  2. Rebase the branch onto `main` in its own worktree, which keeps its build.
+  3. Run `scripts/check` there and save the log. Skipped when the same files, `scripts/check` included, already
+     passed; a rebase that brings in other changes means a new run.
+  4. Fast-forward `main` to the tested commit. If `main` has moved, go back to step 2 once, then stop and report.
+  5. Remove the worktree and the branch.
+- It stops and leaves everything in place on a conflict, a failed check, uncommitted changes, or an agent still
+  running in the worktree. Its last lines give the result and the log's path, and its exit code says which it was.
+
+## Stages
+
+1. **The command, in this repo.** Exit: three real branches landed with it here.
+   - [ ] `scripts/check` from `AGENTS.md`'s lint and tests; `workflow-land`, packaged beside `workflow-lock`.
+   - [ ] Checked in a scratch repo: each case it stops on, `main` moving once and twice, two landings at once, and
+     a result reused and not reused.
+   - [ ] Deployed by the user.
+2. **ky-legal**, which has `up.sh` and lands often. Exit: its lead lands and brings the copy up with the two commands.
+   - [ ] `up.sh` renamed to `scripts/up`, in ky-bi too. Needs `postgres` from `locks` stage 3.
+3. **Tandem**, the hardest case. Exit: a branch with GPU tests lands through it.
+   - [ ] `scripts/check` takes the card only for its GPU tests.
+   - [ ] Who writes the follow-up notes the landing chore commits today.
+4. **The rest.** Exit: the plan's exit.
+   - [ ] `/install-workflow` writes the scripts, and its `check.py` reports repos without them.
+   - [ ] `LEAD.md`'s landing section cut to the command and what the lead still decides.
+
+## Left open
+
+## Log
+
+- 2026-12-10 15:59 Plan written with the user from another session's proposal.

@@ -5,7 +5,6 @@
 ## In progress
 
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, waiting on your deploy (`briefs/done/usage-advice.md`).
-- Another lead is planning the system-wide resource queue with you.
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked (`plans/polish.md`).
 
 ## Next
@@ -16,6 +15,8 @@
 
 ## Milestones
 
+- `locks` one lock for the whole machine: draft, waiting on your go (`plans/locks.md`)
+- `land` the same landing steps in every repo: draft, after `locks` stage 1 (`plans/land.md`)
 - `polish` the app, TUI, notifications and usage window from use: active; items 1–39 done, the list empty until your next ones (`plans/polish.md`)
 - `usage` usage monitor: active; stages 4 and 9; stage 4: beats linear at +6 h and +24 h, not at reset (`plans/usage.md`)
 - `dictation` closed 12-10; `tui`, `notify2`, `global`, `desktop` closed 12-09; `patch`, `queue` closed 12-08; `git`, `spend` closed 12-06; `hub`, `app` closed 12-03; `notify` closed 11-30; `setup` closed 11-29

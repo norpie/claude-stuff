@@ -1,0 +1,91 @@
+# Plan: `locks`, one lock for the whole machine (2026-12-10)
+
+PLAN.md's `locks`: timing runs and stress tests get the machine to themselves, shared things such as the test
+phone are used by one session at a time across repos, and everything else runs side by side as it does now.
+
+## Where it starts
+
+- `workflow-lock` (`workflow/tools/lock.sh`) keeps its lock in the repo's git directory, so it queues only that
+  repo's sessions. The Note20 has a lock of its own, `flock /tmp/note20.lock`.
+- 12-06: a tui build here spoiled timed benchmarks tandem ran on the same machine. This repo had no rule about them.
+- Tandem's queue counted compilers beside 326 of 1,122 title runs (29%), its own builds included. It pins those
+  builds to two cores.
+- 12-10 00:46: a stress test here took the load to 378 on 24 threads. Its script killed a process group, but
+  `timeout` gives each child a group of its own, so the busy loops ran on. A ky-legal worker lost 40 minutes and
+  another repo's tests failed (`briefs/done/timing-tests.md`, Findings).
+- Agents follow a lock that is written into the commands they copy. Since tandem's GPU lock landed (11-28), 749 of
+  819 commands running tests from its GPU crate took the lock or had the GPU off. The other 70 each named a few
+  tests, many of which look CPU-only (not checked); none ran the whole suite. Tests started from agents' own
+  scripts aren't in the count.
+
+## Decisions
+
+1. **The exit (user, 2026-12-10).** A tandem timing series runs while other repos have builds to do, with no build
+   beside any of its runs, and a stopped stress test leaves no process behind.
+2. **No wrappers or hooks (user, 2026-12-10).** Commands take the lock because the command tables and scripts say
+   so. A wrapper is added for one repo only if its builds keep spoiling timing runs.
+3. **Who gets the machine alone (user, 2026-12-10)**: timing runs that ask for it and stress runs. Tandem's other
+   title runs share it.
+4. **Builds go on while the user plays (user, 2026-12-10)**, pinned to two cores.
+5. **Named resources are registered in one list (user, 2026-12-10)**, `workflow/resources.toml`, which every repo
+   sees through `~/.claude/workflow`. An unregistered name is refused, since a misspelt one would be a second lock.
+6. **Postgres suites run one at a time across repos (user, 2026-12-10)**; allow more if the waits get long.
+7. **Out of scope (user, 2026-12-10)**: a cap on ordinary builds, Postgres's connection limits and old schemas, and
+   disk space.
+
+## Design
+
+| Command | Holds |
+| --- | --- |
+| `workflow-lock --build <command>` | The machine, shared with other builds |
+| `workflow-lock --quiet <command>` | The machine, alone |
+| `workflow-lock --load <command>` | The machine, alone, in a systemd scope stopped after 3 minutes |
+| `workflow-lock --need <name> <command>` | A registered resource; combines with the others |
+
+- Locks are in `$XDG_RUNTIME_DIR/workflow-locks/`, so they hold for one machine. A phone reached from mars and
+  jupiter at once isn't protected.
+- Once a quiet or load run waits, no new build starts (a second lock that each build passes through first).
+- Named resources are taken first, in name order, and the machine last. Tandem's GPU lock counts as a named one:
+  taking the machine and then the card would deadlock with a GPU test that holds the card and waits for the machine.
+- A command inside one that already holds the machine doesn't wait for it again. Asking for `--quiet`, `--load` or
+  a new `--need` from inside is refused, as it could wait for its own parent.
+- The lock ends with the command. Background processes it leaves (an adb server, a Gradle daemon) don't inherit
+  it, so a script waits for its own background work.
+- A file beside each lock gives the holder's repo, session, command and start time, and a waiting command prints it.
+- A long-running program (an app, a server) is built under `--build` and started outside it.
+
+## Stages
+
+1. **The lock, in this repo.** Exit: the checks below pass for real from the branch, and after the user's deploy
+   this repo's commands use it.
+   - [ ] `--build`, `--quiet`, `--load`, `--need`, the holder file and `resources.toml` with `note20`. The form
+     without options stays until no repo uses it.
+   - [ ] Checked: a waiting quiet run goes before new builds; nested commands don't deadlock; the refusals; exit
+     codes and signals pass through; a killed holder frees the lock.
+   - [ ] Checked: a load run of busy loops under `timeout` is stopped with nothing left in its scope.
+   - [ ] Checked: what a Bash call that waits past the 2-minute default does, in a lead and in a subagent. Raise
+     the default if the build is cut off.
+   - [ ] Deployed by the user. Only then do the commands change: the installed version takes `--build` for a
+     command name and fails.
+   - [ ] `AGENTS.md`'s commands take `--build`, and the Note20 goes through `--need note20`, switched while no
+     agent uses the phone, since the old and new locks don't see each other.
+   - [ ] `RULES.md`: one-off builds and tests take `--build`; deliberate load goes through `--load`, and a session
+     slowed by another's load messages its lead. The file is at 178 of its 180 lines, so something is merged or cut.
+2. **Tandem.** Exit: the plan's exit.
+   - [ ] `queue.sh add --quiet`, taken after the GPU lock, with the wait outside the run's time limit and the
+     machine given back between runs.
+   - [ ] `AGENTS.md`'s builds and tests take `--build`, GPU tests inside `tools/gpu.sh`.
+   - [ ] `play.sh` pins builds to two cores and gives the cores back at the end.
+   - [ ] A timing series run with builds waiting in another repo; its `.busy` files show none beside it.
+3. **The other repos.** Exit: every active repo's command table uses the lock.
+   - [ ] tuidom, seer and the ky repos; `postgres` registered and used by the suites that need it.
+   - [ ] `/install-workflow` writes the lock into a new repo's commands.
+   - [ ] After a week, count the timing runs spoiled by a build and the repo each came from (decision 2).
+
+## Left open
+
+## Log
+
+- 2026-12-10 15:59 Plan written with the user, from PLAN.md's "machine-wide resource queue" and another session's
+  findings on load. A PreToolUse hook can rewrite a Bash command (tried on 2.1.332), but it would hold the lock for
+  the whole command line, so a build followed by a wait for a quiet run would deadlock.
