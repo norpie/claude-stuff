@@ -56,15 +56,19 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
    - [x] Who writes the follow-up notes the landing chore commits today: the lead, on `main` after the landing (the lead's
      default; a commit of notes repeats no check).
 4. **The rest.** Exit: the plan's exit.
-   - [ ] The other 11 repos have `scripts/check`, and `scripts/up` where a copy runs; one real landing in each
-     (`briefs/land-s4-repos.md`).
-   - [ ] `/install-workflow` writes the scripts, and its `check.py` reports repos without them.
-   - [ ] `LEAD.md`'s landing section cut to the command and what the lead still decides.
+   - [x] The other 11 repos have `scripts/check`, and `scripts/up` where a copy runs; one real landing in each
+     (`briefs/done/land-s4-repos.md`).
+   - [x] `/install-workflow` writes the scripts, and its `check.py` reports repos without them.
+   - [x] `LEAD.md`'s landing section cut to the command and what the lead still decides.
 
 ## Left open
 
 - Tandem's checks don't compile `apps/tandem`, so a change that breaks only the release build still lands, as before. A
   `cargo xwin check -p tandem` step would close it; tandem's to decide.
+- ky-bi's check doesn't run `kybi-api`'s 6 database tests, which its notes didn't list either; ky-bi's to decide.
+- dc-utils-extended builds against the dc-utils checkout, and neither check sees a change in the other repo. Its notes
+  say to run the build by hand after one.
+- ky-components' `scripts/up` hasn't run for real since aafbf34 (below).
 
 ## Log
 
@@ -90,5 +94,15 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
 - 2026-12-10 18:23 Stage 3 landed in tandem (9c72aeb, its `briefs/done/LAND.md`): the full check took 3 min 34 s and held the card
   for about 3 min in two turns, with 422 native and 482 Wine tests. A game that started without the card's lock makes
   the check fail with its process listed. The lead writes the notes after a landing.
-- 2026-12-10 18:24 Stage 4 started: two workers on the repos (`briefs/land-s4-repos.md`), a chore on the install skill
-  (`briefs/land-s4-install.md`). `LEAD.md`'s landing section is cut by the lead once the repos have landed.
+- 2026-12-10 18:24 Stage 4 started: two workers on the repos (`briefs/done/land-s4-repos.md`), a chore on the install skill
+  (`briefs/done/land-s4-install.md`). `LEAD.md`'s landing section is cut by the lead once the repos have landed.
+- 2026-12-10 18:48 Stage 4 done. All 11 repos landed their `scripts/check` with `workflow-land`; full checks took 22 s (ky-auth)
+  to 7 min 22 s (ky-bi). New `scripts/up` in ky-auth, ky-notify, ky-asset-management, ky-commodity-exchange-new and
+  ky-components, each run once for real. seer's check failed first: a browser test filled a field before the page had
+  changed, which a label added in ky-components that day exposed; fixed in the test (ac37e55).
+- 2026-12-10 18:48 ky-components' first `scripts/up` (18:36) broke the running Vite servers of the repos that link it: pages
+  failed with `missing_context` while the servers still answered 200, for about 7 minutes. The exchange's notes
+  described the fault, but neither the worker nor the lead had read them for this repo. The servers were restarted with
+  `node_modules/.vite` deleted, and the script now does that itself (aafbf34). Its search for the servers was tried
+  alone; the whole script runs next at that repo's next landing, or when the user says so (review item
+  `land-s4-components-up`). After a `scripts/up` on a web app, a 200 isn't enough: open a page.
