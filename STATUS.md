@@ -1,4 +1,4 @@
-# Status (2026-12-10 15:40)
+# Status (2026-12-10 15:49)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
@@ -6,7 +6,7 @@
 
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, waiting on your deploy (`briefs/done/usage-advice.md`).
 - Another lead is planning the system-wide resource queue with you.
-- `polish` 31–39 landed, waiting on your deploy (`plans/polish.md`).
+- `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked (`plans/polish.md`).
 
 ## Next
 
