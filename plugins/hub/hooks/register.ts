@@ -241,8 +241,9 @@ async function settingsWindows($: EngineInterface): Promise<Windows> {
   return found
 }
 
-// The least of the model's window, the one set for the model, and those in the definitions of the agent
-// and every agent above it. A fork has its parent's.
+// The window in the agent's definition, else in the nearest one above it, else the one set for the model; at
+// most the model's own. A fork has its parent's. Stock Claude Code takes the least of them all; this is the
+// rule of the `agent-window` patch (nix/claude-code-patches/README.md).
 async function agentWindow($: EngineInterface, agent: Any): Promise<number | undefined> {
   const set = S.windows
   const parent = S.agentsSeen.get(agent.parentId)
@@ -250,15 +251,15 @@ async function agentWindow($: EngineInterface, agent: Any): Promise<number | und
     if (parent !== undefined) return agentWindow($, parent)
     if (agent.parentId === undefined) return set?.mainWindow
   }
-  let window = num(agent.contextWindowSize)
+  const window = num(agent.contextWindowSize)
   if (window === undefined || set === undefined) return undefined
   const id = modelId(agent.model)
   const configured = id === set.mainModel ? set.mainWindow : (set.env ?? set.models[id] ?? set.all)
-  window = Math.min(window, configured ?? window)
   for (let a = agent; a !== undefined; a = S.agentsSeen.get(a.parentId)) {
-    window = Math.min(window, (await definitionWindow($, a)) ?? window)
+    const own = await definitionWindow($, a)
+    if (own !== undefined) return Math.min(window, own)
   }
-  return window
+  return Math.min(window, configured ?? window)
 }
 
 async function agentCompactAt($: EngineInterface, agent: Any): Promise<number | undefined> {
