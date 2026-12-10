@@ -201,3 +201,16 @@ The hub had a `HOME`, state, config and port of its own (`/tmp/srun/api/hub.sh`)
   the end as before.
 - `nextFireAt` for `0 9 * * 1-5` is 09:30: Claude Code spreads repeating jobs, so the next run can differ from the
   schedule's words. A `*/2` job fired at the time given.
+
+### The TUI in a terminal of its own (01:53 to 01:55)
+
+The branch's TUI in a private tmux server, on the test hub, beside a session with two shells, a monitor and two cron jobs.
+
+- The head says `tasks running` with the session idle, and the right column has `Running` and `Scheduled`.
+- The short shell, the monitor and the fired one-shot left the column with nothing done in the session. The long shell
+  left when it was stopped in the tasks panel, and the head went to `idle` with the repeating job still listed. At
+  `/exit` both groups went and the head said `ended`.
+- At 18 rows the groups give way: the head, Context, Plan and the agents stay. A terminal too narrow for the right
+  column shows the groups only when that column takes the list's place.
+
+Lint clean and 1186 tests passed on the coder's branch with steps 2 and 3 (01:53).
