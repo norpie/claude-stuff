@@ -51,4 +51,32 @@ Nothing yet.
 
 ## Steps
 
+1. **Reproduce 31 before changing anything** (no code). The app's real page in headless Chrome at 1280 x 750 with a stub
+   for Tauri, the SVG's drawn width against its box on: first open, second open, rotation both ways, split and full, a
+   later reading. The same for the desktop page. Then the same on the Note20 at the tablet's size with the installed
+   build, which is from before this branch. Lead to test first: `renderChart` runs on every open, reading and
+   window change, but only the `ResizeObserver` writes `drawnSize`, and `route()` draws usage before it sets
+   `html.full`. A second open would then draw at the detail pane's width, and the observer would skip the redraw
+   because the size equals the one it last saw. Check: the overflow shown, and what it takes to get it.
+2. **Fix 31** (`ui/usage.js`; `crates/claude-usage-app/ui/app.js` if it has the fault; `ui/app.js` only if the order
+   in `route()` has to change). Check: step 1's Chrome runs, all sizes equal.
+3. **Percents, the pages** (new `ui/percent.js` with one formatter, `ui/index.html`, `usage.js`, `agents.js`,
+   `style.css` where a width no longer fits, `tests/percent.test.mjs`; the desktop's `app.js` with the same function).
+   Check: node tests for 0, 0.04, 0.05, 0.156, 95, 100 and null; the pages at 411 px and the desktop's 560 px.
+4. **Percents, Rust** (`claude-tui` `usage_text.rs`, `side_ui.rs`, their tests; `claude-usage` `waybar.rs`, `main.rs`,
+   `tests/waybar.rs`; `claude-hub` `watch.rs`). The spread (`± 21`) gets a decimal too. Left as they are: context
+   fill (`45k of 160k · 28%`, not plan usage), the fixed 100% of a limit, MCP and JSON, and the daemon's log.
+   Check: lint, the three crates' tests.
+5. **Enter** (new `ui/enter.js`: a pure decision from the key event and whether the slash menu is open;
+   `index.html`, `transcript.js`, `style.css`, `tests/enter.test.mjs`). First a probe on the Note20 of what the
+   WebView reports for Gboard's Enter, `adb shell input keyevent`, and a kernel-level keyboard (`adb shell uinput`,
+   which shell may use there). Expected: `event.code` is `Enter` only when the key has a scan code, so only for a
+   real keyboard. Enter in the open slash menu takes the first row, as Enter chooses in the TUI's menu. The app has no
+   file picker to type in. Check: node tests.
+6. **On the Note20** (no code): the branch's APK against a temporary hub, everything under "What a good answer looks
+   like". Then lint, all tests, node tests.
+
+Who builds: me. Step 2 is the end of finding its cause, steps 3 and 4 are one formatter applied in named places, and
+step 5 hangs on what the device reports, so there are no three separate steps of code to hand over.
+
 ## Findings
