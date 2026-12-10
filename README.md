@@ -16,7 +16,8 @@
 
 ## Mods
 
-`plugins/self-compact`: a `compact` tool the model calls to compact its own session; the compaction runs once
+`plugins/self-compact`: a `context` tool for its own context size, a `rename` tool that names the session, and a
+`compact` tool the model calls to compact its own session; the compaction runs once
 its turn ends, and the session then continues. Install it with
 `/plugin install self-compact --marketplace norpie/claude-stuff`, or from a clone with
 `claude plugin marketplace add <clone>` and `claude plugin install self-compact@claude-stuff`, which reads the

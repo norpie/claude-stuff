@@ -42,7 +42,7 @@ Nothing yet.
 
 - 32: the bar's maximum is where the agent really compacts, for our agent types, a built-in one and one with no
   window set, checked against Claude Code's code and one real agent in a test session. Another worker fixes the same
-  rule in `plugins/self-compact/` (`briefs/self-rename.md`): send the rule you find to the lead, so both match.
+  rule in `plugins/self-compact/` (`briefs/done/self-rename.md`): send the rule you find to the lead, so both match.
 - 34: the session screen shows what is running for the lead while it is idle: each task's kind, its description
   or command, and since when, and nothing when there is nothing. The state word tells an idle lead with work
   running from one that is really idle. An entry goes when its task ends, without waiting for the next turn.

@@ -186,6 +186,9 @@ The lead's judgement, with no fixed number. It weighs:
   and what each item waits on (the user, a deploy, time in use), so the user can see why the work stopped
   without asking. (claude, 12-05: the lead stopped with hours of night and most of the weekly usage left, and
   only said why when the user asked the next day.)
+- **The session's name** (the `self-compact` plugin's `rename`): when work on a new milestone or plan starts, the
+  lead names its session after it in a few words (`polish: tablet fixes`). The user tells sessions apart by name on the
+  board, and the first prompt's title stops fitting. (claude, 12-10: a lead hours into other work still showed as "Session start inquiry".)
 - **Compaction** (the `self-compact` plugin's `compact`): when the user likely won't be back within the hour the
   prompt cache lasts, such as at the end of a work session, compaction is the lead's last action of the turn.
   Not while the user is likely to reply. Also past about 150k (the plugin's note says when), at the next
