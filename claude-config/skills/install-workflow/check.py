@@ -95,7 +95,7 @@ def import_findings(repo):
 
 
 def placeholders(template_text):
-    return set(re.findall(r"<[^<>`\n]{3,}>", template_text)) - {"<name>", "<item>", "<crate>", "<port>"}
+    return set(re.findall(r"<[^<>`\n]{3,}>", template_text)) - {"<name>", "<item>", "<crate>", "<port>", "<branch>"}
 
 
 def repo_findings(repo):
