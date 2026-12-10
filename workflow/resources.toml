@@ -6,3 +6,12 @@ description = "The test phone, a Note20 on adb"
 
 [gpu]
 description = "The graphics card: tandem's title runs and GPU tests"
+
+[postgres]
+description = "The shared K/Y Postgres on port 5434: test suites that use it run one at a time"
+
+[dc-utils]
+description = "The dc-utils checkout in dc/mods, which its own, dc-utils-extended's and ky-bi's Gradle builds all write to"
+
+[glasses]
+description = "The VITURE glasses: one USB device and one DRM lease (xr)"
