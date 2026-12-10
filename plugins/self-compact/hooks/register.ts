@@ -111,7 +111,9 @@ export const register: Register = on => {
     const done = await next(e)
     if (e.agentId !== undefined) return done
     await attempt(() => currentWindows($))
-    if (newName !== undefined) {
+    // After an interruption commands are refused until the user sends something, so the name is kept for
+    // the next turn's end.
+    if (newName !== undefined && e.reason !== 'aborted') {
       void rename($, newName)
       newName = undefined
     }
