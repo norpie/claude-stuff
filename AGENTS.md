@@ -25,7 +25,7 @@ The toolchain comes from `flake.nix` and `rust-toolchain.toml`. Run cargo throug
 with `.envrc` loaded by direnv), since the system cargo may be a different version.
 
 The lint and tests are for changes to Rust code and its build files: `crates/`, `Cargo.toml`, `Cargo.lock`,
-`flake.nix`, `rust-toolchain.toml`.
+`flake.nix`, `flake.lock`, `rust-toolchain.toml`, `.config/nextest.toml`.
 
 Full paths from a worktree start with `/home/norpie/repos/claude/`. Each worktree builds into its own
 `target/`; the first build there is a full one (the disk is ext4, so a reflinked copy of `target/` isn't
