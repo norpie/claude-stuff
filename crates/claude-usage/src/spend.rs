@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use jiff::{Timestamp, Unit};
 
 use crate::api::LimitKind;
-use crate::daemon::{LimitForecast, State, limit_key};
+use crate::daemon::{State, limit_key};
 use crate::jsonl::{Counts, Seen, parse_line};
 use crate::mcp::Pricing;
 use crate::predict::{Scope, WEEK, Weights};
@@ -29,7 +29,7 @@ pub struct LimitRate {
     pub scope: Scope,
     /// The scoped model's display name; `None` for the all-models limit.
     pub model: Option<String>,
-    /// Percent per weighted unit (dollar at list price).
+    /// Percent per unit of the state's weights.
     pub scale: f64,
     /// Start of the limit's current window, to the minute.
     pub start: Timestamp,
@@ -51,10 +51,10 @@ pub struct Spend {
 }
 
 impl Rates {
-    /// The daemon's weights (list prices with `state.factors`) and, for each weekly limit of the
-    /// snapshot whose forecast has a scale, its scale and window. A window starts a week before the
-    /// limit's reset, or at the latest `weekly` reset the daemon found inside it. `None` without a
-    /// scale for `weekly_all`.
+    /// The daemon's weights (with `state.factors` and the state's cache-read weight) and, for each
+    /// weekly limit of the snapshot whose forecast has a scale, its scale and window. A window
+    /// starts a week before the limit's reset, or at the latest `weekly` reset the daemon found
+    /// inside it. `None` without a scale for `weekly_all`.
     pub fn from_state(state: &State) -> Option<Rates> {
         let weights = Pricing::from_state(state).weights;
         let mut all = None;
@@ -64,9 +64,10 @@ impl Rates {
                 continue;
             }
             let key = limit_key(limit);
-            let Some(Some(LimitForecast::Projected {
-                scale: Some(scale), ..
-            })) = state.forecasts.get(&key)
+            let Some(Some(scale)) = state
+                .forecasts
+                .get(&key)
+                .map(|f| f.as_ref().and_then(|f| Pricing::limit_scale(state, f)))
             else {
                 continue;
             };
@@ -90,7 +91,7 @@ impl Rates {
                 key,
                 scope: Scope::for_limit(limit),
                 model: limit.model.clone(),
-                scale: *scale,
+                scale,
                 start,
             };
             if limit.kind == LimitKind::WeeklyAll {

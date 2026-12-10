@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use claude_usage::daemon::{self, STATE_FILE};
+use claude_usage::predict::LIMIT_CACHE_READ;
 use claude_usage::store::{DB_FILE, Store, default_state_dir};
 use claude_usage::view;
 use jiff::Timestamp;
@@ -40,6 +41,7 @@ fn main() -> anyhow::Result<()> {
             }
             state.forecasts = fresh.forecasts;
             state.factors = fresh.factors;
+            state.cache_read_weight = Some(LIMIT_CACHE_READ);
             state.resets = fresh.resets;
             state.elsewhere = fresh.elsewhere;
         }

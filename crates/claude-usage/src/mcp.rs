@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 use crate::api::{Limit, LimitKind};
 use crate::daemon::{self, LimitForecast, STATE_FILE, State};
 use crate::jsonl::{Counts, ProjectBucket};
-use crate::predict::{Scope, WEEK, Weights};
+use crate::predict::{LIST_CACHE_READ, Scope, WEEK, Weights};
 use crate::store::{DB_FILE, Store};
 
 /// Readings returned by `usage_history` at most.
@@ -404,7 +404,11 @@ impl Usage {
         let mut out = Map::new();
         self.put_time(&mut out, "from", Some(from));
         self.put_time(&mut out, "to", Some(to));
-        out.insert("scale_percent_per_usd".into(), json!(pricing.scale));
+        out.insert("scale_percent_per_usd".into(), json!(pricing.usd_scale));
+        out.insert(
+            "cache_read_weight".into(),
+            json!(pricing.weights.kinds.cache_read),
+        );
         out.insert("model_factors".into(), json!(state.factors));
         let elsewhere = match state.forecasts.get("weekly_all") {
             Some(Some(LimitForecast::Projected { elsewhere, .. })) => Some(round(*elsewhere)),
@@ -412,10 +416,12 @@ impl Usage {
         };
         out.insert("weekly_all_elsewhere".into(), json!(elsewhere));
         let mut notes = vec![
-            "`percent` estimates the share of `weekly_all`: each model's tokens at list price, \
-             times its fitted factor, times the current scale. It covers the Claude Code logs of \
-             this machine and the machines sharing with it; `weekly_all_elsewhere` is this \
-             window's usage outside them."
+            "`percent` estimates the share of `weekly_all`: each model's tokens at list price \
+             but for cache reads, which count at `cache_read_weight` of the input price, times its \
+             fitted factor, times the fitted scale. `list_usd` has cache reads at list price, and \
+             `scale_percent_per_usd` is the average percent per such dollar over the last week, \
+             before the model factors. It covers the Claude Code logs of this machine and the \
+             machines sharing with it; `weekly_all_elsewhere` is this window's usage outside them."
                 .to_string(),
         ];
         if pricing.scale.is_none() {
@@ -480,30 +486,52 @@ impl Usage {
     }
 }
 
-/// How tokens are turned into percent of `weekly_all`.
+/// How tokens are turned into percent of `weekly_all`, and into dollars.
 pub(crate) struct Pricing {
+    /// What `scale` and [`limit_scale`](Self::limit_scale) multiply.
     pub(crate) weights: Weights,
-    list: Weights,
+    /// List prices, without factors.
+    pub(crate) list: Weights,
     pub(crate) scale: Option<f64>,
+    /// Percent per dollar at list price, for display.
+    usd_scale: Option<f64>,
 }
 
 impl Pricing {
     pub(crate) fn from_state(state: &State) -> Self {
-        let list = Weights::default();
-        let mut weights = list.clone();
+        let list = Weights::list();
+        // Each state's scales go with the weight it was fitted with, whichever daemon wrote it.
+        let mut weights = list
+            .clone()
+            .with_cache_read(state.cache_read_weight.unwrap_or(LIST_CACHE_READ));
         weights.factors = state
             .factors
             .iter()
             .map(|(m, f)| (Scope::Model(m.clone()), *f))
             .collect();
-        let scale = match state.forecasts.get("weekly_all") {
-            Some(Some(LimitForecast::Projected { scale, .. })) => *scale,
+        let forecast = state.forecasts.get("weekly_all").and_then(Option::as_ref);
+        let usd_scale = match forecast {
+            Some(LimitForecast::Projected { scale, .. }) => *scale,
             _ => None,
         };
         Self {
             weights,
             list,
-            scale,
+            scale: forecast.and_then(|f| Self::limit_scale(state, f)),
+            usd_scale,
+        }
+    }
+
+    /// Percent per unit of [`weights`](Self::weights) for the limit `forecast` is for.
+    pub(crate) fn limit_scale(state: &State, forecast: &LimitForecast) -> Option<f64> {
+        match forecast {
+            LimitForecast::Projected {
+                scale, limit_scale, ..
+            } => match state.cache_read_weight {
+                Some(_) => *limit_scale,
+                None => *scale,
+            },
+            LimitForecast::Blocked { .. } => None,
         }
     }
 

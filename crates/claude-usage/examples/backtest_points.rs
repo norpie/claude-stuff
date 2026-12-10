@@ -16,7 +16,7 @@ fn main() -> anyhow::Result<()> {
     let batch = Ingester::new().ingest(&root)?;
     let first = batch.buckets.first().context("no buckets")?.minute;
     let spec = LimitSpec::default();
-    let usage = Usage::from_buckets(&batch.buckets, &Weights::default(), &Scope::All);
+    let usage = Usage::from_buckets(&batch.buckets, &Weights::list(), &Scope::All);
     let reset: Timestamp = "2026-12-02T22:59:59Z".parse()?;
     let scale = 1.0 / 29.74;
     let mut ends = Vec::new();

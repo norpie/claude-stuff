@@ -8,6 +8,7 @@ use claude_usage::daemon::{
     Backoff, LimitForecast, Outcome, Poller, STATE_VERSION, State, Status, next_delay, read_state,
     stagger, write_state,
 };
+use claude_usage::predict::LIMIT_CACHE_READ;
 use claude_usage::store::Store;
 use jiff::{SignedDuration, Timestamp};
 
@@ -161,6 +162,7 @@ fn a_successful_poll_is_recorded_and_written_out() {
         snapshot: Some(parse_snapshot(FIXTURE, t0()).unwrap()),
         forecasts: poll.state.forecasts.clone(),
         factors: poll.state.factors.clone(),
+        cache_read_weight: Some(LIMIT_CACHE_READ),
         resets: BTreeMap::new(),
         elsewhere: Vec::new(),
         ingest: None,
@@ -329,6 +331,7 @@ fn the_state_file_is_replaced_whole() {
         snapshot: None,
         forecasts: BTreeMap::new(),
         factors: BTreeMap::new(),
+        cache_read_weight: None,
         resets: BTreeMap::new(),
         elsewhere: Vec::new(),
         ingest: None,
@@ -401,7 +404,8 @@ fn a_poll_ingests_the_logs_and_writes_a_forecast_per_limit() {
             expected_at_reset,
             method,
             profile_windows,
-            scale,
+            scale: Some(scale),
+            limit_scale: Some(limit_scale),
             unattributed,
             excluded,
             excluded_until,
@@ -420,7 +424,8 @@ fn a_poll_ingests_the_logs_and_writes_a_forecast_per_limit() {
             );
             assert_eq!(method, "profile");
             assert_eq!(*profile_windows, 2);
-            assert!(scale.is_some());
+            // No cache reads in these logs, so the two weights agree.
+            assert!((scale / limit_scale - 1.0).abs() < 1e-9);
             assert_eq!(*unattributed, 0.0);
         }
         other => panic!("{other:?}"),

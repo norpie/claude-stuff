@@ -3,7 +3,7 @@ use claude_usage::jsonl::{Bucket, Counts};
 use claude_usage::predict::backtest::{replay, score, synthetic_readings};
 use claude_usage::predict::{
     Forecast, LimitSpec, Method, Params, Projection, Reading, Scope, Usage, Weights, calibrate,
-    forecast, readings,
+    forecast, list_price_scale, readings,
 };
 use jiff::{SignedDuration, Timestamp};
 
@@ -47,8 +47,42 @@ fn linear(percent: f64, hours_in: f64) -> f64 {
 }
 
 #[test]
+fn the_list_price_scale_gives_the_same_percent_over_the_last_week() {
+    let bucket = |h: f64, model: &str, cache_read: u64| Bucket {
+        minute: at(h),
+        model: model.into(),
+        counts: Counts {
+            input: 1_000_000,
+            cache_read,
+            ..Counts::default()
+        },
+    };
+    let (opus, fable) = ("claude-opus-5-5", "claude-fable-5-2");
+    let buckets = [
+        bucket(-200.0, opus, 500_000_000),
+        bucket(1.0, opus, 20_000_000),
+        bucket(2.0, fable, 5_000_000),
+    ];
+    let mut weights = Weights::limits();
+    weights.factors = vec![(Scope::Model("fable".into()), 2.0)];
+    let mut list = Weights::list();
+    list.factors = weights.factors.clone();
+    let percent = |w: &Weights, scale: f64| -> f64 {
+        let week = buckets[1..].iter();
+        scale * week.map(|b| w.weigh(&b.model, &b.counts)).sum::<f64>()
+    };
+    let scale = |now: f64| list_price_scale(0.05, &weights, &Scope::All, &buckets, at(now));
+    let (want, got) = (percent(&weights, 0.05), percent(&list, scale(3.0).unwrap()));
+    assert!((got - want).abs() < 1e-9, "{got} against {want}");
+    // A week without usage falls back to all of it, here mostly reads: close to a third.
+    let idle = scale(400.0).unwrap() / 0.05;
+    assert!((0.33..0.45).contains(&idle), "{idle}");
+    assert_eq!(scale(-300.0), None);
+}
+
+#[test]
 fn weights_use_price_ratios_and_fall_back_by_family() {
-    let w = Weights::default();
+    let w = Weights::list();
     let c = Counts {
         input: 1_000_000,
         output: 1_000_000,
@@ -57,6 +91,8 @@ fn weights_use_price_ratios_and_fall_back_by_family() {
         cache_read: 10_000_000,
     };
     assert_eq!(w.weigh("claude-opus-5-5", &c), 4.0 * (1.0 + 5.0 + 1.0));
+    let limits = Weights::limits().weigh("claude-opus-5-5", &c);
+    assert!((limits - 4.0 * (1.0 + 5.0 + 0.33)).abs() < 1e-9, "{limits}");
     assert_eq!(w.price("claude-fable-5-2"), 8.0);
     assert_eq!(w.price("claude-sonnet-4-6"), 3.0);
     assert_eq!(w.price("something-else"), 5.0);
@@ -80,7 +116,7 @@ fn usage_from_buckets_keeps_the_scope() {
             counts: c,
         },
     ];
-    let w = Weights::default();
+    let w = Weights::limits();
     let all = Usage::from_buckets(&buckets, &w, &Scope::All);
     let fable = Usage::from_buckets(&buckets, &w, &Scope::Model("fable".into()));
     assert_eq!(all.total(), 12.0);

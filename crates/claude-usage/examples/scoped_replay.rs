@@ -58,10 +58,10 @@ fn main() -> anyhow::Result<()> {
             &shares,
             &buckets,
             coverage,
-            &Weights::default(),
+            &Weights::limits(),
             &Params::default(),
         );
-        let weights = Weights::default().with_factors(&f.factors);
+        let weights = Weights::limits().with_factors(&f.factors);
         let all = Usage::from_buckets(&buckets, &weights, &Scope::All);
         for l in &f.limits {
             if l.kind == LimitKind::Session {

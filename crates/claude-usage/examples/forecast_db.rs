@@ -8,7 +8,9 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use claude_usage::daemon::HISTORY;
-use claude_usage::predict::{self, Forecast, Params, Weights, forecast_limits};
+use claude_usage::predict::{
+    self, Forecast, Params, Scope, Weights, forecast_limits, list_price_scale,
+};
 use claude_usage::store::Store;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -62,7 +64,7 @@ fn main() -> anyhow::Result<()> {
                 &shares,
                 &buckets,
                 coverage,
-                &Weights::default(),
+                &Weights::limits(),
                 &params,
             );
             for l in &f.limits {
@@ -76,7 +78,8 @@ fn main() -> anyhow::Result<()> {
                     }
                     Some(Forecast::Projected(p)) => println!(
                         "  {label:>14}  {name}: now {:.1}%, at reset {:.1}% ± {:.1}, crosses {}, \
-                         could cross {}, elsewhere {:.1}% (at least {:.1}), 1% = ${:.2}, \
+                         could cross {}, elsewhere {:.1}% (at least {:.1}), 1% = ${:.2} at list \
+                         price (scale {:.4}), \
                          pace {}/h crossing {}, {:?}, excluding {:?}",
                         p.current,
                         p.expected_at_reset,
@@ -85,7 +88,18 @@ fn main() -> anyhow::Result<()> {
                         p.upper_crosses_at.map_or("never".into(), show),
                         p.elsewhere,
                         p.unattributed,
-                        p.calibration.as_ref().map_or(f64::NAN, |c| 1.0 / c.scale),
+                        p.calibration
+                            .as_ref()
+                            .and_then(|c| {
+                                let w = Weights::limits().with_factors(&f.factors);
+                                let scope = match &l.model {
+                                    Some(m) => Scope::Model(m.to_lowercase()),
+                                    None => Scope::All,
+                                };
+                                list_price_scale(c.scale, &w, &scope, &buckets, now)
+                            })
+                            .map_or(f64::NAN, |s| 1.0 / s),
+                        p.calibration.as_ref().map_or(f64::NAN, |c| c.scale),
                         p.pace_per_hour.map_or("-".into(), |r| format!("{r:.2}%")),
                         p.pace_crosses_at.map_or("never".into(), show),
                         p.method,

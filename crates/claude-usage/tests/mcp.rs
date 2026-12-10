@@ -18,6 +18,8 @@ use serde_json::Value;
 
 const FIXTURE: &str = include_str!("fixtures/usage-2026-11-29.json");
 const SCALE: f64 = 0.5;
+/// The state's scale per dollar at list price, for display and for readers that know no other.
+const LIST_SCALE: f64 = 0.4;
 
 fn now() -> Timestamp {
     "2026-11-29T19:13:45Z".parse().unwrap()
@@ -45,6 +47,11 @@ struct World {
 /// `app` used 1M Opus output on the 28th and 0.5M on the 29th (from a worktree): $30, 15%; `lib`
 /// 0.1M Fable output on the 29th: $4, ×2 for the factor, 4%; 0.2M Opus without `cwd`: $4, 2%.
 fn world() -> World {
+    world_with("")
+}
+
+/// [`world`] with `extra` lines in its log.
+fn world_with(extra: &str) -> World {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let app = root.join("repos/app");
@@ -81,6 +88,7 @@ fn world() -> World {
                 Some(&lib),
             ),
             line("2026-11-29T12:00:00Z", "u1", opus, 200_000, None),
+            extra.to_string(),
         ]
         .concat(),
     )
@@ -115,7 +123,9 @@ fn world() -> World {
     let path = state_dir.join("state.json");
     let mut state = daemon::read_state(&path).unwrap();
     match state.forecasts.get_mut("weekly_all") {
-        Some(Some(LimitForecast::Projected { scale, .. })) => *scale = Some(SCALE),
+        Some(Some(LimitForecast::Projected {
+            scale, limit_scale, ..
+        })) => (*scale, *limit_scale) = (Some(LIST_SCALE), Some(SCALE)),
         other => panic!("no projection for weekly_all: {other:?}"),
     }
     state.factors = [("fable".to_string(), 2.0)].into();
@@ -281,7 +291,8 @@ async fn usage_by_model_gives_tokens_and_percent_per_model_and_day() {
         .usage_by_model(Parameters(ModelParams::default()))
         .await
         .unwrap());
-    assert_eq!(v["scale_percent_per_usd"], SCALE);
+    assert_eq!(v["scale_percent_per_usd"], LIST_SCALE);
+    assert_eq!(v["cache_read_weight"], 0.033);
     assert!(close(&v["total"]["percent"], 21.0), "{}", v["total"]);
     assert_eq!(v["total"]["tokens"], 1_800_000);
     let opus = model(&v["models"], "claude-opus-5-5");
@@ -312,6 +323,46 @@ async fn usage_by_model_gives_tokens_and_percent_per_model_and_day() {
         .unwrap());
     assert!(close(&v["total"]["percent"], 11.0));
     assert!(v.get("days").is_none());
+}
+
+/// 10M cache reads on Opus: $4 at list price, 1.32 units of the limit.
+fn cache_reads() -> String {
+    r#"{"type":"assistant","timestamp":"2026-11-29T13:00:00Z","requestId":"req_c","message":{"id":"msg_c","model":"claude-opus-5-5","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":10000000}}}"#
+        .to_string()
+        + "\n"
+}
+
+#[tokio::test]
+async fn cache_reads_count_at_the_states_weight_and_cost_list_price() {
+    let w = world_with(&cache_reads());
+    let by_model = || async {
+        let srv = server(&w);
+        let v = srv.usage_by_model(Parameters(ModelParams::default())).await;
+        ok(v.unwrap())
+    };
+    let in_view = || {
+        let v = claude_usage::view::load(&w.state_dir, 1, now()).unwrap();
+        let models = &v.history.windows.last().unwrap().models;
+        models.iter().map(|m| m.value).sum::<f64>()
+    };
+    let v = by_model().await;
+    assert!(close(&v["total"]["percent"], 21.66), "{}", v["total"]);
+    assert!(close(&v["total"]["list_usd"], 42.0), "{}", v["total"]);
+    assert!((in_view() - 21.66).abs() < 1e-6, "{}", in_view());
+
+    // A state from before the limits' own weight: its one scale goes with list prices.
+    let path = w.state_dir.join("state.json");
+    let mut old: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("cache_read_weight");
+    let forecast = old["forecasts"]["weekly_all"].as_object_mut().unwrap();
+    forecast.remove("limit_scale");
+    fs::write(&path, old.to_string()).unwrap();
+    let v = by_model().await;
+    assert_eq!(v["cache_read_weight"], 0.1);
+    // ($42 and $4 more for Fable's factor) x 0.4.
+    assert!(close(&v["total"]["percent"], 18.4), "{}", v["total"]);
+    assert!(close(&v["total"]["list_usd"], 42.0), "{}", v["total"]);
+    assert!((in_view() - 18.4).abs() < 1e-6, "{}", in_view());
 }
 
 #[tokio::test]

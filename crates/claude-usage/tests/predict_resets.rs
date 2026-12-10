@@ -35,7 +35,7 @@ fn hours(t: Timestamp) -> f64 {
 /// Ten-minute buckets over `[from, to)` hours, each model at `rate(h)` dollars an hour at list
 /// price.
 fn usage(from: i64, to: i64, rate: impl Fn(f64) -> Vec<(&'static str, f64)>) -> Vec<Bucket> {
-    let w = Weights::default();
+    let w = Weights::limits();
     let mut out = Vec::new();
     for step in from * 6..to * 6 {
         let h = step as f64 / 6.0;
@@ -56,7 +56,7 @@ fn usage(from: i64, to: i64, rate: impl Fn(f64) -> Vec<(&'static str, f64)>) -> 
 
 /// Percent from the buckets before `t` that `counts` keeps, at `SCALE`.
 fn percent(buckets: &[Bucket], t: f64, counts: impl Fn(&Bucket) -> bool) -> f64 {
-    let w = Weights::default();
+    let w = Weights::limits();
     SCALE
         * buckets
             .iter()
@@ -137,7 +137,7 @@ fn run(now: f64, snapshots: &[Snapshot], buckets: &[Bucket]) -> Forecasts {
         &shares,
         buckets,
         Some(at(-3.0 * WEEK_H as f64)),
-        &Weights::default(),
+        &Weights::limits(),
         &Params::default(),
     )
 }

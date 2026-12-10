@@ -58,7 +58,7 @@ fn fable() -> Scope {
 
 #[test]
 fn factors_multiply_the_matching_models_weight() {
-    let w = Weights::default().with_factors(&[ModelFactor {
+    let w = Weights::limits().with_factors(&[ModelFactor {
         scope: fable(),
         factor: 2.5,
         readings_used: 1,
@@ -94,7 +94,7 @@ fn a_known_factor_is_recovered_from_whole_percent_shares() {
     let fs = fit_factors(
         &rs,
         &bs,
-        &Weights::default(),
+        &Weights::limits(),
         &LimitSpec::default(),
         at(100.0),
     );
@@ -123,7 +123,7 @@ fn the_factor_ignores_the_weights_own_factors_and_capped_readings() {
     };
     // $200 of Opus for 10%, $400 of Fable for 30%: 1.5x as much per dollar.
     let rs = [r(50.0, 40.0, 30.0), r(49.0, 100.0, 90.0)];
-    let w = Weights::default().with_factors(&[ModelFactor {
+    let w = Weights::limits().with_factors(&[ModelFactor {
         scope: fable(),
         factor: 9.0,
         readings_used: 1,
@@ -147,7 +147,7 @@ fn no_scoped_usage_or_no_share_gives_no_factor() {
         fit_factors(
             &rs,
             &bs,
-            &Weights::default(),
+            &Weights::limits(),
             &LimitSpec::default(),
             at(60.0)
         )
@@ -157,7 +157,7 @@ fn no_scoped_usage_or_no_share_gives_no_factor() {
         fit_factors(
             &[],
             &bs,
-            &Weights::default(),
+            &Weights::limits(),
             &LimitSpec::default(),
             at(60.0)
         )
@@ -189,7 +189,7 @@ fn share_readings_come_from_the_fixture() {
 /// stopping at hour 80 when its limit is blocked. At scale 0.02, $12 an hour is 0.24%/h.
 fn blocked_week() -> (Vec<Bucket>, Usage, Usage, Vec<Reading>) {
     let bs = buckets(-3 * WEEK_H, 84, 80);
-    let w = Weights::default();
+    let w = Weights::limits();
     let all = Usage::from_buckets(&bs, &w, &Scope::All);
     let rest = Usage::from_buckets(&bs, &w, &Scope::Except(vec!["fable".into()]));
     let rs = (1..=84)
@@ -317,7 +317,7 @@ fn forecast_limits_fits_the_factor_and_excludes_the_blocked_model() {
         &shares,
         &bs,
         Some(at(-3.0 * WEEK_H as f64)),
-        &Weights::default(),
+        &Weights::limits(),
         &Params::default(),
     );
     assert_eq!(f.factors.len(), 1);

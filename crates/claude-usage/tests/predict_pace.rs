@@ -67,7 +67,7 @@ fn limit(kind: LimitKind, model: Option<&str>, percent: f64) -> Limit {
 
 /// Hourly readings up to `now`: weekly_all at `SCALE` per dollar, Fable at 100% from `BLOCK_H`.
 fn snapshots(buckets: &[Bucket], now: f64) -> Vec<Snapshot> {
-    let all = Usage::from_buckets(buckets, &Weights::default(), &Scope::All);
+    let all = Usage::from_buckets(buckets, &Weights::limits(), &Scope::All);
     (1..=now.floor() as i64)
         .map(|h| {
             let weekly = (SCALE * all.between(at(0.0), at(h as f64))).floor();
@@ -92,7 +92,7 @@ fn weekly_at(buckets: &[Bucket], now: f64, params: &Params) -> (LimitForecast, P
         &[],
         buckets,
         Some(at(-3.0 * WEEK_H as f64)),
-        &Weights::default(),
+        &Weights::limits(),
         params,
     );
     assert_eq!(

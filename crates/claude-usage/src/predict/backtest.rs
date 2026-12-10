@@ -236,7 +236,7 @@ pub fn replay_limits(
             &shares,
             known,
             coverage,
-            &Weights::default(),
+            &Weights::limits(),
             params,
         );
         for l in f.limits {

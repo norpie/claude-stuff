@@ -38,7 +38,7 @@ fn local(to: f64, idle: (f64, f64)) -> Usage {
         }
         t += 1.0 / 6.0;
     }
-    Usage::from_buckets(&buckets, &Weights::default(), &Scope::All)
+    Usage::from_buckets(&buckets, &Weights::limits(), &Scope::All)
         .with_coverage_start(at(-3.0 * WEEK_H as f64))
 }
 
@@ -179,7 +179,7 @@ fn uneven(mut seed: u64, elsewhere: impl Fn(f64) -> f64) -> (Usage, Vec<Reading>
         }
         h += 1.0;
     }
-    let weights = Weights::default();
+    let weights = Weights::limits();
     let usage = Usage::from_buckets(&buckets, &weights, &Scope::All).with_coverage_start(at(-week));
     let counted = Usage::from_buckets(&counted, &weights, &Scope::All);
     let mut rs = Vec::new();

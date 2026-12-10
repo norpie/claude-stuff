@@ -36,7 +36,7 @@ fn daytime(h: f64) -> f64 {
 
 /// Ten-minute buckets over `[from, to)` hours, each model at `rate(h)` dollars an hour.
 fn usage(from: i64, to: i64, rate: impl Fn(f64) -> Vec<(&'static str, f64)>) -> Vec<Bucket> {
-    let w = Weights::default();
+    let w = Weights::limits();
     let mut out = Vec::new();
     for step in from * 6..to * 6 {
         let h = step as f64 / 6.0;
@@ -58,7 +58,7 @@ fn usage(from: i64, to: i64, rate: impl Fn(f64) -> Vec<(&'static str, f64)>) -> 
 }
 
 fn dollars(buckets: &[Bucket], to: f64, model: Option<&str>) -> f64 {
-    let w = Weights::default();
+    let w = Weights::limits();
     buckets
         .iter()
         .filter(|b| b.minute >= at(0.0) && b.minute < at(to))
@@ -116,7 +116,7 @@ fn run(buckets: &[Bucket], now: f64, coverage: f64) -> (Projection, Projection) 
         &[],
         buckets,
         Some(at(coverage)),
-        &Weights::default(),
+        &Weights::limits(),
         &Params::default(),
     );
     let projected = |l: &LimitForecast| match &l.forecast {

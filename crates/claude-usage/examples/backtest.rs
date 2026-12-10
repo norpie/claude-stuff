@@ -1,5 +1,5 @@
 //! Replays past weekly windows from `~/.claude/projects` (or the directory given as the first
-//! argument) against the predictor and the linear pace, at list prices and with the per-model
+//! argument) against the predictor and the linear pace, without and with the per-model
 //! factor fitted from `weekly_scoped_shares`.
 //!
 //! The percentages are JSONL-derived: one scale per limit fitted to the API reading of
@@ -48,12 +48,12 @@ fn main() -> anyhow::Result<()> {
     let fixture = parse_snapshot(FIXTURE, fixture_at)?;
     let shares = [share_reading(&fixture).context("no share reading in the fixture")?];
     let spec = LimitSpec::default();
-    let base = Weights::default();
+    let base = Weights::limits();
     let factors = fit_factors(&shares, &batch.buckets, &base, &spec, fixture_at);
     println!("\nFactors from the fixture's weekly_scoped_shares: {factors:?}");
     let fitted = base.with_factors(&factors);
 
-    for (label, weights) in [("list prices", &base), ("with the fitted factor", &fitted)] {
+    for (label, weights) in [("no factors", &base), ("with the fitted factor", &fitted)] {
         println!("\n######## {label} ########");
         section(&batch.buckets, weights, first, last, fixture_at)?;
     }
@@ -77,7 +77,7 @@ fn main() -> anyhow::Result<()> {
         READINGS.len()
     );
     for (label, weights, shares) in [
-        ("list prices (no shares), decision 9", &base, &[][..]),
+        ("no factors (no shares), decision 9", &base, &[][..]),
         ("fitted factor, decision 9", &base, &shares[..]),
     ] {
         let f = forecast_limits(
@@ -110,11 +110,11 @@ fn main() -> anyhow::Result<()> {
         .between(fixture_at, now);
     println!(
         "\n  Check: weighted usage from 19:13:45Z to 19:37:45Z (77 -> 79), at the fitted scale \
-         below: ${since_fixture:.2}; Fable since 19:13:45Z: ${fable_since:.2}"
+         below: {since_fixture:.2}; Fable since 19:13:45Z: {fable_since:.2}"
     );
     if let Some(c) = calibrate(&rs, &all, &spec, now) {
         println!(
-            "  weekly_all calibration on all {} readings: 1% = ${:.2}, rms {:.2}; 19:13:45Z to \
+            "  weekly_all calibration on all {} readings: 1% = {:.2} units, rms {:.2}; 19:13:45Z to \
              19:37:45Z is {:.2}% at that scale",
             c.readings_used,
             1.0 / c.scale,
@@ -154,7 +154,7 @@ fn section(
         let cal = calibrate(&[reading], usage, &spec, reading_at).context("no calibration")?;
         let used = usage.between(window_start, reading_at);
         println!(
-            "{name}: ${used:.0} weighted since {window_start} -> 1% = ${:.2}{}",
+            "{name}: {used:.0} units since {window_start} -> 1% = {:.2}{}",
             1.0 / cal.scale,
             if cal.lower_bound_only {
                 " (at 100%: scale is a lower bound)"
@@ -171,10 +171,10 @@ fn section(
         .cloned()
         .collect();
     for (model, c) in totals_by_model(&window_buckets) {
-        let dollars = weights.weigh(&model, &c);
+        let units = weights.weigh(&model, &c);
         println!(
-            "  {model:<20} ${dollars:6.0}  {:5.1}% of weekly_all",
-            dollars * scales[0]
+            "  {model:<20} {units:6.0}  {:5.1}% of weekly_all",
+            units * scales[0]
         );
     }
     println!(

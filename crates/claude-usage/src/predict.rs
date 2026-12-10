@@ -3,9 +3,9 @@
 //! Everything here is pure: the current time is passed in, and inputs are plain slices. The steps
 //! follow `plans/usage.md` ("Prediction design"):
 //!
-//! 1. [`Usage`] weighs tokens per model and kind with fixed [`Weights`], times a per-model factor
-//!    that [`fit_factors`] fits from the scoped shares, and [`calibrate`] fits one scale (percent
-//!    per weighted unit) per limit against the readings.
+//! 1. [`Usage`] weighs tokens per model and kind with fixed weights ([`Weights::limits`]), times a
+//!    per-model factor that [`fit_factors`] fits from the scoped shares, and [`calibrate`] fits one
+//!    scale (percent per weighted unit) per limit against the readings.
 //! 2. [`Profile`] is the expected usage per hour of the window from past windows, recent ones
 //!    weighted more. A scoped limit whose models have no past windows borrows all models' profile
 //!    at their share of the current window.
@@ -46,6 +46,11 @@ const RELATIVE_FLOOR: f64 = 1.0;
 const PACE_MIN_STEPS: f64 = 3.0;
 /// ...and no more than this many seconds.
 const PACE_MAX_SPAN: i64 = 6 * HOUR;
+/// The weight of cache reads in the API's list prices.
+pub const LIST_CACHE_READ: f64 = 0.1;
+/// The weight of cache reads in the plan's limits, about a third of list price. The readings of the
+/// two weeks to 2026-12-09 fit 0.025 to 0.04 about equally well.
+pub const LIMIT_CACHE_READ: f64 = 0.033;
 /// The relative spread when no past window gives a residual.
 const DEFAULT_RELATIVE_SPREAD: f64 = 0.5;
 
@@ -60,7 +65,8 @@ pub struct KindWeights {
 }
 
 /// Fixed relative weights: per model an input price in dollars per million tokens, times the
-/// kind multiplier. A weighted unit is then a dollar at list price.
+/// kind multiplier. [`Weights::list`] gives dollars at list price, [`Weights::limits`] the units a
+/// limit's percent is proportional to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Weights {
     pub kinds: KindWeights,
@@ -74,9 +80,9 @@ pub struct Weights {
     pub factors: Vec<(Scope, f64)>,
 }
 
-impl Default for Weights {
+impl Weights {
     /// API list prices (2026-11): token kinds at the standard ratios, models by input price.
-    fn default() -> Self {
+    pub fn list() -> Self {
         let models = [
             ("claude-fable-5-2", 8.0),
             ("claude-fable-5-1", 10.0),
@@ -95,16 +101,24 @@ impl Default for Weights {
                 output: 5.0,
                 cache_write_5m: 1.25,
                 cache_write_1h: 2.0,
-                cache_read: 0.1,
+                cache_read: LIST_CACHE_READ,
             },
             models: models.iter().map(|(m, p)| (m.to_string(), *p)).collect(),
             default_price: 5.0,
             factors: Vec::new(),
         }
     }
-}
 
-impl Weights {
+    /// How the limits count tokens: list prices, but for cache reads.
+    pub fn limits() -> Self {
+        Self::list().with_cache_read(LIMIT_CACHE_READ)
+    }
+
+    pub fn with_cache_read(mut self, weight: f64) -> Self {
+        self.kinds.cache_read = weight;
+        self
+    }
+
     pub fn price(&self, model: &str) -> f64 {
         self.models
             .iter()
@@ -139,6 +153,32 @@ impl Weights {
             ..self.clone()
         }
     }
+}
+
+/// The percent per dollar at list price that comes to the same total as `scale` percent per unit of
+/// `weights`, both with the factors of `weights`, over the usage of the week before `now`, or over
+/// all `buckets` when that week has none. `None` without usage.
+pub fn list_price_scale(
+    scale: f64,
+    weights: &Weights,
+    scope: &Scope,
+    buckets: &[Bucket],
+    now: Timestamp,
+) -> Option<f64> {
+    let list = weights.clone().with_cache_read(LIST_CACHE_READ);
+    let ratio = |from: Timestamp| {
+        let (mut counted, mut dollars) = (0.0, 0.0);
+        for b in buckets
+            .iter()
+            .filter(|b| b.minute >= from && b.minute < now && scope.matches(&b.model))
+        {
+            counted += weights.weigh(&b.model, &b.counts);
+            dollars += list.weigh(&b.model, &b.counts);
+        }
+        (dollars > 0.0).then(|| counted / dollars)
+    };
+    let ratio = ratio(now - WEEK).or_else(|| ratio(Timestamp::MIN))?;
+    Some(scale * ratio)
 }
 
 /// Which models' tokens count toward a limit.

@@ -26,7 +26,7 @@ fn at(h: f64) -> Timestamp {
 
 /// Ten-minute Opus buckets over `[from, to)` hours at `rate(h)` dollars an hour.
 fn usage(from: i64, to: i64, rate: impl Fn(f64) -> f64) -> Vec<Bucket> {
-    let per_token = Weights::default().price(OPUS) / 1e6;
+    let per_token = Weights::limits().price(OPUS) / 1e6;
     (from * 6..to * 6)
         .map(|step| {
             let h = step as f64 / 6.0;
@@ -62,7 +62,7 @@ fn snapshot(h: f64, percent: f64) -> Snapshot {
 
 /// Hourly whole-percent readings of the current window from `buckets`, up to `to` hours.
 fn readings(buckets: &[Bucket], to: i64) -> Vec<Snapshot> {
-    let w = Weights::default();
+    let w = Weights::limits();
     (1..=to)
         .map(|h| {
             let used: f64 = buckets

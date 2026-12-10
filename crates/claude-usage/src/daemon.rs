@@ -21,8 +21,8 @@ use signal_hook::iterator::Signals;
 use crate::api::{self, ApiError, Credentials, Limit, LimitKind, Snapshot};
 use crate::jsonl::{Bucket, Ingester};
 use crate::predict::{
-    self, ElsewhereRise, Forecast, LimitForecast as PredictedLimit, LimitReset, Method, Params,
-    ResetKind, Scope, Weights,
+    self, ElsewhereRise, Forecast, LIMIT_CACHE_READ, LimitForecast as PredictedLimit, LimitReset,
+    Method, Params, ResetKind, Scope, Weights,
 };
 use crate::shared::{Import, Shared};
 use crate::store::{DB_FILE, Recount, Store};
@@ -193,6 +193,10 @@ pub struct State {
     /// name; empty until a share reading and usage let one be fitted.
     #[serde(default)]
     pub factors: BTreeMap<String, f64>,
+    /// The weight of cache reads, in input prices, that the forecasts' `limit_scale` goes with;
+    /// null in files from before limits counted them at less than list price.
+    #[serde(default)]
+    pub cache_read_weight: Option<f64>,
     /// Limit resets used in each limit's current window, oldest first, keyed like `forecasts`;
     /// limits without one are left out.
     #[serde(default)]
@@ -309,9 +313,13 @@ pub enum LimitForecast {
         borrowed_share: Option<f64>,
         /// The current window's usage against the profile so far; 1 for `linear`.
         intensity: f64,
-        /// Percent per dollar of usage at list price; null when no reading could be matched to
-        /// usage.
+        /// Percent per dollar of usage at list price, on average over the last week's tokens; null
+        /// when no reading could be matched to usage. Readers from before `limit_scale` use it.
         scale: Option<f64>,
+        /// The fitted scale: percent per dollar at list price but for cache reads, which count at
+        /// the state's `cache_read_weight`.
+        #[serde(default)]
+        limit_scale: Option<f64>,
         /// `scale` is only a lower bound, from readings at 100%.
         scale_lower_bound: bool,
         /// Percent of the current window the breakdown puts outside Claude Code: the lower bound
@@ -337,7 +345,8 @@ pub enum LimitForecast {
 }
 
 impl LimitForecast {
-    fn new(f: Forecast, excluded: Vec<String>) -> Self {
+    /// `list_scale` turns the fitted scale into `scale`.
+    fn new(f: Forecast, excluded: Vec<String>, list_scale: impl Fn(f64) -> Option<f64>) -> Self {
         match f {
             Forecast::Blocked { until } => Self::Blocked { until },
             Forecast::Projected(p) => {
@@ -363,7 +372,8 @@ impl LimitForecast {
                     profile_windows,
                     borrowed_share,
                     intensity,
-                    scale: p.calibration.as_ref().map(|c| c.scale),
+                    scale: p.calibration.as_ref().and_then(|c| list_scale(c.scale)),
+                    limit_scale: p.calibration.as_ref().map(|c| c.scale),
                     scale_lower_bound: p.calibration.is_some_and(|c| c.lower_bound_only),
                     unattributed: p.unattributed,
                     elsewhere: p.elsewhere,
@@ -425,7 +435,7 @@ pub fn forecasts(
             &share_readings,
             buckets,
             coverage_start,
-            &Weights::default(),
+            &Weights::limits(),
             &Params::default(),
         )
     }));
@@ -436,6 +446,7 @@ pub fn forecasts(
             ..Forecasted::default()
         };
     };
+    let weights = Weights::limits().with_factors(&all.factors);
     let factors = all
         .factors
         .iter()
@@ -472,7 +483,10 @@ pub fn forecasts(
                     forecast: Some(f),
                     excluded,
                     ..
-                }) => Some(LimitForecast::new(f.clone(), excluded.clone())),
+                }) => Some(LimitForecast::new(f.clone(), excluded.clone(), |scale| {
+                    let scope = Scope::for_limit(limit);
+                    predict::list_price_scale(scale, &weights, &scope, buckets, now)
+                })),
                 _ => {
                     errors.push(format!(
                         "{key}: no reading with a reset time to forecast from"
@@ -728,6 +742,7 @@ impl Poller {
             snapshot: self.last.clone(),
             forecasts,
             factors,
+            cache_read_weight: Some(LIMIT_CACHE_READ),
             resets,
             elsewhere,
             ingest,

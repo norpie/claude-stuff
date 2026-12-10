@@ -115,9 +115,9 @@ pub fn build(state: State, store: &Store, windows: usize, now: Timestamp) -> any
     let from = bounds[0];
 
     let pricing = Pricing::from_state(&state);
-    let value = |model: &str, b: &ProjectBucket| {
-        let w = pricing.weights.weigh(model, &b.counts);
-        pricing.scale.map_or(w, |s| w * s)
+    let value = |model: &str, b: &ProjectBucket| match pricing.scale {
+        Some(s) => s * pricing.weights.weigh(model, &b.counts),
+        None => pricing.list.weigh(model, &b.counts),
     };
     let unit = if pricing.scale.is_some() {
         "percent"

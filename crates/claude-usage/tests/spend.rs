@@ -57,11 +57,12 @@ fn merged<'a>(buckets: impl IntoIterator<Item = &'a Buckets>) -> Buckets {
     out
 }
 
-/// The fixture weights: list prices and the state's factor for Fable.
+/// The fixture weights: list prices, as the fixture is from before the limits' own cache-read
+/// weight, and the state's factor for Fable.
 fn weights() -> Weights {
     Weights {
         factors: vec![(Scope::Model("fable".into()), 2.0)],
-        ..Weights::default()
+        ..Weights::list()
     }
 }
 
@@ -150,7 +151,7 @@ fn fable_only_buckets_scale_by_the_ratio_of_the_two_scales() {
     let start = at("2026-12-02T23:00:00Z");
     let w = Weights {
         factors: vec![(Scope::Model("fable".into()), 1.98)],
-        ..Weights::default()
+        ..Weights::list()
     };
     let dollars: f64 = fable_file
         .iter()
@@ -225,6 +226,35 @@ fn window_start_follows_the_reset_and_a_weekly_reset_inside_it() {
     // Everything in the fixture is before the all-models window now; Fable's still has its response.
     assert_eq!(spend.all, 0.0);
     assert_eq!(spend.scoped.len(), 1);
+}
+
+#[test]
+fn a_state_with_its_own_cache_read_weight_is_read_with_it() {
+    let mut s = state();
+    s.cache_read_weight = Some(0.033);
+    let rates = Rates::from_state(&s);
+    assert!(rates.is_none(), "`scale` doesn't go with that weight");
+    for (key, fitted) in [("weekly_all", 0.7), ("weekly_scoped:Fable", 0.35)] {
+        match s.forecasts.get_mut(key) {
+            Some(Some(LimitForecast::Projected { limit_scale, .. })) => *limit_scale = Some(fitted),
+            other => panic!("{other:?}"),
+        }
+    }
+    let tally = tally_all();
+    let all = files().map(|f| tally.buckets(&f).unwrap().clone());
+    let spend = Rates::from_state(&s).unwrap().spend(&all);
+    let start = at("2026-12-02T23:00:00Z");
+    let total = |w: &Weights, only: &str| -> f64 {
+        merged(&all)
+            .iter()
+            .filter(|((minute, model), _)| *minute >= start && model.contains(only))
+            .map(|((_, model), c)| w.weigh(model, c))
+            .sum()
+    };
+    let w = weights().with_cache_read(0.033);
+    assert!(total(&w, "") < total(&weights(), ""));
+    assert!((spend.all - 0.7 * total(&w, "")).abs() < 1e-12, "{spend:?}");
+    assert!((spend.scoped[0].1 - 0.35 * total(&w, "fable")).abs() < 1e-12);
 }
 
 #[test]
