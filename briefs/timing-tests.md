@@ -5,7 +5,7 @@ the test helpers they use, this brief.
 
 ## Where it stands
 
-In progress (12-10 00:08). All four reproduced under load and their causes found; the fixes are the Steps.
+Done (12-10 01:06), not landed. All four reproduced under load, were fixed and passed 40 of 40 loaded runs each.
 
 ## The symptom
 
@@ -60,3 +60,34 @@ Built by the worker: the edits are a few lines in four tests, and the work is mo
   the real hub), and a loaded client takes longer. 00:27, side by side under the same load: 500 ms failed
   10 of 18, 10 s failed 0 of 18. (An earlier A/B at 00:24 is void: both binaries were the 500 ms build, since
   `cargo -p claude-app` alone builds under another hash than with the other packages.)
+- Fixed in adef050 (app), e622c13 (notify) and 2f2d0a5 (hub), test code only.
+- 00:46, each rewritten test against a fault put into the code and taken out again; all six were caught:
+  `answer` waiting three times too long, `answer` sleeping the whole wait without looking for a reply, the
+  Stop hook sleeping before its first check, a stop that doesn't tell the connections, a stop that leaves
+  the connection without a login open (both read 2.0 s on the paused clock), and the down time moving with
+  each retry. Two of them fail slowly, after 2 and 4 minutes: their bound is a 120 s wait.
+- Loaded runs of the new tests, the four side by side, no failure:
+
+  | Load | Load average at the end | Runs of each | Slowest: ask, stale hub, wait, stop |
+  | --- | --- | --- | --- |
+  | 72 busy loops, 5 writers (00:51) | 109 | 20 of 20 | 19, 28, 12, 12 s |
+  | a clean `cargo build --workspace`, and the same load (00:58) | 317 | 20 of 20 | 42, 39, 21, 12 s |
+
+  The stale-hub test as it was, beside the first set, failed 3 of 10.
+- The load was still on in the second set by mistake, and ran until 01:00, when the lead had it stopped at load
+  375: the script killed the process group of `load.sh`, but `timeout` gives each child a group of its
+  own. Their 900 s limit was the only thing that would have ended them. Other sessions' tests ran slower or
+  may have failed between 00:46 and 01:00 because of it.
+
+- 01:06, without load of its own (load average 147 falling to 51): lint clean, `cargo nextest run --workspace`
+  1163 of 1163 passed.
+
+## Left open
+
+- The short login timeout is also in `config` in `crates/claude-hub/tests/serve.rs` (300 ms), three configs
+  in `crates/claude-tui/tests/common/mod.rs` (300 ms) and the start hub's config in
+  `crates/claude-app/tests/hubs.rs` (500 ms). Tests that log in through them can fail under load the way the
+  stale-hub test did. Only `silence_and_garbage_get_no_data_and_a_close` was seen to need it short.
+- Read in the code, not seen in a run: if a client drops a login and tries again with the same pending token,
+  and the hub handles the dropped one last, `Devices::auth` replaces the token the client just saved. Its
+  next login would then be refused and it would have to pair again.
