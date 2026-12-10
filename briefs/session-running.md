@@ -58,4 +58,81 @@ Nothing yet.
 
 ## Steps
 
+Names on the wire, used by every step. All optional, so an older peer reads and writes as before:
+
+- `ModEvent::Tasks { tasks: Vec<BackgroundTask> }` and `ModEvent::Crons { crons: Vec<CronJob> }`, each the whole
+  list, replacing the last one (a hub from before them takes an unknown event and ignores it).
+- `BackgroundTask { id, kind, description, command: Option, started_ms: Option }`; `kind` as Claude Code names it
+  (`shell`, `monitor`, `workflow`, `MCP task`, `cloud session`).
+- `CronJob { id, cron, human, prompt, recurring, next_ms: Option }`; `human` is Claude Code's `humanSchedule`, the cron
+  expression again where it has no words for it.
+- `SessionInfo.tasks` and `SessionInfo.crons`, left out when empty.
+
+1. **The mod** (`plugins/hub/`). Version 0.13.0.
+   - Item 32: the rule under Findings, as `plugins/self-compact` has it since 4e64581: settings windows read once and
+     kept in `$.state`, read again when the lead's window changes with its model unchanged, definitions up the parent
+     chain, a fork its parent's.
+   - Tasks: added at a tool call's result (`backgroundTaskId` of `Bash`, `taskId` of `Monitor`; `started_ms` is the
+     call's start), the list set right by `classic.Stop`'s `background_tasks`, an entry dropped by a
+     `<task-notification>` with a `<status>` (queued at once when a task ends, also while idle) and by `TaskStop`.
+     Left out: subagents and teammates (they have rows), Claude Code's own (`dream`, `auto-mode scan`, `memory
+     save`), and tasks an agent started. Kept in `$.state`, so a hot reload keeps them.
+   - Crons: `$.tool.call({ tool: 'CronList' })` (allowed without a rule, adds no transcript row) after a cron tool
+     call, at the main turn's start and end, and every 10 s while there are any.
+   - Both sent when they change and again after each hello.
+   - Check: a real session against a temp hub; `claude-hub watch` shows the lists change.
+2. **Hub and shared crate** (`crates/claude-hub/src/{protocol,state,watch}.rs`, `crates/claude-transcript/src/`, tests).
+   - The types above. The hub keeps the last lists per session and puts them in `SessionInfo` only while the session is
+     connected and not ended: cleared from the info at the disconnect, back when the mod is heard again, dropped for
+     good at the end. A changed list is one `SessionUpdated`; the same list again is none.
+   - `watch`: a session's line gets `tasks N` and `crons N`, and a changed list prints its entries.
+   - `claude-transcript`: `running.rs` with the words both clients use: `cron_words(&CronJob)` (the `human` text, or
+     words for a fixed time, weekdays and month days where `human` is the bare expression, else the expression).
+   - Check: unit tests for each rule above, an old mod's and an old hub's JSON still parse, lint and full tests.
+3. **The TUI** (`crates/claude-tui/src/`, tests).
+   - `State::Tasks`, word `tasks running`: connected, no question, no turn, no agent busy, tasks there. The list
+     marks it as it marks `Agents`, and sorts it with the running ones.
+   - The right column, for the main conversation and its agents alike, gets `Running` and `Scheduled` under `Plan`,
+     absent when empty. A task: its description, then `shell · since 01:28` muted, then the command muted when it
+     says something else. A cron: its prompt, then `every 2 minutes` or `once`, then `next 01:33` (with the day when it
+     isn't today). Five entries each, then `+N more`.
+   - Check: unit and screen tests, then the TUI in a terminal of its own against the temp hub.
+4. **The app** (`crates/claude-app/`), after the lead says `polish-app-tablet` has landed and a rebase. The same state
+   word and the same two groups on the session's screens; detailed here once that branch is in.
+   - Check: its tests, then the Note20 through its lock, with screenshots.
+
+Who builds: step 1 the worker, since it rests on probing Claude Code live; steps 2 to 4 a `coder`, being three steps of
+code to a spec.
+
 ## Findings
+
+### Item 32: which window an agent compacts at (01:30, from the code; the live check is below)
+
+Claude Code 2.1.332's code (the JS source in the binary, minified names `XS`, `aos`, `K$n`, `QG`):
+
+- An agent's window is the least of: the model's context window, the session's configured window for the agent's
+  model, its definition's `autoCompactWindow`, and the definitions' windows of every agent above it. So a
+  definition does only lower it (the mod API's types say so too), and a nested agent inherits its parent's.
+- The configured window is `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else `modelSettings.<model>.autoCompactWindow`, else
+  the top-level `autoCompactWindow`, else the model's default.
+- These settings are read when the session starts, and again only when `/autocompact` runs in it. The mod read them
+  live, which is the fault: settings.json went from 500k to 250k for opus at 18:01 on 12-09 (edb26ae), and the
+  screenshot's session is older. Its lead compacts at 467k, and its opus worker at min(500k, 350k) - 33k = 317k.
+- It compacts at the window less 20k for the answer and 13k of buffer.
+- A `fork` has its parent's window; a built-in agent or one with no window set has no definition term.
+
+In a session started since the edit, an opus agent of ours does compact at 217k: its definition's 350000 can't raise
+the 250000.
+
+### Items 34 and 35: what the mod can see (probe, 01:28 to 01:33)
+
+A probe plugin in a Sonnet session of its own (`--setting-sources project`, a private tmux server), logging hooks:
+
+- `classic.Stop` reaches a plugin with the whole hook input. Its `background_tasks` has the agents' own shells too, with
+  nothing that tells whose they are; `tool.call` does (`agentId` on the call).
+- A task's end queues a `<task-notification>` with `<status>` at once (`session.append`, door `queue`), also when the
+  user stops it in the tasks panel while the session is idle, which starts no turn. A monitor's events come the same
+  way without a `<status>`.
+- `$.tool.call({ tool: 'CronList' })` works while idle, writes nothing to the transcript, and was allowed with no rule
+  for it. It gives `humanSchedule` ("Every 2 minutes", or the expression for a pinned date) and `nextFireAt`, the
+  scheduler's offset included. A fired one-shot is gone from it at once.
