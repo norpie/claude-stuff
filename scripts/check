@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Runs the checks that the changes between <commit> and HEAD can affect, taking <commit> as good.
+# Usage: scripts/check [<commit>]    (default: the merge base with main)
+# Uncommitted changes don't count. `workflow-land` prints what follows the last "== " line when this fails.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+base=$(git rev-parse --verify --quiet "${1:-$(git merge-base main HEAD)}^{commit}") || {
+    echo "scripts/check: no such commit: ${1-}" >&2
+    exit 2
+}
+
+rust='' flake='' workflow='' patched=''
+while IFS= read -r -d '' file; do
+    case $file in
+        scripts/check) rust=1 flake=1 workflow=1 patched=1 ;;
+        crates/* | Cargo.toml | Cargo.lock | rust-toolchain.toml | .config/nextest.toml) rust=1 ;;
+        flake.nix | flake.lock) rust=1 flake=1 ;;
+        workflow/tools/* | nix/claude-workflow.nix) workflow=1 ;;
+        # Not among the flake's checks.
+        nix/claude-code-patched.nix | nix/claude-code-patches/apply.py) patched=1 ;;
+        nix/*.nix) flake=1 ;;
+    esac
+done < <(git diff --name-only --no-renames -z "$base" HEAD)
+wait "$!"
+
+step() { # <name> <command...>
+    local name=$1
+    shift
+    echo "== $name"
+    "$@" || {
+        echo "scripts/check: $name failed" >&2
+        exit 1
+    }
+}
+
+if [[ -z $rust$flake$workflow$patched ]]; then
+    echo "scripts/check: nothing to run for the changes since ${base:0:9}"
+    exit 0
+fi
+if [[ -n $rust ]]; then
+    step lint workflow-lock --build nix develop -c sh -c \
+        'cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings'
+    step tests workflow-lock --build nix develop -c cargo nextest run --workspace
+fi
+if [[ -n $flake ]]; then
+    # Builds .#claude-workflow too.
+    step "flake checks" workflow-lock --build nix flake check -L
+elif [[ -n $workflow ]]; then
+    step "workflow package" workflow-lock --build nix build --no-link -L .#claude-workflow
+fi
+if [[ -n $patched ]]; then
+    step "patched Claude Code" workflow-lock --build nix build --no-link -L .#claude-code-patched
+fi
+echo "scripts/check: passed"
