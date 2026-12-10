@@ -959,7 +959,7 @@ fn read_history(
 }
 
 /// Runs on a blocking thread: the transcript file of a session, or of one of its agents.
-fn conversation_file(
+pub(super) fn conversation_file(
     sh: &Shared,
     session_id: &str,
     agent_id: Option<&str>,

@@ -356,7 +356,10 @@ fn row_summary(row: &crate::protocol::Row) -> String {
             } else {
                 "tool_result".to_string()
             }),
-            Block::Thinking => Some("thinking".into()),
+            Block::Thinking {
+                summary: Some(text),
+            } => Some(one_line(text, ROW_TEXT_CHARS)),
+            Block::Thinking { summary: None } => Some("thinking".into()),
             Block::Other { kind } => Some(format!("other {kind}")),
             Block::Text { .. } => None,
         })
@@ -2173,7 +2176,10 @@ mod tests {
         let got = event(Event::Row {
             session_id: sid(),
             row: row(
-                vec![Block::Thinking, text(&format!("line one\n{long}"))],
+                vec![
+                    Block::Thinking { summary: None },
+                    text(&format!("line one\n{long}")),
+                ],
                 None,
             ),
         });

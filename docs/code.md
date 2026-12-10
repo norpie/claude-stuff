@@ -75,6 +75,8 @@
   Mod 0.12.0: the `ask` tool (`mcp__hub__ask`: a question and up to three options, returns at once with an
   `ask-` id), posting to `/mod/question`; unanswered asks (`S.asks`, 20 at most, 24 h) posted again after
   each hello and dropped on their `answer-<id>` command or a settled reply.
+  Mod 0.14.0: a thinking block's `summary` (Claude Code's "· summary" line between tool calls), kept only when
+  `isNarration` finds "narration" in its signature; other thinking goes without its text.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`: the `compact` tool, the `context` tool (the caller's tokens, window and compaction point; a subagent's from `$.agent.list()`, its point worked out by `agentWindow` from the windows set at the session's start, kept in `$.state`), the `rename` tool (`/rename` at the turn's end, kept over an interruption), and the main session's nudge to compact past `NUDGE_AT` (150k, then every 50k), appended at `turn.complete`. A hooks module must not pass `$` to a nested function or call `$.env.get` with a non-literal name, or Claude Code silently skips it.
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
@@ -197,6 +199,9 @@
     defaults, atomic writes. `serve_with(Config, Options)` in `server/mod.rs` takes the start options.
   - `src/history.rs`: `result_images` (a result's images counted, not carried); `tool_image` (a call's image
     from the transcript, read backwards: the result's, or a `SendUserFile` file from disk, sniffed, 10 MB cap).
+    `is_narration`: which thinking blocks are summaries (`Block::Thinking.summary`), the mod's check in Rust.
+    Rows the mod reads back at its start come without them, so `fill_bare_rows` in `server/mod.rs` takes
+    those from the transcript.
     Older rows on demand: a transcript line as the row the mod sends (`row_from_line`, the
     mod's `convertAppended` in Rust), pages read backwards from the end or from a row (`Anchors` keeps where
     pages' rows are, per file), `find_transcript` under the projects folder, `agent_path` for a subagent's
@@ -369,7 +374,7 @@
   - `src/order.rs`: the board's order, shared by the TUI and the app (`by_activity`: running first, then by
     last activity, newest first; each project's sessions together, projects by their first).
   - `src/transcript.rs`: rows per conversation and the page's transcript items (tool pairing, agent reports,
-    questions, markdown to HTML); what lies before a conversation's first kept row (`Older`), the request
+    summaries between calls (`Item::Summary`), questions, markdown to HTML); what lies before a conversation's first kept row (`Older`), the request
     for the next older page (`ask_older`, skipping rows no transcript has), the merge of a page by uuid
     (`apply_page`); a session with no file yet (`unknown_session`) is at its start. `Speaker` and `from` on `Item::Prompt`/`Item::Report`: a subagent's
     prompts are its supervisor's; messages between agents are prompts from their sender, shown once; a `<cross-session-message>` is a card from the sending session (`from-name`, else `session <pid>`), its queued and delivered copies shown once; an outgoing SendMessage reads `SendMessage → <who> · <summary>`; a

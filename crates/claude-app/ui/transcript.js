@@ -90,7 +90,8 @@ const Transcript = (() => {
         const text = (item.text || "").replace(/^\[Image: .+\]\s*$/gm, "");
         return 56 + 21 * lines(text, 40) + (pics.length ? (hubHas("image") ? 104 : 34) : 0);
       }
-      case "reply": return 24 + 22 * lines(item.text, 44);
+      case "reply":
+      case "summary": return 24 + 22 * lines(item.text, 44);
       case "agent": return 70 + (item.report ? 22 * lines(item.report, 44) : 0);
       case "report": return 64 + (item.text ? 22 * lines(item.text, 44) : 0);
       case "command": return item.action === "abort" || item.action === "stop" || item.slash ? 40 : 76 + 21 * lines(item.text, 40);
@@ -507,6 +508,10 @@ const Transcript = (() => {
       return h("div", {},
         h("div", { class: "md", html: it.html || "" }),
         it.truncated ? h("p", { class: "cutnote" }, "Cut at 8,000 characters") : null);
+    },
+
+    summary(it) {
+      return h("div", {}, h("div", { class: "md summary", html: it.html || "" }));
     },
 
     tool(it) {

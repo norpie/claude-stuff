@@ -199,6 +199,20 @@ async fn thinking_is_hidden() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_summary_in_the_thinking_is_shown() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    hub.events(
+        "s1",
+        json!([{"type": "row", "uuid": "k1", "at_ms": 3, "role": "assistant", "door": "response",
+                "blocks": [{"type": "thinking", "summary": "The fix holds."}]}]),
+    )
+    .await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "The fix holds. · summary", true).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn older_history_is_paged_in_when_scrolling_up() {
     let hub = common::start("testbox").await;
     let transcript = hub.place_history_fixture();

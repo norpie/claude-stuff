@@ -271,6 +271,7 @@ html.scanning .screen { display: none; }
 .md th { background: var(--card); font-weight: 600; }
 .md hr { border: 0; border-top: 1px solid var(--rule); margin: 1em 0; }
 .md input[type=checkbox] { margin: 0 6px 0 0; }
+.md.summary > :last-child::after { content: " · summary"; color: var(--ink-3); }
 
 /* Tool calls: one line each, opened by a tap */
 .t-tool { padding-top: 1px; padding-bottom: 1px; }

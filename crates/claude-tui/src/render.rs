@@ -18,6 +18,7 @@ use crate::ui::clock;
 pub type Line = Vec<Span>;
 
 const TOOL_CUT: &str = "Cut at 8,000 characters";
+const SUMMARY: &str = " · summary";
 
 fn plain() -> SpanStyle {
     SpanStyle::default()
@@ -538,6 +539,16 @@ fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<L
             }
             out
         }
+        Item::Summary { text, .. } => {
+            let mut out = markdown_lines(text, width);
+            match out.last_mut() {
+                Some(last) if line_width(last) + text_width(SUMMARY) <= width => {
+                    last.push(Span::new(SUMMARY, muted()));
+                }
+                _ => out.push(vec![Span::new(SUMMARY.trim_start(), muted())]),
+            }
+            out
+        }
         Item::Tool {
             name,
             target,
@@ -799,6 +810,20 @@ mod tests {
             text: text.into(),
             truncated: false,
         }
+    }
+
+    #[test]
+    fn a_summary_ends_in_its_label() {
+        let summary = |text: &str, width| {
+            let item = Item::Summary {
+                id: "s".into(),
+                at_ms: 0,
+                text: text.into(),
+            };
+            text_of(&item_lines(&item, width, false, &utc()))
+        };
+        assert_eq!(summary("It builds.", 40), [" It builds. · summary"]);
+        assert_eq!(summary("It builds.", 13), [" It builds.", " · summary"]);
     }
 
     fn is_filled(line: &Line) -> bool {

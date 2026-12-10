@@ -1425,6 +1425,42 @@ async fn history_pages_come_from_the_transcript_files() {
 }
 
 #[tokio::test]
+async fn summaries_missing_from_a_backfill_come_from_the_transcript() {
+    let hub = start(Duration::from_secs(1)).await;
+    let transcript = hub.socket.parent().unwrap().join("sess-b.jsonl");
+    let line = json!({"type": "assistant", "uuid": "b1", "message": {"role": "assistant", "content": [
+        {"type": "thinking", "thinking": "It builds.", "signature": "CAQSDwoNCBRCCW5hcnJhdGlvbg=="}]}});
+    std::fs::write(&transcript, format!("{line}\n")).unwrap();
+    let mut hello = hello("sess-b");
+    hello["transcript_path"] = json!(transcript);
+    post(&hub.socket, "/mod/hello", hello, true).await;
+    let mut ws = connect(&hub).await;
+    next_msg(&mut ws).await;
+    let bare = |uuid: &str| {
+        json!({"type": "row", "uuid": uuid, "at_ms": 1, "role": "assistant",
+               "door": "backfill", "blocks": []})
+    };
+    let batch = json!({"session_id": "sess-b", "events": [bare("b1"), bare("b2")]});
+    post(&hub.socket, "/mod/events", batch, true).await;
+    let mut rows = Vec::new();
+    while rows.len() < 2 {
+        if let ServerMsg::Event {
+            event: Event::Row { row, .. },
+            ..
+        } = next_msg(&mut ws).await
+        {
+            rows.push(row);
+        }
+    }
+    let summary = claude_hub::protocol::Block::Thinking {
+        summary: Some("It builds.".into()),
+    };
+    assert_eq!(rows[0].blocks, [summary]);
+    assert!(rows[1].blocks.is_empty());
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
 async fn tool_images_are_fetched_from_the_transcript() {
     use claude_hub::protocol::{ImageData, ToolImageRef};
     let hub = start(Duration::from_secs(1)).await;

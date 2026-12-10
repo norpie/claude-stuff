@@ -43,12 +43,12 @@ pub mod usage;
 use self::queue::{Post, Queue};
 use self::start::{StartConfig, Starts};
 use self::usage::UsageConfig;
-use crate::history::Anchors;
+use crate::history::{self, Anchors};
 use crate::pairing::Fingerprint;
 use crate::protocol::{
-    Action, AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello,
-    HubInfo, ModEvent, ModReply, NotifyReply, NotifyRequest, QuestionReply, QuestionRequest,
-    QueueItem, QueueKind, QueueProject, ReviewAction, ReviewReply, ReviewRequest, ServerMsg,
+    Action, AskReply, AskRequest, AskStatus, Block, CommandInfo, CommandStatus, Event, EventBatch,
+    Hello, HubInfo, ModEvent, ModReply, NotifyReply, NotifyRequest, QuestionReply, QuestionRequest,
+    QueueItem, QueueKind, QueueProject, ReviewAction, ReviewReply, ReviewRequest, Role, ServerMsg,
     StartInfo, UsageInfo,
 };
 use crate::state::{Numbered, State};
@@ -605,12 +605,50 @@ async fn mod_hello(
     Ok(reply(true))
 }
 
+/// A row the mod read back when it loaded and that came without blocks: the API it reads leaves
+/// thinking out, and with it the summaries.
+fn is_bare(event: &ModEvent) -> bool {
+    matches!(event, ModEvent::Row(r)
+        if r.door == "backfill" && r.role == Role::Assistant && r.blocks.is_empty())
+}
+
+/// Gives bare rows their blocks from the transcript. Those it can't find stay as they are.
+fn fill_bare_rows(sh: &Shared, batch: &mut EventBatch) {
+    let mut pages: HashMap<Option<String>, HashMap<String, Vec<Block>>> = HashMap::new();
+    for event in batch.events.iter_mut().filter(|e| is_bare(e)) {
+        let ModEvent::Row(row) = event else { continue };
+        let page = pages.entry(row.agent_id.clone()).or_insert_with(|| {
+            let agent = row.agent_id.as_deref();
+            clients::conversation_file(sh, &batch.session_id, agent)
+                .ok()
+                .and_then(|path| {
+                    let limit = history::DEFAULT_LIMIT;
+                    sh.anchors().page(&path, agent, None, limit).ok()
+                })
+                .map(|page| page.rows.into_iter().map(|r| (r.uuid, r.blocks)).collect())
+                .unwrap_or_default()
+        });
+        if let Some(blocks) = page.remove(&row.uuid) {
+            row.blocks = blocks;
+        }
+    }
+}
+
 async fn mod_events(
     AxumState(sh): AxumState<Arc<Shared>>,
     body: Bytes,
 ) -> Result<Json<ModReply>, ApiError> {
-    let batch: EventBatch = parse(&body)?;
+    let mut batch: EventBatch = parse(&body)?;
     let id = batch.session_id.clone();
+    if batch.events.iter().any(is_bare) {
+        let worker = sh.clone();
+        batch = tokio::task::spawn_blocking(move || {
+            fill_bare_rows(&worker, &mut batch);
+            batch
+        })
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
     let ended = batch.events.iter().find_map(|e| match e {
         ModEvent::End { reason, .. } => Some(reason.clone()),
         _ => None,

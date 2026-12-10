@@ -452,7 +452,12 @@ pub enum Block {
         #[serde(default)]
         truncated: bool,
     },
-    Thinking,
+    Thinking {
+        /// Claude Code's summary of the turn so far, when the block holds one (2.1.332). Other
+        /// thinking is sent without its text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+    },
     ToolUse {
         id: String,
         name: String,
@@ -1956,7 +1961,10 @@ mod tests {
             door: "d".into(),
             is_meta: true,
             name: None,
-            blocks: vec![Block::Thinking, Block::Other { kind: "k".into() }],
+            blocks: vec![
+                Block::Thinking { summary: None },
+                Block::Other { kind: "k".into() },
+            ],
         }
     }
 

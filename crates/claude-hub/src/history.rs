@@ -600,11 +600,68 @@ fn result_images(content: Option<&Value>) -> Vec<ResultImage> {
         .collect()
 }
 
+/// Whether a thinking block is Claude Code's summary of the work between tool calls: its signature
+/// says which kind it is, in field 2.1.8 (2.1.332). The mod's `isNarration` is the same check.
+fn is_narration(signature: &str) -> bool {
+    let Some(bytes) = crate::server::images::decode_base64(signature) else {
+        return false;
+    };
+    [2, 1, 8]
+        .iter()
+        .try_fold(bytes.as_slice(), |message, &n| proto_field(message, n))
+        == Some(b"narration")
+}
+
+/// The length-delimited field `want` of a protobuf message.
+fn proto_field(mut message: &[u8], want: u64) -> Option<&[u8]> {
+    while !message.is_empty() {
+        let tag = varint(&mut message)?;
+        match tag & 7 {
+            0 => {
+                varint(&mut message)?;
+            }
+            1 => message = message.get(8..)?,
+            2 => {
+                let len = usize::try_from(varint(&mut message)?).ok()?;
+                let (field, rest) = message.split_at_checked(len)?;
+                if tag >> 3 == want {
+                    return Some(field);
+                }
+                message = rest;
+            }
+            5 => message = message.get(4..)?,
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn varint(bytes: &mut &[u8]) -> Option<u64> {
+    let mut n = 0;
+    for shift in (0..64).step_by(7) {
+        let (&byte, rest) = bytes.split_first()?;
+        *bytes = rest;
+        n |= u64::from(byte & 0x7f) << shift;
+        if byte < 0x80 {
+            return Some(n);
+        }
+    }
+    None
+}
+
 fn convert_block(b: &Value) -> Block {
     let kind = b.get("type").and_then(Value::as_str);
     match kind {
         Some("text") => text_block(&js_string_or_empty(b.get("text"))),
-        Some("thinking") | Some("redacted_thinking") => Block::Thinking,
+        Some("thinking") => {
+            let text = js_string_or_empty(b.get("thinking"));
+            let signature = b.get("signature").and_then(Value::as_str);
+            Block::Thinking {
+                summary: (!text.trim().is_empty() && signature.is_some_and(is_narration))
+                    .then(|| cut(text.trim(), TEXT_MAX).0),
+            }
+        }
+        Some("redacted_thinking") => Block::Thinking { summary: None },
         Some("tool_use") => Block::ToolUse {
             id: js_string(b.get("id")),
             name: js_string(b.get("name")),
@@ -826,6 +883,33 @@ mod tests {
     }
 
     #[test]
+    fn only_narration_thinking_keeps_its_text() {
+        // Field 1 (a varint), then field 2 holding field 1 with the kind in its field 8.
+        let signature = |kind: &str| {
+            let len = u8::try_from(kind.len()).unwrap();
+            let mut bytes = vec![8, 4, 0x12, len + 6, 0x0a, len + 4, 8, 20, 0x42, len];
+            bytes.extend(kind.bytes());
+            crate::server::images::encode_base64(&bytes)
+        };
+        let block = |thinking: &str, signature: &str| {
+            convert_block(
+                &json!({"type": "thinking", "thinking": thinking, "signature": signature}),
+            )
+        };
+        let summary = |text: &str| Block::Thinking {
+            summary: Some(text.into()),
+        };
+        let none = Block::Thinking { summary: None };
+        let narration = signature("narration");
+        assert_eq!(block("It builds.\n\n", &narration), summary("It builds."));
+        assert_eq!(block("", &narration), none);
+        assert_eq!(block("Hm.", &signature("reasoning")), none);
+        assert_eq!(block("Hm.", &narration[..8]), none);
+        assert_eq!(block("Hm.", "not base64!"), none);
+        assert_eq!(block("Hm.", ""), none);
+    }
+
+    #[test]
     fn rows_are_made_as_the_mod_makes_them() {
         let line = json!({
             "type": "assistant", "uuid": "a1", "timestamp": "2026-12-03T19:17:05Z",
@@ -851,7 +935,7 @@ mod tests {
         // 3 UTF-16 units a repeat: 2666 whole ones and the "é" of the next.
         assert!(*truncated);
         assert_eq!(text.encode_utf16().count(), 7999);
-        assert_eq!(row.blocks[1], Block::Thinking);
+        assert_eq!(row.blocks[1], Block::Thinking { summary: None });
         let Block::ToolUse { input, .. } = &row.blocks[2] else {
             panic!("not a tool use");
         };

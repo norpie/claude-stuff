@@ -7,7 +7,7 @@ import type { Running, Task, Windows } from '../types'
 
 type Any = any
 
-const MOD_VERSION = '0.13.0'
+const MOD_VERSION = '0.14.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -98,11 +98,56 @@ function resultImages(content: Any): Array<{ media_type: string; bytes: number }
   return out
 }
 
+// A length-delimited field of a protobuf message, undefined when it has none or doesn't parse.
+function protoField(buf: Uint8Array, want: number): Uint8Array | undefined {
+  let at = 0
+  const varint = () => {
+    let n = 0
+    for (let scale = 1; at < buf.length && scale < 2 ** 49; scale *= 128) {
+      const byte = buf[at++]!
+      n += (byte & 0x7f) * scale
+      if (byte < 0x80) return n
+    }
+    return NaN
+  }
+  while (at < buf.length) {
+    const tag = varint()
+    const wire = tag % 8
+    if (wire === 0) {
+      if (Number.isNaN(varint())) return undefined
+    } else if (wire === 2) {
+      const len = varint()
+      if (!(at + len <= buf.length)) return undefined
+      if (Math.floor(tag / 8) === want) return buf.subarray(at, at + len)
+      at += len
+    } else if (wire === 1) at += 8
+    else if (wire === 5) at += 4
+    else return undefined
+  }
+  return undefined
+}
+
+// Whether a thinking block is Claude Code's summary of the work between tool calls: its signature
+// says which kind it is, in field 2.1.8 (2.1.332). `history.rs` `is_narration` is the same check.
+function isNarration(signature: unknown): boolean {
+  if (typeof signature !== 'string' || !signature) return false
+  try {
+    let buf: Uint8Array | undefined = Uint8Array.from(atob(signature), c => c.charCodeAt(0))
+    for (const field of [2, 1, 8]) buf = buf && protoField(buf, field)
+    return !!buf && String.fromCharCode(...buf) === 'narration'
+  } catch {
+    return false
+  }
+}
+
 function convertBlock(b: Any): Any {
   switch (b?.type) {
     case 'text':
       return { type: 'text', ...cut(String(b.text ?? ''), TEXT_MAX) }
-    case 'thinking':
+    case 'thinking': {
+      const text = isNarration(b.signature) ? String(b.thinking ?? '').trim() : ''
+      return { type: 'thinking', ...(text ? { summary: cut(text, TEXT_MAX).text } : {}) }
+    }
     case 'redacted_thinking':
       return { type: 'thinking' }
     case 'tool_use':

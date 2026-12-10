@@ -1,7 +1,7 @@
 //! Transcripts: the rows of each conversation (a session's main one and each agent's) as the hub
 //! sends them, and the items the page shows for them: prompts and replies in full, one line per
 //! tool call paired with its result, agent reports, questions, and short notices. Thinking is left
-//! out.
+//! out, but for the summaries Claude Code writes between tool calls.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -415,6 +415,12 @@ pub enum Item {
         text: String,
         truncated: bool,
     },
+    /// Claude Code's summary of the work between two tool calls.
+    Summary {
+        id: String,
+        at_ms: u64,
+        text: String,
+    },
     Tool {
         id: String,
         at_ms: u64,
@@ -505,6 +511,7 @@ impl Item {
         match self {
             Item::Prompt { id, .. }
             | Item::Reply { id, .. }
+            | Item::Summary { id, .. }
             | Item::Tool { id, .. }
             | Item::Agent { id, .. }
             | Item::Report { id, .. }
@@ -519,6 +526,7 @@ impl Item {
         match self {
             Item::Prompt { at_ms, .. }
             | Item::Reply { at_ms, .. }
+            | Item::Summary { at_ms, .. }
             | Item::Tool { at_ms, .. }
             | Item::Agent { at_ms, .. }
             | Item::Report { at_ms, .. }
@@ -532,7 +540,7 @@ impl Item {
     /// The Markdown the page shows rendered, if the item has any.
     pub fn markdown(&self) -> Option<&str> {
         match self {
-            Item::Reply { text, .. } => Some(text),
+            Item::Reply { text, .. } | Item::Summary { text, .. } => Some(text),
             Item::Report { text, .. } => text.as_deref(),
             Item::Agent { report, .. } => report.as_deref(),
             _ => None,
@@ -675,6 +683,16 @@ pub fn items(conversation: &Conversation, agent_id: Option<&str>, cx: &Context<'
                             }
                             text.push_str(t);
                             truncated |= cut;
+                        }
+                        Block::Thinking {
+                            summary: Some(summary),
+                        } => {
+                            flush(&mut out, &mut text, &mut truncated, text_at);
+                            out.push(Item::Summary {
+                                id: format!("{}:{i}", row.uuid),
+                                at_ms: row.at_ms,
+                                text: summary.clone(),
+                            });
                         }
                         Block::ToolUse { id, name, input } => {
                             flush(&mut out, &mut text, &mut truncated, text_at);
@@ -1528,10 +1546,39 @@ mod tests {
     }
 
     #[test]
+    fn a_summary_is_an_item_between_the_calls() {
+        let c = conversation(vec![
+            row("a1", Role::Assistant, vec![call("t1", "Bash", json!({}))]),
+            row("r1", Role::User, vec![result("t1", "ok", false)]),
+            row(
+                "a2",
+                Role::Assistant,
+                vec![
+                    Block::Thinking { summary: None },
+                    Block::Thinking {
+                        summary: Some("It **builds**.".into()),
+                    },
+                    call("t2", "Bash", json!({})),
+                ],
+            ),
+        ]);
+        let f = Fixture::new();
+        let items = items(&c, None, &f.cx());
+        assert_eq!(items.len(), 3);
+        assert!(matches!(&items[1], Item::Summary { id, text, .. }
+            if id == "a2:1" && text == "It **builds**."));
+        assert_eq!(items[1].markdown(), Some("It **builds**."));
+    }
+
+    #[test]
     fn calls_pair_with_results_and_thinking_is_left_out() {
         let c = conversation(vec![
             row("p", Role::User, vec![text("list the files")]),
-            row("a1", Role::Assistant, vec![Block::Thinking]),
+            row(
+                "a1",
+                Role::Assistant,
+                vec![Block::Thinking { summary: None }],
+            ),
             row(
                 "a2",
                 Role::Assistant,

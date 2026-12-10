@@ -1202,6 +1202,7 @@ mod tests {
                 Item::Question { state, .. } => format!("question:{state:?}"),
                 Item::Prompt { .. } => "prompt".into(),
                 Item::Reply { .. } => "reply".into(),
+                Item::Summary { .. } => "summary".into(),
                 Item::Notice { text, .. } => format!("notice:{text}"),
                 Item::Slash { text, .. } => format!("slash:{text}"),
                 Item::Command { action, .. } => format!("command:{action}"),
