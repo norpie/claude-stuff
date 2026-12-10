@@ -136,3 +136,19 @@ A probe plugin in a Sonnet session of its own (`--setting-sources project`, a pr
 - `$.tool.call({ tool: 'CronList' })` works while idle, writes nothing to the transcript, and was allowed with no rule
   for it. It gives `humanSchedule` ("Every 2 minutes", or the expression for a pinned date) and `nextFireAt`, the
   scheduler's offset included. A fired one-shot is gone from it at once.
+
+#### Checked with real agents (01:33)
+
+A Haiku session of its own with `autoCompactWindow` 150000 in its project settings (the lead's point: 117000), agents
+reading 17k-token files one at a time until they compacted by themselves (`compact_boundary`'s `preTokens`; the request
+before it had stayed under the point):
+
+| Agent | Window expected | Point | Last request without, then with compaction |
+| --- | --- | --- | --- |
+| `small`, definition 100000 | 100k | 67k | 61.8k, 74.5k |
+| `big`, definition 300000 | 150k | 117k | 113.9k, 126.6k |
+| `general-purpose`, no definition window | 150k | 117k | 114.4k, 127.1k |
+| `general-purpose` under `small` | 100k | 67k | 62.2k, 75.1k |
+
+A Sonnet session started with 350000 in the same file still had `rawMaxTokens` 350000 after the file was changed to
+150000, so the settings' window is the start's. (`autoCompactEnabled` in the file did apply live.)
