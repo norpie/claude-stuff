@@ -34,7 +34,8 @@ fi
 
 # Claude Code keeps a session's subagents in ~/.claude/projects/<path, non-alphanumerics as ->/<session>/subagents/
 # agent-<id>.jsonl. An agent that has ended its turn is waiting when a run it started in the background (Bash,
-# moved to the background, or Monitor) has no task notification with a final status yet.
+# moved to the background, or Monitor) has no task notification with a final status yet. One the agent stopped with
+# TaskStop gets none.
 projects="$HOME/.claude/projects/${main//[^a-zA-Z0-9]/-}"
 now=$(date +%s)
 while IFS= read -r log; do
@@ -44,7 +45,8 @@ while IFS= read -r log; do
     pending=$(jq -rRs '
         [scan("(?:in background with ID: |background \\(ID: |Monitor started \\(task )([a-z0-9]+)") | .[0]] as $started
         | [scan("<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>).){0,600}?<status>(?:completed|failed|killed|stopped)") | .[0]] as $ended
-        | ($started - $ended) | unique | join(" ")' "$log")
+        | [scan("Successfully stopped task: ([a-z0-9]+)") | .[0]] as $stopped
+        | ($started - $ended - $stopped) | unique | join(" ")' "$log")
     if tail -n 1 "$log" | jq -e 'select(.type == "assistant" and .message.stop_reason == "end_turn")' >/dev/null 2>&1; then
         [[ -n $pending ]] || continue
         ((idle < 45)) || say "agent: $what has waited on its own background work ($pending) for ${idle} min"
