@@ -97,12 +97,32 @@ Names on the wire, used by every step. All optional, so an older peer reads and 
      says something else. A cron: its prompt, then `every 2 minutes` or `once`, then `next 01:33` (with the day when it
      isn't today). Five entries each, then `+N more`.
    - Check: unit and screen tests, then the TUI in a terminal of its own against the temp hub.
-4. **The app** (`crates/claude-app/`), after the lead says `polish-app-tablet` has landed and a rebase. The same state
-   word and the same two groups on the session's screens; detailed here once that branch is in.
-   - Check: its tests, then the Note20 through its lock, with screenshots.
+4. **The app, what is free now** (`crates/claude-app/src/`, its tests, new files `ui/running.js`, `ui/running.css`,
+   `tests/running.test.mjs`). `polish-app-tablet` hasn't landed (the lead, 01:57), so no existing UI file is touched.
+   - `SessionView` gets `tasks` (`BackgroundTask` as it is) and `crons` (`CronView { id, words, prompt, recurring,
+     next_ms }`, `words` from `cron_words`). Both are empty unless the hub is reachable and the session connected and not
+     ended. `running`, which orders the board, counts tasks but not cron jobs, as the TUI does.
+   - `ui/running.js`, a `Running` object built with the page's `h`, `clock` and `since`:
+     - `state(s)`: for a live, connected session whose own turn is idle, `["agents", "agents working"]` when an agent is
+       busy, else `["tasks", "tasks running"]` when there are tasks, else null. The app says `idle` for both today.
+     - `strip(s)`: one line for the session's header: the newest task's description, `+N` for the others, and a clock
+       icon with the number of cron jobs. Null when there is nothing.
+     - `groups(s)`: the cards `Running` and `Scheduled`, only those with entries, each entry as in the TUI. All of them,
+       since the screen scrolls. Long text is cut to a line and opens on a tap.
+   - `ui/running.css`: their look, from the page's own variables, light and dark.
+   - Check: Rust and Node tests, lint, full tests.
+5. **The app, the wiring**, after the lead says the tablet branch has landed and a rebase.
+   - `ui/index.html`: the stylesheet, and the script before `agents.js`.
+   - `ui/app.js`: `sessionState` asks `Running.state` before it says `idle`; the strip goes inside the header's agents
+     button, which opens the agents screen; `withoutFigures` leaves out `crons`, which the home screen doesn't show.
+   - `ui/agents.js`: `Running.groups(s)` between the lead's row and the tree, and the same in its test's stubs.
+   - `ui/style.css`: `.state.agents` and `.state.tasks` beside `.state.busy`, if `running.css` can't hold them.
+   - `ui/transcript.js`, `ui/usage.js` and `MainActivity.kt`: nothing.
+   - Check: its tests, then the Note20 through its lock against the test hub, with screenshots: tasks and cron jobs in the
+     header and on the agents screen, an entry leaving as its task ends, a one-shot firing, the session's end.
 
-Who builds: step 1 the worker, since it rests on probing Claude Code live; steps 2 to 4 a `coder`, being three steps of
-code to a spec.
+Who builds: step 1 the worker, since it rests on probing Claude Code live; steps 2 to 5 a `coder`, being four steps of
+code to a spec. The device check in step 5 is the worker's.
 
 ## Findings
 
