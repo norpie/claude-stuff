@@ -47,7 +47,10 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
    - [x] Three real landings (9746a0a, 530a860, f89d4c7).
    - [x] Deployed by the user.
 2. **ky-legal**, which has `up.sh` and lands often. Exit: its lead lands and brings the copy up with the two commands.
-   - [ ] `up.sh` renamed to `scripts/up`, in ky-bi too. Needs `postgres` from `locks` stage 3.
+   - [x] `up.sh` renamed to `scripts/up`, in ky-bi too. Needs `postgres` from `locks` stage 3.
+   - [x] ky-legal's `scripts/check`, and a branch landed there with `workflow-land` (f08a139).
+   - [ ] ky-legal's `scripts/up` run for real, after 01:18 on 12-12: it restarts the service, whose 48 unattended hours
+     end then.
 3. **Tandem**, the hardest case. Exit: a branch with GPU tests lands through it.
    - [ ] `scripts/check` takes the card only for its GPU tests.
    - [ ] Who writes the follow-up notes the landing chore commits today.
@@ -73,3 +76,7 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
 - 2026-12-10 18:13 Deployed on jupiter by the user.
 - 2026-12-10 18:13 Third real landing (f89d4c7), with the installed command and a rebase onto a `main` that had moved. Stage 1's exit
   is met; stage 2 starts. `AGENTS.md`, `RULES.md` and `LEAD.md` name the command.
+- 2026-12-10 18:16 Stage 2 done but for one run. ky-legal's `scripts/check` passed in full in 1 min 35 s (its tests, 159
+  frontend tests, the build) and the branch landed with `workflow-land`. `scripts/up` now takes the build lock itself,
+  refuses a worktree and waits until both services answer. It ran for real in ky-bi (2fd7375): 28 s, with nothing to
+  rebuild. Stage 3 doesn't wait for ky-legal's run.
