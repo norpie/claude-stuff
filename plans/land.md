@@ -68,7 +68,6 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
 - ky-bi's check doesn't run `kybi-api`'s 6 database tests, which its notes didn't list either; ky-bi's to decide.
 - dc-utils-extended builds against the dc-utils checkout, and neither check sees a change in the other repo. Its notes
   say to run the build by hand after one.
-- ky-components' `scripts/up` hasn't run for real since aafbf34 (below).
 
 ## Log
 
@@ -106,3 +105,6 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
   `node_modules/.vite` deleted, and the script now does that itself (aafbf34). Its search for the servers was tried
   alone; the whole script runs next at that repo's next landing, or when the user says so (review item
   `land-s4-components-up`). After a `scripts/up` on a web app, a 200 isn't enough: open a page.
+- 2026-12-10 19:00 ky-components' fixed `scripts/up` ran for real at the user's go (18:58). It restarted the servers of ky-legal,
+  ky-bi and the asset console, and named the exchange's, which was started by hand and was restarted by hand. A page
+  opened in a headless browser on each of the four without `missing_context`.
