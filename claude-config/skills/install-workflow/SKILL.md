@@ -48,14 +48,18 @@ Then fill `AGENTS.md`'s placeholders. Find what you can and ask only for the res
   installed, else `cargo test --workspace`, `cargo build --workspace`, `cargo run -p <crate>`. A `flake.nix`
   with a dev shell wraps them in `nix develop -c`. `package.json`: its `lint`, `test`, `build`, `dev` or `start`
   scripts through the lock file's package manager. A `Makefile` or `justfile`: its targets of those names.
-  `pyproject.toml`: the tools it configures (ruff, pytest). Run each found command once, if it is quick, to
+  `pyproject.toml`: the tools it configures (ruff, pytest). The lint, tests and build are written with
+  `workflow-lock --build` in front, and `--need <name>` before that for a suite that uses a shared resource; a command
+  of several steps goes in one `sh -c '...'`, or only its first step holds the lock. The run command takes no
+  `--build`. Run each found command once, if it is quick, to
   see it works; put a command you couldn't find or that failed to the user.
 - **What the lint and tests are for**: the source directories and build files you found.
 - **Known skips**: from a test run; if the tests couldn't run, say so in that line instead of claiming none.
 - **The code map**: `docs/code.md` if the repo has one; otherwise ask whether to start one or name another file.
 - **Shared resources**: ask whether anything can't be used by two sessions at once (a device, a database, a
-  fixed port, an integration environment). If so, its name, its lock (`workflow-lock` unless it has its own)
-  and the command that shows the user is using it. If not, delete the section.
+  fixed port, an integration environment). If so, its name, its lock (`workflow-lock --need <name>`)
+  and the command that shows the user is using it. Use the name in `~/.claude/workflow/resources.toml` if it is there
+  already; a new one is added to `workflow/resources.toml` as a change to the shared files (below). If not, delete the section.
 - **Project rules**: leave the section with the line "None yet." The rules come from incidents.
 
 Put the questions in one `AskUserQuestion` call where they fit (up to four), with what you found as the first

@@ -12,10 +12,10 @@ Briefs and the findings written into them are in `briefs/`: open ones there, fin
 
 | What | Command |
 | --- | --- |
-| Lint (before every commit) | `<command>` |
-| Tests | `<command>` |
-| Build | `<command>` |
-| Run | `<command>` |
+| Lint (before every commit) | `workflow-lock --build <command>` |
+| Tests | `workflow-lock --build <command>` |
+| Build | `workflow-lock --build <command>` |
+| Run (build first, as this one holds no lock) | `<command>` |
 
 The lint and tests are for changes to <list them: source directories, manifests, lock files, toolchain and
 build config>.
@@ -33,4 +33,5 @@ cost>." A rule that would hold in any repo goes to the shared `RULES.md` instead
 ## Shared resources (optional)
 
 <Keep this section if there is something two sessions can't use at once: name it, the lock it goes through
-(`workflow-lock` by default) and the command that shows whether the user is using it. Delete it otherwise.>
+(`workflow-lock --need <name>`, with the name registered in `~/.claude/workflow/resources.toml`) and the command
+that shows whether the user is using it. Delete it otherwise.>
