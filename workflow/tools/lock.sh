@@ -1,17 +1,298 @@
 #!/usr/bin/env bash
-# Runs a command holding the lock on a shared resource, waiting for it if another session or worktree has it.
-# The lock lives beside the main checkout's .git, so every worktree takes the same one. It is held on fd 9,
-# which the command's children inherit, so it stays taken while any of them lives.
-# Usage: workflow-lock <command> [args], from anywhere in the repo or one of its worktrees.
+# Runs a command holding the machine or a registered resource, waiting while another session has it.
+# The design and the reasons are in plans/locks.md of the claude repo.
 set -euo pipefail
-common=$(git rev-parse --path-format=absolute --git-common-dir)
-if [[ ${RESOURCE_LOCKED-} != 1 ]]; then
-    lock="$common/resource.lock"
-    exec 9>>"$lock"
-    if ! flock -n 9; then
-        echo "waiting for the lock ($lock)" >&2
-        flock 9
+
+usage() {
+    cat <<'EOF'
+Usage: workflow-lock [options] <command> [args]
+
+  --build        hold the machine, shared with other builds
+  --quiet        hold the machine alone
+  --load         hold the machine alone, in a systemd scope stopped after 3 minutes
+  --need <name>  hold a resource from ~/.claude/workflow/resources.toml; may be repeated and combined
+  --first        go before everyone else waiting for the --need resources; for runs the user starts by hand
+
+The lock ends with the command, and background processes the command leaves don't keep it.
+Without options the command holds its repo's own lock, kept for repos that still use it.
+EOF
+}
+
+die() {
+    echo "workflow-lock: $*" >&2
+    exit 2
+}
+
+# WORKFLOW_LOCKS lists what the callers hold, as <pid>:<start ticks>:<what>. An entry counts only while that
+# process lives: a daemon started under a lock keeps the variable after the lock is gone.
+start_ticks() {
+    local stat
+    { stat=$(<"/proc/$1/stat"); } 2>/dev/null || return 1
+    stat=${stat##*) }
+    # shellcheck disable=SC2086
+    set -- $stat
+    echo "${20}"
+}
+
+held_machine='' held_names=' ' held_entries=''
+for entry in ${WORKFLOW_LOCKS-}; do
+    IFS=: read -r pid ticks what <<<"$entry"
+    [[ $(start_ticks "$pid") == "$ticks" ]] || continue
+    held_entries+="$entry "
+    if [[ $what == machine ]]; then held_machine=1; else held_names+="$what "; fi
+done
+
+if [[ $# -gt 0 && $1 != -* ]]; then
+    # One repo's lock, beside the main checkout's .git so that every worktree takes the same one. It is held on
+    # fd 9, which the command's children inherit, so it stays taken while any of them lives.
+    if [[ ${RESOURCE_LOCKED-} != 1 ]]; then
+        [[ -z $held_entries ]] || die "the repo's lock can't be taken from inside another lock; take it outside"
+        common=$(git rev-parse --path-format=absolute --git-common-dir)
+        lock="$common/resource.lock"
+        exec 9>>"$lock"
+        if ! flock -n 9; then
+            echo "waiting for the lock ($lock)" >&2
+            flock 9
+        fi
+        export RESOURCE_LOCKED=1
     fi
-    export RESOURCE_LOCKED=1
+    exec "$@"
 fi
-exec "$@"
+
+mode='' first='' names=()
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --build | --quiet | --load)
+            [[ -z $mode || $mode == "${1#--}" ]] || die "--$mode and $1 can't be combined"
+            mode=${1#--}
+            ;;
+        --need)
+            [[ $# -gt 1 ]] || die "--need takes a name"
+            names+=("$2")
+            shift
+            ;;
+        --first) first=1 ;;
+        --help | -h)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*) die "unknown option $1 (see --help)" ;;
+        *) break ;;
+    esac
+    shift
+done
+[[ $# -gt 0 ]] || die "no command given (see --help)"
+[[ -n $mode || ${#names[@]} -gt 0 ]] || die "say what to hold: --build, --quiet, --load or --need <name>"
+[[ -z $first || ${#names[@]} -gt 0 ]] || die "--first goes with --need"
+
+resources=${WORKFLOW_RESOURCES:-$HOME/.claude/workflow/resources.toml}
+wanted=()
+for name in "${names[@]}"; do
+    [[ $name =~ ^[a-z0-9_-]+$ ]] && grep -qxE "\[$name\][[:space:]]*" "$resources" ||
+        die "'$name' isn't a registered resource; $resources has: $(
+            sed -nE 's/^\[([a-z0-9_-]+)\].*/\1/p' "$resources" | paste -sd ' '
+        )"
+    [[ $held_names == *" $name "* ]] || wanted+=("$name")
+done
+
+if [[ ${#wanted[@]} -gt 0 ]]; then
+    [[ -z $held_entries ]] ||
+        die "--need ${wanted[0]} can't be taken from inside another lock; take it in the outermost workflow-lock"
+    mapfile -t wanted < <(printf '%s\n' "${wanted[@]}" | LC_ALL=C sort -u)
+fi
+if [[ -n $held_machine ]]; then
+    [[ $mode != quiet && $mode != load ]] ||
+        die "--$mode can't be taken from inside a command that holds the machine; it could wait for its own parent"
+    mode=''
+fi
+
+# `tools` is the PATH prefix the package adds for this script. The command gets the caller's PATH back, since a
+# build script that watches PATH would otherwise rebuild whenever the lock is added or dropped.
+command_path=${PATH#"${tools-}:"}
+if [[ -z $mode && ${#wanted[@]} -eq 0 ]]; then
+    export PATH=$command_path
+    exec "$@"
+fi
+
+runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+[[ -d $runtime ]] || die "no runtime directory ($runtime)"
+dir=$runtime/workflow-locks
+mkdir -p "$dir"
+
+env_bin=$(command -v env) setpriv_bin=$(command -v setpriv)
+ticks=$(start_ticks $$)
+load_seconds=180
+if [[ $mode == load ]]; then
+    load_seconds=${WORKFLOW_LOCK_LOAD_SECONDS:-180}
+    [[ $load_seconds =~ ^[1-9][0-9]{0,2}$ && $load_seconds -le 180 ]] || die "a load runs for 1 to 180 seconds"
+    systemd_run=$(command -v systemd-run) || die "--load needs systemd-run"
+fi
+
+describe_self() {
+    local repo session common top
+    if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+        repo=$(basename "${common%/.git}")
+        top=$(git rev-parse --show-toplevel 2>/dev/null) || top=''
+        [[ -z $top || $top == "${common%/.git}" ]] || repo+=" (worktree $(basename "$top"))"
+    else
+        repo=$PWD
+    fi
+    session=$(jq -r '.name // empty' "$HOME/.claude/sessions/${CLAUDE_PID:-none}.json" 2>/dev/null) || session=''
+    session=${session:-${CLAUDE_CODE_SESSION_ID:-none}}
+    printf '%s\n' "$$" "$ticks" "$repo" "$session" "$(date '+%F %T')" "$(printf '%q ' "$@")"
+}
+description=$(describe_self "${mode:+--$mode}" "${wanted[@]/#/--need=}" "$@")
+
+holder_files=()
+record() {
+    holder_files+=("$dir/$1.$$.holder")
+    printf '%s\n' "$description" >"$dir/.$1.$$"
+    mv -f -- "$dir/.$1.$$" "$dir/$1.$$.holder"
+}
+forget() {
+    rm -f -- "$dir/$1.$$.holder"
+}
+
+show_holders() {
+    local file fields
+    for file in "$dir/$1".*.holder; do
+        { mapfile -t fields <"$file"; } 2>/dev/null || continue
+        [[ ${#fields[@]} -ge 6 ]] || continue
+        if [[ $(start_ticks "${fields[0]}") != "${fields[1]}" ]]; then
+            rm -f -- "$file"
+            continue
+        fi
+        echo "  $2 ${fields[2]}, session \"${fields[3]}\", pid ${fields[0]}, since ${fields[4]}: ${fields[5]:0:200}" >&2
+    done
+}
+
+child='' phase=waiting signalled=''
+# A terminal's Ctrl-C reaches the command as well, and a second SIGINT makes some programs quit without cleaning up.
+from_terminal() {
+    local stat
+    stat=$(</proc/$$/stat)
+    stat=${stat##*) }
+    # shellcheck disable=SC2086
+    set -- $stat
+    [[ $3 == "$6" ]]
+}
+on_signal() {
+    signalled=$1
+    if [[ $phase == waiting ]]; then
+        [[ -z $child ]] || kill -KILL "$child" 2>/dev/null || true
+        trap - "$1"
+        kill -s "$1" $$
+    elif [[ $1 == TERM && -n $scope ]]; then
+        systemctl --user stop --no-block "$scope" 2>/dev/null || kill -TERM "$child" 2>/dev/null || true
+    elif [[ $1 != INT && $1 != QUIT ]] || ! from_terminal; then
+        kill -s "$1" "$child" 2>/dev/null || true
+    fi
+}
+cleanup() {
+    [[ ${#holder_files[@]} -eq 0 ]] || rm -f -- "${holder_files[@]}"
+}
+trap cleanup EXIT
+for signal in HUP INT TERM QUIT; do
+    # shellcheck disable=SC2064
+    trap "on_signal $signal" "$signal"
+done
+
+# The waiting flock has every descriptor taken so far, so it must not outlive this process. It runs in the
+# background because bash handles a signal only after a foreground child ends.
+wait_lock() {
+    "$setpriv_bin" --pdeathsig KILL flock "$@" &
+    child=$!
+    wait "$child"
+    child=''
+}
+
+take() { # <lock> <fd> <what to call it> [flock options]
+    local lock=$1 fd=$2 label=$3
+    shift 3
+    flock -n "$@" "$fd" && return
+    if [[ -z $waiting_since ]]; then waiting_since=$SECONDS; fi
+    echo "workflow-lock: waiting for $label" >&2
+    show_holders "$lock" "held by"
+    if [[ $lock == *.gate ]]; then show_holders "${lock%.gate}.lock" "held by"; fi
+    wait_lock "$@" "$fd"
+}
+
+fds=() entries=$held_entries waiting_since=''
+take_name() {
+    local name=$1 gate_fd lock_fd first_fd
+    exec {lock_fd}>>"$dir/need-$name.lock" {first_fd}>>"$dir/need-$name.first"
+    if [[ -n $first ]]; then
+        take "need-$name.first" "$first_fd" "$name, behind another --first run"
+        record "need-$name.first"
+        take "need-$name.lock" "$lock_fd" "$name; this run goes next"
+        forget "need-$name.first"
+    else
+        exec {gate_fd}>>"$dir/need-$name.gate"
+        take "need-$name.gate" "$gate_fd" "$name"
+        record "need-$name.gate"
+        while :; do
+            take "need-$name.lock" "$lock_fd" "$name"
+            flock -n -s "$first_fd" && break
+            flock -u "$lock_fd"
+            take "need-$name.first" "$first_fd" "$name, behind a --first run" -s
+            flock -u "$first_fd"
+        done
+        forget "need-$name.gate"
+        exec {gate_fd}>&-
+    fi
+    exec {first_fd}>&-
+    record "need-$name.lock"
+    fds+=("$lock_fd")
+    entries+="$$:$ticks:$name "
+}
+
+for name in "${wanted[@]}"; do take_name "$name"; done
+if [[ -n $mode ]]; then
+    exec {gate_fd}>>"$dir/machine.gate" {machine_fd}>>"$dir/machine.lock"
+    take machine.gate "$gate_fd" "the machine"
+    record machine.gate
+    share=-x
+    [[ $mode != build ]] || share=-s
+    take machine.lock "$machine_fd" "the machine" "$share"
+    record machine.lock
+    forget machine.gate
+    exec {gate_fd}>&-
+    fds+=("$machine_fd")
+    entries+="$$:$ticks:machine "
+fi
+[[ -z $waiting_since ]] || echo "workflow-lock: started after waiting $((SECONDS - waiting_since)) s" >&2
+
+scope='' prefix=()
+if [[ $mode == load ]]; then
+    scope=workflow-load-$$-$ticks.scope
+    prefix=("$systemd_run" --user --scope --quiet --collect --unit="$scope"
+        -p "RuntimeMaxSec=$load_seconds" -p TimeoutStopSec=5 --)
+fi
+
+started=$SECONDS
+phase=running
+# Bash starts background jobs with SIGINT and SIGQUIT ignored and stdin on /dev/null, hence env and <&0.
+(
+    for fd in "${fds[@]}"; do exec {fd}>&-; done
+    export WORKFLOW_LOCKS=${entries% } PATH=$command_path
+    exec "$env_bin" --default-signal=INT,QUIT "$setpriv_bin" --pdeathsig TERM -- "${prefix[@]}" "$@"
+) <&0 &
+child=$!
+while :; do
+    signalled=''
+    status=0
+    wait "$child" || status=$?
+    [[ -n $signalled ]] || break
+done
+
+if [[ -n $scope ]]; then
+    systemctl --user stop "$scope" 2>/dev/null || true
+    if ((SECONDS - started >= load_seconds)); then
+        echo "workflow-lock: the load was stopped at its limit of $load_seconds s" >&2
+    fi
+fi
+exit "$status"
