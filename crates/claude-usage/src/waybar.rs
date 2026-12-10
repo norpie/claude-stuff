@@ -181,8 +181,18 @@ fn class_for(percent: f64, crosses: bool) -> &'static str {
     }
 }
 
-fn pct(v: f64) -> String {
-    format!("{}%", v.round() as i64)
+/// A share of a usage limit, to a tenth of a percent: `0%` for none, `<0.1%` for one that would
+/// round to `0.0%`.
+pub fn pct(v: f64) -> String {
+    if v <= 0.0 {
+        return "0%".to_string();
+    }
+    let tenths = format!("{v:.1}");
+    if tenths == "0.0" {
+        "<0.1%".to_string()
+    } else {
+        format!("{tenths}%")
+    }
 }
 
 fn escape(s: &str) -> String {
@@ -357,10 +367,9 @@ fn tooltip(state: &State, views: &[View], now: Timestamp, tz: &TimeZone, stale: 
                 elsewhere,
             } => {
                 lines.push(format!(
-                    "{name}: {} now, {} ± {} at reset",
+                    "{name}: {} now, {} ± {spread:.1} at reset",
                     pct(*current),
                     pct(*expected),
-                    spread.round() as i64
                 ));
                 match (crosses_at, upper_crosses_at) {
                     (Some(t), _) => lines.push(format!("  reaches 100% {}", long_time(*t, tz))),
@@ -375,7 +384,8 @@ fn tooltip(state: &State, views: &[View], now: Timestamp, tz: &TimeZone, stale: 
                         None => "stays under 100%".into(),
                     };
                     lines.push(format!(
-                        "  at the last 2 h's pace ({rate:.1}% an hour): {outcome}"
+                        "  at the last 2 h's pace ({} an hour): {outcome}",
+                        pct(*rate)
                     ));
                 }
                 if *elsewhere >= 0.5 {
@@ -386,8 +396,8 @@ fn tooltip(state: &State, views: &[View], now: Timestamp, tz: &TimeZone, stale: 
                 }
                 if *current < 100.0 {
                     lines.push(format!(
-                        "  budget {:.1}% a day to stay under 100%",
-                        daily_budget
+                        "  budget {} a day to stay under 100%",
+                        pct(*daily_budget)
                     ));
                 }
                 lines.push(format!("  resets {}", long_time(*resets_at, tz)));

@@ -31,7 +31,7 @@ fn classes(o: &Output) -> Vec<&str> {
 #[test]
 fn normal_shows_the_limit_with_the_highest_projection() {
     let o = utc("normal.json");
-    assert_eq!(o.text, format!("{GLYPH} Fable 55% → 82%"));
+    assert_eq!(o.text, format!("{GLYPH} Fable 55.0% → 81.6%"));
     assert_eq!(classes(&o), ["ok"]);
     assert_eq!(o.percentage, 82);
 }
@@ -40,18 +40,18 @@ fn normal_shows_the_limit_with_the_highest_projection() {
 fn the_tooltip_has_every_limit_the_breakdown_and_the_reading_time() {
     let o = utc("normal.json");
     let expected = "\
-<b>Weekly, all models</b>: 41% now, 62% ± 8 at reset
+<b>Weekly, all models</b>: 41.3% now, 62.4% ± 8.2 at reset
   stays under 100% at the expected pace
   budget 19.1% a day to stay under 100%
   resets Wed 2 Dec 22:59
-<b>Weekly, Fable</b>: 55% now, 82% ± 10 at reset
+<b>Weekly, Fable</b>: 55.0% now, 81.6% ± 10.4 at reset
   stays under 100% at the expected pace
   budget 14.6% a day to stay under 100%
   resets Wed 2 Dec 22:59
 
 By surface:
-  Claude Code: 37% of the weekly limit
-  Chats &amp; &lt;other&gt;: 4% of the weekly limit
+  Claude Code: 37.0% of the weekly limit
+  Chats &amp; &lt;other&gt;: 4.0% of the weekly limit
 
 Reading from Sun 29 Nov 19:55 (5 min ago)";
     assert_eq!(o.tooltip, expected);
@@ -71,14 +71,14 @@ fn times_are_shown_in_the_given_time_zone() {
 #[test]
 fn a_projection_from_90_to_100_is_a_warning() {
     let o = utc("warning.json");
-    assert_eq!(o.text, format!("{GLYPH} Fable 80% → 95%"));
+    assert_eq!(o.text, format!("{GLYPH} Fable 80.4% → 94.6%"));
     assert_eq!(classes(&o), ["warning"]);
 }
 
 #[test]
 fn a_projection_over_100_is_critical_and_says_when_it_crosses() {
     let o = utc("critical.json");
-    assert_eq!(o.text, format!("{GLYPH} Fable 85% → 132%"));
+    assert_eq!(o.text, format!("{GLYPH} Fable 85.0% → 131.7%"));
     assert_eq!(classes(&o), ["critical"]);
     assert_eq!(o.percentage, 100);
     assert!(
@@ -96,7 +96,7 @@ fn a_projection_over_100_is_critical_and_says_when_it_crosses() {
 #[test]
 fn a_blocked_limit_is_a_marker_beside_the_one_most_at_risk() {
     let o = utc("one-blocked.json");
-    assert_eq!(o.text, format!("{GLYPH} 79% → 133% · Fable blocked"));
+    assert_eq!(o.text, format!("{GLYPH} 79.5% → 132.8% · Fable blocked"));
     assert_eq!(classes(&o), ["critical", "partly-blocked"]);
     assert!(
         o.tooltip
@@ -118,7 +118,7 @@ fn with_every_limit_blocked_the_text_is_when_the_block_ends() {
 #[test]
 fn a_stale_status_is_marked_in_the_bar_and_explained_escaped() {
     let o = utc("stale.json");
-    assert_eq!(o.text, format!("{GLYPH} 43% → 70% {STALE_MARK}"));
+    assert_eq!(o.text, format!("{GLYPH} 43.0% → 70.0% {STALE_MARK}"));
     assert_eq!(classes(&o), ["ok", "stale"]);
     assert!(
         o.tooltip
@@ -171,11 +171,14 @@ fn a_v1_state_shows_the_current_percent_only() {
         "2026-11-29T19:58:00Z".parse().unwrap(),
         &TimeZone::UTC,
     );
-    assert_eq!(o.text, format!("{GLYPH} 79% · Fable blocked {STALE_MARK}"));
+    assert_eq!(
+        o.text,
+        format!("{GLYPH} 79.0% · Fable blocked {STALE_MARK}")
+    );
     assert_eq!(classes(&o), ["ok", "partly-blocked", "stale"]);
     assert_eq!(o.percentage, 79);
     assert!(o.tooltip.starts_with(
-        "<b>Weekly, all models</b>: 79% now, no forecast\n  resets Wed 2 Dec 22:59\n\
+        "<b>Weekly, all models</b>: 79.0% now, no forecast\n  resets Wed 2 Dec 22:59\n\
          <b>Weekly, Fable</b>: blocked until Wed 2 Dec 22:59\n"
     ));
 }
@@ -224,9 +227,9 @@ fn the_output_is_one_line_of_waybar_json() {
 #[test]
 fn the_tooltip_has_the_spread_crossing_and_the_current_pace() {
     let o = utc("pace.json");
-    assert_eq!(o.text, format!("{GLYPH} 82% → 98% · Fable blocked"));
+    assert_eq!(o.text, format!("{GLYPH} 82.1% → 97.6% · Fable blocked"));
     let expected = "\
-<b>Weekly, all models</b>: 82% now, 98% ± 9 at reset
+<b>Weekly, all models</b>: 82.1% now, 97.6% ± 8.6 at reset
   could reach 100% around Wed 2 Dec 15:00
   at the last 2 h's pace (2.9% an hour): 100% Mon 30 Nov 04:09
   budget 5.8% a day to stay under 100%
@@ -255,7 +258,7 @@ fn a_pace_that_does_not_cross_stays_under_100() {
     assert!(
         o.tooltip.contains(
             "  stays under 100% at the expected pace\n  \
-             at the last 2 h's pace (0.0% an hour): stays under 100%\n"
+             at the last 2 h's pace (<0.1% an hour): stays under 100%\n"
         ),
         "{}",
         o.tooltip
@@ -286,7 +289,7 @@ fn usage_elsewhere_gets_a_line_when_there_is_some() {
     assert!(
         o.tooltip.contains(
             "pace (2.9% an hour): 100% Mon 30 Nov 04:09\n  \
-             6% of it from elsewhere (claude.ai, other machines)\n"
+             6.2% of it from elsewhere (claude.ai, other machines)\n"
         ),
         "{}",
         o.tooltip
@@ -329,10 +332,10 @@ fn a_reset_this_window_is_noted_under_its_limit() {
         .unwrap();
     assert_eq!(
         lines[all + 4],
-        "  Fable reset used around Sun 29 Nov 18:02: 80% to 30%"
+        "  Fable reset used around Sun 29 Nov 18:02: 80.0% to 30.0%"
     );
     assert_eq!(
         lines[fable + 4],
-        "  weekly reset used around Sun 29 Nov 18:02: 100% to 0% (unclear which kind)"
+        "  weekly reset used around Sun 29 Nov 18:02: 100.0% to 0% (unclear which kind)"
     );
 }

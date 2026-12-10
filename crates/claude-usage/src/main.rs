@@ -174,8 +174,9 @@ fn print_snapshot(s: &Snapshot) {
             .unwrap_or_default();
         let active = if l.active { " active" } else { "" };
         println!(
-            "{:width$}  {:>3}%  {resets}{severity}{active}",
-            l.label, l.percent
+            "{:width$}  {:>6}  {resets}{severity}{active}",
+            l.label,
+            waybar::pct(l.percent)
         );
     }
     if let Some(b) = &s.breakdown {
@@ -186,9 +187,9 @@ fn print_snapshot(s: &Snapshot) {
         println!("breakdown{since}:");
         for r in &b.rows {
             let name = r.display_name.as_deref().unwrap_or(&r.key);
-            let pct = |v: Option<f64>| v.map(|v| format!("{v}%")).unwrap_or_else(|| "-".into());
+            let pct = |v: Option<f64>| v.map(waybar::pct).unwrap_or_else(|| "-".into());
             println!(
-                "  {name:12} {:>5} of usage, {:>5} of limit",
+                "  {name:12} {:>6} of usage, {:>6} of limit",
                 pct(r.percent),
                 pct(r.percent_of_limit)
             );
