@@ -12,7 +12,8 @@ use crate::protocol::{FolderCreated, FolderListing, StartInfo, StartOptions, Sta
 use super::{Shared, folders, now_ms, projects, short};
 
 pub const DEFAULT_MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
-pub const DEFAULT_TMUX_SESSION: &str = "claude-hub";
+/// The user's `tmux-session` picker hides sessions named `__ai_*__`.
+pub const DEFAULT_TMUX_SESSION: &str = "__ai_claude-hub__";
 pub const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(90);
 /// Starts kept for answering a repeated id.
 const KEPT: usize = 64;
@@ -253,7 +254,8 @@ pub fn shell_word(word: &str) -> Option<String> {
     Some(format!("'{word}'"))
 }
 
-/// The line typed into the new pane.
+/// The line typed into the new pane. The shell, and with it the pane, goes once claude ends well;
+/// after a failure it stays, so its output can be read.
 pub fn claude_line(
     cfg: &StartConfig,
     session_id: &str,
@@ -271,7 +273,7 @@ pub fn claude_line(
     }
     words.extend(cfg.claude_args.iter().map(String::as_str));
     let quoted: Option<Vec<String>> = words.into_iter().map(shell_word).collect();
-    Some(quoted?.join(" "))
+    Some(format!("{} && exit", quoted?.join(" ")))
 }
 
 pub(super) struct Tmux<'a> {
@@ -653,11 +655,13 @@ mod tests {
         };
         assert_eq!(
             claude_line(&cfg, "u-1", false, Some("haiku"), Some("worker")).as_deref(),
-            Some("claude --session-id u-1 --model haiku --agent worker --settings '{\"a\":1}'")
+            Some(
+                "claude --session-id u-1 --model haiku --agent worker --settings '{\"a\":1}' && exit"
+            )
         );
         assert_eq!(
             claude_line(&StartConfig::default(), "u-1", false, None, None).as_deref(),
-            Some("claude --session-id u-1")
+            Some("claude --session-id u-1 && exit")
         );
         let bad = StartConfig {
             claude_args: vec!["it's".into()],
@@ -666,7 +670,7 @@ mod tests {
         assert_eq!(claude_line(&bad, "u", false, None, None), None);
         assert_eq!(
             claude_line(&StartConfig::default(), "u-1", true, Some("opus"), None).as_deref(),
-            Some("claude --resume u-1 --model opus")
+            Some("claude --resume u-1 --model opus && exit")
         );
     }
 

@@ -1753,7 +1753,7 @@ async fn a_start_types_claude_into_a_new_pane_and_turns_ready_on_its_hello() {
             "has-session -t =hub-test".to_string(),
             format!("new-session -d -P -F #{{pane_id}} -s hub-test -c {dir} -n proj"),
             format!(
-                "send-keys -t %7 -l claude --session-id {session_id} --model haiku --settings '{{\"x\":false}}'"
+                "send-keys -t %7 -l claude --session-id {session_id} --model haiku --settings '{{\"x\":false}}' && exit"
             ),
             "send-keys -t %7 Enter".to_string(),
         ]

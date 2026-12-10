@@ -28,7 +28,7 @@ pub struct FileConfig {
     pub models: Vec<String>,
     /// The model of a start that names none; unset: claude's own default.
     pub default_model: Option<String>,
-    /// The tmux session started sessions go in (default `claude-hub`).
+    /// The tmux session started sessions go in (default `__ai_claude-hub__`).
     pub tmux_session: Option<String>,
     /// A tmux server socket (`tmux -S`); unset: the user's default server.
     pub tmux_socket: Option<String>,
@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(start.models, ["opus", "sonnet", "haiku"]);
         assert_eq!(
             (start.tmux_session.as_str(), start.tmux.as_str()),
-            ("claude-hub", "tmux")
+            ("__ai_claude-hub__", "tmux")
         );
         assert!(FileConfig::parse("lisen = 1").is_err());
 

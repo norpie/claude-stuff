@@ -95,7 +95,7 @@ in
       default = null;
       description = ''
         The tmux session (on the user's default tmux server) new sessions get a window in; made
-        when missing. Null: `claude-hub`.
+        when missing. Null: `__ai_claude-hub__`.
       '';
     };
 
