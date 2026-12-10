@@ -5,6 +5,11 @@ Role: worker. Branch: `worktree-<name>` from `main`. Files it may touch: `workfl
 `nix/home-manager-workflow.nix`, `nix/module-checks.nix`, `workflow/README.md`, `docs/code.md` (its lines on
 `workflow-lock`) and this brief. `RULES.md`, `AGENTS.md`, `plans/` and `STATUS.md` are the lead's.
 
+## Where it stands
+
+16:46: all three steps are done and checked on the branch; nothing is deployed. Left for the lead: the wait past 2
+minutes in a lead's own Bash call, the deploy, and the notes and commands that follow it.
+
 ## The symptom
 
 `workflow-lock` queues one repo's sessions only. What has to exist at the end is the command in `plans/locks.md`,
@@ -83,3 +88,25 @@ Built by the worker: one script and its test, and the rest is runs.
   environment names the subagent, so the holder file adds the worktree.
 - 16:13, stopping a background Bash call (TaskStop) sends SIGTERM, then SIGKILL between 1 and 2 seconds later.
 - 16:13, xr is the one other repo found using the form without options (`AGENTS.md`, `tools/record.py`).
+- 16:38, the test script passed 10 times in a row (3 to 4 s each) and passes in the nix build's sandbox. Seven faults
+  put into the script one at a time were each caught: no gate, a waiting `flock` outliving its parent, a command
+  outliving its killed holder, `--first` ignored, the command inheriting the lock, SIGINT left ignored, a stale
+  `WORKFLOW_LOCKS` believed.
+- 16:39, `--load` for real, two busy loops under `timeout`: stopped at a 3 s limit (exit 143), after a command that
+  left them running, and after SIGTERM followed by SIGKILL a second later. Each time no loop and no scope was left.
+- 16:40 to 16:44, a Bash call in a subagent waiting behind a 270 s quiet run. With the default timeout it moved to
+  the background at 120 s, went on waiting, ran its command and reported exit 3. With a 15 minute timeout it stayed
+  in the foreground for its 150 s wait. Nothing was cut off, so subagents don't need a higher default.
+- 16:45, `lock.sh --build nix develop -c cargo build -p claude-usage` with the real runtime directory: built, exit 0, no holder
+  file left.
+
+## Left open
+
+- If only the `workflow-lock` process of a `--load` run gets SIGKILL, with no SIGTERM before it, the lock is freed at
+  once but loops in the scope run on until the limit (3 minutes at most). Read from the code, not tried. A stopped
+  Bash call sends SIGTERM first, which is covered.
+- Two points the plan's Design doesn't spell out: the form without options is refused inside the new locks (a
+  build waiting for a repo's lock, and that lock's holder waiting to build behind a quiet run, would deadlock), and
+  `--quiet` or `--load` is allowed inside a command that holds only a named resource, since the machine comes last.
+- `--first` doesn't move a run ahead in the machine's queue: a title run started by hand with `--first --need gpu --build`
+  gets the card next, then waits its turn behind a waiting quiet run.
