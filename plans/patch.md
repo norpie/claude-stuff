@@ -66,3 +66,17 @@ stop "waiting on its own background work" notices from starting a lead turn.
   before and after (a Haiku subagent backgrounds `sleep 45` and ends its turn): unpatched, two lead turns (the
   waiting notice, then "done"); patched, one turn that carried both notices. Exit met but for the upkeep notes.
 - 2026-12-08 00:41 Upkeep notes in `nix/claude-code-patches/README.md`, code map entry; closed.
+- 2026-12-10 16:00 A third patch, `agent-window`: an agent definition's `autoCompactWindow` sets the agent's window
+  where Claude Code only let it lower the inherited one (which is why the 250k Opus window of 12-09 took the workers
+  to 217k too). `agentWindow` in the hub and self-compact mods follows the same rule. Checked with a stub API, the
+  session at 150000 and everything on Opus; `effectiveWindow` in the debug log, which is the window less 20k:
+
+  | Agent | Before | After |
+  | --- | --- | --- |
+  | definition 300000 | 130k | 280k |
+  | `general-purpose` under it | 130k | 280k |
+  | definition 100000 | 80k | 80k |
+  | `general-purpose`, no definition window | 130k | 130k |
+
+  Lower the lead's window in `claude-config/settings.json` only after the switch: on the old build it would lower
+  the agents' too, and the app would show them at 317k.
