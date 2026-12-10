@@ -234,3 +234,9 @@ The branch's TUI in a private tmux server, on the test hub, beside a session wit
   column shows the groups only when that column takes the list's place.
 
 Lint clean and 1186 tests passed on the coder's branch with steps 2 and 3 (01:53).
+
+### Step 4, the app's free part (02:00)
+
+b17cbdd: `SessionView.tasks` and `.crons`, and `ui/running.js` with its styles, which nothing loads yet. Lint clean, 1187
+tests and 19 Node tests passed on the coder's branch. The app has had no word for a lead waiting on its agents (it said
+`idle`), so `Running.state` gives `agents working` too, as the TUI does. Steps 1 to 3 are on `main` (45addd8).
