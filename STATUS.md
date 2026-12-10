@@ -1,10 +1,10 @@
-# Status (2026-12-10 17:32)
+# Status (2026-12-10 17:40)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- `locks` stage 2, tandem: scripts done and reviewed on branch `worktree-locks`; four title runs wait for the user's go, then it lands (`briefs/locks-s2.md`).
+- `locks` stage 3, the other repos: the lead is surveying tuidom, seer and the ky repos (`plans/locks.md`; stage 2 landed in tandem 12-10).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked (`plans/polish.md`).
 
@@ -16,7 +16,7 @@
 
 ## Milestones
 
-- `locks` one lock for the whole machine: active, stage 2 (`plans/locks.md`)
+- `locks` one lock for the whole machine: active, stage 3; its exit is met (`plans/locks.md`)
 - `land` the same landing steps in every repo: draft, after `locks` stage 1 (`plans/land.md`)
 - `polish` the app, TUI, notifications and usage window from use: active; items 1–39 done, the list empty until your next ones (`plans/polish.md`)
 - `usage` usage monitor: active; stages 4 and 9; stage 4: beats linear at +6 h and +24 h, not at reset (`plans/usage.md`)

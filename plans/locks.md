@@ -79,16 +79,16 @@ phone are used by one session at a time across repos, and everything else runs s
    - [x] `RULES.md` (`briefs/done/locks-rules.md`): one-off builds and tests take `--build`; deliberate load goes through `--load`, and a session
      slowed by another's load messages its lead. The file is at 178 of its 180 lines, so something is merged or cut.
 2. **Tandem.** Exit: the plan's exit.
-   - [ ] `gpu` registered; `run.sh`, `tools/gpu.sh` and `tools/queue.sh` take it through `workflow-lock`, with
+   - [x] `gpu` registered; `run.sh`, `tools/gpu.sh` and `tools/queue.sh` take it through `workflow-lock`, with
      `--first` for a run by hand. Waiting for a leftover wineserver stays in tandem's scripts. Switched while no
      title run or GPU test is going, since worktrees on older commits still take `gpu.lock`.
-   - [ ] `queue.sh add --quiet`, with the wait outside the run's time limit and the machine given back between runs.
-   - [ ] `AGENTS.md`'s builds and tests take `--build`, GPU tests inside `tools/gpu.sh`.
-   - [ ] `play.sh` pins builds to two cores and gives the cores back at the end.
-   - [ ] Tandem's `AGENTS.md` takes over the rule that left `RULES.md`: a tool that acts on the shared resource (a
+   - [x] `queue.sh add --quiet`, with the wait outside the run's time limit and the machine given back between runs.
+   - [x] `AGENTS.md`'s builds and tests take `--build`, GPU tests inside `tools/gpu.sh`.
+   - [x] `play.sh` pins builds to two cores and gives the cores back at the end.
+   - [x] Tandem's `AGENTS.md` takes over the rule that left `RULES.md`: a tool that acts on the shared resource (a
      profiler, a dump, a probe) gets a few runs with it and without before the queue or the lock uses it by
      default. (tandem: a default-on probe caused hours of hangs that were taken for the code's.)
-   - [ ] A timing series run with builds waiting in another repo; its `.busy` files show none beside it.
+   - [x] A timing series run with builds waiting in another repo; its `.busy` files show none beside it.
 3. **The other repos.** Exit: every active repo's command table uses the lock.
    - [ ] tuidom, seer and the ky repos; `postgres` registered and used by the suites that need it.
    - [ ] `/install-workflow` writes the lock into a new repo's commands.
@@ -108,3 +108,8 @@ phone are used by one session at a time across repos, and everything else runs s
 - 2026-12-10 16:58 Deployed on jupiter. The rules, this repo's commands and the Note20 switched over, with no other
   session running and the old phone lock free. `RULES.md`'s waiting rule now says that a lead's command moves to
   the background at its timeout, as the long wait showed. Stage 1 is done.
+- 2026-12-10 17:40 Stage 2 landed on tandem's `main` (tandem's `briefs/done/LOCKS.md`), and the plan's exit is met: three
+  `--quiet` title runs with full builds of this repo waiting, no compiler in any `.busy` file, and each build ran
+  between or after the runs, having waited 76 to 78 s. A run by hand takes only the card, not the machine; behind a
+  quiet run that has the card and waits for builds, it waits for both. One of the worker's checks stopped tandem's
+  real queue runner (found by name with `pgrep -f`); its queue was empty. It is left for the user to start again.
