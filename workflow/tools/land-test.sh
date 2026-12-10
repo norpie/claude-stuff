@@ -108,6 +108,32 @@ landed() { # <branch>
     [[ -z $(git -C "$repo" status --porcelain) ]] || fail "the main checkout isn't clean"
 }
 
+# Stand-ins for the harness's lock, which names the session's process, and for the transcript of agent x1.
+ticks=$(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$$/stat")
+lock_for_agent() { git -C "$repo" worktree lock --reason "claude agent agent-x1 (pid $$ start $ticks)" "$wt"; }
+transcript=$HOME/.claude/projects/-a-repo/a-session/subagents/agent-x1.jsonl
+mkdir -p "$(dirname "$transcript")"
+entry() { # <entry as JSON, without its timestamp> [date]
+    jq -c --arg at "$(date -u -d "${2-now}" +%FT%T.123Z)" '. + {timestamp: $at}' <<<"$1" >>"$transcript"
+}
+says_text() { entry '{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}'; }
+calls_tool() { entry '{"type":"assistant","message":{"stop_reason":"tool_use","content":[]}}'; }
+tool_result() { entry "{\"type\":\"user\",\"message\":{\"content\":[]},\"toolUseResult\":$1}" "${2-now}"; }
+notice() { # <task> <what it says>
+    local text="<task-notification>\\n<task-id>$1</task-id>\\n$2\\n</task-notification>"
+    entry "{\"type\":\"user\",\"origin\":{\"kind\":\"task-notification\"},\"message\":{\"content\":\"$text\"}}"
+}
+agent_ended() { # <what the case shows>: the branch lands although the lock is still there
+    exits 0 one
+    landed one
+    ok "$1"
+}
+new_agent() {
+    new_repo
+    lock_for_agent
+    : >"$transcript"
+}
+
 declare -A pid
 start() { # <name> <args...>
     local name=$1
@@ -157,11 +183,11 @@ refused 3 'uncommitted or untracked' one
 git -C "$wt" reset -q --hard
 ok "refusals: untracked, changed and staged files in the worktree"
 
-git worktree lock --reason "claude agent agent-x (pid $$ start $(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$$/stat"))" "$wt"
-refused 4 'locked: claude agent' one
-git worktree unlock "$wt"
 git worktree lock "$wt"
-refused 4 'locked' one
+refused 4 'locked: no reason given' one
+git worktree unlock "$wt"
+git worktree lock --reason "claude session (pid $$ start $ticks)" "$wt"
+refused 4 'locked: claude session' one
 git worktree unlock "$wt"
 mkdir "$wt/target"
 echo /target/ >>"$repo/.git/info/exclude"
@@ -172,7 +198,7 @@ eventually "the process is in the worktree" in_target
 refused 4 "process $sleeper " one
 kill "$sleeper"
 wait "$sleeper" 2>/dev/null || true
-ok "refusals: the harness's lock, another lock, a process in the worktree"
+ok "refusals: a lock that names no agent, and a process in the worktree"
 
 git checkout -q -b elsewhere
 refused 3 "isn't on main" one
@@ -186,10 +212,68 @@ git read-tree HEAD
 ok "refusals: the main checkout on another branch, detached, or with an old index"
 
 [[ $(checks) == 0 ]] || fail "a refusal ran the check"
-git worktree lock --reason "claude agent agent-x (pid $$ start 1)" "$wt"
+calls_tool
+git worktree lock --reason "claude agent agent-x1 (pid $$ start 1)" "$wt"
 exits 0 one
 landed one
 ok "a lock left over from an ended session doesn't count, and neither do ignored files"
+
+new_agent
+rm "$transcript"
+refused 4 'agent x1 counts as running: it has no transcript' one
+: >"$transcript"
+refused 4 'agent x1 is still working' one
+echo '{"type":"assistant","message":{"stop_reason":"end_tu' >"$transcript"
+refused 4 'agent x1 is still working' one
+: >"$transcript"
+tool_result '{"stdout":""}'
+refused 4 'agent x1 is still working' one
+calls_tool
+refused 4 'agent x1 is still working' one
+says_text
+agent_ended "an agent that works or has no transcript is refused, and one that ended lands under the harness's lock"
+
+new_agent
+says_text
+entry '{"type":"user","message":{"content":"one more thing"}}'
+refused 4 'agent x1 is still working' one
+says_text
+agent_ended "an agent resumed after it ended counts as working until it ends again"
+
+new_agent
+tool_result '{"backgroundTaskId":"b1"}'
+tool_result '{"isAsync":true,"agentId":"a1"}'
+says_text
+refused 4 'agent x1 is waiting on its own background work \(a1, b1\)' one
+notice b1 '<status>completed</status>'
+says_text
+refused 4 'agent x1 is waiting on its own background work \(a1\)' one
+entry '{"type":"attachment","attachment":{"origin":{"kind":"task-notification"},"prompt":"<task-id>a1</task-id> <status>failed</status>"}}'
+says_text
+agent_ended "an agent waits until its background tasks and its own agents have ended"
+
+new_agent
+tool_result '{"backgroundTaskId":"b1"}'
+tool_result '{"message":"stopped","task_id":"b1","task_type":"local_bash"}'
+says_text
+agent_ended "a task the agent stopped itself has ended"
+
+new_agent
+tool_result '{"taskId":"m1","timeoutMs":600000,"persistent":false}' '20 minutes ago'
+tool_result '{"taskId":"m2","timeoutMs":600000,"persistent":false}' '5 minutes ago'
+tool_result '{"taskId":"m3","timeoutMs":600000,"persistent":true}' '20 minutes ago'
+notice m2 '<event>a line</event>'
+says_text
+refused 4 'background work \(m2, m3\)' one
+notice m2 '<status>completed</status>'
+tool_result '{"task_id":"m3"}'
+says_text
+agent_ended "a monitor has ended once its timeout has passed, unless it is persistent"
+
+new_agent
+tool_result '{"stdout":"{\"toolUseResult\":{\"backgroundTaskId\":\"b9\"}} Command running in background with ID: ''b9"}'
+says_text
+agent_ended "a task quoted from another transcript isn't the agent's own"
 
 new_repo
 git rm -q scripts/check

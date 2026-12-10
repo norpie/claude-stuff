@@ -20,7 +20,7 @@ Exit codes:
   1         something unexpected, such as git failing
   2         usage, or something is missing: the branch, its worktree, scripts/check
   3         not clean: uncommitted files in the worktree, or the main checkout isn't as main has it
-  4         an agent or another process is still in the worktree
+  4         an agent or another process is still in the worktree, or the agent waits on its own background work
   5         the rebase conflicts
   6         scripts/check failed
   7         main moved twice during the check
@@ -195,18 +195,54 @@ find_worktree() { # <branch>; sets worktree, lock_reason and locked
     wait "$!"
 }
 
+# Says what an agent is doing, or returns 1 when its transcript shows that it has ended. The tasks it started and
+# stopped are read from the fields Claude Code records, since a transcript can quote another one's text. A task
+# stopped with TaskStop and a Monitor that reached its timeout get no notification with a final status.
+agent_busy() { # <agent id>
+    local transcript state
+    transcript=$(find "$HOME/.claude/projects" -path "*/subagents/agent-$1.jsonl" -printf '%T@ %p\n' 2>/dev/null |
+        sort -rn | sed -n '1s/^[^ ]* //p')
+    if [[ -z $transcript ]]; then
+        echo "agent $1 counts as running: it has no transcript under ~/.claude/projects"
+        return
+    fi
+    state=$(jq -nRr '
+        [inputs] | (.[-1] | fromjson? // null) as $last | map(fromjson?) as $entries
+        | [$entries[] | select(.type == "user") | (.timestamp // "") as $at | .toolUseResult | objects
+            | .backgroundTaskId, (select(.isAsync == true) | .agentId),
+                (select(.persistent == true or (.timeoutMs | type) != "number"
+                    or ($at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) + .timeoutMs / 1000 > now) | .taskId)
+            | strings] as $started
+        | [$entries[] | select(.type == "user") | .toolUseResult | objects | .task_id | strings] as $stopped
+        | [$entries[] | ., (.attachment | objects) | select(.origin.kind? == "task-notification")
+            | (.message.content?, .prompt?) | if type == "array" then .[] | .text? else . end | strings
+            | scan("<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)")
+            | .[0]] as $ended
+        | if $last.type != "assistant" or $last.message.stop_reason != "end_turn" then "working"
+          else "waiting " + ($started - $stopped - $ended | unique | join(", ")) end' "$transcript" 2>/dev/null) || state=''
+    case $state in
+        "waiting ") return 1 ;;
+        "waiting "*) echo "agent $1 is waiting on its own background work (${state#waiting })" ;;
+        working) echo "agent $1 is still working" ;;
+        *) echo "agent $1 counts as running: its transcript can't be read ($transcript)" ;;
+    esac
+}
+
 # Says who is in the worktree, or returns 1.
 occupant() {
-    local pattern='\(pid ([0-9]+) start ([0-9]+)\)' dir pid
+    local pattern='\(pid ([0-9]+) start ([0-9]+)\)' agent='^ claude agent agent-([a-z0-9]+) \(pid ' dir pid
     find_worktree "$branch"
     if [[ -z $worktree ]]; then
         echo "its worktree no longer has $branch checked out"
         return
     fi
     if [[ -n $locked ]]; then
-        # The harness's lock names its process, and outlives it when a session ends without cleaning up.
-        if ! [[ $lock_reason =~ $pattern ]] ||
-            [[ $(start_ticks "${BASH_REMATCH[1]}") == "${BASH_REMATCH[2]}" ]]; then
+        # The harness's lock names the session's process. It stays when the agent ends, and when the session does.
+        if [[ $lock_reason =~ $pattern && $(start_ticks "${BASH_REMATCH[1]}") != "${BASH_REMATCH[2]}" ]]; then
+            :
+        elif [[ $lock_reason =~ $agent ]]; then
+            if agent_busy "${BASH_REMATCH[1]}"; then return; fi
+        else
             echo "the worktree is locked:${lock_reason:- no reason given}"
             return
         fi
