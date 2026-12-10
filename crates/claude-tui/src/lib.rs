@@ -14,6 +14,7 @@ pub mod prompt_ui;
 pub mod queue_ui;
 pub mod render;
 pub mod requests;
+pub mod running_ui;
 pub mod session_ui;
 pub mod sessions;
 pub mod side_ui;

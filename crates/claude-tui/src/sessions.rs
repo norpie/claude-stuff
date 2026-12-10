@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::client::Update;
 use claude_hub::protocol::{
-    Action, Agent, ClientMsg, ContextInfo, Event, HistoryPage, Notification, NotificationKind,
-    OpenQuestion, QueueMark, QueueProject, Row, ServerMsg, SessionInfo, SpendInfo,
+    Action, Agent, BackgroundTask, ClientMsg, ContextInfo, CronJob, Event, HistoryPage,
+    Notification, NotificationKind, OpenQuestion, QueueMark, QueueProject, Row, ServerMsg,
+    SessionInfo, SpendInfo,
 };
 use claude_transcript::commands::{self, Commands};
 use claude_transcript::queue::{self, HubQueue, QueueSource, QueueView};
@@ -514,6 +515,18 @@ impl Sessions {
                 hub.connected,
             ),
         })
+    }
+
+    /// The session's background tasks and cron jobs; none for one that has ended, lost its mod or
+    /// whose hub isn't connected, since what it last said may be out of date.
+    pub fn running(&self, hub_id: &str, session_id: &str) -> (Vec<BackgroundTask>, Vec<CronJob>) {
+        let live = self.hubs.get(hub_id).is_some_and(|h| h.connected);
+        match self.session(hub_id, session_id) {
+            Some(s) if live && s.info.connected && s.info.ended.is_none() => {
+                (s.info.tasks.clone(), s.info.crons.clone())
+            }
+            _ => (Vec::new(), Vec::new()),
+        }
     }
 
     /// The session's own conversation first, then every agent (ended ones too) under its parent,
@@ -1508,6 +1521,51 @@ mod tests {
         assert_eq!(head.name.as_deref(), Some("Fix the board"));
         assert_eq!(head.state, State::Idle);
         assert!(s.head(HUB, "other").is_none());
+    }
+
+    #[test]
+    fn running_gives_the_lists_only_while_the_session_is_live() {
+        let task = BackgroundTask {
+            id: "b1".into(),
+            kind: "shell".into(),
+            description: "sleep".into(),
+            command: None,
+            started_ms: None,
+        };
+        let mut s = connected();
+        s.apply(HUB, &snapshot(vec![], vec![]));
+        assert_eq!(s.running(HUB, SESSION), (vec![], vec![]));
+        let update = |f: &dyn Fn(&mut SessionInfo)| {
+            let mut i = info(SESSION);
+            i.tasks = vec![task.clone()];
+            f(&mut i);
+            event(Event::SessionUpdated(i))
+        };
+        s.apply(HUB, &update(&|_| {}));
+        assert_eq!(s.running(HUB, SESSION).0, std::slice::from_ref(&task));
+        assert_eq!(s.head(HUB, SESSION).unwrap().state, State::Tasks);
+        s.apply(HUB, &update(&|i| i.connected = false));
+        assert!(s.running(HUB, SESSION).0.is_empty());
+        s.apply(
+            HUB,
+            &update(&|i| {
+                i.ended = Some(Ended {
+                    reason: None,
+                    at_ms: 1,
+                })
+            }),
+        );
+        assert!(s.running(HUB, SESSION).0.is_empty());
+        s.apply(HUB, &update(&|_| {}));
+        s.apply(
+            HUB,
+            &Update::Disconnected {
+                error: "x".into(),
+                retry_in: Duration::from_secs(1),
+            },
+        );
+        assert!(s.running(HUB, SESSION).0.is_empty());
+        assert!(s.running(HUB, "other").0.is_empty());
     }
 
     fn welcome(run: &str) -> Update {

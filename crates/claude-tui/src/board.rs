@@ -63,6 +63,8 @@ pub enum State {
     Busy,
     /// The session's own turn is idle but an agent is running.
     Agents,
+    /// The session's turn and agents are idle but a background task is still running.
+    Tasks,
     Idle,
 }
 
@@ -222,7 +224,12 @@ impl Board {
         by_activity(
             rows,
             |(_, row)| row.project.as_str(),
-            |(_, row)| matches!(row.state, State::Busy | State::Waiting | State::Agents),
+            |(_, row)| {
+                matches!(
+                    row.state,
+                    State::Busy | State::Waiting | State::Agents | State::Tasks
+                )
+            },
             |(active, _)| *active,
         )
         .into_iter()
@@ -382,6 +389,8 @@ pub(crate) fn state_of(
         State::Busy
     } else if agents_busy {
         State::Agents
+    } else if !info.tasks.is_empty() {
+        State::Tasks
     } else {
         State::Idle
     }
@@ -704,6 +713,68 @@ mod tests {
         assert!(board.rows()[0].agents[0].busy);
         board.apply(HUB, &turn(Some("a1"), false), 1);
         assert_eq!(states(&board), [State::Idle]);
+    }
+
+    fn a_task() -> claude_hub::protocol::BackgroundTask {
+        claude_hub::protocol::BackgroundTask {
+            id: "b1".into(),
+            kind: "shell".into(),
+            description: "sleep".into(),
+            command: None,
+            started_ms: None,
+        }
+    }
+
+    #[test]
+    fn tasks_rank_after_busy_waiting_and_agents_and_before_idle() {
+        let state_with = |f: &dyn Fn(&mut SessionInfo)| {
+            let mut i = info("s1");
+            i.tasks = vec![a_task()];
+            f(&mut i);
+            state_of(&i, false, false, true)
+        };
+        assert_eq!(state_with(&|_| {}), State::Tasks);
+        assert_eq!(state_with(&|i| i.busy = true), State::Busy);
+        assert_eq!(state_of(&info("s1"), false, false, true), State::Idle);
+        let mut i = info("s1");
+        i.tasks = vec![a_task()];
+        assert_eq!(state_of(&i, true, false, true), State::Waiting);
+        assert_eq!(state_of(&i, false, true, true), State::Agents);
+        // Crons alone leave it idle.
+        let mut i = info("s1");
+        i.crons = vec![claude_hub::protocol::CronJob {
+            id: "c1".into(),
+            cron: "* * * * *".into(),
+            human: String::new(),
+            prompt: String::new(),
+            recurring: true,
+            next_ms: None,
+        }];
+        assert_eq!(state_of(&i, false, false, true), State::Idle);
+        // Ended, disconnected or stale never shows it, whatever the lists say.
+        let ended = state_with(&|i| {
+            i.ended = Some(claude_hub::protocol::Ended {
+                reason: None,
+                at_ms: 1,
+            })
+        });
+        assert_eq!(ended, State::Ended);
+        assert_eq!(state_with(&|i| i.connected = false), State::Away);
+        let mut i = info("s1");
+        i.tasks = vec![a_task()];
+        assert_eq!(state_of(&i, false, false, false), State::Stale);
+    }
+
+    #[test]
+    fn a_session_with_tasks_sorts_with_the_running_ones() {
+        let mut with = info("with");
+        with.tasks = vec![a_task()];
+        with.last_hello_ms = 1;
+        let mut idle = info("idle");
+        idle.last_hello_ms = 9;
+        let board = live(vec![state(idle), state(with)]);
+        let order: Vec<_> = board.rows().iter().map(|r| r.session_id.clone()).collect();
+        assert_eq!(order, ["with", "idle"]);
     }
 
     #[test]

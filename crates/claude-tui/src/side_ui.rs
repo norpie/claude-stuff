@@ -194,7 +194,7 @@ pub fn mark_of(row: &SessionRow) -> Mark {
         State::Stale | State::Away | State::Ended => Mark::Ring,
         State::Waiting => Mark::Dot("--warning"),
         State::Busy => Mark::Spinner,
-        State::Agents => Mark::AgentSpinner,
+        State::Agents | State::Tasks => Mark::AgentSpinner,
         State::Idle => Mark::Dot("--muted-foreground"),
     }
 }
@@ -839,6 +839,10 @@ mod tests {
         assert_eq!(mark_of(&row("h", "a", "p", State::Busy)), Mark::Spinner);
         assert_eq!(
             mark_of(&row("h", "a", "p", State::Agents)),
+            Mark::AgentSpinner
+        );
+        assert_eq!(
+            mark_of(&row("h", "a", "p", State::Tasks)),
             Mark::AgentSpinner
         );
         assert_eq!(

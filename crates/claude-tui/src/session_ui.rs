@@ -36,6 +36,7 @@ use crate::hubs::{self, Links, SharedSessions};
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
+use crate::running_ui::{Line, running_lines, scheduled_lines};
 use crate::sessions::{Head, TreeRow};
 use crate::side_ui::Side;
 use crate::slash_menu::{items_for, query_of};
@@ -48,6 +49,9 @@ const MAIN: &str = "main";
 
 /// The width of the right column (the session's info and agent tree), padding included.
 pub const RIGHT: u16 = 34;
+/// Rows the agents' tree keeps when the running and scheduled groups are shown: its heading and
+/// four rows.
+const TREE_MIN: u16 = 5;
 
 /// The room in the right column for a tree row, which its padding takes four cells from.
 pub const TREE_WIDTH: usize = RIGHT as usize - 4;
@@ -1036,6 +1040,23 @@ impl Session {
         (keep(context), keep(plan))
     }
 
+    /// The lines of the `Running` and `Scheduled` groups; the same for the session's own
+    /// conversation and its agents, since the tasks belong to the session.
+    fn running_groups(&self) -> (Vec<Line>, Vec<Line>) {
+        self.sessions.revision().get();
+        let Some(t) = self.open.get() else {
+            return (Vec::new(), Vec::new());
+        };
+        let (tasks, crons) = self.sessions.read(|s| s.running(&t.hub_id, &t.session_id));
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        (
+            running_lines(&tasks, &self.tz, now_ms),
+            scheduled_lines(&crons, &self.tz, now_ms),
+        )
+    }
+
     /// Whether the session waits on the user.
     fn main_waiting(&self) -> bool {
         self.sessions.revision().get();
@@ -1491,6 +1512,10 @@ impl Session {
             let this = this.clone();
             derived(move || this.figure_lines())
         };
+        let running = {
+            let this = this.clone();
+            derived(move || this.running_groups())
+        };
         let agents = {
             let this = this.clone();
             derived(move || this.agent_nodes())
@@ -1713,8 +1738,26 @@ impl Session {
                             },
                         }
                     },
+                    if running.with(|r| !r.0.is_empty()) {
+                        box {
+                            style: running_group(),
+                            text("Running") { style: bold() },
+                            each i, line in running.with(|r| r.0.clone()) key = format!("{i}:{}", line.text) {
+                                { running_line(line.clone()) }
+                            },
+                        }
+                    },
+                    if running.with(|r| !r.1.is_empty()) {
+                        box {
+                            style: running_group(),
+                            text("Scheduled") { style: bold() },
+                            each i, line in running.with(|r| r.1.clone()) key = format!("{i}:{}", line.text) {
+                                { running_line(line.clone()) }
+                            },
+                        }
+                    },
                     box {
-                        style: sidebar_tree(),
+                        style: sidebar_tree(running.with(|r| !r.0.is_empty() || !r.1.is_empty())),
                         text("Agents") { style: bold() },
                         box {
                             ref: tree_wrap,
@@ -2215,9 +2258,32 @@ fn group() -> Style {
     style
 }
 
-fn sidebar_tree() -> Style {
+/// A group that gives way to the agents' tree on a short terminal, from its end.
+fn running_group() -> Style {
+    let mut style = Style::new();
+    style.flex_shrink(1.0);
+    style.min_height(Length::Cells(0));
+    style.flex_direction(FlexDirection::Column);
+    style.overflow(Overflow::Clip);
+    style
+}
+
+fn running_line(line: Line) -> View {
+    if line.muted {
+        view! { Label { text: line.text.clone(), tone: LabelTone::Muted } }
+    } else {
+        view! { text(line.text.clone()) }
+    }
+}
+
+/// The agents' tree. With the running and scheduled groups above it, the tree keeps its heading
+/// and a few rows, and the groups are clipped to leave them.
+fn sidebar_tree(groups_above: bool) -> Style {
     let mut style = grow();
     style.flex_direction(FlexDirection::Column);
+    if groups_above {
+        style.min_height(Length::Cells(TREE_MIN));
+    }
     style
 }
 
