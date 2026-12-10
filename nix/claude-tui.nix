@@ -5,19 +5,17 @@
   git,
 }:
 
-let
-  root = ../.;
-in
 rustPlatform.buildRustPackage {
   pname = "claude-tui";
   version = (lib.importTOML ../crates/claude-tui/Cargo.toml).package.version;
 
-  src = lib.fileset.toSource {
-    inherit root;
-    fileset = lib.fileset.unions [
-      ../Cargo.toml
-      ../Cargo.lock
-      ../crates
+  src = import ./workspace-src.nix {
+    inherit lib;
+    crates = [
+      "claude-tui"
+      "claude-hub"
+      "claude-transcript"
+      "claude-usage"
     ];
   };
 

@@ -19,7 +19,6 @@
 }:
 
 let
-  root = ../.;
   # The window app (Tauri on webkitgtk) is built on Linux only; elsewhere the package is the daemon alone.
   withApp = stdenv.hostPlatform.isLinux;
   crates = [ "claude-usage" ] ++ lib.optional withApp "claude-usage-app";
@@ -32,14 +31,7 @@ rustPlatform.buildRustPackage {
   pname = "claude-usage";
   version = (lib.importTOML ../crates/claude-usage/Cargo.toml).package.version;
 
-  src = lib.fileset.toSource {
-    inherit root;
-    fileset = lib.fileset.unions [
-      ../Cargo.toml
-      ../Cargo.lock
-      ../crates
-    ];
-  };
+  src = import ./workspace-src.nix { inherit lib crates; };
 
   cargoLock = import ./cargo-lock.nix;
 
