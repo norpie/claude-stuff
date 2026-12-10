@@ -1,4 +1,4 @@
-# Status (2026-12-10 18:48)
+# Status (2026-12-10 21:41)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
@@ -6,7 +6,7 @@
 
 - No agent runs. `land` stage 4 landed in all 11 repos (`plans/land.md`, log).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
-- `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked (`plans/polish.md`).
+- `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked; 40 landed, not deployed (`plans/polish.md`).
 
 ## Next
 
@@ -20,6 +20,6 @@
 
 - `locks` one lock for the whole machine: active; its exit is met, the week's count is left (`plans/locks.md`)
 - `land` the same landing steps in every repo: active; only ky-legal's `scripts/up` run is left, after 01:18 on 12-12 (`plans/land.md`)
-- `polish` the app, TUI, notifications and usage window from use: active; items 1–39 done, the list empty until your next ones (`plans/polish.md`)
+- `polish` the app, TUI, notifications and usage window from use: active; items 1–40 done, the list empty until your next ones (`plans/polish.md`)
 - `usage` usage monitor: active; stages 4 and 9; stage 4: beats linear at +6 h and +24 h, not at reset (`plans/usage.md`)
 - `dictation` closed 12-10; `tui`, `notify2`, `global`, `desktop` closed 12-09; `patch`, `queue` closed 12-08; `git`, `spend` closed 12-06; `hub`, `app` closed 12-03; `notify` closed 11-30; `setup` closed 11-29
