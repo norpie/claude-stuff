@@ -18,7 +18,7 @@ use crate::protocol::{
     GitFile, GitLogPage, GitRefKind, GitStatusInfo, HistoryPage, HubInfo, Notification,
     OpenQuestion, ProjectList, ProjectSessions, PromptImage, Question, QuestionOutcome, QueueItem,
     QueueKind, QueueMark, ServerMsg, SessionInfo, SessionState, SlashCommandList, SpendInfo,
-    StartInfo, StartOptions, StartStatus, ToolImageRef, UsageInfo,
+    StartInfo, StartOptions, StartStatus, ToolImageRef, UsageInfo, pct,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -158,20 +158,6 @@ fn agent_summary(agent: &Agent) -> String {
         out.push_str(&format!("  {}", spend_text(spend)));
     }
     out
-}
-
-/// A share of a usage limit, to a tenth of a percent: `0%` for none, `<0.1%` for one that would
-/// round to `0.0%`.
-pub fn pct(v: f64) -> String {
-    if v <= 0.0 {
-        return "0%".to_string();
-    }
-    let tenths = format!("{v:.1}");
-    if tenths == "0.0" {
-        "<0.1%".to_string()
-    } else {
-        format!("{tenths}%")
-    }
 }
 
 /// `spend <total> (own <own>)`, then each scoped limit's the same way.

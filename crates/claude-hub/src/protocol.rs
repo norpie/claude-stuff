@@ -1641,6 +1641,20 @@ pub enum Event {
     },
 }
 
+/// A share of a usage limit, to a tenth of a percent: `0%` for none, `<0.1%` for one that would
+/// round to `0.0%`.
+pub fn pct(v: f64) -> String {
+    if v <= 0.0 {
+        return "0%".to_string();
+    }
+    let tenths = format!("{v:.1}");
+    if tenths == "0.0" {
+        "<0.1%".to_string()
+    } else {
+        format!("{tenths}%")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

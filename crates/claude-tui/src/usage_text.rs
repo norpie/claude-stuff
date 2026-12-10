@@ -2,8 +2,8 @@
 //! in `UsageInfo.view`), the hubs' roles, and the figures of a session's spend and context.
 //! The words follow the app's usage page.
 
+pub use claude_hub::protocol::pct;
 use claude_hub::protocol::{ContextInfo, Spend};
-pub use claude_hub::watch::pct;
 use claude_transcript::usage::{Role, Shown, UsageEntry};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
