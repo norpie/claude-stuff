@@ -30,7 +30,9 @@ phone are used by one session at a time across repos, and everything else runs s
 5. **Named resources are registered in one list (user, 2026-12-10)**, `workflow/resources.toml`, which every repo
    sees through `~/.claude/workflow`. An unregistered name is refused, since a misspelt one would be a second lock.
 6. **Postgres suites run one at a time across repos (user, 2026-12-10)**; allow more if the waits get long.
-7. **Out of scope (user, 2026-12-10)**: a cap on ordinary builds, Postgres's connection limits and old schemas, and
+7. **Tandem's graphics card is a named resource like the phone (user, 2026-12-10)**, `gpu`, in place of its own
+   `gpu.lock`.
+8. **Out of scope (user, 2026-12-10)**: a cap on ordinary builds, Postgres's connection limits and old schemas, and
    disk space.
 
 ## Design
@@ -41,12 +43,14 @@ phone are used by one session at a time across repos, and everything else runs s
 | `workflow-lock --quiet <command>` | The machine, alone |
 | `workflow-lock --load <command>` | The machine, alone, in a systemd scope stopped after 3 minutes |
 | `workflow-lock --need <name> <command>` | A registered resource; combines with the others |
+| `workflow-lock --first --need <name> <command>` | The same, going before everyone else who waits for it |
 
 - Locks are in `$XDG_RUNTIME_DIR/workflow-locks/`, so they hold for one machine. A phone reached from mars and
   jupiter at once isn't protected.
 - Once a quiet or load run waits, no new build starts (a second lock that each build passes through first).
-- Named resources are taken first, in name order, and the machine last. Tandem's GPU lock counts as a named one:
-  taking the machine and then the card would deadlock with a GPU test that holds the card and waits for the machine.
+- Named resources are taken first, in name order, and the machine last. Taken the other way round, a timing run
+  holding the machine would deadlock with a GPU test that holds the card and waits for the machine.
+- `--first` is for runs the user starts by hand, as tandem's `gpu.next` does now (user, 2026-11-30).
 - A command inside one that already holds the machine doesn't wait for it again. Asking for `--quiet`, `--load` or
   a new `--need` from inside is refused, as it could wait for its own parent.
 - The lock ends with the command. Background processes it leaves (an adb server, a Gradle daemon) don't inherit
@@ -58,7 +62,7 @@ phone are used by one session at a time across repos, and everything else runs s
 
 1. **The lock, in this repo.** Exit: the checks below pass for real from the branch, and after the user's deploy
    this repo's commands use it.
-   - [ ] `--build`, `--quiet`, `--load`, `--need`, the holder file and `resources.toml` with `note20`. The form
+   - [ ] `--build`, `--quiet`, `--load`, `--need`, `--first`, the holder file and `resources.toml` with `note20`. The form
      without options stays until no repo uses it.
    - [ ] Checked: a waiting quiet run goes before new builds; nested commands don't deadlock; the refusals; exit
      codes and signals pass through; a killed holder frees the lock.
@@ -72,8 +76,10 @@ phone are used by one session at a time across repos, and everything else runs s
    - [ ] `RULES.md`: one-off builds and tests take `--build`; deliberate load goes through `--load`, and a session
      slowed by another's load messages its lead. The file is at 178 of its 180 lines, so something is merged or cut.
 2. **Tandem.** Exit: the plan's exit.
-   - [ ] `queue.sh add --quiet`, taken after the GPU lock, with the wait outside the run's time limit and the
-     machine given back between runs.
+   - [ ] `gpu` registered; `run.sh`, `tools/gpu.sh` and `tools/queue.sh` take it through `workflow-lock`, with
+     `--first` for a run by hand. Waiting for a leftover wineserver stays in tandem's scripts. Switched while no
+     title run or GPU test is going, since worktrees on older commits still take `gpu.lock`.
+   - [ ] `queue.sh add --quiet`, with the wait outside the run's time limit and the machine given back between runs.
    - [ ] `AGENTS.md`'s builds and tests take `--build`, GPU tests inside `tools/gpu.sh`.
    - [ ] `play.sh` pins builds to two cores and gives the cores back at the end.
    - [ ] A timing series run with builds waiting in another repo; its `.busy` files show none beside it.

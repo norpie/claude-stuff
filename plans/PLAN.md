@@ -249,7 +249,7 @@ starts a lead turn. Stages in `patch.md`.
 Timing runs and stress tests get the machine to themselves, and shared things such as the test phone and Postgres
 are used by one session at a time across repos, through `workflow-lock`. Stages in `locks.md`.
 
-- State: draft (waits on the user's go)
+- State: active
 - Needs: `global`
 - Optional: none
 - Exit: a tandem timing series runs while other repos have builds to do, with no build beside any of its runs, and
