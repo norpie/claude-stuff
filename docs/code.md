@@ -263,6 +263,9 @@
     model loaded while recording and kept 2 minutes). `ui/dictation.js` the shared state and where the text
     goes (`tests/dictation.test.mjs`); the Dictation card in `settings.js` and the composer's mic button in
     `transcript.js`.
+  - `ui/running.js`: `Running`, with `state` (the word for an idle lead with work going), `strip` (the header's line) and
+    `groups` (the Running and Scheduled cards on the agents screen); `running.css` is its look. `SessionView.tasks` and
+    `.crons` (`CronView`) in `board.rs` are empty unless the hub is reachable and the session live.
   - `ui/percent.js`: `fmtPct`, the one format of usage percents. `ui/enter.js`: what Enter does in the composer;
     `gen/android/.../HardwareEnter.kt` notes a physical keyboard's Enter for it.
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:

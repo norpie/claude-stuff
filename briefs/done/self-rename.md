@@ -30,7 +30,7 @@ Nothing yet.
   session's). Its description says when to use it, in a sentence, as it is in every session's context.
 - The new name shows in Claude Code and in the transcript's `custom-title`, checked in a real test session of your own
   with a temporary config, never the user's sessions or tmux.
-- `context` gives an agent the point where it really compacts. The worker on `briefs/session-running.md` is finding the
+- `context` gives an agent the point where it really compacts. The worker on `briefs/done/session-running.md` is finding the
   rule in Claude Code's code for the hub's mod; the lead passes it on. Do the rename first.
 - The plugin's version goes up. The lead writes the rule for leads in `workflow/LEAD.md`.
 

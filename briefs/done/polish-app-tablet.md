@@ -6,7 +6,7 @@ callers, `style.css`) and its tests, `crates/claude-usage-app/ui/`, `crates/clau
 it for percents, `crates/claude-usage/src/waybar.rs` and `main.rs`, the percent texts in
 `crates/claude-hub/src/watch.rs`, their tests, this brief.
 
-Another worker (`briefs/session-running.md`) changes the hub's mod, protocol and TUI now and adds to the app's
+Another worker (`briefs/done/session-running.md`) changes the hub's mod, protocol and TUI now and adds to the app's
 session screens once this lands, so keep app edits outside those three items small.
 
 ## Where it stands

@@ -10,7 +10,7 @@ when that branch has landed; rebase onto `main` then.
 
 ## The symptom
 
-- **32. Agents' context bars have the wrong maximum.** `briefs/session-running/context-tablet.jpg`: an Opus worker
+- **32. Agents' context bars have the wrong maximum.** `briefs/done/session-running/context-tablet.jpg`: an Opus worker
   at `303k / 217k`, a Sonnet coder at `78.8k / 317k`.
 - **34. The session screen doesn't say whether the lead still has something running.** A lead that has ended its
   turn reads `idle`, though it may be waiting on a background command, a monitor or agents. The user wants to see
