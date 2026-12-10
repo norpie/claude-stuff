@@ -36,4 +36,21 @@ Nothing yet.
 
 ## Steps
 
+1. **The `rename` tool**: `plugins/self-compact/hooks/register.ts`, `.claude-plugin/plugin.json` (version,
+   description), `.claude-plugin/marketplace.json` (description). `rename` takes `name`: whitespace and control
+   characters become single spaces, cut to 60 characters, refused when nothing visible is left, refused for a
+   call with an `agentId`. The name is held and `/rename <name>` run through `$.command.run` at the main
+   `turn.complete`, not awaited: queued mid-turn it would sit in the prompt queue, where Esc hands it to the
+   input box. The last call in a turn wins, and an interrupted turn still renames.
+2. **Live check** (no repo files but this brief; scripts in `/tmp/selfrename/`): Claude Code in a tmux server of
+   its own, `CLAUDE_CONFIG_DIR` a scratch folder, the model replaced by a local stub of the Messages API with
+   scripted tool calls, so no login is copied and no usage spent. Check: the title in the TUI and the
+   `custom-title` row; no request sent after the turn's last one; a second turn works and what it's sent; a
+   rename in the middle of a turn with steps after it; rename with compact in one turn; an interrupted turn; empty,
+   multi-line and overlong names; a subagent's call; `claude -p`.
+3. **The `context` fix**: `register.ts`, with the rule the lead passes on. Check: a subagent whose definition sets
+   `autoCompactWindow` calls `context`.
+
+Two steps write code and the rest is runs, so the work stays with me rather than a coder.
+
 ## Findings
