@@ -7,8 +7,8 @@ Role: worker. Branch: `worktree-<name>` from `main`. Files it may touch: `workfl
 
 ## Where it stands
 
-16:46: all three steps are done and checked on the branch; nothing is deployed. Left for the lead: the wait past 2
-minutes in a lead's own Bash call, the deploy, and the notes and commands that follow it.
+Done and landed on 2026-12-10 (16:48). What follows the user's deploy is in `plans/locks.md`, stage 1, and
+`briefs/locks-rules.md`.
 
 ## The symptom
 

@@ -56,18 +56,21 @@ phone are used by one session at a time across repos, and everything else runs s
 - The lock ends with the command. Background processes it leaves (an adb server, a Gradle daemon) don't inherit
   it, so a script waits for its own background work.
 - A file beside each lock gives the holder's repo, session, command and start time, and a waiting command prints it.
+- The form without options is refused inside the new locks: a build waiting for its repo's lock, whose holder waits
+  to build behind a quiet run, would deadlock. `--quiet` and `--load` are allowed inside a command that holds only
+  a named resource, since the machine comes last.
 - A long-running program (an app, a server) is built under `--build` and started outside it.
 
 ## Stages
 
 1. **The lock, in this repo.** Exit: the checks below pass for real from the branch, and after the user's deploy
    this repo's commands use it.
-   - [ ] `--build`, `--quiet`, `--load`, `--need`, `--first`, the holder file and `resources.toml` with `note20`. The form
+   - [x] `--build`, `--quiet`, `--load`, `--need`, `--first`, the holder file and `resources.toml` with `note20`. The form
      without options stays until no repo uses it.
-   - [ ] Checked: a waiting quiet run goes before new builds; nested commands don't deadlock; the refusals; exit
+   - [x] Checked: a waiting quiet run goes before new builds; nested commands don't deadlock; the refusals; exit
      codes and signals pass through; a killed holder frees the lock.
-   - [ ] Checked: a load run of busy loops under `timeout` is stopped with nothing left in its scope.
-   - [ ] Checked: what a Bash call that waits past the 2-minute default does, in a lead and in a subagent. Raise
+   - [x] Checked: a load run of busy loops under `timeout` is stopped with nothing left in its scope.
+   - [x] Checked: what a Bash call that waits past the 2-minute default does, in a lead and in a subagent. Raise
      the default if the build is cut off.
    - [ ] Deployed by the user. Only then do the commands change: the installed version takes `--build` for a
      command name and fails.
@@ -95,3 +98,7 @@ phone are used by one session at a time across repos, and everything else runs s
 - 2026-12-10 15:59 Plan written with the user, from PLAN.md's "machine-wide resource queue" and another session's
   findings on load. A PreToolUse hook can rewrite a Bash command (tried on 2.1.332), but it would hold the lock for
   the whole command line, so a build followed by a wait for a quiet run would deadlock.
+- 2026-12-10 16:48 Stage 1 landed, not deployed (`briefs/done/locks-s1.md`). The lead repeated the `--load` check and
+  the long wait: in a lead's session, as in a subagent, a Bash call waiting past the default timeout moves to the
+  background at 120 s and goes on, so the default stays. `--first` doesn't move a run ahead in the machine's queue: a title run
+  started by hand under `--build` still waits behind a quiet run. Stage 2 decides whether such a run takes the machine.
