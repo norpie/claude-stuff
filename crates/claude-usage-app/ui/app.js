@@ -302,6 +302,7 @@ function renderChart() {
   const d = windowData(w);
   renderLegend(d);
   renderNav();
+  renderProjects(); // before measuring: in one column its height changes the chart's
 
   const chart = document.getElementById("chart");
   const strip = document.getElementById("strip");
@@ -508,8 +509,6 @@ function renderChart() {
   };
   // Keep the readout up across the updates that redraw the chart.
   if (hover) plot.onpointermove(hover);
-
-  renderProjects();
 }
 
 function renderProjects() {
