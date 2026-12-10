@@ -41,5 +41,12 @@ To switch before the patches are redone, put `claude-code` back in `dev.nix` for
   (log line `[enqueueAgentNotification]`): `an` is the waiting case, and the patch adds it to the condition
   that marks a notification quiet. A worker that writes its final report while its own background work still
   runs is quiet too; the rules have workers stop their background work before reporting.
+- `agent-window`: an agent definition's `autoCompactWindow` sets the agent's window outright (up to the model's
+  own), where Claude Code takes the lower of it and the inherited one. The code is in `XS`, in the branch for an
+  object with a `ceiling`, which `aos` builds from the parent's window and the definition's. An agent without one
+  still inherits its parent's. `agentWindow` in `plugins/hub` and `plugins/self-compact` works out the same
+  window for the app and the `context` tool; change them together. To check it: a session with
+  `autoCompactWindow` 150000 starts an agent whose definition says 300000, and the `--debug` log's `autocompact:`
+  lines give `effectiveWindow` 130000 for the session and 280000 for the agent.
 
 Findings and the live checks: `briefs/done/patch-s1-spike.md`, `plans/patch.md`.

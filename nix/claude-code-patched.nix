@@ -26,6 +26,14 @@ let
       new = "Or??(!ln&&fr(ys) ),routedAgentId:ys})||qo||an)&&";
       count = 1;
     }
+    {
+      # An agent definition's `autoCompactWindow` replaces the window the agent would inherit, where the
+      # old code only let it lower that one, so agents can have a larger window than the lead.
+      name = "agent-window";
+      old = "if(y.window<=k)return y;return{window:Math.min(o,k),configured:k,";
+      new = "if(y.window<=0)return y;return{window:Math.min(o,k),configured:k,";
+      count = 1;
+    }
   ];
 in
 stdenvNoCC.mkDerivation {
