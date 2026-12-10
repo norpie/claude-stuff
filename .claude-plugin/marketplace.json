@@ -5,7 +5,7 @@
     {
       "name": "self-compact",
       "source": "./plugins/self-compact",
-      "description": "Lets the model compact its own session once its turn ends, then continue."
+      "description": "Lets the model compact its own session once its turn ends, then continue, see its own context size, and rename the session."
     },
     {
       "name": "hub",

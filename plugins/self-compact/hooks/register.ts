@@ -4,10 +4,17 @@ type Any = any
 
 const TOOL = 'mcp__self-compact__compact'
 const CONTEXT_TOOL = 'mcp__self-compact__context'
+const RENAME_TOOL = 'mcp__self-compact__rename'
 
 const CONTEXT_DESCRIPTION =
   "Report your own context: the tokens it holds now, the model's context window, and the " +
   'point where auto-compaction fires.'
+
+const RENAME_DESCRIPTION =
+  'Name this session, as the user sees it in their session lists: call it when you start a piece ' +
+  'of work the current name does not fit, with a few words such as the milestone or plan.'
+
+const NAME_MAX = 60
 
 const DESCRIPTION =
   'Compact your own conversation context. Call this at a natural break, such as after ' +
@@ -31,6 +38,7 @@ const nudges = { at: NUDGE_AT, step: NUDGE_STEP, next: NUDGE_AT }
 export const register: Register = on => {
   // Set by the tool, taken by the main loop's next turn.complete.
   let requested: string | undefined
+  let newName: string | undefined
 
   on('session.start', async ($, e, next) => {
     nudges.at = positive(await $.env.get('SELF_COMPACT_NUDGE_AT')) ?? NUDGE_AT
@@ -58,12 +66,33 @@ export const register: Register = on => {
       isDeferred: false,
       inputSchema: { type: 'object', properties: {} },
     })
+    await $.tool.register({
+      name: 'rename',
+      description: RENAME_DESCRIPTION,
+      isDeferred: false,
+      inputSchema: {
+        type: 'object',
+        properties: { name: { type: 'string', description: `At most ${NAME_MAX} characters.` } },
+        required: ['name'],
+      },
+    })
     return next(e)
   })
 
   on('tool.run', { tool: CONTEXT_TOOL }, async ($, e) => {
     const agentId = (e as { agentId?: string }).agentId
     return { result: await describeContext($, agentId) }
+  })
+
+  on('tool.run', { tool: RENAME_TOOL }, ($, e) => {
+    const { agentId, name: raw } = e as { agentId?: string; name?: unknown }
+    if (agentId !== undefined) {
+      return { deny: "Not renamed: the name is the main session's, and a subagent can't change it." }
+    }
+    const name = cleanName(raw)
+    if (name === undefined) return { deny: 'Not renamed: the name is empty.' }
+    newName = name
+    return { result: `The session is renamed to "${name}" when this turn ends. Carry on.` }
   })
 
   on('tool.run', { tool: TOOL }, ($, e) => {
@@ -77,6 +106,10 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId !== undefined) return done
+    if (newName !== undefined) {
+      void rename($, newName)
+      newName = undefined
+    }
     if (requested === undefined) {
       await nudge($)
       return done
@@ -99,6 +132,23 @@ export const register: Register = on => {
     }
     return result
   })
+}
+
+// The run waits in the prompt queue until the session is idle, so a hook must not await it. Queued
+// earlier in the turn, it would land in the user's input box when they press Esc.
+async function rename($: EngineInterface, name: string) {
+  try {
+    await $.command.run({ command: 'rename', args: name })
+  } catch (err) {
+    $.ui.toast(`self-compact: rename failed: ${String(err)}`)
+  }
+}
+
+function cleanName(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const line = raw.replace(/[\s\p{Cc}]+/gu, ' ').trim()
+  const name = [...line].slice(0, NAME_MAX).join('').trim()
+  return /[^\p{C}\p{Z}]/u.test(name) ? name : undefined
 }
 
 // A note appended at turn.complete is held by the engine and sent beside the next prompt.
