@@ -5,7 +5,6 @@
 ## In progress
 
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, waiting on your deploy (`briefs/done/usage-advice.md`).
-- `patch` agent window landed, waiting on your deploy; then the lead's own window can go below the agents' (`plans/patch.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked (`plans/polish.md`).
 
 ## Next

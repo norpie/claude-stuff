@@ -80,3 +80,6 @@ stop "waiting on its own background work" notices from starting a lead turn.
 
   Lower the lead's window in `claude-config/settings.json` only after the switch: on the old build it would lower
   the agents' too, and the app would show them at 317k.
+- 2026-12-10 16:08 Switched on jupiter (the installed build has the patch). The Opus window is 250k again, so leads
+  compact at 217k and our agent types, at 350k in their definitions, at 317k. Built-in agents on Opus follow the lead.
+  Mars needs its own switch before it gets this setting, or its Opus agents drop to 217k too.
