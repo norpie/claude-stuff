@@ -24,7 +24,8 @@
 .t-treebtn > .run-strip { flex: 1 0 100%; }
 .t-treebtn.spend > .run-strip { flex: none; }
 @media (max-height: 500px) {
-  .t-treebtn.spend > .run-strip { flex: 1 1 0; }
+  .t-treebtn.spend > .run-strip { flex: 0 1 150px; }
+  .t-treebtn.spend .halves { min-width: 230px; }
 }
 
 /* The cards on the agents screen. */
