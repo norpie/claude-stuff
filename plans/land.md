@@ -44,7 +44,7 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
    - [x] `scripts/check` from `AGENTS.md`'s lint and tests; `workflow-land`, packaged beside `workflow-lock`.
    - [x] Checked in a scratch repo: each case it stops on, `main` moving once and twice, two landings at once, and
      a result reused and not reused.
-   - [ ] Three real landings: one done (9746a0a).
+   - [ ] Three real landings: two done (9746a0a, 530a860).
    - [ ] Deployed by the user.
 2. **ky-legal**, which has `up.sh` and lands often. Exit: its lead lands and brings the copy up with the two commands.
    - [ ] `up.sh` renamed to `scripts/up`, in ky-bi too. Needs `postgres` from `locks` stage 3.
@@ -66,5 +66,7 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
   took 3 s. Review had found that Claude Code's lock on a worktree stays after its agent ends, which would have refused
   every finished worker; the command now reads the agent's transcript. An agent stopped by an interruption or a usage
   limit counts as working, so its branch is refused until the agent ends its turn or the lead's session ends.
-- 2026-12-10 18:08 `workflow-checkin` still reads quoted text and expired Monitors as background work; `briefs/checkin-fields.md`
+- 2026-12-10 18:08 `workflow-checkin` still reads quoted text and expired Monitors as background work; `briefs/done/checkin-fields.md`
   has it read the recorded fields as `workflow-land` does. It goes into the same deploy.
+- 2026-12-10 18:09 The check-in fix landed (530a860), the second real landing. The third is the notes that name the command,
+  with the installed one after the deploy.
