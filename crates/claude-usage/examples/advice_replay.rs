@@ -316,7 +316,8 @@ fn replay(
                 a.answer,
                 active.sessions,
                 active.subagents,
-                advice::more_agents(a.current, a.resets_at.duration_since(now), active.total()),
+                a.more_agents(now, active.total())
+                    .map_or("-".into(), |n| n.to_string()),
             ),
             Err(why) => println!(
                 "| {} | - | {expected} | {crosses} | {why} | {} | {} | - |",

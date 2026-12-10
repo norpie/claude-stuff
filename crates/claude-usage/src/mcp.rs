@@ -180,11 +180,7 @@ impl Usage {
             None => Err("there is no transcripts dir".into()),
         };
         let fit = match (&advice, &active) {
-            (Ok(a), Ok(active)) => Some(advice::more_agents(
-                a.current,
-                a.resets_at.duration_since(now),
-                active.total(),
-            )),
+            (Ok(a), Ok(active)) => a.more_agents(now, active.total()),
             _ => None,
         };
         let (answer, why) = match advice {
@@ -210,9 +206,8 @@ impl Usage {
             "active_agents": active,
             "more_agents_fit": fit,
             "notes": format!(
-                "{note} `more_agents_fit` is how many more could be active without a pause until \
-                 the reset, at {}% of the week an hour each; few are, so it runs low far from the \
-                 reset.",
+                "{note} `more_agents_fit`, given only with `spend`, is how many more could be \
+                 active without a pause until the reset, at {}% of the week an hour each.",
                 advice::AGENT_HOUR
             ),
         })
@@ -717,8 +712,8 @@ impl UsageServer {
 
     #[tool(
         description = "Read `advice` before deciding how many agents to run: `spend`, `normal` \
-                       or `hold` on the weekly limit and why, the agents active now and how many \
-                       more fit. Also, per limit (weekly_all, weekly_scoped:<model>, session): \
+                       or `hold` on the weekly limit and why, the agents active now and, with `spend`, \
+                       how many more fit. Also, per limit (weekly_all, weekly_scoped:<model>, session): \
                        the API's last percent; the forecast at the reset with its spread and \
                        range; when it reaches 100% on the forecast and at the current pace; the \
                        pace in percent per hour; the daily budget that lands at 100% at the \

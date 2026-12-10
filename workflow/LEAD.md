@@ -155,10 +155,10 @@ brief to `briefs/done/` with `git mv` and fixes the paths that point to it.
   that is ready. Going one at a time needs its reason in the plan (a shared file, an unfinished piece).
 - **Plan usage** (`usage_now`, the weekly limit): the percent alone is never a reason to slow down. The user's word
   comes first; without it:
-  - **Spend**, when the reset is within 12 hours and the forecast leaves more than 5% unused: start everything
-    that is ready, up to the cap, even at 95%, and have agents commit often in case the limit hits.
-  - **Hold**, when the forecast reaches 100% more than 12 hours before the reset: finish what runs, start only
-    what the user asked for, and tell them, with the figures.
+  - **Spend**, when the reset is within 12 hours and the forecast is under 100%: start everything that is ready,
+    up to the cap, even at 95% used, and have agents commit often in case the limit hits.
+  - **Hold**, when the forecast reaches 100% more than 12 hours before the reset, but not in the week's first 24
+    hours, when it is too rough: finish what runs, start only what the user asked for, and tell them, with the figures.
   - Otherwise follow the plan.
 - **What an agent costs**: about 0.24% of the week per active hour, averaged over leads and subagents; an Opus
   subagent alone about 0.34, Fable 1 or more. Every session spends from the same budget. What fits is the percent

@@ -236,7 +236,7 @@ async fn usage_now_advises_leads_and_counts_this_machines_agents() {
     assert_eq!(a["active_agents"]["total"], 2);
     assert_eq!(a["active_agents"]["sessions"], 1);
     assert_eq!(a["active_agents"]["subagents"], 1);
-    assert_eq!(a["more_agents_fit"], 0);
+    assert!(a["more_agents_fit"].is_null());
     assert!(a["notes"].as_str().unwrap().contains("on this machine"));
 
     // Without transcripts the answer stands, and the fit is left out.

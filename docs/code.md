@@ -29,7 +29,7 @@
     readings.
   - `src/advice.rs`: `usage_now`'s `advice`: `advise` (`spend`, `normal` or `hold` from `weekly_all`'s forecast, by
     the thresholds in `workflow/LEAD.md`), `active_agents` (transcripts with a response in the last 10 minutes, this
-    machine's), `more_agents` (what fits at `AGENT_HOUR` percent an agent-hour).
+    machine's), `more_agents` (with `spend`, what fits at `AGENT_HOUR` percent an agent-hour).
   - `src/waybar.rs`: the module JSON from `state.json`; `is_stale`, shared with `advice.rs`.
   - `src/mcp.rs`: the MCP server over stdio (`rmcp`): `usage_now`, `usage_history`, `usage_by_model`,
     `usage_by_project`, from `state.json` and the database opened read-only; their default `from` (`window_start`) is

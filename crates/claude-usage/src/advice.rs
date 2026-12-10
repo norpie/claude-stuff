@@ -13,13 +13,14 @@ use serde::Serialize;
 
 use crate::daemon::{LimitForecast, State};
 use crate::jsonl::parse_line;
+use crate::predict::WEEK;
 use crate::waybar;
 
 /// Usage left over is worth spending this close to the reset, and running out earlier than this
 /// before it is worth holding for.
 pub const NEAR_RESET: SignedDuration = SignedDuration::from_hours(12);
-/// A forecast under this leaves usage to spend.
-pub const SPEND_UNDER: f64 = 95.0;
+/// A forecast built on less of the week than this is too rough to hold on.
+pub const EARLY: SignedDuration = SignedDuration::from_hours(24);
 /// An agent with a response this recent is active.
 pub const ACTIVE_WITHIN: SignedDuration = SignedDuration::from_mins(10);
 /// Percent of `weekly_all` one active agent, session or subagent, uses in an hour. Measured by
@@ -80,9 +81,12 @@ pub fn advise(state: &State, now: Timestamp, tz: &TimeZone) -> Result<Advice, St
         ));
     }
     let early = crosses_at.map(|t| resets_at.duration_since(t));
-    let answer = if early.is_some_and(|e| e > NEAR_RESET) {
+    let blocked = matches!(forecast, LimitForecast::Blocked { .. });
+    let too_early = !blocked && WEEK - left < EARLY;
+    let runs_out = early.is_some_and(|e| e > NEAR_RESET);
+    let answer = if runs_out && !too_early {
         Answer::Hold
-    } else if left <= NEAR_RESET && expected < SPEND_UNDER {
+    } else if left <= NEAR_RESET && expected < 100.0 {
         Answer::Spend
     } else {
         Answer::Normal
@@ -102,12 +106,22 @@ pub fn advise(state: &State, now: Timestamp, tz: &TimeZone) -> Result<Advice, St
         (LimitForecast::Blocked { .. }, ..) => {
             format!("The weekly limit is used up until {reset}.")
         }
-        (_, Some(t), Some(e)) => format!(
-            "{figures}; it would reach 100% at {}, {:.1} hours before that.",
-            at(t),
-            hours(e)
+        (_, Some(t), Some(e)) => {
+            let rough = if runs_out && too_early {
+                " The week is under 24 hours old, too early to hold on that."
+            } else {
+                ""
+            };
+            format!(
+                "{figures}; it would reach 100% at {}, {:.1} hours before that.{rough}",
+                at(t),
+                hours(e)
+            )
+        }
+        _ if answer == Answer::Spend => format!(
+            "{figures}, leaving {} unused.",
+            waybar::pct(100.0 - expected)
         ),
-        _ if answer == Answer::Spend => format!("{figures}, leaving more than 5% unused."),
         _ => format!("{figures}."),
     };
     Ok(Advice {
@@ -118,9 +132,19 @@ pub fn advise(state: &State, now: Timestamp, tz: &TimeZone) -> Result<Advice, St
     })
 }
 
-/// How many more agents fit beside the `active` ones, if all of them stay active until the reset.
+impl Advice {
+    /// How many more agents fit beside the `active` ones. Only with `spend`: further from the reset
+    /// agents pause too much for the figure to mean anything.
+    pub fn more_agents(&self, now: Timestamp, active: usize) -> Option<usize> {
+        (self.answer == Answer::Spend)
+            .then(|| more_agents(self.current, self.resets_at.duration_since(now), active))
+    }
+}
+
+/// How many more agents fit beside the `active` ones, if all of them stay active until the reset,
+/// counted as at least an hour away.
 pub fn more_agents(current: f64, until_reset: SignedDuration, active: usize) -> usize {
-    let room = (100.0 - current).max(0.0) / hours(until_reset) / AGENT_HOUR;
+    let room = (100.0 - current).max(0.0) / hours(until_reset).max(1.0) / AGENT_HOUR;
     (room - active as f64).max(0.0) as usize
 }
 
