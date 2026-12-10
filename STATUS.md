@@ -1,10 +1,11 @@
-# Status (2026-12-10 17:45)
+# Status (2026-12-10 18:08)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- `land` stage 1, `workflow-land` and this repo's `scripts/check`: a worker since 12-10 17:45 (`briefs/land-s1.md`).
+- `land` stage 1: `workflow-land` and `scripts/check` landed 12-10 18:07; two real landings and the deploy are left (`plans/land.md`).
+- `land`, `workflow-checkin`'s false alarms: a chore since 12-10 18:08 (`briefs/checkin-fields.md`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked (`plans/polish.md`).
 

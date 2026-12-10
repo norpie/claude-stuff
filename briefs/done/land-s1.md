@@ -7,14 +7,8 @@ they name the tools), `workflow/README.md`, `docs/code.md` (its lines on the wor
 
 ## Where it stands
 
-All three steps are done, with the lead's two corrections after the first report (the harness's lock outlives its agent;
-a task stopped with TaskStop has ended), and the branch is ready to land with its own `workflow-land`. From the main checkout,
-with the branch's package built first:
-
-    land=$(workflow-lock --build nix build --no-link --print-out-paths '<worktree>#claude-workflow')
-    "$land/bin/workflow-land" <branch>
-
-Open: the three real landings, and the deploy.
+Landed on `main` at 18:07 on 2026-12-10 (9746a0a) with its own `workflow-land`. What is left of the stage, the other two
+real landings and the deploy, is in `plans/land.md`.
 
 ## The symptom
 

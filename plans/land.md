@@ -41,9 +41,10 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
 ## Stages
 
 1. **The command, in this repo.** Exit: three real branches landed with it here.
-   - [ ] `scripts/check` from `AGENTS.md`'s lint and tests; `workflow-land`, packaged beside `workflow-lock`.
-   - [ ] Checked in a scratch repo: each case it stops on, `main` moving once and twice, two landings at once, and
+   - [x] `scripts/check` from `AGENTS.md`'s lint and tests; `workflow-land`, packaged beside `workflow-lock`.
+   - [x] Checked in a scratch repo: each case it stops on, `main` moving once and twice, two landings at once, and
      a result reused and not reused.
+   - [ ] Three real landings: one done (9746a0a).
    - [ ] Deployed by the user.
 2. **ky-legal**, which has `up.sh` and lands often. Exit: its lead lands and brings the copy up with the two commands.
    - [ ] `up.sh` renamed to `scripts/up`, in ky-bi too. Needs `postgres` from `locks` stage 3.
@@ -59,5 +60,11 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
 ## Log
 
 - 2026-12-10 15:59 Plan written with the user from another session's proposal.
-- 2026-12-10 17:45 Started, at the user's go; stage 1 is in `briefs/land-s1.md`. Workers record their own full check with
+- 2026-12-10 17:45 Started, at the user's go; stage 1 is in `briefs/done/land-s1.md`. Workers record their own full check with
   `workflow-land --check`, which the landing builds on.
+- 2026-12-10 18:07 Stage 1's branch landed with its own `workflow-land` (9746a0a), reusing the worker's recorded pass, so it
+  took 3 s. Review had found that Claude Code's lock on a worktree stays after its agent ends, which would have refused
+  every finished worker; the command now reads the agent's transcript. An agent stopped by an interruption or a usage
+  limit counts as working, so its branch is refused until the agent ends its turn or the lead's session ends.
+- 2026-12-10 18:08 `workflow-checkin` still reads quoted text and expired Monitors as background work; `briefs/checkin-fields.md`
+  has it read the recorded fields as `workflow-land` does. It goes into the same deploy.
