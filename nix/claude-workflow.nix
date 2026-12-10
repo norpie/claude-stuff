@@ -1,5 +1,8 @@
 # The lead-and-workers workflow's shared commands: `workflow-checkin` and `workflow-lock`.
 {
+  lib,
+  stdenv,
+  bash,
   writeShellApplication,
   symlinkJoin,
   coreutils,
@@ -34,7 +37,14 @@ symlinkJoin {
     (writeShellApplication {
       name = "workflow-lock";
       runtimeInputs = inputs;
-      text = builtins.readFile ../workflow/tools/lock.sh;
+      text = ''
+        tools=${lib.makeBinPath inputs}
+      ''
+      + builtins.readFile ../workflow/tools/lock.sh;
     })
   ];
+  # `--load` isn't checked here: the sandbox has no systemd.
+  postBuild = lib.optionalString stdenv.hostPlatform.isLinux ''
+    PATH=${lib.makeBinPath inputs}:$PATH ${lib.getExe bash} ${../workflow/tools/lock-test.sh} $out/bin/workflow-lock
+  '';
 }

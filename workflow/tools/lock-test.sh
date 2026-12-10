@@ -1,0 +1,339 @@
+#!/usr/bin/env bash
+# Checks workflow-lock against a runtime directory and resource list of its own, never the real locks.
+# Usage: lock-test.sh <workflow-lock> [load]. `load` runs only the check of --load, which needs a systemd user
+# session and keeps two cores busy for a few seconds.
+# shellcheck disable=SC2016,SC2329
+set -euo pipefail
+
+lock=$(realpath "$1")
+tmp=$(mktemp -d)
+real_runtime=${XDG_RUNTIME_DIR-}
+export XDG_RUNTIME_DIR=$tmp/run WORKFLOW_RESOURCES=$tmp/resources.toml HOME=$tmp/home T=$tmp
+unset WORKFLOW_LOCKS RESOURCE_LOCKED CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_LOCK_LOAD_SECONDS
+mkdir "$tmp/run" "$tmp/home"
+printf '[%s]\ndescription = "x"\n' alpha beta >"$WORKFLOW_RESOURCES"
+cd "$tmp"
+
+finish() {
+    local pids
+    pids=$(jobs -p)
+    # shellcheck disable=SC2086
+    [[ -z $pids ]] || kill -KILL $pids 2>/dev/null || true
+    touch "$tmp/stop"
+    sleep 0.2
+    rm -rf -- "${tmp:?}"
+}
+trap finish EXIT
+
+fail() {
+    echo "FAILED: $*" >&2
+    tail -n 5 "$tmp"/*.err >&2 2>/dev/null || true
+    exit 1
+}
+ok() { echo "ok: $*"; }
+matches() { # <glob>
+    local files
+    shopt -s nullglob
+    # shellcheck disable=SC2206
+    files=($1)
+    shopt -u nullglob
+    [[ ${#files[@]} -gt 0 ]]
+}
+eventually() { # <what> <command...>
+    local what=$1
+    shift
+    for _ in $(seq 400); do
+        if "$@" 2>/dev/null; then return 0; fi
+        sleep 0.05
+    done
+    fail "timed out: $what"
+}
+exits() { # <status> <command...>
+    local want=$1 got=0
+    shift
+    "$@" >"$tmp/exits.out" 2>"$tmp/exits.err" </dev/null || got=$?
+    [[ $got == "$want" ]] || fail "exit $got, not $want: $*"
+}
+
+# Says it started, then runs until it is let go.
+cat >"$tmp/hold" <<'EOF'
+#!/bin/sh
+echo "$1" >>"$T/order"
+echo $$ >"$T/$1.pid"
+until [ -e "$T/go.$1" ] || [ -e "$T/stop" ]; do sleep 0.05; done
+EOF
+chmod +x "$tmp/hold"
+
+declare -A pid
+# A script's background jobs start with SIGINT ignored, hence env.
+start() { # <name> <options...>
+    local name=$1
+    shift
+    env --default-signal=INT "$lock" "$@" "$tmp/hold" "$name" 2>"$tmp/$name.err" &
+    pid[$name]=$!
+}
+started() { grep -qx "$1" "$tmp/order"; }
+running() { eventually "$1 runs" started "$1"; }
+go() { touch "$tmp/go.$1"; }
+gone() { ! kill -0 "$1" 2>/dev/null; }
+is_blocked() {
+    local child
+    for child in $(<"/proc/$1/task/$1/children"); do
+        [[ $(<"/proc/$child/comm") == flock ]] && grep -q '^State:.S' "/proc/$child/status" && return 0
+    done
+    return 1
+}
+waits() {
+    eventually "$1 waits" is_blocked "${pid[$1]}"
+    ! started "$1" || fail "$1 started, and should have waited"
+}
+new_case() {
+    wait
+    rm -f -- "$tmp"/go.* "$tmp"/*.err "$tmp"/*.pid
+    : >"$tmp/order"
+    ! matches "$tmp/run/workflow-locks/*.holder" || fail "holder files left behind"
+}
+order() {
+    local got
+    got=$(paste -sd ' ' "$tmp/order")
+    [[ $got == "$*" ]] || fail "order was $got, not $*"
+}
+
+if [[ ${2-} == load ]]; then
+    # systemd-run and systemctl find the user's manager through the runtime directory.
+    ln -s "$real_runtime/systemd" "$real_runtime/bus" "$tmp/run/"
+    # `timeout` gives each loop a process group of its own, which is how loops once outlived their script.
+    cat >"$tmp/load" <<'EOF'
+#!/bin/sh
+for i in 1 2; do
+    timeout 60 sh -c 'echo $$ >>"$T/loops"; while :; do :; done' &
+done
+[ "$1" = leave ] || wait
+until [ "$(wc -l <"$T/loops")" = 2 ]; do sleep 0.05; done
+EOF
+    chmod +x "$tmp/load"
+    none_left() {
+        local loop
+        for loop in $(<"$tmp/loops"); do gone "$loop" || return 1; done
+        ! systemctl --user --quiet is-active 'workflow-load-*'
+    }
+    : >"$tmp/loops"
+    began=$SECONDS got=0
+    WORKFLOW_LOCK_LOAD_SECONDS=3 "$lock" --load "$tmp/load" wait 2>"$tmp/load.err" || got=$?
+    [[ $got != 0 ]] || fail "a load stopped at its limit exits 0"
+    grep -q 'stopped at its limit' "$tmp/load.err" || fail "the limit isn't reported"
+    [[ $(wc -l <"$tmp/loops") == 2 ]] || fail "the loops never ran"
+    none_left || fail "loops left after the limit"
+    ok "a load is stopped at its limit with nothing left (after $((SECONDS - began)) s, exit $got)"
+
+    : >"$tmp/loops"
+    "$lock" --load "$tmp/load" leave || fail "a load that ends by itself fails"
+    none_left || fail "loops left after the command ended"
+    ok "loops the command left behind are stopped when it ends"
+
+    : >"$tmp/loops"
+    "$lock" --load "$tmp/load" wait 2>"$tmp/load.err" &
+    holder=$!
+    two_loops() { [[ $(wc -l <"$tmp/loops") == 2 ]]; }
+    eventually "the loops run" two_loops
+    kill -TERM "$holder"
+    sleep 1
+    kill -KILL "$holder" 2>/dev/null || true
+    eventually "the loops end" none_left
+    ok "a load stopped the way a Bash call is (SIGTERM, then SIGKILL) leaves nothing"
+    exit 0
+fi
+
+new_case
+start b1 --build
+running b1
+start b2 --build
+running b2
+ok "builds run side by side"
+start q --quiet
+waits q
+grep -q 'held by.*--build.*hold b1' "$tmp/q.err" || fail "the waiting run doesn't show who holds the machine"
+start b3 --build
+waits b3
+go b1
+go b2
+running q
+waits b3
+go q
+running b3
+go b3
+order b1 b2 q b3
+ok "a waiting quiet run goes before a build that came later, and runs alone"
+
+new_case
+exits 0 "$lock" --build "$lock" --build true
+exits 0 "$lock" --quiet "$lock" --build true
+exits 0 "$lock" --need alpha "$lock" --need alpha true
+exits 0 "$lock" --need alpha "$lock" --quiet true
+start b1 --build
+running b1
+start q --quiet
+waits q
+cat >"$tmp/nested" <<'EOF'
+#!/bin/sh
+exec "$LOCK" --build "$T/hold" inner
+EOF
+chmod +x "$tmp/nested"
+go b1
+running q
+go q
+new_case
+LOCK=$lock "$lock" --build sh -c 'until [ -e "$T/go.outer" ]; do sleep 0.05; done; "$T/nested"' 2>"$tmp/outer.err" &
+eventually "the outer build holds the machine" matches "$tmp/run/workflow-locks/machine.lock.*.holder"
+start q --quiet
+waits q
+go outer
+running inner
+go inner
+running q
+go q
+order inner q
+ok "a nested build doesn't wait, even with a quiet run waiting"
+
+new_case
+for inside in --build --quiet "--need alpha"; do
+    # shellcheck disable=SC2086
+    exits 2 "$lock" $inside "$lock" --need beta true
+done
+for inside in --build --quiet; do
+    exits 2 "$lock" $inside "$lock" --quiet true
+    exits 2 "$lock" $inside "$lock" --load true
+    exits 2 "$lock" $inside "$lock" true
+done
+exits 2 "$lock" --need gamma true
+grep -q 'alpha beta' "$tmp/exits.err" || fail "the refusal doesn't list the registered names"
+exits 2 "$lock" --need 'alph.' true
+exits 2 "$lock" --first --build true
+exits 2 "$lock" --build --quiet true
+exits 2 "$lock" --build
+WORKFLOW_LOCK_LOAD_SECONDS=181 exits 2 "$lock" --load true
+ok "refusals: from inside a lock, an unregistered name, bad combinations"
+
+new_case
+WORKFLOW_LOCKS="$$:1:machine" exits 0 "$lock" --quiet true
+ok "a lock variable left over from an ended lock counts for nothing"
+
+new_case
+start n1 --need alpha
+running n1
+start n2 --need alpha
+waits n2
+start n3 --need alpha
+waits n3
+start other --need beta --build
+running other
+start f1 --first --need alpha
+waits f1
+start f2 --first --need alpha
+waits f2
+go n1
+running f1
+waits f2
+waits n2
+go f1
+running f2
+waits n2
+go f2
+running n2
+waits n3
+go n2
+running n3
+go n3
+go other
+order n1 other f1 f2 n2 n3
+ok "--first goes before everyone waiting, who keep their order"
+
+new_case
+start n1 --need beta --need alpha
+running n1
+start n2 --need alpha --need beta
+waits n2
+go n1
+running n2
+go n2
+ok "names given in either order don't deadlock"
+
+new_case
+exits 7 "$lock" --build sh -c 'exit 7'
+exits 127 "$lock" --build no-such-command
+exits 137 "$lock" --build sh -c 'kill -KILL $$'
+[[ $(echo text | "$lock" --build cat) == text ]] || fail "stdin doesn't reach the command"
+ok "exit codes and stdin pass through"
+
+cat >"$tmp/trapping" <<'EOF'
+#!/bin/sh
+trap 'echo INT >"$T/got"; exit 41' INT
+trap 'echo TERM >"$T/got"; exit 42' TERM
+echo $$ >"$T/trapping.pid"
+while :; do sleep 0.05; done
+EOF
+chmod +x "$tmp/trapping"
+for case in INT:41 TERM:42; do
+    new_case
+    env --default-signal=INT "$lock" --quiet "$tmp/trapping" &
+    holder=$!
+    eventually "the command runs" test -s "$tmp/trapping.pid"
+    kill -s "${case%:*}" "$holder"
+    got=0
+    wait "$holder" || got=$?
+    [[ $got == "${case#*:}" && $(<"$tmp/got") == "${case%:*}" ]] || fail "${case%:*} gave exit $got"
+done
+ok "SIGINT and SIGTERM reach the command, and its exit code comes back"
+
+new_case
+start q --quiet
+running q
+command_pid=$(<"$tmp/q.pid")
+kill -KILL "${pid[q]}"
+start q2 --quiet
+running q2
+eventually "the killed holder's command ends" gone "$command_pid"
+start q3 --quiet
+waits q3
+! grep -q "pid ${pid[q]}," "$tmp/q3.err" || fail "a killed holder is still shown"
+grep -q "pid ${pid[q2]}," "$tmp/q3.err" || fail "the present holder isn't shown"
+go q2
+running q3
+go q3
+wait "${pid[q]}" 2>/dev/null || true
+ok "a killed holder frees the lock, takes its command with it and isn't shown"
+
+for signal in TERM INT KILL; do
+    new_case
+    start b1 --build
+    running b1
+    start q --need alpha --quiet
+    waits q
+    kill -s "$signal" "${pid[q]}"
+    wait "${pid[q]}" 2>/dev/null || true
+    start b2 --need alpha --build
+    running b2
+    go b1
+    go b2
+    wait
+    rm -f -- "$tmp"/run/workflow-locks/*.holder
+done
+ok "a waiting run that is stopped lets go of its place and its resources"
+
+new_case
+"$lock" --build sh -c 'sleep 60 & echo $! >"$T/daemon.pid"' >/dev/null
+exits 0 timeout 10 "$lock" --quiet true
+kill "$(<"$tmp/daemon.pid")"
+ok "a background process the command leaves doesn't keep the lock"
+
+if command -v git >/dev/null; then
+    new_case
+    git init -q "$tmp/repo"
+    cd "$tmp/repo"
+    # shellcheck disable=SC2016
+    [[ $("$lock" sh -c 'echo "$RESOURCE_LOCKED"; "$0" echo inner' "$lock") == $'1\ninner' ]] || fail "the old form"
+    ! flock -n .git/resource.lock true || ok "the form without options takes the repo's lock"
+    cd "$tmp"
+fi
+new_case
+echo "all passed"
