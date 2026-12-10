@@ -92,10 +92,11 @@ done
 resources=${WORKFLOW_RESOURCES:-$HOME/.claude/workflow/resources.toml}
 wanted=()
 for name in "${names[@]}"; do
-    [[ $name =~ ^[a-z0-9_-]+$ ]] && grep -qxE "\[$name\][[:space:]]*" "$resources" ||
+    if ! [[ $name =~ ^[a-z0-9_-]+$ ]] || ! grep -qxE "\[$name\][[:space:]]*" "$resources"; then
         die "'$name' isn't a registered resource; $resources has: $(
             sed -nE 's/^\[([a-z0-9_-]+)\].*/\1/p' "$resources" | paste -sd ' '
         )"
+    fi
     [[ $held_names == *" $name "* ]] || wanted+=("$name")
 done
 
@@ -172,6 +173,7 @@ show_holders() {
 
 child='' phase=waiting signalled=''
 # A terminal's Ctrl-C reaches the command as well, and a second SIGINT makes some programs quit without cleaning up.
+# shellcheck disable=SC2329
 from_terminal() {
     local stat
     stat=$(</proc/$$/stat)
@@ -180,6 +182,7 @@ from_terminal() {
     set -- $stat
     [[ $3 == "$6" ]]
 }
+# shellcheck disable=SC2329
 on_signal() {
     signalled=$1
     if [[ $phase == waiting ]]; then
@@ -192,6 +195,7 @@ on_signal() {
         kill -s "$1" "$child" 2>/dev/null || true
     fi
 }
+# shellcheck disable=SC2329
 cleanup() {
     [[ ${#holder_files[@]} -eq 0 ]] || rm -f -- "${holder_files[@]}"
 }
@@ -216,8 +220,12 @@ take() { # <lock> <fd> <what to call it> [flock options]
     flock -n "$@" "$fd" && return
     if [[ -z $waiting_since ]]; then waiting_since=$SECONDS; fi
     echo "workflow-lock: waiting for $label" >&2
-    show_holders "$lock" "held by"
-    if [[ $lock == *.gate ]]; then show_holders "${lock%.gate}.lock" "held by"; fi
+    if [[ $lock == *.gate ]]; then
+        show_holders "${lock%.gate}.lock" "held by"
+        show_holders "$lock" "next:"
+    else
+        show_holders "$lock" "held by"
+    fi
     wait_lock "$@" "$fd"
 }
 
@@ -274,14 +282,13 @@ if [[ $mode == load ]]; then
 fi
 
 started=$SECONDS
-phase=running
 # Bash starts background jobs with SIGINT and SIGQUIT ignored and stdin on /dev/null, hence env and <&0.
 (
     for fd in "${fds[@]}"; do exec {fd}>&-; done
     export WORKFLOW_LOCKS=${entries% } PATH=$command_path
     exec "$env_bin" --default-signal=INT,QUIT "$setpriv_bin" --pdeathsig TERM -- "${prefix[@]}" "$@"
 ) <&0 &
-child=$!
+child=$! phase=running
 while :; do
     signalled=''
     status=0
