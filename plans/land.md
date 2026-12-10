@@ -45,7 +45,7 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
    - [x] Checked in a scratch repo: each case it stops on, `main` moving once and twice, two landings at once, and
      a result reused and not reused.
    - [ ] Three real landings: two done (9746a0a, 530a860).
-   - [ ] Deployed by the user.
+   - [x] Deployed by the user.
 2. **ky-legal**, which has `up.sh` and lands often. Exit: its lead lands and brings the copy up with the two commands.
    - [ ] `up.sh` renamed to `scripts/up`, in ky-bi too. Needs `postgres` from `locks` stage 3.
 3. **Tandem**, the hardest case. Exit: a branch with GPU tests lands through it.
@@ -70,3 +70,4 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
   has it read the recorded fields as `workflow-land` does. It goes into the same deploy.
 - 2026-12-10 18:09 The check-in fix landed (530a860), the second real landing. The third is the notes that name the command,
   with the installed one after the deploy.
+- 2026-12-10 18:13 Deployed on jupiter by the user.
