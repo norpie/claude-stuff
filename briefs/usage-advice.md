@@ -6,7 +6,8 @@ Role: worker. Branch: the harness's own (`worktree-agent-<id>`) from `main`. Fil
 
 ## Where it stands
 
-Spec written; step 1 in progress.
+Built, with the cost of an agent-hour at 0.24% instead of 0.35% (leads counted). Open, for the user: the four points
+under "For the user to decide" in Findings. `LEAD.md`'s 0.35 is the lead's to correct.
 
 ## The symptom
 
@@ -78,3 +79,111 @@ Nothing yet.
 Built by: this worker. Only two steps write code, and the rest is runs and reading them.
 
 ## Findings
+
+### The cost of an agent-hour
+
+From `advice_replay cost` on a copy of the database taken 12-10 15:33 and every transcript since the first reading.
+Agent-hours are 10-minute slots with a response. Days start at 00:00 CET.
+
+| Day | Points | Fable share | Session h | Subagent h | % per agent-hour | % per subagent-hour, sessions ignored |
+|---|---|---|---|---|---|---|
+| Mon 11-30 | 50 | 0.54 | 32.0 | 68.3 | 0.50 | 0.73 |
+| Tue 12-01 | 18 | 0.58 | 25.3 | 27.8 | 0.34 | 0.65 |
+| Wed 12-02 | 25 | 0.51 | 19.0 | 65.2 | 0.29 | 0.38 |
+| Thu 12-03 | 20 | 0.52 | 18.0 | 38.7 | 0.35 | 0.52 |
+| Fri 12-04 | 9 | 0 | 17.8 | 24.7 | 0.21 | 0.37 |
+| Sat 12-05 | 9 | 0 | 21.3 | 22.5 | 0.21 | 0.40 |
+| Sun 12-06 | 9 | 0 | 15.2 | 22.3 | 0.24 | 0.40 |
+| Mon 12-07 | 8 | 0 | 17.5 | 23.2 | 0.20 | 0.35 |
+| Tue 12-08 | 15 | 0.05 | 28.8 | 41.0 | 0.21 | 0.36 |
+| Wed 12-09 | 29 | 0 | 45.0 | 80.2 | 0.23 | 0.36 |
+| Week to 12-10 | 99 | 0.11 | 163.7 | 252.5 | 0.24 | 0.39 |
+
+- The 0.35 came from counting subagents only, and holds for that (0.35 to 0.40 on days without Fable). With sessions
+  counted too, as `usage_now` does, it is 0.20 to 0.24 on such days and 0.24 over the last whole week. `AGENT_HOUR` is
+  0.24.
+- By kind, from each transcript's own tokens since 12-03: a session 0.11, a subagent 0.32 (Opus 0.34, Sonnet 0.17,
+  Fable 0.98 from only 11 hours; 1.29 over 48 hours since 11-29). The tokens add up to 105.5% against 105 points read.
+- So 0.24 holds for a mix like last week's, about three subagents to two sessions. Adding only Opus subagents costs
+  more than it says, and a Fable agent four to five times as much.
+- Short Haiku and Sonnet sessions count as active and cost next to nothing: on 12-09 at 17:55 they made 16 sessions.
+
+### The replay of 12-09
+
+`advice_replay replay 2026-12-09T11:00:00Z 2026-12-09T22:55:00Z 5`, every half hour, at each change of answer, and the
+last half hour. The forecasts are today's predictor on the data of that moment; the scale fix of 12-10 came later, so
+the figures shown that evening were somewhat different.
+
+| At (CET) | Now % | At reset % | Crosses | Answer | Sessions | Subagents | More fit |
+|---|---|---|---|---|---|---|---|
+| Wed 12:00 | 80.0 | 87.4 | - | Spend | 0 | 0 | 6 |
+| Wed 12:30 | 80.0 | 86.9 | - | Spend | 0 | 0 | 7 |
+| Wed 13:00 | 80.0 | 86.5 | - | Spend | 0 | 0 | 7 |
+| Wed 13:30 | 81.1 | 87.3 | - | Spend | 2 | 4 | 1 |
+| Wed 14:00 | 81.0 | 86.9 | - | Spend | 2 | 0 | 5 |
+| Wed 14:30 | 81.1 | 86.6 | - | Spend | 2 | 4 | 2 |
+| Wed 15:00 | 82.0 | 87.3 | - | Spend | 1 | 0 | 7 |
+| Wed 15:30 | 82.1 | 87.0 | - | Spend | 2 | 2 | 4 |
+| Wed 16:00 | 83.1 | 87.7 | - | Spend | 2 | 9 | 0 |
+| Wed 16:30 | 84.0 | 88.4 | - | Spend | 3 | 12 | 0 |
+| Wed 17:00 | 85.0 | 89.1 | - | Spend | 2 | 8 | 0 |
+| Wed 17:30 | 86.0 | 89.8 | - | Spend | 3 | 6 | 0 |
+| Wed 18:00 | 87.1 | 90.7 | - | Spend | 9 | 8 | 0 |
+| Wed 18:30 | 87.1 | 90.4 | - | Spend | 3 | 3 | 3 |
+| Wed 19:00 | 88.0 | 90.9 | - | Spend | 1 | 2 | 6 |
+| Wed 19:30 | 88.0 | 90.6 | - | Spend | 4 | 5 | 2 |
+| Wed 20:00 | 89.0 | 91.3 | - | Spend | 2 | 3 | 6 |
+| Wed 20:30 | 90.0 | 92.0 | - | Spend | 3 | 4 | 4 |
+| Wed 21:00 | 91.0 | 92.7 | - | Spend | 5 | 4 | 3 |
+| Wed 21:30 | 91.0 | 92.4 | - | Spend | 6 | 4 | 4 |
+| Wed 22:00 | 92.1 | 93.2 | - | Spend | 2 | 2 | 12 |
+| Wed 22:25 | 94.3 | 95.2 | - | Normal | 4 | 13 | 0 |
+| Wed 22:30 | 94.1 | 95.0 | - | Normal | 3 | 13 | 0 |
+| Wed 23:00 | 96.1 | 96.7 | - | Normal | 4 | 12 | 0 |
+| Wed 23:30 | 98.1 | 98.3 | - | Normal | 5 | 8 | 3 |
+| Wed 23:35 | 98.1 | 98.3 | - | Normal | 4 | 7 | 8 |
+| Wed 23:40 | 99.0 | 99.2 | - | Normal | 6 | 12 | 0 |
+| Wed 23:45 | 99.0 | 99.2 | - | Normal | 6 | 11 | 0 |
+| Wed 23:50 | 99.0 | 99.1 | - | Normal | 5 | 11 | 9 |
+| Wed 23:55 | 99.0 | 99.1 | - | Normal | 5 | 11 | 34 |
+
+- `spend` from 12:00 to 22:20, then `normal` from 22:25 to the reset. The answer changed once, with no flipping back.
+- The change is the one the brief expected: the spending worked, with 17 agents active, and the forecast passed 95%. The
+  week ended at 99%, so slowing down at 22:25 would have left more unused.
+- The forecast ran low all day, 87% at noon against 99% at the end.
+- Over 11-30 to 12-10, hourly: 203 `normal`, 25 `hold`, 23 `spend`, 4 without an answer (reading 39 to 50 minutes old).
+  All the `hold` is one stretch, 12-03 02:00 to 12-04 02:00, the new week's first day: 6% used by 02:00 gave a forecast
+  of 116%. That week ended at 99% without reaching 100%.
+
+### For the user to decide
+
+Nothing here is changed; the thresholds are as given.
+
+1. **`spend` ends once it works.** Suggestion: within 12 hours of the reset, keep `spend` until the forecast reaches
+   100%, or once given keep it to the reset.
+2. **`hold` on a week's first day** comes from a forecast built on a few hours. Suggestion: no `hold` in the first 24
+   hours of a window.
+3. **`more_agents_fit` far from the reset** assumes agents that never pause, so it is 0 much of the week while the answer
+   is `normal` (0 in 96 of the 255 replayed hours). The reply's note says it runs low; a lead could still read 0 as "start nothing".
+   Suggestion: give it only with `spend`.
+4. **`more_agents_fit` in the last minutes** divides by almost nothing: 34 at 23:55. Suggestion: count at least one hour.
+
+At 100% used the rule has no case: the limit counts as reached now, so `hold` with more than 12 hours left, else `normal`,
+and the sentence says it is used up.
+
+### The real run
+
+The debug binary over stdio at 15:35, on a copy of `state.json` and the database, with the live transcripts (read only); 6 ms.
+The five agents are the five transcripts written in the last 10 minutes.
+
+```json
+"advice": {
+  "active_agents": { "sessions": 3, "subagents": 2, "total": 5 },
+  "answer": "normal",
+  "limit": "weekly_all",
+  "more_agents_fit": 0,
+  "why": "The weekly limit is at 6.0% and forecast at 78.7% by the reset at Thu 00:00, in 152.4 hours."
+}
+```
+
+`notes` has the machine-only count and what `more_agents_fit` assumes.

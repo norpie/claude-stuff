@@ -27,11 +27,14 @@
   - `src/view.rs`: the usage window's data (`View`): hourly usage per model as percent of `weekly_all`,
     `History.elsewhere` per step (`bin_rises`), the weekly windows with their project and model shares, the
     readings.
-  - `src/waybar.rs`: the module JSON from `state.json`.
+  - `src/advice.rs`: `usage_now`'s `advice`: `advise` (`spend`, `normal` or `hold` from `weekly_all`'s forecast, by
+    the thresholds in `workflow/LEAD.md`), `active_agents` (transcripts with a response in the last 10 minutes, this
+    machine's), `more_agents` (what fits at `AGENT_HOUR` percent an agent-hour).
+  - `src/waybar.rs`: the module JSON from `state.json`; `is_stale`, shared with `advice.rs`.
   - `src/mcp.rs`: the MCP server over stdio (`rmcp`): `usage_now`, `usage_history`, `usage_by_model`,
     `usage_by_project`, from `state.json` and the database opened read-only; their default `from` (`window_start`) is
     rounded to the minute.
-  - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals, the backtest, `scoped_replay` (hourly forecasts replayed from a database copy), `view_export` (the window's data as JSON; `--refit` refits a copy of the store first), and `db_backtest` (the predictor against linear on the recorded readings, through `backtest::replay_limits`).
+  - Fixtures in `tests/fixtures/`; `examples/` has the JSONL totals, the backtest, `scoped_replay` (hourly forecasts replayed from a database copy), `view_export` (the window's data as JSON; `--refit` refits a copy of the store first), and `db_backtest` (the predictor against linear on the recorded readings, through `backtest::replay_limits`), `advice_replay` (`cost`: the percent an agent-hour takes, by day, kind and model; `replay`: the advice over a past range).
 - `crates/claude-usage-app/`: the usage window (milestone `desktop`), a Tauri 2 app, binary
   `claude-usage-app [--toggle]`, built with plain cargo (`build.rs` runs `tauri-build`; `tauri.conf.json`,
   `capabilities/`, `icons/`).
