@@ -149,8 +149,9 @@
     under the root), `list` (subfolders with their git state), `create` (one plain name, never over
     anything), `git_state`, `agents` (`.claude/agents/*.md` from the folder up to the root, then the user's).
   - `src/server/start.rs`: starting sessions: `StartConfig` (roots, models, tmux, the `claude` line),
-    `request` and `run` (session id made by the hub, a window in the hub's tmux session, the line typed into
-    the user's shell, then waiting for the hello: `ready`, `untrusted` from the trust dialog, or
+    `request` and `run` (session id made by the hub, a window in the hub's tmux session,
+    `__ai_claude-hub__` by default, which the user's `tmux-session` picker hides; `claude … && exit` typed into
+    the user's shell, so the pane closes when claude ends well and stays after a failure; then waiting for the hello: `ready`, `untrusted` from the trust dialog, or
     `no_hello`), `Starts` (the last 64); answers the trust dialog in its own starts (`auto_trust`: Down,
     look again, Enter only on Yes). Under systemd the tmux server is started in a scope of its own
     (tmux makes panes `PartOf` the server's unit, so stopping the hub would kill them).
@@ -593,7 +594,9 @@
   - `.config/nextest.toml`: a `claude-tui` test that hangs is killed after two minutes.
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by
   `wrapGAppsHook3`; `claude-notify.nix`; `claude-hub.nix`, the hub alone; `claude-tui.nix`; all four take
-  `cargoLock` from `cargo-lock.nix`, which holds the hash of the tuidom git dependencies), the home-manager modules
+  `cargoLock` from `cargo-lock.nix`, which holds the hash of the tuidom git dependencies, and their source from
+  `workspace-src.nix`: the root manifests and the crates the package lists, so a new path dependency, dev ones
+  included, has to be added to that list), the home-manager modules
   (`home-manager.nix` for `services.claude-usage`, `home-manager-notify.nix` for `services.claude-notify`,
   `home-manager-hub.nix` for `services.claude-hub`, a user service running `claude-hub serve` (options
   `roots`, `models`, `defaultModel`, `tmuxSession`, `claudeArgs`, `autoTrust`, `usageDir`, `usageWindows`), all imported by

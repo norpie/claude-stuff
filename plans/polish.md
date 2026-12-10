@@ -100,6 +100,8 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - [x] 36. **A session renames itself**: a `rename` tool in the self-compact plugin, which leads use when a new
   milestone or plan starts (a rule in `workflow/LEAD.md`).
 - [x] 37. **Enter sends on a physical keyboard** in the app, Ctrl+Enter adds a newline.
+- [x] 38. **Sessions the hub starts stay out of the tmux picker**, and their pane goes when the session ends.
+- [x] 39. **Nix rebuilds only what changed**: a package's hash depends on the crates it uses.
 
 ## Left open
 
@@ -147,3 +149,4 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-10 02:08 Items 31, 33 and 37 landed (2f5fa86..8aa3872, `briefs/done/polish-app-tablet.md`, screenshots beside it), checked on the Note20 at the tablet's size too. 31: the chart was drawn before the two columns applied, and the observer compared sizes with its own last drawing, so it skipped the redraw. 33: one decimal everywhere, `<0.1%` under that. 37: the page can't tell the keyboards apart, so `HardwareEnter.kt` notes a device's Enter before the keyboard app has it; checked with a uinput keyboard, the user's own on the tablet is left.
 - 2026-12-10 02:30 The app's part of 34 and 35 landed (492cca7..ecff366, screenshots in `briefs/done/session-running/`), checked on the Note20 at phone and tablet size: the state word, a line in the session header, and Running and Scheduled cards on the agents screen. With it fc17dce: since item 33 the TUI's package no longer compiled, because it used the hub's server-only code; the workspace builds every crate with the hub's server in, so only the nix build showed it. 1188 Rust and 33 node tests pass. All of 31–37 are done.
 - 2026-12-10 10:04 The user's answer on Opus's compaction point: back to 317k for leads and agents. The 250k Opus window of 12-09 (edb26ae) is removed, so the general 350k applies; sessions take it when they start.
+- 2026-12-10 14:16 Items 38 and 39 from the user, landed (3bd6b59, 0de427b). 38: the tmux session is `__ai_claude-hub__` and the typed line ends in `&& exit`; checked with three haiku sessions on a temp hub and tmux server under fish, one ended with a background `sleep` running: no pane left, and the next start made the session again. A claude that fails leaves its pane, now hidden. 39: checked by adding a file to each crate in a copy: app none; notify, tui and usage-app their own package; transcript the TUI; hub also the TUI; usage also the hub and TUI. `Cargo.lock` or the root `Cargo.toml` still rebuild all four. 1188/1188, lint and flake check clean.
