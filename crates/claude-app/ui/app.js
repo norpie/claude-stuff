@@ -35,7 +35,7 @@ function sessionState(s) {
   if (!s.live) return ["stale", "stale"];
   if (!s.connected) return ["away", "away"];
   if (s.busy) return ["busy", "working"];
-  return ["idle", "idle"];
+  return Running.state(s) || ["idle", "idle"];
 }
 
 function agentState(a) {
@@ -271,6 +271,7 @@ function renderTranscriptHead(head) {
     if (s.spend) {
       parts.push(h("button", { class: "t-treebtn spend", onclick: () => go(Agents.route(s)) },
         Agents.halves(s),
+        Running.strip(s),
         h("span", { class: "t-line" },
           h("span", { class: "t-count" }, total ? `${total} agents${running ? ` · ${running} running` : ""}` : "No agents"),
           h("span", { class: "chev" }, "›"))));
@@ -278,7 +279,8 @@ function renderTranscriptHead(head) {
       parts.push(h("button", { class: "t-treebtn", onclick: () => go(Agents.route(s)) },
         Agents.meter(s.context),
         h("span", { class: "t-count" }, total ? `${total} agents${running ? ` · ${running} running` : ""}` : ""),
-        h("span", { class: "chev" }, "›")));
+        h("span", { class: "chev" }, "›"),
+        Running.strip(s)));
     }
   }
   $("t-agents").replaceChildren(...parts);
@@ -295,7 +297,7 @@ function countRunning(list) {
 // The board without the figures the home screen doesn't show: they change every couple of
 // seconds while agents run, and would redraw it for nothing.
 let drawnKey = "";
-const withoutFigures = (k, v) => (k === "tree" || k === "context" || k === "usage" || k === "spend" ? undefined : v);
+const withoutFigures = (k, v) => (k === "tree" || k === "context" || k === "usage" || k === "spend" || k === "crons" ? undefined : v);
 
 function render() {
   const key = JSON.stringify(board, withoutFigures);

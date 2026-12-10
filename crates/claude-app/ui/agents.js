@@ -196,7 +196,7 @@ const Agents = (() => {
     $("ag-title").textContent = s.project;
     $("ag-state").className = `state ${cls}`;
     $("ag-state").replaceChildren(h("i"), label);
-    const parts = [leadRow(s)];
+    const parts = [leadRow(s), ...Running.groups(s)];
     if (s.tree.length) parts.push(tree(s));
     $("ag-body").replaceChildren(...parts);
   }

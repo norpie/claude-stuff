@@ -18,6 +18,15 @@
 .run-clock::before { width: 1px; height: 3px; transform: translate(-50%, -100%); }
 .run-clock::after { width: 3px; height: 1px; transform: translate(-50%, -50%) translateX(1px); }
 
+/* Under the meter, or beside the figures where the head is short. */
+.t-treebtn { flex-wrap: wrap; }
+.t-treebtn.spend { flex-wrap: nowrap; }
+.t-treebtn > .run-strip { flex: 1 0 100%; }
+.t-treebtn.spend > .run-strip { flex: none; }
+@media (max-height: 500px) {
+  .t-treebtn.spend > .run-strip { flex: 1 1 0; }
+}
+
 /* The cards on the agents screen. */
 .run-list { display: flex; flex-direction: column; }
 .run-entry { display: flex; flex-direction: column; gap: 2px; width: 100%; border: 0; background: transparent;

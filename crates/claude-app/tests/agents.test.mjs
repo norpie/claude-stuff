@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const source = ["percent.js", "agents.js"]
+const source = ["percent.js", "running.js", "agents.js"]
   .map((f) => readFileSync(new URL(`../ui/${f}`, import.meta.url), "utf8")).join("\n");
 
 // Elements as plain objects: { tag, attrs, kids }, with strings kept as they are.
@@ -34,6 +34,7 @@ function load(board) {
     go() {},
     Transcript: { route: () => "#t" },
     Usage: { week: () => null },
+    since: (ms) => `T${ms}`,
     setInterval: () => 0,
     clearInterval() {},
   });
@@ -129,4 +130,16 @@ test("the open state is per session", () => {
   assert.equal(tree(body).kids[0].kids.length, 1);
   Agents.routed("#agents/hub1/s1");
   assert.equal(tree(body).kids[0].kids.length, 2);
+});
+
+test("what the lead has running sits between its row and the agents", () => {
+  const task = { id: "b1", kind: "shell", description: "wait for build", command: null, started_ms: 5 };
+  const cron = { id: "c1", words: "every 2 minutes", prompt: "check", recurring: true, next_ms: 7 };
+  const { Agents, body } = load({ sessions: [{ ...session([agent("a", true)]), tasks: [task], crons: [cron] }] });
+  Agents.routed("#agents/hub1/s1");
+  const [lead, running, scheduled, tree] = body();
+  assert.match(lead.attrs.class, /ag-lead/);
+  assert.equal(text(running), "Runningwait for buildshell · since T5");
+  assert.equal(text(scheduled), "Scheduledcheckevery 2 minutes · next T7");
+  assert.match(tree.attrs.class, /ag-tree/);
 });
