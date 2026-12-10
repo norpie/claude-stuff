@@ -49,35 +49,19 @@ Its line budget is 200 (see the shared rules' line budgets).
 
 ## Landing branches
 
-- **In a repo with `scripts/check`**, the lead reviews the branch and then runs `workflow-land <branch>` from the main
-  checkout, in the background. It rebases, checks, fast-forwards and cleans up; `--help` explains its exit codes. The
-  steps by hand below are for the other repos. The notes and the brief's move to `briefs/done/` stay the lead's.
-- Workers commit on their branch, and the lead reviews it, rebases it onto `main` (in the worker's worktree, once
-  the worker is done), runs the lint and the tests there, and once they pass fast-forwards `main` to that commit
-  with `git merge --ff-only`. `main` is then what was tested, so nothing is rerun on it. (seer, 12-09: five
-  stages were on `main` before their tests ran.) History stays linear: no merge commits. Where the
-  tests are slow or use a shared resource, the lead rebases onto a branch `land-<item>` made from `main` instead, a
-  `chore` checks it out, runs the lint and the tests and commits the follow-up notes (status, the milestone's log,
-  the brief's move), and the lead fast-forwards `main` once they pass. A parked brief stays in `briefs/`.
-- **A branch rebased onto a `main` that moved since its tests ran** gets the lint and the tests again on the
-  rebased branch, in its worktree, before `main` is fast-forwarded: two branches landed back to back can each
-  pass alone and fail together when one adds a field the other's tests build by hand.
-- **Nothing reaches `main` without the lint and the full tests**, the lead's own commits included: nobody
-  reviews those. This is for changes to the code and its build files (the list is in `AGENTS.md`); a change
-  that touches none of these (notes, agent definitions, config) skips them; scripts are used once for real on
-  their branch first (`RULES.md`).
-- **Files no check reads** are the one exception: a UI's scripts, styles and markup that are bundled as they
-  are, and that no lint, compiler or test parses. A branch that changes only such files may land with the
-  checks that do reach them: a syntax check, the app built from the branch, and its run on the test device.
-  Anything else on the branch, however small, brings back the lint and the full tests. So does a file that a
-  macro, a build script or a test reads (an app's config, a template the code fills in), even when it looks
-  like data. When unsure which a file is, run the suites. (claude, 12-05: a rename and a spacing fix that
-  changed only an app's config, markup and styles landed on a device check and an app build; the suites
-  don't parse those files and nothing broke, but the rule as it stood said they should have run.)
-- Once a branch is landed, the lead removes its worktree and branch
-  (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`), once its agent has ended.
-  First check that the agent left nothing running: its last notice says whether it stopped with background work, and
-  `ps -eo pid,etime,cmd` shows what it started by hand; stop leftovers by PID.
+- **`workflow-land <branch>` lands every branch**, the lead's own code changes included, since nobody reviews those. The
+  lead reviews the diff, then runs it from the main checkout, in the background. It rebases the branch, runs what the
+  repo's `scripts/check` picks for the changes, fast-forwards `main`, and removes the worktree and the branch; `--help`
+  explains its exit codes. Write no rebase and merge commands by hand. A repo without `scripts/check` gets one first
+  (`/install-workflow`). (seer, 12-09: five stages landed by hand were on `main` before their tests ran.)
+- Notes and agent definitions may go straight to `main`. The brief's move to `briefs/done/`, the status and the
+  milestone's log are the lead's, after the landing; a parked brief stays in `briefs/`.
+- **A landing that affects the copy the lead keeps running** is followed by `scripts/up`, where the repo has one. Ask
+  first if the user is looking at that copy, and leave it alone while `STATUS.md` says a run there must not be disturbed.
+- **Files no check reads** (a UI's scripts, styles and markup that are bundled as they are): `scripts/check` has no step
+  for these, so build the app from the branch and run it on the test device before landing. A file that a macro, a
+  build script or a test reads does need the suites, even when it looks like data; when `scripts/check` misses one,
+  add it there.
 - **After each landing, tell the running agents it could affect**: compare what it fixed or changed with each
   one's symptom and files. An agent that wasn't told a merge held its fix found the same bug again half an
   hour later.

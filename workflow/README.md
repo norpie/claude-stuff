@@ -55,7 +55,8 @@ Run `/install-workflow` in the repo; it does the steps below and asks for what i
    the coders, chores and triage that workers start can't start agents of their own.
 6. Add `.claude/worktrees/` to `.gitignore`.
 7. Write `scripts/check` from the commands in the table, shaped like this repo's (and ky-legal's), and `scripts/up` where a
-   copy runs. Run them once through `workflow-land --check` on a branch, and land that branch with `workflow-land <branch>`.
+   copy runs. Run `workflow-land --check` on a branch, land it with `workflow-land <branch>`, then run
+   `scripts/up` once from the main checkout.
 
 ## What makes it work
 
