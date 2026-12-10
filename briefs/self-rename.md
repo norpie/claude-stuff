@@ -68,3 +68,51 @@ Nothing yet.
 Two steps write code and the rest is runs, so the work stays with me rather than a coder.
 
 ## Findings
+
+Checked 01:28 to 01:32 on 2026-12-10, Claude Code 2.1.332 (patched), with the branch's plugin through `--plugin-dir`, in print
+mode and in the TUI (a tmux server of its own), under a scratch `CLAUDE_CONFIG_DIR`. The model was a local stub
+of the Messages API that plays scripted tool calls: the session, plugin and commands are real, but no real model
+has read the tools' descriptions. Scripts in `/tmp/selfrename/` (`stub.py`, `run.sh`, `t.sh`, `mk.py`, `mk2.py`).
+
+### `rename`
+
+- The tool answers at once and the turn goes on; the old name stands until the turn ends. Then `/rename <name>` runs,
+  shown as a line in the session. The TUI's title, the terminal's title and the transcript's `custom-title` and
+  `agent-name` rows all had the new name.
+- No request is sent because of it. With the next prompt the model also gets `/rename`'s own note, which says "The user
+  named this session ...", though the model did.
+- Two calls in one turn: only the last name is used. A prompt the user typed mid-turn went in as usual, and the rename
+  came after. With `compact` in the same turn the rename ran first, then the compaction and its "Continue" prompt.
+- Esc: Claude Code refuses a plugin's commands after a stop until the user sends something, and the first version
+  lost the name. It is now kept and applied at the end of the next turn that isn't interrupted.
+- `"polish\n  milestone"` became `polish milestone`; a 136-character name was cut to 60 characters. Blank and
+  zero-width names, and a subagent's call, are refused as errors.
+- `claude -p`: the rename works and the process exits, but "Session renamed to: ..." is printed after the answer.
+- From the code, not run: a name another live session on the machine holds gets a suffix, and the note says so.
+
+### `context` for agents
+
+Claude Code's debug log prints `autocompact: ... effectiveWindow=`, which is the window less 20k, for each request of
+each loop. It confirms the lead's rule, and the tool's figure was that window less 33k every time. Settings:
+`autoCompactWindow` 350k, 250k for Opus; the main session on Opus.
+
+| Agent | Window in the log | The tool's point |
+| --- | --- | --- |
+| Opus, definition 350k | 250k | 217k |
+| Opus, definition 150k | 150k | 117k |
+| general-purpose, Opus | 250k | 217k |
+| Haiku, definition 350k | 350k | 317k |
+| Opus, definition 350k, under the 150k agent | 150k | 117k |
+| fork of the main session | 250k | 217k |
+
+So 217k was right for our 350k agents on Opus. With the settings file changed mid-session to 500k and 400k, both the log
+and the tool kept the old windows.
+
+Not run: the settings read again after `/autocompact`, a hot reload keeping them, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`,
+and a fork of an agent. A definition is found by its file name (`<type>.md`), as in the hub's mod, so one whose
+`name` differs from its file isn't seen. `$.state` needs the types contract the manifest now names
+(`plugins/self-compact/types/index.d.ts`).
+
+### Left for the lead
+
+`docs/code.md` and `README.md` describe the plugin without `rename`; they weren't among this brief's files.
