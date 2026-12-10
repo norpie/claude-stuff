@@ -1157,6 +1157,15 @@ const Transcript = (() => {
   Dictation.onChange(renderMic);
 
   text.addEventListener("input", () => { grow(); refreshSend(); renderSlash(); });
+  text.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const what = enterAction(e, hardwareEnter(e), !$("c-slash").hidden);
+    if (!what) return;
+    e.preventDefault();
+    if (what === "newline") document.execCommand("insertText", false, "\n");
+    if (what === "pick") $("c-slash").firstElementChild.click();
+    if (what === "send") $("c-send").click();
+  });
   text.addEventListener("paste", (e) => {
     const files = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((f) => f.type.startsWith("image/"));
     if (!files.length || (key && key.agent_id)) return;

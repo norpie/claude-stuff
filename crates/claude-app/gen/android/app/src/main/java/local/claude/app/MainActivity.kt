@@ -4,6 +4,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -11,6 +12,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
+  private val hardwareEnter = HardwareEnter()
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
@@ -42,6 +45,14 @@ class MainActivity : TauriActivity() {
     if (due.isNotEmpty()) {
       ActivityCompat.requestPermissions(this, due.toTypedArray(), 1)
     }
+  }
+
+  override fun setContentView(view: View?) {
+    super.setContentView(HardwareEnter.Frame(this, hardwareEnter).apply { addView(view) })
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    webView.addJavascriptInterface(hardwareEnter, "HardwareEnter")
   }
 
   private companion object {
