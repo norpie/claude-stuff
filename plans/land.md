@@ -52,14 +52,19 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
    - [ ] ky-legal's `scripts/up` run for real, after 01:18 on 12-12: it restarts the service, whose 48 unattended hours
      end then.
 3. **Tandem**, the hardest case. Exit: a branch with GPU tests lands through it.
-   - [ ] `scripts/check` takes the card only for its GPU tests.
+   - [x] `scripts/check` takes the card only for its GPU tests (tandem's 9c72aeb).
    - [x] Who writes the follow-up notes the landing chore commits today: the lead, on `main` after the landing (the lead's
      default; a commit of notes repeats no check).
 4. **The rest.** Exit: the plan's exit.
+   - [ ] The other 11 repos have `scripts/check`, and `scripts/up` where a copy runs; one real landing in each
+     (`briefs/land-s4-repos.md`).
    - [ ] `/install-workflow` writes the scripts, and its `check.py` reports repos without them.
    - [ ] `LEAD.md`'s landing section cut to the command and what the lead still decides.
 
 ## Left open
+
+- Tandem's checks don't compile `apps/tandem`, so a change that breaks only the release build still lands, as before. A
+  `cargo xwin check -p tandem` step would close it; tandem's to decide.
 
 ## Log
 
@@ -81,4 +86,9 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
   frontend tests, the build) and the branch landed with `workflow-land`. `scripts/up` now takes the build lock itself,
   refuses a worktree and waits until both services answer. It ran for real in ky-bi (2fd7375): 28 s, with nothing to
   rebuild. Stage 3 doesn't wait for ky-legal's run.
-- 2026-12-10 18:16 Stage 3 started: `briefs/land-s3.md`.
+- 2026-12-10 18:16 Stage 3 started: `briefs/done/land-s3.md`.
+- 2026-12-10 18:23 Stage 3 landed in tandem (9c72aeb, its `briefs/done/LAND.md`): the full check took 3 min 34 s and held the card
+  for about 3 min in two turns, with 422 native and 482 Wine tests. A game that started without the card's lock makes
+  the check fail with its process listed. The lead writes the notes after a landing.
+- 2026-12-10 18:24 Stage 4 started: two workers on the repos (`briefs/land-s4-repos.md`), a chore on the install skill
+  (`briefs/land-s4-install.md`). `LEAD.md`'s landing section is cut by the lead once the repos have landed.
