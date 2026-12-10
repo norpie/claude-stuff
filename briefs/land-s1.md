@@ -7,7 +7,8 @@ they name the tools), `workflow/README.md`, `docs/code.md` (its lines on the wor
 
 ## Where it stands
 
-All three steps are done (17:59), and the branch is ready to land with its own `workflow-land`. From the main checkout,
+All three steps are done, with the lead's two corrections after the first report (the harness's lock outlives its agent;
+a task stopped with TaskStop has ended), and the branch is ready to land with its own `workflow-land`. From the main checkout,
 with the branch's package built first:
 
     land=$(workflow-lock --build nix build --no-link --print-out-paths '<worktree>#claude-workflow')
@@ -92,8 +93,22 @@ that looked for a process by name stopped the user's real one.
   `.config/nextest.toml` sets how the tests run. The script counts both.
 - `claude-code-patched` is not in the flake's checks, so its own files get a `nix build` of it. A `flake.lock` change
   doesn't: `AGENTS.md` has that checked before switching, and it shouldn't hold back other work.
-- The harness's lock on a worktree names its process: `claude agent <name> (pid <pid> start <start ticks>)`. A lock
-  whose process has gone is left over from a session that ended, so it counts as no agent.
+- The harness's lock on a worktree names the session's process: `claude agent agent-<id> (pid <pid> start <start
+  ticks>)`. It stays when the agent ends (seen by the lead on this one). So a lock whose process has gone counts as no
+  agent, and with the process alive `land.sh` reads the agent's transcript: ended, working, or waiting on its own
+  background work.
+- **`finished` in an agent's `.meta.json`** is gone again once the agent is resumed (this worker's had been true and
+  was absent after the lead's next message). How it behaves while an agent waits wasn't tested, and it isn't used.
+- **Tasks that end without a notification with a final status** (687 transcripts on this machine): those stopped with
+  TaskStop, and Monitors that reach their timeout, which get a "Monitor expired" event and no status. `land.sh` counts
+  both as ended. `checkin.sh` now counts the first; it still reports an agent for an expired Monitor.
+- agent-a7e7b7a06795d3bd4 never ran bfuy02m5f and bnymzk0b0. It printed another session's transcript, and `checkin.sh`
+  matches the text. `land.sh` reads the fields Claude Code records (`backgroundTaskId`, `taskId`, `task_id`), which
+  quoted text can't fill, so the two don't share the test. `checkin.sh` still lists that agent.
+- Over all 687 transcripts `land.sh` says 653 ended, 18 waiting and 16 working. The 18 are mostly from 11-29 to
+  12-02, with background commands whose end was never recorded. The 16 are this worker and agents that were interrupted
+  or ran into a login or usage limit: those count as working, so such a branch is refused while the session lives,
+  until the agent is resumed and ends its turn.
 
 Decisions on what the brief leaves open:
 - **After a stop the branch is as it was before the rebase whose check didn't pass.** When the check did pass and only
@@ -112,6 +127,10 @@ Results (2026-12-10):
   `land.sh` with one part broken each (undoing the rebase, the records, the landing lock, the index check, closing the
   lock for the check's children, killing a stubborn check) all fail it. The lock one passed at first, so the test now
   lands a second branch while the first check's process lives.
+- With the corrections: `land-test.sh` has stand-in transcripts for an agent that works, has ended, was resumed, waits,
+  stopped its own task, or has no transcript. On real ones, read-only: this worker was refused as working (exit 4),
+  and ac25a78bb01575dad and a7e7b7a06795d3bd4 came out as ended. `checkin.sh`'s output lost only the line on
+  ac25a78bb01575dad.
 - The steps `scripts/check` picked for seven past commits, with a stand-in `workflow-lock`, were the expected ones.
 - The branch's `workflow-land --check` passed at 17:58 on 13c5dee in 2 min 42 s, with every step run: lint, 1197 tests,
   flake checks, patched Claude Code.
