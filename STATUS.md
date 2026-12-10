@@ -1,10 +1,10 @@
-# Status (2026-12-10 16:58)
+# Status (2026-12-10 17:32)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- `locks` stage 2, tandem: an agent in tandem's worktree `locks` since 12-10 16:59 (`briefs/locks-s2.md`; stage 1 is deployed on jupiter).
+- `locks` stage 2, tandem: scripts done and reviewed on branch `worktree-locks`; four title runs wait for the user's go, then it lands (`briefs/locks-s2.md`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked (`plans/polish.md`).
 
