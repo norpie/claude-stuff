@@ -1,10 +1,13 @@
-# Status (2026-12-10 01:14)
+# Status (2026-12-10 01:25)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- Lead: nothing running; the `usage` scale fix and cache-read weight landed 01:14, not deployed (`briefs/done/usage-scale-low.md`).
+- `polish` 31, 33, 37: the chart on the tablet, 0.1% precision, Enter to send (`briefs/polish-app-tablet.md`), since 12-10 01:25.
+- `polish` 32, 34, 35: agents' context maximum, what the lead has running, cron jobs (`briefs/session-running.md`), since 12-10 01:25.
+- `polish` 36: a session renames itself (`briefs/self-rename.md`), since 12-10 01:25; then the rule for leads in `workflow/LEAD.md`.
+- The `usage` scale fix and cache-read weight landed 01:14, not deployed (`briefs/done/usage-scale-low.md`).
 - Landed 12-09 17:53: self-compact 0.2.0, the `context` tool and the lead's nudge past 150k (`briefs/done/self-context.md`); running sessions pick it up on restart.
 
 ## Next
@@ -14,7 +17,6 @@
 
 ## Milestones
 
-- `dictation` speech to text in the composer: active; built and landed, waiting on your check on the S24 (`plans/dictation.md`)
-- `polish` the app, TUI, notifications and usage window from use: active; items 1–30 done, the list empty until your next ones (`plans/polish.md`)
+- `polish` the app, TUI, notifications and usage window from use: active; items 31–37 in progress (`plans/polish.md`)
 - `usage` usage monitor: active; stage 4: beats linear at +6 h and +24 h, not at reset (`plans/usage.md`)
-- `tui`, `notify2`, `global`, `desktop` closed 12-09; `patch`, `queue` closed 12-08; `git`, `spend` closed 12-06; `hub`, `app` closed 12-03; `notify` closed 11-30; `setup` closed 11-29
+- `dictation` closed 12-10; `tui`, `notify2`, `global`, `desktop` closed 12-09; `patch`, `queue` closed 12-08; `git`, `spend` closed 12-06; `hub`, `app` closed 12-03; `notify` closed 11-30; `setup` closed 11-29

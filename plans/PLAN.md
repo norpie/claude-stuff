@@ -172,11 +172,12 @@ Stages and later decisions in `git.md`.
 Dictation in the phone app's composer: English only, on the device, with a model downloaded on request from
 the settings screen. Tap to record, tap to stop, and the text goes in at the cursor. Stages in `dictation.md`.
 
-- State: active
+- State: closed
 - Needs: `app`
 - Optional: none
 - Exit: on the S24, the user dictates a prompt into a session's composer with the model downloaded from
   settings, and finds it good enough to use.
+- Done: 2026-12-10. Parakeet v2 through sherpa-onnx, downloaded from settings; the user finds it good enough on the S24.
 
 ## `global`: one workflow for every repo
 

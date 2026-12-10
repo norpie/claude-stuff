@@ -90,6 +90,16 @@ The list, numbered as the user gave it. Batches are formed from it as work start
   session, as `<agent-message>` already is, and outgoing ones as messages to it. TUI and app.
 - [x] 30. **The board ordered by activity.** Running sessions at the top, then idle ones from the most recently
   active to the longest idle. TUI and app.
+- [ ] 31. **The usage chart on large screens in landscape.** On the tablet it is drawn wider than its card, over the
+  cards beside it. App, and the desktop window if it has the same fault.
+- [ ] 32. **Agents' context maximum.** The bar takes the session's compaction window, not the one the agent is set
+  to: a worker read 303k / 217k. Hub's mod, and the self-compact plugin's `context`.
+- [ ] 33. **Usage at 0.1% precision** wherever it is shown: app, TUI, desktop window, waybar, notifications.
+- [ ] 34. **What the lead still has running**, seen from the session window itself. App and TUI, needs the hub.
+- [ ] 35. **A view of the cron jobs set in a session.** App and TUI, needs the hub.
+- [ ] 36. **A session renames itself**: a `rename` tool in the self-compact plugin, which leads use when a new
+  milestone or plan starts (a rule in `workflow/LEAD.md`).
+- [ ] 37. **Enter sends on a physical keyboard** in the app, Ctrl+Enter adds a newline.
 
 ## Left open
 
@@ -127,3 +137,4 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-09 20:07 Three more timing-bound tests failed once each under load during dictation's runs (`claude-notify` ask and wait, `claude-hub` serve), with the stale-hub test's two: brief `briefs/done/timing-tests.md`, queued after dictation.
 - 2026-12-09 21:12 Items 29 and 30 from the user, to a worker (`briefs/done/polish-messages-order.md`).
 - 2026-12-09 21:40 Items 29 and 30 landed (0897abe..76e6b80, `briefs/done/polish-messages-order.md`, screenshots beside it), checked on the Note20 against a temp hub: a `<cross-session-message>` shows once as a card under the sending session's name with only its body, an outgoing SendMessage reads `SendMessage → <who> · <summary>`; a session moves to the top when its turn starts. The hub now stamps turns (`SessionInfo.active_ms`, `Event::Turn.at_ms`), so the order survives a reconnect; older hubs and clients still work. Workspace 1163/1163, lint clean.
+- 2026-12-10 01:25 Items 31–37 from the user, in three briefs: `briefs/polish-app-tablet.md` (31, 33, 37), `briefs/session-running.md` (32, 34, 35) and `briefs/self-rename.md` (36).
