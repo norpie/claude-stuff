@@ -11,7 +11,7 @@ let
 in
 {
   options.programs.claude-workflow = {
-    enable = lib.mkEnableOption "the lead-and-workers workflow's commands (workflow-checkin, workflow-lock)";
+    enable = lib.mkEnableOption "the lead-and-workers workflow's commands (workflow-checkin, workflow-lock, workflow-land)";
 
     package = lib.mkOption {
       type = lib.types.package;
