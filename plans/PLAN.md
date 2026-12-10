@@ -260,7 +260,7 @@ are used by one session at a time across repos, through `workflow-lock`. Stages 
 One `workflow-land` command that rebases, checks, fast-forwards and cleans up in every repo, with each repo's
 `scripts/check` and `scripts/up` behind it. Stages in `land.md`.
 
-- State: draft
+- State: active
 - Needs: `locks` (stage 1; `postgres` from its stage 3 before ky-legal)
 - Optional: none
 - Exit: every active repo lands through `workflow-land`, and leads no longer write their own rebase and merge

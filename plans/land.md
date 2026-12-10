@@ -31,8 +31,8 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
 - **`workflow-land <branch>`** (shared, run in the background by the lead):
   1. Wait for any other landing in the repo.
   2. Rebase the branch onto `main` in its own worktree, which keeps its build.
-  3. Run `scripts/check` there and save the log. Skipped when the same files, `scripts/check` included, already
-     passed; a rebase that brings in other changes means a new run.
+  3. Run `scripts/check` there and save the log. It is told the branch's last commit that passed
+     (or the merge base) and checks only what changed since, so notes landing on `main` don't repeat the tests.
   4. Fast-forward `main` to the tested commit. If `main` has moved, go back to step 2 once, then stop and report.
   5. Remove the worktree and the branch.
 - It stops and leaves everything in place on a conflict, a failed check, uncommitted changes, or an agent still
@@ -59,3 +59,5 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
 ## Log
 
 - 2026-12-10 15:59 Plan written with the user from another session's proposal.
+- 2026-12-10 17:45 Started, at the user's go; stage 1 is in `briefs/land-s1.md`. Workers record their own full check with
+  `workflow-land --check`, which the landing builds on.

@@ -1,0 +1,80 @@
+# Brief: `workflow-land` and this repo's `scripts/check` (`land` stage 1)
+
+Role: worker. Branch: your worktree's, from `main`. Files it may touch: `workflow/tools/land.sh`, a test script beside
+it, `scripts/check`, `nix/claude-workflow.nix`, `nix/home-manager-workflow.nix` and `nix/module-checks.nix` (only if
+they name the tools), `workflow/README.md`, `docs/code.md` (its lines on the workflow tools) and this brief.
+`RULES.md`, `LEAD.md`, `AGENTS.md`, `plans/` and `STATUS.md` are the lead's.
+
+## Where it stands
+
+Not started.
+
+## The symptom
+
+Each lead lands work with a chain of git commands of its own. What has to exist at the end is `workflow-land`, packaged
+beside `workflow-lock`, and this repo's `scripts/check`. `plans/land.md` has the user's decisions and the design, which
+are settled; the points below fill it in. If one of them turns out wrong, say so in Findings and report it.
+
+## What it does
+
+**`scripts/check <commit>`**: everything was good at `<commit>`; check what has changed since, in the checkout it is
+run in.
+- It looks at the files that differ between `<commit>` and `HEAD` and runs only the steps those can affect. Without an
+  argument it uses the merge base with `main`.
+- Here: the lint and the tests for the paths `AGENTS.md` lists under Commands; `nix build .#claude-workflow` (no result
+  link left behind) for `workflow/tools/` and `nix/claude-workflow.nix`. A change to `scripts/check` itself runs every
+  step. Look at what else the flake's checks cover and which paths feed them.
+- Each step takes its own lock with `workflow-lock --build`. It stops at the first failure and says which step failed.
+- The exception in `LEAD.md` for "files no check reads" stays the lead's judgement, so the script has no case for it.
+
+**`workflow-land <branch>`**, run by the lead from the main checkout:
+1. Waits for any other landing in the same repo, with a lock file of its own. It must not hold a `workflow-lock`, since
+   `scripts/check` takes those.
+2. Stops before changing anything if: the branch doesn't exist or has no worktree; the worktree has uncommitted or
+   untracked files; an agent is still in it (the harness locks an agent's worktree while it runs, and a process may
+   have its directory there); the main checkout isn't on `main`; or the main checkout's index differs from `HEAD`. On
+   12-10 a sync tool put an old index in place, and a merge on top of that could have undone recent work.
+3. Rebases the branch onto `main` in its worktree. A conflict aborts the rebase, so the branch is as it was.
+4. Runs `scripts/check` there and saves the log. The commit it passes is the branch's newest commit known to be good, if
+   that is recorded, and otherwise the merge base with `main`. So when `main` brought in only notes since the worker's
+   own run, nothing slow is repeated, and when it brought in code, the tests run again. With nothing changed since the
+   recorded commit it doesn't run the check at all.
+5. Fast-forwards `main` to the tested commit with `git merge --ff-only`. If `main` has moved, it goes back to step 3
+   once, then stops.
+6. Removes the worktree and deletes the branch with `git branch -d`.
+
+**`workflow-land --check`**, run by a worker in its worktree before it reports: runs `scripts/check` the same way and
+records the commit if it passes. It refuses uncommitted or untracked files, as the record is for a commit.
+
+- The records and logs go under `${XDG_STATE_HOME:-~/.local/state}/workflow-land/`, separately for each repo. `.git` is
+  synced between the user's machines, and a pass on one says nothing about the other's toolchain.
+- Its last lines give the result and the log's path. The exit code says which it was: landed, conflict, check failed,
+  not clean, agent still running, `main` moved twice, usage. List them in `--help`.
+- The check's output goes to the log, with only the failing part printed, since the lead's context pays for it.
+- TERM and INT stop the check and leave `main` untouched.
+- A repo without `scripts/check` is refused with a line saying what is missing.
+
+## What was ruled out, and how
+
+- Running the check in a fresh worktree: the branch's own worktree keeps its build (`plans/land.md`, Design).
+- Reusing a pass by tree hash alone: the lead commits notes to `main` all day, so nearly every rebase gives a new tree
+  and would repeat the tests for nothing.
+
+## What a good answer looks like
+
+- A test script against scratch repos in a temporary directory, with its own `HOME` and `XDG_STATE_HOME` and a stand-in
+  `scripts/check`. Never this repo. It covers each case the command stops on, with `main` and the branch unchanged
+  afterwards; `main` moving once and twice during the check; two landings at once; a pass reused after a notes-only
+  rebase and not reused after one that brings in code; TERM during the check. The nix build runs it, as it does
+  `lock-test.sh`.
+- `scripts/check` run for real on your branch, through the branch's `workflow-land --check`.
+- shellcheck passes (`writeShellApplication` runs it), and `nix build .#claude-workflow` and the module checks pass.
+- Don't land your branch. The lead lands it with the branch's own `workflow-land`, as the first of the three real ones.
+  Say in the report how to run it from the branch before the deploy.
+
+Don't install or deploy anything. Stop processes only by a PID you started, also inside the test script: on 12-10 a test
+that looked for a process by name stopped the user's real one.
+
+## Findings
+
+## Steps
