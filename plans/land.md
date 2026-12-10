@@ -44,7 +44,7 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
    - [x] `scripts/check` from `AGENTS.md`'s lint and tests; `workflow-land`, packaged beside `workflow-lock`.
    - [x] Checked in a scratch repo: each case it stops on, `main` moving once and twice, two landings at once, and
      a result reused and not reused.
-   - [ ] Three real landings: two done (9746a0a, 530a860).
+   - [x] Three real landings (9746a0a, 530a860, f89d4c7).
    - [x] Deployed by the user.
 2. **ky-legal**, which has `up.sh` and lands often. Exit: its lead lands and brings the copy up with the two commands.
    - [ ] `up.sh` renamed to `scripts/up`, in ky-bi too. Needs `postgres` from `locks` stage 3.
@@ -71,3 +71,5 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
 - 2026-12-10 18:09 The check-in fix landed (530a860), the second real landing. The third is the notes that name the command,
   with the installed one after the deploy.
 - 2026-12-10 18:13 Deployed on jupiter by the user.
+- 2026-12-10 18:13 Third real landing (f89d4c7), with the installed command and a rebase onto a `main` that had moved. Stage 1's exit
+  is met; stage 2 starts. `AGENTS.md`, `RULES.md` and `LEAD.md` name the command.
