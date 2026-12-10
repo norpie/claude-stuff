@@ -175,3 +175,14 @@ config directory has no login, so live checks wait for the lead's answer on that
 
 Left in the user's config by the sessions before that, reported to the lead and not removed: a `/tmp/srun/proj` entry in
 `~/.claude.json`, test prompts in `history.jsonl`, transcripts in `~/.claude/projects/-tmp-srun-proj`.
+
+### The rig without a login (01:42)
+
+`/tmp/srun/api/`: the self-rename worker's scripted Messages API stub on port 48131, with a `HOME`, `CLAUDE_CONFIG_DIR` and
+runtime directory of its own (`launch.sh` starts a session, `p.sh` sends a prompt, `prompts.py` writes the scripts). The
+user's `settings.json` had the same checksum after the runs below.
+
+- `/autocompact 200000` in an Opus session that started at 250000: the main loop and our Opus agent went from 217000 to
+  167000 at the next reading, a Haiku agent stayed at 317000. Claude Code's debug log has `effectiveWindow` 180000 and
+  330000 for them, which is the same 167000 and 317000.
+- Shells, a monitor, both kinds of cron job and an agent's own shell behaved as in the runs with a real model.
