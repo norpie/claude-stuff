@@ -29,6 +29,7 @@ Problems that stay stuck go to an investigator on Opus, and to one on Fable when
 | `tools/land.sh` | `workflow-land` on PATH | `workflow-land <branch>` lands a branch: rebases it onto `main` in its worktree, runs the repo's `scripts/check`, fast-forwards `main`, removes the worktree and the branch. A worker runs `workflow-land --check` before it reports, and the landing then checks only what has changed since. Exit codes are in `--help` |
 | `tools/land-test.sh` | stays here | Checks `workflow-land` in scratch repos; the nix build runs it |
 | a repo's own `scripts/check` | `scripts/` in the repo | Everything a landing needs. It gets a commit known to be good and runs the steps that the files changed between it and `HEAD` can affect, each under the `workflow-lock` it needs. It prints `== <step>` before each one, as `workflow-land` shows what follows the last such line when it fails. This repo's is an example |
+| a repo's own `scripts/up` | `scripts/` in the repo (optional) | Where a copy of the project runs that the lead keeps current: rebuilds, restarts it and waits until it answers. It runs from the main checkout and takes the build lock itself. `ky-bi/scripts/up` is an example |
 | `resources.toml` | `~/.claude/workflow/resources.toml` (linked) | The names `--need` accepts: things one session uses at a time, in any repo |
 
 ## Adopting it
@@ -53,6 +54,8 @@ Run `/install-workflow` in the repo; it does the steps below and asks for what i
    `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` in the user's `settings.json` (a project file may not be read for it), so
    the coders, chores and triage that workers start can't start agents of their own.
 6. Add `.claude/worktrees/` to `.gitignore`.
+7. Write `scripts/check` from the commands in the table, shaped like this repo's (and ky-legal's), and `scripts/up` where a
+   copy runs. Run them once through `workflow-land --check` on a branch, and land that branch with `workflow-land <branch>`.
 
 ## What makes it work
 

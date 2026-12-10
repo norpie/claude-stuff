@@ -6,8 +6,9 @@ With `--approve-import` it first marks the import from outside the repo as appro
 repo's first session doesn't stop to ask.
 
 Prints one line per finding, `<kind> <what>`, and nothing when the install is complete and in sync. The kinds:
-`user` (the machine's setup), `approve` (the import not yet approved for the repo), `missing` (a file or line the repo lacks), `convert` (a copy of the workflow
-from before the import), `placeholder` (a template `<...>` still unfilled), `override` (a project agent with
+`user` (the machine's setup), `approve` (the import not yet approved for the repo), `missing` (a file or line the repo lacks,
+among them `scripts/check` and the `workflow-land` rows of `AGENTS.md`), `convert` (a copy of the workflow
+from before the import, or a `scripts/up.sh` to rename to `scripts/up`), `placeholder` (a template `<...>` still unfilled), `override` (a project agent with
 the name of a shared one), `drift` (a repo file that differs from its template).
 """
 
@@ -58,7 +59,7 @@ def user_findings():
     for key, want in ENV.items():
         if env.get(key) != want:
             out.append(f"user settings env {key} is {env.get(key)!r}, want {want!r}")
-    for tool in ("workflow-checkin", "workflow-lock"):
+    for tool in ("workflow-checkin", "workflow-lock", "workflow-land"):
         if shutil.which(tool) is None:
             out.append(f"user {tool} not on PATH (programs.claude-workflow.enable in home-manager)")
     return out
@@ -115,6 +116,8 @@ def repo_findings(repo):
                 out.append(f"convert AGENTS.md still has the shared section '{h}'")
         left = sorted(p for p in placeholders((WORKFLOW / "AGENTS.md").read_text()) if p in text)
         out += [f"placeholder AGENTS.md {p}" for p in left]
+        if "workflow-land" not in text:
+            out.append("missing AGENTS.md doesn't name workflow-land (rows for --check and landing a branch)")
         if not (claude.is_symlink() and os.readlink(claude) == "AGENTS.md"):
             out.append("missing CLAUDE.md is not a link to AGENTS.md")
     lead = repo / "LEAD.md"
@@ -128,6 +131,14 @@ def repo_findings(repo):
         mine, theirs = repo / rel, WORKFLOW / rel
         if mine.exists() and mine.read_text() != theirs.read_text():
             out.append(f"drift {rel} differs from ~/.claude/workflow/{rel}")
+
+    check = repo / "scripts/check"
+    if not check.exists():
+        out.append("missing scripts/check (what workflow-land runs)")
+    elif not os.access(check, os.X_OK):
+        out.append("missing scripts/check isn't executable")
+    if (repo / "scripts/up.sh").exists():
+        out.append("convert scripts/up.sh is the old name of scripts/up")
 
     ignored = subprocess.run(
         ["git", "-C", str(repo), "check-ignore", "-q", ".claude/worktrees/x"], capture_output=True

@@ -5,7 +5,7 @@ Role: chore. Branch: your worktree's, from `main`. Files it may touch: `claude-c
 
 ## Where it stands
 
-Not started.
+Done and committed; `workflow-land --check` result below.
 
 ## What has to exist
 
@@ -29,3 +29,13 @@ Not started.
 - Don't land the branch.
 
 ## Findings
+
+- `check.py` now reports `missing scripts/check`, `missing scripts/check isn't executable`, `missing` when AGENTS.md lacks
+  `workflow-land`, `convert scripts/up.sh`, and `user workflow-land not on PATH`. Docstring updated.
+- SKILL.md section 2 has a "landing scripts" paragraph (scripts/check from the commands, scripts/up where a copy runs, landed
+  through `workflow-land`); section 3 gets a step that drops the repo's own landing steps. Template `workflow/AGENTS.md` has
+  the three rows (`scripts/up` marked optional); `workflow/README.md` has a `scripts/up` row and an adoption step.
+- `check.py` output (same before and after) on this repo, ky-legal and tandem: only `drift plans/TEMPLATE.md ...`, plus
+  `approve` for this worktree path. No new line. Scratch repo with AGENTS.md (import only) and an empty `scripts/up.sh`:
+  the missing-workflow-land, missing scripts/check and convert scripts/up.sh lines; with a non-executable `scripts/check`: `isn't executable`.
+  The `user` line wasn't triggered (`workflow-land` is on PATH here). `--approve-import` not used.

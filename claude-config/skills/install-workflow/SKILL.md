@@ -62,6 +62,21 @@ Then fill `AGENTS.md`'s placeholders. Find what you can and ask only for the res
   already; a new one is added to `workflow/resources.toml` as a change to the shared files (below). If not, delete the section.
 - **Project rules**: leave the section with the line "None yet." The rules come from incidents.
 
+**The landing scripts.** Once the commands are filled in, write `scripts/check` from them (`chmod +x`), in the shape of
+`/home/norpie/repos/claude/scripts/check` and of
+`/home/norpie/repos/dc/ky-group/ky-legal/scripts/check`: take an optional commit (default the merge base with `main`) as
+known good; sort the files changed between it and `HEAD` into one flag per kind of step; print `scripts/check: nothing
+to run ...` and exit 0 when none is set; run each step through a `step <name> <command...>` function that prints `== <name>`
+first and exits 1 with `scripts/check: <name> failed` on a failure; end with `scripts/check: passed`. The steps are the
+lint, tests and build commands from the table, each with its own `workflow-lock` (`--need <name>` for a shared resource), and
+the files that trigger each are the ones named in "what the lint and tests are for"; a change to `scripts/check` itself
+sets every flag. Where a copy of the project runs that the lead keeps current (a service, a dev server), also write
+`scripts/up` in the shape of `/home/norpie/repos/dc/ky-group/ky-bi/scripts/up`: it refuses to run in a worktree, rebuilds
+under `workflow-lock --build`, restarts the units and waits until each answers, exiting 1 with the log's path if one
+doesn't. Ask the user whether such a copy exists. Add the `workflow-land` rows (and `scripts/up`, when written) to the
+command table, as in the template. Commit the scripts on a branch, run `workflow-land --check` there once for real, and
+land it with `workflow-land <branch>`; they don't go straight to `main`.
+
 Put the questions in one `AskUserQuestion` call where they fit (up to four), with what you found as the first
 option of each. Remove each placeholder once filled, so `check.py` stops reporting it.
 
@@ -89,10 +104,13 @@ other rule.
    the shared one (`diff ~/.claude/agents/<name>.md .claude/agents/<name>.md`) and ask per agent: drop it (the
    shared one is used), keep it as an override (say what it changes), or carry its change into the shared one.
    Project agents with names of their own stay.
-5. Delete the copies of the hook and of `tools/checkin.sh` and `tools/lock.sh`, and point the notes at
+5. Drop the repo's own landing steps (its rebase, test and merge commands in `AGENTS.md` and `LEAD.md`) and write
+   `scripts/check` (and `scripts/up`, renaming an existing `scripts/up.sh`) as in section 2; landing goes through
+   `workflow-land` from then on.
+6. Delete the copies of the hook and of `tools/checkin.sh` and `tools/lock.sh`, and point the notes at
    `workflow-checkin` and `workflow-lock`. Remove `hooks` entries for the old hook path from the repo's
    `.claude/settings.json` or agent frontmatter if any remain.
-6. Run `check.py` again; only the `override` lines the user chose to keep may remain.
+7. Run `check.py` again; only the `override` lines the user chose to keep may remain.
 
 Changes to the shared files (`RULES.md`, the shared `LEAD.md`, a shared agent) are made in a worktree of
 `/home/norpie/repos/claude` (`git -C /home/norpie/repos/claude worktree add -b worktree-<name>

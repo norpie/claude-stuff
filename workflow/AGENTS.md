@@ -15,6 +15,9 @@ Briefs and the findings written into them are in `briefs/`: open ones there, fin
 | Lint (before every commit) | `workflow-lock --build <command>` |
 | Tests | `workflow-lock --build <command>` |
 | Build | `workflow-lock --build <command>` |
+| Check a branch before reporting it (runs the steps of `scripts/check` that its changes need) | `workflow-land --check` |
+| Land a branch (the lead, from the main checkout) | `workflow-land <branch>` |
+| Put a landed change live (optional: only where a copy runs that the lead keeps current; lead only, from the main checkout) | `scripts/up` |
 | Run (build first, as this one holds no lock) | `<command>` |
 
 The lint and tests are for changes to <list them: source directories, manifests, lock files, toolchain and
