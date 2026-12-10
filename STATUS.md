@@ -4,7 +4,7 @@
 
 ## In progress
 
-- `locks` stage 1 done and deployed on jupiter; stage 2, tandem, is next (`plans/locks.md`).
+- `locks` stage 2, tandem: an agent in tandem's worktree `locks` since 12-10 16:59 (`briefs/locks-s2.md`; stage 1 is deployed on jupiter).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked (`plans/polish.md`).
 
