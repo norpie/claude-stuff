@@ -121,8 +121,8 @@ Names on the wire, used by every step. All optional, so an older peer reads and 
    - Check: its tests, then the Note20 through its lock against the test hub, with screenshots: tasks and cron jobs in the
      header and on the agents screen, an entry leaving as its task ends, a one-shot firing, the session's end.
 
-Who builds: step 1 the worker, since it rests on probing Claude Code live; steps 2 to 5 a `coder`, being four steps of
-code to a spec. The device check in step 5 is the worker's.
+Who builds: step 1 the worker, since it rests on probing Claude Code live; steps 2 to 4 a `coder`, being three steps of
+code to a spec. Step 5 the worker, since it is a few lines and then the device.
 
 ## Findings
 
