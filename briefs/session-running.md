@@ -152,3 +152,26 @@ before it had stayed under the point):
 
 A Sonnet session started with 350000 in the same file still had `rawMaxTokens` 350000 after the file was changed to
 150000, so the settings' window is the start's. (`autoCompactEnabled` in the file did apply live.)
+
+### The mod, checked in a session against a stub hub (01:35 to 01:40)
+
+- A background shell, a monitor and two cron jobs were sent as each tool call returned, and the shell and the monitor
+  went as each ended, the session idle. A shell started by an agent was not listed. The one-shot cron was gone within
+  a second of firing.
+- Stopping a shell in the tasks panel while idle dropped it at once.
+- A hot reload keeps the tasks with their start times. The first version sent an empty list: `session.start` does fire
+  on a reload, and it marked the list as known before the saved one was read.
+- `/clear` leaves tasks and crons running, and the new session id gets both lists.
+- Agents: `big` (definition 300000) at 117000, `small` (100000) at 67000, the `general-purpose` agent under it at 67000.
+- Not checked live: the settings being read again after `/autocompact`. The test settings' own window overrode it.
+
+**`/autocompact` writes to the user settings.** `/autocompact 130000` in the test session (01:39:55) saved
+`modelSettings.claude-sonnet-5-5.autoCompactWindow` in the user's `settings.json`; the lead put the file back. So the
+hub's mod must never run it on its own. `--setting-sources project` limits what a session reads, not where it writes.
+
+Rules for tests since then (the lead, 01:41): every test session has its own `CLAUDE_CONFIG_DIR` under `/tmp`, and
+nothing here writes to `~/.claude/settings.json` or `claude-config/`, not even to restore it. A session with its own
+config directory has no login, so live checks wait for the lead's answer on that. The user's credentials are not copied.
+
+Left in the user's config by the sessions before that, reported to the lead and not removed: a `/tmp/srun/proj` entry in
+`~/.claude.json`, test prompts in `history.jsonl`, transcripts in `~/.claude/projects/-tmp-srun-proj`.
