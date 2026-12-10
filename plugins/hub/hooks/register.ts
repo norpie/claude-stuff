@@ -3,10 +3,11 @@
 // runs from timers. The hub's commands (a prompt, an abort, a note to a subagent) arrive on the
 // poll's reply.
 import type { EngineInterface, Register } from 'claude-code'
+import type { Running, Task, Windows } from '../types'
 
 type Any = any
 
-const MOD_VERSION = '0.12.0'
+const MOD_VERSION = '0.13.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -48,6 +49,17 @@ const REVIEW_DESCRIPTION =
 const PHONE_BUILTINS = new Set(['clear', 'compact', 'context', 'init', 'code-review', 'security-review', 'recap', 'rename'])
 // Commands that run from a phone but do nothing there (they toggle a terminal panel), whatever their source.
 const TERMINAL_ONLY = new Set(['diff'])
+
+const WINDOWS = { plugin: 'hub', key: 'windows' } as const
+const RUNNING = { plugin: 'hub', key: 'running' } as const
+const CRON_WATCH_MS = 10_000
+const LIST_MAX = 50
+const LINE_MAX = 1000
+const ENDED_KEPT = 200
+// The tools that start or end what a session has running.
+const RUNNING_TOOLS = new Set(['Bash', 'Monitor', 'TaskStop', 'CronCreate', 'CronDelete'])
+// Background work left out of the list: agents have their own rows, the rest is Claude Code's own.
+const UNLISTED_KINDS = new Set(['subagent', 'teammate', 'dream', 'auto-mode scan', 'memory save'])
 
 function cut(text: string, max: number) {
   return text.length > max ? { text: text.slice(0, max), truncated: true } : { text, truncated: false }
@@ -197,18 +209,62 @@ function agentUsage(a: Any): Any {
   return sum
 }
 
-// Where an agent compacts: the main loop's threshold, moved by how far the agent's window is below the
-// raw maximum the threshold was measured against.
-function agentCompactAt(window: number | undefined, model: unknown, defWindow?: number): number | undefined {
-  if (!S.compact || window === undefined) return undefined
-  const { at, rawMax, source } = S.compact
-  const id = typeof model === 'string' ? model.replace(/\[.*\]$/, '') : undefined
-  const configured =
-    source === 'env' ? rawMax : (num(S.modelWindows?.[id ?? '']?.autoCompactWindow) ?? S.autoCompactWindow)
-  return Math.min(window, configured ?? window, defWindow ?? Infinity) - (rawMax - at)
+const modelId = (model: unknown) => (typeof model === 'string' ? model.replace(/\[.*\]$/, '') : '')
+
+// Claude Code reads the window settings once, at the session's start, and again only on /autocompact, which
+// shows as a new window for the main loop on the same model. `$.state` keeps them over a hot reload.
+async function readWindows($: EngineInterface, mainModel: string | undefined, mainWindow: number | undefined) {
+  const saved = S.windows ?? (await $.state.get(WINDOWS)).value
+  S.windows = saved
+  const unseen = mainModel === undefined || mainWindow === undefined
+  if (saved && (unseen || (saved.mainModel === mainModel && saved.mainWindow === mainWindow))) return
+  const reread = !saved || (saved.mainModel === mainModel && saved.mainWindow !== undefined)
+  const now: Windows = { ...(reread ? await settingsWindows($) : saved) }
+  if (!unseen) Object.assign(now, { mainModel, mainWindow })
+  S.windows = now
+  await $.state.set(WINDOWS, now)
 }
 
-// An agent definition's own `autoCompactWindow`, which only lowers the agent's window.
+async function settingsWindows($: EngineInterface): Promise<Windows> {
+  const settings: Any = await $.settings.read()
+  const found: Windows = { models: {} }
+  const env = Number(await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'))
+  if (env > 0) found.env = env
+  const all = num(settings?.autoCompactWindow)
+  if (all !== undefined) found.all = all
+  for (const [id, model] of Object.entries((settings?.modelSettings ?? {}) as Any)) {
+    const w = num((model as Any)?.autoCompactWindow)
+    if (w !== undefined) found.models[id] = w
+  }
+  return found
+}
+
+// The least of the model's window, the one set for the model, and those in the definitions of the agent
+// and every agent above it. A fork has its parent's.
+async function agentWindow($: EngineInterface, agent: Any): Promise<number | undefined> {
+  const set = S.windows
+  const parent = S.agentsSeen.get(agent.parentId)
+  if (agent.type === 'fork') {
+    if (parent !== undefined) return agentWindow($, parent)
+    if (agent.parentId === undefined) return set?.mainWindow
+  }
+  let window = num(agent.contextWindowSize)
+  if (window === undefined || set === undefined) return undefined
+  const id = modelId(agent.model)
+  const configured = id === set.mainModel ? set.mainWindow : (set.env ?? set.models[id] ?? set.all)
+  window = Math.min(window, configured ?? window)
+  for (let a = agent; a !== undefined; a = S.agentsSeen.get(a.parentId)) {
+    window = Math.min(window, (await definitionWindow($, a)) ?? window)
+  }
+  return window
+}
+
+async function agentCompactAt($: EngineInterface, agent: Any): Promise<number | undefined> {
+  if (!S.compact) return undefined
+  const window = await attempt(() => agentWindow($, agent))
+  return window === undefined ? undefined : window - S.compact.buffer
+}
+
 function frontmatterWindow(text: string): number | undefined {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
   const w = m && /^autoCompactWindow:\s*(\d+)\s*$/m.exec(m[1])
@@ -247,14 +303,13 @@ function definitionWindow($: EngineInterface, a: Any): Promise<number | undefine
   return found
 }
 
-function agentContext(a: Any, defWindow?: number): Any {
+function agentContext(a: Any, compactAt: number | undefined): Any {
   const tokens = num(a.tokenCount)
   if (!tokens) return undefined
-  const window = num(a.contextWindowSize)
-  return { tokens, window: window ?? null, autocompact_at: agentCompactAt(window, a.model, defWindow) ?? null }
+  return { tokens, window: num(a.contextWindowSize) ?? null, autocompact_at: compactAt ?? null }
 }
 
-function convertAgent(a: Any, defWindow?: number): Any {
+function convertAgent(a: Any, compactAt: number | undefined): Any {
   return {
     type: 'agent',
     id: a.id,
@@ -266,7 +321,7 @@ function convertAgent(a: Any, defWindow?: number): Any {
     label: a.label ?? null,
     model: a.model ?? null,
     started_ms: typeof a.startTime === 'number' ? a.startTime : null,
-    context: agentContext(a, defWindow),
+    context: agentContext(a, compactAt),
     usage: agentUsage(a),
     cwd: a.cwd ?? null,
   }
@@ -314,9 +369,11 @@ const S = {
   pollBackoffMs: 0,
   agentsSent: new Map<string, string>(),
   definitionWindows: new Map<string, Promise<number | undefined>>(),
-  compact: undefined as { at: number; rawMax: number; source: unknown } | undefined,
-  autoCompactWindow: undefined as number | undefined,
-  modelWindows: undefined as Any,
+  // Where the main loop compacts, and how far that is below its window (the same for an agent).
+  compact: undefined as { at: number; buffer: number } | undefined,
+  windows: undefined as Windows | undefined,
+  // Agents by id, kept once they leave `$.agent.list()`: the ones under them still have their windows.
+  agentsSeen: new Map<string, Any>(),
   mainContext: undefined as Any,
   mainContextKey: '',
   contextOwed: false,
@@ -338,6 +395,15 @@ const S = {
   slashNames: new Set<string>(),
   // Files of the images the hub stored for prompts, and when each stops being readable without asking.
   imageFiles: new Map<string, number>(),
+  // The main conversation's background tasks by id; known once the ones saved before a reload are read.
+  tasks: new Map<string, Task>(),
+  tasksKnown: false,
+  agentTasks: new Set<string>(),
+  endedTasks: new Set<string>(),
+  // The lists last sent to the hub, as JSON.
+  tasksKey: '',
+  cronsKey: '',
+  hasCrons: false,
 }
 
 function enqueue($: EngineInterface, event: Any, sid: string | null = S.sid ?? null) {
@@ -407,7 +473,11 @@ async function sendHello($: EngineInterface, id: string) {
   S.agentsSent.clear()
   S.contextOwed = S.mainContext !== undefined
   S.slashKey = ''
+  S.tasksKey = ''
+  S.cronsKey = ''
+  sendTasks($)
   $.clock.after(0, () => void slashSweep($))
+  $.clock.after(0, () => void cronSweep($))
   await agentSweep($)
   await repostAsks($)
   // A hub that restarted knows nothing of the turns under way.
@@ -499,9 +569,10 @@ async function pollOnce($: EngineInterface) {
 
 async function agentSweep($: EngineInterface) {
   const list = await attempt(() => $.agent.list())
+  for (const a of list ?? []) S.agentsSeen.set(a.id, a)
   for (const a of list ?? []) {
     if (S.clearedAgents.has(a.id)) continue
-    const defWindow = await definitionWindow($, a)
+    const compactAt = await agentCompactAt($, a)
     const key = JSON.stringify([
       a.status,
       a.label,
@@ -512,11 +583,11 @@ async function agentSweep($: EngineInterface) {
       a.tokenCount,
       a.contextWindowSize,
       agentUsage(a),
-      agentCompactAt(num(a.contextWindowSize), a.model, defWindow),
+      compactAt,
     ])
     if (S.agentsSent.get(a.id) === key) continue
     S.agentsSent.set(a.id, key)
-    enqueue($, convertAgent(a, defWindow))
+    enqueue($, convertAgent(a, compactAt))
   }
   await mainContextSweep($)
 }
@@ -531,13 +602,127 @@ async function readCompact($: EngineInterface) {
   const rawMax = num(b?.rawMaxTokens)
   if (u) {
     const known = enabled && at !== undefined && rawMax !== undefined
-    S.compact = known ? { at, rawMax, source: b?.autocompactSource } : undefined
+    S.compact = known ? { at, buffer: rawMax - at } : undefined
   }
-  const settings: Any = await attempt(() => $.settings.read() as Promise<Any>)
-  if (settings) {
-    S.autoCompactWindow = num(settings.autoCompactWindow)
-    S.modelWindows = settings.modelSettings
+  await attempt(() => readWindows($, typeof b?.model === 'string' ? modelId(b.model) : undefined, rawMax))
+}
+
+// What the hub shows as running is the main conversation's: a tool call says who started a task, which
+// the turn's end (`classic.Stop`) doesn't.
+function toolRan($: EngineInterface, call: Any, result: Any, startedMs: number) {
+  if (call.tool === 'CronCreate' || call.tool === 'CronDelete') {
+    $.clock.after(0, () => void cronSweep($))
+    return
   }
+  if (call.tool === 'TaskStop') {
+    taskEnded($, result?.result?.task_id)
+    return
+  }
+  const id = call.tool === 'Bash' ? result?.result?.backgroundTaskId : result?.result?.taskId
+  if (typeof id !== 'string' || S.endedTasks.has(id)) return
+  if (call.agentId !== undefined) {
+    S.agentTasks.add(id)
+    void saveRunning($)
+    return
+  }
+  const command = typeof call.command === 'string' ? call.command : undefined
+  S.tasks.set(id, {
+    id,
+    kind: call.tool === 'Bash' ? 'shell' : 'monitor',
+    description: cut(String(call.description || command || ''), DESCRIPTION_MAX).text,
+    ...(command ? { command: cut(command, LINE_MAX).text } : {}),
+    started_ms: startedMs,
+  })
+  sendTasks($)
+}
+
+function taskEnded($: EngineInterface, id: unknown) {
+  if (typeof id !== 'string') return
+  S.endedTasks.add(id)
+  if (S.endedTasks.size > ENDED_KEPT) S.endedTasks.delete(S.endedTasks.values().next().value as string)
+  S.agentTasks.delete(id)
+  if (S.tasks.delete(id)) sendTasks($)
+}
+
+// The notice of a task's end is queued at once, also while the session is idle; a monitor's events come
+// the same way, without a status.
+function noteTaskEnds($: EngineInterface, e: Any) {
+  if (e.door !== 'queue') return
+  const content = e.message?.content
+  const text = typeof content === 'string' ? content : resultText(content)
+  for (const [, body] of text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)) {
+    if (/<status>/.test(body)) taskEnded($, /<task-id>([^<]+)<\/task-id>/.exec(body)?.[1])
+  }
+}
+
+function reconcileTasks($: EngineInterface, listed: Any) {
+  if (!Array.isArray(listed)) return
+  const tasks = new Map<string, Task>()
+  for (const t of listed) {
+    const id = String(t?.id)
+    if (UNLISTED_KINDS.has(t?.type) || S.agentTasks.has(id) || S.endedTasks.has(id)) continue
+    const known = S.tasks.get(id)
+    const named = t.name ?? t.tool ?? t.command
+    tasks.set(id, {
+      id,
+      kind: String(t.type),
+      description: known?.description || cut(String(t.description || named || ''), DESCRIPTION_MAX).text,
+      ...(t.command ? { command: cut(String(t.command), LINE_MAX).text } : {}),
+      ...(known?.started_ms !== undefined ? { started_ms: known.started_ms } : {}),
+    })
+  }
+  S.tasks = tasks
+  S.tasksKnown = true
+  sendTasks($)
+}
+
+function sendTasks($: EngineInterface) {
+  if (!S.tasksKnown) return
+  const tasks = [...S.tasks.values()].slice(0, LIST_MAX)
+  const key = JSON.stringify(tasks)
+  if (key === S.tasksKey) return
+  S.tasksKey = key
+  enqueue($, { type: 'tasks', tasks })
+  void saveRunning($)
+}
+
+async function saveRunning($: EngineInterface) {
+  if (!S.tasksKnown) return
+  const running: Running = { tasks: [...S.tasks.values()], agentTasks: [...S.agentTasks] }
+  await attempt(() => $.state.set(RUNNING, running))
+}
+
+async function loadRunning($: EngineInterface) {
+  const saved = (await attempt(() => $.state.get(RUNNING)))?.value
+  for (const id of saved?.agentTasks ?? []) S.agentTasks.add(id)
+  if (S.tasksKnown) return
+  const since = [...S.tasks]
+  S.tasks = new Map((saved?.tasks ?? []).filter(t => !S.endedTasks.has(t.id)).map(t => [t.id, t]))
+  for (const [id, t] of since) S.tasks.set(id, t)
+  S.tasksKnown = true
+}
+
+async function cronSweep($: EngineInterface) {
+  if (S.disabled) return
+  const reply: Any = await attempt(() => $.tool.call({ tool: 'CronList' } as Any) as Promise<Any>)
+  const jobs = reply?.result?.jobs
+  if (!Array.isArray(jobs)) return
+  const crons = jobs.slice(0, LIST_MAX).map((j: Any) => {
+    const next = num(j.nextFireAt)
+    return {
+      id: String(j.id),
+      cron: String(j.cron ?? ''),
+      human: String(j.humanSchedule ?? ''),
+      prompt: cut(String(j.prompt ?? ''), LINE_MAX).text,
+      recurring: !!j.recurring,
+      next_ms: next === undefined ? null : Math.round(next),
+    }
+  })
+  S.hasCrons = crons.length > 0
+  const key = JSON.stringify(crons)
+  if (key === S.cronsKey) return
+  S.cronsKey = key
+  enqueue($, { type: 'crons', crons })
 }
 
 async function mainContextSweep($: EngineInterface) {
@@ -626,6 +811,10 @@ async function begin($: EngineInterface) {
     return
   }
   await readCompact($)
+  await loadRunning($)
+  $.clock.every(CRON_WATCH_MS, () => {
+    if (S.hasCrons) void cronSweep($)
+  })
   $.clock.every(AGENT_WATCH_MS, () => void agentSweep($))
   // After a reload no session.start comes, so a mod that has seen none polls anyway.
   $.clock.after(1000, () => {
@@ -807,7 +996,10 @@ async function abortTurn($: EngineInterface, turnId: string) {
   }
   const tasks = [...(S.bashTasks.get(turnId) ?? [])]
   S.bashTasks.delete(turnId)
-  for (const task_id of tasks) await attempt(() => $.tool.call({ tool: 'TaskStop', task_id } as Any))
+  for (const task_id of tasks) {
+    const stopped = await attempt(() => $.tool.call({ tool: 'TaskStop', task_id } as Any))
+    if (stopped) taskEnded($, task_id)
+  }
 }
 
 async function runAbort($: EngineInterface, commandId: string) {
@@ -1117,6 +1309,7 @@ export const register: Register = on => {
     guarded(() => {
       touch($)
       noteBackgroundTasks(e as Any)
+      noteTaskEnds($, e as Any)
       const row = convertAppended(e as Any)
       if (row) enqueue($, row)
     })
@@ -1132,6 +1325,7 @@ export const register: Register = on => {
       if (ev.agentId === undefined) {
         S.bashTasks.clear()
         S.mainTurn = ev.turnId
+        $.clock.after(0, () => void cronSweep($))
         if (S.waiting.length > 0) promptStarted($, String(ev.text ?? ''))
       }
     })
@@ -1149,10 +1343,20 @@ export const register: Register = on => {
         S.turnEnds.get(ev.turnId)?.()
         $.clock.after(0, () => void checkBranch($))
         $.clock.after(0, () => void slashSweep($))
+        $.clock.after(0, () => void cronSweep($))
+        $.clock.after(0, () => void readCompact($))
       }
     })
     // An agent can leave `$.agent.list()` right after its last turn: send its final figures first.
     if ((e as Any).agentId) await attempt(() => agentSweep($))
+    return next(e)
+  })
+
+  on('classic.Stop', async ($, e, next) => {
+    guarded(() => {
+      touch($)
+      reconcileTasks($, (e as Any).background_tasks)
+    })
     return next(e)
   })
 
@@ -1194,6 +1398,12 @@ export const register: Register = on => {
   // dialog stays the fallback, so a hub that is down or slow changes nothing.
   on('tool.call', async ($, e, next) => {
     const ev = e as Any
+    if (RUNNING_TOOLS.has(ev.tool)) {
+      const startedMs = Date.now()
+      const result: Any = await next(e)
+      guarded(() => toolRan($, ev, result, startedMs))
+      return result
+    }
     if (ev.tool !== 'AskUserQuestion' || !ev.tool_use_id || S.disabled || !S.socketPath) return next(e)
     const questionId = String(ev.tool_use_id)
     let body: Any

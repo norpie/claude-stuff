@@ -1,1 +1,1 @@
-{ "name": "hub", "version": "0.1.0", "description": "Reports the session's rows, agents and turns to the local claude-hub." }
+{ "name": "hub", "version": "0.1.0", "types": "./types/index.d.ts", "description": "Reports the session's rows, agents and turns to the local claude-hub." }
