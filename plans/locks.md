@@ -72,11 +72,11 @@ phone are used by one session at a time across repos, and everything else runs s
    - [x] Checked: a load run of busy loops under `timeout` is stopped with nothing left in its scope.
    - [x] Checked: what a Bash call that waits past the 2-minute default does, in a lead and in a subagent. Raise
      the default if the build is cut off.
-   - [ ] Deployed by the user. Only then do the commands change: the installed version takes `--build` for a
+   - [x] Deployed by the user. Only then do the commands change: the installed version takes `--build` for a
      command name and fails.
-   - [ ] `AGENTS.md`'s commands take `--build`, and the Note20 goes through `--need note20`, switched while no
+   - [x] `AGENTS.md`'s commands take `--build`, and the Note20 goes through `--need note20`, switched while no
      agent uses the phone, since the old and new locks don't see each other.
-   - [ ] (wording agreed, `briefs/locks-rules.md`) `RULES.md`: one-off builds and tests take `--build`; deliberate load goes through `--load`, and a session
+   - [x] `RULES.md` (`briefs/done/locks-rules.md`): one-off builds and tests take `--build`; deliberate load goes through `--load`, and a session
      slowed by another's load messages its lead. The file is at 178 of its 180 lines, so something is merged or cut.
 2. **Tandem.** Exit: the plan's exit.
    - [ ] `gpu` registered; `run.sh`, `tools/gpu.sh` and `tools/queue.sh` take it through `workflow-lock`, with
@@ -85,6 +85,9 @@ phone are used by one session at a time across repos, and everything else runs s
    - [ ] `queue.sh add --quiet`, with the wait outside the run's time limit and the machine given back between runs.
    - [ ] `AGENTS.md`'s builds and tests take `--build`, GPU tests inside `tools/gpu.sh`.
    - [ ] `play.sh` pins builds to two cores and gives the cores back at the end.
+   - [ ] Tandem's `AGENTS.md` takes over the rule that left `RULES.md`: a tool that acts on the shared resource (a
+     profiler, a dump, a probe) gets a few runs with it and without before the queue or the lock uses it by
+     default. (tandem: a default-on probe caused hours of hangs that were taken for the code's.)
    - [ ] A timing series run with builds waiting in another repo; its `.busy` files show none beside it.
 3. **The other repos.** Exit: every active repo's command table uses the lock.
    - [ ] tuidom, seer and the ky repos; `postgres` registered and used by the suites that need it.
@@ -102,3 +105,6 @@ phone are used by one session at a time across repos, and everything else runs s
   the long wait: in a lead's session, as in a subagent, a Bash call waiting past the default timeout moves to the
   background at 120 s and goes on, so the default stays. `--first` doesn't move a run ahead in the machine's queue: a title run
   started by hand under `--build` still waits behind a quiet run. Stage 2 decides whether such a run takes the machine.
+- 2026-12-10 16:58 Deployed on jupiter. The rules, this repo's commands and the Note20 switched over, with no other
+  session running and the old phone lock free. `RULES.md`'s waiting rule now says that a lead's command moves to
+  the background at its timeout, as the long wait showed. Stage 1 is done.

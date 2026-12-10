@@ -94,23 +94,25 @@ that `AGENTS.md` and wins where the two differ. **The lead** (the session that t
   (or each lead) reads them whole at its start. A rule that would pass the budget comes with one to merge or
   drop. `/reflect` proposes new rules, `/audit-rules` the ones to drop, and the user decides.
 
-## Shared resources
+## The machine and shared resources
 
-For repos whose `AGENTS.md` names something two sessions can't use at once (a device, a database, a fixed
-port, an integration environment):
+`workflow-lock` makes sessions wait for each other, across repos:
 
-- Anything that uses it goes through `workflow-lock`, or the lock `AGENTS.md` names, which waits for the lock,
-  so sessions and worktrees queue instead of colliding. The user's own use doesn't take the lock, so check the
-  status command `AGENTS.md` gives first too.
-- Runs are sized to what they have to show and ended once the answer is in.
-- **Give the lock back between runs**: take it for one run and release it while waiting on a timer or reading
-  results; a hold of more than about 10 minutes is agreed with the lead first. (claude, 12-04: one worker held
-  the shared device for half an hour of back-to-back timed checks while two others waited with builds ready.)
-- A session follows only its own runs' results. A lead that watches the whole results file is woken by other
-  sessions' runs for nothing.
-- A tool that acts on the shared resource itself (a profiler, a dump, a probe) gets an A/B check, a few runs
-  with it and without, before the queue or the lock wrapper uses it by default. (tandem: a default-on probe
-  caused hours of hangs that were taken for the code's.)
+- **Builds and tests run through `workflow-lock --build`**, one-off ones too, so that a timing run can have the
+  machine to itself. Start a long-running program (an app, a server) outside it. (12-06: a build in one repo
+  spoiled another's timed benchmarks.)
+- **Timing runs that need a quiet machine** use `--quiet`. Every build waits meanwhile, so use it only when the
+  result is a time.
+- **Deliberate load** (busy loops, disk writers, stress runs) goes through `--load`, which stops it after 3
+  minutes. A session slowed by another's load messages that lead. (claude, 12-10: a stress test took the load to
+  378 and cost another repo's worker 40 minutes.)
+- **Something two sessions can't use at once** (a device, a database, a fixed port) goes through `--need <name>`,
+  with the name registered in `~/.claude/workflow/resources.toml`. The user's own use may not take the lock, so
+  run the status command `AGENTS.md` gives first.
+- **Give the lock back between runs**: size a run to what it has to show, and release the lock while reading
+  results or waiting on a timer. Agree a hold of more than about 10 minutes with the lead first. (claude, 12-04:
+  one worker held the shared device for half an hour while two others waited.)
+- Follow only your own runs' results, so other sessions' runs don't wake you.
 
 ## Working in parallel
 
@@ -136,14 +138,13 @@ need them.
   another agent.
 - **Waiting on your own long run** (a build or test run): in a worker or other subagent, a Bash command that
   runs past 3 minutes is moved to the background whatever its timeout, and its end wakes you with a notice.
-  The lead's session doesn't do that: a command there holds the session until it ends or times out, so the
+  In the lead's session a command moves there only at its timeout and holds the session until then, so the
   lead starts anything that may run past a few minutes with `run_in_background`. (claude, 12-07: a lead's
-  `docker pull` ran 9 minutes in the foreground, unreachable, under a rule that said it would background at
-  3.) End your turn and wait for that
-  notice: the lead sees an agent waiting on its own background work, not a finish. Don't poll the run, don't
-  write a loop to wait for it, and don't start a second copy. To wait for something other than a task's end (a
-  line in a log, a file), run an `until` loop on that file, or on a PID you saved, with `run_in_background`. A
-  run that would take past 45 minutes is itself a sign it is too big; say so to the lead in a message starting
+  `docker pull` with a long timeout held its session for 9 minutes.) End your turn and wait for that notice:
+  the lead sees an agent waiting on its own background work, not a finish. Don't poll the run, don't write a
+  loop to wait for it, and don't start a second copy. To wait for something other than a task's end (a line
+  in a log, a file), run an `until` loop on that file, or on a PID you saved, with `run_in_background`. A run
+  that would take past 45 minutes is itself a sign it is too big; say so to the lead in a message starting
   `Waiting:`. The prompt cache lapses after about 54 minutes.
 - **Delegating from a worker**: a worker, investigator or strategist may start a `coder`, `chore` or `triage`
   for work that fits them: the steps of a spec you wrote (`coder`), reading and counting over logs or data, a

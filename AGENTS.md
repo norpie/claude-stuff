@@ -16,10 +16,10 @@ Briefs and the findings written into them are in `briefs/`: open ones there, fin
 
 | What | Command |
 | --- | --- |
-| Lint (before every commit) | `nix develop -c sh -c 'cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings'` |
-| Tests | `nix develop -c cargo nextest run --workspace` |
-| Build | `nix develop -c cargo build --workspace` |
-| Run | `nix develop -c cargo run -p <crate>` |
+| Lint (before every commit) | `workflow-lock --build nix develop -c sh -c 'cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings'` |
+| Tests | `workflow-lock --build nix develop -c cargo nextest run --workspace` |
+| Build | `workflow-lock --build nix develop -c cargo build --workspace` |
+| Run (build first, as this one holds no lock) | `nix develop -c cargo run -p <crate>` |
 
 The toolchain comes from `flake.nix` and `rust-toolchain.toml`. Run cargo through `nix develop -c` (or a shell
 with `.envrc` loaded by direnv), since the system cargo may be a different version.
@@ -44,8 +44,8 @@ The tests pass with no failures; any failure is real. There are no known skips.
 
 ## Shared resources
 
-- **The test phone** (a Note20, on adb by USB or Wi-Fi) goes through `flock /tmp/note20.lock`, so agents queue
-  instead of colliding. Pick it with `ANDROID_SERIAL`. Every app change is checked on it before it lands.
+- **The test phone** (a Note20, on adb by USB or Wi-Fi) goes through `workflow-lock --need note20`, so agents
+  queue instead of colliding. Pick it with `ANDROID_SERIAL`. Every app change is checked on it before it lands.
 - **The user's own devices** (an S24 at `192.168.1.105` and a Redmi Pad Pro tablet at `192.168.1.97`, both on
   adb over Wi-Fi, port 5555, when reachable) are never used for tests. Only the lead installs on them: the APK
   built from `main` once a batch has landed and passed on the Note20, nothing else (no pairing with test hubs,

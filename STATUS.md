@@ -1,11 +1,11 @@
-# Status (2026-12-10 16:48)
+# Status (2026-12-10 16:58)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- `locks` stage 1 landed, waiting on your deploy (`briefs/done/locks-s1.md`); then the agreed rules, this repo's commands and the Note20 switch over (`briefs/locks-rules.md`).
-- `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, waiting on your deploy (`briefs/done/usage-advice.md`).
+- `locks` stage 1 done and deployed on jupiter; stage 2, tandem, is next (`plans/locks.md`).
+- `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked (`plans/polish.md`).
 
 ## Next
@@ -16,7 +16,7 @@
 
 ## Milestones
 
-- `locks` one lock for the whole machine: active, stage 1 (`plans/locks.md`)
+- `locks` one lock for the whole machine: active, stage 2 (`plans/locks.md`)
 - `land` the same landing steps in every repo: draft, after `locks` stage 1 (`plans/land.md`)
 - `polish` the app, TUI, notifications and usage window from use: active; items 1–39 done, the list empty until your next ones (`plans/polish.md`)
 - `usage` usage monitor: active; stages 4 and 9; stage 4: beats linear at +6 h and +24 h, not at reset (`plans/usage.md`)
