@@ -7,7 +7,13 @@ they name the tools), `workflow/README.md`, `docs/code.md` (its lines on the wor
 
 ## Where it stands
 
-Spec written (Steps, below); step 1 under way since 17:50.
+All three steps are done (17:59), and the branch is ready to land with its own `workflow-land`. From the main checkout,
+with the branch's package built first:
+
+    land=$(workflow-lock --build nix build --no-link --print-out-paths '<worktree>#claude-workflow')
+    "$land/bin/workflow-land" <branch>
+
+Open: the three real landings, and the deploy.
 
 ## The symptom
 
@@ -97,6 +103,18 @@ Decisions on what the brief leaves open:
   prints before each step; at most its last 60 lines.
 - A signal that comes once the fast-forward has begun lets the landing finish.
 - Logs and records older than 30 days are deleted.
+- A branch that is already in `main` is only cleaned up, without a check. That finishes a landing whose cleanup was
+  held back, which happens when a process is still in the worktree: the landing then counts, and the last lines say
+  what is in the way.
+
+Results (2026-12-10):
+- `land-test.sh` passes on the machine and in the nix build (both test scripts together took 18 s there). Six copies of
+  `land.sh` with one part broken each (undoing the rebase, the records, the landing lock, the index check, closing the
+  lock for the check's children, killing a stubborn check) all fail it. The lock one passed at first, so the test now
+  lands a second branch while the first check's process lives.
+- The steps `scripts/check` picked for seven past commits, with a stand-in `workflow-lock`, were the expected ones.
+- The branch's `workflow-land --check` passed at 17:58 on 13c5dee in 2 min 42 s, with every step run: lint, 1197 tests,
+  flake checks, patched Claude Code.
 
 ## Steps
 
