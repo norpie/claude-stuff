@@ -50,9 +50,10 @@ Its line budget is 200 (see the shared rules' line budgets).
 ## Landing branches
 
 - Workers commit on their branch, and the lead reviews it, rebases it onto `main` (in the worker's worktree, once
-  the worker is done), fast-forwards `main` to it with `git merge --ff-only` and runs the tests there. History
-  stays linear: no merge commits. Where the tests are slow or use a shared resource, the lead rebases onto a branch
-  `land-<item>` made from `main` instead, a `chore` checks it out in its worktree, runs the lint and the tests and commits the follow-up notes
+  the worker is done), runs the lint and the tests there, and once they pass fast-forwards `main` to that commit
+  with `git merge --ff-only`. `main` is then what was tested, so nothing is rerun on it. (seer, 12-09: five
+  stages were on `main` before their tests ran.) History stays linear: no merge commits. Where the
+  tests are slow or use a shared resource, the lead rebases onto a branch `land-<item>` made from `main` instead, a `chore` checks it out in its worktree, runs the lint and the tests and commits the follow-up notes
   (status, the milestone's log, the brief moved to `briefs/done/` with `git mv` and the paths to it fixed), and
   the lead fast-forwards `main` once they pass. A parked brief stays in `briefs/`.
 - **A branch rebased onto a `main` that moved since its tests ran** gets the lint and the tests again on the
@@ -70,7 +71,7 @@ Its line budget is 200 (see the shared rules' line budgets).
   like data. When unsure which a file is, run the suites. (claude, 12-05: a rename and a spacing fix that
   changed only an app's config, markup and styles landed on a device check and an app build; the suites
   don't parse those files and nothing broke, but the rule as it stood said they should have run.)
-- Once a branch is landed and the tests pass on `main`, the lead removes its worktree and branch
+- Once a branch is landed, the lead removes its worktree and branch
   (`git worktree remove .claude/worktrees/<name>`, then `git branch -d worktree-<name>`, which refuses a branch
   not in `main`). A worktree still locked by a running agent is left until that agent ends. Before removing
   it, check that the agent left nothing running: its last notice says whether it stopped with background work,
@@ -88,8 +89,9 @@ Its line budget is 200 (see the shared rules' line budgets).
 - **A change of defaults** (a new default that changes what the program loads, keeps or caches) gets one
   end-to-end run from a saved starting point beside the suites before it lands: the suites don't cover it.
 - **Before asking the user to look at or try something**, build it in the main checkout and check the build's
-  time against the landing. The user once checked a fix on a build older than the fix and saw the bug still
-  there.
+  time against the landing. Then run the steps they will take, on that running copy with data in place.
+  (ky-commodity-exchange-new, 12-09: a table checked only while empty broke on its first row, in front of the
+  user; xr, 12-09: a fix was announced from a build older than the fix.)
 
 ## Delegating, and to which model
 

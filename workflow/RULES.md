@@ -77,6 +77,9 @@ that `AGENTS.md` and wins where the two differ. **The lead** (the session that t
   on for hours after the worker had finished.)
 - **No retry loops**: don't wrap a command in a loop that retries it on failure. A failure stops and gets
   read; a download or build that failed once fails the same way the next hundred times.
+- **In a worktree, write files with Write or Edit, and run git in a plain command of its own**; read another
+  agent's work by its branch name, without `cd` or `-C`. The harness refuses what it can't check. (all repos,
+  12-08 to 12-10: 824 commands were refused, among them 27% of those using a heredoc.)
 - **Writing**: plain language, sparse comments (only constraints and reasons the code can't show), times in
   notes and logs from `date +%H:%M` run when writing them, never from memory. (claude, 12-08: a stage logged
   at 00:41 whose commit says 00:36.)
