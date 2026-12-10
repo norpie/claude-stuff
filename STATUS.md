@@ -4,7 +4,7 @@
 
 ## In progress
 
-- `locks` stage 1, the lock itself: a worker since 12-10 16:10 (`briefs/locks-s1.md`); the lead has the rules' wording.
+- `locks` stage 1, the lock itself: a worker since 12-10 16:10 (`briefs/locks-s1.md`); the rules' wording is agreed and lands after your deploy (`briefs/locks-rules.md`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, waiting on your deploy (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked (`plans/polish.md`).
 

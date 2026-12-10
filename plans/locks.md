@@ -73,7 +73,7 @@ phone are used by one session at a time across repos, and everything else runs s
      command name and fails.
    - [ ] `AGENTS.md`'s commands take `--build`, and the Note20 goes through `--need note20`, switched while no
      agent uses the phone, since the old and new locks don't see each other.
-   - [ ] `RULES.md`: one-off builds and tests take `--build`; deliberate load goes through `--load`, and a session
+   - [ ] (wording agreed, `briefs/locks-rules.md`) `RULES.md`: one-off builds and tests take `--build`; deliberate load goes through `--load`, and a session
      slowed by another's load messages its lead. The file is at 178 of its 180 lines, so something is merged or cut.
 2. **Tandem.** Exit: the plan's exit.
    - [ ] `gpu` registered; `run.sh`, `tools/gpu.sh` and `tools/queue.sh` take it through `workflow-lock`, with
