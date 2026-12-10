@@ -279,6 +279,7 @@ for case in INT:41 TERM:42; do
     holder=$!
     eventually "the command runs" test -s "$tmp/trapping.pid"
     kill -s "${case%:*}" "$holder"
+    eventually "${case%:*} ends the command" gone "$holder"
     got=0
     wait "$holder" || got=$?
     [[ $got == "${case#*:}" && $(<"$tmp/got") == "${case%:*}" ]] || fail "${case%:*} gave exit $got"
