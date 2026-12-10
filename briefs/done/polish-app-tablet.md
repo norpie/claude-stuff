@@ -18,7 +18,7 @@ on the tablet, and what is under "Open" at the end.
 
 - **31. The chart breaks on the tablet in landscape.** On the usage screen (Redmi Pad Pro, two columns) the chart
   is drawn wider than its card and runs over the Pace, Projects and Machines cards:
-  `briefs/polish-app-tablet/chart-tablet.jpg`. It doesn't happen on the Note20 or the S24.
+  `briefs/done/polish-app-tablet/chart-tablet.jpg`. It doesn't happen on the Note20 or the S24.
 - **33. Usage percents have mixed precision**: `95% → 96%` in the hero, `10.6%` in the legend, `0.156%` and
   `0.014%` on agents. The user wants 0.1% precision wherever usage is shown.
 - **37. Enter in the composer.** With a physical keyboard (the user has one on the tablet), Enter sends and

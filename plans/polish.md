@@ -90,16 +90,16 @@ The list, numbered as the user gave it. Batches are formed from it as work start
   session, as `<agent-message>` already is, and outgoing ones as messages to it. TUI and app.
 - [x] 30. **The board ordered by activity.** Running sessions at the top, then idle ones from the most recently
   active to the longest idle. TUI and app.
-- [ ] 31. **The usage chart on large screens in landscape.** On the tablet it is drawn wider than its card, over the
+- [x] 31. **The usage chart on large screens in landscape.** On the tablet it is drawn wider than its card, over the
   cards beside it. App, and the desktop window if it has the same fault.
 - [x] 32. **Agents' context maximum.** The bar takes the session's compaction window, not the one the agent is set
   to: a worker read 303k / 217k. Hub's mod, and the self-compact plugin's `context`.
-- [ ] 33. **Usage at 0.1% precision** wherever it is shown: app, TUI, desktop window, waybar, notifications.
+- [x] 33. **Usage at 0.1% precision** wherever it is shown: app, TUI, desktop window, waybar, notifications.
 - [ ] 34. **What the lead still has running**, seen from the session window itself. App and TUI, needs the hub.
 - [ ] 35. **A view of the cron jobs set in a session.** App and TUI, needs the hub.
 - [x] 36. **A session renames itself**: a `rename` tool in the self-compact plugin, which leads use when a new
   milestone or plan starts (a rule in `workflow/LEAD.md`).
-- [ ] 37. **Enter sends on a physical keyboard** in the app, Ctrl+Enter adds a newline.
+- [x] 37. **Enter sends on a physical keyboard** in the app, Ctrl+Enter adds a newline.
 
 ## Left open
 
@@ -108,6 +108,10 @@ The list, numbered as the user gave it. Batches are formed from it as work start
   sideways phone with the keyboard open not tried.
 - From 29: a SendMessage to an agent still shows the tool's raw JSON `success` when opened. From 30: a session
   with no turn since the hub started is placed by its last hello; the TUI checked by its tests only.
+- From 37: when a physical keyboard connects while the composer has the focus, the focus can jump to the Back button, so
+  letters are lost and Enter goes back (seen on the Note20 with Samsung's keyboard, without our change too). From 31:
+  the desktop usage window's chart runs over the cards under 520 px wide or at 560 px tall.
+
 ## Log
 
 - 2026-12-04 The first eight items from the user.
@@ -137,6 +141,7 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-09 20:07 Three more timing-bound tests failed once each under load during dictation's runs (`claude-notify` ask and wait, `claude-hub` serve), with the stale-hub test's two: brief `briefs/done/timing-tests.md`, queued after dictation.
 - 2026-12-09 21:12 Items 29 and 30 from the user, to a worker (`briefs/done/polish-messages-order.md`).
 - 2026-12-09 21:40 Items 29 and 30 landed (0897abe..76e6b80, `briefs/done/polish-messages-order.md`, screenshots beside it), checked on the Note20 against a temp hub: a `<cross-session-message>` shows once as a card under the sending session's name with only its body, an outgoing SendMessage reads `SendMessage → <who> · <summary>`; a session moves to the top when its turn starts. The hub now stamps turns (`SessionInfo.active_ms`, `Event::Turn.at_ms`), so the order survives a reconnect; older hubs and clients still work. Workspace 1163/1163, lint clean.
-- 2026-12-10 01:25 Items 31–37 from the user, in three briefs: `briefs/polish-app-tablet.md` (31, 33, 37), `briefs/session-running.md` (32, 34, 35) and `briefs/done/self-rename.md` (36).
+- 2026-12-10 01:25 Items 31–37 from the user, in three briefs: `briefs/done/polish-app-tablet.md` (31, 33, 37), `briefs/session-running.md` (32, 34, 35) and `briefs/done/self-rename.md` (36).
 - 2026-12-10 01:33 Item 36 landed, and item 32 for the plugin (`briefs/done/self-rename.md`, self-compact 0.3.0): a `rename` tool that runs `/rename` at the turn's end, and `context` giving an agent the point where it really compacts. Claude Code reads the windows once, at the session's start, and a definition only lowers them, so Opus agents in sessions started since 12-09 18:01 compact at 217k; whether to keep that is with the user. The plugin was checked in real sessions with a stub model, so no real model has called it yet.
 - 2026-12-10 01:59 Items 32, 34 and 35 landed for the mod (0.13.0), the hub and the TUI (474b868..63a46a4, `briefs/session-running.md`); the app's part of 34 and 35 follows. An idle session with a background command or monitor reads "tasks running", and lists them and its cron jobs. Agents' compaction points match Claude Code's, checked by letting agents compact. A session that exits with work running now ends at once instead of after 45 s. One test ran `/autocompact`, which Claude Code saved to the user's settings (01:39:55 to 01:40:52, restored; no session started meanwhile): test sessions now have their own config directory and a stub model.
+- 2026-12-10 02:08 Items 31, 33 and 37 landed (2f5fa86..8aa3872, `briefs/done/polish-app-tablet.md`, screenshots beside it), checked on the Note20 at the tablet's size too. 31: the chart was drawn before the two columns applied, and the observer compared sizes with its own last drawing, so it skipped the redraw. 33: one decimal everywhere, `<0.1%` under that. 37: the page can't tell the keyboards apart, so `HardwareEnter.kt` notes a device's Enter before the keyboard app has it; checked with a uinput keyboard, the user's own on the tablet is left.

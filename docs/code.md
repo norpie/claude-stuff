@@ -263,6 +263,8 @@
     model loaded while recording and kept 2 minutes). `ui/dictation.js` the shared state and where the text
     goes (`tests/dictation.test.mjs`); the Dictation card in `settings.js` and the composer's mic button in
     `transcript.js`.
+  - `ui/percent.js`: `fmtPct`, the one format of usage percents. `ui/enter.js`: what Enter does in the composer;
+    `gen/android/.../HardwareEnter.kt` notes a physical keyboard's Enter for it.
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
     the default network, and the logcat lines (tag `claude-app`).
