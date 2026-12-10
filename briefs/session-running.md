@@ -240,3 +240,44 @@ Lint clean and 1186 tests passed on the coder's branch with steps 2 and 3 (01:53
 b17cbdd: `SessionView.tasks` and `.crons`, and `ui/running.js` with its styles, which nothing loads yet. Lint clean, 1187
 tests and 19 Node tests passed on the coder's branch. The app has had no word for a lead waiting on its agents (it said
 `idle`), so `Running.state` gives `agents working` too, as the TUI does. Steps 1 to 3 are on `main` (45addd8).
+
+### Step 5 on the Note20 (02:13 to 02:23)
+
+The branch's app against the test hub with two real sessions on the stub: an idle lead with a long shell, a monitor and
+a cron job with a long prompt, and one waiting on agents. Phone settings before: size override 1080x2316, density 420,
+`accelerometer_rotation` 1, `user_rotation` 0, screen timeout 600000. Read back the same at the end; the pairing and the
+port mapping are gone. The branch's app is still installed there.
+
+- **Phone, upright** (`phone-header-and-ending.jpg`, `phone-agents-prompt-exit.jpg`): the board and header say `tasks
+  running` or `agents working`. A 75 s shell left the list by itself with the agents screen open. A long command and a
+  long prompt are cut to a line and open on a tap. The agents are in the tree only, with no `Running` card. When the
+  lead exited with its screen open, both cards went and the word became `ended`.
+- **Item 32**: on the same screen the `low` agent (definition window 150k) has its maximum at 117k, the others at 167k.
+- **Phone sideways** (`phone-sideways.jpg`) and the **tablet's size both ways** (`tablet-upright.jpg`,
+  `tablet-sideways.jpg`): nothing overlaps or is cut. The one-shot for 02:21 was gone from the count and the list after
+  it fired.
+- **The home card's forecast** in the upright side pane: `Wed 20:51` stays whole, but `runs out` is on the line above
+  it, so the forecast takes two lines there. Sideways it is on one.
+
+Two faults found there and fixed:
+- The state's class `agents` was also the agent list's, which broke the board row of a session waiting on agents
+  (464241e). The Node tests can't see this.
+- On a sideways phone the strip squeezed the bars until the context figure ran into `PLAN` (ec406c0).
+
+Two things about the rig: the phone's keyboard adds a space after the `?` of a typed pairing code, and `wm size` turns
+auto-rotate back on, so the rotation has to be set after it. The first sideways shots at the tablet's size were upright
+for that reason and were taken again.
+
+Lint clean, 1188 tests and 33 Node tests passed on ec406c0 (02:26).
+
+### Left open
+
+- Not shown live: `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, a window Claude Code raises itself, and a definition edited after the
+  session loaded it.
+
+### For `docs/code.md` (the lead's file)
+
+- `crates/claude-app/ui/running.js`: `Running`, with `state` (the word for an idle lead with work going), `strip` (the
+  header's line) and `groups` (the `Running` and `Scheduled` cards on the agents screen); `running.css` is its look. Its
+  state classes are `run-agents` and `run-tasks`, since `.agents` is the agent list's. Tests: `tests/running.test.mjs`.
+- `SessionView.tasks` and `.crons` (`CronView`) in `board.rs`: empty unless the hub is reachable and the session live.
