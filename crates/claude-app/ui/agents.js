@@ -54,15 +54,6 @@ const Agents = (() => {
     return h("span", { class: `ctx ${level}` }, bar, h("span", { class: "ctx-fig" }, fig));
   }
 
-  // A share of the weekly limit: one decimal from 1%, up to three below it; 0 is "0%" and
-  // anything above 0 but under 0.001 is "<0.001%".
-  function fmtShare(v) {
-    if (!(v > 0)) return "0%";
-    if (v >= 1) return `${v.toFixed(1)}%`;
-    if (v.toFixed(3) !== "0.000") return `${Number(v.toFixed(3))}%`;
-    return "<0.001%";
-  }
-
   // `scoped` is left out of the JSON when empty.
   const fable = (spend) => ((spend.scoped || []).find((x) => x.model === "Fable") || {}).percent;
 
@@ -93,8 +84,8 @@ const Agents = (() => {
     }
     if (s.spend) {
       const fab = fable(s.spend.total);
-      const fig = [fmtShare(s.spend.total.all)];
-      if (fab != null) fig.push(h("span", { class: "half-fable" }, ` · F ${fmtShare(fab)}`));
+      const fig = [fmtPct(s.spend.total.all)];
+      if (fab != null) fig.push(h("span", { class: "half-fable" }, ` · F ${fmtPct(fab)}`));
       parts.push(half("Plan", fig, plan(s)));
     }
     return h("div", { class: "halves" }, ...parts);
@@ -137,10 +128,10 @@ const Agents = (() => {
     if (!a.spend) return null;
     const { own, total } = a.spend;
     const fab = fable(total);
-    const fig = (v) => h("b", {}, fmtShare(v));
+    const fig = (v) => h("b", {}, fmtPct(v));
     const text = a.children.length ? [fig(own.all), " own · ", fig(total.all), " with agents"] : [fig(own.all)];
     return h("span", { class: "ag-share" }, ...text,
-      fab != null ? h("span", { class: "half-fable" }, ` · F ${fmtShare(fab)}`) : null);
+      fab != null ? h("span", { class: "half-fable" }, ` · F ${fmtPct(fab)}`) : null);
   }
 
   function agentRow(s, a) {
@@ -236,5 +227,5 @@ const Agents = (() => {
   document.addEventListener("pointerup", lifted);
   document.addEventListener("pointercancel", lifted);
 
-  return { route, routed, render, tick, meter, find, fmtShare, plan, halves };
+  return { route, routed, render, tick, meter, find, plan, halves };
 })();

@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const source = readFileSync(new URL("../ui/agents.js", import.meta.url), "utf8");
+const source = ["percent.js", "agents.js"]
+  .map((f) => readFileSync(new URL(`../ui/${f}`, import.meta.url), "utf8")).join("\n");
 
 // Elements as plain objects: { tag, attrs, kids }, with strings kept as they are.
 function h(tag, attrs, ...children) {

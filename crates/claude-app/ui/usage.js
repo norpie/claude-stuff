@@ -39,7 +39,6 @@ const Usage = (() => {
   const colorOf = (id) => `var(${SLOTS[slotOf(id)]?.v ?? "--m-other"})`;
 
   // ---- formatting; relative times are from the phone's clock
-  const fmtPct = (v, d = 0) => (v == null ? "–" : `${v.toFixed(d)}%`);
   const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short" });
   const dateFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
   const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
@@ -115,7 +114,7 @@ const Usage = (() => {
     }
     const current = f?.state === "projected" ? f.current : all.percent;
     const num = el("span", { class: "uh-num" });
-    num.append(String(Math.round(current)), el("span", { class: "uh-pct" }, "%"));
+    num.append(fmtPct(current).slice(0, -1), el("span", { class: "uh-pct" }, "%"));
     if (f?.state === "projected") num.append(el("span", { class: "uh-proj" }, `→ ${fmtPct(Math.min(100, f.expected_at_reset))}`));
     const side = el("span", { class: "uh-side" });
     if (f?.state === "blocked") {
@@ -242,7 +241,7 @@ const Usage = (() => {
     const current = f?.state === "projected" ? f.current : l.percent;
     const label = el("div", { class: "hero-label" }, name);
     const num = el("div", { class: "hero-num" });
-    num.append(document.createTextNode(Math.round(current)), el("span", { class: "pct" }, "%"));
+    num.append(fmtPct(current).slice(0, -1), el("span", { class: "pct" }, "%"));
     if (f?.state === "projected") {
       num.append(el("span", { class: "arrow" }, "→"), el("span", { class: "proj" }, fmtPct(Math.min(100, f.expected_at_reset))));
     } else if (f?.state === "blocked") {
@@ -250,7 +249,7 @@ const Usage = (() => {
     }
     const pace = evenPace(l, f, NOW);
     const meter = el("div", { class: "meter", role: "img",
-      "aria-label": `${Math.round(current)}% used, ${f?.expected_at_reset ? Math.round(f.expected_at_reset) + "% expected at reset" : ""}${pace == null ? "" : `, ${Math.round(pace)}% at an even pace`}` });
+      "aria-label": `${fmtPct(current)} used, ${f?.expected_at_reset ? fmtPct(f.expected_at_reset) + " expected at reset" : ""}${pace == null ? "" : `, ${fmtPct(pace)} at an even pace`}` });
     const clamp = (v) => Math.max(0, Math.min(100, v));
     const fill = el("div", { class: "meter-fill" });
     fill.style.width = `${clamp(current)}%`;
@@ -318,12 +317,12 @@ const Usage = (() => {
       const s = el("span");
       const i = el("i");
       i.style.background = colorOf(r.m.id);
-      s.append(i, r.m.name, " ", el("b", {}, fmtPct(r.cum[r.cum.length - 1], 1)));
+      s.append(i, r.m.name, " ", el("b", {}, fmtPct(r.cum[r.cum.length - 1])));
       lg.append(s);
     }
     if (d.else) {
       const s = el("span", { class: "else" });
-      s.append(el("i"), "Elsewhere", " ", el("b", {}, fmtPct(d.else.cum[d.else.cum.length - 1], 1)));
+      s.append(el("i"), "Elsewhere", " ", el("b", {}, fmtPct(d.else.cum[d.else.cum.length - 1])));
       lg.append(s);
     }
     if (d.readings.length) {
@@ -552,7 +551,7 @@ const Usage = (() => {
         const row = el("div", { class: "tip-row" });
         const sw = el("i", { class: "else-sw" });
         const hour = i > 0 ? d.else.hourly[i - 1] : 0;
-        row.append(sw, el("span", {}, "Elsewhere"), el("span", {}, fmtPct(d.else.cum[i], 1)));
+        row.append(sw, el("span", {}, "Elsewhere"), el("span", {}, fmtPct(d.else.cum[i])));
         if (hour > 0.05) row.append(el("small", {}, ` +${hour.toFixed(1)}`));
         tip.append(row);
       }
@@ -560,17 +559,17 @@ const Usage = (() => {
         const row = el("div", { class: "tip-row" });
         const sw = el("i"); sw.style.background = colorOf(r.m.id);
         const hour = i > 0 ? r.hourly[i - 1] : 0;
-        row.append(sw, el("span", {}, r.m.name), el("span", {}, fmtPct(r.cum[i], 1)));
+        row.append(sw, el("span", {}, r.m.name), el("span", {}, fmtPct(r.cum[i])));
         if (hour > 0.05) row.append(el("small", {}, ` +${hour.toFixed(1)}`));
         tip.append(row);
         total += r.cum[i];
       }
       const tr = el("div", { class: "tip-row total" });
-      tr.append(el("i"), el("span", {}, "Claude Code here"), el("span", {}, fmtPct(total, 1)));
+      tr.append(el("i"), el("span", {}, "Claude Code here"), el("span", {}, fmtPct(total)));
       tip.append(tr);
       if (d.else) {
         const er = el("div", { class: "tip-row" });
-        er.append(el("i"), el("span", {}, "With elsewhere"), el("span", {}, fmtPct(total + d.else.cum[i], 1)));
+        er.append(el("i"), el("span", {}, "With elsewhere"), el("span", {}, fmtPct(total + d.else.cum[i])));
         tip.append(er);
       }
       const rd = [...d.readings].reverse().find(([rt]) => rt <= t);
@@ -607,7 +606,7 @@ const Usage = (() => {
       bar.style.width = `${(p.value / max) * 100}%`;
       track.append(bar);
       li.append(el("span", { class: "name" }, p.name === "(unknown)" ? "Before projects were recorded" : p.name),
-        el("span", { class: "val" }, fmtPct(p.value, 1)), track);
+        el("span", { class: "val" }, fmtPct(p.value)), track);
       ol.append(li);
     }
   }
@@ -618,11 +617,11 @@ const Usage = (() => {
     const f = S.forecasts?.weekly_all;
     const add = (k, v) => dl.append(el("dt", {}, k), el("dd", {}, v));
     if (f?.state === "projected") {
-      add("Now", `${(f.pace_per_hour ?? 0).toFixed(1)}%/h`);
+      add("Now", `${fmtPct(f.pace_per_hour ?? 0)}/h`);
       add("At this pace", f.pace_crosses_at ? `100% ${whenFmt.format(new Date(f.pace_crosses_at))}` : "stays under");
       add("Expected", f.crosses_at ? `100% ${whenFmt.format(new Date(f.crosses_at))}` : "stays under");
-      add("Headroom", fmtPct(Math.max(0, 100 - f.expected_at_reset), 1));
-      add("Elsewhere", fmtPct(f.elsewhere, 1));
+      add("Headroom", fmtPct(Math.max(0, 100 - f.expected_at_reset)));
+      add("Elsewhere", fmtPct(f.elsewhere));
       add("Method", `${f.method}, ${f.profile_windows} wk`);
     } else {
       dl.append(el("dd", { class: "empty" }, "No forecast."));
