@@ -1,1 +1,1 @@
-{ "name": "self-compact", "version": "0.3.0", "types": "./types/index.d.ts", "description": "Lets the model compact its own session once its turn ends, then continue, see its own context size, and rename the session." }
+{ "name": "self-compact", "version": "0.3.1", "types": "./types/index.d.ts", "description": "Lets the model compact its own session once its turn ends, then continue, see its own context size, and rename the session." }

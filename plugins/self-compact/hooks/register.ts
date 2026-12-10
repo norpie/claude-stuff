@@ -20,11 +20,11 @@ const RENAME_DESCRIPTION =
 const NAME_MAX = 60
 
 const DESCRIPTION =
-  'Compact your own conversation context. Call this at a natural break, such as after ' +
-  'finishing a phase or before starting a large new subtask, when the context is full of ' +
-  'material you no longer need. After calling it, end your turn immediately: the compaction ' +
-  "runs once your turn ends, and you then receive a 'Continue where you left off.' message. " +
-  "Don't call it mid-step or while waiting on the user."
+  "Compact the main session's conversation context; a subagent can't use it. Call this at a " +
+  'natural break, such as after finishing a phase or before starting a large new subtask, when ' +
+  'the context is full of material you no longer need. After calling it, end your turn ' +
+  "immediately: the compaction runs once your turn ends, and you then receive a 'Continue where " +
+  "you left off.' message. Don't call it mid-step or while waiting on the user."
 
 // $.session.compact rejects while a turn runs, and turn.complete fires before the
 // engine counts the turn as over, so the compaction is retried for a short while.
@@ -100,7 +100,14 @@ export const register: Register = on => {
   })
 
   on('tool.run', { tool: TOOL }, ($, e) => {
-    const focus = (e as { focus?: unknown }).focus
+    const { agentId, focus } = e as { agentId?: string; focus?: unknown }
+    if (agentId !== undefined) {
+      return {
+        deny:
+          'Not compacted: this tool compacts the main session, not a subagent. Carry on; your own ' +
+          'context is compacted automatically when it fills up.',
+      }
+    }
     requested = typeof focus === 'string' ? focus.trim() : ''
     return {
       result: 'Compaction queued. End your turn now; it runs once you stop.',
