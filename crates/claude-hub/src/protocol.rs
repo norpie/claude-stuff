@@ -133,9 +133,50 @@ pub enum ModEvent {
     SlashCommands {
         commands: Vec<SlashCommand>,
     },
+    /// What the session still has running in the background; each one replaces the last list.
+    Tasks {
+        tasks: Vec<BackgroundTask>,
+    },
+    /// The session's cron jobs; each one replaces the last list.
+    Crons {
+        crons: Vec<CronJob>,
+    },
     /// An event kind a later mod added; ignored.
     #[serde(other)]
     Unknown,
+}
+
+/// A command, monitor or other task a session has running in the background.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundTask {
+    pub id: String,
+    /// As Claude Code names it: `shell`, `monitor`, `workflow`, `MCP task`, `cloud session`.
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<u64>,
+}
+
+/// A cron job set in a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CronJob {
+    pub id: String,
+    /// The cron expression.
+    #[serde(default)]
+    pub cron: String,
+    /// Claude Code's `humanSchedule`: the expression again where it has no words for it.
+    #[serde(default)]
+    pub human: String,
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default)]
+    pub recurring: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_ms: Option<u64>,
 }
 
 /// A slash command or skill a session can run.
@@ -560,6 +601,12 @@ pub struct SessionInfo {
     /// When a turn of the session or one of its agents last started or ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_ms: Option<u64>,
+    /// What the session has running in the background; only while it is connected and not ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<BackgroundTask>,
+    /// The session's cron jobs; only while it is connected and not ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crons: Vec<CronJob>,
 }
 
 /// What a notification is about.
@@ -1857,6 +1904,8 @@ mod tests {
             cleared_from: None,
             spend: None,
             active_ms: None,
+            tasks: Vec::new(),
+            crons: Vec::new(),
         }
     }
 
@@ -2911,5 +2960,35 @@ mod tests {
                 limit: None,
             }
         );
+    }
+
+    #[test]
+    fn tasks_and_crons_are_optional_on_the_wire() {
+        // An older hub's session info has neither field, and an empty list isn't written.
+        let json = serde_json::to_value(info()).unwrap();
+        assert!(json.get("tasks").is_none() && json.get("crons").is_none());
+        let back: SessionInfo = serde_json::from_value(json).unwrap();
+        assert!(back.tasks.is_empty() && back.crons.is_empty());
+
+        // A later mod's entries with fewer or more fields still parse.
+        let events: Vec<ModEvent> = serde_json::from_value(json!([
+            {"type": "tasks", "tasks": [
+                {"id": "b1", "future": 1},
+                {"id": "b2", "kind": "monitor", "description": "d", "command": "c", "started_ms": 5}
+            ]},
+            {"type": "crons", "crons": [{"id": "c1", "extra": true}]},
+            {"type": "from_a_later_mod"}
+        ]))
+        .unwrap();
+        let ModEvent::Tasks { tasks } = &events[0] else {
+            panic!("not tasks")
+        };
+        assert_eq!(tasks[0].kind, "");
+        assert_eq!(tasks[1].started_ms, Some(5));
+        let ModEvent::Crons { crons } = &events[1] else {
+            panic!("not crons")
+        };
+        assert!(!crons[0].recurring && crons[0].next_ms.is_none());
+        assert_eq!(events[2], ModEvent::Unknown);
     }
 }

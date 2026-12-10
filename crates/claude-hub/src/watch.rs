@@ -13,12 +13,12 @@ use tokio::signal::unix::{SignalKind, signal};
 use crate::client::{self, Client, Credentials, Update};
 use crate::pairing::Pairing;
 use crate::protocol::{
-    Action, Agent, Answers, Block, ClientMsg, CommandInfo, CommandStatus, Event, FolderCreated,
-    FolderListing, GitCommitInfo, GitDiffRef, GitDiffSource, GitDiffText, GitFile, GitLogPage,
-    GitRefKind, GitStatusInfo, HistoryPage, HubInfo, Notification, OpenQuestion, ProjectList,
-    ProjectSessions, PromptImage, Question, QuestionOutcome, QueueItem, QueueKind, QueueMark,
-    ServerMsg, SessionInfo, SessionState, SlashCommandList, SpendInfo, StartInfo, StartOptions,
-    StartStatus, ToolImageRef, UsageInfo,
+    Action, Agent, Answers, BackgroundTask, Block, ClientMsg, CommandInfo, CommandStatus, CronJob,
+    Event, FolderCreated, FolderListing, GitCommitInfo, GitDiffRef, GitDiffSource, GitDiffText,
+    GitFile, GitLogPage, GitRefKind, GitStatusInfo, HistoryPage, HubInfo, Notification,
+    OpenQuestion, ProjectList, ProjectSessions, PromptImage, Question, QuestionOutcome, QueueItem,
+    QueueKind, QueueMark, ServerMsg, SessionInfo, SessionState, SlashCommandList, SpendInfo,
+    StartInfo, StartOptions, StartStatus, ToolImageRef, UsageInfo,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -82,8 +82,55 @@ fn session_summary(info: &SessionInfo) -> String {
     if let Some(spend) = &info.spend {
         parts.push(spend_text(spend));
     }
+    if !info.tasks.is_empty() {
+        parts.push(format!("tasks {}", info.tasks.len()));
+    }
+    if !info.crons.is_empty() {
+        parts.push(format!("crons {}", info.crons.len()));
+    }
     parts.push(format!("hellos {}", info.hellos));
     parts.join("  ")
+}
+
+fn task_line(t: &BackgroundTask, tz: &TimeZone) -> String {
+    let mut out = format!(
+        "  task {} {}  {}",
+        t.id,
+        t.kind,
+        one_line(&t.description, ROW_TEXT_CHARS)
+    );
+    if let Some(ms) = t.started_ms {
+        out.push_str(&format!("  since {}", clock(ms, tz, "%H:%M:%S")));
+    }
+    if let Some(command) = t.command.as_deref().filter(|c| *c != t.description) {
+        out.push_str(&format!("  $ {}", one_line(command, ROW_TEXT_CHARS)));
+    }
+    out
+}
+
+fn cron_line(c: &CronJob, tz: &TimeZone) -> String {
+    let mut out = format!(
+        "  cron {} {} ({})",
+        c.id,
+        if c.human.is_empty() {
+            &c.cron
+        } else {
+            &c.human
+        },
+        if c.recurring { "repeating" } else { "once" }
+    );
+    if let Some(ms) = c.next_ms {
+        out.push_str(&format!("  next {}", clock(ms, tz, "%Y-%m-%d %H:%M:%S")));
+    }
+    out.push_str(&format!("  {}", one_line(&c.prompt, ROW_TEXT_CHARS)));
+    out
+}
+
+/// The entries of a session's background tasks and cron jobs, a line each.
+fn running_lines(info: &SessionInfo, tz: &TimeZone) -> Vec<String> {
+    let tasks = info.tasks.iter().map(|t| task_line(t, tz));
+    let crons = info.crons.iter().map(|c| cron_line(c, tz));
+    tasks.chain(crons).collect()
 }
 
 /// A token count as `950` or `12.3k`.
@@ -202,6 +249,7 @@ fn board(
             session_summary(&s.info)
         ));
         agent_tree(&s.agents, tz, &mut out);
+        out.extend(running_lines(&s.info, tz));
         out.push(format!("  rows kept: {}", s.rows.len()));
         for n in &s.notifications {
             out.push(standing_line(n));
@@ -1065,6 +1113,8 @@ pub struct Known {
     image_out: std::cell::RefCell<BTreeMap<String, String>>,
     /// The tips and next `skip` of the last `git-log` page of each session and agent, for `more`.
     git_pages: BTreeMap<(String, Option<String>), (Vec<String>, u32)>,
+    /// The tasks and crons last printed for each session, to print them again only when they change.
+    running: BTreeMap<String, (Vec<BackgroundTask>, Vec<CronJob>)>,
 }
 
 /// The one id that is `id`, or starts or ends with it.
@@ -1089,6 +1139,62 @@ fn resolve<'a>(
 }
 
 impl Known {
+    /// The entry lines for a session whose tasks or crons changed since the last one printed;
+    /// `none` for a list that has just become empty.
+    pub fn changed_running(&mut self, msg: &ServerMsg, tz: &TimeZone) -> Vec<String> {
+        match msg {
+            ServerMsg::Snapshot { sessions, .. } => {
+                self.running = sessions
+                    .iter()
+                    .filter(|s| !s.info.tasks.is_empty() || !s.info.crons.is_empty())
+                    .map(|s| {
+                        (
+                            s.info.session_id.clone(),
+                            (s.info.tasks.clone(), s.info.crons.clone()),
+                        )
+                    })
+                    .collect();
+                Vec::new()
+            }
+            ServerMsg::Event {
+                event: Event::SessionRemoved { session_id },
+                ..
+            } => {
+                self.running.remove(session_id);
+                Vec::new()
+            }
+            ServerMsg::Event {
+                event: Event::SessionUpdated(info),
+                ..
+            } => {
+                let now = (info.tasks.clone(), info.crons.clone());
+                let before = self
+                    .running
+                    .get(&info.session_id)
+                    .cloned()
+                    .unwrap_or_default();
+                if before == now {
+                    return Vec::new();
+                }
+                let mut out = Vec::new();
+                if info.tasks != before.0 && info.tasks.is_empty() {
+                    out.push("  tasks none".to_string());
+                }
+                if info.crons != before.1 && info.crons.is_empty() {
+                    out.push("  crons none".to_string());
+                }
+                out.extend(running_lines(info, tz));
+                if now == Default::default() {
+                    self.running.remove(&info.session_id);
+                } else {
+                    self.running.insert(info.session_id.clone(), now);
+                }
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
     pub fn note(&mut self, msg: &ServerMsg) {
         match msg {
             ServerMsg::Roots(options) => self.roots = options.roots.clone(),
@@ -1725,6 +1831,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
             update = client.next() => {
                 print(&update_lines(&update, crate::server::now_ms(), &tz, options.json));
                 if let Update::Message(msg) = &update {
+                    print(&known.changed_running(msg, &tz));
                     questions.note(msg);
                     known.note(msg);
                 }
@@ -1786,6 +1893,8 @@ mod tests {
             cleared_from: None,
             spend: None,
             active_ms: None,
+            tasks: Vec::new(),
+            crons: Vec::new(),
         }
     }
 
@@ -1946,6 +2055,47 @@ mod tests {
             session_summary(&i),
             "-  /home/u/work  ended (logout)  hellos 2"
         );
+    }
+
+    #[test]
+    fn a_changed_task_or_cron_list_prints_its_entries_once() {
+        let tz = TimeZone::UTC;
+        let mut i = info();
+        assert!(!session_summary(&i).contains("tasks"));
+        i.tasks = vec![BackgroundTask {
+            id: "b1".into(),
+            kind: "shell".into(),
+            description: "wait for build".into(),
+            command: Some("sleep 600".into()),
+            started_ms: Some(T0),
+        }];
+        i.crons = vec![CronJob {
+            id: "c1".into(),
+            cron: "*/2 * * * *".into(),
+            human: "Every 2 minutes".into(),
+            prompt: "check the queue".into(),
+            recurring: true,
+            next_ms: Some(T0 + 60_000),
+        }];
+        assert!(session_summary(&i).contains("  tasks 1  crons 1  hellos"));
+        let update = |i: &SessionInfo| ServerMsg::Event {
+            seq: 1,
+            event: Event::SessionUpdated(i.clone()),
+        };
+        let mut known = Known::default();
+        assert_eq!(
+            known.changed_running(&update(&i), &tz),
+            [
+                "  task b1 shell  wait for build  since 22:13:20  $ sleep 600",
+                "  cron c1 Every 2 minutes (repeating)  next 2023-11-14 22:14:20  check the queue",
+            ]
+        );
+        assert!(known.changed_running(&update(&i), &tz).is_empty());
+        i.tasks.clear();
+        assert_eq!(known.changed_running(&update(&i), &tz)[0], "  tasks none");
+        i.crons.clear();
+        assert_eq!(known.changed_running(&update(&i), &tz), ["  crons none"]);
+        assert!(known.changed_running(&update(&i), &tz).is_empty());
     }
 
     #[test]

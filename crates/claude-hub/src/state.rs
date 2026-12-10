@@ -6,11 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::protocol::{
-    Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, Block, CommandInfo, CommandStatus,
-    Ended, Event, EventBatch, Hello, HubInfo, ModCommand, ModEvent, Notification, NotificationKind,
-    NotificationQuestion, OpenQuestion, Question, QuestionOption, QuestionOutcome, QuestionReply,
-    QuestionRequest, QuestionSide, QueueItem, QueueKind, QueueProject, Role, Row, ServerMsg,
-    SessionInfo, SessionState, SlashCommand, SpendInfo,
+    Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, BackgroundTask, Block, CommandInfo,
+    CommandStatus, CronJob, Ended, Event, EventBatch, Hello, HubInfo, ModCommand, ModEvent,
+    Notification, NotificationKind, NotificationQuestion, OpenQuestion, Question, QuestionOption,
+    QuestionOutcome, QuestionReply, QuestionRequest, QuestionSide, QueueItem, QueueKind,
+    QueueProject, Role, Row, ServerMsg, SessionInfo, SessionState, SlashCommand, SpendInfo,
 };
 
 pub const ROWS_PER_CONVERSATION: usize = 200;
@@ -89,6 +89,10 @@ struct Session {
     runs_commands: bool,
     /// The last slash command list the mod sent; dropped when the session ends.
     slash: Option<Vec<SlashCommand>>,
+    /// The mod's last lists of background tasks and cron jobs; `info` has them only while the
+    /// session is connected and not ended, and an end drops them.
+    tasks: Vec<BackgroundTask>,
+    crons: Vec<CronJob>,
     /// Standing notifications, oldest first.
     notifications: Vec<Notification>,
     /// Devices that prompted the session since its last main turn end.
@@ -435,10 +439,23 @@ fn ensure_agent(s: &mut Session, log: &mut Log, out: &mut Vec<Numbered>, id: &st
     );
 }
 
+/// Puts the mod's last lists in `info` while the session is connected and not ended, else takes
+/// them out.
+fn sync_running(s: &mut Session) {
+    if s.info.connected && s.info.ended.is_none() {
+        s.info.tasks.clone_from(&s.tasks);
+        s.info.crons.clone_from(&s.crons);
+    } else {
+        s.info.tasks.clear();
+        s.info.crons.clear();
+    }
+}
+
 fn touch_session(s: &mut Session, log: &mut Log, out: &mut Vec<Numbered>, now: u64) {
     s.last_request_ms = now;
     if s.info.ended.is_none() && !s.info.connected {
         s.info.connected = true;
+        sync_running(s);
         s.inactive_since_ms = None;
         log.push(Event::SessionUpdated(s.info.clone()), out);
     }
@@ -589,8 +606,24 @@ fn apply_event(
             }
         }
         ModEvent::SlashCommands { commands } => s.slash = Some(commands),
+        ModEvent::Tasks { tasks } => {
+            if s.info.ended.is_none() && s.tasks != tasks {
+                s.tasks = tasks;
+                sync_running(s);
+                log.push(Event::SessionUpdated(s.info.clone()), out);
+            }
+        }
+        ModEvent::Crons { crons } => {
+            if s.info.ended.is_none() && s.crons != crons {
+                s.crons = crons;
+                sync_running(s);
+                log.push(Event::SessionUpdated(s.info.clone()), out);
+            }
+        }
         ModEvent::End { reason, at_ms } => {
             s.slash = None;
+            s.tasks.clear();
+            s.crons.clear();
             abandon_questions(s, log, out, true);
             settle_commands(s, changes, CommandStatus::Refused, "session_ended", now);
             let before = s.info.clone();
@@ -624,6 +657,7 @@ fn apply_event(
             }
             s.info.connected = false;
             s.info.busy = false;
+            sync_running(s);
             s.inactive_since_ms.get_or_insert(now);
             if s.info != before {
                 log.push(Event::SessionUpdated(s.info.clone()), out);
@@ -829,6 +863,8 @@ impl State {
                     cleared_from: None,
                     spend: None,
                     active_ms: None,
+                    tasks: Vec::new(),
+                    crons: Vec::new(),
                 },
                 agents: BTreeMap::new(),
                 rings: HashMap::new(),
@@ -842,6 +878,8 @@ impl State {
                 commands: VecDeque::new(),
                 runs_commands: false,
                 slash: None,
+                tasks: Vec::new(),
+                crons: Vec::new(),
                 notifications: Vec::new(),
                 prompted: BTreeSet::new(),
             });
@@ -863,6 +901,7 @@ impl State {
         info.hellos += 1;
         info.ended = None;
         info.connected = true;
+        sync_running(s);
         s.last_request_ms = now;
         s.inactive_since_ms = None;
         self.log
@@ -1395,6 +1434,7 @@ impl State {
                 && now.saturating_sub(s.last_request_ms) >= DISCONNECT_AFTER_MS
             {
                 s.info.connected = false;
+                sync_running(s);
                 s.inactive_since_ms = Some(now);
                 self.log
                     .push(Event::SessionUpdated(s.info.clone()), &mut out);
@@ -1828,6 +1868,75 @@ mod tests {
         };
         st.apply(batch("s1", vec![end]), 5).unwrap();
         assert_eq!(st.slash_commands("s1"), Ok(None));
+    }
+
+    #[test]
+    fn tasks_and_crons_show_in_the_info_only_while_connected_and_not_ended() {
+        let task = |id: &str| BackgroundTask {
+            id: id.into(),
+            kind: "shell".into(),
+            description: "sleep".into(),
+            command: None,
+            started_ms: Some(1),
+        };
+        let cron = |id: &str| CronJob {
+            id: id.into(),
+            cron: "*/2 * * * *".into(),
+            human: "Every 2 minutes".into(),
+            prompt: "check".into(),
+            recurring: true,
+            next_ms: None,
+        };
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let tasks = |ids: &[&str]| ModEvent::Tasks {
+            tasks: ids.iter().map(|i| task(i)).collect(),
+        };
+        let crons = |ids: &[&str]| ModEvent::Crons {
+            crons: ids.iter().map(|i| cron(i)).collect(),
+        };
+        // A list is one update; the same list again is none.
+        let out = st.apply(batch("s1", vec![tasks(&["t1"])]), 1).unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(info_of(&out[0]).tasks, [task("t1")]);
+        assert!(
+            st.apply(batch("s1", vec![tasks(&["t1"])]), 2)
+                .unwrap()
+                .is_empty()
+        );
+        let out = st.apply(batch("s1", vec![crons(&["c1"])]), 3).unwrap();
+        assert_eq!(info_of(&out[0]).crons, [cron("c1")]);
+        let out = st.apply(batch("s1", vec![tasks(&[])]), 4).unwrap();
+        assert!(info_of(&out[0]).tasks.is_empty());
+        st.apply(batch("s1", vec![tasks(&["t2"])]), 5).unwrap();
+
+        // The disconnect takes them out of the info and the next word from the mod brings them back.
+        let out = st.sweep(5 + DISCONNECT_AFTER_MS);
+        assert!(!info_of(&out[0]).connected);
+        assert!(info_of(&out[0]).tasks.is_empty() && info_of(&out[0]).crons.is_empty());
+        let out = st.touch("s1", 6 + DISCONNECT_AFTER_MS).unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(info_of(&out[0]).tasks, [task("t2")]);
+        assert_eq!(info_of(&out[0]).crons, [cron("c1")]);
+
+        // A hello keeps them.
+        let out = st.hello(hello("s1"), 7 + DISCONNECT_AFTER_MS);
+        assert_eq!(info_of(&out[0]).tasks, [task("t2")]);
+
+        // An end drops them for good, and a list sent after it is not kept.
+        let end = ModEvent::End {
+            reason: None,
+            at_ms: 9,
+        };
+        let out = st.apply(batch("s1", vec![end]), 9).unwrap();
+        let last = out.iter().rev().find_map(|n| match &n.1 {
+            Event::SessionUpdated(i) => Some(i),
+            _ => None,
+        });
+        assert!(last.unwrap().tasks.is_empty() && last.unwrap().crons.is_empty());
+        st.apply(batch("s1", vec![tasks(&["t3"])]), 10).unwrap();
+        assert!(st.sessions["s1"].info.tasks.is_empty());
+        assert!(st.sessions["s1"].tasks.is_empty());
     }
 
     #[test]

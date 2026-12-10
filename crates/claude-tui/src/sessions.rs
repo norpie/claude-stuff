@@ -1114,6 +1114,8 @@ mod tests {
             cleared_from: None,
             spend: None,
             active_ms: None,
+            tasks: Vec::new(),
+            crons: Vec::new(),
         }
     }
 
