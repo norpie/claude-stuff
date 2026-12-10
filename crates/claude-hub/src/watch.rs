@@ -1831,7 +1831,10 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
             update = client.next() => {
                 print(&update_lines(&update, crate::server::now_ms(), &tz, options.json));
                 if let Update::Message(msg) = &update {
-                    print(&known.changed_running(msg, &tz));
+                    let entries = known.changed_running(msg, &tz);
+                    if !options.json {
+                        print(&entries);
+                    }
                     questions.note(msg);
                     known.note(msg);
                 }
