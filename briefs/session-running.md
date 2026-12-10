@@ -186,3 +186,18 @@ user's `settings.json` had the same checksum after the runs below.
   167000 at the next reading, a Haiku agent stayed at 317000. Claude Code's debug log has `effectiveWindow` 180000 and
   330000 for them, which is the same 167000 and 317000.
 - Shells, a monitor, both kinds of cron job and an agent's own shell behaved as in the runs with a real model.
+
+### The mod with the real hub (step 2's `claude-hub`, 01:45 to 01:50)
+
+The hub had a `HOME`, state, config and port of its own (`/tmp/srun/api/hub.sh`), with `claude-hub watch` reading it.
+
+- A hub started in the middle of a session got its tasks and crons with the hello, and so did a restarted one.
+- `kill -9` on a session: its entries left the info at the disconnect, about 45 s later.
+- `/exit` with work running in the background: the hub never got the `end`, with main's mod (0.12.0) too, so the session
+  stayed connected until the disconnect. The process was gone before the mod's flush timer ran. The mod now sends what
+  it has queued inside the hook, for 500 ms at most, and the entries go at the exit. With the hub down the hook still
+  took 3 ms.
+- Main's mod with the new hub: as before, no lists. The new mod with the installed hub: no lists, and rows, turns and
+  the end as before.
+- `nextFireAt` for `0 9 * * 1-5` is 09:30: Claude Code spreads repeating jobs, so the next run can differ from the
+  schedule's words. A `*/2` job fired at the time given.
