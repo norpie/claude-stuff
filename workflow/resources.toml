@@ -3,3 +3,6 @@
 
 [note20]
 description = "The test phone, a Note20 on adb"
+
+[gpu]
+description = "The graphics card: tandem's title runs and GPU tests"
