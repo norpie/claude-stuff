@@ -47,3 +47,7 @@ diff and check, fast-forward your branch to the coder's, and only then commit yo
 coder rebases onto your branch before the next one. When a result surprises you, find the cause yourself rather
 than asking the coder why, then correct the step in the brief and resend it, or take it over. Remove the coder's
 worktree and branch when the stage is done.
+
+Commit the brief's findings and notes before `workflow-land --check`: any commit after it, notes included, makes
+the landing run the whole check again. (seer, 12-11: five checks were rerun for a notes commit, about 15 minutes
+of build-lock time.)
