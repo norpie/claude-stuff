@@ -176,7 +176,12 @@ brief to `briefs/done/` with `git mv` and fixes the paths that point to it.
   session's start reads `review list`: what the user has seen, answered and left open, and when they last
   looked, so it doesn't ask again what they've answered or repeat what they've seen. An answer to a decision
   arrives as a prompt; the lead acts on it and records it in the plan. Close an action once it's done. Workers
-  don't post: they report to the lead.
+  don't post: they report to the lead. While the user is in the conversation (they wrote in the last 15
+  minutes, or are doing steps the lead gave), ask in chat only; post a decision or action when they've said
+  they're leaving, or when a question asked in chat is still unanswered at a check-in. Hands-on steps (replug,
+  press a key, look at the screen) stay in chat. `close` takes only actions: a decision answered in chat is
+  reposted under its key as done, with the answer. (xr, 12-11: 15 decisions and actions posted while the user
+  sat with the glasses, 14 answered in the terminal within minutes; 14 closes of decisions refused in 8 repos.)
 - **The phone**: the queue notifies decisions and problems itself, and the phone holds them in its quiet
   hours. `notify` is for the rest the user would want to know at once (a milestone done, a regression), not
   routine progress.
