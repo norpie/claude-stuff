@@ -54,6 +54,11 @@ Its line budget is 200 (see the shared rules' line budgets).
   repo's `scripts/check` picks for the changes, fast-forwards `main`, and removes the worktree and the branch; `--help`
   explains its exit codes. Write no rebase and merge commands by hand. A repo without `scripts/check` gets one first
   (`/install-workflow`). (seer, 12-09: five stages landed by hand were on `main` before their tests ran.)
+- **The lead works from the main checkout.** Review a branch by its name (`git diff main...<branch>`, `git show
+  <branch>:<file>`), and fix something small in its worktree with `(cd <worktree> && ...)`, in parentheses so the session
+  stays where it is. If the session does end up in a worktree, Claude Code's notice says not to `cd` to the repository
+  root. That is meant for workers: go back and land the branch, and never hand a landing to the user. (xr and seer,
+  12-11: two leads asked the user to run `workflow-land` after such a `cd`.)
 - Notes and agent definitions may go straight to `main`. The brief's move to `briefs/done/`, the status and the
   milestone's log are the lead's, after the landing; a parked brief stays in `briefs/`.
 - **A landing that affects the copy the lead keeps running** is followed by `scripts/up`, where the repo has one. Ask
