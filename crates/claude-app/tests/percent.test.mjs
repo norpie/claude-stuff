@@ -5,8 +5,10 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const own = /^function fmtPct\(.*?^}/ms;
-const formatter = (path) => vm.runInNewContext(`${own.exec(read(path))[0]}\nfmtPct;`);
+const formatter = (path, name = "fmtPct") => {
+  const own = new RegExp(`^function ${name}\\(.*?^}`, "ms");
+  return vm.runInNewContext(`${own.exec(read(path))[0]}\n${name};`);
+};
 
 for (const [name, path] of [["the app", "../ui/percent.js"], ["the desktop window", "../../claude-usage-app/ui/app.js"]]) {
   const fmtPct = formatter(path);
@@ -26,3 +28,11 @@ for (const [name, path] of [["the app", "../ui/percent.js"], ["the desktop windo
     assert.equal(fmtPct(undefined), "–");
   });
 }
+
+test("a session's share: one decimal from 1%, up to three below it", () => {
+  const fmtShare = formatter("../ui/percent.js", "fmtShare");
+  assert.deepEqual([12.34, 1, 0.1234, 0.05, 0.0012].map(fmtShare), ["12.3%", "1.0%", "0.123%", "0.05%", "0.001%"]);
+  assert.equal(fmtShare(0.0004), "<0.001%");
+  assert.equal(fmtShare(0), "0%");
+  assert.equal(fmtShare(undefined), "0%");
+});

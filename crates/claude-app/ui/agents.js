@@ -84,8 +84,8 @@ const Agents = (() => {
     }
     if (s.spend) {
       const fab = fable(s.spend.total);
-      const fig = [fmtPct(s.spend.total.all)];
-      if (fab != null) fig.push(h("span", { class: "half-fable" }, ` · F ${fmtPct(fab)}`));
+      const fig = [fmtShare(s.spend.total.all)];
+      if (fab != null) fig.push(h("span", { class: "half-fable" }, ` · F ${fmtShare(fab)}`));
       parts.push(half("Plan", fig, plan(s)));
     }
     return h("div", { class: "halves" }, ...parts);
@@ -128,10 +128,10 @@ const Agents = (() => {
     if (!a.spend) return null;
     const { own, total } = a.spend;
     const fab = fable(total);
-    const fig = (v) => h("b", {}, fmtPct(v));
+    const fig = (v) => h("b", {}, fmtShare(v));
     const text = a.children.length ? [fig(own.all), " own · ", fig(total.all), " with agents"] : [fig(own.all)];
     return h("span", { class: "ag-share" }, ...text,
-      fab != null ? h("span", { class: "half-fable" }, ` · F ${fmtPct(fab)}`) : null);
+      fab != null ? h("span", { class: "half-fable" }, ` · F ${fmtShare(fab)}`) : null);
   }
 
   function agentRow(s, a) {

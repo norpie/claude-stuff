@@ -7,3 +7,12 @@ function fmtPct(v) {
   const s = v.toFixed(1);
   return s === "0.0" ? "<0.1%" : `${s}%`;
 }
+
+// A session's or an agent's share of a usage limit: one decimal from 1%, up to three below it, and "<0.001%"
+// for one that would round to none.
+function fmtShare(v) {
+  if (!(v > 0)) return "0%";
+  if (v >= 1) return `${v.toFixed(1)}%`;
+  const s = v.toFixed(3);
+  return s === "0.000" ? "<0.001%" : `${Number(s)}%`;
+}

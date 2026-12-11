@@ -277,7 +277,8 @@
   - `ui/running.js`: `Running`, with `state` (the word for an idle lead with work going), `strip` (the header's line) and
     `groups` (the Running and Scheduled cards on the agents screen); `running.css` is its look. `SessionView.tasks` and
     `.crons` (`CronView`) in `board.rs` are empty unless the hub is reachable and the session live.
-  - `ui/percent.js`: `fmtPct`, the one format of usage percents. `ui/enter.js`: what Enter does in the composer;
+  - `ui/percent.js`: `fmtPct`, the format of limits, forecasts, projects and models, and `fmtShare`, of a session's or an
+    agent's share (`pct` and `share_pct` in the hub's `protocol.rs` are the same for the TUI and `watch`). `ui/enter.js`: what Enter does in the composer;
     `gen/android/.../HardwareEnter.kt` notes a physical keyboard's Enter for it.
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
