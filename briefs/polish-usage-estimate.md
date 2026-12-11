@@ -7,8 +7,8 @@ items 41 and 42.
 
 ## Where it stands
 
-Steps 1 (the estimate) and 2 (the shares) are built. Step 3: checked on a temp hub with the TUI, `watch`, waybar and
-`usage_now`; the Note20 and `workflow-land --check` are left.
+All three steps are done and checked, on the Note20 too. Open, for the lead: the headline changes only once the daemon
+on the user's machines is updated, since `current` is worked out there.
 
 ## The symptom
 
@@ -132,3 +132,8 @@ code (`view_export --refit`), and one made-up session on a copy of a real transc
 - The API's 15 (Fri 15:44 UTC): `current` 14.83, was 15.0; forecast 73.8, was 74.1. Fable's 0 stays 0.
 - `usage_now`: `percent` 15.0, `current` 14.83. Waybar: `14.8% → 73.8%`. TUI: `14.8%` in the left column and on the usage screen.
 - Shares: `watch` `spend 1.6% (own 0.693%)`, agents from `0.009%` to `0.224%`; TUI `0.693% own`, `1.6% with agents`.
+- **Note20**, 16:53 to 16:54, APK of `6f4d872`, paired with `est-hub` through `adb reverse`. Home and usage screen `14.8% → 73.8%`
+  (`polish-usage-estimate/home.png`, `usage.png`); agent shares `0.009%` to `0.224%`, the session's 1.6% (`tree.png`). Unpaired, the port
+  forward removed, no setting changed (screen timeout 600000, night mode on). Another hub, `narr`, was paired and left alone.
+- The temp hub and its sender were stopped by PID, and the transcript copies deleted.
+- The desktop window wasn't run: its page already shows `current` and wasn't changed.
