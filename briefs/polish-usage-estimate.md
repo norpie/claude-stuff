@@ -7,7 +7,8 @@ items 41 and 42.
 
 ## Where it stands
 
-Step 1 (the estimate) is built and backtested; steps 2 (the shares) and 3 (the checks) follow.
+Steps 1 (the estimate) and 2 (the shares) are built. Step 3: checked on a temp hub with the TUI, `watch`, waybar and
+`usage_now`; the Note20 and `workflow-land --check` are left.
 
 ## The symptom
 
@@ -116,3 +117,18 @@ Scripts and the database copy are in `/tmp/usage-est/` (`round.py`, `filt.py`, `
   third column is the like-for-like one: level with before within 0.03. The raw rise for `weekly_all` at reset is that
   half percent added to a forecast that was already 10 too low on average.
 - Left alone: the calibration still takes the rounded-up readings as they are. On the recorded data that is about 1% of the scale.
+
+### Step 2
+
+`share_pct` (`protocol.rs`) and `fmtShare` (`percent.js`) have the format from before item 33. `watch` printed the hub's three
+significant figures as they came before; it now takes the same format as the TUI, so it ends at `<0.001%` too.
+1212 workspace tests and the app's 34 node tests pass.
+
+### Step 3
+
+Temp hub `est-hub` (`/tmp/usage-est/hub/`, `127.0.0.1:47991`, PIDs in `hub.pid` and `keep.pid`), its usage dir a copy refitted by the new
+code (`view_export --refit`), and one made-up session on a copy of a real transcript with nine agents.
+
+- The API's 15 (Fri 15:44 UTC): `current` 14.83, was 15.0; forecast 73.8, was 74.1. Fable's 0 stays 0.
+- `usage_now`: `percent` 15.0, `current` 14.83. Waybar: `14.8% → 73.8%`. TUI: `14.8%` in the left column and on the usage screen.
+- Shares: `watch` `spend 1.6% (own 0.693%)`, agents from `0.009%` to `0.224%`; TUI `0.693% own`, `1.6% with agents`.
