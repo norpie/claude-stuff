@@ -289,7 +289,8 @@ pub enum LimitForecast {
     Blocked { until: Timestamp },
     Projected {
         resets_at: Timestamp,
-        /// The last reading plus the calibrated usage since it.
+        /// The estimated percent used, with a fraction: the last reading placed inside its whole
+        /// percent by the local usage. The API's own figure is the snapshot's `percent`.
         current: f64,
         expected_at_reset: f64,
         /// About one standard deviation of `expected_at_reset`.

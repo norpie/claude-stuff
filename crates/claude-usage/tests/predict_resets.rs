@@ -3,6 +3,7 @@
 use claude_usage::api::{Breakdown, BreakdownRow, Limit, LimitKind, ScopedShare, Snapshot};
 use claude_usage::daemon::{self, HISTORY};
 use claude_usage::jsonl::{Bucket, Counts};
+use claude_usage::predict::backtest::shown_percent;
 use claude_usage::predict::{
     Forecast, Forecasts, LimitForecast, Method, Params, Projection, ResetKind, Scope, Weights,
     detect_resets, forecast_limits, share_reading,
@@ -67,7 +68,7 @@ fn percent(buckets: &[Bucket], t: f64, counts: impl Fn(&Bucket) -> bool) -> f64 
 
 /// A whole-percent reading, as the API gives them.
 fn whole(p: f64) -> f64 {
-    (p + 1e-3).floor().clamp(0.0, 100.0)
+    shown_percent(p - 1e-3)
 }
 
 /// A reset time a little off the minute, as the API gives them (about half a second either way).
@@ -215,7 +216,7 @@ fn a_fable_reset_at_80_keeps_the_scale_and_factor_and_goes_on_from_30() {
         .iter()
         .find(|s| hours(s.fetched_at).round() == 104.0)
         .unwrap();
-    assert_eq!(before.limits[0].percent, 81.0);
+    assert_eq!(before.limits[0].percent, 82.0);
     assert_eq!(before.limits[1].percent, 100.0);
 
     let events = detect_resets(&world.snapshots);
@@ -293,7 +294,7 @@ fn a_fable_reset_seen_in_stored_readings_gives_the_live_forecast() {
     assert_eq!(weekly[0].kind, "model");
     assert_eq!(weekly[0].model.as_deref(), Some("fable"));
     assert_eq!(weekly[0].zeroed, "fable");
-    assert_eq!((weekly[0].from, weekly[0].to), (81.0, 31.0));
+    assert_eq!((weekly[0].from, weekly[0].to), (82.0, 32.0));
     let fable = &from_store.resets["weekly_scoped:Fable"];
     assert_eq!(fable[0].zeroed, "all");
     assert_eq!((fable[0].from, fable[0].to), (100.0, 0.0));
@@ -426,10 +427,11 @@ fn a_weekly_reset_that_leaves_fable_blocked_keeps_the_exclusion() {
     let weekly = &f.limits[0];
     assert_eq!(weekly.excluded, ["fable"]);
     let p = projected(weekly);
-    assert!(near(scale(&p), SCALE, 0.003), "{p:?}");
+    assert!(near(scale(&p), SCALE, 0.004), "{p:?}");
     assert!(near(p.current, SCALE * 3.0 * (now - RESET_H), 1.0), "{p:?}");
     let pace = p.pace_per_hour.unwrap();
-    assert!(near(pace, SCALE * 3.0, 0.05), "{pace}");
+    // The readings' pace is the larger one: 0 to a rounded-up 2 in four hours.
+    assert!(near(pace, 0.5, 0.01), "{pace}");
 }
 
 #[test]
@@ -531,10 +533,10 @@ fn without_tokens_the_pace_and_linear_rate_start_at_the_reset() {
     let p = projected(&f.limits[0]);
     assert_eq!(p.calibration, None);
     assert_eq!(p.method, Method::Linear);
-    assert_eq!(p.current, 2.0);
-    // From the readings at 42–46 h; the one at 41 h, before the reset, would make it zero.
-    assert!(near(p.pace_per_hour.unwrap(), 0.5, 1e-9), "{p:?}");
-    let rate = 2.0 / (now - WEEKLY_RESET_H);
-    let expected = 2.0 + rate * (WEEK_H as f64 - now);
+    assert_eq!(p.current, 3.0);
+    // From the readings at 42–46 h, 0 to 3; the one at 41 h, before the reset, would make it zero.
+    assert!(near(p.pace_per_hour.unwrap(), 0.75, 1e-9), "{p:?}");
+    let rate = 3.0 / (now - WEEKLY_RESET_H);
+    let expected = 3.0 + rate * (WEEK_H as f64 - now);
     assert!(near(p.expected_at_reset, expected, 0.01), "{p:?}");
 }

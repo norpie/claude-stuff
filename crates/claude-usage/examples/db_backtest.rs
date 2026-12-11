@@ -14,6 +14,9 @@
 //!
 //! A window's at-reset scores need a reading within an hour of its end; a window still running
 //! gets only the horizon scores whose outcome has been read.
+//!
+//! The outcomes are the API's readings, which round up, while the predictor's percents are estimates
+//! with a fraction: an exact forecast is half a percent under the outcome on average.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

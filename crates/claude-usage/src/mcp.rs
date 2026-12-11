@@ -162,8 +162,10 @@ impl Usage {
         out.insert(
             "notes".into(),
             json!(
-                "Percentages are of each limit. `percent` is the API's last reading (whole \
-                 numbers); `current` adds the usage logged since. `elsewhere` is the part of this \
+                "Percentages are of each limit. `percent` is the API's last reading, a \
+                 whole number rounded up: 15 means between 14 and 15. `current` estimates where in \
+                 that percent the usage is, from the usage logged since the reading last went up. \
+                 `elsewhere` is the part of this \
                  window the logged Claude Code tokens don't explain (claude.ai, the desktop app, \
                  machines that don't share). The pace is over the last two hours."
             ),

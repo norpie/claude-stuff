@@ -216,7 +216,8 @@ fn a_reading_from_the_last_window_at_100_does_not_block_the_next() {
 #[test]
 fn a_window_with_no_history_uses_the_linear_pace() {
     let scale = 0.1;
-    let u = usage(0, 48, |_| 10.0);
+    // 0.99% an hour, so that every reading has a fraction and is exact.
+    let u = usage(0, 48, |_| 9.9);
     let rs: Vec<Reading> = (1..=48)
         .map(|h| reading(h as f64, scale * u.between(at(0.0), at(h as f64))))
         .collect();
@@ -228,12 +229,11 @@ fn a_window_with_no_history_uses_the_linear_pace() {
         &Params::default(),
     ));
     assert_eq!(p.method, Method::Linear);
-    assert!((p.current - 48.0).abs() < 1e-9);
-    assert!((p.expected_at_reset - linear(48.0, 48.0)).abs() < 1e-6);
-    // 1%/h from 48% reaches 100% 52 hours later.
+    assert!((p.current - 47.52).abs() < 1e-9);
+    assert!((p.expected_at_reset - linear(47.52, 48.0)).abs() < 1e-6);
     let crosses = p.crosses_at.unwrap().as_second();
-    assert!((crosses - at(100.0).as_second()).abs() <= 1);
-    assert!((p.daily_budget - 52.0 / 5.0).abs() < 1e-9);
+    assert!((crosses - at(100.0 / 0.99).as_second()).abs() <= 1);
+    assert!((p.daily_budget - 52.48 / 5.0).abs() < 1e-9);
 }
 
 #[test]
@@ -373,7 +373,7 @@ fn the_replay_scores_steady_use_close_to_linear() {
     let u = usage(-4 * WEEK_H, 0, |_| 2.0).with_coverage_start(at(-4.0 * WEEK_H as f64));
     let ends: Vec<Timestamp> = (0..4).map(|k| at(-(k * WEEK_H) as f64)).collect();
     let rs = synthetic_readings(&u, scale, &ends, &spec, SignedDuration::from_hours(1));
-    assert_eq!(rs[0].percent, 0.0);
+    assert_eq!(rs[0].percent, 1.0);
     let points = replay(
         &rs,
         &u,

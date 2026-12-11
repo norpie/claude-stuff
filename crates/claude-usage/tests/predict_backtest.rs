@@ -3,7 +3,7 @@
 use claude_usage::api::{Limit, LimitKind, Snapshot};
 use claude_usage::jsonl::{Bucket, Counts};
 use claude_usage::predict::backtest::{
-    Point, coverage, final_reading, reading_at, replay_limits, score_by_days_left,
+    Point, coverage, final_reading, reading_at, replay_limits, score_by_days_left, shown_percent,
 };
 use claude_usage::predict::{Params, Reading, Weights};
 use jiff::{SignedDuration, Timestamp};
@@ -70,7 +70,7 @@ fn readings(buckets: &[Bucket], to: i64) -> Vec<Snapshot> {
                 .filter(|b| b.minute >= at(0.0) && b.minute < at(h as f64))
                 .map(|b| w.weigh(&b.model, &b.counts))
                 .sum();
-            snapshot(h as f64, (SCALE * used).floor().min(100.0))
+            snapshot(h as f64, shown_percent(SCALE * used))
         })
         .collect()
 }
@@ -150,15 +150,14 @@ fn a_steady_window_matches_the_linear_pace() {
     assert_eq!(p.window_end, reset());
     assert_eq!(p.level_from, at(0.0));
     assert!(!p.blocked);
-    // 0.2% an hour: 14% at hour 72, 33.6% at the reset, less the whole-percent readings' bias in the
-    // fitted scale.
-    assert_eq!(p.percent, 14.0);
-    assert!((p.linear - 14.0 * 168.0 / 72.0).abs() < 1e-6, "{p:?}");
+    // 0.2% an hour: 14.4% at hour 72, shown as 15, and 33.6% at the reset.
+    assert_eq!(p.percent, 15.0);
+    assert!((p.linear - 15.0 * 168.0 / 72.0).abs() < 1e-6, "{p:?}");
     assert!((p.predicted - 33.6).abs() < 2.0, "{p:?}");
     assert_eq!(p.ahead.len(), 2);
     let day = &p.ahead[1];
     assert_eq!(day.horizon, SignedDuration::from_hours(24));
-    assert!((day.linear - 14.0 * 96.0 / 72.0).abs() < 1e-6, "{day:?}");
+    assert!((day.linear - 15.0 * 96.0 / 72.0).abs() < 1e-6, "{day:?}");
     assert!((day.predicted - 14.4 - 4.8).abs() < 1.0, "{day:?}");
 }
 
@@ -188,7 +187,7 @@ fn the_linear_pace_starts_at_a_full_reset() {
     // An early reset at hour 48 gives everything back; readings count again from there.
     for s in snapshots.iter_mut().skip(48) {
         let h = (s.fetched_at.as_second() - at(0.0).as_second()) / HOUR;
-        s.limits[0].percent = (0.2 * (h - 48) as f64).floor();
+        s.limits[0].percent = shown_percent(0.2 * (h - 48) as f64);
     }
     let points = replay_limits(
         &snapshots,

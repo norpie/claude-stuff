@@ -1,5 +1,6 @@
 //! Replays the weekly forecasts from a copy of the daemon's database at each hour between two
-//! times, one line per limit, as the daemon would have made them then. Also prints the scoped
+//! times, one line per limit, as the daemon would have made them then, with the API's last reading
+//! beside the estimated percent. Also prints the scoped
 //! models' share of the all-model weighted usage over a few spans, for picking the share a
 //! borrowed profile uses.
 //!
@@ -11,7 +12,9 @@ use std::path::PathBuf;
 use anyhow::Context;
 use claude_usage::api::LimitKind;
 use claude_usage::daemon::HISTORY;
-use claude_usage::predict::{self, Forecast, Params, Scope, Usage, WEEK, Weights, forecast_limits};
+use claude_usage::predict::{
+    self, Forecast, Params, Scope, Usage, WEEK, Weights, forecast_limits, readings,
+};
 use claude_usage::store::Store;
 use jiff::{SignedDuration, Timestamp};
 
@@ -32,10 +35,10 @@ fn main() -> anyhow::Result<()> {
     times.push(to);
 
     println!(
-        "| at (UTC) | limit | now % | at reset % | ± | crosses | method | share window | \
+        "| at (UTC) | limit | API % | now % | at reset % | ± | crosses | method | share window | \
          since reset | last 24 h | last 6 h |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
     for now in times {
         let history_from = now.checked_sub(HISTORY)?;
         let snapshots = store.snapshots(history_from, now)?;
@@ -106,8 +109,11 @@ fn main() -> anyhow::Result<()> {
                 }
                 None => "| | |".into(),
             };
+            let shown = readings(&snapshots, &l.kind, l.model.as_deref())
+                .last()
+                .map_or(f64::NAN, |r| r.percent);
             println!(
-                "| {} | {name} | {:.1} | {:.1} | {:.1} | {} | {:?} | {shares} |",
+                "| {} | {name} | {shown} | {:.1} | {:.1} | {:.1} | {} | {:?} | {shares} |",
                 show(now),
                 p.current,
                 p.expected_at_reset,

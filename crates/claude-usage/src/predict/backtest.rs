@@ -87,9 +87,17 @@ pub fn replay(
     points
 }
 
+/// The whole percent the API shows at `level` percent used: rounded up, but 0 below half a percent.
+pub fn shown_percent(level: f64) -> f64 {
+    if level < 0.5 {
+        0.0
+    } else {
+        level.ceil().min(100.0)
+    }
+}
+
 /// Readings as the API would have shown them if JSONL usage were the whole story: every `every`
-/// through each window ending at `ends`, `floor(scale * usage since the window start)`, capped at
-/// 100.
+/// through each window ending at `ends`, the [`shown_percent`] of `scale * usage since the window start`.
 pub fn synthetic_readings(
     usage: &Usage,
     scale: f64,
@@ -104,7 +112,7 @@ pub fn synthetic_readings(
         let start = end_s - w;
         let mut t = start + every.as_secs();
         while t < end_s {
-            let percent = (scale * usage.between_s(start, t)).floor().min(100.0);
+            let percent = shown_percent(scale * usage.between_s(start, t));
             out.push(Reading {
                 at: ts(t),
                 percent,

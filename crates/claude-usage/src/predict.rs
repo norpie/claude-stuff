@@ -51,6 +51,8 @@ pub const LIST_CACHE_READ: f64 = 0.1;
 /// The weight of cache reads in the plan's limits, about a third of list price. The readings of the
 /// two weeks to 2026-12-09 fit 0.025 to 0.04 about equally well.
 pub const LIMIT_CACHE_READ: f64 = 0.033;
+/// While the last reading is at most this many seconds old, the estimate stays in its range.
+const READING_BOUNDS_FOR: i64 = 15 * 60;
 /// The relative spread when no past window gives a residual.
 const DEFAULT_RELATIVE_SPREAD: f64 = 0.5;
 
@@ -981,7 +983,9 @@ pub enum Method {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Projection {
     pub resets_at: Timestamp,
-    /// The last reading plus the calibrated usage since it.
+    /// The estimated percent used, with a fraction: the API's last reading placed inside its whole
+    /// percent by the calibrated usage (`level_at_last`), plus the usage since it. Without a
+    /// calibration, the reading itself.
     pub current: f64,
     pub expected_at_reset: f64,
     /// About one standard deviation of the percent at reset, from past windows' relative
@@ -1132,11 +1136,22 @@ pub fn forecast_with_resets(
         }
     };
     let current = match (in_window, scale) {
-        (true, Some(s)) => last.percent + s * usage.between_s(last.at.as_second(), now_s),
+        (true, Some(s)) => {
+            let last_at = last.at.as_second();
+            let level = level_at_last(&known, usage, s, (start, end), resets)
+                + s * usage.between_s(last_at, now_s);
+            if now_s - last_at <= READING_BOUNDS_FOR {
+                level.min(shown_range(last.percent).1)
+            } else {
+                level
+            }
+        }
         (true, None) => last.percent,
         (false, Some(s)) => s * usage.between_s(start, now_s),
         (false, None) => 0.0,
     };
+    // Both are measured against whole percents, which are up to one above the estimate.
+    let (elsewhere, unattributed) = (elsewhere.min(current), unattributed.min(current));
 
     // From here on, usage includes what was used elsewhere, so the profile, the intensity and the
     // pace see it.
@@ -1234,6 +1249,75 @@ pub fn forecast_with_resets(
         pace_crosses_at,
         path: core.path.iter().map(|&(t, l)| (ts(t), l)).collect(),
     }))
+}
+
+/// The percent used that a reading can stand for. The API rounds up, so a 15 is above 14 and at most
+/// 15, except that it shows 0 until about half a percent. A reading with a fraction is exact.
+fn shown_range(percent: f64) -> (f64, f64) {
+    if percent.fract() != 0.0 {
+        (percent, percent)
+    } else if percent <= 0.0 {
+        (0.0, 0.5)
+    } else if percent <= 1.0 {
+        (0.5, 1.0)
+    } else {
+        (percent - 1.0, percent)
+    }
+}
+
+/// The estimated percent used at the last of `known` (oldest first) in the window `(start, end)`.
+///
+/// Going through the window's readings, the level grows by the scaled local usage and is kept in
+/// each reading's [`shown_range`]. A step of one percent says where the level is, so there it starts
+/// again from the bottom of the range, at the midpoint between the two readings.
+fn level_at_last(
+    known: &[Reading],
+    usage: &Usage,
+    scale: f64,
+    (start, end): (i64, i64),
+    resets: &[Reset],
+) -> f64 {
+    let mut prev: Option<(i64, f64)> = None;
+    let mut level = 0.0;
+    for r in known
+        .iter()
+        .filter(|r| r.resets_at.as_second() == end && r.at.as_second() >= start)
+    {
+        let at = r.at.as_second();
+        let (low, high) = shown_range(r.percent);
+        let from = prev.map_or(start, |(t, _)| t);
+        let (mut emptied, mut dropped) = (None, 0.0);
+        for x in resets {
+            let x_at = x.at.as_second();
+            if x.resets_at.as_second() != end || x_at <= from || x_at > at {
+                continue;
+            }
+            if x.all {
+                emptied = emptied.max(Some(x_at));
+            } else {
+                dropped += x.dropped;
+            }
+        }
+        let since = |t: i64| scale * usage.between_s(t, at);
+        let estimate = match (emptied, prev) {
+            (Some(reset), _) => since(reset),
+            (None, None) => {
+                let used = since(start);
+                if (low..=high).contains(&used) {
+                    used
+                } else {
+                    (low + high) / 2.0
+                }
+            }
+            (None, Some((_, shown))) if r.percent > 1.0 && r.percent - shown == 1.0 => {
+                low + since(from + (at - from) / 2)
+            }
+            (None, Some(_)) => level + since(from) - scale * dropped,
+        };
+        level = estimate.clamp(low, high);
+        prev = Some((at, r.percent));
+    }
+    level
 }
 
 /// Percent an hour from the readings in the window ending `end`: from the last one back to the
