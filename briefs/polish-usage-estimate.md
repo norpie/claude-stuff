@@ -5,6 +5,10 @@ Role: worker. Branch: `worktree-usage-estimate` from `main`. Files it may touch:
 tests), `crates/claude-app/ui/` and its tests, `crates/claude-usage-app/ui/`, `docs/code.md`, this brief. `plans/polish.md`
 items 41 and 42.
 
+## Where it stands
+
+Rounding up is confirmed and the estimate designed (Findings). Steps 1 to 3 are below; nothing is open yet.
+
 ## The symptom
 
 From the user, 2026-12-11. Item 33 put every percent at one decimal. That was meant for the large headline usage.
@@ -54,4 +58,38 @@ From the user, 2026-12-11. Item 33 put every percent at one decimal. That was me
 
 ## Steps
 
+1. **The estimate** (`predict.rs`, its tests, `predict/backtest.rs`'s `synthetic_readings`, `daemon.rs` and `mcp.rs` notes,
+   `examples/scoped_replay.rs`, `docs/code.md`). `current` starts from a level estimated at the last reading by going
+   through the window's readings with the scaled local usage between them:
+   - A reading of `p` means above `p - 1` and up to `p`; 1 means 0.5 to 1 and 0 means 0 to 0.5. The level is kept in that range.
+   - A step of one puts the level at the bottom of the range midway between the two polls, plus the usage since. Any other
+     reading adds the usage since the one before (a jump of more than one then ends inside its range, at the end
+     nearest the model).
+   - The window's first reading: the usage since the window's start if that falls in the range, else the range's middle.
+   - A reset that gave back everything starts from 0 at the reset; a model's reset takes its given-back usage off.
+   - Without a scale: the API's percent. At 100: blocked, as now. A window that ended: the usage since its end, as now.
+   - Usage after the last reading is added. While the reading is under 15 minutes old the sum stays in its range; an older one
+     (the API can't be reached) no longer bounds it.
+   Ends with: the predictor's tests, and `db_backtest` before and after on a copy.
+2. **The shares** (`claude-hub/src/protocol.rs`, `watch.rs`, `claude-tui/src/usage_text.rs`, `usage_ui.rs`,
+   `claude-app/ui/percent.js`, `agents.js`, tests). `share_pct` in `protocol.rs`, next to `pct`, and `fmtShare` in `percent.js`: one
+   decimal from 1%, up to three below, `<0.001%`. Ends with: the TUI, hub and node tests.
+3. **The checks**: the daemon's code over the current window on a copy, the app on the Note20, `workflow-land --check`.
+
+Two steps write code, so the worker builds them.
+
 ## Findings
+
+Scripts and the database copy are in `/tmp/usage-est/` (`round.py`, `filt.py`, `before.txt`).
+
+- **The API rounds up** (my own check, `round.py`). A line through each series' step times against local usage, with its own slope,
+  says what is shown just after a step at zero usage: 1.2, 0.9 and 0.9 over steps 2 to 10 of `weekly_all` and 0.9, 0.8 for
+  Fable (rounding up gives 1, to the nearest 0.5, down 0). The slopes are within 4% of the daemon's scale.
+- The other explanation would be rounding to the nearest with logs that lag the API. Two checks speak against it: the
+  steps are most regular with a lag of 0 to 2 minutes, worth 0.06% at most; and after 20 minutes without use, when the logs
+  have caught up, the modelled level was 4.1 at a shown 5, 6.2 at 7, 7.8 at 8, 10.9 to 11.0 at 11 and 11.1 at 12: always just
+  below the shown percent or up to one under it.
+- 0 turns to 1 at about 0.5: the last 0 was at up to 0.44 and the first 1 at 0.68 or more, in three starts.
+- **Anchoring at a step** midway between the polls against carrying the level on across it (`filt.py`, the error against usage
+  interpolated between steps): mean 0.037 against 0.046 for `weekly_all`, 0.026 against 0.036 for Fable.
+- Every headline already shows `current` with a projected forecast (app, TUI, desktop window, waybar), so step 1 needs no change there.
