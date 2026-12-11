@@ -104,8 +104,8 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - [x] 39. **Nix rebuilds only what changed**: a package's hash depends on the crates it uses.
 - [x] 40. **The summaries between tool calls**, the lines ending in "· summary" in the native TUI. App and TUI,
   needs the hub.
-- [ ] 41. **Session and agent shares at 0.001% again**: item 33 was meant for the headline usage. App, TUI, `watch`.
-- [ ] 42. **The headline's tenth estimated** from the local usage since the API's last whole-percent step, instead
+- [x] 41. **Session and agent shares at 0.001% again**: item 33 was meant for the headline usage. App, TUI, `watch`.
+- [x] 42. **The headline's tenth estimated** from the local usage since the API's last whole-percent step, instead
   of always `.0`. The daemon, and what shows it.
 
 ## Left open
@@ -156,4 +156,5 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-10 10:04 The user's answer on Opus's compaction point: back to 317k for leads and agents. The 250k Opus window of 12-09 (edb26ae) is removed, so the general 350k applies; sessions take it when they start.
 - 2026-12-10 14:16 Items 38 and 39 from the user, landed (3bd6b59, 0de427b). 38: the tmux session is `__ai_claude-hub__` and the typed line ends in `&& exit`; checked with three haiku sessions on a temp hub and tmux server under fish, one ended with a background `sleep` running: no pane left, and the next start made the session again. A claude that fails leaves its pane, now hidden. 39: checked by adding a file to each crate in a copy: app none; notify, tui and usage-app their own package; transcript the TUI; hub also the TUI; usage also the hub and TUI. `Cargo.lock` or the root `Cargo.toml` still rebuild all four. 1188/1188, lint and flake check clean.
 - 2026-12-10 21:47 Item 40 from the user, landed (09675a3). Claude Code 2.1.332 keeps these lines as `thinking` blocks whose signature says `narration`; the mod and the history reader dropped all thinking text. Checked with an Opus session on a temp hub, live and resumed, and on the Note20; the installed hub takes the new mod's rows. A tool's output stays folded behind its line.
-- 2026-12-11 16:37 Items 41 and 42 from the user, to a worker (`briefs/polish-usage-estimate.md`). On the recorded readings a whole-percent step takes 1.00 of modelled usage (sd 0.13–0.18), and the API seems to round up.
+- 2026-12-11 16:37 Items 41 and 42 from the user, to a worker (`briefs/done/polish-usage-estimate.md`). On the recorded readings a whole-percent step takes 1.00 of modelled usage (sd 0.13–0.18), and the API seems to round up.
+- 2026-12-11 16:56 Items 41 and 42 landed (7246a55..0ee7900, `briefs/done/polish-usage-estimate.md`), checked on the Note20 and, for the rest, on a temp hub or a copy of the data; the desktop window not run. The API rounds up (a 15 is above 14, at most 15; 0 until about half a percent), so `current` sits up to one below `percent`. Like for like, the backtest changes by at most 0.03. The scale is still fitted to the rounded-up readings, which shifts it by about 1%.
