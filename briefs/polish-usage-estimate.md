@@ -7,7 +7,7 @@ items 41 and 42.
 
 ## Where it stands
 
-Rounding up is confirmed and the estimate designed (Findings). Steps 1 to 3 are below; nothing is open yet.
+Step 1 (the estimate) is built and backtested; steps 2 (the shares) and 3 (the checks) follow.
 
 ## The symptom
 
@@ -93,3 +93,26 @@ Scripts and the database copy are in `/tmp/usage-est/` (`round.py`, `filt.py`, `
 - **Anchoring at a step** midway between the polls against carrying the level on across it (`filt.py`, the error against usage
   interpolated between steps): mean 0.037 against 0.046 for `weekly_all`, 0.026 against 0.036 for Fable.
 - Every headline already shows `current` with a projected forecast (app, TUI, desktop window, waybar), so step 1 needs no change there.
+
+### Step 1
+
+- `level_at_last` and `shown_range` in `predict.rs`; nine tests in `tests/predict_current.rs`. The fake APIs in `predict_resets.rs`,
+  `predict_backtest.rs` and `synthetic_readings` rounded down; they now round up (`backtest::shown_percent`).
+- `elsewhere` and `unattributed` are capped at `current`, since they are measured against whole percents that can be above it.
+- The current window from the database copy, with `scoped_replay` (API's reading, estimate): Thu 00:00 UTC 3, 2.4; 14:00 6, 5.4;
+  18:00 8, 7.7; 21:00 11, 10.6; Fri 00:00 to 10:00 idle at 11, 10.8; 11:00 12, 11.0; 15:00 14, 13.6; 15:30 15, 14.4.
+- **`db_backtest`**, mean error over 549 hourly points (`before.txt`, `after.txt`, `cmp.py`):
+
+  | | before | after | after, rounded up as the API would show it |
+  |---|---|---|---|
+  | `weekly_all` at reset (238) | 11.21 | 11.56 | 11.24 |
+  | Fable at reset (231) | 24.20 | 23.98 | 24.18 |
+  | `weekly_all` +6 h (262) | 2.20 | 2.24 | 2.18 |
+  | Fable +6 h (260) | 2.85 | 2.53 | 2.82 |
+  | `weekly_all` +24 h (208) | 5.73 | 5.55 | 5.70 |
+  | Fable +24 h (208) | 9.44 | 9.07 | 9.40 |
+
+  The outcomes are the API's rounded-up readings, so an exact estimate of the level scores as half a percent too low. The
+  third column is the like-for-like one: level with before within 0.03. The raw rise for `weekly_all` at reset is that
+  half percent added to a forecast that was already 10 too low on average.
+- Left alone: the calibration still takes the rounded-up readings as they are. On the recorded data that is about 1% of the scale.
