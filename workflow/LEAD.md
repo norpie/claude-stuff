@@ -25,14 +25,19 @@ Its line budget is 200 (see the shared rules' line budgets).
      45 minutes, which should have sent `Waiting:` (ask what it waits on).
   2. The notices that arrived since the lead's last turn. A final report is handled as usual. A waiting notice
      needs nothing, but one carrying a final report (an agent that reported with its own background work still
-     running) is handled now and the agent asked to stop that work.
+     running) is handled now and the agent asked to stop that work. A coder's finish notice belongs to its
+     worker: unless the worker's branch already has the coder's commits, send it on to the worker. (seer,
+     12-11 21:46: the lead saw a coder finish and waited for its worker, which never heard and sat idle 84 min.)
   3. `review list`, for answers that haven't come in as prompts.
   4. With nothing to act on, the turn ends without a word to the user.
 - **One timer, and it goes when the work does.** List existing ones before making another, and delete it as the
   last step once no agents run and nothing of the lead's is queued, before any compaction. The timer's prompt
   says to check the running agents and names none: a prompt naming agents keeps firing after they finish.
   Timers survive a compaction but not a restart: a lead that starts with agents running (`--continue` after an
-  update, for one) lists its timers and makes the check-in again.
+  update, for one) lists its timers and makes the check-in again. The turn that starts an agent runs
+  `CronList` and makes the check-in if none runs. (seer, 12-11: the timer went at 17:35 with the import work;
+  three workers started from 20:39 without one, and a test hung 80 minutes on the build lock until the user
+  asked why there were no check-ins.)
 - **Dated events get a one-shot timer** (`recurring: false`): a run to repeat after a reset, the time a long run
   should end, a decision whose default takes effect at a set time. The event also goes in `STATUS.md`'s Next
   with its time, so a restart can set the timer again.
