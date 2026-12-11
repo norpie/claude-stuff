@@ -2,8 +2,8 @@
 //! in `UsageInfo.view`), the hubs' roles, and the figures of a session's spend and context.
 //! The words follow the app's usage page.
 
-pub use claude_hub::protocol::pct;
 use claude_hub::protocol::{ContextInfo, Spend};
+pub use claude_hub::protocol::{pct, share_pct};
 use claude_transcript::usage::{Role, Shown, UsageEntry};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -300,19 +300,19 @@ pub fn context_lines(ctx: &ContextInfo) -> Vec<String> {
 pub fn plan_lines(own: &Spend, total: &Spend, has_agents: bool) -> Vec<String> {
     let mut lines = if has_agents {
         vec![
-            format!("{} own", pct(own.all)),
-            format!("{} with agents", pct(total.all)),
+            format!("{} own", share_pct(own.all)),
+            format!("{} with agents", share_pct(total.all)),
         ]
     } else {
-        vec![pct(total.all), String::new()]
+        vec![share_pct(total.all), String::new()]
     };
     if let Some(f) = fable(total)
         && let Some(last) = lines.last_mut()
     {
         if last.is_empty() {
-            *last = format!("Fable {}", pct(f));
+            *last = format!("Fable {}", share_pct(f));
         } else {
-            last.push_str(&format!(" · Fable {}", pct(f)));
+            last.push_str(&format!(" · Fable {}", share_pct(f)));
         }
     }
     lines
@@ -470,13 +470,17 @@ mod tests {
     }
 
     #[test]
-    fn shares_follow_the_apps_rule() {
-        assert_eq!(pct(12.34), "12.3%");
-        assert_eq!(pct(1.0), "1.0%");
-        assert_eq!(pct(0.1234), "0.1%");
-        assert_eq!(pct(0.049), "<0.1%");
-        assert_eq!(pct(0.00001), "<0.1%");
-        assert_eq!(pct(0.0), "0%");
+    fn limits_and_shares_follow_the_apps_rules() {
+        assert_eq!(
+            [12.34, 1.0, 0.1234, 0.049, 0.00001, 0.0].map(pct),
+            ["12.3%", "1.0%", "0.1%", "<0.1%", "<0.1%", "0%"]
+        );
+        assert_eq!(
+            [12.34, 1.0, 0.1234, 0.05, 0.0012, 0.0004, 0.0].map(share_pct),
+            [
+                "12.3%", "1.0%", "0.123%", "0.05%", "0.001%", "<0.001%", "0%"
+            ]
+        );
     }
 
     #[test]

@@ -1660,6 +1660,22 @@ pub fn pct(v: f64) -> String {
     }
 }
 
+/// A session's or an agent's share of a usage limit: one decimal from 1%, up to three below it, and
+/// `<0.001%` for one that would round to none.
+pub fn share_pct(v: f64) -> String {
+    if v <= 0.0 {
+        "0%".to_string()
+    } else if v >= 1.0 {
+        format!("{v:.1}%")
+    } else {
+        let thousandths = format!("{v:.3}");
+        match thousandths.trim_end_matches('0').trim_end_matches('.') {
+            "0" => "<0.001%".to_string(),
+            short => format!("{short}%"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

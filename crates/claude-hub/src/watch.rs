@@ -18,7 +18,7 @@ use crate::protocol::{
     GitFile, GitLogPage, GitRefKind, GitStatusInfo, HistoryPage, HubInfo, Notification,
     OpenQuestion, ProjectList, ProjectSessions, PromptImage, Question, QuestionOutcome, QueueItem,
     QueueKind, QueueMark, ServerMsg, SessionInfo, SessionState, SlashCommandList, SpendInfo,
-    StartInfo, StartOptions, StartStatus, ToolImageRef, UsageInfo, pct,
+    StartInfo, StartOptions, StartStatus, ToolImageRef, UsageInfo, pct, share_pct,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -162,7 +162,11 @@ fn agent_summary(agent: &Agent) -> String {
 
 /// `spend <total> (own <own>)`, then each scoped limit's the same way.
 fn spend_text(s: &SpendInfo) -> String {
-    let mut out = format!("spend {} (own {})", pct(s.total.all), pct(s.own.all));
+    let mut out = format!(
+        "spend {} (own {})",
+        share_pct(s.total.all),
+        share_pct(s.own.all)
+    );
     for t in &s.total.scoped {
         let own = s
             .own
@@ -173,8 +177,8 @@ fn spend_text(s: &SpendInfo) -> String {
         out.push_str(&format!(
             " {} {} (own {})",
             t.model,
-            pct(t.percent),
-            pct(own)
+            share_pct(t.percent),
+            share_pct(own)
         ));
     }
     out
@@ -1999,6 +2003,25 @@ mod tests {
         );
         assert_eq!([0.049, 0.0004].map(pct), ["<0.1%", "<0.1%"]);
         assert_eq!(pct(0.0), "0%");
+    }
+
+    #[test]
+    fn a_spend_keeps_three_decimals_below_one_percent() {
+        let spend = |all, fable| crate::protocol::Spend {
+            all,
+            scoped: vec![crate::protocol::ScopedSpend {
+                model: "Fable".into(),
+                percent: fable,
+            }],
+        };
+        let info = SpendInfo {
+            own: spend(0.0123, 0.0002),
+            total: spend(1.25, 0.05),
+        };
+        assert_eq!(
+            spend_text(&info),
+            "spend 1.2% (own 0.012%) Fable 0.05% (own <0.001%)"
+        );
     }
 
     #[test]
