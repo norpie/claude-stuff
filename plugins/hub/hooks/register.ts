@@ -41,7 +41,8 @@ const REVIEW_DESCRIPTION =
   "The user's review queue for this project, which they go through on their phone. Post or update " +
   'an item under a key you choose (a later post with the same key updates it and shows it unseen ' +
   'again), list this project\'s items with what the user has seen, answered or left open and when ' +
-  'they last looked, or close an action that is done. Kinds: done (finished work to look at), ' +
+  'they last looked, or close an item that is settled (an action done, a decision or problem dealt ' +
+  'with in the terminal) so it leaves the user\'s queue. Kinds: done (finished work to look at), ' +
   'problem, action (something the user must do), decision (a question; give a default, and the ' +
   'answer arrives as a prompt). Only the lead posts: workers report to the lead.'
 // Built-in commands that run to the end from a phone; the other built-ins open panels or dialogs
@@ -1196,7 +1197,7 @@ function reviewBody(e: Any, id: string): Any {
     case 'list':
       return { body: { session_id: id, action: 'list' } }
     case 'close':
-      if (!key) return { deny: 'close needs the key of the action' }
+      if (!key) return { deny: 'close needs the key of the item' }
       return { body: { session_id: id, action: 'close', key } }
     default:
       return { deny: 'action must be post, list or close' }

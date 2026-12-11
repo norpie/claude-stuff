@@ -819,7 +819,8 @@ pub struct QueueItem {
     pub done_by: Option<String>,
     #[serde(default)]
     pub answer: Option<QueueAnswer>,
-    /// When it was cleared (seen, or done for an action); it is dropped 48 hours later.
+    /// When it was cleared (seen, done for an action, or closed by the lead); it is dropped 48 hours
+    /// later.
     #[serde(default)]
     pub cleared_ms: Option<u64>,
 }

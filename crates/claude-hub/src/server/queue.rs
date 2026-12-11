@@ -272,7 +272,8 @@ impl Queue {
             .ok_or(QueueError::UnknownItem)
     }
 
-    /// The lead closes an action, seen or not.
+    /// The lead closes an item of any kind, seen or not: an action it saw done, or a decision or
+    /// problem settled with the user in the terminal.
     pub fn close(
         &mut self,
         project_id: &str,
@@ -285,9 +286,6 @@ impl Queue {
             .iter_mut()
             .find(|s| s.item.project.id == project_id && s.item.key == key)
             .ok_or(QueueError::UnknownItem)?;
-        if stored.item.kind != QueueKind::Action {
-            return Err(QueueError::NotAction);
-        }
         let item = &mut stored.item;
         if item.done_ms.is_none() {
             item.done_ms = Some(now);
@@ -627,6 +625,18 @@ mod tests {
     }
 
     #[test]
+    fn the_lead_closes_a_decision_or_problem() {
+        let mut q = Queue::default();
+        add(&mut q, "d", QueueKind::Decision, "x", 1);
+        add(&mut q, "p", QueueKind::Problem, "y", 1);
+        for key in ["d", "p"] {
+            let closed = q.close("host/u/r", key, 3).unwrap();
+            assert_eq!(closed.done_by.as_deref(), Some("lead"));
+            assert_eq!((closed.cleared_ms, closed.answer), (Some(3), None));
+        }
+    }
+
+    #[test]
     fn done_marks_an_unseen_action_seen() {
         let mut q = Queue::default();
         add(&mut q, "a", QueueKind::Action, "x", 1);
@@ -635,14 +645,13 @@ mod tests {
     }
 
     #[test]
-    fn done_and_close_are_for_actions() {
+    fn done_is_for_actions() {
         let mut q = Queue::default();
         add(&mut q, "d", QueueKind::Decision, "x", 1);
         assert_eq!(
             q.mark("q1", QueueMark::Done, "p", 2),
             Err(QueueError::NotAction)
         );
-        assert_eq!(q.close("host/u/r", "d", 2), Err(QueueError::NotAction));
         assert_eq!(q.close("host/u/r", "zz", 2), Err(QueueError::UnknownItem));
         assert_eq!(
             q.mark("q9", QueueMark::Seen, "p", 2),
