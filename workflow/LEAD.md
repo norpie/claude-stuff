@@ -96,25 +96,25 @@ defined in `~/.claude/agents/` with their model, effort and isolation, so spawni
 
 | Work | Role |
 | --- | --- |
-| Reading and counting: log triage against exact questions, searching large files, looking things up in dependency source | `triage` (read-only, cheap model) |
-| Well-specified changes: a test to a written spec, a mechanical change across files, notes from a finished investigation, a diff review against a checklist | `chore` |
-| A worker's spec, built step by step in one worktree and build | `coder` (started by the worker, not the lead) |
+| Exact questions over logs, large files, transcripts or dependency source | `reader` (Haiku, read-only) |
+| Findings that need judgment, with no code changed: surveys, tracing how something works, fault-finding reviews, web research, bulk sorting or marking | `explorer` (Sonnet; `model: opus` when the reasoning is hard, as in reverse engineering) |
+| A written spec: a worker's Steps, or the lead's test to a spec, mechanical change, notes from a finished investigation, diff check against a list | `coder` (Sonnet) |
 | A planned stage: implementation with its tests in a worktree | `worker` |
-| Something that isn't going well (the signs are in `AGENTS.md`), or a design question with no clear answer | `investigator` (Opus); `investigator-fable` (Fable) once an investigator has come back without an answer on it, or when the user asks |
-| What to do next, from the state and history, with no runs: a choice between directions, a milestone's end, or several merged items that haven't moved whatever the plan measures progress by | `strategist` (Fable, read-only); `strategist-opus` once Fable's budget has run out |
+| Something that isn't going well (the signs are in `AGENTS.md`), or a design question with no clear answer | `investigator` (Opus, xhigh); with `model: fable` and `effort: high` once an investigator has come back without an answer on it, or when the user asks |
+| What to do next, from the state and history, with no runs: a choice between directions, a milestone's end, or several merged items that haven't moved whatever the plan measures progress by | `strategist` (Fable, read-only); with `model: opus` and `effort: xhigh` once Fable's budget has run out |
 
 - **Work goes to a role by its kind**, not by which model has usage left: spending the strongest model on
   scoped work leaves none for the hard faults later.
-- **Fable is for strategy and for escalation.** The `strategist` runs on Fable, and `investigator-fable` takes a
-  problem only after an `investigator` has come back without an answer on it, or when the user asks. Every other
-  role stays on its own model even when Fable has budget left: Opus costs less than half of Fable a token.
+- **Fable is for the `strategist` and escalation**; other roles keep their model even when Fable has budget
+  left (Opus costs under half of Fable a token). The built-in `general-purpose`, `Explore` and `Plan` run on the
+  lead's model: use a role, or give them a `model`. (all repos, 12-04 to 12-11: 18 general-purpose runs on Opus.)
 - **Check-ins stay with the lead**: the `git status`, `git diff --name-only` and `git log` calls are cheap and
-  its context holds them. Logs and large files go to `triage`, and slow tests and notes on a landing branch to
-  a `chore`. So does a full poll for the user of what each agent is up to, which reads every worktree and
+  its context holds them. Logs and large files go to a `reader`, and slow tests and notes on a landing branch
+  to a `coder`. So does a full poll for the user of what each agent is up to, which reads every worktree and
   brief.
 - **Stages are specced by the worker and built by a coder.** Every implementation worker writes its spec into
-  the brief's Steps before any code and decides from it whether a `coder` (Sonnet) builds them: three or more
-  steps that write code go to one, while probes and work that is mostly runs and finding causes stay with the worker
+  the brief's Steps before any code, and a `coder` (Sonnet) builds the steps that write code, while a change
+  of a few lines, probes and work that is mostly runs and finding causes stay with the worker
   (`worker.md`). The lead doesn't size stages. It overrides the worker's call in the brief, with the reason,
   only for what the worker can't see: usage that doesn't fit the headroom ("a coder for every step that writes
   code"), or a shared resource such as a test device that one agent should hold.
@@ -126,7 +126,7 @@ defined in `~/.claude/agents/` with their model, effort and isolation, so spawni
   branch onto the stopped agent's first, then read the brief.
 - **Shared work files are the lead's**: data files every run reads (catalogues, lists) are changed only by the
   lead. Agents work on copies passed by environment variable and report the lines to add.
-- **Measurement series go to a `chore`** in its own worktree, so the lead's own runs stay few.
+- **Measurement series go to a `coder`** in its own worktree, so the lead's own runs stay few.
 - **Small items get two measurement series.** An item worth under a threshold the plan names, with two
   inconclusive series (results within each other's spread, or a series spoilt by a build or a hang), is parked
   with its numbers in its brief.
@@ -163,7 +163,7 @@ brief to `briefs/done/` with `git mv` and fixes the paths that point to it.
 - **Fable is a budget of its own**: half of the weekly plan (renewed Thursdays 00:00 UTC), at about 2.3 times
   Opus's cost a token, so about a fifth of what the plan buys in Opus. Spread it to the renewal by the usage
   tool's Fable figures. (tandem: half the weekly budget once lasted about 23 agent-hours, used up in one day
-  with several running at once.) Once it runs out, `strategist-opus` takes the strategy briefs and `investigator` takes the rest.
+  with several running at once.) Once it runs out, the `strategist` runs on Opus and escalations wait or stay on Opus.
 - **The shared resource's queue**, where there is one: agents whose answers come from runs add nothing once the
   resource is saturated. Add one when it sits idle between runs, hold when the job at the back waits long.
 - **The prompt cache**: an agent's context stays cached about 54 minutes after its last turn, and one that wakes

@@ -33,12 +33,16 @@ out, a fix that didn't hold in the next run, three runs in a row with nothing ne
 had to take back. Before reporting, write the problem up in your brief file as an investigator's brief (the
 symptom, the evidence with paths, what was ruled out and how, what a good answer looks like) and commit it.
 Don't start an investigator or another worker yourself; the lead decides who takes it on. A `coder`, a
-`chore` or a `triage` you may start, as the shared rules describe under delegating from a worker.
+`reader` or an `explorer` you may start, as the shared rules describe under delegating from a worker. Reading
+whose conclusion is all you need (dependency source, large logs, a survey of code you won't change) goes to
+them rather than into your own context.
 
 Before any code, write the spec into the brief's Steps (numbered steps, the files each may touch, the check
 that ends each) and commit it. Then decide who builds the steps, and write that and why as the Steps' last line:
-- three or more steps that write code go to a `coder`, unless the brief says otherwise;
-- fewer, or a probe, or work that is mostly runs and finding causes, stays with you.
+- steps that write code go to a `coder`, unless the brief says otherwise;
+- a single change of a few lines, a probe, or work that is mostly runs and finding causes, stays with you.
+(all repos, 12-04 to 12-11: 129 of 232 workers wrote their code themselves on Opus, about half of all workers'
+output; ky-components, 12-10: seven fault-fixing workers made 9 to 24 edits each without a coder.)
 
 With a coder: start one (`subagent_type: coder`) with the brief's path, your branch, your agent id (the
 `agent-<id>` in your worktree's path, without `agent-`) and step 1, and resume the

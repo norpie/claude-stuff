@@ -17,8 +17,8 @@ Problems that stay stuck go to an investigator on Opus, and to one on Fable when
 | `plans/PLAN.md` | `plans/` | The milestones by id, each with its needs, optional needs, exit, state and what was done |
 | `plans/TEMPLATE.md` | `plans/` | The shape of a milestone's file, `plans/<id>.md`: its stages, the user's decisions, what it left open, and a timed log |
 | `briefs/TEMPLATE.md` | `briefs/` | The shape of a brief handed to an agent; finished ones move to `briefs/done/` |
-| `claude-config/agents/*.md` | `~/.claude/agents` (linked) | The roles, shared by every repo: `triage`, `chore`, `coder`, `worker`, `investigator` (Opus), `investigator-fable` (Fable, for escalation), `strategist` (Fable, read-only; ranks what to do next), and `strategist-opus` (Opus, once Fable's budget is spent) |
-| `claude-config/hooks/spawn-helpers-only.sh` | `~/.claude/hooks` (linked) | Set as a PreToolUse hook in the worker, investigator, investigator-fable, strategist and strategist-opus definitions: they may start only `coder`, `chore` and `triage`. Frontmatter hooks run only once the folder is trusted, and not in `claude -p` |
+| `claude-config/agents/*.md` | `~/.claude/agents` (linked) | The roles, shared by every repo: `reader` (Haiku, lookups), `explorer` (Sonnet, findings), `coder` (Sonnet, written specs), `worker` (Opus, planned stages), `investigator` (Opus; restarted on Fable to escalate) and `strategist` (Fable, read-only; ranks what to do next; on Opus once Fable's budget is spent) |
+| `claude-config/hooks/spawn-helpers-only.sh` | `~/.claude/hooks` (linked) | Set as a PreToolUse hook in the worker, investigator and strategist definitions: they may start only `coder`, `reader` and `explorer`. Frontmatter hooks run only once the folder is trusted, and not in `claude -p` |
 | `claude-config/skills/reflect/` | `~/.claude/skills/reflect` (linked) | `/reflect`: reviews a past session from its logs and proposes rule changes |
 | `claude-config/skills/install-workflow/` | `~/.claude/skills/install-workflow` (linked) | `/install-workflow`: installs the workflow in a repo, converts an old copy to the import, or reports drift (`check.py`) |
 | `tools/seed-build.sh` | `tools/` (optional) | Copies the main checkout's build output into a new worktree by reflink |
@@ -40,7 +40,7 @@ Run `/install-workflow` in the repo; it does the steps below and asks for what i
    `<...>` placeholder. The command table and the "read first" order matter most; agents run whatever the table
    says. Keep the import line: it is how the repo gets the shared rules and later changes to them. The first
    session after adding it asks once to allow the import from outside the repo.
-2. Start with `triage` and `worker`. Add `coder`, `chore`, the investigator and the worktree cleanup rules once more than
+2. Start with `reader` and `worker`. Add `coder`, `explorer`, the investigator and the worktree cleanup rules once more than
    one agent runs at a time.
 3. `workflow/`, the roles, hook and `/reflect` are linked into `~/.claude` once per machine (paths in the table), and
    `workflow-checkin`, `workflow-lock` and `workflow-land` come from `programs.claude-workflow.enable` in this flake's
@@ -52,7 +52,7 @@ Run `/install-workflow` in the repo; it does the steps below and asks for what i
 5. Set `BASH_MAX_TIMEOUT_MS=2700000` and `BASH_DEFAULT_TIMEOUT_MS=120000` in the `env` block of user or project
    `settings.json`: the template has agents wait for runs in one call of up to 45 minutes. Also set
    `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` in the user's `settings.json` (a project file may not be read for it), so
-   the coders, chores and triage that workers start can't start agents of their own.
+   the coders, readers and explorers that workers start can't start agents of their own.
 6. Add `.claude/worktrees/` to `.gitignore`.
 7. Write `scripts/check` from the commands in the table, shaped like this repo's (and ky-legal's), and `scripts/up` where a
    copy runs. Run `workflow-land --check` on a branch, land it with `workflow-land <branch>`, then run
@@ -66,6 +66,6 @@ Run `/install-workflow` in the repo; it does the steps below and asks for what i
   rule from being dropped later as arbitrary, and tells the reader when it applies.
 - The stuck signs are concrete triggers, so handing a problem on doesn't wait on the lead judging that it is
   "hard".
-- The lead doesn't read big files itself; `triage` answers exact questions about them on a cheap model.
+- The lead doesn't read big files itself; a `reader` answers exact questions about them on a cheap model.
 - `/reflect` after a long session turns what went wrong into proposed changes to these files. The rules in
   tandem's `AGENTS.md` mostly came from that.

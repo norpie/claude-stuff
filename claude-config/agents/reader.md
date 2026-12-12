@@ -1,9 +1,9 @@
 ---
-name: triage
+name: reader
 description: >-
-  Reads this repo's logs, large output files and dependency source to answer exact questions, and reports the
-  answer with paths and line numbers. Use proactively whenever a question needs a large file read or searched
-  and only its conclusion matters to the lead.
+  Answers exact questions from files: logs, large output files, session transcripts, dependency source. Reports
+  each answer with paths and line numbers. Use proactively whenever a question needs a large file read or
+  searched and only its conclusion matters. For questions that need judgment rather than lookup, use `explorer`.
 model: haiku
 autoCompactWindow: 350000
 tools: Read, Grep, Glob, Bash

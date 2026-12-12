@@ -33,7 +33,7 @@ agent. Pick the session by its timestamps (UTC in the files). Don't read the jso
   writing a brief, and how long the agent then took.
 - What reached `main` without the full tests, and what it broke.
 - Wasted runs (a stale build, the wrong checkout, a broken watcher) and what they cost.
-- The lead's context: compactions, shell calls, reading it could have handed to `triage`.
+- The lead's context: compactions, shell calls, reading it could have handed to a `reader` or `explorer`.
 - Whether any agents were used outside their role, and roles that were never used.
 
 Back each point with times, run names or commits.

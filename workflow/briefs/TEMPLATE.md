@@ -1,6 +1,6 @@
 # Brief: <the problem or deliverable, in a line>
 
-Role: <worker | chore | investigator>. Branch: `worktree-<name>` <from `main`, or from the stopped agent's
+Role: <worker | coder | explorer | investigator>. Branch: `worktree-<name>` <from `main`, or from the stopped agent's
 branch>. Files it may touch: <paths>.
 
 ## The symptom

@@ -147,15 +147,15 @@ need them.
   in a log, a file), run an `until` loop on that file, or on a PID you saved, with `run_in_background`. A run
   that would take past 45 minutes is itself a sign it is too big; say so to the lead in a message starting
   `Waiting:`. The prompt cache lapses after about 54 minutes.
-- **Delegating from a worker**: a worker, investigator or strategist may start a `coder`, `chore` or `triage`
-  for work that fits them: the steps of a spec you wrote (`coder`), reading and counting over logs or data, a
-  mechanical change, a test to a written spec. No other agent: a hook in their definitions refuses the rest,
-  and with `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` an agent they start can't start another. A chore's
-  worktree branches from `main`, so one that needs your unlanded commits is told to rebase onto your branch
-  first; when it's done, rebase your branch onto its branch and fast-forward, then remove its worktree and
-  branch. Its results come back to you, not to the lead.
-- **Read-only analysis** (logs, large files, dependency source) goes to `triage` with exact questions, so the
-  lead's context keeps room for the work in hand.
+- **Delegating from a worker**: a worker, investigator or strategist may start a `coder` (a spec you wrote, a
+  mechanical change, a test to a written spec), a `reader` (exact questions over logs, data or source) or an
+  `explorer` (findings that need judgment). No other agent: a hook in their definitions refuses the rest, and
+  with `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` an agent they start can't start another. Its worktree
+  branches from `main`, so one that needs your unlanded commits is told to rebase onto your branch first; when
+  it's done, rebase your branch onto its branch and fast-forward, then remove its worktree and branch. Its
+  results come back to you, not to the lead.
+- **Read-only analysis** goes to a `reader` (Haiku) with exact questions, or an `explorer` (Sonnet) when it
+  needs judgment, so the asker's context keeps room for the work in hand.
 
 ## When work is stuck
 
