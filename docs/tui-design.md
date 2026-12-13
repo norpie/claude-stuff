@@ -200,13 +200,15 @@ modal.
   Enter confirms the text (and sends, with one single-select question), Esc goes back to the options.
 - **Several questions**: a strip at the card's top, `Model ✓ · Scope · Submit`; each question is a page,
   answered as above, and picking moves to the next; Tab and shift+Tab, or the arrows left and right, move
-  between pages. The last page, Submit, lists the answers; Enter sends. Nothing is sent before it.
+  between pages, and Tab leaves the card only from the last page. The last page, Submit, lists the answers;
+  Enter sends. Nothing is sent before it.
 - **Who asks**: the card's header names the asker when it isn't the main conversation (`researcher asks`),
   and the agents tree marks it as today.
 - **Settled elsewhere**: the card goes and the draft returns; a muted line in the footer says where it was
   answered for a few seconds.
 - **Failed to send**: the error shows in the card's footer, as the prompt's does, and the picks stay.
-- A review **decision** in the drawer uses the same card, inside its expanded item.
+- A review **decision** in the drawer uses the same card, under the Review list while its item is open (a
+  `List` row has a fixed height, so the card can't sit inside the row); Esc on it closes the item.
 
 `AnswerForm` (`answer.rs`) already holds each question's picks and Other text; what is new is the page index
 and the card's view and keys.
