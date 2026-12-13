@@ -7,8 +7,10 @@ where a changed word or hint breaks them (say which). Nothing runs at the same t
 
 ## Where it stands
 
-Steps 1–5 built (e0c6a5f, 850d1b8, 8349ce2, 61e3303, c2a78bd). Order changed: step 6's renders (without its rule asserts) come next, so steps 2–5 are
-judged on renders; the asserts follow step 5.
+Done at 22:17: steps 1–6 built (e0c6a5f, 850d1b8, dcd05c5, 8349ce2, 61e3303, c2a78bd, 02e7be6), lint clean,
+nextest 567/567 on the coder's runs; renders of 21 views at 80 and 160 in `briefs/redesign-look-renders/`
+(418cd0a). Seen as text renders only, not in a terminal: colours and surfaces are unchecked by eye. Open: see
+the last Findings entry.
 
 ## The task
 
@@ -108,7 +110,7 @@ stage's files); the `grep` in step 1's check holds from then on.
    start modal at 60 columns being 56 wide; renders.
 5. **The card's keys** (`session_ui.rs`, `drawer_ui.rs`, `queue_ui.rs`, `question_ui.rs`, their tests). After
    an answer sent on the card, the box gets the keys in vim normal mode instead of insert (one Esc fewer; `i`
-   types at once, and the global keys work at once, since normal mode doesn't type). While a decision's card has the keys in the drawer, only the card's hints show: the drawer's hint
+   types at once). While a decision's card has the keys in the drawer, only the card's hints show: the drawer's hint
    bar is left out. Check: a test that after a digit sends, at most two Esc reach the list (say how many), and one that the drawer
    shows one hint line with the decision card open.
 6. **The look test** (`tests/look.rs`). Against the test hub, render at 80×30 and 160×45: home with no session
@@ -161,3 +163,19 @@ and look at them, and keep this brief. They write code across many files, so the
   `answers.rs::after_an_answer_one_esc_reaches_the_list`, `queue.rs::a_decisions_card_in_the_drawer_shows_one_hint_line`;
   changed `answers.rs::a_question_replaces_the_box_and_takes_the_keys_the_box_had` (types `A` then `x` in
   normal mode). 567/567.
+- 22:17 Step 6 (02e7be6 rule checks, 418cd0a renders): `look.rs`'s `renders_every_view` checks every render:
+  the last row holds a footer hint (`FOOTER_HINTS`; full views' starts with `esc back`), no box corners,
+  `│`/`─` only in a table (header, rule, rows to the next blank line) or on usage's chart line, empty-state
+  lines centered ±1 (home, no hub, locks). No render broke a rule. Added renders: the start modal's roots,
+  folders and form (a second hub with two roots), a decision's card in the drawer (one hint line), the session
+  card after an answer (box in normal mode). The start renders hold temp paths, so they differ per run.
+- 22:17 Correction to step 5's note: in the box's normal mode plain letters are vim commands
+  (`prompt_key`'s `typing_commands`), so the global keys need alt or one Esc first; I had written that they
+  work at once. After an answer: one Esc to the list (was three), `i` to type. Focusing the transcript instead
+  would give the plain global keys at once with the same one Esc, but moves the keys off the draft; left as
+  built, for the lead to weigh.
+- Open: the drawer's title still reads `Inbox` (the design calls it the drawer, three tabs); the home footer
+  at 80 drops `ctrl+p commands` (StatusBar fitting); the start modal's `No hub is connected` / `H hubs` is two
+  dim head lines, and `H` from inside the modal is unchecked; untested: a hub removal failure, an image open
+  failure, `Not sent` while the start modal is open; in the render flow the Review tab took `jj` to reach its
+  second item (the first `j` didn't move off the problem row; not looked into).
