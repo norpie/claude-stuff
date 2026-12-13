@@ -50,7 +50,7 @@ Files are the stage's own so that stages running at once don't share one; stages
    - [x] git: commit parents, refs and cut files, feature gate, refresh, wrap (`w`)
 5. **Usage chart in the TUI** (in progress). Brief `briefs/parity-usage.md`. Item 37: history chart, projects, pace, even-pace mark.
 6. **Images in the TUI**. Items 16, 17, by decision 3.
-7. **The app's side**. Items 39–50, checked on the Note20 before landing.
+7. **The app's side** (in progress). Brief `briefs/parity-app.md`. Items 39–50, checked on the Note20 before landing.
 
 ## Left open
 
@@ -72,3 +72,5 @@ Files are the stage's own so that stages running at once don't share one; stages
   to 5 rows and pushed a session off the 16-row test screen; the hub line is now two fixed rows. Open: away
   sessions unit tested only; start rows open nothing; per-agent figures for the selected node only (30 cells);
   run times update on data changes, not each second. Not seen by eye. Stage 5 started.
+- 2026-12-13 14:25 Stage 7 started beside stage 5 (no shared files; the order in decision 2 kept the app last
+  in planning, not as a dependency). Stage 6 waits on the user's answer on images.
