@@ -420,9 +420,18 @@ struct LogState {
     reason: Option<String>,
 }
 
+/// What a pane says in the place of what it would show.
+#[derive(Clone, PartialEq)]
+enum Msg {
+    Note(String),
+    Failed(String),
+}
+
 /// What a request has come to, for a view.
 enum Loaded<T> {
     Waiting,
+    /// Nothing to show, and why; not a failure.
+    Note(String),
     Failed(String),
     Ready(T),
 }
@@ -730,19 +739,19 @@ impl GitScreen {
     }
 
     /// What the log says instead of a table: a refusal, or that it is loading or empty.
-    fn log_message(&self) -> Option<String> {
+    fn log_message(&self) -> Option<Msg> {
         self.rev.get();
         self.sessions.revision().get();
         let st = self.log.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(r) = &st.reason {
-            return Some(reason_text(r));
+            return Some(Msg::Failed(reason_text(r)));
         }
         if st.rows.is_empty() {
-            return Some(if st.awaiting.is_some() {
+            return Some(Msg::Note(if st.awaiting.is_some() {
                 "Loading the log…".to_string()
             } else {
                 "No commits yet".to_string()
-            });
+            }));
         }
         None
     }
@@ -795,11 +804,11 @@ impl GitScreen {
                         return Loaded::Failed(reason_text(r));
                     }
                     if d.binary {
-                        return Loaded::Failed("A binary file".to_string());
+                        return Loaded::Note("A binary file".to_string());
                     }
                     let mut lines = parse_diff(&d.text);
                     if lines.is_empty() {
-                        return Loaded::Failed("No changes to show".to_string());
+                        return Loaded::Note("No changes to show".to_string());
                     }
                     if d.cut {
                         lines.push(DiffLine {
@@ -897,21 +906,10 @@ impl GitScreen {
         self.level.set(Level::Diff(diff));
     }
 
-    fn message_view(text: String) -> View {
-        let said = text.is_empty()
-            || [
-                "Loading",
-                "No commits yet",
-                "Nothing changed",
-                "No changes",
-                "A binary file",
-            ]
-            .iter()
-            .any(|w| text.starts_with(w));
-        if said {
-            style::empty(&text, None)
-        } else {
-            style::failure(&text, Some(("r", "reload")))
+    fn message_view(msg: Msg) -> View {
+        match msg {
+            Msg::Note(text) => style::empty(&text, None),
+            Msg::Failed(text) => style::failure(&text, Some(("r", "reload"))),
         }
     }
 
@@ -924,7 +922,7 @@ impl GitScreen {
         let handle = state(Some(this.clone()));
         view! {
             match message.get() {
-                Some(text) => { Self::message_view(text.clone()) },
+                Some(msg) => { Self::message_view(msg.clone()) },
                 None => { handle.get().expect("the git handle is set").log_table() },
             }
         }
@@ -977,15 +975,16 @@ impl GitScreen {
             let this = this.clone();
             derived(move || match this.status_loaded() {
                 Loaded::Ready(status) => Some(Ok((status_facts(&status), change_rows(&status)))),
-                Loaded::Failed(text) => Some(Err(text)),
-                Loaded::Waiting => Some(Err("Loading the changes…".to_string())),
+                Loaded::Failed(text) => Some(Err(Msg::Failed(text))),
+                Loaded::Note(text) => Some(Err(Msg::Note(text))),
+                Loaded::Waiting => Some(Err(Msg::Note("Loading the changes…".to_string()))),
             })
         };
         let handle = state(Some(this.clone()));
         view! {
             match loaded.get() {
-                None => { Self::message_view(String::new()) },
-                Some(Err(text)) => { Self::message_view(text.clone()) },
+                None => { Self::message_view(Msg::Note(String::new())) },
+                Some(Err(msg)) => { Self::message_view(msg.clone()) },
                 Some(Ok((facts, rows))) => {
                     handle
                         .get()
@@ -1014,7 +1013,7 @@ impl GitScreen {
                 if empty {
                     box {
                         style: grow(),
-                        { Self::message_view("Nothing changed".to_string()) },
+                        { Self::message_view(Msg::Note("Nothing changed".to_string())) },
                     }
                 } else {
                     box {
@@ -1053,15 +1052,16 @@ impl GitScreen {
             let this = this.clone();
             derived(move || match this.commit_loaded(&oid) {
                 Loaded::Ready(info) => Some(Ok(info)),
-                Loaded::Failed(text) => Some(Err(text)),
-                Loaded::Waiting => Some(Err("Loading the commit…".to_string())),
+                Loaded::Failed(text) => Some(Err(Msg::Failed(text))),
+                Loaded::Note(text) => Some(Err(Msg::Note(text))),
+                Loaded::Waiting => Some(Err(Msg::Note("Loading the commit…".to_string()))),
             })
         };
         let handle = state(Some(this.clone()));
         view! {
             match loaded.get() {
-                None => { Self::message_view(String::new()) },
-                Some(Err(text)) => { Self::message_view(text.clone()) },
+                None => { Self::message_view(Msg::Note(String::new())) },
+                Some(Err(msg)) => { Self::message_view(msg.clone()) },
                 Some(Ok(info)) => {
                     handle
                         .get()
@@ -1171,8 +1171,9 @@ impl GitScreen {
         let title = diff_title(&diff);
         let loaded = derived(move || match this.diff_loaded(&diff) {
             Loaded::Ready(lines) => Some(Ok(lines)),
-            Loaded::Failed(text) => Some(Err(text)),
-            Loaded::Waiting => Some(Err("Loading the diff…".to_string())),
+            Loaded::Failed(text) => Some(Err(Msg::Failed(text))),
+                Loaded::Note(text) => Some(Err(Msg::Note(text))),
+            Loaded::Waiting => Some(Err(Msg::Note("Loading the diff…".to_string()))),
         });
         view! {
             box {
@@ -1182,8 +1183,8 @@ impl GitScreen {
                     text(title.clone()) { style: bold() },
                 },
                 match loaded.get() {
-                    None => { Self::message_view(String::new()) },
-                    Some(Err(text)) => { Self::message_view(text.clone()) },
+                    None => { Self::message_view(Msg::Note(String::new())) },
+                    Some(Err(msg)) => { Self::message_view(msg.clone()) },
                     Some(Ok(lines)) => { diff_code(lines.clone(), wrap_on, width) },
                 },
             }
@@ -1222,7 +1223,7 @@ impl GitScreen {
                 style: main_column(),
                 { full_header("Git", facts.get()) },
                 match blocked.get() {
-                    Some(text) => { Self::message_view(text.clone()) },
+                    Some(text) => { Self::message_view(Msg::Failed(text.clone())) },
                     None => { host.get().expect("the git handle is set").body() },
                 },
                 { full_footer(hints(hints_kind.get()), true) },
