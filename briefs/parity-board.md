@@ -9,8 +9,13 @@ brief. Anything else in another stage's file: message the lead first.
 
 ## Where it stands
 
-Not started. Stage 1 (landed 6dd3d5b, `briefs/done/parity-status.md`) added `agents_ui::word`, `TreeRow.status`,
-the footer strip and `ui::since`; build on those.
+Spec written (12:48), building with a coder. Stage 1 (landed 6dd3d5b, `briefs/done/parity-status.md`) added
+`agents_ui::word`, `TreeRow.status`, the footer strip and `ui::since`; build on those.
+
+Outside the file list, approved by the lead (12:45): in `session_ui.rs` only `figure_lines`, the Context group's
+`Label` and `running_line`/the Running and Scheduled groups (stage 3 stays out of those); `queue_ui.rs`
+`queue_opened` made `pub(crate)`; `ui.rs` wiring (focus listener, alert effect, palette entry). Whoever lands
+second rebases.
 
 ## The symptom
 
@@ -37,5 +42,90 @@ Each item does in the TUI what the app does (app side: `crates/claude-app/ui/app
 and tests pass; `workflow-land --check` before reporting.
 
 ## Steps
+
+Paths are under `crates/claude-tui/`. The left column is 30 cells (26 inside); tuidom's `List` has one fixed
+`row_height`, so a session's extra lines are extra entries, not a taller row. Times as `inbox_ui::age_text`
+(`now`, `5m`, `3h`, `2d`).
+
+1. **Board data.** Files: `src/board.rs`, `src/sessions.rs`.
+   - `SessionRow` gains `questions: usize` (open questions), `last_ms: u64` (`ended.at_ms`, else
+     `last_hello_ms`), `ended: bool`, `away: bool` (not ended, `!info.connected`). `AgentRow` gains
+     `waiting: bool` (`info.status == "waiting"`).
+   - `Board::rows()`: sessions neither ended nor away, in two tiers: those of connected hubs by `by_activity`,
+     then those of unconnected hubs by `by_activity` (app `hubs.rs` `order_sessions`). New `Board::gone()`:
+     the ended and away sessions, `last_ms` newest first. `ended_count` unchanged.
+   - `group_rows` gathers each project's rows under its first appearance even when not adjacent (a project
+     with a reachable session keeps its stale ones under the same heading, after its reachable ones).
+   - `InboxRow` gains `branch: Option<String>`, `name: Option<String>`, `agent_description: String` (empty for
+     main), `sending: bool` (`sent` is `Sent::Sending`), `stale: bool` (its hub not connected).
+   - `Figures` gains `model: Option<String>`, `started_ms: Option<u64>`, `ended_ms: Option<u64>`,
+     `output: Option<u64>`: an agent's `info.model`, `info.started_ms` (else `first_seen_ms`), `ended_ms`,
+     `info.usage.output`; the lead's `info.model`, `first_seen_ms`, `ended.at_ms`, no output.
+   - Unit tests: tiers, `gone` order, `group_rows` across tiers, the new fields. Fix tests that assumed away
+     sessions in `rows`. Check: `cargo nextest run -p claude-tui` and lint pass.
+2. **The left column.** Files: `src/side_ui.rs` (and the `Entry` users there).
+   - New entries, in list order: `Entry::Start` rows first (this client's starts on every hub,
+     `Sessions::starts`, not `on_board`, not `Lost`, sent under 10 min ago, 2 min when failed): `  ⠋ <folder>
+     starting`, or a red `●` with `trust prompt` (reason `untrusted`), `no word yet` (`no_hello`), else
+     `failed`; the word muted, after the folder name (last segment of `path`, else `root`). Enter does
+     nothing (the start screen is stage 4's). Then the project groups as now; then, when `Board::gone()` has
+     any, `Entry::GoneHeading { count, folded }` (`▸ Ended or away  N`, folded by default, its own
+     `Signal<bool>`, key `EntryKey::Gone`) and, unfolded, a `Session` entry plus a detail line per gone row.
+   - Under each live session row, `Entry::Detail` (muted, indented 4, cut to the room): the branch when the
+     label is the name, and `N question(s)` in warning when any (a second span); none when both are empty.
+     Gone rows' detail: `<project> · ended 5m ago` / `<project> · away 5m ago`. A stale live row's detail
+     adds `unreachable` (the hub line has the time).
+   - Under each live session row and its detail, `Entry::Agent` per live agent (at most 3, then a muted
+     `    +N agents`): indent 4, mark (spinner busy, `◐` accent waiting, muted `●` else), `<type>  <desc>`
+     cut. Enter on an agent line opens the session on that agent (`session.show(hub, sid, Some(id))`); on a
+     detail line, the session.
+   - Teaser (item 25): up to 3 unseen items, each `kind · project · age` (`sending…` when `pending`; `·
+     updated` appended when `new_lines` is non-empty), the title, and the first body line muted when there
+     is one; `+N more` for the rest. A click on an item opens it.
+   - Counts (item 38): a `N notification(s)` fact (accent) on its own line when `Sessions::notices()` is
+     non-empty. `pub fn teaser_shown(&self) -> bool` (the teaser has unseen items or open ones) for step 4.
+   - Unit tests for `entries` (starts, detail, agents cap, gone section folded/unfolded), the start words,
+     `teaser_of`. Check: unit tests and lint pass.
+3. **Right column.** Files: `src/agents_ui.rs`, `src/usage_text.rs`, `src/running_ui.rs`, `src/session_ui.rs`
+   (only `figure_lines`, the Context group's `Label`, `running_line` and the Running/Scheduled groups).
+   - Done group (13, app `agents.js` `tree`): only top-level agents whose whole subtree has finished go into
+     `N done`, with their subtrees nested; `N` counts them and their descendants. A finished agent with a
+     live descendant stays in place (muted label, its done/failed mark); finished agents under a live
+     parent stay under it.
+   - `usage_text`: `context_level(&ContextInfo) -> Level` (with `autocompact_at`: over 95% `Critical`, over
+     80% `Warning`; else `Normal`, the app's rule); `model_name(id)` (`opus`/`sonnet`/`haiku`/`fable` found in
+     the id, else the id); `span(ms)` (`12s`, `3m 12s`, `1h 04m`); `run_line(model, started_ms, ended_ms,
+     output, now_ms) -> String` (`opus · 3m 12s · 12k out`, missing parts left out, run time to `ended_ms`
+     else now).
+   - `session_ui::figure_lines` returns `(Vec<(String, LabelTone)>, Vec<String>)`: the run line first
+     (muted, left out when empty), then the context lines, the first toned by `context_level` (Muted,
+     Warning, Destructive). The Context group's `Label` takes the tone.
+   - Running (14): `running_lines`/`scheduled_lines` take `full: bool`: full gives every entry, each line
+     wrapped to `INNER` instead of cut. `pub fn heading(name, full, cut) -> String`: `Running ▸` when
+     something is cut or hidden and not full, `Running ▾` when full, plain otherwise. `Session` gets a
+     `pub running_full: Signal<bool>` that a click on a group toggles.
+   - Unit tests for each. Check: unit tests and lint pass.
+4. **Inbox, alerts, `QueueOpened`.** Files: `src/inbox_ui.rs`, `src/notices_ui.rs`, `src/ui.rs` (wiring),
+   `src/queue_ui.rs` (`queue_opened` to `pub(crate)` only).
+   - Inbox (10): columns Machine, Project, Branch, Session (name), Agent (`type desc`), Question
+     (`header: text` plus ` (+N more)` when `questions > 1`), Age (`sending…` while sending). `row_tone`
+     muted for stale rows.
+   - Alert (38): pure `fresh(seen: &mut HashSet<(String, String)>, rows, since_ms) -> Vec<NoticeRow>` (rows not
+     seen before with `at_ms >= since_ms`; every row gets recorded). `NoticesScreen::alert(toasts)`: an
+     effect over the sessions' revision, `since_ms` the time it starts, toasting `<kind word> · <project>`
+     with the title, skipping notices for the session open on screen. No bell. Wired in `ui.rs`.
+   - `QueueOpened` (29): in `ui.rs`, when the session screen is the one showing (no other screen), the
+     teaser is shown (`Side::teaser_shown`) and the terminal has focus (`doc.window_focused()`), call
+     `queue.queue_opened(now)` (rate-limited there); on each change of those and on `doc.on_window_focus`.
+   - Palette entry `Running tasks in full` toggling `session.running_full`.
+   - Unit tests for `fresh` and the inbox cells. Check: unit tests and lint pass.
+5. **Integration tests.** Files: `tests/` (`board.rs`, `session.rs`, `inbox.rs`, `notices.rs`, `queue.rs`,
+   `running.rs`, `common/`). With the temp hub: an agent line under its session row, a question count, an
+   away session under `Ended or away` opened by Enter, stale sessions after reachable ones, a start row, the
+   inbox's new columns, the teaser's second item, a toast on a new notification, `QueueOpened` sent while the
+   teaser shows, the done group's nesting, the run line, the full running text. Check: workspace tests and
+   lint pass.
+
+Builder: a `coder` builds steps 1–5 (code across several files); I review each diff and run the checks.
 
 ## Findings
