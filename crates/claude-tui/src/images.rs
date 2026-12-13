@@ -128,6 +128,11 @@ pub fn marker_path(line: &str) -> Option<&str> {
     (!path.is_empty()).then_some(path)
 }
 
+fn hex_byte(hi: u8, lo: u8) -> Option<u8> {
+    let digit = |c: u8| (c as char).to_digit(16);
+    Some((digit(hi)? * 16 + digit(lo)?) as u8)
+}
+
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -135,7 +140,7 @@ fn percent_decode(s: &str) -> String {
     while i < b.len() {
         if b[i] == b'%'
             && i + 2 < b.len()
-            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            && let Some(v) = hex_byte(b[i + 1], b[i + 2])
         {
             out.push(v);
             i += 3;
@@ -484,6 +489,14 @@ mod tests {
         assert_eq!(human_size(512), "512 B");
         assert_eq!(human_size(240 * 1024), "240 KB");
         assert_eq!(human_size(1536 * 1024), "1.5 MB");
+    }
+
+    #[test]
+    fn percent_decoding_survives_multibyte_text() {
+        assert_eq!(percent_decode("/tmp/%é.png"), "/tmp/%é.png");
+        assert_eq!(percent_decode("/a%2"), "/a%2");
+        assert_eq!(percent_decode("/a%20b%C3%A9"), "/a bé");
+        assert_eq!(prompt_image_paths_in("file:///tmp/%é.png", None).1.len(), 0);
     }
 
     #[test]
