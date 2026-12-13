@@ -271,11 +271,15 @@ One `workflow-land` command that rebases, checks, fast-forwards and cleans up in
 What one client shows or does, the other does too, unless it is phone- or terminal-specific: from a survey of
 50 gaps (`briefs/parity.md`), most of them the TUI not drawing data it already gets. Stages in `parity.md`.
 
-- State: active
+- State: closed (12-13)
 - Needs: `tui`, `app`
 - Optional: none
 - Exit: every gap in `briefs/parity.md` is closed or listed as by design, parked or moved, and the user calls it
   done after using the TUI.
+- Done: all 7 stages landed (cb4371d): in the TUI the status words, board, agents, transcript, queue, start, git,
+  usage chart and images (inline or a chip, attach by path or Ctrl-V); in the app project headings, folded runs,
+  reconnect, forecast. Two items by design, answers lost on restart and app entries in `docs/code.md` left open.
+  The user called it good for now on 12-13 without a full day's use.
 
 ## `lockview`: the machine's work queue in the app and the TUI
 
@@ -299,7 +303,7 @@ session, the notices, the review queue and similar flows open as modals or panes
 instead of full screens, with a consistent look throughout. Starts with a design study the user looks at before
 anything is built.
 
-- State: draft (12-13)
+- State: active (12-13)
 - Needs: `parity`
 - Optional: `lockview` (its view is designed into the new layout rather than retrofitted)
 - Exit: the user has worked through the reworked TUI for a day and calls it done.

@@ -108,3 +108,4 @@ Files are the stage's own so that stages running at once don't share one; stages
   `claude-app::hubs a_hub_restart_neither_reposts_nor_cancels_a_standing_review` (the restarted test hub couldn't
   write `state/clients.json`; passed alone), passed to the `timing-tests` follow-up. Not seen by eye: sixel
   drawing, image size, a real Ctrl-V.
+- 2026-12-13 16:43 Closed: the user called it good for now. Left open as listed above.
