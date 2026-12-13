@@ -51,7 +51,9 @@ Files are the stage's own so that stages running at once don't share one; stages
 5. **Usage chart in the TUI** (done 15:42). Brief `briefs/done/parity-usage.md`. Item 37.
    - [x] meters with expected and even-pace mark; excluded note; pace card; projects
    - [x] history chart per window (blocks, `[` `]`, readout on `h` `l`), 80 and 120 columns
-6. **Images in the TUI** (in progress). Brief `briefs/parity-images.md`. Items 16, 17, by decision 3.
+6. **Images in the TUI** (done 16:03). Brief `briefs/done/parity-images.md`. Items 16, 17, by decision 3.
+   - [x] tool-result and prompt images inline (kitty placeholders, sixel, iTerm2) or as a chip; `v` or a click opens
+   - [x] attach by a path typed or dropped as the prompt's line, or Ctrl-V from the clipboard (`wl-paste`, `xclip`)
 7. **The app's side** (done 15:34). Brief `briefs/done/parity-app.md`, screens `briefs/parity-app-shots/`.
    - [x] board: project headings (foldable), waiting state
    - [x] transcript: folded tool runs, answered questions with every option, Clear
@@ -98,3 +100,11 @@ Files are the stage's own so that stages running at once don't share one; stages
   stacked layers smear), a painter on tuidom's canvas (`tuidom-charts` has no stacked areas). Seen only as text
   dumps. A test fixture's unrounded reset time made a project's share swing 3.4–6.1%; fixed. Stage 7's APK
   (f4a524b) installed on the S24 and the tablet at 15:40.
+- 2026-12-13 16:03 Stage 6 landed (cce632c). tuidom needed no change: its `image` element draws kitty placeholders,
+  sixel, iTerm2 or half-blocks and reports what the terminal supports. The user's terminal (alacritty-graphics in
+  tmux with passthrough) should get sixel; unconfirmed. `CLAUDE_TUI_IMAGES=chip|inline` overrides. Paths as the
+  prompt's line attach because tuidom has no paste event. The first land failed on a race in the new sixel test
+  (it stopped at the first of two images); fixed by the lead. The worker's check once failed
+  `claude-app::hubs a_hub_restart_neither_reposts_nor_cancels_a_standing_review` (the restarted test hub couldn't
+  write `state/clients.json`; passed alone), passed to the `timing-tests` follow-up. Not seen by eye: sixel
+  drawing, image size, a real Ctrl-V.
