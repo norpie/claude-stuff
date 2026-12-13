@@ -40,9 +40,13 @@ fn one_line() -> Style {
     style
 }
 
-fn card_style() -> Style {
+fn card_style(max_rows: u16) -> Style {
     let mut style = group();
-    style.max_height(Length::Percent(50.0));
+    style.max_height(if max_rows > 0 {
+        Length::Cells(max_rows)
+    } else {
+        Length::Percent(50.0)
+    });
     style.overflow_y(Overflow::Scroll);
     style.width(Length::Percent(100.0));
     style.min_width(Length::Cells(0));
@@ -180,6 +184,7 @@ pub fn QuestionCard(
     #[prop(default)] note: String,
     #[prop(default)] note_error: bool,
     #[prop(default)] grab: bool,
+    #[prop(default)] max_rows: u16,
     #[prop(default)] escapable: bool,
     #[prop(default)] on_escape: Callback<()>,
 ) -> View {
@@ -218,7 +223,7 @@ pub fn QuestionCard(
         box {
             ref: root,
             focusable: true,
-            style: card_style(),
+            style: card_style(max_rows.get()),
             on_size_change: move |ev| width.set(usize::from(ev.width)),
             on_key_press: move |ev| {
                 key_press(ev, &key_card, escapes, &on_escape, focus_card);
