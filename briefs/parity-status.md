@@ -83,3 +83,5 @@ checks.
   an agent node carries a word only for `waiting`, `failed` and `killed`, where the mark can't say it; main
   always has its word. The footer and header use `word` for every state. Main's dot stays accent while any
   agent is live, and is now also accent when only tasks run.
+- 12:25 Step 2 done (9b0d710; crate tests 365/365, lint clean). With crons and no tasks the strip reads
+  `N scheduled`. Steps 4 then 3 next (3 uses 4's `since`).
