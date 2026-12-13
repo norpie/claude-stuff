@@ -355,10 +355,13 @@ pub fn help_groups() -> Vec<(String, Vec<(String, String)>)> {
 /// What a key event stands for and whether alt was held. Alt is folded away: a shifted lower
 /// case letter is the capital, ctrl and a letter is `Ctrl`.
 pub fn bind_of(key: &KeyEvent) -> Option<(Bind, bool)> {
-    let m = key.modifiers;
+    fold(key.code, key.modifiers)
+}
+
+fn fold(code: KeyCode, m: KeyModifiers) -> Option<(Bind, bool)> {
     let alt = m.contains(KeyModifiers::ALT);
     let ctrl = m.contains(KeyModifiers::CONTROL);
-    match key.code {
+    match code {
         KeyCode::Esc => Some((Esc, alt)),
         KeyCode::Char(c) if ctrl => Some((Ctrl(c.to_ascii_lowercase()), alt)),
         KeyCode::Char(c) => {
@@ -646,4 +649,122 @@ fn neighbour(app: &App, step: isize) {
     app.layers
         .session
         .show(&rows[to].hub_id, &rows[to].session_id, None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::palette::{self, PaletteState, QuestionRef, SessionRef, Shown};
+
+    #[test]
+    fn no_bind_is_in_two_rows_of_the_scopes_live_at_home() {
+        let mut seen: Vec<(Bind, &str)> = Vec::new();
+        for def in KEYS
+            .iter()
+            .filter(|d| matches!(d.scope, Scope::Global | Scope::Session))
+        {
+            for (bind, _) in def.binds {
+                assert!(
+                    !seen.iter().any(|(b, _)| b == bind),
+                    "{bind:?} is bound twice (again in {:?})",
+                    def.text
+                );
+                seen.push((*bind, def.text));
+            }
+        }
+    }
+
+    #[test]
+    fn every_key_action_in_a_palette_entry_has_a_hint() {
+        let state = PaletteState {
+            questions: vec![QuestionRef {
+                hub: "h".into(),
+                session: "s".into(),
+                agent: None,
+                question: "q".into(),
+                project: "p".into(),
+                label: "l".into(),
+                text: "t".into(),
+            }],
+            sessions: vec![SessionRef {
+                hub: "h".into(),
+                session: "s".into(),
+                project: "p".into(),
+                label: "l".into(),
+                machine: "m".into(),
+            }],
+            hubs: 2,
+            unseen: 1,
+            shown: Some(Shown {
+                ended: false,
+                busy: true,
+                watch_offered: true,
+                watched: false,
+                cleared_to: true,
+            }),
+        };
+        let mut keyed = 0;
+        for entry in palette::entries(&state) {
+            if let palette::Command::Key(action) = entry.command {
+                keyed += 1;
+                assert!(
+                    !hint_for(action).is_empty(),
+                    "{} has no key",
+                    entry.item.label
+                );
+                assert_eq!(entry.item.hint, hint_for(action), "{}", entry.item.label);
+            }
+        }
+        assert!(keyed > 10, "{keyed}");
+    }
+
+    #[test]
+    fn alt_is_folded_away_and_shift_makes_a_capital() {
+        let none = KeyModifiers::empty();
+        assert_eq!(fold(KeyCode::Char('n'), none), Some((Char('n'), false)));
+        assert_eq!(
+            fold(KeyCode::Char('n'), KeyModifiers::ALT),
+            Some((Char('n'), true))
+        );
+        assert_eq!(
+            fold(KeyCode::Char('r'), KeyModifiers::ALT | KeyModifiers::SHIFT),
+            Some((Char('R'), true))
+        );
+        assert_eq!(
+            fold(KeyCode::Char('R'), KeyModifiers::ALT),
+            Some((Char('R'), true))
+        );
+        assert_eq!(
+            fold(KeyCode::Char('R'), KeyModifiers::SHIFT),
+            Some((Char('R'), false))
+        );
+        assert_eq!(
+            fold(KeyCode::Char('p'), KeyModifiers::CONTROL),
+            Some((Ctrl('p'), false))
+        );
+        assert_eq!(fold(KeyCode::Esc, KeyModifiers::ALT), Some((Esc, true)));
+        assert_eq!(fold(KeyCode::Tab, none), None);
+    }
+
+    #[test]
+    fn the_help_has_a_group_for_every_scope_and_place() {
+        let titles: Vec<String> = help_groups().into_iter().map(|(t, _)| t).collect();
+        for want in [
+            "Global",
+            "The shown session (home)",
+            "The focused element",
+            "Typing",
+            "Start",
+            "Questions",
+            "Review queue",
+            "Notifications",
+            "Projects",
+            "Git",
+            "Usage",
+            "Hubs",
+            "Confirmations",
+        ] {
+            assert!(titles.iter().any(|t| t == want), "{want}: {titles:?}");
+        }
+    }
 }
