@@ -166,3 +166,51 @@ async fn the_pair_modal_names_a_second_device_by_its_folder() {
         assert!(screen.contains(&format!(":{folder}")), "{screen}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_s_sends_the_pairing_form() {
+    let (_first, dir, mut h) = two_hubs(120).await;
+    h.type_text("Hp");
+    wait_for(&mut h, "Pair a hub", true).await;
+    h.type_text("not a code");
+    h.press_with(KeyCode::Char('s'), tuidom::event::KeyModifiers::CONTROL);
+    wait_for(&mut h, "not a claude-hub pairing code", true).await;
+    assert_eq!(saved(dir.path()), 1);
+}
+
+/// Two hubs paired, the screen on the Hubs view with beta selected and its removal asked.
+async fn asking_to_remove_beta() -> (common::TempHub, common::TempHub, tempfile::TempDir, Harness) {
+    let (first, dir, mut h) = two_hubs(120).await;
+    let second = common::start("beta").await;
+    second.hello("s2", "/work/two", "main").await;
+    h.type_text("Hp");
+    wait_for(&mut h, "Pair a hub", true).await;
+    h.type_text(&second.payload().await);
+    h.press(KeyCode::Enter);
+    common::wait_toast(&mut h, "Paired with beta").await;
+    let start = std::time::Instant::now();
+    while h.screen().matches("│ connected").count() < 2 {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "{}",
+            h.screen()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    h.type_text("jx");
+    wait_for(&mut h, "Remove beta?", true).await;
+    (first, second, dir, h)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn y_removes_the_hub_and_n_leaves_it() {
+    let (_first, _second, dir, mut h) = asking_to_remove_beta().await;
+    h.type_text("n");
+    wait_for(&mut h, "Remove beta?", false).await;
+    assert_eq!(saved(dir.path()), 2);
+    h.type_text("x");
+    wait_for(&mut h, "Remove beta?", true).await;
+    h.type_text("y");
+    wait_for(&mut h, "Remove beta?", false).await;
+    assert_eq!(saved(dir.path()), 1);
+}

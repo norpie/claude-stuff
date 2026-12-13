@@ -452,3 +452,30 @@ pub fn failure(line: &str, key: Option<(&str, &str)>) -> View {
         }
     }
 }
+
+/// A bar of key hints at the right, the first kept longest.
+pub fn hint_bar(hints: &[(&str, &str)]) -> View {
+    let hints: Vec<(String, String, i32)> = hints
+        .iter()
+        .enumerate()
+        .map(|(i, (key, label))| (key.to_string(), label.to_string(), 50 - i as i32))
+        .collect();
+    let hints = state(hints);
+    view! {
+        StatusBar {
+            right: view! {
+                each _, h in hints.get() key = h.0.clone() {
+                    KeyHint { key: h.0.clone(), label: h.1.clone(), priority: h.2 }
+                }
+            },
+            style: no_padding(),
+        }
+    }
+}
+
+/// A modal `width` wide (`modal_width` of the screen's width).
+pub fn modal(width: u16) -> Style {
+    let mut style = Style::new();
+    style.width(Length::Cells(width));
+    style
+}

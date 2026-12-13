@@ -1172,7 +1172,7 @@ impl GitScreen {
         let loaded = derived(move || match this.diff_loaded(&diff) {
             Loaded::Ready(lines) => Some(Ok(lines)),
             Loaded::Failed(text) => Some(Err(Msg::Failed(text))),
-                Loaded::Note(text) => Some(Err(Msg::Note(text))),
+            Loaded::Note(text) => Some(Err(Msg::Note(text))),
             Loaded::Waiting => Some(Err(Msg::Note("Loading the diff…".to_string()))),
         });
         view! {

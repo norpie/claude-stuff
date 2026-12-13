@@ -33,6 +33,7 @@ pub enum Action {
     Watch,
     OpenCleared,
     LoadEarlier,
+    Images,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -202,6 +203,12 @@ pub const KEYS: &[KeyDef] = &[
         &[(Char('o'), A::OpenCleared)],
     ),
     def(
+        "v",
+        "open the images of the selected item",
+        Scope::Session,
+        &[(Char('v'), A::Images)],
+    ),
+    def(
         "r",
         "load earlier rows again",
         Scope::Session,
@@ -251,26 +258,41 @@ pub const KEYS: &[KeyDef] = &[
         &[],
     ),
     def("ctrl+v", "paste an image", Scope::Typing, &[]),
-    place("Start", "j  k", "move"),
-    place("Start", "enter", "pick the folder, or choose a hub or root"),
-    place("Start", "l  right", "open a folder"),
-    place("Start", "h  left", "close a folder"),
+    place("Start", "(hubs, roots) j  k  enter  l", "move, choose"),
+    place("Start", "(hubs, roots) r", "reload the roots"),
+    place("Start", "(folders) j  k", "move"),
     place(
         "Start",
-        "backspace",
+        "(folders) l  right  h  left",
+        "open, close a folder",
+    ),
+    place("Start", "(folders) enter", "pick the folder: the form"),
+    place(
+        "Start",
+        "(folders) s",
+        "start in the selected folder, or the root",
+    ),
+    place(
+        "Start",
+        "(folders) N",
+        "name a new folder beside it; enter makes it, esc drops it",
+    ),
+    place("Start", "(folders) .", "show or hide hidden folders"),
+    place(
+        "Start",
+        "(folders) backspace",
         "show the folders above the root (the hub refuses them)",
     ),
-    place("Start", ".", "show or hide hidden folders"),
-    place("Start", "N", "make a folder in the root"),
-    place("Start", "s", "start in the root"),
-    place("Start", "r", "reload the folders"),
-    place("Start", "ctrl+s", "start, from any control of the form"),
+    place("Start", "(folders) r", "reload the folders"),
     place(
         "Start",
-        "(form) tab  j  k  enter",
-        "other control, move, press",
+        "(form) tab  shift+tab  j  k",
+        "move between the controls",
     ),
-    place("Start", "esc", "back"),
+    place("Start", "(form) enter", "press the control"),
+    place("Start", "ctrl+s", "start, from any control of the form"),
+    place("Start", "esc  q", "back one step"),
+    place("Start", "(hubs, roots) h  backspace", "back one step"),
     place("Questions", "j  k", "next or previous question"),
     place("Questions", "g  G", "first or last"),
     place("Questions", "h  l", "the drawer's other tabs"),
@@ -448,6 +470,7 @@ pub fn on_key(app: &App, key: &mut KeyEvent) {
         return;
     }
     if overlay == Overlay::None && view == FullView::Hubs && layers.hubs.modal_open() {
+        layers.hubs.dialog_key(key);
         return;
     }
     let ctrl_p = key.modifiers.contains(KeyModifiers::CONTROL)
@@ -587,6 +610,10 @@ pub fn run(app: &App, action: Action) {
             go_home(app);
             session.open_cleared();
         }
+        Action::Images => {
+            go_home(app);
+            session.open_images();
+        }
         Action::LoadEarlier => {
             go_home(app);
             session.retry_older();
@@ -709,6 +736,7 @@ mod tests {
                 watch_offered: true,
                 watched: false,
                 cleared_to: true,
+                images: true,
             }),
         };
         let mut keyed = 0;

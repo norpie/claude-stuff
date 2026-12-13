@@ -10,7 +10,7 @@ use tuidom_ui::{Signal, View, component, derived, effect, state, untracked, view
 use crate::overlay::{Layers, Overlay, Tab};
 use unicode_width::UnicodeWidthStr;
 
-use crate::style::{self, faint, group, grow, indented, muted, row};
+use crate::style::{self, group, grow, indented, muted, row};
 use crate::ui::cell;
 
 const TABS: [Tab; 3] = [Tab::Questions, Tab::Review, Tab::Notifications];
@@ -28,12 +28,19 @@ pub fn tab_labels(questions: usize, review: usize, notices: usize) -> Vec<String
     ]
 }
 
-/// The hint line under the pane.
-pub fn hint_text(tab: Tab, form: bool) -> &'static str {
+/// The hints under the pane.
+pub fn hints(tab: Tab, form: bool) -> &'static [(&'static str, &'static str)] {
     match (tab, form) {
-        (Tab::Review, true) => "1-9 pick  enter send  esc close",
-        (Tab::Review, false) => "enter open  h l tabs  s seen  b back  d done  esc close",
-        _ => "enter open  h l tabs  esc close",
+        (Tab::Review, true) => &[("1-9", "pick"), ("enter", "send"), ("esc", "close")],
+        (Tab::Review, false) => &[
+            ("enter", "open"),
+            ("h l", "tabs"),
+            ("s", "seen"),
+            ("b", "back"),
+            ("d", "done"),
+            ("esc", "close"),
+        ],
+        _ => &[("enter", "open"), ("h l", "tabs"), ("esc", "close")],
     }
 }
 
@@ -154,7 +161,7 @@ fn DrawerBody(layers: Signal<Option<Layers>>) -> View {
     };
     let hint = {
         let layers = layers.clone();
-        derived(move || hint_text(TABS[tab.get().min(2)], layers.queue.answering_now()))
+        derived(move || hints(TABS[tab.get().min(2)], layers.queue.answering_now()))
     };
     let handle = state(Some(layers));
     view! {
@@ -171,7 +178,7 @@ fn DrawerBody(layers: Signal<Option<Layers>>) -> View {
                         1 => { handle.get().expect("set").queue.pane() },
                         _ => { handle.get().expect("set").notices.pane() },
                     },
-                    text(hint.get()) { style: faint() },
+                    { style::hint_bar(hint.get()) },
                 },
             },
         }

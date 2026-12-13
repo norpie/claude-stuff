@@ -14,9 +14,8 @@ use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::{FlexDirection, Length, Overflow, Style};
 use tuidom_components::{
     Button, ButtonProps, Combobox, ComboboxProps, FileEntry, FilePicker, FilePickerProps,
-    FilePickerRef, FileSource, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, List,
-    ListProps, Modal, ModalProps, PickMode, SegmentedControl, SegmentedControlProps, TextInput,
-    TextInputProps, file_picker_ref,
+    FilePickerRef, FileSource, Label, LabelProps, LabelTone, List, ListProps, Modal, ModalProps,
+    PickMode, SegmentedControl, SegmentedControlProps, TextInput, TextInputProps, file_picker_ref,
 };
 use tuidom_ui::{
     NodeRef, Signal, View, component, derived, dyn_spans, effect, fragment, node_ref, on_cleanup,
@@ -29,8 +28,8 @@ use crate::nav;
 use crate::requests::Reply;
 use crate::session_ui::Session;
 use crate::style::{
-    MODAL, bold, destructive, form, group, grow, hints_row, muted, one_line, span_destructive,
-    span_muted, span_success, wrapping,
+    bold, destructive, form, group, grow, hint_bar, modal, modal_width, muted, one_line,
+    span_destructive, span_muted, span_success, wrapping,
 };
 use crate::toasts::Toasts;
 use crate::ui::vim_list_keys;
@@ -365,6 +364,8 @@ pub struct Starter {
     session: Session,
     toasts: Toasts,
     pub open: Signal<bool>,
+    /// The screen's width, for the modal's.
+    pub width: Signal<u16>,
     /// Counts the starts sent from the form, for the layers to go home on.
     pub started: Signal<u64>,
     stage: Signal<Stage>,
@@ -428,6 +429,7 @@ impl Starter {
             name: state(String::new()),
             name_error: state(String::new()),
             note: state(String::new()),
+            width: state(80),
             selected: state(None),
             folders: file_picker_ref(),
             model_sel: state(0),
@@ -564,7 +566,11 @@ impl Starter {
                 s.start_not_sent(hub, &id);
                 (true, ())
             });
-            self.toasts.fail("Not sent", "machine offline");
+            if untracked(|| self.open.get()) {
+                self.note.set("Not sent: machine offline".to_string());
+            } else {
+                self.toasts.fail("Not sent", "machine offline");
+            }
             return false;
         }
         self.watched
@@ -1474,12 +1480,13 @@ impl Starter {
             (Stage::Form, _) => 3,
         });
         let handle = state(Some(this.clone()));
+        let width = self.width;
         view! {
             Modal {
                 open: open,
                 title: "New session".to_string(),
                 dismissible: false,
-                style: modal_style(),
+                style: modal_style(modal_width(width.get())),
                 on_submit: move |_| {
                     let starter = handle.get().expect("the start handle is set");
                     if starter.naming.get() {
@@ -1531,15 +1538,12 @@ impl Starter {
                             }
                         },
                     },
-                    box {
-                        style: hints_row(),
-                        match bar_kind.get() {
-                            0 => { hints(0) },
-                            1 => { hints(1) },
-                            2 => { hints(2) },
-                            3 => { hints(3) },
-                            _ => { hints(4) },
-                        },
+                    match bar_kind.get() {
+                        0 => { hints(0) },
+                        1 => { hints(1) },
+                        2 => { hints(2) },
+                        3 => { hints(3) },
+                        _ => { hints(4) },
                     },
                 },
             }
@@ -1588,14 +1592,7 @@ fn hints(kind: u8) -> View {
         3 => &[("ctrl+s", "start"), ("tab", "next"), ("esc", "back")],
         _ => &[("enter", "make"), ("esc", "back")],
     };
-    fragment(
-        pairs
-            .iter()
-            .map(|(key, label)| {
-                view! { KeyHint { key: key.to_string(), label: label.to_string() } }
-            })
-            .collect::<Vec<_>>(),
-    )
+    hint_bar(pairs)
 }
 
 /// How a line above the controls is drawn.
@@ -1624,9 +1621,8 @@ fn field_style() -> Style {
     style
 }
 
-fn modal_style() -> Style {
-    let mut style = Style::new();
-    style.width(Length::Cells(MODAL));
+fn modal_style(width: u16) -> Style {
+    let mut style = modal(width);
     style.max_height(Length::Cells(24));
     style
 }

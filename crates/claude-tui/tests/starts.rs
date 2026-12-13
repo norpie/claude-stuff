@@ -470,3 +470,27 @@ async fn with_two_roots_esc_from_the_folders_goes_to_the_roots() {
     h.press(KeyCode::Esc);
     wait_for(&mut h, "New session", false).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_start_modal_is_the_screen_less_four_when_that_is_narrower_than_76() {
+    let hub = common::start_with_starts("testbox", Duration::from_secs(60)).await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    for (columns, expected) in [(60u16, 56), (120, 76)] {
+        let path = dir.path().to_path_buf();
+        let mut h = Harness::new(columns, HEIGHT, move || ui::root(path));
+        wait_for(&mut h, "testbox connected", true).await;
+        h.type_text("n");
+        wait_for(&mut h, "pick a folder", true).await;
+        let (x, y) = h.find_text("New session").unwrap();
+        let panel = h.cell(x, y).unwrap().bg;
+        assert!(panel.is_some());
+        let mut width = 0;
+        for at in 0..i32::from(columns) {
+            if h.cell(at, y).unwrap().bg == panel {
+                width += 1;
+            }
+        }
+        assert_eq!(width, expected, "{columns} columns:\n{}", h.screen());
+    }
+}

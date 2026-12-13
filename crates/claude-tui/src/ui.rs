@@ -370,6 +370,8 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     });
 
     let screen_width = state(80u16);
+    let start_width = starter.width;
+    let hubs_width = hubs_screen.width;
     let toasts_slot = toasts.slot();
     // The toaster's children are rebuilt from an `Fn` closure, so the callback is reached through a `Copy` handle.
     let run_command = state(run_command);
@@ -377,7 +379,11 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         Toaster {
             box {
             style: column(),
-            on_size_change: move |ev| screen_width.set(ev.width),
+            on_size_change: move |ev| {
+                screen_width.set(ev.width);
+                start_width.set(ev.width);
+                hubs_width.set(ev.width);
+            },
             match screen_kind.get() {
                 4 => { projects_screen.get().expect("the projects handle is set").view() },
                 7 => { git_screen.get().expect("the git handle is set").view() },

@@ -62,6 +62,8 @@ pub struct Shown {
     pub watch_offered: bool,
     pub watched: bool,
     pub cleared_to: bool,
+    /// The selected transcript item has images to open.
+    pub images: bool,
 }
 
 /// What the entries are built from.
@@ -186,6 +188,9 @@ pub fn entries(state: &PaletteState) -> Vec<Entry> {
         if shown.cleared_to {
             b.key("Open the cleared-to session", Action::OpenCleared);
         }
+        if shown.images {
+            b.key("Images of the selected item", Action::Images);
+        }
         b.key("Load earlier rows", Action::LoadEarlier);
         b.key("Git of this session", Action::Open(FullView::Git));
     }
@@ -261,6 +266,7 @@ pub fn state(app: &App) -> PaletteState {
                     watch_offered: s.features(&t.hub_id).iter().any(|f| f == "notifications"),
                     watched: head.watched,
                     cleared_to: s.cleared_to(&t.hub_id, &t.session_id).is_some(),
+                    images: app.layers.session.selected_has_images(),
                 })
             })
         });
@@ -442,6 +448,7 @@ mod tests {
             busy: true,
             watch_offered: true,
             cleared_to: true,
+            images: false,
             ..idle()
         });
         assert!(busy.contains(&"Stop the turn".to_string()));

@@ -432,3 +432,13 @@ async fn a_note_to_an_agent_with_an_image_is_not_sent() {
     .await;
     hub.poll_empty("s1").await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_palette_offers_the_selected_items_images() {
+    let (_hub, _dir, mut h) = open_session().await;
+    wait_for(&mut h, &format!("▣ shot.png · {CHIP}"), true).await;
+    h.press_with(KeyCode::Char('p'), tuidom::event::KeyModifiers::CONTROL);
+    wait_for(&mut h, "Type a command", true).await;
+    h.type_text("Images");
+    wait_for(&mut h, "Images of the selected item", true).await;
+}

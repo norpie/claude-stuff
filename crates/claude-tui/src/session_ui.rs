@@ -690,7 +690,14 @@ impl Session {
     }
 
     /// `v`: opens the images of the selected item, asking for those not fetched yet.
-    fn open_images(&self) {
+    /// The selected item has images that `v` opens.
+    pub fn selected_has_images(&self) -> bool {
+        let pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
+        pane.selected_item()
+            .is_some_and(|item| !item_images(item).is_empty())
+    }
+
+    pub fn open_images(&self) {
         let Some(ctx) = self.image_ctx() else {
             return;
         };

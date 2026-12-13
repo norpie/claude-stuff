@@ -16,7 +16,7 @@ use tuidom_ui::{NodeRef, Signal, View, derived, node_ref, on_mount, state, untra
 use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
 use crate::nav;
-use crate::style::{empty, full_footer, full_header, grow, main_column};
+use crate::style::{empty, full_footer, full_header, grow, main_column, modal, modal_width};
 use crate::toasts::Toasts;
 use crate::ui::{hub_text, hub_tone};
 
@@ -95,6 +95,8 @@ pub struct HubsScreen {
     confirm_text: Signal<String>,
     /// The hub the confirm dialog is about.
     removing: Signal<Option<String>>,
+    /// The screen's width, for the pairing modal's.
+    pub width: Signal<u16>,
     /// Why the last removal failed, in the header until the next one.
     failed: Signal<String>,
     wrap: NodeRef,
@@ -125,6 +127,7 @@ impl HubsScreen {
             confirm: state(false),
             confirm_text: state(String::new()),
             removing: state(None),
+            width: state(80),
             failed: state(String::new()),
             wrap: node_ref(),
         }
@@ -137,6 +140,36 @@ impl HubsScreen {
     /// A dialog is up, so the keys belong to it.
     pub fn modal_open(&self) -> bool {
         self.pairing.get() || self.confirm.get()
+    }
+
+    /// While a dialog is up: `y` removes the hub and `n` leaves it, as in the session's
+    /// confirmations, and ctrl+s sends the pairing form. True when the key was used.
+    pub fn dialog_key(&self, key: &mut KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            if key.code == KeyCode::Char('s') && untracked(|| self.pairing.get()) {
+                key.prevent_default();
+                self.pair();
+                return true;
+            }
+            return false;
+        }
+        if key.modifiers.contains(KeyModifiers::ALT) || !untracked(|| self.confirm.get()) {
+            return false;
+        }
+        match key.code {
+            KeyCode::Char('y') => {
+                key.prevent_default();
+                self.confirm.set(false);
+                self.remove();
+                true
+            }
+            KeyCode::Char('n') => {
+                key.prevent_default();
+                self.confirm.set(false);
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn show(&self) {
@@ -286,6 +319,7 @@ impl HubsScreen {
         };
         let count = derived(move || rows.with(|r| r.len()));
         let failed = self.failed;
+        let width = self.width;
         let facts = derived(move || {
             let n = count.get();
             let mut facts = vec![tuidom_components::Fact::new(count_text(n)).tone(if n == 0 {
@@ -347,7 +381,7 @@ impl HubsScreen {
                 Modal {
                     open: pairing,
                     title: "Pair a hub".to_string(),
-                    style: dialog(),
+                    style: dialog(modal_width(width.get())),
                     on_submit: move |()| submit.get().expect("the hubs handle is set").pair(),
                     TextInput {
                         value: payload,
@@ -379,9 +413,8 @@ impl HubsScreen {
 
 const HINTS: &[(&str, &str)] = &[("p", "pair"), ("x", "remove"), ("r", "reconnect")];
 
-fn dialog() -> Style {
-    let mut style = Style::new();
-    style.width(Length::Cells(70));
+fn dialog(width: u16) -> Style {
+    let mut style = modal(width);
     style.min_height(Length::Cells(0));
     style
 }
