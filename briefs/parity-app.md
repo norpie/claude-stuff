@@ -32,7 +32,7 @@ devices. Lint and tests pass; `workflow-land --check` before reporting.
 ## Steps
 
 Paths are under `crates/claude-app/`. Each step ends with its check passing and a commit (lint first when
-`src/` or `tests/*.rs` changed). JS tests: `node --test crates/claude-app/tests/` (all must pass).
+`src/` or `tests/*.rs` changed). JS tests: `node --test crates/claude-app/tests/*.mjs` (all must pass; the bare directory fails on Node 22).
 
 1. **Board: project headings and the waiting state** (items 39, 40). Files: `ui/app.js`, `ui/style.css`,
    new `ui/board.js` + `tests/board.test.mjs`, `ui/index.html` (script tag before `app.js`).
@@ -134,3 +134,15 @@ spec); step 6 stays with me (runs on the device and reading results).
   lacks. On the phone the Android shade is that list, with answer buttons and grouping, and the app's
   "Waiting on you" card and the review queue list what's still open. A second list in the app would show
   the same posts with no actions the shade lacks.
+- **Step 1 done (1f62ab6, 14:40)**: `ui/board.js` (`Board.groups`, `Board.waiting`), headings `b-head` folded
+  in `localStorage["board.folded"]`, `.state.waiting`; 39 node tests pass. Not yet on the phone.
+- **Phone test procedure** (from past briefs: `app-s4-start.md:95-102`, `polish-sessions.md:46-49`,
+  `queue-git-followups.md:200-233`): APK `nix develop .#android -c claude-app-apk` (outside the lock), install
+  `ANDROID_SERIAL=<serial> nix develop .#android -c claude-app-install` (keeps pairing). Temp hub from this
+  branch's debug build `claude-hub serve --mod-socket /tmp/pa/mod.sock --state-dir /tmp/pa/state --listen
+  0.0.0.0:<port> --config /tmp/pa/config.toml`, `adb reverse tcp:<port> tcp:<port>`, pair by `adb shell input
+  text` (a dummy `z=0` first after `?`; the keyboard may add a space after `?`). Haiku sessions in a tmux
+  server of its own, a wrapper setting `CLAUDE_HUB_SOCKET` with a no-op `claude-notify` first on PATH,
+  `--plugin-dir <worktree>/plugins/hub --settings '{"enabledPlugins":{"hub@claude-stuff":false},"remoteControlAtStartup":false}'`.
+  Screens `adb exec-out screencap -p`, taps from `uiautomator dump`. Record `screen_off_timeout` and DND before
+  changing; clean up `adb reverse`, the hub and tmux by PID, and test folders under `~/.claude/projects/`.
