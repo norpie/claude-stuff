@@ -500,6 +500,14 @@ pub fn run_lines(tools: &[Item], open: bool, width: usize) -> Vec<Line> {
     vec![line]
 }
 
+fn via_name(via: &claude_transcript::transcript::Via) -> &str {
+    if via.mine {
+        "this terminal"
+    } else {
+        via.by.as_deref().unwrap_or("another device")
+    }
+}
+
 /// The item's lines at `width` columns less the indent; a prompt's rows are marked with
 /// [`on_card`] and wrapped two cells short on each side.
 fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<Line> {
@@ -517,10 +525,7 @@ fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<L
                 None => "You".to_string(),
             };
             if let Some(via) = via {
-                label.push_str(&format!(
-                    " · from {}",
-                    via.by.as_deref().unwrap_or("another device")
-                ));
+                label.push_str(&format!(" · from {}", via_name(via)));
             }
             let label_style = match from {
                 Some(from) if from.kind != SpeakerKind::Lead => speaker_colour(from).bold(),
@@ -679,6 +684,7 @@ fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<L
             state,
             answers,
             by,
+            result,
             sent,
             ..
         } => {
@@ -696,6 +702,12 @@ fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<L
                 word.push_str(&format!(" · from {by}"));
             }
             out.extend(wrapped(&word, &style, width));
+            if let Some(result) = result
+                .as_deref()
+                .filter(|r| answers.is_none() && !r.is_empty())
+            {
+                out.extend(wrapped(result, &muted(), width));
+            }
             if let Some(sent) = sent {
                 let style = match sent {
                     Sent::Refused { .. } => destructive(),
@@ -711,7 +723,7 @@ fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<L
         } => {
             let by = via
                 .as_ref()
-                .map(|v| format!(" · from {}", v.by.as_deref().unwrap_or("another device")))
+                .map(|v| format!(" · from {}", via_name(v)))
                 .unwrap_or_default();
             wrapped(
                 &format!("/ {text}  {}{by}", clock(*at_ms, tz)),
@@ -932,6 +944,62 @@ mod tests {
         assert!(you.style.bold);
         let time = lines[1].iter().find(|s| s.text.contains("13:05")).unwrap();
         assert_eq!(time.style.color, muted().color);
+    }
+
+    #[test]
+    fn own_prompts_and_slashes_say_from_this_terminal() {
+        let via = |mine, by: Option<&str>| {
+            Some(Via {
+                by: by.map(Into::into),
+                mine,
+            })
+        };
+        let prompt = |via| Item::Prompt {
+            id: "p".into(),
+            at_ms: 0,
+            text: "hi".into(),
+            from: None,
+            via,
+        };
+        let slash = |via| Item::Slash {
+            id: "s".into(),
+            at_ms: 0,
+            line: "/compact".into(),
+            text: "compact".into(),
+            via,
+        };
+        let head = |item: &Item| text_of(&item_lines(item, 60, false, &utc()));
+        assert!(head(&prompt(via(true, Some("tui@box"))))[1].contains("You · from this terminal"));
+        assert!(head(&prompt(via(false, Some("phone"))))[1].contains("from phone"));
+        assert!(head(&prompt(via(false, None)))[1].contains("from another device"));
+        assert!(head(&slash(via(true, Some("tui@box"))))[0].contains("from this terminal"));
+        assert!(head(&slash(via(false, Some("phone"))))[0].contains("from phone"));
+        assert!(head(&slash(via(false, None)))[0].contains("from another device"));
+    }
+
+    #[test]
+    fn an_unanswered_question_shows_its_result_but_an_answered_one_does_not() {
+        let item = |answers: Option<std::collections::BTreeMap<String, String>>| Item::Question {
+            id: "q".into(),
+            at_ms: 0,
+            agent_id: None,
+            questions: Vec::new(),
+            state: QuestionState::Aborted,
+            answers,
+            by: None,
+            result: Some("User declined".into()),
+            sent: None,
+        };
+        assert_eq!(
+            text_of(&item_lines(&item(None), 60, false, &utc())),
+            [" Dismissed", " User declined"]
+        );
+        let with = item(Some([("Q?".to_string(), "A".to_string())].into()));
+        let text = text_of(&item_lines(&with, 60, false, &utc()));
+        assert!(
+            !text.iter().any(|l| l.contains("User declined")),
+            "{text:?}"
+        );
     }
 
     #[test]
