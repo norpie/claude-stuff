@@ -8,8 +8,9 @@ same time.
 
 ## Where it stands
 
-Design drafted in `docs/tui-design.md` (fccaeba); the survey (an explorer) and step 1 (a coder) running since
-16:54. tuidom at 1331f6e has everything the design needs (`Modal`, `Drawer` with `Edge::Right`,
+Design in `docs/tui-design.md`, survey below. Step 1 done (ee26fd9); step 2 with the coder. Step 1's
+placeholders: the right column hides below 114 cells (no `l` swap), the prompt has no vim mode (its normal
+mode would let `[ ] q` through as globals), the transcript has no selection bar or clicks. tuidom at 1331f6e has everything the design needs (`Modal`, `Drawer` with `Edge::Right`,
 `CommandPalette` with headings and a live `commands` prop, `KeyHelp`, `Tabs`, `ConfirmDialog`); alt chords
 never edit an input there, which is what the alt forms of the global keys rely on.
 
