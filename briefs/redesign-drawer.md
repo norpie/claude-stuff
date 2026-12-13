@@ -141,3 +141,9 @@ code; I review each diff, run the renders and keep the notes.
   (`tests/inbox.rs:55`) and on "Send answer" (`tests/notices.rs:91,100`). Keep those lines as they are where
   possible; on the rebase after stage 3 lands, keep stage 3's wording. `Session::answer_question` and
   `show_question` keep their signatures.
+- 19:11 Step 1 (4cd9917): the drawer with Questions and Notifications lists, `drawer_ui::key` (h/l, arrows),
+  the three `keys.rs` hunks, `ui.rs` keeps the view beneath drawn. 525/530: three `tests/queue.rs` failures
+  (the old queue view in a 60-cell drawer; step 2 rewrites it), `answers.rs`'s "0 open questions" (stage 3's,
+  expected), one git test timed out under load. Seen as text renders only. Left for step 2: titles are clipped
+  at the drawer's edge without an ellipsis (cut them with `ui::cell` to the inner width); the old queue view
+  shows a second footer.
