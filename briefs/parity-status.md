@@ -85,3 +85,7 @@ checks.
   agent is live, and is now also accent when only tasks run.
 - 12:25 Step 2 done (9b0d710; crate tests 365/365, lint clean). With crons and no tasks the strip reads
   `N scheduled`. Steps 4 then 3 next (3 uses 4's `since`).
+- 12:33 Steps 4 (17664e9) and 3 (964ea96, dbb4ebc) done; crate tests 367/367, lint clean. Step 4 also
+  changed one assertion in `hubs_ui.rs` (its status column now reads `connected via <address>`). Step 3: an
+  open agent's word made the header one line shorter than the session's `agents working`, and the tree moved
+  (`the_agents_rows_stay_put_between_main_and_an_agent`); the head group now keeps three rows at least.
