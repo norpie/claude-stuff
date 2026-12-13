@@ -1793,8 +1793,11 @@ impl Session {
                 dismissed.set(None);
             }
         });
+        let card_focused = self.card_focused;
         let bar_kind = derived(move || {
-            if box_focused.get() {
+            if card_focused.get() {
+                5
+            } else if box_focused.get() {
                 if vim_mode.get() == VimMode::Normal {
                     3
                 } else {
@@ -2765,6 +2768,16 @@ const EMPTY_HINTS: (&[Hint], &[usize]) = (
 /// having the keyboard, in the order they are drawn, and their indexes best first.
 fn hints(kind: u8) -> (&'static [Hint], &'static [usize]) {
     match kind {
+        // The card shows its own keys; the footer has what leaves it.
+        5 => (
+            &[
+                ("esc", "list"),
+                ("tab", "pane"),
+                ("?", "keys"),
+                ("ctrl+p", "commands"),
+            ],
+            &[0, 2, 1, 3],
+        ),
         4 => (
             &[
                 ("enter", "open"),
