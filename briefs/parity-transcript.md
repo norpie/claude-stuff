@@ -10,7 +10,8 @@ lead first.
 
 ## Where it stands
 
-Steps written (12:47); coder building them in order. Stage 1 landed (6dd3d5b, `briefs/done/parity-status.md`) with changes to `session_ui.rs`'s footer
+Steps 1-5 built and fast-forwarded (13:34: 4e94f7e, 78c5462, a789ab5, 5757147, 6068b3b, 4132179); step 6
+and a footer fix with the coder, then 7. Stage 1 landed (6dd3d5b, `briefs/done/parity-status.md`) with changes to `session_ui.rs`'s footer
 and header.
 
 ## The symptom
@@ -111,3 +112,13 @@ Who builds: one `coder`, step by step (all seven write code across large files);
 the checks.
 
 ## Findings
+
+- Item 22 was a real gap: `Via.by` is the sending client's device name, so the TUI's own prompts read
+  `from tui@<host>`; now `from this terminal` (step 1).
+- Enter on a prompt from an agent now opens that agent's conversation instead of folding the card; Space (or a
+  click) folds it. A card from another session still folds on Enter (step 3).
+- `ui.rs`: key help lines only (Enter, Space, `r`, `s`); step 7 adds one wiring line, `set_starter`.
+- With hints on, the footer's later facts are cut first, so `new below · G` goes first while shown (the fit
+  keeps the first fact whole).
+- Seen once by the coder, not followed up: `board::a_stopped_hub_shows_unreachable_while_the_other_stays_live`
+  failed once under heavy load (13 s, no panic text) and passed on rerun.
