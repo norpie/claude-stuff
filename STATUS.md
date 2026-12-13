@@ -1,17 +1,18 @@
-# Status (2026-12-13 12:14)
+# Status (2026-12-13 12:47)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- `parity` stage 1, status words in the TUI: worker, from 12:15 (`briefs/parity-status.md`).
+- `parity` stage 2, board and agents in the TUI: worker, from 12:47 (`briefs/parity-board.md`).
+- `parity` stage 3, transcript in the TUI: worker, from 12:47 (`briefs/parity-transcript.md`).
 - `parity` stage 4, queue, start and git in the TUI: worker, from 12:15 (`briefs/parity-screens.md`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked; 40–42 landed, 41 and 42 not deployed (`plans/polish.md`).
 
 ## Next
 
-- `parity` stages 2 (board and agents) and 3 (transcript) after stage 1 (`plans/parity.md`).
+- `parity` stage 5 (usage chart in the TUI) once stage 2 is done; stage 1 landed 6dd3d5b (`plans/parity.md`).
 - `land` stage 2's last step: run ky-legal's `scripts/up` after 01:18 on 12-12, when its 48 unattended hours end.
 - `locks`: on 12-17, count the timing runs a build spoiled since 12-10 and the repo each came from, then close it (`plans/locks.md`, stage 3).
 - `usage` stage 4: the spread, too narrow in both windows; the 12 h prior is tested on window C after 12-16 23:00Z (`briefs/usage-backtest.md`).
@@ -20,7 +21,7 @@
 
 ## Milestones
 
-- `parity` the app and the TUI at parity: active; stages 1 and 4 running (`plans/parity.md`)
+- `parity` the app and the TUI at parity: active; stage 1 landed, stages 2, 3 and 4 running (`plans/parity.md`)
 - `locks` one lock for the whole machine: active; its exit is met, the week's count is left (`plans/locks.md`)
 - `land` the same landing steps in every repo: active; only ky-legal's `scripts/up` run is left, after 01:18 on 12-12 (`plans/land.md`)
 - `polish` the app, TUI, notifications and usage window from use: active; items 1–42 done, the list empty until your next ones (`plans/polish.md`)
