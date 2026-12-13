@@ -23,7 +23,7 @@
                                             ┃  not a code
                                             not a claude-hub pairing code: not a claude-hub pairing payload
                                             Device name
-                                               tui@jupiter:.tmpK7nUkR
+                                               tui@jupiter:.tmp01ncUi
 
 
 

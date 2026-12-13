@@ -1,17 +1,17 @@
 
-  claude-tui                                                                                                                    alphaGZ8HqD
+  claude-tui                                                                                                                    alphaVLDBWO
   2 sessions · 0 ended             You  01:00                                                                                   main · testbox · idle
   testbox connected                pick something
-  127.0.0.1:43595
+  127.0.0.1:46817
                                                                                                                                 Context
   Needs you                        Here is a short answer.                                                                      3s
   2 to review              R                                                                                                    –
   3 notifications          N
                                    You  01:00
-   ▾ poster  1                     and another thing                                                                            Plan
-     ● main                                                                                                                     3.7%
-   ▾ alphaGZ8HqD  1                                                                                                             Fable 1.6%
-  ┃  ● main                     ┃  Colour
+   ▾ alphaVLDBWO  1                and another thing                                                                            Plan
+  ┃  ● main                                                                                                                     3.7%
+   ▾ poster  1                                                                                                                  Fable 1.6%
+     ● main                     ┃  Colour
                                 ┃  Which c                                                                                      Agents
                                 ┃  • Red —  New session                                                                            ● main  idle
                                 ┃  • Blue   testbox · pick a folder root

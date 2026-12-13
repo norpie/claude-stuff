@@ -2,14 +2,14 @@
   claude-tui                                                                                          Inbox
   2 sessions · 0 ended             You  01:00                                                           Questions 1    Review 2    Notifications 4
   testbox connected                pick something                                                     ┃Colour: Which colour?
-  127.0.0.1:43595                                                                                     ┃  alphaGZ8HqD › main · testbox · now
+  127.0.0.1:46817                                                                                     ┃  alphaVLDBWO › main · testbox · now
 
   Needs you                        Here is a short answer.
   1 open question          a
   2 to review              R
   4 notifications          N       You  01:00
                                    and another thing
-   ▾ alphaGZ8HqD  1
+   ▾ alphaVLDBWO  1
   ┃  ● main
        1 question               ┃  Colour
    ▾ poster  1                  ┃  Which colour?

@@ -1,0 +1,45 @@
+
+  claude-tui
+  0 sessions · 0 ended
+  testbox connected
+  127.0.0.1:44069
+
+
+
+
+
+
+
+
+
+
+                                            New session
+                                            testbox · start here
+                                            /tmp/nix-shell.EhKD3i/.tmps3q9xI/root/proj  dev
+                                            Model
+                                              default    opus    haiku
+
+                                            Agent
+                                               none              ▾
+
+                                               Start
+
+
+
+
+
+                                                                                    ctrl+s start  tab next  esc back
+
+
+
+
+
+
+
+
+
+
+
+
+  Locks  not tracked yet    K
+                                                                                                            enter open  n new session  ctrl+p commands  ? keys

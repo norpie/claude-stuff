@@ -2,13 +2,13 @@
   claude-tui          Inbox
   2 sessions · 0 end    Questions 0    Review 2    Notifications 3
   testbox connected    Unseen
-  127.0.0.1:44861     ┃● Build is red
+  127.0.0.1:43245     ┃● Build is red
                          problem · poster · testbox · now
   Needs you            ● Which way?
   2 to review            decision · poster · testbox · now
   3 notifications
 
-   ▾ alphaPSFgUy  1
+   ▾ alpha1AUSGe  1
   ┃  ● main
    ▾ poster  1
      ● main
