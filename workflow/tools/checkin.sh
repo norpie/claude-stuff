@@ -82,7 +82,8 @@ for file in "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/workflow-locks/*.lock.*.hol
     ((${#f[@]} >= 6)) && [[ -z ${seen_hold[${f[0]}]-} ]] || continue
     [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] || continue
     seen_hold[${f[0]}]=1
-    held=$(((now - $(stat -c %Y "$file")) / 60))
+    mtime=$(stat -c %Y "$file" 2>/dev/null) || continue
+    held=$(((now - mtime) / 60))
     limit=10
     [[ ${f[5]} != --build\ * ]] || limit=30
     ((held < limit)) || say "lock: held ${held} min by ${f[2]}, session \"${f[3]}\", pid ${f[0]}: ${f[5]:0:160}"
