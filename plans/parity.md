@@ -48,7 +48,9 @@ Files are the stage's own so that stages running at once don't share one; stages
    - [x] queue: history endings, links (`1`–`9`, `xdg-open`), start a session there (`n`)
    - [x] start: progress and worded reasons, model on resume (`m`), agent descriptions
    - [x] git: commit parents, refs and cut files, feature gate, refresh, wrap (`w`)
-5. **Usage chart in the TUI** (in progress). Brief `briefs/parity-usage.md`. Item 37: history chart, projects, pace, even-pace mark.
+5. **Usage chart in the TUI** (done 15:42). Brief `briefs/done/parity-usage.md`. Item 37.
+   - [x] meters with expected and even-pace mark; excluded note; pace card; projects
+   - [x] history chart per window (blocks, `[` `]`, readout on `h` `l`), 80 and 120 columns
 6. **Images in the TUI** (in progress). Brief `briefs/parity-images.md`. Items 16, 17, by decision 3.
 7. **The app's side** (done 15:34). Brief `briefs/done/parity-app.md`, screens `briefs/parity-app-shots/`.
    - [x] board: project headings (foldable), waiting state
@@ -92,3 +94,7 @@ Files are the stage's own so that stages running at once don't share one; stages
   among them answered questions on an orange fill from a CSS class shared with the queue). Its own
   `workflow-land --check` failed twice on TUI timing tests (no TUI file changed; the machine had three stages
   building); a full workspace run passed 1304/1304 and the land's check passed. No protocol change.
+- 2026-12-13 15:42 Stage 5 landed (3ff8cb1): block characters over braille (a braille cell takes one colour, so
+  stacked layers smear), a painter on tuidom's canvas (`tuidom-charts` has no stacked areas). Seen only as text
+  dumps. A test fixture's unrounded reset time made a project's share swing 3.4–6.1%; fixed. Stage 7's APK
+  (f4a524b) installed on the S24 and the tablet at 15:40.
