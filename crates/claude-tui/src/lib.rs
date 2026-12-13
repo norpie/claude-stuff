@@ -12,6 +12,7 @@ pub mod nav;
 pub mod notices;
 pub mod notices_ui;
 pub mod overlay;
+pub mod palette;
 pub mod projects_ui;
 pub mod prompt_ui;
 pub mod queue_ui;

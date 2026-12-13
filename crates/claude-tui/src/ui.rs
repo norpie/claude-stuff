@@ -13,7 +13,8 @@ use tuidom_components::{
     MenuItem, Theme, Toaster, ToasterProps, install_theme,
 };
 use tuidom_ui::{
-    Callback, View, derived, effect, on_cleanup, provide_context, state, use_document, view,
+    Callback, View, derived, effect, on_cleanup, provide_context, state, untracked, use_document,
+    view,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -22,9 +23,10 @@ use crate::git_ui::{self, GitScreen};
 use crate::hubs::{self, Links};
 use crate::hubs_ui::HubsScreen;
 use crate::inbox_ui::{Inbox, questions_text};
-use crate::keys::{self, Action, App};
+use crate::keys::{self, App};
 use crate::notices_ui::NoticesScreen;
 use crate::overlay::{FullView, Layers, Overlay, Tab};
+use crate::palette::{self, Entry};
 use crate::projects_ui::Projects;
 use crate::queue_ui::{Queue, review_text};
 use crate::session_ui::Session;
@@ -234,58 +236,6 @@ fn placeholder(text: &'static str) -> View {
     }
 }
 
-fn commands() -> Vec<(MenuItem, Command)> {
-    use Action as A;
-    let key = |item: MenuItem, action: Action| {
-        let hint = keys::hint_for(action);
-        let item = if hint.is_empty() {
-            item
-        } else {
-            item.hint(hint)
-        };
-        (item, Command::Key(action))
-    };
-    vec![
-        key(MenuItem::new("New session").heading("Suggested"), A::New),
-        key(MenuItem::new("Review queue"), A::Drawer(Tab::Review)),
-        key(
-            MenuItem::new("Notifications"),
-            A::Drawer(Tab::Notifications),
-        ),
-        key(MenuItem::new("Inbox"), A::Drawer(Tab::Questions)),
-        key(MenuItem::new("Projects"), A::Open(FullView::Projects)),
-        key(
-            MenuItem::new("Message the session").heading("Session"),
-            A::Write,
-        ),
-        key(MenuItem::new("Stop the turn"), A::Stop),
-        key(MenuItem::new("Clear the conversation"), A::Clear),
-        key(MenuItem::new("End the session"), A::End),
-        key(MenuItem::new("Git log and changes"), A::Open(FullView::Git)),
-        (
-            MenuItem::new("Session list").hint("esc"),
-            Command::SessionList,
-        ),
-        (
-            MenuItem::new("Reconnect all").heading("App"),
-            Command::ReconnectAll,
-        ),
-        key(MenuItem::new("Usage"), A::Open(FullView::Usage)),
-        key(MenuItem::new("Hubs"), A::Open(FullView::Hubs)),
-        (MenuItem::new("Running tasks in full"), Command::RunningFull),
-        key(MenuItem::new("Quit"), A::Quit),
-    ]
-}
-
-/// What a palette entry does.
-#[derive(Clone, Copy)]
-enum Command {
-    Key(Action),
-    SessionList,
-    ReconnectAll,
-    RunningFull,
-}
-
 /// The arrows, Home, End and the Page keys plus the vim keys, for every list, table and tree.
 pub(crate) fn vim_list_keys() -> ListKeys {
     let plain = |c| (KeyCode::Char(c), KeyModifiers::empty());
@@ -430,22 +380,28 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     doc.on_key_press(doc.root(), move |key| keys::on_key(&key_app, key))
         .expect("registering the key handler");
 
-    let commands = commands();
-    let entries: Vec<MenuItem> = commands.iter().map(|(item, _)| item.clone()).collect();
-    let entries = state(entries);
-    let actions: Vec<Command> = commands.iter().map(|(_, command)| *command).collect();
-    let back = session.clone();
-    let palette_running = session.running_full;
-    let palette_app = app.clone();
-    let run_command = Callback::new(move |i: usize| match actions.get(i) {
-        Some(Command::Key(action)) => keys::run(&palette_app, *action),
-        Some(Command::SessionList) => {
-            palette_app.layers.home();
-            back.focus_list();
+    let listed = state(Vec::<Entry>::new());
+    effect({
+        let app = app.clone();
+        move || {
+            if palette.get() {
+                listed.set(untracked(|| palette::entries(&palette::state(&app))));
+            }
         }
-        Some(Command::ReconnectAll) => palette_app.links.reconnect_all(),
-        Some(Command::RunningFull) => palette_running.update(|full| *full = !*full),
-        None => {}
+    });
+    let items = derived(move || {
+        listed
+            .get()
+            .into_iter()
+            .map(|e| e.item)
+            .collect::<Vec<MenuItem>>()
+    });
+    let palette_app = app.clone();
+    let run_command = Callback::new(move |i: usize| {
+        let entry = untracked(|| listed.get()).into_iter().nth(i);
+        if let Some(entry) = entry {
+            palette::run(&palette_app, &entry.command);
+        }
     });
     let screen_kind = derived(move || match layers.overlay() {
         Overlay::Start => 3,
@@ -512,7 +468,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             },
             CommandPalette {
                 open: palette,
-                commands: entries.get(),
+                commands: items.get(),
                 placeholder: "Type a command".to_string(),
                 on_select: run_command.get(),
             },

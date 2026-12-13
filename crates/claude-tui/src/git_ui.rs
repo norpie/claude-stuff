@@ -711,8 +711,7 @@ impl GitScreen {
         let level = untracked(|| self.level.get());
         let top = level == Level::Top;
         match key.code {
-            KeyCode::Esc | KeyCode::Backspace => self.back_one(),
-            KeyCode::Char('q') => self.leave(),
+            KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => self.back_one(),
             KeyCode::Char('r') => self.reload(),
             KeyCode::Char('h' | '1') if top => self.tab.set(0),
             KeyCode::Char('l' | '2') if top => self.tab.set(1),

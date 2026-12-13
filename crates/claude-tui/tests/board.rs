@@ -250,12 +250,14 @@ async fn the_palette_and_help_open_and_the_empty_screen_says_so() {
 
     h.type_text(":");
     let screen = h.screen();
-    for heading in ["Suggested", "Session", "New session"] {
+    for heading in ["Suggested", "Views", "New session"] {
         assert!(screen.contains(heading), "{screen}");
     }
     // The hints are spelled as typed.
-    h.type_text("Session list");
-    assert!(h.screen().contains("esc"), "{}", h.screen());
+    h.type_text("Quit");
+    let screen = h.screen();
+    let line = screen.lines().rfind(|l| l.contains("Quit")).unwrap_or("");
+    assert!(line.trim_end().ends_with('q'), "{screen}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
