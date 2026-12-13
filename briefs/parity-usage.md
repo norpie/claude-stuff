@@ -7,8 +7,10 @@ anything outside this list goes past the lead first.
 
 ## Where it stands
 
-Spec written (14:26). Steps 1 (03dbd5f) and 2 (a7e51a1) done; step 3 with the coder. Stages 1–4 landed (`briefs/done/parity-*.md`); stage 2 changed `usage_text.rs` (run and context
-figures in the right column), so start from `main` as it is.
+All four steps built (15:24): the usage screen shows per account the meters with the projection and the
+even-pace mark, the excluded note, the pace card, the history chart per window (`[` `]`, readout on `h` `l`)
+and the projects, at 80 and 120 columns. Commits 03dbd5f, a7e51a1, 9e760da, d9dd8a6, a34abe3. `ui.rs` was not
+touched. Seen only in the test harness's text dumps, not in colour or on a live hub.
 
 ## The symptom
 
@@ -93,3 +95,20 @@ leaves it no design decisions.
 
 - 14:30 step 1 (03dbd5f): even pace, expected mark, excluded note, `pace_facts`, `project_rows`; 17 `usage_text` tests pass. Pace is measured against the view's `generated_at` (the app uses `NOW` there too); a blocked limit's `until` wins over its `resets_at`, as in the app's `evenPace`.
 - 14:50 step 2 (a7e51a1): `usage_chart.rs`, 13 tests at canvas widths 76 and 116. A cell is `Cell { ch, ink, bg }` (two layers in a block need a background), `paint` and `readout` also take the time zone and the plot width. Where three or more layers share a cell only the bottom and top show, and a stack top inside a cell takes the top layer's colour: a half-cell blur at layer joins, accepted. Readings and the y labels round to rows over `rows - 1`, the areas over `rows * 8` eighths: up to half a row apart, accepted.
+- 15:20 step 3 (9e760da): the screen in `usage_ui.rs`. The meters are one-row canvases (fill as background in
+  the tone colour, `▒` projected, `│` expected, `┃` even pace); the pace card is three lines of two pairs; the
+  chart canvas is 12 rows (10 plot, day names, the `/h` strip). The screen is now taller than 40 rows with one
+  account, so the two older tests that wait for the sessions table got 90-row terminals (the table stays last,
+  as before; the app has hubs last). The `view!` macro wants `Send` closures, so the time zone and the limit
+  ride in `state(Some(..))` signals.
+- 15:20 step 4 (d9dd8a6): `start_with_usage_history` ingests the fixture transcripts and inserts three snapshots;
+  three tests at 80 and 120 columns (each part, the window keys, the readout). Found: the fixture shifted the
+  transcripts against the unrounded reset while the hub rounds the reset to the minute, so a row near the
+  window's edge moved in and out with the wall-clock second (a project share of 3.4% one run, 6.1% the next);
+  the shift now uses the rounded reset.
+- 15:24 a34abe3 (mine): the legend marks Elsewhere, Measured and Forecast with the glyph the chart draws them
+  with (`▒`, `•`, `·`) instead of `■`; the readout test renamed, since it checks `h` only.
+- Choices for the terminal: blocks over braille (the design above); accounts stacked, one window offset for all;
+  the app's hover tooltip became a keyboard cursor with a readout line under the chart; the chart's x axis
+  shows day names only (no grid lines); the hourly strip is one row, coloured by each column's largest model.
+- Open: not looked at by eye in colour or on a live hub; `l` and Right are not covered by a test.
