@@ -8,18 +8,27 @@ same time.
 
 ## Where it stands
 
-Design in `docs/tui-design.md`, survey below. Steps 1 (ee26fd9), 2 (9be6ed2) and 3 (0de7a07) done;
-step 4 with the coder. Step 3's placeholders: fake git log, diff, usage and locks sketch; a started session is
-always `new-session`; in git, Right inside the table doesn't switch tabs. Its start steps and git/projects levels
-are components sharing statics (tuidom's `on_mount` doesn't fire for content re-rendered in a `{ fn() }`
-block), so one process holds one prototype: the renders run one per process. Step 2: one key table (`keys.rs`) feeds dispatch, the palette and the Keys view; the alt forms work in
-the prompt (alt+shift+r arrives as `Char('R')` with ALT, with or without SHIFT). For the lead: tuidom
-panicked in taffy ("invalid SlotMap key used") when the home box was set `display: none` on a view switch, so
-the prototype hides it by sizing it 0×0; stage 2 may hit the same, a tuidom fault to report there. Step 1's
-placeholders: the right column hides below 114 cells (no `l` swap), the prompt has no vim mode (its normal
-mode would let `[ ] q` through as globals), the transcript has no selection bar or clicks. tuidom at 1331f6e has everything the design needs (`Modal`, `Drawer` with `Edge::Right`,
-`CommandPalette` with headings and a live `commands` prop, `KeyHelp`, `Tabs`, `ConfirmDialog`); alt chords
-never edit an input there, which is what the alt forms of the global keys rely on.
+Done at 17:57, waiting on the user's look (the plan's look point). The design is `docs/tui-design.md`, the
+survey is below. The prototype, steps 1–5 below, is built (ee26fd9, 9be6ed2, 0de7a07, af1e40a, db30f7c,
+3dbe519) and its 44 renders are in `briefs/redesign-study-renders/`. Run it from the main checkout with
+`nix develop -c cargo run -p claude-tui --example redesign`; re-render with `... --example redesign --
+--render briefs/redesign-study-renders`. Removing it is deleting `crates/claude-tui/examples/redesign/`.
+
+**Placeholders and gaps in the prototype**: everything is canned and in memory (git log, diff, usage, projects,
+hubs, the locks sketch, a start always makes `new-session`); confirmations, `w`, `o`, `r` show a toast saying
+what they would do; the right column hides below 114 cells (no `l` swap); the prompt has no vim mode (its
+normal mode would let `[ ] q` through as globals unless the key layer asks the box first, as today's
+`prompt_key` does); the transcript has no selection bar or clicks; session-scope `h`/`l` aren't bound; in git,
+Right inside the table doesn't switch tabs; the card doesn't scroll to follow its highlight; no send failure.
+The text renders show no fills, so the dimming behind modals and the drawer and the usage bars don't show
+(the rows beside the palette at 80 columns are the dimmed screen, not an overlap).
+
+**For the lead**: no tuidom change is needed for the design. Two tuidom behaviours stage 2 will meet: the home
+box set `display: none` on a view switch panicked in taffy ("invalid SlotMap key used"), so the prototype
+hides it by sizing it 0×0 (a tuidom fault worth reporting there); and `on_mount` doesn't fire for content
+re-rendered inside a reactive `{ fn() }` block, only for a mounted component, so focus after a step change
+needs each step to be a component. Also `transcript_pane::Row`'s `PartialEq` compares only id and version, so
+a `derived` over rows misses a question's state change.
 
 ## The task
 
