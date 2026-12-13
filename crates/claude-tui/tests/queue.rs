@@ -492,9 +492,9 @@ async fn needs_you_has_a_line_for_each_kind_and_a_click_opens_its_tab() {
         h.press(KeyCode::Esc);
         wait_for(&mut h, "Inbox", false).await;
         h.click_text("1 open question");
-        wait_for(&mut h, "Colour: Which colour?", true).await;
-        h.press(KeyCode::Esc);
+        wait_for(&mut h, "Which colour?", true).await;
         wait_for(&mut h, "Inbox", false).await;
+        h.press(KeyCode::Esc);
     }
     hub.answered_in_terminal("poster", "q1", json!({})).await;
     held.await.unwrap();

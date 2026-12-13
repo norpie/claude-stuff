@@ -586,8 +586,8 @@ pub fn needs_you(w: Waiting) -> Vec<NeedLine> {
         lines.push(NeedLine {
             text: questions_text(w.questions),
             tone: LabelTone::Warning,
-            key: "A",
-            action: Action::Drawer(Tab::Questions),
+            key: "a",
+            action: Action::NextQuestion,
         });
     }
     if w.unseen > 0 {
@@ -1550,7 +1550,7 @@ mod tests {
         assert_eq!(
             shown,
             [
-                ("2 open questions", "A"),
+                ("2 open questions", "a"),
                 ("3 to review", "R"),
                 ("1 notification", "N")
             ]
