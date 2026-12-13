@@ -10,8 +10,10 @@ lead first.
 
 ## Where it stands
 
-Steps 1-5 built and fast-forwarded (13:34: 4e94f7e, 78c5462, a789ab5, 5757147, 6068b3b, 4132179); step 6
-and a footer fix with the coder, then 7. Stage 1 landed (6dd3d5b, `briefs/done/parity-status.md`) with changes to `session_ui.rs`'s footer
+All seven steps built (13:47); the whole `claude-tui` suite passed (382) on the coder's branch, lint clean,
+and `session`/`look` again after my footer fix. Not seen by eye on a live hub. Commits: 4e94f7e (1), 78c5462
+(2), a789ab5 (3), 5757147, 4132179 (4), 6068b3b (5), 6aa8a26, 68dd1f9 and the last `fix(tui)` (footer), dd21205
+(6), 5a93460 (7). Stage 1 landed (6dd3d5b, `briefs/done/parity-status.md`) with changes to `session_ui.rs`'s footer
 and header.
 
 ## The symptom
@@ -118,7 +120,14 @@ the checks.
 - Enter on a prompt from an agent now opens that agent's conversation instead of folding the card; Space (or a
   click) folds it. A card from another session still folds on Enter (step 3).
 - `ui.rs`: key help lines only (Enter, Space, `r`, `s`); step 7 adds one wiring line, `set_starter`.
-- With hints on, the footer's later facts are cut first, so `new below · G` goes first while shown (the fit
-  keeps the first fact whole).
+- With hints on, the footer cuts everything after its first fact, even at 120 columns (the middle column is
+  narrow there), so `new below · G` is part of the first fact, before the place: `new below · G  line 12/300`.
+- Cross-file edit, agreed with the lead: `sessions.rs` (stage 2's file) gained `Sessions::cwd(hub, session)`,
+  three lines before `cleared_to`, since nothing public gave End + new the session's folder.
+- End + new starts with the hub's default model, no agent, as the app does; `+` shows in the End dialog only
+  once the hub's `Roots` reply has a root holding the session's folder.
+- Stop: `s` and the palette's Stop now ask (`Stop the turn?`). End: `E` and the palette refuse with a toast
+  unless the hub has `stop` and the session is connected and not ended. The temp test hub always offers `stop`,
+  so the refusal is unit tested only (`end_refusal`).
 - Seen once by the coder, not followed up: `board::a_stopped_hub_shows_unreachable_while_the_other_stays_live`
   failed once under heavy load (13 s, no panic text) and passed on rerun.
