@@ -137,7 +137,7 @@ async fn a_from_a_view_opens_the_next_questions_answer_and_goes_home() {
     h.type_text("U");
     wait_for(&mut h, "Weekly · all models", true).await;
     h.type_text("a");
-    wait_for(&mut h, "Send answer", true).await;
+    wait_for(&mut h, "1-3 pick", true).await;
     wait_for(&mut h, "Weekly · all models", false).await;
     hub.answered_in_terminal("s1", "q1", json!({})).await;
     held.await.unwrap();
@@ -165,7 +165,7 @@ async fn a_drawer_that_acts_over_a_view_lands_home_and_one_that_is_left_returns(
     h.type_text("A");
     wait_for(&mut h, "Colour: Which colour?", true).await;
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "Open: Enter to answer", true).await;
+    wait_for(&mut h, "answering below", true).await;
     wait_for(&mut h, "Weekly · all models", false).await;
     hub.answered_in_terminal("s1", "q1", json!({})).await;
     held.await.unwrap();

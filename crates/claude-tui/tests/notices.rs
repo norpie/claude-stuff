@@ -88,16 +88,15 @@ async fn a_questions_notification_opens_the_answer_and_answering_settles_it() {
     wait_for(&mut h, "question", true).await;
     wait_for(&mut h, "Which colour?", true).await;
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "Send answer", true).await;
-    h.type_text(" ");
-    wait_for(&mut h, "(•) Red", true).await;
-    h.press(KeyCode::Tab);
-    h.press(KeyCode::Tab);
-    h.press(KeyCode::Enter);
+    wait_for(&mut h, "1-3 pick", true).await;
+    h.type_text("1");
     let reply = held.await.unwrap();
     assert_eq!(reply["status"], "answered", "{reply}");
     assert_eq!(reply["answers"], json!({"Which colour?": "Red"}));
-    wait_for(&mut h, "Send answer", false).await;
+    wait_for(&mut h, "1-3 pick", false).await;
+    // The box has the keys again: Esc leaves it, then the transcript.
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Esc);
     h.press(KeyCode::Esc);
     wait_for(&mut h, "enter open", true).await;
     h.type_text("N");

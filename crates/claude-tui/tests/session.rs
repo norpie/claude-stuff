@@ -464,7 +464,7 @@ async fn transcript_screen() -> (common::TempHub, tempfile::TempDir, Harness) {
                     {"label": "b", "description": "second"}],
         "multi_select": false}]);
     drop(hub.ask("s1", "q1", questions));
-    wait_for(&mut h, "Open: Enter to answer", true).await;
+    wait_for(&mut h, "answering below", true).await;
     (hub, dir, h)
 }
 
@@ -504,9 +504,9 @@ async fn a_prompt_is_a_card_a_reply_is_plain_markdown_and_the_bar_follows_focus(
         "the reply is on the base"
     );
 
-    let focused = bar_colour(&mut h, "Open: Enter to answer").expect("a bar on the question");
+    let focused = bar_colour(&mut h, "answering below").expect("a bar on the question");
     h.type_text("h");
-    let unfocused = bar_colour(&mut h, "Open: Enter to answer").expect("a bar on the question");
+    let unfocused = bar_colour(&mut h, "answering below").expect("a bar on the question");
     assert_ne!(focused, unfocused, "the bar changes with the pane's focus");
     hub.handle.stop().await;
 }

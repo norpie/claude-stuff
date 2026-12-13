@@ -86,6 +86,18 @@ async fn board_with_question_at(
     Harness,
     JoinHandle<Value>,
 ) {
+    let (hub, dir, mut h) = session_board(&questions, height).await;
+    let held = hub.ask("s1", "q1", questions);
+    wait_for(&mut h, "1 open question", true).await;
+    (hub, dir, h, held)
+}
+
+/// A paired hub with a session `s1` that has said a few things and whose transcript has the
+/// `AskUserQuestion` call row for `questions`, on the board; nothing is asked yet.
+async fn session_board(
+    questions: &Value,
+    height: u16,
+) -> (common::TempHub, tempfile::TempDir, Harness) {
     let hub = common::start("testbox").await;
     hub.hello("s1", "/work/alpha", "main").await;
     hub.say("s1", "u1", None, "user", "pick something").await;
@@ -112,19 +124,36 @@ async fn board_with_question_at(
     pair_with(dir.path(), &hub).await;
     let mut h = mount_at(dir.path(), height);
     wait_for(&mut h, "alpha", true).await;
-    let held = hub.ask("s1", "q1", questions);
-    wait_for(&mut h, "1 open question", true).await;
-    (hub, dir, h, held)
+    (hub, dir, h)
 }
 
-/// From the board through the inbox to the answer modal on the question.
-async fn open_panel(h: &mut Harness) {
+/// The hint line of a one-question card with two options and Other.
+const PICK: &str = "1-3 pick";
+
+/// From the board through the inbox to the card on the question, which has the keys.
+async fn open_card(h: &mut Harness, hint: &str) {
     h.type_text("A");
     wait_for(h, "Inbox", true).await;
     h.press(KeyCode::Enter);
-    wait_for(h, "Open: Enter to answer", true).await;
+    wait_for(h, hint, true).await;
+}
+
+/// Opens the session `s1` from the board and puts `draft` in its prompt box.
+async fn session_with_draft(h: &mut Harness, draft: &str) {
     h.press(KeyCode::Enter);
-    wait_for(h, "Send answer", true).await;
+    wait_for(h, "Message the session", true).await;
+    h.type_text("i");
+    h.type_text(draft);
+    wait_for(h, draft, true).await;
+}
+
+fn two_questions() -> Value {
+    json!([
+        {"question": "Which model?", "header": "Model", "multi_select": false,
+         "options": [{"label": "a"}, {"label": "b"}]},
+        {"question": "Which scope?", "header": "Scope", "multi_select": false,
+         "options": [{"label": "c"}, {"label": "d"}]}
+    ])
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -139,13 +168,14 @@ async fn an_open_question_shows_in_the_count_the_inbox_and_its_transcript() {
     assert!(screen.contains("alpha"), "{screen}");
     assert!(screen.contains("main"), "{screen}");
 
-    // Enter opens the question in its session, selected and on screen.
+    // Enter opens the question in its session, with its card.
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "Open: Enter to answer", true).await;
+    wait_for(&mut h, PICK, true).await;
     let screen = h.screen();
-    assert!(screen.contains("Which colour?"), "{screen}");
+    assert!(screen.contains("answering below"), "{screen}");
     assert!(screen.contains("• Red — warm"), "{screen}");
-    assert!(screen.contains("┃"), "the question is selected:\n{screen}");
+    assert!(screen.contains("1 Red  warm"), "{screen}");
+    assert!(!screen.contains("Message the session"), "{screen}");
 
     // Esc leaves the session for the board, whose count is still there.
     h.press(KeyCode::Esc);
@@ -157,53 +187,95 @@ async fn an_open_question_shows_in_the_count_the_inbox_and_its_transcript() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_single_select_answer_reaches_the_mod_and_closes_the_question() {
-    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
-    open_panel(&mut h).await;
+async fn a_question_replaces_the_box_and_takes_the_keys_the_box_had() {
+    let (hub, _dir, mut h) = session_board(&colour(), HEIGHT).await;
+    wait_for(&mut h, "alpha", true).await;
+    session_with_draft(&mut h, "draft").await;
+    let held = hub.ask("s1", "q1", colour());
+    wait_for(&mut h, PICK, true).await;
     let screen = h.screen();
-    assert!(screen.contains("( ) Red  warm"), "{screen}");
-    assert!(screen.contains("( ) Other"), "{screen}");
+    assert!(!screen.contains("Message the session"), "{screen}");
+    assert!(!screen.contains("draft"), "{screen}");
 
-    h.type_text(" ");
-    wait_for(&mut h, "(•) Red", true).await;
-    h.press(KeyCode::Tab);
-    h.press(KeyCode::Tab);
-    h.press(KeyCode::Enter);
+    // The card has the keys: a digit picks.
+    h.type_text("1");
+    let reply = reply_of(held).await;
+    assert_eq!(reply["answers"], json!({"Which colour?": "Red"}), "{reply}");
+
+    // The box is back with its draft, and the keys went back to it.
+    wait_for(&mut h, PICK, false).await;
+    wait_for(&mut h, "draft", true).await;
+    h.type_text("x");
+    wait_for(&mut h, "draftx", true).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_from_the_list_shows_the_session_with_the_card_focused() {
+    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
+    h.type_text("a");
+    wait_for(&mut h, PICK, true).await;
+    h.type_text("2");
+    let reply = reply_of(held).await;
+    assert_eq!(
+        reply["answers"],
+        json!({"Which colour?": "Blue"}),
+        "{reply}"
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_digit_picks_a_single_select_answer_and_sends_it() {
+    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
+    open_card(&mut h, PICK).await;
+    h.type_text("1");
 
     let reply = reply_of(held).await;
     assert_eq!(reply["status"], "answered", "{reply}");
     assert_eq!(reply["answers"], json!({"Which colour?": "Red"}));
-    wait_for(&mut h, "Send answer", false).await;
+    wait_for(&mut h, PICK, false).await;
     wait_for(&mut h, "→ Red", true).await;
+    // The box has the keys again: Esc leaves it, then the transcript.
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Esc);
     h.press(KeyCode::Esc);
     wait_for(&mut h, "enter open", true).await;
     wait_for(&mut h, "open question", false).await;
     h.type_text("A");
     wait_for(&mut h, "No open questions", true).await;
-    assert!(h.screen().contains("0 open questions"), "{}", h.screen());
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn j_and_enter_pick_the_highlighted_option() {
+    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
+    open_card(&mut h, PICK).await;
+    h.type_text("j");
+    wait_for(&mut h, "▸ 2 Blue", true).await;
+    h.press(KeyCode::Enter);
+    let reply = reply_of(held).await;
+    assert_eq!(
+        reply["answers"],
+        json!({"Which colour?": "Blue"}),
+        "{reply}"
+    );
     hub.handle.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_multi_select_answer_joins_the_picked_labels() {
     let (hub, _dir, mut h, held) = board_with_question(letters()).await;
-    open_panel(&mut h).await;
-    let screen = h.screen();
-    assert!(screen.contains("Choose any"), "{screen}");
-    assert!(screen.contains("[ ] A"), "{screen}");
-    assert!(
-        screen.contains("Letters"),
-        "the header titles the modal:\n{screen}"
-    );
+    open_card(&mut h, "1-4 toggle").await;
+    assert!(h.screen().contains("[ ] 1 A"), "{}", h.screen());
 
-    // A and C, not B.
-    h.type_text(" ");
+    // A by digit, C by moving and Space; B stays off.
+    h.type_text("1");
+    wait_for(&mut h, "[x] 1 A", true).await;
     h.type_text("jj");
     h.type_text(" ");
-    wait_for(&mut h, "[✓] C", true).await;
-    // Other, Cancel, then Tab to Send.
-    h.type_text("jj");
-    h.press(KeyCode::Tab);
+    wait_for(&mut h, "[x] 3 C", true).await;
+    assert!(h.screen().contains("[ ] 2 B"), "{}", h.screen());
     h.press(KeyCode::Enter);
 
     let reply = reply_of(held).await;
@@ -219,16 +291,11 @@ async fn a_multi_select_answer_joins_the_picked_labels() {
 #[tokio::test(flavor = "multi_thread")]
 async fn other_text_is_the_answer() {
     let (hub, _dir, mut h, held) = board_with_question(colour()).await;
-    open_panel(&mut h).await;
-    // Down moves focus and the pick together: Blue, then Other, which shows its input.
-    h.press(KeyCode::Down);
-    h.press(KeyCode::Down);
-    wait_for(&mut h, "(•) Other", true).await;
-    h.press(KeyCode::Tab);
+    open_card(&mut h, PICK).await;
+    h.type_text("3");
+    wait_for(&mut h, "type the answer", true).await;
     h.type_text("Green");
     wait_for(&mut h, "Green", true).await;
-    h.press(KeyCode::Tab);
-    h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
 
     let reply = reply_of(held).await;
@@ -242,46 +309,73 @@ async fn other_text_is_the_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_incomplete_answer_is_not_sent() {
+async fn escape_in_the_other_field_goes_back_to_the_options() {
     let (hub, _dir, mut h, held) = board_with_question(colour()).await;
-    open_panel(&mut h).await;
-    // Blue, Other, Cancel, then Tab to Send: j moves focus only.
-    h.type_text("jjj");
-    h.press(KeyCode::Tab);
-    h.press(KeyCode::Enter);
-    wait_for(&mut h, "Answer every question", true).await;
-    // The form keeps what was picked when it is closed and opened again.
-    h.type_text("kkk");
-    h.type_text(" ");
-    wait_for(&mut h, "(•) Red", true).await;
+    open_card(&mut h, PICK).await;
+    h.type_text("3");
+    wait_for(&mut h, "type the answer", true).await;
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "Send answer", false).await;
+    wait_for(&mut h, "type the answer", false).await;
+    assert!(h.screen().contains(PICK), "{}", h.screen());
+    // The card has the keys again.
+    h.type_text("2");
+    let reply = reply_of(held).await;
+    assert_eq!(
+        reply["answers"],
+        json!({"Which colour?": "Blue"}),
+        "{reply}"
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_questions_walk_to_submit_and_nothing_is_sent_before() {
+    let (hub, _dir, mut h, held) = board_with_question(two_questions()).await;
+    open_card(&mut h, PICK).await;
+    assert!(
+        h.screen().contains("[Model] · Scope · Submit"),
+        "{}",
+        h.screen()
+    );
+    h.type_text("1");
+    wait_for(&mut h, "Which scope?", true).await;
+    assert!(
+        h.screen().contains("Model ✓ · [Scope] · Submit"),
+        "{}",
+        h.screen()
+    );
+    h.type_text("2");
+    wait_for(&mut h, "Model  a", true).await;
+    assert!(h.screen().contains("Scope  d"), "{}", h.screen());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!held.is_finished(), "nothing is sent before Submit");
+
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "(•) Red", true).await;
+    let reply = reply_of(held).await;
+    assert_eq!(
+        reply["answers"],
+        json!({"Which model?": "a", "Which scope?": "d"}),
+        "{reply}"
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tab_from_the_last_page_leaves_the_card() {
+    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
+    open_card(&mut h, PICK).await;
+    h.press(KeyCode::Tab);
+    // The card no longer has the keys, so a digit picks nothing.
+    h.type_text("1");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!held.is_finished());
     hub.answered_in_terminal("s1", "q1", json!({})).await;
     reply_of(held).await;
     hub.handle.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_question_answered_in_the_terminal_leaves_the_inbox_and_closes_the_modal() {
-    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
-    open_panel(&mut h).await;
-    hub.answered_in_terminal("s1", "q1", json!({"Which colour?": "Blue"}))
-        .await;
-    wait_for(&mut h, "Send answer", false).await;
-    wait_for(&mut h, "Answered in terminal", true).await;
-    wait_for(&mut h, "→ Blue", true).await;
-    let reply = reply_of(held).await;
-    assert_eq!(reply["status"], "closed", "{reply}");
-    h.press(KeyCode::Esc);
-    wait_for(&mut h, "enter open", true).await;
-    wait_for(&mut h, "open question", false).await;
-    hub.handle.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_question_asked_by_an_agent_opens_in_the_agents_conversation() {
+async fn a_question_asked_by_an_agent_shows_on_the_card_in_the_main_conversation() {
     let hub = common::start("testbox").await;
     hub.hello("s1", "/work/alpha", "main").await;
     hub.events(
@@ -317,113 +411,48 @@ async fn a_question_asked_by_an_agent_opens_in_the_agents_conversation() {
     h.type_text("A");
     wait_for(&mut h, "Explore", true).await;
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "Open: Enter to answer", true).await;
-    assert!(h.screen().contains("Explore  look"), "{}", h.screen());
+    wait_for(&mut h, "Explore asks", true).await;
     hub.answered_in_terminal("s1", "qa", json!({})).await;
     reply_of(held).await;
     hub.handle.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn tab_j_and_k_move_focus_between_the_options_the_input_and_the_button() {
-    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
-    open_panel(&mut h).await;
-    // Focus starts on Red. j, j: Blue, Other (focus only, nothing picked).
-    h.type_text("jj");
-    assert!(!h.screen().contains("(•)"), "{}", h.screen());
-    h.type_text(" ");
-    wait_for(&mut h, "(•) Other", true).await;
-    wait_for(&mut h, "Other answer", true).await;
-    // Tab goes to the input, where typing is its own.
-    h.press(KeyCode::Tab);
-    h.type_text("jk");
-    wait_for(&mut h, "jk", true).await;
-    // Tab goes to the button; k goes back up to the input.
-    h.press(KeyCode::Tab);
-    h.type_text("k");
-    h.type_text("z");
-    wait_for(&mut h, "jkz", true).await;
-    hub.answered_in_terminal("s1", "q1", json!({})).await;
-    reply_of(held).await;
-    hub.handle.stop().await;
-}
+async fn a_question_settled_elsewhere_removes_the_card_and_says_so() {
+    let (hub, _dir, mut h) = session_board(&colour(), HEIGHT).await;
+    wait_for(&mut h, "alpha", true).await;
+    session_with_draft(&mut h, "draft").await;
+    let held = hub.ask("s1", "q1", colour());
+    wait_for(&mut h, PICK, true).await;
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_send_that_cannot_go_is_a_toast_and_the_modal_stays() {
-    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
-    open_panel(&mut h).await;
-    h.type_text(" ");
-    wait_for(&mut h, "(•) Red", true).await;
-    hub.handle.stop().await;
-    h.press(KeyCode::Tab);
-    h.press(KeyCode::Tab);
-    h.press(KeyCode::Enter);
-    wait_for(&mut h, "Machine offline", true).await;
-    assert!(h.screen().contains("Send answer"), "{}", h.screen());
-    held.abort();
-}
-
-/// Like `open_panel` on a screen too short to show the question's hint line.
-async fn open_panel_short(h: &mut Harness) {
-    h.type_text("A");
-    wait_for(h, "Inbox", true).await;
-    h.press(KeyCode::Enter);
-    wait_for(h, "Agents", true).await;
-    h.press(KeyCode::Enter);
-    wait_for(h, "Send answer", true).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_tall_form_scrolls_and_the_button_stays_reachable_on_a_short_screen() {
-    let options: Vec<Value> = (1..=12)
-        .map(|i| json!({"label": format!("Opt{i:02}")}))
-        .collect();
-    let questions = json!([{"question": "Which one?", "header": "Pick", "multi_select": false,
-                            "options": options}]);
-    let (hub, _dir, mut h, held) = board_with_question_at(questions, 16).await;
-    open_panel_short(&mut h).await;
-    assert!(!h.screen().contains("Opt12"), "{}", h.screen());
-    h.type_text(" ");
-    wait_for(&mut h, "(•) Opt01", true).await;
-    h.press(KeyCode::Tab);
-    wait_for(&mut h, "Send answer", true).await;
-    h.press(KeyCode::Tab);
-    h.press(KeyCode::Enter);
-    let reply = reply_of(held).await;
-    assert_eq!(reply["answers"], json!({"Which one?": "Opt01"}), "{reply}");
-    hub.handle.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn moving_focus_below_the_fold_scrolls_the_option_into_view() {
-    let options: Vec<Value> = (1..=12)
-        .map(|i| json!({"label": format!("Opt{i:02}")}))
-        .collect();
-    let questions = json!([{"question": "Which one?", "header": "Pick", "multi_select": true,
-                            "options": options}]);
-    let (hub, _dir, mut h, held) = board_with_question_at(questions, 16).await;
-    open_panel_short(&mut h).await;
-    assert!(!h.screen().contains("Opt12"), "{}", h.screen());
-    for _ in 0..11 {
-        h.press(KeyCode::Tab);
-    }
-    wait_for(&mut h, "Opt12", true).await;
-    hub.answered_in_terminal("s1", "q1", json!({})).await;
-    reply_of(held).await;
-    hub.handle.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_single_question_shows_its_header_once() {
-    let (hub, _dir, mut h, _held) = board_with_question(colour()).await;
-    open_panel(&mut h).await;
+    hub.answered_in_terminal("s1", "q1", json!({"Which colour?": "Blue"}))
+        .await;
+    wait_for(&mut h, PICK, false).await;
+    wait_for(&mut h, "→ Blue", true).await;
+    wait_for(&mut h, "draft", true).await;
+    // The footer's note, besides the transcript row's own word.
     let screen = h.screen();
-    // The transcript behind the modal has its own copy, marked with a bar.
-    let in_modal = screen
+    let said = screen
         .lines()
-        .filter(|l| l.contains("Colour") && !l.contains('┃'));
-    assert_eq!(in_modal.count(), 1, "{screen}");
+        .filter(|l| l.contains("Answered in terminal"))
+        .count();
+    assert!(said >= 2, "{screen}");
+    let reply = reply_of(held).await;
+    assert_eq!(reply["status"], "closed", "{reply}");
     hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_that_cannot_go_says_so_on_the_card_and_keeps_the_pick() {
+    let (hub, _dir, mut h, held) = board_with_question(colour()).await;
+    open_card(&mut h, PICK).await;
+    hub.handle.stop().await;
+    h.type_text("1");
+    wait_for(&mut h, "Machine offline", true).await;
+    let screen = h.screen();
+    assert!(screen.contains(PICK), "{screen}");
+    assert!(screen.contains("● 1 Red"), "{screen}");
+    held.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -431,7 +460,7 @@ async fn an_option_preview_shows_under_the_choices() {
     let questions = json!([{"question": "Which layout?", "header": "Layout", "multi_select": false,
         "options": [{"label": "Wide", "preview": "+----+\n|    |"}, {"label": "Tall"}]}]);
     let (hub, _dir, mut h, _held) = board_with_question(questions).await;
-    open_panel(&mut h).await;
+    open_card(&mut h, PICK).await;
     let screen = h.screen();
     assert!(screen.contains("+----+"), "{screen}");
     assert!(screen.contains("|    |"), "{screen}");

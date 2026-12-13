@@ -52,7 +52,7 @@ async fn a_question_that_arrives_while_the_inbox_is_open_can_be_opened_with_ente
     );
     wait_for(&mut h, "Colour: Which colour?").await;
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "Open: Enter to answer").await;
+    wait_for(&mut h, "answering below").await;
     hub.answered_in_terminal("s1", "q1", json!({})).await;
     held.await.unwrap();
     hub.handle.stop().await;
