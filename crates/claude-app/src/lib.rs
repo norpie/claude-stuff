@@ -45,8 +45,19 @@ fn board(hubs: State<'_, Arc<Hubs>>) -> BoardView {
 }
 
 #[tauri::command]
-async fn pair(hubs: State<'_, Arc<Hubs>>, payload: String) -> Result<String, String> {
-    hubs.pair(&payload).await.map_err(|e| format!("{e:#}"))
+async fn pair(
+    hubs: State<'_, Arc<Hubs>>,
+    payload: String,
+    name: Option<String>,
+) -> Result<String, String> {
+    hubs.pair(&payload, name.as_deref())
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn device_name() -> String {
+    hubs::device_name()
 }
 
 #[tauri::command]
@@ -68,8 +79,11 @@ fn watch(
 }
 
 #[tauri::command]
-fn reconnect(hubs: State<'_, Arc<Hubs>>) {
-    hubs.reconnect();
+fn reconnect(hubs: State<'_, Arc<Hubs>>, hub_id: Option<String>) {
+    match hub_id {
+        Some(id) => hubs.reconnect_one(&id),
+        None => hubs.reconnect(),
+    }
 }
 
 /// The page shows this transcript: it comes as `transcript` events, the whole of it first.
@@ -470,6 +484,7 @@ pub fn run() {
             pair,
             remove_hub,
             reconnect,
+            device_name,
             watch,
             open_transcript,
             close_transcript,

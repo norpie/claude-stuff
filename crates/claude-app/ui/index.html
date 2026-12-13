@@ -54,6 +54,7 @@
   <section class="card">
     <div class="card-head">
       <h2>Machines</h2>
+      <button class="text-btn" id="reconnect-all" hidden>Reconnect all</button>
       <button class="text-btn" id="pair-open">Pair</button>
     </div>
     <div id="machines"></div>
@@ -119,6 +120,8 @@
     <label class="hint" for="payload">Or paste</label>
     <textarea id="payload" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off"
       placeholder="claude-hub://pair?v=1&amp;..."></textarea>
+    <label class="hint" for="pair-name">This device's name</label>
+    <input id="pair-name" type="text" spellcheck="false" autocomplete="off">
     <button class="primary" id="pair-go">Pair</button>
     <p class="status" id="pair-status"></p>
   </section>

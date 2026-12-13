@@ -1308,11 +1308,17 @@ impl Hubs {
 
     /// Pairs with the hub in `payload` (the text of `claude-hub pair`'s QR code), saves its
     /// credentials and starts its connection. Pairing again with a hub already here replaces it.
-    /// Returns the hub's machine name.
-    pub async fn pair(self: &Arc<Self>, payload: &str) -> anyhow::Result<String> {
+    /// Returns the hub's machine name. The hub lists this device under `name`, trimmed; when it is
+    /// `None` or empty, under the default name.
+    pub async fn pair(
+        self: &Arc<Self>,
+        payload: &str,
+        name: Option<&str>,
+    ) -> anyhow::Result<String> {
         let pairing = Pairing::parse(payload.trim()).context("not a claude-hub pairing code")?;
         let path = self.path_of(&pairing.hub_id)?;
-        let (creds, connection) = client::pair(&pairing, &self.device_name).await?;
+        let name = name.map(str::trim).filter(|n| !n.is_empty());
+        let (creds, connection) = client::pair(&pairing, name.unwrap_or(&self.device_name)).await?;
         creds.save(&path)?;
         let machine = connection.hub.machine.clone();
         let address = connection.address.clone();
@@ -1407,6 +1413,13 @@ impl Hubs {
     /// have died without a word or a retry may be waiting out its backoff.
     pub fn reconnect(&self) {
         for hub in self.lock().values() {
+            hub.kick.notify_one();
+        }
+    }
+
+    /// Like [`Hubs::reconnect`], for one hub.
+    pub fn reconnect_one(&self, hub_id: &str) {
+        if let Some(hub) = self.lock().get(hub_id) {
             hub.kick.notify_one();
         }
     }

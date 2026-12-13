@@ -104,6 +104,9 @@ code { font: 12.5px/1.3 ui-monospace, monospace; background: var(--surface); pad
 textarea { font: 13px/1.4 ui-monospace, monospace; color: var(--ink); background: var(--surface); border: 1px solid var(--rule);
   border-radius: 10px; padding: 9px 10px; resize: vertical; width: 100%; }
 textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+#pair-name { font: 15px/1.4 var(--sans, system-ui); color: var(--ink); background: var(--surface); border: 1px solid var(--rule);
+  border-radius: 10px; padding: 9px 10px; width: 100%; }
+#pair-name:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
 .status { margin: 0; font-size: 13.5px; color: var(--ink-2); min-height: 1.4em; overflow-wrap: anywhere; }
 .status.error { color: var(--crit); }
 .status.ok { color: var(--good); }

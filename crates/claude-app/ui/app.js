@@ -222,6 +222,7 @@ function removeButton(hub) {
 
 function renderMachines() {
   const root = $("machines");
+  $("reconnect-all").hidden = board.hubs.every((x) => x.status.state === "connected");
   if (!board.hubs.length) {
     root.replaceChildren(h("p", { class: "empty" }, "None yet."));
     return;
@@ -232,6 +233,8 @@ function renderMachines() {
       h("div", { class: "m-text" },
         h("div", { class: "m-name" }, hub.machine),
         h("div", { class: "m-status" }, hubStatus(hub))),
+      hub.status.state === "connected" ? null
+        : h("button", { class: "m-remove", onclick: () => invoke("reconnect", { hubId: hub.hub_id }) }, "Reconnect"),
       removeButton(hub)))));
 }
 
@@ -414,7 +417,10 @@ function route() {
   $("pair").hidden = !(hash === "#pair" || hash === "#scan");
   $("session").hidden = !transcript;
   document.documentElement.classList.toggle("in-transcript", !!transcript);
-  if (hash === "#pair") $("pair-status").textContent = "";
+  if (hash === "#pair") {
+    $("pair-status").textContent = "";
+    if (!$("pair-name").value) invoke("device_name").then((n) => { if (!$("pair-name").value) $("pair-name").value = n; }, () => {});
+  }
   if (transcript) {
     Transcript.open(transcript.key, transcript.question);
     renderTranscriptHead(Transcript.head());
@@ -494,7 +500,7 @@ async function pair(payload) {
   $("pair-go").disabled = true;
   setStatus("Pairing…");
   try {
-    const machine = await invoke("pair", { payload });
+    const machine = await invoke("pair", { payload, name: $("pair-name").value.trim() || null });
     setStatus(`Paired with ${machine}.`, "ok");
     $("payload").value = "";
     setTimeout(() => { if (location.hash === "#pair") history.back(); }, 700);
@@ -542,6 +548,7 @@ document.addEventListener("click", (e) => {
 });
 $("new-open").addEventListener("click", () => fromSideThen(() => NewSession.push("#new")));
 $("pair-open").addEventListener("click", () => { location.hash = "#pair"; });
+$("reconnect-all").addEventListener("click", () => invoke("reconnect"));
 $("pair-go").addEventListener("click", () => pair($("payload").value));
 $("scan").hidden = !android;
 $("scan").addEventListener("click", scan);

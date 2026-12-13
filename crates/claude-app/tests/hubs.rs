@@ -98,8 +98,8 @@ async fn pair_see_sessions_and_reconnect() {
     let app_dir = dir.path().join("app");
     let hubs = Hubs::new(app_dir.clone(), "test".into());
 
-    assert!(hubs.pair("not a payload").await.is_err());
-    let machine = hubs.pair(&payload(&hub).await).await.unwrap();
+    assert!(hubs.pair("not a payload", None).await.is_err());
+    let machine = hubs.pair(&payload(&hub).await, None).await.unwrap();
     assert_eq!(machine, "testbox");
     let file = app_dir.join(format!("{}.json", hub.handle.hub_id));
     assert!(file.exists());
@@ -194,8 +194,8 @@ async fn an_unreachable_hub_is_marked_and_its_sessions_go_stale() {
     let hub_a = start_hub(&dir_a, "127.0.0.1:0".parse().unwrap()).await;
     let hub_b = start_hub(&dir_b, "127.0.0.1:0".parse().unwrap()).await;
     let hubs = Hubs::new(dir.path().join("app"), "test".into());
-    hubs.pair(&payload(&hub_a).await).await.unwrap();
-    hubs.pair(&payload(&hub_b).await).await.unwrap();
+    hubs.pair(&payload(&hub_a).await, None).await.unwrap();
+    hubs.pair(&payload(&hub_b).await, None).await.unwrap();
     post(&hub_a.socket, "/mod/hello", hello("sa")).await;
     post(&hub_b.socket, "/mod/hello", hello("sb")).await;
     let id_a = hub_a.handle.hub_id.clone();
@@ -288,7 +288,7 @@ async fn a_transcript_and_an_answer_through_the_hub() {
     let dir = tempfile::tempdir().unwrap();
     let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
     let hubs: Arc<Hubs> = Hubs::new(dir.path().join("app"), "test".into());
-    hubs.pair(&payload(&hub).await).await.unwrap();
+    hubs.pair(&payload(&hub).await, None).await.unwrap();
     wait_for(&hubs, "connected", connected).await;
 
     let question = json!({"question": "Which?", "header": "Pick", "multiSelect": false,
@@ -398,7 +398,7 @@ async fn a_revoked_device_shows_refused() {
     let dir = tempfile::tempdir().unwrap();
     let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
     let hubs: Arc<Hubs> = Hubs::new(dir.path().join("app"), "test".into());
-    hubs.pair(&payload(&hub).await).await.unwrap();
+    hubs.pair(&payload(&hub).await, None).await.unwrap();
     wait_for(&hubs, "connected", connected).await;
 
     let clients = request_clients(&hub.socket).await;
@@ -410,6 +410,35 @@ async fn a_revoked_device_shows_refused() {
         |v| matches!(&v.hubs[0].status, Status::Refused { reason } if reason == "revoked"),
     )
     .await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pairing_lists_the_device_under_the_given_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
+    let hubs: Arc<Hubs> = Hubs::new(dir.path().join("app"), "default-name".into());
+    hubs.pair(&payload(&hub).await, Some("  my tablet  "))
+        .await
+        .unwrap();
+    wait_for(&hubs, "connected", connected).await;
+    let clients = request_clients(&hub.socket).await;
+    assert_eq!(clients["clients"][0]["name"], "my tablet");
+
+    // An empty name falls back to the default; reconnecting one hub keeps it connected.
+    let id = hub.handle.hub_id.clone();
+    hubs.reconnect_one(&id);
+    hubs.reconnect_one("no such hub");
+    wait_for(&hubs, "connected again", connected).await;
+    let again = Hubs::new(dir.path().join("app2"), "default-name".into());
+    again.pair(&payload(&hub).await, Some(" ")).await.unwrap();
+    let names: Vec<String> = request_clients(&hub.socket).await["clients"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(names.contains(&"default-name".to_string()), "{names:?}");
     hub.handle.stop().await;
 }
 
@@ -447,7 +476,7 @@ async fn commands_through_the_hub_and_after_a_reconnect() {
     let dir = tempfile::tempdir().unwrap();
     let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
     let hubs: Arc<Hubs> = Hubs::new(dir.path().join("app"), "test".into());
-    hubs.pair(&payload(&hub).await).await.unwrap();
+    hubs.pair(&payload(&hub).await, None).await.unwrap();
     wait_for(&hubs, "connected", connected).await;
     let mut runs = hello("s1");
     runs["commands"] = json!(true);
@@ -577,7 +606,7 @@ async fn older_pages_through_the_hub() {
     let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
     write_transcript(dir.path(), "s1", 250);
     let hubs: Arc<Hubs> = Hubs::new(dir.path().join("app"), "test".into());
-    hubs.pair(&payload(&hub).await).await.unwrap();
+    hubs.pair(&payload(&hub).await, None).await.unwrap();
     wait_for(&hubs, "connected", connected).await;
 
     // Live: a queued message (in no transcript file) and the last two rows of the file.
@@ -734,7 +763,7 @@ async fn browse_create_and_start_a_session() {
     let dir = tempfile::tempdir().unwrap();
     let (hub, root, tools) = start_hub_with_root(dir.path()).await;
     let hubs = Hubs::new(dir.path().join("app"), "test".into());
-    hubs.pair(&payload(&hub).await).await.unwrap();
+    hubs.pair(&payload(&hub).await, None).await.unwrap();
     let hub_id = hub.handle.hub_id.clone();
 
     let options = hubs.start_options(&hub_id).await.unwrap();
@@ -830,7 +859,7 @@ async fn projects_resume_slash_commands_and_images_go_through_the_app() {
     let dir = tempfile::tempdir().unwrap();
     let (hub, root, tools) = start_hub_with_root(dir.path()).await;
     let hubs = Hubs::new(dir.path().join("app"), "test".into());
-    hubs.pair(&payload(&hub).await).await.unwrap();
+    hubs.pair(&payload(&hub).await, None).await.unwrap();
     let hub_id = hub.handle.hub_id.clone();
     let given = root.display().to_string();
 
@@ -1038,7 +1067,9 @@ async fn usage_is_kept_per_hub_and_the_reading_is_shown_once() {
     assert!(hubs.take_usage_change());
     for socket in [off_dir.join("mod.sock"), with_dir.join("mod.sock")] {
         let reply = post(&socket, "/admin/pair", json!({})).await;
-        hubs.pair(reply["payload"].as_str().unwrap()).await.unwrap();
+        hubs.pair(reply["payload"].as_str().unwrap(), None)
+            .await
+            .unwrap();
     }
 
     let view = wait_usage(&hubs, "both hubs unavailable", |v| {
@@ -1142,7 +1173,7 @@ async fn a_notify_is_posted_and_opening_the_session_cancels_it() {
     let dir = tempfile::tempdir().unwrap();
     let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
     let hubs = Hubs::new(dir.path().join("app"), "test".into());
-    hubs.pair(&payload(&hub).await).await.unwrap();
+    hubs.pair(&payload(&hub).await, None).await.unwrap();
     wait_for(&hubs, "connected", connected).await;
     post(&hub.socket, "/mod/hello", hello("s1")).await;
     wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
@@ -1203,7 +1234,7 @@ async fn watching_a_session_shows_in_its_view() {
     let dir = tempfile::tempdir().unwrap();
     let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
     let hubs = Hubs::new(dir.path().join("app"), "test".into());
-    hubs.pair(&payload(&hub).await).await.unwrap();
+    hubs.pair(&payload(&hub).await, None).await.unwrap();
     let id = hub.handle.hub_id.clone();
     wait_for(&hubs, "connected", connected).await;
     post(&hub.socket, "/mod/hello", hello("s1")).await;
@@ -1223,7 +1254,7 @@ async fn a_question_is_posted_with_buttons_and_answered_from_it() {
     let dir = tempfile::tempdir().unwrap();
     let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
     let hubs = Hubs::new(dir.path().join("app"), "test".into());
-    hubs.pair(&payload(&hub).await).await.unwrap();
+    hubs.pair(&payload(&hub).await, None).await.unwrap();
     let hub_id = hub.handle.hub_id.clone();
     wait_for(&hubs, "connected", connected).await;
     post(&hub.socket, "/mod/hello", hello("s1")).await;
@@ -1273,7 +1304,7 @@ async fn an_answer_the_hub_refuses_puts_the_notification_back_with_the_reason() 
     let dir = tempfile::tempdir().unwrap();
     let hub = start_hub(dir.path(), "127.0.0.1:0".parse().unwrap()).await;
     let hubs = Hubs::new(dir.path().join("app"), "test".into());
-    hubs.pair(&payload(&hub).await).await.unwrap();
+    hubs.pair(&payload(&hub).await, None).await.unwrap();
     let hub_id = hub.handle.hub_id.clone();
     wait_for(&hubs, "connected", connected).await;
     // This session doesn't run commands, so the hub can't take an answer to a detached question.
@@ -1324,7 +1355,7 @@ async fn post_item(hub: &Hub, session: &str, key: &str, kind: &str) -> String {
 async fn paired_with_queue(dir: &Path) -> (Hub, Arc<Hubs>, String) {
     let hub = start_hub(dir, "127.0.0.1:0".parse().unwrap()).await;
     let hubs = Hubs::new(dir.join("app"), "test".into());
-    hubs.pair(&payload(&hub).await).await.unwrap();
+    hubs.pair(&payload(&hub).await, None).await.unwrap();
     let hub_id = hub.handle.hub_id.clone();
     wait_for(&hubs, "connected", connected).await;
     (hub, hubs, hub_id)
