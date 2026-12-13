@@ -74,3 +74,38 @@ The design doc (`docs/tui-design.md`) and the survey are mine. Steps 1–5 go to
 they are code to a written spec, and the prototype is about 1,500 lines.
 
 ## Findings
+
+### The survey (17:05, an explorer over `src/` and `tests/`; file:line are `crates/claude-tui/src/`)
+
+- **Views**: home is the session screen (`session_ui.rs:2194`; left `side_ui.rs:1071`, right `session_ui.rs:2035`
+  from 114 cells). Every other screen replaces it in `ui.rs:759-825`: start (stages hub, root, browse, form;
+  New folder modal), projects (two levels), queue (tabs + item modal), notifications, inbox, git (three
+  levels), usage, hubs (pair modal, remove confirm). Modals: answer, the session's three confirms, palette,
+  key help. Images open in the system viewer (`xdg-open`), not in the TUI.
+- **Root key order** (`ui.rs:578-679`): palette/help open → git → session confirm (`y n +`) → answer modal →
+  start's/hubs' modals → the prompt (`prompt_key`) → `edits_input` → home globals `R N U H n P L` (only at
+  home), `q`/`i` only with the list focused → the session's or the open screen's `key`. So on any other screen
+  only `: ctrl+p ?` are global.
+- **Keys with several meanings**: `s` (stop, seen, start in folder), `n` (new, start in project, cancel a
+  confirm), `N` (notifications, new folder), `p` (write, pair), `i` (inbox on the list, write elsewhere), `q`
+  (quit, to the list, close, leave git), `r` (older rows, reload, reconnect), `h`/`l` (panes, tabs, chart
+  cursor, fold), `1`–`9` (queue tab or link, git tab or merge parent), `[`/`]` (usage's older/newer window),
+  ctrl+s (sends in the queue's answer and the start form, nothing in the session's answer modal).
+- **Palette** (`ui.rs:250-271`, dispatch `:703-750`): 16 fixed entries in Suggested/Session/App; no pairing,
+  help, watch; session entries act even with another screen over the session.
+- **Inconsistencies**: Esc hints say "board" on five screens though there is no board (`inbox_ui.rs:243`,
+  `notices_ui.rs:289`, `queue_ui.rs:923`, `hubs_ui.rs:393`, `usage_ui.rs:668`); start's Esc hint says back but
+  closes (`start_ui.rs:905-913`); empty states in six forms; zero counts worded three ways; confirms: the
+  session's have `y n +`, remove hub none; toasts carry failures of the action just taken (watch, images, stop,
+  end, `start_ui.rs:582`) against the rule in `toasts.rs`; inline errors in four forms; modal widths 50/60/70/76;
+  kind tones differ between queue and notifications (`queue_ui.rs:56-63`, `notices_ui.rs:37`); style helpers
+  duplicated (`area()` ×6, `wrapping()` ×5, `hints_row()` ×3, ...).
+- **Answering today**: Enter or `a` on the question's transcript row opens a modal (`open_panel`,
+  `session_ui.rs:710-744`) with every question stacked (`RadioGroup` or `Checkbox`es, Other with a
+  `TextInput`) and one Send; Inbox Enter selects the row (second Enter opens the modal), Notifications Enter
+  opens the modal directly. `AnswerForm` (`answer.rs:40`) holds per question `picked`, `other_on`, `other`;
+  forms live in `forms` keyed by (hub, session, question) for the whole run. Send errors inline. Queue
+  decisions are a separate form (`queue_ui.rs`, `answer_text`).
+- **Fake data**: `tests/common/mod.rs` starts a real in-process hub, but a demo on it needs heartbeats (a
+  session goes away after 40 s, a held ask closes after 10 s without its loop). So the prototype uses canned
+  data in code instead (decided 16:51, confirmed by this).
