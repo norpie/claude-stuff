@@ -29,9 +29,12 @@ Files are the stage's own so that stages running at once don't share one; stages
    - [x] idle lead with work running
    - [x] per-agent state words, agent state in header
    - [x] hub status
-2. **Board and agents in the TUI** (in progress). Brief `briefs/parity-board.md`. Also item 29 (from stage 4). Items 5–14, 25, 38: agents on session rows, ended and away sessions,
-   row content, order tiers, starts on the board, inbox rows, per-agent figures, context colouring, the done
-   group's nesting, full running entries, the queue teaser, an alert on a new notification. After stage 1.
+2. **Board and agents in the TUI** (done 14:23). Brief `briefs/done/parity-board.md`. Items 5–14, 25, 29, 38.
+   - [x] board: stale-hub tier, "Ended or away (N)" fold, detail line, up to 3 agents (Enter opens), starts
+   - [x] teaser: 3 items with first body line and "updated"; QueueOpened while it shows
+   - [x] notifications: count in the sidebar, a toast each
+   - [x] inbox columns, (+N more), sending…, stale rows muted
+   - [x] agents: done group nests, run line and context colour (80/95%) for the selected node, full running entries
 3. **Transcript in the TUI** (done 14:03). Brief `briefs/done/parity-transcript.md`. Items 15, 18–24.
    - [x] Enter opens an agent from its rows (on a card too; Space folds)
    - [x] option previews, an unanswered question's result
@@ -45,7 +48,7 @@ Files are the stage's own so that stages running at once don't share one; stages
    - [x] queue: history endings, links (`1`–`9`, `xdg-open`), start a session there (`n`)
    - [x] start: progress and worded reasons, model on resume (`m`), agent descriptions
    - [x] git: commit parents, refs and cut files, feature gate, refresh, wrap (`w`)
-5. **Usage chart in the TUI**. Item 37: history chart, projects, pace, even-pace mark.
+5. **Usage chart in the TUI** (in progress). Brief `briefs/parity-usage.md`. Item 37: history chart, projects, pace, even-pace mark.
 6. **Images in the TUI**. Items 16, 17, by decision 3.
 7. **The app's side**. Items 39–50, checked on the Note20 before landing.
 
@@ -65,3 +68,7 @@ Files are the stage's own so that stages running at once don't share one; stages
   `ui.rs`). Not seen by eye. End refused without `stop` is unit tested only (the test hub always has it).
   `board::a_stopped_hub_shows_unreachable_while_the_other_stays_live` failed under load twice (likely the
   16-row test screen clipping a row when an error wraps); passed to stage 2.
+- 2026-12-13 14:23 Stage 2 landed (01d4b52). The board flake was layout: the reconnect error wrapped the hub line
+  to 5 rows and pushed a session off the 16-row test screen; the hub line is now two fixed rows. Open: away
+  sessions unit tested only; start rows open nothing; per-agent figures for the selected node only (30 cells);
+  run times update on data changes, not each second. Not seen by eye. Stage 5 started.
