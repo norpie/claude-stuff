@@ -644,6 +644,101 @@ fn assert_first_fact_whole(row: &str) {
     );
 }
 
+/// The views that fill the screen and keep `esc back` at the left of their footer.
+const FULL_VIEWS: [&str; 7] = [
+    "git",
+    "usage",
+    "projects",
+    "hubs",
+    "keys",
+    "locks",
+    "pair-refused",
+];
+
+/// What a footer shows when it isn't the full row: any of these hints.
+const FOOTER_HINTS: [&str; 7] = [
+    "ctrl+p commands",
+    "enter open",
+    "i message",
+    "enter send",
+    "esc back",
+    "esc close",
+    " pick",
+];
+
+/// Whether a line is a table's header rule: a long run of `─` and nothing else.
+fn is_rule(line: &str) -> bool {
+    let t = line.trim();
+    t.chars().count() > 10 && t.chars().all(|c| c == '─')
+}
+
+/// The rules every render keeps:
+/// - the last row is not blank and holds a hint (`FOOTER_HINTS`); a full view's starts with `esc back`;
+/// - no box corners anywhere;
+/// - `│` and `─` appear only on a table's rows: the header row above a rule, the rule, and the
+///   rows under it up to the next blank line. The usage chart's own marker (`│` on a line with
+///   `▒` or `█`) is the one other place they show.
+fn check_rules(name: &str, screen: &str, width: u16) {
+    let lines: Vec<&str> = screen.lines().collect();
+    let last = lines.last().copied().unwrap_or_default();
+    assert!(
+        FOOTER_HINTS.iter().any(|h| last.contains(h)),
+        "{name} at {width}: the last row holds no hint: {last:?}\n{screen}"
+    );
+    if FULL_VIEWS.contains(&name) {
+        assert!(
+            last.trim_start().starts_with("esc back"),
+            "{name} at {width}: the last row doesn't start with esc back: {last:?}\n{screen}"
+        );
+    }
+    let mut in_table = vec![false; lines.len()];
+    for (i, line) in lines.iter().enumerate() {
+        if is_rule(line) {
+            if i > 0 {
+                in_table[i - 1] = true;
+            }
+            let mut j = i;
+            while j < lines.len() && (j == i || !lines[j].trim().is_empty()) {
+                in_table[j] = true;
+                j += 1;
+            }
+        }
+    }
+    for (i, line) in lines.iter().enumerate() {
+        if let Some(c) = line.chars().find(|c| "┌┐└┘╭╮╰╯".contains(*c)) {
+            panic!("{name} at {width}: a box corner {c:?} on row {i}: {line:?}\n{screen}");
+        }
+        let chart = line.contains('▒') || line.contains('█');
+        if (line.contains('│') || line.contains('─')) && !in_table[i] && !chart {
+            panic!("{name} at {width}: a line outside a table on row {i}: {line:?}\n{screen}");
+        }
+    }
+}
+
+/// Checks that each of `texts` sits centered, within one column, between columns `from` and
+/// `to` of the screen. A text is found on the first row (above the last) that has it at or
+/// right of `from`.
+fn check_centered(name: &str, screen: &str, texts: &[&str], from: usize, to: usize) {
+    let lines: Vec<&str> = screen.lines().collect();
+    for text in texts {
+        let row = lines[..lines.len() - 1]
+            .iter()
+            .find(|l| {
+                let cut: String = l.chars().skip(from).collect();
+                cut.contains(text)
+            })
+            .unwrap_or_else(|| panic!("{name}: no row with {text:?}\n{screen}"));
+        let cut: String = row.chars().skip(from).take(to - from).collect();
+        let before = cut.chars().take_while(|c| *c == ' ').count();
+        let shown = cut.trim().chars().count();
+        let after = (to - from).saturating_sub(before + shown);
+        assert!(
+            before.abs_diff(after) <= 1,
+            "{name}: {text:?} sits off center ({before} left, {after} right of {from}..{to}):\n{screen}"
+        );
+    }
+}
+
 /// The renders of every view, written to `$LOOK_RENDERS/<nn-name>-<width>.txt` when it is set.
 struct Shots {
     dir: Option<std::path::PathBuf>,
@@ -670,6 +765,7 @@ impl Shots {
         tokio::time::sleep(Duration::from_millis(300)).await;
         let screen = h.screen();
         assert!(screen.contains(needle), "{name}:\n{screen}");
+        check_rules(name, &screen, self.width);
         self.taken += 1;
         eprintln!("{name} at {} columns:\n{screen}", self.width);
         if let Some(dir) = &self.dir {
@@ -718,6 +814,9 @@ fn colour_question() -> Value {
             "options": [{"label": "Red", "description": "warm"}, {"label": "Blue"}]}])
 }
 
+/// The sidebar's width; the empty states center in the rest of the screen.
+const LEFT: usize = 30;
+
 async fn renders_at(width: u16, height: u16) {
     let repo = temp_repo();
     let name = repo
@@ -762,6 +861,14 @@ async fn renders_at(width: u16, height: u16) {
     let mut shots = Shots::new(width);
 
     shots.take(&mut h, "home", &name).await;
+    let screen = h.screen();
+    check_centered(
+        "home",
+        &screen,
+        &["No session open"],
+        LEFT,
+        usize::from(width),
+    );
     for _ in 0..4 {
         let screen = h.screen();
         let lines: Vec<&str> = screen.lines().collect();
@@ -794,6 +901,14 @@ async fn renders_at(width: u16, height: u16) {
     h.press(KeyCode::Esc);
     h.type_text("K");
     shots.take(&mut h, "locks", "Locks").await;
+    let screen = h.screen();
+    check_centered(
+        "locks",
+        &screen,
+        &["Locks and landings show here once lockview lands"],
+        0,
+        usize::from(width),
+    );
     h.press(KeyCode::Esc);
 
     h.press_with(KeyCode::Char('p'), tuidom::event::KeyModifiers::CONTROL);
@@ -817,13 +932,36 @@ async fn renders_at(width: u16, height: u16) {
         .take(&mut h, "drawer-questions", "Which colour?")
         .await;
     h.press(KeyCode::Esc);
+    h.type_text("a");
+    tokio::time::sleep(Duration::from_millis(300)).await;
     h.type_text("1");
+    shots.take(&mut h, "card-answered", "normal").await;
     drop(held);
+
+    for _ in 0..2 {
+        h.press(KeyCode::Esc);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    h.type_text("R");
+    wait_for(&mut h, "Which way?", true).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    h.type_text("jj");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    h.press(KeyCode::Enter);
+    shots.take(&mut h, "drawer-decision", " pick").await;
 
     let empty = tempfile::tempdir().unwrap();
     let path = empty.path().to_path_buf();
     let mut h = Harness::new(width, height, move || ui::root(path));
     shots.take(&mut h, "empty", "No hub paired").await;
+    let screen = h.screen();
+    check_centered(
+        "empty",
+        &screen,
+        &["No hub paired", "claude-tui pair"],
+        LEFT,
+        usize::from(width),
+    );
     h.type_text("H");
     h.type_text("p");
     wait_for(&mut h, "Pair a hub", true).await;
@@ -832,6 +970,22 @@ async fn renders_at(width: u16, height: u16) {
     shots
         .take(&mut h, "pair-refused", "not a claude-hub pairing code")
         .await;
+
+    let hub = common::start_with_two_roots("testbox").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let path = dir.path().to_path_buf();
+    let mut h = Harness::new(width, height, move || ui::root(path));
+    wait_for(&mut h, "testbox connected", true).await;
+    h.type_text("n");
+    shots
+        .take(&mut h, "start-roots", "pick a folder root")
+        .await;
+    h.press(KeyCode::Enter);
+    shots.take(&mut h, "start-folders", "plain").await;
+    h.type_text("j");
+    h.press(KeyCode::Enter);
+    shots.take(&mut h, "start-form", "Model").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
