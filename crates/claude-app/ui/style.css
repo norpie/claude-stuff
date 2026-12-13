@@ -714,6 +714,8 @@ html.scanning .screen { display: none; }
 .q-options { display: flex; flex-wrap: wrap; gap: 8px; }
 .q-opt-btn { border: 1px solid var(--rule); background: var(--surface); border-radius: 10px; padding: 9px 14px; font-weight: 500; }
 .q-opt-btn:disabled { opacity: .6; }
+.q-opt-btn.is-default { border-color: var(--accent); }
+.q-default-tag { margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--accent); text-transform: uppercase; }
 .q-answer-wrap { display: flex; flex-direction: column; gap: 10px; }
 .q-start { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .q-nosession { margin: 0; font-size: 13.5px; color: var(--ink-2); }
@@ -805,7 +807,9 @@ html.scanning .screen { display: none; }
 .g-diff.nowrap { overflow-x: auto; touch-action: pan-x pan-y; }
 .dl { display: flex; min-width: 100%; }
 .g-diff.nowrap .g-lines { width: max-content; min-width: 100%; }
-.dl-n { flex: none; align-self: flex-start; width: 3.2em; padding-right: 6px; text-align: right; color: var(--ink-3); user-select: none; }
+.dl-n { flex: none; align-self: flex-start; padding-right: 6px; box-sizing: content-box; text-align: right; color: var(--ink-3); user-select: none; }
+.dl-old { width: var(--dl-old, 3ch); padding-left: 8px; }
+.dl-new { width: var(--dl-new, 3ch); }
 .dl-m { flex: none; align-self: flex-start; width: 1.2em; text-align: center; color: var(--ink-3); user-select: none; }
 .dl-t { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 10px; }
 .g-diff.nowrap .dl-t { white-space: pre; overflow-wrap: normal; }

@@ -191,7 +191,7 @@ const Git = (() => {
   let current = null; // the parsed hash of the screen showing
   let shownHash = "";
 
-  const L = { key: null, rows: [], more: false, loading: false, head: null, machine: "", reason: null, error: null,
+  const L = { key: null, rows: [], more: false, loading: false, head: null, machine: "", folder: null, reason: null, error: null,
     status: null, gen: 0, scroll: 0, reload: true, drawn: 0, drawnMax: 0, drawnSp: 0, loadedOnce: false };
 
   // ---- the log ----
@@ -303,12 +303,23 @@ const Git = (() => {
     $("gl-refresh").classList.toggle("spin", L.loading);
   }
 
+  // The log's folder under a screen's title, when the log held is the one of `k`.
+  function drawFolder(id, k) {
+    const el = $(id);
+    const same = L.key && k && L.key.hub_id === k.hub_id && L.key.session_id === k.session_id
+      && (L.key.agent_id || null) === (k.agent_id || null);
+    const folder = same ? L.folder : null;
+    el.textContent = folder || "";
+    el.hidden = !folder;
+  }
+
   function drawBar() {
     const k = L.key;
     if (!k) return;
     const head = (L.status && !L.status.reason ? { branch: L.status.branch, oid: L.status.oid } : L.head) || null;
     $("gl-title").textContent = head ? head.branch || `detached ${short(head.oid)}` : "Repo";
     $("gl-sub").textContent = where(k);
+    drawFolder("gl-folder", k);
   }
 
   function drawLog() {
@@ -337,6 +348,7 @@ const Git = (() => {
       L.more = v.more;
       L.head = v.head || null;
       L.machine = v.machine;
+      L.folder = v.folder || null;
       L.reason = v.reason || null;
       L.error = null;
     } else if (!superseded(lg.reason)) {
@@ -356,6 +368,7 @@ const Git = (() => {
       if (v.reset) { L.rows = v.rows; L.drawn = Infinity; } else L.rows = L.rows.concat(v.rows);
       L.more = v.more;
       if (v.head) L.head = v.head;
+      if (v.folder) L.folder = v.folder;
       L.reason = v.reason || null;
       L.error = null;
     } catch (e) {
@@ -385,7 +398,7 @@ const Git = (() => {
 
   function openLog(p) {
     if (!sameKey(L.key, p.key)) {
-      Object.assign(L, { key: p.key, rows: [], more: false, head: null, machine: "", reason: null, error: null, status: null,
+      Object.assign(L, { key: p.key, rows: [], more: false, head: null, machine: "", folder: null, reason: null, error: null, status: null,
         drawn: 0, drawnMax: 0, drawnSp: 0, loadedOnce: false });
       $("gl-list").replaceChildren();
       $("gl-status").replaceChildren();
@@ -445,6 +458,7 @@ const Git = (() => {
 
   function drawCommit(p, info) {
     const k = p.key;
+    drawFolder("gc-folder", k);
     const machine = machineOf(k.hub_id);
     if (info.reason) {
       $("gc-title").textContent = "Commit";
@@ -517,15 +531,18 @@ const Git = (() => {
       $("gd-body").replaceChildren(h("span", { class: "g-tag" }, "no changes"));
       return;
     }
+    const digits = (n) => String(Math.max(1, ...v.lines.map((l) => l[n] || 0))).length;
+    const widths = `--dl-old: ${digits("old")}ch; --dl-new: ${digits("new")}ch`;
     const rows = v.lines.map((l) => {
-      const n = l.kind === "del" ? l.old : l.new;
       const mark = l.kind === "add" ? "+" : l.kind === "del" ? "−" : "";
+      const num = (n) => (l.kind === "hunk" || l.kind === "note" || n == null ? "" : n);
       return h("div", { class: `dl dl-${l.kind}` },
-        h("span", { class: "dl-n" }, l.kind === "hunk" || l.kind === "note" || n == null ? "" : n),
+        h("span", { class: "dl-n dl-old" }, num(l.old)),
+        h("span", { class: "dl-n dl-new" }, num(l.new)),
         h("span", { class: "dl-m" }, mark),
         h("span", { class: "dl-t" }, l.text));
     });
-    const box = h("div", { class: `g-diff${wrapping() ? "" : " nowrap"}`, id: "gd-lines" }, h("div", { class: "g-lines" }, ...rows));
+    const box = h("div", { class: `g-diff${wrapping() ? "" : " nowrap"}`, id: "gd-lines" }, h("div", { class: "g-lines", style: widths }, ...rows));
     const parts = [box];
     if (v.cut) parts.push(h("div", { class: "g-cut" }, `cut at ${v.lines.length} of ${v.total} lines`));
     $("gd-body").replaceChildren(...parts);
@@ -535,6 +552,7 @@ const Git = (() => {
     const gen = ++D.gen;
     $("gd-title").textContent = p.path;
     $("gd-sub").textContent = `${sourceLabel(p)} · ${where(p.key)}`;
+    drawFolder("gd-folder", p.key);
     $("gd-wrap").classList.toggle("on", wrapping());
     $("gd-body").replaceChildren(h("div", { class: "g-loading" }, "Loading…"));
     $("gd-scroll").scrollTop = 0;

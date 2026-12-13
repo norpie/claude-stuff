@@ -221,6 +221,8 @@ const Queue = (() => {
       h("p", { class: "q-nosession" }, `No session of ${it.project_name} on ${it.hub_machine}`), go, out);
   }
 
+  let focusedFor = null; // the item whose default option took the focus
+
   function answerForm(it) {
     const key = keyOf(it);
     const on = it.can_answer && it.pending !== "answer";
@@ -234,17 +236,25 @@ const Queue = (() => {
       id: "item-text", rows: 3, placeholder: "Your answer",
       disabled: !on, spellcheck: "true",
     });
-    box.value = drafts.get(key) || "";
+    const isDefault = (o) => it.default != null && o === it.default;
+    const defaultIsOption = (it.options || []).some(isDefault);
+    box.value = drafts.has(key) ? drafts.get(key) : defaultIsOption || !it.default ? "" : it.default;
     box.addEventListener("input", () => drafts.set(key, box.value));
     const form = h("div", { class: `q-answer ${on ? "" : "off"}`, id: "item-answer" },
       it.default ? h("p", { class: "q-default" }, `Default: ${it.default}`) : null,
       it.options && it.options.length
         ? h("div", { class: "q-options" }, it.options.map((o, i) =>
-          h("button", { class: "q-opt-btn", id: `item-opt-${i}`, disabled: !on, onclick: () => send(o) }, o)))
+          h("button", { class: `q-opt-btn ${isDefault(o) ? "is-default" : ""}`, id: `item-opt-${i}`, disabled: !on, onclick: () => send(o) },
+            o, isDefault(o) ? h("span", { class: "q-default-tag" }, "default") : null)))
         : null,
       box,
       h("button", { class: "primary", id: "item-send", disabled: !on, onclick: () => send(box.value) },
         it.pending === "answer" ? "Sending…" : "Send"));
+    const preselected = form.querySelector(".is-default");
+    if (on && preselected && focusedFor !== key) {
+      focusedFor = key;
+      setTimeout(() => { if (preselected.isConnected) preselected.focus(); }, 0);
+    }
     return h("div", { class: "q-answer-wrap" }, form, it.can_answer || it.answer ? null : startLine(it));
   }
 
