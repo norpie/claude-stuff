@@ -10,6 +10,10 @@ file (`sessions.rs`, `render.rs`, `claude-transcript`), message the lead first, 
 
 12:13 Spec written (Steps below); building through a coder. Item 29 left open for stage 2 (see Findings). Asked
 the lead for one line in `ui.rs` (`queue.set_starter(starter.clone())`) for item 28: allowed.
+12:28 Steps 1 and 2 landed on the branch (3e4d622, f8da9f3); `nextest -p claude-tui` 362/362, lint clean. Step 3
+(queue) next. Notes from them: the new-folder dialog's error is a wrapping label under the input (tuidom's
+`TextInput` clips its own error row to one line, so it gets `" "` only to mark the field); `begin_in` has no
+integration test yet, since only the queue's `n` calls it: step 3's test covers it.
 
 ## The symptom
 
