@@ -302,6 +302,19 @@ async fn s_stops_a_running_turn_and_says_when_none_runs() {
     hub.events("s1", busy()).await;
     wait_for(&mut h, "Queue a prompt", true).await;
     h.type_text("s");
+    wait_for(&mut h, "Stop the turn?", true).await;
+    assert!(
+        h.screen()
+            .contains("claude stops what it is doing; the session"),
+        "{}",
+        h.screen()
+    );
+    h.type_text("n");
+    wait_for(&mut h, "Stop the turn?", false).await;
+    hub.poll_empty("s1").await;
+    h.type_text("s");
+    wait_for(&mut h, "Stop the turn?", true).await;
+    h.type_text("y");
     let command = only(hub.poll_commands("s1").await);
     eprintln!("poll command: {command}");
     assert_eq!(command["type"], "abort");

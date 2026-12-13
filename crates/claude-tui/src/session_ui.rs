@@ -93,6 +93,7 @@ type FormKey = (String, String, String);
 /// What a `y` would do, asked in the confirmation dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Confirm {
+    Stop,
     Clear,
     End,
 }
@@ -1440,7 +1441,7 @@ impl Session {
             self.toasts.info("Nothing running");
             return;
         }
-        self.prompt.act(&t, None, Action::Abort);
+        self.ask_confirm(Confirm::Stop);
     }
 
     fn ask_confirm(&self, what: Confirm) {
@@ -1456,7 +1457,21 @@ impl Session {
     }
 
     pub fn ask_end(&self) {
-        self.ask_confirm(Confirm::End);
+        let Some(t) = untracked(|| self.open.get()) else {
+            return;
+        };
+        let refusal = self.sessions.read(|s| {
+            let live = s.can_send(&t.hub_id, &t.session_id, None);
+            end_refusal(
+                s.features(&t.hub_id),
+                live != Err("Session not connected") && live != Err("Machine offline"),
+                live == Err("Session ended"),
+            )
+        });
+        match refusal {
+            Some(why) => self.toasts.info(why),
+            None => self.ask_confirm(Confirm::End),
+        }
     }
 
     /// The confirmation dialog is showing.
@@ -1499,6 +1514,7 @@ impl Session {
                     text: "/clear".to_string(),
                     images: Vec::new(),
                 },
+                Confirm::Stop => Action::Abort,
                 Confirm::End => Action::Stop,
             };
             self.prompt.act(&t, None, action);
@@ -1753,6 +1769,11 @@ impl Session {
         let confirm = self.confirm;
         let confirm_open = self.confirm_open;
         let asked = derived(move || match confirm.get() {
+            Some(Confirm::Stop) => (
+                "Stop the turn?",
+                "claude stops what it is doing; the session stays.",
+                "Stop",
+            ),
             Some(Confirm::Clear) => (
                 "Clear the conversation?",
                 "The session ends and a new one starts.",
@@ -2247,6 +2268,20 @@ fn destructive() -> Style {
     style
 }
 
+/// Why the session can't be ended from here, or None when it can: the hub must offer `stop`,
+/// and the session be connected and not ended.
+fn end_refusal(features: &[String], connected: bool, ended: bool) -> Option<&'static str> {
+    if ended {
+        Some("The session has ended")
+    } else if !connected {
+        Some("The session isn't connected")
+    } else if !features.iter().any(|f| f == "stop") {
+        Some("This machine's hub can't end sessions")
+    } else {
+        None
+    }
+}
+
 /// What the footer says of the older rows: why they can't be loaded, with the key to ask again.
 fn older_words(older: &Older) -> String {
     match older {
@@ -2481,6 +2516,25 @@ mod tests {
 
     fn texts(facts: &[Fact]) -> Vec<&str> {
         facts.iter().map(|f| f.text.as_str()).collect()
+    }
+
+    #[test]
+    fn a_session_is_ended_only_where_the_hub_can_and_it_is_live() {
+        let stop = ["stop".to_string()];
+        assert_eq!(end_refusal(&stop, true, false), None);
+        assert_eq!(
+            end_refusal(&[], true, false),
+            Some("This machine's hub can't end sessions")
+        );
+        assert_eq!(
+            end_refusal(&stop, false, false),
+            Some("The session isn't connected")
+        );
+        assert_eq!(
+            end_refusal(&stop, true, true),
+            Some("The session has ended")
+        );
+        assert_eq!(end_refusal(&[], false, true), Some("The session has ended"));
     }
 
     #[test]

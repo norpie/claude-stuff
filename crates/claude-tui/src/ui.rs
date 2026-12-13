@@ -424,7 +424,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                     "(message) /",
                     "command menu: up down, enter completes, esc closes",
                 ),
-                ("s", "stop the running turn"),
+                ("s", "stop the running turn (asks: y/n)"),
                 ("w", "watch or unwatch: its turn ends notify this device"),
                 ("C", "clear the conversation (asks: y/n)"),
                 ("E", "end the session (asks: y/n)"),
