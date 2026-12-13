@@ -13,8 +13,8 @@ not drawing data it already receives; a few need the app. Items there are cited 
    under "Left open" as by design, parked or moved; the user has used the TUI after stage 1 and calls it done.
 2. **Order (the user, 12-13: "go ahead").** Status indicators first, then the board and agents, the
    transcript, the other screens, the usage chart, images, and the app's side last.
-3. **Images in the TUI (default until the user says otherwise).** A text chip (kind, size) that opens the image
-   in the desktop viewer, not inline terminal graphics. Asked before stage 6 starts.
+3. **Images in the TUI (the user, 12-13).** Inline graphics where the terminal supports them, a text chip (kind,
+   size) that opens the desktop viewer otherwise.
 4. **No protocol changes** unless a stage shows one is needed; the TUI reads what the hub already sends.
 
 ## Stages
@@ -49,7 +49,7 @@ Files are the stage's own so that stages running at once don't share one; stages
    - [x] start: progress and worded reasons, model on resume (`m`), agent descriptions
    - [x] git: commit parents, refs and cut files, feature gate, refresh, wrap (`w`)
 5. **Usage chart in the TUI** (in progress). Brief `briefs/parity-usage.md`. Item 37: history chart, projects, pace, even-pace mark.
-6. **Images in the TUI**. Items 16, 17, by decision 3.
+6. **Images in the TUI** (in progress). Brief `briefs/parity-images.md`. Items 16, 17, by decision 3.
 7. **The app's side** (in progress). Brief `briefs/parity-app.md`. Items 39–50, checked on the Note20 before landing.
 
 ## Left open
@@ -74,3 +74,4 @@ Files are the stage's own so that stages running at once don't share one; stages
   run times update on data changes, not each second. Not seen by eye. Stage 5 started.
 - 2026-12-13 14:25 Stage 7 started beside stage 5 (no shared files; the order in decision 2 kept the app last
   in planning, not as a dependency). Stage 6 waits on the user's answer on images.
+- 2026-12-13 14:24 The user chose inline images with a chip fallback; stage 6 started.
