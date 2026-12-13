@@ -7,7 +7,7 @@ anything outside this list goes past the lead first.
 
 ## Where it stands
 
-Spec written (14:26); step 1 with a coder. Stages 1–4 landed (`briefs/done/parity-*.md`); stage 2 changed `usage_text.rs` (run and context
+Spec written (14:26). Step 1 done (03dbd5f); step 2 with the coder. Stages 1–4 landed (`briefs/done/parity-*.md`); stage 2 changed `usage_text.rs` (run and context
 figures in the right column), so start from `main` as it is.
 
 ## The symptom
@@ -90,3 +90,5 @@ Built by a `coder`, one step at a time in one worktree: all four steps write cod
 leaves it no design decisions.
 
 ## Findings
+
+- 14:30 step 1 (03dbd5f): even pace, expected mark, excluded note, `pace_facts`, `project_rows`; 17 `usage_text` tests pass. Pace is measured against the view's `generated_at` (the app uses `NOW` there too); a blocked limit's `until` wins over its `resets_at`, as in the app's `evenPace`.
