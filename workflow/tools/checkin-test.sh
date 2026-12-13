@@ -101,8 +101,9 @@ stat=${stat##*) }
 # shellcheck disable=SC2086
 set -- $stat
 ticks=${20}
-hold() { # <file> <pid> <ticks> <minutes ago> <options and command>
-    printf '%s\n' "$2" "$3" "repo (worktree w)" "a session" "$(date -d "$4 minutes ago" '+%F %T')" "$5" >"$locks/$1"
+hold() { # <file> <pid> <ticks> <minutes held> <options and command> [minutes since the wrapper started]
+    printf '%s\n' "$2" "$3" "repo (worktree w)" "a session" "$(date -d "${6:-$4} minutes ago" '+%F %T')" "$5" >"$locks/$1"
+    touch -d "$4 minutes ago" "$locks/$1"
 }
 lock_report() { (cd "$repo" && "$checkin" 2>&1 | grep '^lock:' || true); }
 hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 25 "--quiet --need=gpu python bench.py "
@@ -125,3 +126,7 @@ hold "machine.lock.$holder.holder" "$holder" "$((ticks + 1))" 60 "--quiet python
 hold "machine.gate.$holder.holder" "$holder" "$ticks" 60 "--quiet python bench.py "
 [[ -z $(lock_report) ]] || fail "a dead holder's record and a waiter aren't reported, got: $(lock_report)"
 ok "a dead holder's record and a waiter aren't reported"
+rm -f "$locks"/*.holder
+hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 3 "--need=gpu python test.py " 13
+[[ -z $(lock_report) ]] || fail "time spent waiting for the lock isn't counted as held, got: $(lock_report)"
+ok "time spent waiting for the lock isn't counted as held"

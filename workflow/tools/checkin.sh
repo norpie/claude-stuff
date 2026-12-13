@@ -66,7 +66,8 @@ done < <(find "$projects" -path '*/subagents/*.jsonl' -mmin -1440 2>/dev/null)
 
 # workflow-lock's holder records (pid, start ticks, repo, session, start time, options and command). A run that hangs
 # while its agent waits on it writes nothing, so only the length of the hold shows it; every repo's holds are listed,
-# since one hang blocks all the others.
+# since one hang blocks all the others. The hold starts at the file's mtime: the start time inside is the wrapper's,
+# taken before any wait in the queue.
 start_ticks() {
     local stat
     { stat=$(<"/proc/$1/stat"); } 2>/dev/null || return 1
@@ -81,7 +82,7 @@ for file in "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/workflow-locks/*.lock.*.hol
     ((${#f[@]} >= 6)) && [[ -z ${seen_hold[${f[0]}]-} ]] || continue
     [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] || continue
     seen_hold[${f[0]}]=1
-    held=$(((now - $(date -d "${f[4]}" +%s)) / 60))
+    held=$(((now - $(stat -c %Y "$file")) / 60))
     limit=10
     [[ ${f[5]} != --build\ * ]] || limit=30
     ((held < limit)) || say "lock: held ${held} min by ${f[2]}, session \"${f[3]}\", pid ${f[0]}: ${f[5]:0:160}"
