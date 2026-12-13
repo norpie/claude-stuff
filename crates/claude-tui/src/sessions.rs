@@ -690,6 +690,11 @@ impl Sessions {
         }
     }
 
+    /// The folder the session runs in.
+    pub fn cwd(&self, hub_id: &str, session_id: &str) -> Option<String> {
+        Some(self.session(hub_id, session_id)?.info.cwd.clone())
+    }
+
     /// The session that replaced `session_id` through `/clear`.
     pub fn cleared_to(&self, hub_id: &str, session_id: &str) -> Option<String> {
         self.hubs

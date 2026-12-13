@@ -4,9 +4,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use claude_hub::protocol::{Action, ClientMsg};
+use claude_hub::protocol::{Action, ClientMsg, ServerMsg};
+use claude_transcript::starts::Want;
 use claude_transcript::transcript::{Item, Older, QuestionState};
 use jiff::tz::TimeZone;
 use tuidom::Document;
@@ -37,10 +38,12 @@ use crate::hubs::{self, Links, SharedBoard, SharedSessions};
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
+use crate::requests::Reply;
 use crate::running_ui::{Line, running_lines, scheduled_lines, strip};
 use crate::sessions::{Head, TreeRow};
 use crate::side_ui::Side;
 use crate::slash_menu::{items_for, query_of};
+use crate::start_ui::{self, Starter};
 use crate::toasts::Toasts;
 use crate::transcript_pane::{Anchor, Pane as PaneModel, Row, opens};
 use crate::ui::{bold, centered, grow, main_column, muted, no_padding, since, state_word};
@@ -147,6 +150,8 @@ pub struct Session {
     /// The pane's scroll offset, as its last scroll event said, and whether it is at the end.
     offset: Signal<usize>,
     following: Signal<bool>,
+    /// Starts the new session that End + new asks for; set once the starter exists.
+    starter: Arc<OnceLock<Starter>>,
     /// Items arrived at the end while the view was scrolled up.
     new_below: Signal<bool>,
     /// What the pane was last fed with, to start a fresh one on another conversation.
@@ -187,6 +192,7 @@ impl Session {
             selected: state(None),
             offset: state(0),
             following: state(true),
+            starter: Arc::new(OnceLock::new()),
             new_below: state(false),
             prompt: PromptBox::new(sessions.clone(), links.clone(), doc),
             toasts,
@@ -1368,7 +1374,7 @@ impl Session {
             KeyCode::Char('s') => self.stop_turn(),
             KeyCode::Char('w') => self.toggle_watch(),
             KeyCode::Char('C') => self.ask_confirm(Confirm::Clear),
-            KeyCode::Char('E') => self.ask_confirm(Confirm::End),
+            KeyCode::Char('E') => self.ask_end(),
             KeyCode::Char('o') => self.open_cleared(),
             KeyCode::Char('h') => self.focus_pane(if pane == Pane::Tree && wide {
                 Pane::Transcript
@@ -1470,7 +1476,68 @@ impl Session {
         });
         match refusal {
             Some(why) => self.toasts.info(why),
-            None => self.ask_confirm(Confirm::End),
+            None => {
+                self.ask_confirm(Confirm::End);
+                let ask = self
+                    .sessions
+                    .change(|s| (false, s.ask(&t.hub_id, Want::Roots, hubs::now_ms(), None)));
+                if let Some(ask) = ask {
+                    self.links.send(&t.hub_id, ask);
+                }
+            }
+        }
+    }
+
+    pub fn set_starter(&self, starter: Starter) {
+        let _ = self.starter.set(starter);
+    }
+
+    /// While the End dialog is open: where `+` would start the new session, once the hub has said
+    /// its roots and one holds the session's folder. The hub, root, folder under it, the model
+    /// to start with and the folder's name.
+    fn plus_target(&self) -> Option<PlusTarget> {
+        self.sessions.revision().get();
+        if self.confirm.get() != Some(Confirm::End) {
+            return None;
+        }
+        let t = self.open.get()?;
+        self.sessions.read(|s| {
+            let cwd = s.cwd(&t.hub_id, &t.session_id)?;
+            let Some(Reply::Answered(msg)) = s.request(&t.hub_id, &Want::Roots) else {
+                return None;
+            };
+            let ServerMsg::Roots(o) = &**msg else {
+                return None;
+            };
+            let (root, path) = root_of(&o.roots, &cwd)?;
+            let name = cwd
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            Some(PlusTarget {
+                hub: t.hub_id.clone(),
+                root,
+                path,
+                model: o.default_model.clone(),
+                name,
+            })
+        })
+    }
+
+    /// `+` in the End dialog: ends the session and starts a new one in the same folder.
+    fn end_and_start(&self) {
+        let Some(plus) = untracked(|| self.plus_target()) else {
+            return;
+        };
+        let Some(t) = untracked(|| self.open.get()) else {
+            return;
+        };
+        if self.prompt.act(&t, None, Action::Stop)
+            && let Some(starter) = self.starter.get()
+        {
+            starter.send_start(&plus.hub, &plus.root, &plus.path, plus.model, None, None);
         }
     }
 
@@ -1498,6 +1565,12 @@ impl Session {
             KeyCode::Char('n') => {
                 key.prevent_default();
                 self.confirm_open.set(false);
+                true
+            }
+            KeyCode::Char('+') if untracked(|| self.plus_target()).is_some() => {
+                key.prevent_default();
+                self.confirm_open.set(false);
+                self.end_and_start();
                 true
             }
             _ => false,
@@ -1768,19 +1841,29 @@ impl Session {
         let prompt_wrap = self.prompt.wrap;
         let confirm = self.confirm;
         let confirm_open = self.confirm_open;
+        let plus = this.clone();
         let asked = derived(move || match confirm.get() {
             Some(Confirm::Stop) => (
                 "Stop the turn?",
-                "claude stops what it is doing; the session stays.",
+                "claude stops what it is doing; the session stays.".to_string(),
                 "Stop",
             ),
             Some(Confirm::Clear) => (
                 "Clear the conversation?",
-                "The session ends and a new one starts.",
+                "The session ends and a new one starts.".to_string(),
                 "Clear",
             ),
-            Some(Confirm::End) => ("End the session?", "claude exits in its pane.", "End"),
-            None => ("", "", "Confirm"),
+            Some(Confirm::End) => {
+                let mut message = "claude exits in its pane.".to_string();
+                if let Some(plus) = plus.plus_target() {
+                    message.push_str(&format!(
+                        " + ends it and starts a new session in {}.",
+                        plus.name
+                    ));
+                }
+                ("End the session?", message, "End")
+            }
+            None => ("", String::new(), "Confirm"),
         });
         let confirmed = this.clone();
         let first = this.clone();
@@ -2016,7 +2099,7 @@ impl Session {
                 ConfirmDialog {
                     open: confirm_open,
                     title: asked.get().0.to_string(),
-                    message: asked.get().1.to_string(),
+                    message: asked.get().1,
                     confirm_label: asked.get().2.to_string(),
                     destructive: true,
                     on_result: move |ok: bool| {
@@ -2268,6 +2351,36 @@ fn destructive() -> Style {
     style
 }
 
+/// Where End + new starts the new session.
+struct PlusTarget {
+    hub: String,
+    root: String,
+    path: String,
+    model: Option<String>,
+    name: String,
+}
+
+/// The longest of `roots` equal to or holding `cwd` (trailing slashes ignored), and the path
+/// under it that the hub names folders by.
+fn root_of(roots: &[String], cwd: &str) -> Option<(String, String)> {
+    let trim = |p: &str| match p.trim_end_matches('/') {
+        "" if p.starts_with('/') => "/".to_string(),
+        t => t.to_string(),
+    };
+    let cwd = trim(cwd);
+    roots
+        .iter()
+        .filter_map(|root| {
+            let path = start_ui::relative(
+                std::path::Path::new(&trim(root)),
+                std::path::Path::new(&cwd),
+            )?;
+            Some((trim(root).len(), root.clone(), path))
+        })
+        .max_by_key(|(len, _, _)| *len)
+        .map(|(_, root, path)| (root, path))
+}
+
 /// Why the session can't be ended from here, or None when it can: the hub must offer `stop`,
 /// and the session be connected and not ended.
 fn end_refusal(features: &[String], connected: bool, ended: bool) -> Option<&'static str> {
@@ -2516,6 +2629,33 @@ mod tests {
 
     fn texts(facts: &[Fact]) -> Vec<&str> {
         facts.iter().map(|f| f.text.as_str()).collect()
+    }
+
+    #[test]
+    fn root_of_takes_the_longest_root_holding_the_folder() {
+        let roots = [
+            "/srv/a/".to_string(),
+            "/srv/a/b".to_string(),
+            "/srv".to_string(),
+        ];
+        assert_eq!(
+            root_of(&roots, "/srv/a/b/c/d"),
+            Some(("/srv/a/b".to_string(), "c/d".to_string()))
+        );
+        assert_eq!(
+            root_of(&roots, "/srv/a/x/"),
+            Some(("/srv/a/".to_string(), "x".to_string()))
+        );
+        assert_eq!(
+            root_of(&roots, "/srv/a"),
+            Some(("/srv/a/".to_string(), String::new()))
+        );
+        assert_eq!(root_of(&roots, "/srvx/y"), None);
+        assert_eq!(root_of(&roots, "/home/u"), None);
+        assert_eq!(
+            root_of(&["/".to_string()], "/x"),
+            Some(("/".to_string(), "x".to_string()))
+        );
     }
 
     #[test]

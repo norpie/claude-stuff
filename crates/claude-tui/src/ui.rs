@@ -539,6 +539,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         toasts,
     );
     queue.set_starter(starter.clone());
+    session.set_starter(starter.clone());
     let projects = Projects::new(
         sessions,
         shared.clone(),

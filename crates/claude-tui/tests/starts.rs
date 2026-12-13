@@ -335,3 +335,28 @@ async fn r_reloads_the_folders_from_the_hub() {
     h.type_text("r");
     wait_for(&mut h, "later", true).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn end_plus_stops_the_session_and_starts_a_new_one_in_its_folder() {
+    let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    let cwd = hub.root.join("proj");
+    hub.hello_runs_commands("s1", &cwd.display().to_string(), "dev")
+        .await;
+    wait_for(&mut h, "proj", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Message the session", true).await;
+    h.type_text("E");
+    wait_for(&mut h, "End the session?", true).await;
+    wait_for(&mut h, "a new session in proj.", true).await;
+    h.type_text("+");
+    wait_for(&mut h, "End the session?", false).await;
+    let commands = hub.poll_commands("s1").await;
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert_eq!(commands[0]["type"], "stop");
+    let id = hub.started_session_id().await;
+    assert!(
+        hub.tmux_log().iter().any(|l| l.contains(&id)),
+        "{:?}",
+        hub.tmux_log()
+    );
+}
