@@ -129,3 +129,7 @@ Paths are under `crates/claude-tui/`. The left column is 30 cells (26 inside); t
 Builder: a `coder` builds steps 1–5 (code across several files); I review each diff and run the checks.
 
 ## Findings
+
+- 12:59 Step 1 done (b584cbc): claude-tui tests 379/379, lint clean. Away means the session's own
+  `info.connected` is false (a session of a down hub is stale, not away). Test helpers in `inbox_ui.rs` and
+  `side_ui.rs` gained the new fields.
