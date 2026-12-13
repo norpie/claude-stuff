@@ -7,7 +7,7 @@ where a changed word or hint breaks them (say which). Nothing runs at the same t
 
 ## Where it stands
 
-Step 1 built (e0c6a5f). Order changed: step 6's renders (without its rule asserts) come next, so steps 2–5 are
+Steps 1–2 built (e0c6a5f, 850d1b8). Order changed: step 6's renders (without its rule asserts) come next, so steps 2–5 are
 judged on renders; the asserts follow step 5.
 
 ## The task
@@ -132,3 +132,7 @@ and look at them, and keep this brief. They write code across many files, so the
 - 20:54 Step 1 (e0c6a5f, one commit: the sheet and its users only build together): grep clean, 560/560. Added
   `style::line()` (a row without `width: 100%`) for usage's Forecast table, which `row()` pushed out of shape;
   `hub_row`, `bar_row`, `footer_row` became `row()` (width 100%), not yet seen in renders.
+- 21:07 Step 2 (850d1b8, renders f0345f5): `style::full_header`/`full_footer`; seen in the renders of Git, Hubs,
+  Locks, Projects at 80: one header row, `esc back … ? keys  ctrl+p commands`. `tests/queue.rs` waits for
+  `esc back` instead of the Locks title. The coder renamed Locks' title to `Locks`; the design says `Locks and
+  landings` (palette too), so step 3 puts it back.
