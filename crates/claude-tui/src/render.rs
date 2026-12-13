@@ -13,6 +13,7 @@ use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::Color;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::images::{self, IMAGE_ROWS, ImageSource, Mode};
 use crate::ui::clock;
 
 pub type Line = Vec<Span>;
@@ -409,10 +410,89 @@ fn card_row(line: Line, width: usize) -> Line {
     out
 }
 
+/// An image slot of an item: `rows` placeholder lines from line `at`, where the view puts the
+/// image (or its chip).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowImage {
+    pub at: usize,
+    pub rows: usize,
+    pub source: ImageSource,
+    pub label: String,
+}
+
+/// An item's lines and the image slots among them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Laid {
+    pub lines: Vec<Line>,
+    pub images: Vec<RowImage>,
+}
+
+/// The images an item shows, in order, with their labels (a prompt's are the files' names). A
+/// prompt names its images in `[Image: <path>]` lines of its text.
+pub fn item_images(item: &Item) -> Vec<(ImageSource, String)> {
+    match item {
+        Item::Prompt { text, .. } => text
+            .split('\n')
+            .filter_map(images::marker_path)
+            .map(|path| {
+                let label = std::path::Path::new(path)
+                    .file_name()
+                    .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
+                (
+                    ImageSource::Prompt {
+                        path: path.to_string(),
+                    },
+                    label,
+                )
+            })
+            .collect(),
+        Item::Tool { images, .. } => images
+            .iter()
+            .map(|i| (ImageSource::Tool { index: i.index }, i.label.clone()))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn text_without_images(text: &str) -> String {
+    text.split('\n')
+        .filter(|l| images::marker_path(l).is_none())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Pushes the blank rows of each of `item`'s slots onto `out` and records the slots.
+fn reserve(
+    item: &Item,
+    mode: Mode,
+    out: &mut Vec<Line>,
+    slots: &mut Vec<RowImage>,
+    fill: fn(Line) -> Line,
+) {
+    let rows = match mode {
+        Mode::Chip => 1,
+        Mode::Inline => IMAGE_ROWS,
+    };
+    for (source, label) in item_images(item) {
+        slots.push(RowImage {
+            at: out.len(),
+            rows,
+            source,
+            label,
+        });
+        out.extend((0..rows).map(|_| fill(Vec::new())));
+    }
+}
+
 /// One item as lines at `width` columns, every line exactly the rows the viewport draws.
 /// A prompt is a box on `--card` with a blank fill row above and below; everything else is
 /// indented to line up with its text. `expanded` opens a tool call's input and output.
 pub fn item_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<Line> {
+    item_laid(item, width, expanded, tz, Mode::Chip).lines
+}
+
+/// [`item_lines`] with the rows its images take in `mode`, and where they are.
+pub fn item_laid(item: &Item, width: usize, expanded: bool, tz: &TimeZone, mode: Mode) -> Laid {
     let width = width.max(1);
     if let Item::Prompt {
         at_ms,
@@ -429,16 +509,30 @@ pub fn item_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> V
             *at_ms,
             tz,
         ));
-        return vec![card_row(header, width)];
+        return Laid {
+            lines: vec![card_row(header, width)],
+            images: Vec::new(),
+        };
     }
+    let mut images = Vec::new();
+    let body = body_lines(
+        item,
+        width.saturating_sub(INDENT).max(1),
+        expanded,
+        tz,
+        mode,
+        &mut images,
+    );
     let mut out = Vec::new();
+    let mut at = Vec::with_capacity(body.len());
     let mut in_card = false;
-    for line in body_lines(item, width.saturating_sub(INDENT).max(1), expanded, tz) {
+    for line in body {
         let card = is_card(&line);
         if card != in_card {
             out.push(card_row(vec![Span::new("", card_style())], width));
             in_card = card;
         }
+        at.push(out.len());
         out.push(if card {
             card_row(line, width)
         } else {
@@ -448,15 +542,23 @@ pub fn item_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> V
     if in_card {
         out.push(card_row(vec![Span::new("", card_style())], width));
     }
-    out
+    for image in &mut images {
+        image.at = at[image.at];
+    }
+    Laid { lines: out, images }
 }
 
 /// A tool call inside an open run: its lines two cells further in.
 pub fn call_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<Line> {
-    indented(
-        item_lines(item, width.saturating_sub(2).max(1), expanded, tz),
-        2,
-    )
+    call_laid(item, width, expanded, tz, Mode::Chip).lines
+}
+
+pub fn call_laid(item: &Item, width: usize, expanded: bool, tz: &TimeZone, mode: Mode) -> Laid {
+    let laid = item_laid(item, width.saturating_sub(2).max(1), expanded, tz, mode);
+    Laid {
+        lines: indented(laid.lines, 2),
+        images: laid.images,
+    }
 }
 
 /// The header of a run of tool calls: `▸ 14 tool calls · Bash ×11 · Write ×2 · Read ×1`, with a
@@ -510,7 +612,14 @@ fn via_name(via: &claude_transcript::transcript::Via) -> &str {
 
 /// The item's lines at `width` columns less the indent; a prompt's rows are marked with
 /// [`on_card`] and wrapped two cells short on each side.
-fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<Line> {
+fn body_lines(
+    item: &Item,
+    width: usize,
+    expanded: bool,
+    tz: &TimeZone,
+    mode: Mode,
+    slots: &mut Vec<RowImage>,
+) -> Vec<Line> {
     let card_width = width.saturating_sub(INDENT).max(1);
     match item {
         Item::Prompt {
@@ -532,7 +641,13 @@ fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<L
                 _ => plain().bold(),
             };
             let mut out = vec![on_card(header(label, label_style, *at_ms, tz))];
-            out.extend(wrapped(text, &plain(), card_width).into_iter().map(on_card));
+            let text = text_without_images(text);
+            out.extend(
+                wrapped(&text, &plain(), card_width)
+                    .into_iter()
+                    .map(on_card),
+            );
+            reserve(item, mode, &mut out, slots, on_card);
             out
         }
         Item::Reply {
@@ -588,6 +703,7 @@ fn body_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<L
                 line.push(Span::new(format!("  {word}"), style));
             }
             let mut out = vec![line];
+            reserve(item, mode, &mut out, slots, |l| l);
             if expanded {
                 let inner = width.saturating_sub(2).max(1);
                 if !input.is_empty() {

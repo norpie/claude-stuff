@@ -12,7 +12,8 @@ use std::sync::Arc;
 use claude_transcript::transcript::{Item, SpeakerKind, ToolState};
 use jiff::tz::TimeZone;
 
-use crate::render::{self, Line};
+use crate::images::Mode;
+use crate::render::{self, Line, RowImage};
 
 /// Cells the selection gutter takes before each line.
 pub const GUTTER: usize = 2;
@@ -24,6 +25,8 @@ pub struct Row {
     pub id: String,
     pub version: u64,
     pub lines: Arc<Vec<Line>>,
+    /// The image slots among the lines.
+    pub images: Arc<Vec<RowImage>>,
     /// The cell of a running tool's glyph on the first line, which is drawn as a `Spinner`.
     pub spin_at: Option<usize>,
 }
@@ -62,6 +65,8 @@ struct Entry {
     expanded: bool,
     version: u64,
     lines: Arc<Vec<Line>>,
+    images: Arc<Vec<RowImage>>,
+    mode: Mode,
 }
 
 enum Slot {
@@ -173,6 +178,7 @@ pub struct Pane {
     last_item: Option<String>,
     item_count: usize,
     versions: u64,
+    mode: Mode,
 }
 
 impl Pane {
@@ -193,6 +199,7 @@ impl Pane {
             last_item: None,
             item_count: 0,
             versions: 0,
+            mode: Mode::Chip,
         }
     }
 
@@ -211,17 +218,44 @@ impl Pane {
         self.versions
     }
 
-    fn lines_of(&self, item: &Item, kind: &Kind, expanded: bool) -> Arc<Vec<Line>> {
+    /// How images are shown: a chip row each, or `IMAGE_ROWS` for the image. Rewraps every item.
+    pub fn set_image_mode(&mut self, mode: Mode) {
+        if mode == self.mode {
+            return;
+        }
+        self.mode = mode;
+        let mut entries = std::mem::take(&mut self.entries);
+        for e in &mut entries {
+            let (lines, images) = self.lines_of(&e.item, &e.kind, e.expanded);
+            e.lines = lines;
+            e.images = images;
+            e.mode = mode;
+            e.version = self.next_version();
+        }
+        self.entries = entries;
+        self.layout();
+    }
+
+    fn lines_of(
+        &self,
+        item: &Item,
+        kind: &Kind,
+        expanded: bool,
+    ) -> (Arc<Vec<Line>>, Arc<Vec<RowImage>>) {
         let width = self.width - GUTTER;
-        let mut lines = match kind {
-            Kind::Plain => render::item_lines(item, width, expanded, &self.tz),
-            Kind::Call => render::call_lines(item, width, expanded, &self.tz),
-            Kind::Run { open, tools } => render::run_lines(tools, *open, width),
+        let laid = match kind {
+            Kind::Plain => render::item_laid(item, width, expanded, &self.tz, self.mode),
+            Kind::Call => render::call_laid(item, width, expanded, &self.tz, self.mode),
+            Kind::Run { open, tools } => render::Laid {
+                lines: render::run_lines(tools, *open, width),
+                images: Vec::new(),
+            },
         };
+        let mut lines = laid.lines;
         if lines.is_empty() {
             lines.push(Vec::new());
         }
-        Arc::new(lines)
+        (Arc::new(lines), Arc::new(laid.images))
     }
 
     /// Replaces the items. Those unchanged since the last call keep their lines. `following`
@@ -298,20 +332,26 @@ impl Pane {
         match old.remove(item.id()) {
             Some(e)
                 if e.width == width
+                    && e.mode == self.mode
                     && e.expanded == expanded
                     && e.kind == kind
                     && e.item == item =>
             {
                 e
             }
-            _ => Entry {
-                lines: self.lines_of(&item, &kind, expanded),
-                version: self.next_version(),
-                width,
-                expanded,
-                kind,
-                item,
-            },
+            _ => {
+                let (lines, images) = self.lines_of(&item, &kind, expanded);
+                Entry {
+                    lines,
+                    images,
+                    mode: self.mode,
+                    version: self.next_version(),
+                    width,
+                    expanded,
+                    kind,
+                    item,
+                }
+            }
         }
     }
 
@@ -402,6 +442,7 @@ impl Pane {
                 id: e.item.id().to_string(),
                 version: e.version,
                 lines: e.lines.clone(),
+                images: e.images.clone(),
                 spin_at: spin_of(e),
             })
             .collect()
@@ -622,7 +663,7 @@ impl Pane {
         let version = self.next_version();
         let entry = &mut self.entries[i];
         entry.expanded = expanded;
-        entry.lines = lines;
+        (entry.lines, entry.images) = lines;
         entry.version = version;
         self.layout();
     }
@@ -1217,5 +1258,157 @@ mod tests {
         assert!(p.select_item("run:t1"));
         p.toggle();
         assert_eq!(ids(&p), ["run:t1", "m"]);
+    }
+
+    fn image_prompt() -> Item {
+        Item::Prompt {
+            id: "p".into(),
+            at_ms: 0,
+            text: "look\n[Image: /tmp/a.png]\n[Image: /tmp/b.png]".into(),
+            from: None,
+            via: None,
+        }
+    }
+
+    fn picture_tool(id: &str) -> Item {
+        let Item::Tool {
+            id,
+            at_ms,
+            name,
+            target,
+            input,
+            output,
+            state,
+            truncated,
+            ..
+        } = tool(id)
+        else {
+            unreachable!()
+        };
+        Item::Tool {
+            id,
+            at_ms,
+            name,
+            target,
+            input,
+            output,
+            state,
+            truncated,
+            images: vec![claude_transcript::transcript::ToolImage {
+                index: 0,
+                label: "shot".into(),
+            }],
+        }
+    }
+
+    fn text(row: &Row) -> Vec<String> {
+        row.lines
+            .iter()
+            .map(|l| l.iter().map(|s| s.text.as_str()).collect::<String>())
+            .collect()
+    }
+
+    #[test]
+    fn a_prompts_image_lines_become_slots() {
+        let mut p = pane();
+        p.set_items(vec![image_prompt()], true, 0);
+        let row = &p.rows()[0];
+        assert!(text(row).iter().all(|l| !l.contains("[Image")));
+        assert!(text(row).iter().any(|l| l.contains("look")));
+        // header, text, 2 slots, and a fill row above and below
+        let chip_total = p.total_lines();
+        assert_eq!(row.images.len(), 2);
+        assert_eq!(row.images[0].rows, 1);
+        assert_eq!(row.images[0].label, "a.png");
+        assert_eq!(row.images[1].at, row.images[0].at + 1);
+        let before = row.version;
+
+        p.set_image_mode(Mode::Inline);
+        let row = &p.rows()[0];
+        assert_eq!(row.images[0].rows, crate::images::IMAGE_ROWS);
+        assert_eq!(
+            row.images[1].at,
+            row.images[0].at + crate::images::IMAGE_ROWS
+        );
+        assert_eq!(
+            p.total_lines(),
+            chip_total + 2 * (crate::images::IMAGE_ROWS - 1)
+        );
+        assert_ne!(row.version, before);
+    }
+
+    #[test]
+    fn card_placeholders_keep_the_card_fill() {
+        let mut p = pane();
+        p.set_items(vec![image_prompt()], true, 0);
+        let row = &p.rows()[0];
+        let at = row.images[0].at;
+        assert!(
+            row.lines[at].iter().all(|s| s.style.background.is_some()),
+            "{:?}",
+            row.lines[at]
+        );
+        assert_eq!(row.lines.last().map(|l| l.is_empty()), Some(false));
+    }
+
+    #[test]
+    fn a_tools_images_follow_its_first_line() {
+        let mut p = pane();
+        p.set_items(vec![picture_tool("t")], true, 0);
+        let row = &p.rows()[0];
+        assert_eq!(row.images.len(), 1);
+        assert_eq!(row.images[0].at, 1);
+        assert_eq!(row.lines.len(), 2);
+        assert!(p.select_item("t"));
+        p.toggle();
+        let row = &p.rows()[0];
+        assert_eq!(row.images[0].at, 1);
+        assert!(text(row)[2].contains("Output"));
+    }
+
+    #[test]
+    fn a_call_in_a_run_reports_its_slot_after_the_indent() {
+        let mut p = pane();
+        p.set_items(vec![picture_tool("a"), tool("b")], true, 0);
+        let rows = p.rows();
+        assert_eq!(ids(&p), ["run:a", "a", "b"]);
+        assert!(rows[0].images.is_empty());
+        assert_eq!(rows[1].images[0].at, 1);
+        assert_eq!(text(&rows[1]).len(), 2);
+    }
+
+    #[test]
+    fn selection_moves_count_image_rows() {
+        let mut p = pane();
+        p.set_items(
+            vec![note("a", 1), picture_tool("t"), note("z", 1)],
+            false,
+            0,
+        );
+        p.set_image_mode(Mode::Inline);
+        assert_eq!(
+            p.total_lines(),
+            1 + 1 + (1 + crate::images::IMAGE_ROWS) + 1 + 1
+        );
+        assert!(p.select_item("t"));
+        // The call is taller than the view, so `down` scrolls through its image rows first.
+        let mut off = p.down(2, 4);
+        assert_eq!(p.selected_id(), Some("t"));
+        let mut steps = 1;
+        while p.selected_id() == Some("t") && steps < 40 {
+            off = p.down(off, 4);
+            steps += 1;
+        }
+        assert_eq!(p.selected_id(), Some("z"));
+        assert!(steps > crate::images::IMAGE_ROWS / 2, "{steps}");
+    }
+
+    #[test]
+    fn the_same_mode_changes_nothing() {
+        let mut p = pane();
+        p.set_items(vec![image_prompt()], true, 0);
+        let v = p.rows()[0].version;
+        p.set_image_mode(Mode::Chip);
+        assert_eq!(p.rows()[0].version, v);
     }
 }
