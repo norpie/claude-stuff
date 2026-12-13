@@ -400,7 +400,8 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("j  k", "next or previous (agent or item)"),
                 ("g  G", "first or last (G follows the end)"),
                 ("ctrl+d  ctrl+u", "half a page down or up"),
-                ("enter  space", "open or fold a tool call"),
+                ("enter", "open the agent a row is from"),
+                ("space", "open or close a run, call or card"),
                 ("enter  a", "answer an open question"),
                 (
                     "(answer) tab  j  k  space",

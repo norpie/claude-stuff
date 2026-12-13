@@ -42,7 +42,7 @@ use crate::sessions::{Head, TreeRow};
 use crate::side_ui::Side;
 use crate::slash_menu::{items_for, query_of};
 use crate::toasts::Toasts;
-use crate::transcript_pane::{Anchor, Pane as PaneModel, Row};
+use crate::transcript_pane::{Anchor, Pane as PaneModel, Row, opens};
 use crate::ui::{bold, centered, grow, main_column, muted, no_padding, since, state_word};
 
 /// The tree's id for the session's own conversation.
@@ -1500,8 +1500,27 @@ impl Session {
             }
             KeyCode::Char('G') | KeyCode::End => self.move_view(|p, _, h| p.last(h), Follow::Join),
             KeyCode::Enter | KeyCode::Char('a') if self.open_panel() => {}
+            KeyCode::Enter if self.open_conversation() => {}
             KeyCode::Enter | KeyCode::Char(' ') => self.toggle_selected(),
             _ => {}
+        }
+    }
+
+    /// Shows the conversation the selected item is from or about, when it isn't the one shown.
+    fn open_conversation(&self) -> bool {
+        let Some(target) = untracked(|| self.open.get()) else {
+            return false;
+        };
+        let to = {
+            let pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
+            pane.selected_item().and_then(opens)
+        };
+        match to {
+            Some(agent) if agent != untracked(|| self.agent.get()) => {
+                self.show(&target.hub_id, &target.session_id, agent);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -2302,13 +2321,14 @@ fn hints(kind: u8) -> (&'static [Hint], &'static [usize]) {
         _ => (
             &[
                 ("i", "message"),
+                ("enter", "open"),
                 ("s", "stop"),
                 ("tab", "pane"),
                 ("esc", "list"),
                 ("?", "keys"),
                 ("w", "watch"),
             ],
-            &[0, 1, 4, 3, 2, 5],
+            &[0, 1, 2, 5, 4, 3, 6],
         ),
     }
 }

@@ -106,6 +106,27 @@ fn foldable(item: &Item) -> bool {
     }
 }
 
+/// The conversation Enter opens from an item: `Some(Some(agent))` an agent's, `Some(None)` the
+/// main one, `None` when the item leads nowhere.
+pub fn opens(item: &Item) -> Option<Option<String>> {
+    let from = |from: &Option<claude_transcript::transcript::Speaker>| {
+        let from = from.as_ref()?;
+        match from.kind {
+            SpeakerKind::Agent => from.agent_id.clone().map(Some),
+            SpeakerKind::Lead => Some(None),
+            SpeakerKind::Session => None,
+        }
+    };
+    match item {
+        Item::Agent { agent_id, .. } => agent_id.clone().map(Some),
+        Item::Report {
+            agent_id, from: f, ..
+        } => agent_id.clone().map(Some).or_else(|| from(f)),
+        Item::Prompt { from: f, .. } => from(f),
+        _ => None,
+    }
+}
+
 /// The view's closures run on tuidom's threads, so a pane must be `Send`.
 const _: fn() = || {
     fn send<T: Send>() {}
@@ -596,9 +617,82 @@ impl Pane {
 mod tests {
     use std::time::Instant;
 
-    use claude_transcript::transcript::ToolState;
+    use claude_transcript::transcript::{Speaker, ToolState};
 
     use super::*;
+
+    fn speaker(kind: SpeakerKind, agent_id: Option<&str>) -> Option<Speaker> {
+        Some(Speaker {
+            kind,
+            agent_id: agent_id.map(Into::into),
+            agent_type: None,
+            description: None,
+            name: None,
+        })
+    }
+
+    fn prompt_from(from: Option<Speaker>) -> Item {
+        Item::Prompt {
+            id: "p".into(),
+            at_ms: 0,
+            text: "hi".into(),
+            from,
+            via: None,
+        }
+    }
+
+    fn report(agent_id: Option<&str>, from: Option<Speaker>) -> Item {
+        Item::Report {
+            id: "r".into(),
+            at_ms: 0,
+            agent_id: agent_id.map(Into::into),
+            from,
+            summary: String::new(),
+            status: "completed".into(),
+            text: None,
+        }
+    }
+
+    #[test]
+    fn enter_opens_the_conversation_an_item_is_from() {
+        let agent = |agent_id: Option<&str>| Item::Agent {
+            id: "a".into(),
+            at_ms: 0,
+            agent_type: "Explore".into(),
+            description: "d".into(),
+            agent_id: agent_id.map(Into::into),
+            background: false,
+            report: None,
+            state: ToolState::Running,
+        };
+        assert_eq!(opens(&agent(Some("a1"))), Some(Some("a1".to_string())));
+        assert_eq!(opens(&agent(None)), None);
+        let from_agent = speaker(SpeakerKind::Agent, Some("a2"));
+        assert_eq!(
+            opens(&prompt_from(from_agent.clone())),
+            Some(Some("a2".to_string()))
+        );
+        assert_eq!(opens(&prompt_from(speaker(SpeakerKind::Agent, None))), None);
+        assert_eq!(
+            opens(&prompt_from(speaker(SpeakerKind::Lead, None))),
+            Some(None)
+        );
+        assert_eq!(
+            opens(&prompt_from(speaker(SpeakerKind::Session, None))),
+            None
+        );
+        assert_eq!(opens(&prompt_from(None)), None);
+        assert_eq!(
+            opens(&report(Some("a1"), from_agent.clone())),
+            Some(Some("a1".to_string()))
+        );
+        assert_eq!(
+            opens(&report(None, from_agent)),
+            Some(Some("a2".to_string()))
+        );
+        assert_eq!(opens(&report(None, None)), None);
+        assert_eq!(opens(&note("n", 1)), None);
+    }
 
     /// An item of `lines` lines at the test width.
     fn note(id: &str, lines: usize) -> Item {

@@ -768,10 +768,36 @@ async fn a_message_from_an_agent_is_a_card_closed_to_its_header() {
     h.click_text("worker · TextArea vim mode");
     wait_for(&mut h, "hello from the worker", true).await;
     eprintln!("an open card:\n{}", h.screen());
-    h.press(KeyCode::Enter);
+    h.press(KeyCode::Char(' '));
     wait_for(&mut h, "hello from the worker", false).await;
-    h.press(KeyCode::Enter);
+    h.press(KeyCode::Char(' '));
     wait_for(&mut h, "hello from the worker", true).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enter_on_an_agent_call_opens_that_agents_conversation() {
+    let (hub, _dir, mut h) = board_with_session_at(120).await;
+    hub.events(
+        "s1",
+        json!([
+            {"type": "agent", "id": "a1", "agent_type": "Explore",
+             "description": "look around", "status": "running"},
+            {"type": "row", "uuid": "t0", "at_ms": 10, "role": "assistant", "door": "response",
+             "blocks": [{"type": "tool_use", "id": "call0", "name": "Agent",
+                         "input": {"description": "look around", "subagent_type": "Explore",
+                                   "run_in_background": true}}]}
+        ]),
+    )
+    .await;
+    hub.say("s1", "r1", Some("a1"), "assistant", "agent found it")
+        .await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "look around", true).await;
+    assert!(!h.screen().contains("agent found it"), "{}", h.screen());
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "agent found it", true).await;
+    assert!(!h.screen().contains("the board is fixed"), "{}", h.screen());
     hub.handle.stop().await;
 }
 
