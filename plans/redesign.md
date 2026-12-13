@@ -28,15 +28,15 @@ element; an open question is answered in a modal opened with Enter or `a` on its
 
 ## Stages
 
-Stages 2–6 are drafted; their order, files and split are settled from stage 1's study and the user's look.
+Order and files from `docs/tui-design.md` § Stages 2–6: stage 2 alone, then 3–5 in parallel (5's Review tab after 3), then 6 alone.
 
 1. **Design study and prototype** (look point; built 17:57). Brief `briefs/redesign-study.md`.
    - [x] survey: every view, flow and key today, with its scope (global, view, focused element)
    - [x] the design: layout, overlays, the global key map, the palette's contents, answering in place, the
      style sheet (colours, borders, spacing, headings), the `lockview` slot
    - [x] a prototype the user runs with one command on fake data, plus text renders at 80 and 160 columns
-   - [ ] the user's look
-2. **Global keys and the palette.** A key layer with global, view and element scopes; the palette.
+   - [x] the user's look (18:16, "looks good, go ahead")
+2. **Global keys and the palette** (in progress). Brief `briefs/redesign-keys.md`. A key layer with global, view and element scopes; the palette.
 3. **Answering in place.** The open question's options in the transcript take the keys; the modal goes.
 4. **Starting a session as an overlay.**
 5. **Notices and the queue as overlays.**
@@ -53,3 +53,4 @@ Stages 2–6 are drafted; their order, files and split are settled from stage 1'
   on a view switch panics in taffy ("invalid SlotMap key used"; the prototype sizes the box 0×0); `on_mount`
   doesn't fire inside a reactive block. Proposed order: 2, then 3–5 in parallel (5's Review tab after 3), then 6.
   Waits on the user's look.
+- 2026-12-13 18:16 The user looked at the prototype: "looks good, go ahead". Stage 2 started.
