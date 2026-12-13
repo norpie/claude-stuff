@@ -754,3 +754,23 @@ async fn the_review_tab_at_80_and_160_columns_with_an_item_open_and_a_decision_c
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decisions_card_in_the_drawer_shows_one_hint_line() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post(
+        "poster",
+        "d1",
+        "decision",
+        "Which way?",
+        json!({"options": ["left", "right"], "default": "right"}),
+    )
+    .await;
+    let mut h = mount(dir.path(), WIDTH);
+    open_decision(&mut h, "Which way?", PICK).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let screen = h.screen();
+    let hints = screen.lines().filter(|l| l.contains(" pick")).count();
+    assert_eq!(hints, 1, "{screen}");
+    assert!(!screen.contains("esc close"), "{screen}");
+}

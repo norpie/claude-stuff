@@ -552,7 +552,7 @@ impl Session {
     fn take_box_focus(&self) {
         let want = std::mem::take(&mut *self.want_box.lock().unwrap_or_else(|e| e.into_inner()));
         if want {
-            self.prompt.focus();
+            self.prompt.focus_normal();
         }
     }
 
@@ -1604,7 +1604,6 @@ impl Session {
             KeyCode::Char('G') | KeyCode::End => self.move_view(|p, _, h| p.last(h), Follow::Join),
             KeyCode::Enter if self.open_conversation() => {}
             KeyCode::Enter | KeyCode::Char(' ') => self.toggle_selected(),
-            KeyCode::Char('v') => self.open_images(),
             _ => return false,
         }
         true

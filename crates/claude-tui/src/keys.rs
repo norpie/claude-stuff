@@ -229,7 +229,6 @@ pub const KEYS: &[KeyDef] = &[
         &[],
     ),
     def("enter  space", "open, toggle", Scope::Element, &[]),
-    def("v", "the selected item's images", Scope::Element, &[]),
     def(
         "esc  backspace",
         "from the transcript or agents to the list",

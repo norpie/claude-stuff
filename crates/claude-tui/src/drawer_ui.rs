@@ -29,10 +29,9 @@ pub fn tab_labels(questions: usize, review: usize, notices: usize) -> Vec<String
 }
 
 /// The hints under the pane.
-pub fn hints(tab: Tab, form: bool) -> &'static [(&'static str, &'static str)] {
-    match (tab, form) {
-        (Tab::Review, true) => &[("1-9", "pick"), ("enter", "send"), ("esc", "close")],
-        (Tab::Review, false) => &[
+pub fn hints(tab: Tab) -> &'static [(&'static str, &'static str)] {
+    match tab {
+        Tab::Review => &[
             ("enter", "open"),
             ("h l", "tabs"),
             ("s", "seen"),
@@ -159,9 +158,11 @@ fn DrawerBody(layers: Signal<Option<Layers>>) -> View {
             )
         })
     };
-    let hint = {
+    let hint = derived(move || hints(TABS[tab.get().min(2)]));
+    // A decision's card shows its own hints while it has the keys.
+    let answering = {
         let layers = layers.clone();
-        derived(move || hints(TABS[tab.get().min(2)], layers.queue.answering_now()))
+        derived(move || layers.queue.answering_now())
     };
     let handle = state(Some(layers));
     view! {
@@ -178,7 +179,9 @@ fn DrawerBody(layers: Signal<Option<Layers>>) -> View {
                         1 => { handle.get().expect("set").queue.pane() },
                         _ => { handle.get().expect("set").notices.pane() },
                     },
-                    { style::hint_bar(hint.get()) },
+                    if !answering.get() {
+                        { style::hint_bar(hint.get()) },
+                    },
                 },
             },
         }

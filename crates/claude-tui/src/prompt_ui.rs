@@ -116,6 +116,13 @@ impl PromptBox {
         }
     }
 
+    /// Gives the box the keyboard in vim's normal mode, which types nothing: `i` types at once
+    /// and the global keys work at once.
+    pub fn focus_normal(&self) {
+        self.focus();
+        self.vim_mode.set(VimMode::Normal);
+    }
+
     /// Moves to another conversation's draft (None: no conversation is open): the text typed so
     /// far is kept for the one left.
     pub fn switch(&self, to: Option<DraftKey>) {

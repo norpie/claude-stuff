@@ -202,11 +202,38 @@ async fn a_question_replaces_the_box_and_takes_the_keys_the_box_had() {
     let reply = reply_of(held).await;
     assert_eq!(reply["answers"], json!({"Which colour?": "Red"}), "{reply}");
 
-    // The box is back with its draft, and the keys went back to it.
+    // The box is back with its draft, and the keys went back to it in normal mode: `i` types.
     wait_for(&mut h, PICK, false).await;
     wait_for(&mut h, "draft", true).await;
+    wait_for(&mut h, "normal", true).await;
+    h.type_text("A");
     h.type_text("x");
     wait_for(&mut h, "draftx", true).await;
+    hub.handle.stop().await;
+}
+
+/// After a digit sends the answer the box has the keys in normal mode, so the list is one Esc
+/// away (not the three of insert, normal, out).
+#[tokio::test(flavor = "multi_thread")]
+async fn after_an_answer_one_esc_reaches_the_list() {
+    let (hub, _dir, mut h) = session_board(&colour(), HEIGHT).await;
+    wait_for(&mut h, "alpha", true).await;
+    session_with_draft(&mut h, "draft").await;
+    let held = hub.ask("s1", "q1", colour());
+    wait_for(&mut h, PICK, true).await;
+    h.type_text("1");
+    reply_of(held).await;
+    wait_for(&mut h, PICK, false).await;
+    wait_for(&mut h, "normal", true).await;
+    let mut escapes = 0;
+    while !h.screen().contains("i message") {
+        assert!(escapes < 2, "more than two Esc:\n{}", h.screen());
+        h.press(KeyCode::Esc);
+        escapes += 1;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    eprintln!("Esc presses to the list: {escapes}");
+    assert!(escapes <= 2, "{escapes}");
     hub.handle.stop().await;
 }
 
