@@ -198,3 +198,8 @@ spec; I review each diff, run the TUI by eye in a terminal after step 3, and fix
   transcript still shows beta's text. `]` then `]` does the same. Maybe a fixture artefact (the hub logs
   `history s1 before u1: unknown_session`, as these sessions have no transcript file); not checked on `main`.
   The bracket tests move once each way to stay clear of it.
+- **Left for later stages** (keys the design names that stage 2 didn't change): the trapping modals (answer,
+  start's New folder, hubs' pair and remove, the queue's item) still take every key, so no global or alt key
+  works inside them until stages 3–5 replace them; remove-hub's confirmation doesn't take `y`/`n` yet;
+  `ctrl+s` doesn't send every form; Esc hints still say "board" on five screens (stage 6); the palette has no
+  "Images of the selected item" entry; the Locks line in the left column is stage 5's (`side_ui.rs`).
