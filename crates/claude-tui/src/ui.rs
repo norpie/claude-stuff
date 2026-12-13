@@ -503,6 +503,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let toasts = Toasts::new();
     let session = Session::new(
         sessions.clone(),
+        shared.clone(),
         links_for_session.clone(),
         Arc::clone(&tz),
         use_document(),

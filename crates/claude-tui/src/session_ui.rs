@@ -31,8 +31,9 @@ use tuidom_ui::{
 
 use crate::agents_ui;
 use crate::answer::AnswerForm;
+use crate::board::HubStatus;
 use crate::footer::{Hint, first_fact_width, fit_ranked, with_priority};
-use crate::hubs::{self, Links, SharedSessions};
+use crate::hubs::{self, Links, SharedBoard, SharedSessions};
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
@@ -42,7 +43,7 @@ use crate::side_ui::Side;
 use crate::slash_menu::{items_for, query_of};
 use crate::toasts::Toasts;
 use crate::transcript_pane::{Anchor, Pane as PaneModel, Row};
-use crate::ui::{bold, centered, grow, main_column, no_padding, state_word};
+use crate::ui::{bold, centered, grow, main_column, no_padding, since, state_word};
 
 /// The tree's id for the session's own conversation.
 const MAIN: &str = "main";
@@ -114,6 +115,7 @@ enum Place {
 #[derive(Clone)]
 pub struct Session {
     sessions: SharedSessions,
+    board: SharedBoard,
     links: Links,
     tz: Arc<TimeZone>,
     pub open: Signal<Option<Target>>,
@@ -170,6 +172,7 @@ pub struct Session {
 impl Session {
     pub fn new(
         sessions: SharedSessions,
+        board: SharedBoard,
         links: Links,
         tz: Arc<TimeZone>,
         doc: Option<Document>,
@@ -186,6 +189,7 @@ impl Session {
             confirm: state(None),
             confirm_open: state(false),
             sessions,
+            board,
             links,
             tz,
             open: state(None),
@@ -986,7 +990,36 @@ impl Session {
             .is_some();
         match self.sessions.read(|s| s.head(&t.hub_id, &t.session_id)) {
             Some(h) => {
-                let facts = head_facts_of(&h);
+                let rows = self.tree();
+                let agent_word = self.agent.get().map(|id| {
+                    match rows.iter().find(|r| r.agent_id.as_deref() == Some(&id)) {
+                        Some(r) => {
+                            let word = agents_ui::word(r, h.state);
+                            let tone = match word.as_str() {
+                                "failed" | "killed" => LabelTone::Destructive,
+                                "done" => LabelTone::Success,
+                                _ => LabelTone::Muted,
+                            };
+                            (word, tone)
+                        }
+                        None => ("agent".to_string(), LabelTone::Muted),
+                    }
+                });
+                let down = self.board.read(|b| {
+                    b.hubs()
+                        .find(|(id, _)| *id == t.hub_id)
+                        .and_then(|(_, hub)| match &hub.status {
+                            HubStatus::Down { since_ms, .. } => Some(*since_ms),
+                            _ => None,
+                        })
+                });
+                let down =
+                    down.map(|ms| format!("unreachable since {}", since(ms, &self.tz, unix_ms())));
+                let facts = head_facts_of(
+                    &h,
+                    agent_word.as_ref().map(|(w, tone)| (w.as_str(), *tone)),
+                    down,
+                );
                 let cleared = if cleared {
                     vec![Fact::new("cleared: o opens the new session").tone(LabelTone::Warning)]
                 } else {
@@ -1913,7 +1946,14 @@ impl Session {
 /// there is one, the machine and the state, which is a warning while it waits on the user. They
 /// are fitted to the sidebar: the branch gives way first, then the project, the machine and
 /// `watched`; the state stays.
-fn head_facts_of(h: &Head) -> Vec<Fact> {
+///
+/// With an agent open, `agent_word` takes the state's place; `down` is the hub's outage, given
+/// as `unreachable since <when>`.
+fn head_facts_of(
+    h: &Head,
+    agent_word: Option<(&str, LabelTone)>,
+    down: Option<String>,
+) -> Vec<Fact> {
     // Each fact with its rank, lower kept longer.
     let mut ranked = Vec::new();
     if h.name.is_some() {
@@ -1926,19 +1966,28 @@ fn head_facts_of(h: &Head) -> Vec<Fact> {
     if h.watched {
         ranked.push((Fact::new("watched"), 1));
     }
-    let state = Fact::new(state_word(h.state));
-    ranked.push((
-        if h.state == crate::board::State::Waiting {
-            state.tone(LabelTone::Warning)
-        } else {
-            state
-        },
-        0,
-    ));
+    if let Some(down) = down {
+        ranked.push((Fact::new(down).tone(LabelTone::Warning), 1));
+    }
+    let state = match agent_word {
+        Some((word, LabelTone::Muted)) => Fact::new(word),
+        Some((word, tone)) => Fact::new(word).tone(tone),
+        None if h.state == crate::board::State::Waiting => {
+            Fact::new(state_word(h.state)).tone(LabelTone::Warning)
+        }
+        None => Fact::new(state_word(h.state)),
+    };
+    ranked.push((state, 0));
     let mut ranks: Vec<usize> = (0..ranked.len()).collect();
     ranks.sort_by_key(|&i| ranked[i].1);
     let facts: Vec<Fact> = ranked.into_iter().map(|(fact, _)| fact).collect();
     fit_ranked(&facts, &ranks, TREE_WIDTH * 2 - 4)
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 fn colored(var: &str) -> Style {
@@ -2332,9 +2381,9 @@ mod tests {
 
     #[test]
     fn the_head_leaves_out_the_title_and_a_missing_branch() {
-        let unnamed = head_facts_of(&head(None, None, State::Idle));
+        let unnamed = head_facts_of(&head(None, None, State::Idle), None, None);
         assert_eq!(texts(&unnamed), ["jupiter", "idle"]);
-        let named = head_facts_of(&head(Some("Fix it"), Some("main"), State::Busy));
+        let named = head_facts_of(&head(Some("Fix it"), Some("main"), State::Busy), None, None);
         assert_eq!(texts(&named), ["alpha", "main", "jupiter", "busy"]);
     }
 
@@ -2343,18 +2392,18 @@ mod tests {
         let mut h = head(None, Some("main"), State::Idle);
         h.watched = true;
         assert_eq!(
-            texts(&head_facts_of(&h)),
+            texts(&head_facts_of(&h, None, None)),
             ["main", "jupiter", "watched", "idle"]
         );
     }
 
     #[test]
     fn a_long_branch_gives_way_to_the_state() {
-        let facts = head_facts_of(&head(
+        let facts = head_facts_of(
+            &head(None, Some("worktree-a-very-long-branch"), State::Waiting),
             None,
-            Some("worktree-a-very-long-branch"),
-            State::Waiting,
-        ));
+            None,
+        );
         assert_eq!(
             texts(&facts),
             ["worktree-a-very-long-branch", "jupiter", "waiting"]
@@ -2365,7 +2414,7 @@ mod tests {
             State::Waiting,
         );
         h.watched = true;
-        let facts = head_facts_of(&h);
+        let facts = head_facts_of(&h, None, None);
         assert_eq!(
             texts(&facts),
             [
@@ -2381,9 +2430,33 @@ mod tests {
 
     #[test]
     fn a_waiting_session_says_so_in_the_warning_tone() {
-        let facts = head_facts_of(&head(None, Some("main"), State::Waiting));
+        let facts = head_facts_of(&head(None, Some("main"), State::Waiting), None, None);
         assert_eq!(facts.last().map(|f| f.tone), Some(LabelTone::Warning));
-        let facts = head_facts_of(&head(None, Some("main"), State::Idle));
+        let facts = head_facts_of(&head(None, Some("main"), State::Idle), None, None);
         assert_eq!(facts.last().map(|f| f.tone), Some(LabelTone::Muted));
+    }
+
+    #[test]
+    fn an_open_agent_replaces_the_sessions_state_with_its_own_word() {
+        let h = head(None, Some("main"), State::Agents);
+        let word = |w, tone| head_facts_of(&h, Some((w, tone)), None);
+        let facts = word("working", LabelTone::Muted);
+        assert_eq!(texts(&facts), ["main", "jupiter", "working"]);
+        let facts = word("killed", LabelTone::Destructive);
+        assert_eq!(texts(&facts), ["main", "jupiter", "killed"]);
+        assert_eq!(facts.last().map(|f| f.tone), Some(LabelTone::Destructive));
+        let facts = word("done", LabelTone::Success);
+        assert_eq!(facts.last().map(|f| f.tone), Some(LabelTone::Success));
+    }
+
+    #[test]
+    fn a_session_whose_hub_is_down_says_since_when() {
+        let h = head(None, Some("main"), State::Stale);
+        let facts = head_facts_of(&h, None, Some("unreachable since 13:07".into()));
+        assert_eq!(
+            texts(&facts),
+            ["main", "jupiter", "unreachable since 13:07", "stale"]
+        );
+        assert_eq!(facts[2].tone, LabelTone::Warning);
     }
 }
