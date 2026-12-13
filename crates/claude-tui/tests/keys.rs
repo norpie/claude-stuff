@@ -135,7 +135,7 @@ async fn h_and_l_move_between_the_drawers_tabs_and_n_on_its_tab_closes_it() {
     h.type_text("A");
     wait_for(&mut h, "No open questions", true).await;
     h.type_text("l");
-    wait_for(&mut h, "Unseen 0", true).await;
+    wait_for(&mut h, "Nothing to review", true).await;
     wait_for(&mut h, "No open questions", false).await;
     h.type_text("h");
     wait_for(&mut h, "No open questions", true).await;

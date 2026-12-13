@@ -1,27 +1,29 @@
-//! The review queue: the items the lead posts for the user, merged over every hub, in three tabs
-//! (unseen, open actions, history). Enter opens an item in a dialog, where it is marked or, for a
-//! decision, answered.
+//! The review queue: the items the lead posts for the user, merged over every hub, as the drawer's
+//! Review tab. One list under the headings Unseen, Open and Earlier; Enter opens an item in place,
+//! where it is marked or, for a decision, answered.
 
 use std::sync::{Arc, Mutex};
 
 use claude_hub::protocol::{QueueKind, QueueMark};
 use claude_transcript::queue::ItemView;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
-use tuidom::style::{FlexDirection, FlexGap, Length, Style, TextWrap};
+use tuidom::style::{Color, EdgeInsets, FlexDirection, FlexGap, Length, Style};
 use tuidom_components::{
-    Button, ButtonProps, ButtonVariant, Column, Fact, FactLine, FactLineProps, KeyHint,
-    KeyHintProps, Label, LabelProps, LabelTone, Modal, ModalProps, RadioGroup, RadioGroupProps,
-    StatusBar, StatusBarProps, Table, TableProps, Tabs, TabsProps, TextInput, TextInputProps,
+    Button, ButtonProps, ButtonVariant, Fact, FactLine, FactLineProps, Label, LabelProps,
+    LabelTone, List, ListProps, RadioGroup, RadioGroupProps, TextInput, TextInputProps,
 };
 use tuidom_ui::{
-    NodeRef, Signal, View, derived, effect, fragment, node_ref, on_mount, state, untracked, view,
+    Callback, NodeRef, Signal, View, derived, effect, fragment, node_ref, on_mount, state,
+    untracked, view,
 };
+use unicode_width::UnicodeWidthStr;
 
+use crate::drawer_ui::{empty, faint, fit, fit_facts, indented, line};
 use crate::hubs::{self, Links, SharedSessions};
 use crate::inbox_ui::age_text;
 use crate::nav;
 use crate::start_ui::Starter;
-use crate::ui::{bold, centered, group, grow, main_column, no_padding};
+use crate::ui::muted;
 
 /// `QueueOpened` goes out at most this often (the app's rule).
 const OPENED_EVERY_MS: u64 = 60_000;
@@ -32,15 +34,6 @@ pub fn review_text(unseen: usize) -> String {
         0 => String::new(),
         n => format!("{n} to review"),
     }
-}
-
-/// The tab names with their counts.
-pub fn tab_names(unseen: usize, open: usize, history: usize) -> Vec<String> {
-    vec![
-        format!("Unseen {unseen}"),
-        format!("Open {open}"),
-        format!("History {history}"),
-    ]
 }
 
 pub fn kind_word(kind: QueueKind) -> &'static str {
@@ -77,23 +70,6 @@ pub fn why(reason: &str) -> String {
     .to_string()
 }
 
-/// The columns of a tab (0 unseen, 1 open, 2 history). History has how the item ended where the
-/// others have the machine.
-pub fn columns(tab: usize) -> Vec<Column> {
-    let history = tab == 2;
-    vec![
-        Column::new("Kind", 9),
-        Column::new("Project", 14),
-        Column::new("Title", if history { 38 } else { 48 }),
-        if history {
-            Column::new("Ended", 20)
-        } else {
-            Column::new("Machine", 10)
-        },
-        Column::new("Age", 7),
-    ]
-}
-
 /// How a cleared item ended, short: `answered "x"`, `done by y`, `done` or `seen`.
 pub fn ended_text(it: &ItemView) -> String {
     if let Some(a) = &it.item.answer {
@@ -106,54 +82,10 @@ pub fn ended_text(it: &ItemView) -> String {
     }
 }
 
-/// The text of one cell: kind, project, title, machine (history: how it ended) and age (history:
-/// since it was cleared). A refusal follows the title; a mark or answer in flight replaces the
-/// age.
-pub fn cell_text(it: &ItemView, column: usize, now_ms: u64, tab: usize) -> String {
-    match column {
-        0 => kind_word(it.item.kind).to_string(),
-        1 => it.project_name.clone(),
-        2 => match &it.refused {
-            Some(r) => format!("{}  ! {}", it.item.title, why(r)),
-            None => it.item.title.clone(),
-        },
-        3 if tab == 2 => ended_text(it),
-        3 => it.hub_machine.clone(),
-        _ => {
-            if it.pending.is_some() {
-                "sending…".to_string()
-            } else if tab == 2 {
-                age_text(it.item.cleared_ms.unwrap_or(it.item.updated_ms), now_ms)
-            } else {
-                age_text(it.item.updated_ms, now_ms)
-            }
-        }
-    }
-}
-
 /// Whether a link's target opens from the dialog.
 pub fn is_web(target: &str) -> bool {
     let t = target.to_ascii_lowercase();
     t.starts_with("http://") || t.starts_with("https://")
-}
-
-/// The link lines of the dialog: the first nine are numbered, to open with that key.
-pub fn link_lines(item: &claude_hub::protocol::QueueItem) -> Vec<String> {
-    item.links
-        .iter()
-        .enumerate()
-        .map(|(i, link)| {
-            let text = match &link.label {
-                Some(l) => format!("{l}  {}", link.target),
-                None => link.target.clone(),
-            };
-            if i < 9 {
-                format!("{} {text}", i + 1)
-            } else {
-                text
-            }
-        })
-        .collect()
 }
 
 /// Opens `url` with `CLAUDE_TUI_OPENER` if set, else `xdg-open`, without waiting for it.
@@ -261,21 +193,289 @@ fn no_answer_line(it: &ItemView) -> String {
     )
 }
 
+/// Which row of an item (or heading) a list row is; with the item it keys a row, so the cursor
+/// can follow it when rows come and go.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    Heading(&'static str),
+    Title,
+    Facts,
+    Line(usize),
+    Link(usize),
+    Hint,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowKey {
+    /// The item's hub and id; none for a heading.
+    pub item: Option<(String, String)>,
+    pub part: Part,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Content {
+    Heading(&'static str),
+    Title {
+        unseen: bool,
+        text: String,
+        refusal: String,
+    },
+    Facts(Vec<Fact>),
+    Text {
+        text: String,
+        tone: LabelTone,
+    },
+    Link(String),
+    Hint(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaneRow {
+    pub key: RowKey,
+    pub content: Content,
+}
+
+/// `text` broken at spaces into lines of at most `width` cells (a longer word stays whole).
+pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match out.last_mut() {
+            Some(line)
+                if UnicodeWidthStr::width(line.as_str()) + 1 + UnicodeWidthStr::width(word)
+                    <= width =>
+            {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => out.push(word.to_string()),
+        }
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
+/// The keys an open item takes now, as a hint line; empty when it takes none.
+pub fn item_hint(it: &ItemView) -> String {
+    let marks = marks_of(it);
+    let mut keys = Vec::new();
+    if marks.contains(&QueueMark::Seen) {
+        keys.push("s seen");
+    }
+    if marks.contains(&QueueMark::Back) {
+        keys.push("b back");
+    }
+    if marks.contains(&QueueMark::Done) {
+        keys.push("d done");
+    }
+    if answerable(it) {
+        keys.push("a answer");
+    }
+    if can_start_there(it) {
+        keys.push("n start there");
+    }
+    keys.join("  ")
+}
+
+fn facts_of(it: &ItemView, section: usize, now_ms: u64) -> Vec<Fact> {
+    let age = if it.pending.is_some() {
+        "sending…".to_string()
+    } else if section == 2 {
+        age_text(it.item.cleared_ms.unwrap_or(it.item.updated_ms), now_ms)
+    } else {
+        age_text(it.item.updated_ms, now_ms)
+    };
+    vec![
+        Fact::new(kind_word(it.item.kind)).tone(kind_tone(it.item.kind)),
+        Fact::new(it.project_name.clone()),
+        Fact::new(if section == 2 {
+            ended_text(it)
+        } else {
+            it.hub_machine.clone()
+        }),
+        Fact::new(age),
+    ]
+}
+
+/// The rows of the Review list: the headings Unseen, Open and Earlier (each left out when empty),
+/// each item as a title and a fact line, and under the open item its text, links, how it stands
+/// and the keys it takes. `width` is the list's width in cells.
+pub fn build_rows(
+    lists: &[Vec<ItemView>; 3],
+    open: Option<&(String, String)>,
+    error: &str,
+    answering: bool,
+    width: usize,
+    now_ms: u64,
+) -> Vec<PaneRow> {
+    let room = width.saturating_sub(3).max(8);
+    let inner = width.saturating_sub(5).max(8);
+    let mut rows = Vec::new();
+    let sections = [
+        ("Unseen", &lists[0]),
+        ("Open", &lists[1]),
+        ("Earlier", &lists[2]),
+    ];
+    for (section, (name, items)) in sections.into_iter().enumerate() {
+        if items.is_empty() {
+            continue;
+        }
+        rows.push(PaneRow {
+            key: RowKey {
+                item: None,
+                part: Part::Heading(name),
+            },
+            content: Content::Heading(name),
+        });
+        for it in items {
+            let id = (it.hub_id.clone(), it.item.id.clone());
+            let key = |part| RowKey {
+                item: Some(id.clone()),
+                part,
+            };
+            let title = fit(&it.item.title, room - 2);
+            let refusal = match &it.refused {
+                Some(r) => {
+                    let left = (room - 2).saturating_sub(UnicodeWidthStr::width(title.as_str()));
+                    if left >= 4 {
+                        fit(&format!("  ! {}", why(r)), left)
+                    } else {
+                        String::new()
+                    }
+                }
+                None => String::new(),
+            };
+            rows.push(PaneRow {
+                key: key(Part::Title),
+                content: Content::Title {
+                    unseen: is_unseen(it),
+                    text: title,
+                    refusal,
+                },
+            });
+            rows.push(PaneRow {
+                key: key(Part::Facts),
+                content: Content::Facts(fit_facts(facts_of(it, section, now_ms), room - 2)),
+            });
+            if open != Some(&id) {
+                continue;
+            }
+            let mut n = 0;
+            let mut text = |rows: &mut Vec<PaneRow>, text: String, tone: LabelTone| {
+                rows.push(PaneRow {
+                    key: key(Part::Line(n)),
+                    content: Content::Text { text, tone },
+                });
+                n += 1;
+            };
+            for (i, line) in it.item.lines.iter().enumerate() {
+                if it.item.new_lines.contains(&i) {
+                    for (k, piece) in wrap_text(line, inner.saturating_sub(5).max(4))
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let lead = if k == 0 { "new  " } else { "     " };
+                        text(&mut rows, format!("{lead}{piece}"), LabelTone::Warning);
+                    }
+                } else {
+                    for piece in wrap_text(line, inner) {
+                        text(&mut rows, fit(&piece, inner), LabelTone::Default);
+                    }
+                }
+            }
+            for (i, link) in it.item.links.iter().enumerate() {
+                let label = match &link.label {
+                    Some(l) => format!("→ {l}  {}", link.target),
+                    None => format!("→ {}", link.target),
+                };
+                rows.push(PaneRow {
+                    key: key(Part::Link(i)),
+                    content: Content::Link(fit(&label, inner)),
+                });
+            }
+            let item = &it.item;
+            let mut meta = format!("posted {}", ago(item.posted_ms, now_ms));
+            if item.updates > 0 {
+                meta.push_str(&format!(
+                    " · {} update{}, the last {}",
+                    item.updates,
+                    if item.updates == 1 { "" } else { "s" },
+                    ago(item.updated_ms, now_ms)
+                ));
+            }
+            if item.machine != it.hub_machine {
+                meta.push_str(&format!(" · from {}", item.machine));
+            }
+            for piece in wrap_text(&meta, inner) {
+                text(&mut rows, piece, LabelTone::Muted);
+            }
+            if let Some(d) = item
+                .default
+                .as_ref()
+                .filter(|_| item.kind == QueueKind::Decision)
+            {
+                text(
+                    &mut rows,
+                    fit(&format!("Default: {d}"), inner),
+                    LabelTone::Muted,
+                );
+            }
+            if item.cleared_ms.is_some() {
+                for piece in wrap_text(&how(it), inner) {
+                    text(&mut rows, piece, LabelTone::Muted);
+                }
+            }
+            if item.kind == QueueKind::Decision && item.cleared_ms.is_none() && !it.can_answer {
+                for piece in wrap_text(&no_answer_line(it), inner) {
+                    text(&mut rows, piece, LabelTone::Muted);
+                }
+            }
+            if let Some(p) = it.pending {
+                let line = if p == "answer" {
+                    "sending the answer…"
+                } else {
+                    "sending…"
+                };
+                text(&mut rows, line.to_string(), LabelTone::Muted);
+            }
+            if let Some(r) = &it.refused {
+                for piece in wrap_text(&format!("Refused: {}", why(r)), inner) {
+                    text(&mut rows, piece, LabelTone::Destructive);
+                }
+            }
+            if !error.is_empty() && !answering {
+                for piece in wrap_text(error, inner) {
+                    text(&mut rows, piece, LabelTone::Destructive);
+                }
+            }
+            let hint = item_hint(it);
+            if !hint.is_empty() && !answering {
+                rows.push(PaneRow {
+                    key: key(Part::Hint),
+                    content: Content::Hint(fit(&hint, inner)),
+                });
+            }
+        }
+    }
+    rows
+}
+
 #[derive(Clone)]
 pub struct Queue {
     sessions: SharedSessions,
     links: Links,
     pub open: Signal<bool>,
-    tab: Signal<usize>,
     selected: Signal<usize>,
     wrap: NodeRef,
-    /// The item the dialog shows, by hub and id.
+    /// The item that is open in place, by hub and id.
     item: Signal<Option<(String, String)>>,
-    modal: Signal<bool>,
     answering: Signal<bool>,
     choice: Signal<usize>,
     other: Signal<String>,
     error: Signal<String>,
+    /// The row the cursor is on, to keep it there when rows come and go.
+    cursor: Arc<Mutex<Option<RowKey>>>,
     opened_sent: Arc<Mutex<Option<u64>>>,
     starter: Arc<Mutex<Option<Starter>>>,
 }
@@ -286,15 +486,14 @@ impl Queue {
             sessions,
             links,
             open: state(false),
-            tab: state(0),
             selected: state(0),
             wrap: node_ref(),
             item: state(None),
-            modal: state(false),
             answering: state(false),
             choice: state(usize::MAX),
             other: state(String::new()),
             error: state(String::new()),
+            cursor: Arc::new(Mutex::new(None)),
             opened_sent: Arc::new(Mutex::new(None)),
             starter: Arc::new(Mutex::new(None)),
         }
@@ -315,35 +514,39 @@ impl Queue {
         self.open.get()
     }
 
-    /// Whether the item dialog is up.
-    pub fn modal_open(&self) -> bool {
-        untracked(|| self.modal.get())
+    /// Whether the answer form is up (not tracked).
+    pub fn form_open(&self) -> bool {
+        untracked(|| self.answering.get())
+    }
+
+    /// Whether the answer form is up (tracked).
+    pub fn answering_now(&self) -> bool {
+        self.answering.get()
     }
 
     pub fn show(&self) {
-        self.tab.set(0);
         self.selected.set(0);
-        self.modal.set(false);
+        self.close_item();
+        *self.cursor.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.open.set(true);
         self.queue_opened(hubs::now_ms());
     }
 
-    /// Opens the queue on the item's dialog, on whichever tab holds it.
+    /// Opens the queue with the item open in place and its title selected.
     pub fn show_item(&self, hub_id: &str, item_id: &str) {
         self.show();
-        let found = self
-            .lists()
-            .into_iter()
-            .enumerate()
-            .find_map(|(tab, list)| {
-                list.iter()
-                    .position(|it| it.hub_id == hub_id && it.item.id == item_id)
-                    .map(|at| (tab, at))
-            });
-        if let Some((tab, at)) = found {
-            self.tab.set(tab);
+        let id = (hub_id.to_string(), item_id.to_string());
+        let Some(it) = untracked(|| self.find(&id)) else {
+            return;
+        };
+        self.open_item(&it, false);
+        let rows = untracked(|| self.rows_now(56));
+        let at = rows
+            .iter()
+            .position(|r| r.key.item.as_ref() == Some(&id) && r.key.part == Part::Title);
+        if let Some(at) = at {
             self.selected.set(at);
-            self.open_item(at, false);
+            *self.cursor.lock().unwrap_or_else(|e| e.into_inner()) = Some(rows[at].key.clone());
         }
     }
 
@@ -374,32 +577,46 @@ impl Queue {
         [view.unseen, view.open, view.history]
     }
 
-    fn rows(&self) -> Vec<ItemView> {
-        let [unseen, open, history] = self.lists();
-        match self.tab.get() {
-            0 => unseen,
-            1 => open,
-            _ => history,
-        }
+    fn rows_now(&self, width: usize) -> Vec<PaneRow> {
+        build_rows(
+            &self.lists(),
+            self.item.get().as_ref(),
+            &self.error.get(),
+            self.answering.get(),
+            width,
+            hubs::now_ms(),
+        )
     }
 
-    fn current(&self) -> Option<ItemView> {
-        let (hub, id) = self.item.get()?;
+    fn find(&self, id: &(String, String)) -> Option<ItemView> {
         self.lists()
             .into_iter()
             .flatten()
-            .find(|it| it.hub_id == hub && it.item.id == id)
+            .find(|it| it.hub_id == id.0 && it.item.id == id.1)
     }
 
-    fn row_at(&self, at: usize) -> Option<ItemView> {
-        untracked(|| self.rows().get(at).cloned())
+    fn current(&self) -> Option<ItemView> {
+        let id = self.item.get()?;
+        self.find(&id)
     }
 
-    /// Opens the dialog on row `at`; `answer` starts the answer form when the item takes one.
-    fn open_item(&self, at: usize, answer: bool) {
-        let Some(it) = self.row_at(at) else {
-            return;
-        };
+    /// The item of the row the cursor is on.
+    fn selected_item(&self) -> Option<ItemView> {
+        untracked(|| {
+            let rows = self.rows_now(56);
+            let id = rows.get(self.selected.get())?.key.item.clone()?;
+            self.find(&id)
+        })
+    }
+
+    fn close_item(&self) {
+        self.item.set(None);
+        self.answering.set(false);
+        self.error.set(String::new());
+    }
+
+    /// Opens `it` in place; `answer` starts the answer form when it takes one.
+    fn open_item(&self, it: &ItemView, answer: bool) {
         self.item.set(Some((it.hub_id.clone(), it.item.id.clone())));
         self.error.set(String::new());
         self.other.set(String::new());
@@ -414,11 +631,36 @@ impl Queue {
                     usize::MAX
                 }),
         );
-        self.answering.set(answer && answerable(&it));
-        self.modal.set(true);
+        self.answering.set(answer && answerable(it));
     }
 
-    /// Marks the item. False when the hub's connection is gone.
+    /// Enter on a row: a title or fact line opens or closes its item, a web link opens.
+    fn activate_row(&self, row: &PaneRow) {
+        let Some(id) = row.key.item.clone() else {
+            return;
+        };
+        match row.key.part {
+            Part::Title | Part::Facts => {
+                if untracked(|| self.item.get()).as_ref() == Some(&id) {
+                    self.close_item();
+                } else if let Some(it) = untracked(|| self.find(&id)) {
+                    self.open_item(&it, false);
+                }
+            }
+            Part::Link(i) => {
+                let target = untracked(|| self.find(&id))
+                    .and_then(|it| it.item.links.get(i).map(|l| l.target.clone()));
+                if let Some(target) = target.filter(|t| is_web(t))
+                    && let Err(e) = open_url(&target)
+                {
+                    self.error.set(format!("Couldn't open the link ({e})"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Marks the item. The error line says when the hub's connection is gone.
     fn mark(&self, it: &ItemView, mark: QueueMark) {
         let msg = self.sessions.change(|s| {
             (
@@ -427,12 +669,21 @@ impl Queue {
             )
         });
         if !self.links.send(&it.hub_id, msg) {
-            self.error.set("The hub isn't connected".to_string());
+            self.open_item_error(it, "The hub isn't connected");
         }
     }
 
+    /// Shows `text` as the error of `it`, which opens if it isn't.
+    fn open_item_error(&self, it: &ItemView, text: &str) {
+        if untracked(|| self.item.get()).as_ref() != Some(&(it.hub_id.clone(), it.item.id.clone()))
+        {
+            self.item.set(Some((it.hub_id.clone(), it.item.id.clone())));
+        }
+        self.error.set(text.to_string());
+    }
+
     fn send_answer(&self) {
-        let Some(it) = self.current() else {
+        let Some(it) = untracked(|| self.current()) else {
             return;
         };
         if !answerable(&it) || !untracked(|| self.answering.get()) {
@@ -455,9 +706,16 @@ impl Queue {
         if self.links.send(&it.hub_id, msg) {
             self.error.set(String::new());
             self.answering.set(false);
+            nav::focus_wrapped(self.wrap);
         } else {
             self.error.set("The hub isn't connected".to_string());
         }
+    }
+
+    /// Leaves the answer form and closes its item.
+    fn leave_form(&self) {
+        self.close_item();
+        nav::focus_wrapped(self.wrap);
     }
 
     /// A mark key on `it`; true when the item takes it.
@@ -475,301 +733,169 @@ impl Queue {
         true
     }
 
-    /// Handles the keys the table leaves to the screen, and the dialog's.
+    /// The keys the list leaves to the tab (it takes the arrows, Page keys and Enter), and the
+    /// answer form's.
     pub fn key(&self, key: &KeyEvent) -> bool {
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
-            match key.code {
-                // The options take Enter themselves; the text field sends on it.
-                KeyCode::Char('s') if self.modal_open() => {
-                    self.send_answer();
-                    return true;
-                }
-                _ => return false,
-            }
-        }
-        if self.modal_open() {
-            if untracked(|| self.answering.get()) {
-                return true;
-            }
-            let Some(it) = self.current_untracked() else {
-                return true;
-            };
-            match key.code {
-                KeyCode::Char('a') if answerable(&it) => self.answering.set(true),
-                KeyCode::Char('n') if can_start_there(&it) => {
-                    let starter = self
-                        .starter
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone();
-                    if let Some(starter) = starter {
-                        self.modal.set(false);
-                        self.open.set(false);
-                        starter.begin_in(&it.hub_id, &it.item.project.path);
-                    }
-                }
-                KeyCode::Char(c @ '1'..='9') => {
-                    let link = it.item.links.get(usize::from(c as u8 - b'1'));
-                    if let Some(link) = link.filter(|l| is_web(&l.target))
-                        && let Err(e) = open_url(&link.target)
-                    {
-                        self.error.set(format!("Couldn't open the link ({e})"));
-                    }
-                }
-                code => {
-                    if self.mark_key(&it, code) {
-                        self.modal.set(false);
-                    }
-                }
+        if self.form_open() {
+            if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {
+                self.send_answer();
+            } else if key.modifiers.is_empty() && key.code == KeyCode::Esc {
+                self.leave_form();
             }
             return true;
         }
+        if !key.modifiers.is_empty() {
+            return false;
+        }
+        let Some(it) = self.selected_item() else {
+            return false;
+        };
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => self.open.set(false),
-            KeyCode::Char('h') => self.switch_tab(self.tab.get().saturating_sub(1)),
-            KeyCode::Char('l') => self.switch_tab((self.tab.get() + 1).min(2)),
-            KeyCode::Char(c @ '1'..='3') => self.switch_tab(usize::from(c as u8 - b'1')),
-            KeyCode::Char('a') => self.open_item(self.selected.get(), true),
-            code => {
-                return self
-                    .row_at(self.selected.get())
-                    .is_some_and(|it| self.mark_key(&it, code));
+            KeyCode::Char('a') if answerable(&it) => {
+                self.open_item(&it, true);
+                true
             }
+            KeyCode::Char('n') if can_start_there(&it) => {
+                let starter = self
+                    .starter
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                match starter {
+                    Some(starter) => {
+                        self.close_item();
+                        self.open.set(false);
+                        starter.begin_in(&it.hub_id, &it.item.project.path);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            code => self.mark_key(&it, code),
         }
-        true
     }
 
-    fn current_untracked(&self) -> Option<ItemView> {
-        untracked(|| self.current())
-    }
-
-    fn switch_tab(&self, to: usize) {
-        if self.tab.get() != to {
-            self.tab.set(to);
-            self.selected.set(0);
-        }
-    }
-
-    pub fn view(&self) -> View {
+    /// The review list with its answer form, or the empty line.
+    pub fn pane(&self) -> View {
         let this = self.clone();
-        let tab = self.tab;
+        let width = state(56u16);
+        let rows = derived({
+            let this = this.clone();
+            move || {
+                build_rows(
+                    &this.lists(),
+                    this.item.get().as_ref(),
+                    &this.error.get(),
+                    this.answering.get(),
+                    usize::from(width.get()),
+                    hubs::now_ms(),
+                )
+            }
+        });
+        let count = derived(move || rows.get().len());
         let selected = self.selected;
         let wrap = self.wrap;
-        let counts = {
-            let this = this.clone();
-            derived(move || {
-                let [a, b, c] = this.lists();
-                (a.len(), b.len(), c.len())
-            })
-        };
-        let names = derived(move || {
-            let (a, b, c) = counts.get();
-            tab_names(a, b, c)
-        });
-        let facts = derived(move || {
-            let (a, b, _) = counts.get();
-            let mut facts = vec![
-                Fact::new(match a {
-                    0 => "nothing to review".to_string(),
-                    n => review_text(n),
-                })
-                .tone(if a == 0 {
-                    LabelTone::Muted
-                } else {
-                    LabelTone::Warning
-                }),
-            ];
-            if b > 0 {
-                facts.push(Fact::new(format!("{b} open")));
-            }
-            facts
-        });
-        let count = {
-            let this = this.clone();
-            derived(move || this.rows().len())
-        };
-        let handle = state({
-            let this = this.clone();
-            Some(this.clone())
-        });
         {
-            // A tab change moves the keyboard back to the table.
+            let cursor = Arc::clone(&self.cursor);
             effect(move || {
-                tab.get();
-                untracked(|| nav::focus_wrapped(wrap));
+                let rows = rows.get();
+                let mut cursor = cursor.lock().unwrap_or_else(|e| e.into_inner());
+                let found = match cursor.as_ref() {
+                    Some(k) => rows.iter().position(|r| &r.key == k),
+                    None => rows.iter().position(|r| r.key.part == Part::Title),
+                };
+                match found {
+                    Some(at) => {
+                        if untracked(|| selected.get()) != at {
+                            selected.set(at);
+                        }
+                        *cursor = Some(rows[at].key.clone());
+                    }
+                    None if !rows.is_empty() => {
+                        let at = untracked(|| selected.get()).min(rows.len() - 1);
+                        *cursor = Some(rows[at].key.clone());
+                    }
+                    None => {}
+                }
             });
         }
-        let table = move |at_tab: usize| {
+        {
+            let cursor = Arc::clone(&self.cursor);
+            effect(move || {
+                let at = selected.get();
+                if let Some(row) = untracked(|| rows.get()).get(at) {
+                    *cursor.lock().unwrap_or_else(|e| e.into_inner()) = Some(row.key.clone());
+                }
+            });
+        }
+        let host = state(Some(this.clone()));
+        let form_options = derived({
+            let this = this.clone();
+            move || {
+                if this.answering.get() {
+                    this.current().map(|it| it.item.options)
+                } else {
+                    None
+                }
+            }
+        });
+        let list = move || {
             on_mount(move || nav::focus_wrapped(wrap));
+            let render = Callback::new(move |at: usize| -> View {
+                match rows.get().get(at) {
+                    Some(row) => row_view(&row.content),
+                    None => view! { box {} },
+                }
+            });
+            let activate = Callback::new(move |at: usize| {
+                let row = untracked(|| rows.get()).get(at).cloned();
+                if let Some(row) = row {
+                    host.get()
+                        .expect("the queue handle is set")
+                        .activate_row(&row);
+                }
+            });
             view! {
                 box {
                     ref: wrap,
                     style: area(),
-                    Table {
-                        columns: columns(at_tab),
+                    on_size_change: move |ev| width.set(ev.width),
+                    List {
                         count: count.get(),
-                        cell: move |(row, column): (usize, usize)| {
-                            let this = handle.get().expect("the queue handle is set");
-                            this.rows()
-                                .get(row)
-                                .map(|r| cell_text(r, column, hubs::now_ms(), at_tab))
-                                .unwrap_or_default()
-                        },
-                        row_tone: move |row: usize| {
-                            handle
-                                .get()
-                                .expect("the queue handle is set")
-                                .rows()
-                                .get(row)
-                                .map_or(LabelTone::Default, |r| kind_tone(r.item.kind))
-                        },
                         selected: selected,
-                        on_activate: move |at: usize| {
-                            handle.get().expect("the queue handle is set").open_item(at, false)
-                        },
-                        style: grow(),
+                        render: render,
+                        on_activate: activate,
+                        row_height: 1,
+                        style: area(),
                     },
                 }
             }
         };
-        let empty = move || {
-            let text = match tab.get() {
-                0 => "Nothing to review",
-                1 => "No open actions",
-                _ => "Nothing cleared in the last 48 hours",
-            };
-            view! {
-                box {
-                    style: centered(),
-                    Label { text: text.to_string(), tone: LabelTone::Muted },
-                    Label { text: "esc back to the board".to_string(), tone: LabelTone::Muted },
-                }
-            }
-        };
-        let modal = self.modal;
-        let title = derived({
-            let this = this.clone();
-            move || {
-                this.current()
-                    .map(|it| it.item.title)
-                    .unwrap_or_else(|| "Item".to_string())
-            }
-        });
-        let dismiss_host = this.clone();
-        let submit_host = this.clone();
-        let body_host = state({
-            let this = this.clone();
-            Some(this.clone())
-        });
-        // The history table has other columns, so each arm builds its own.
-        let shown = derived(move || match (count.get() > 0, tab.get()) {
-            (false, _) => 0,
-            (true, 2) => 2,
-            (true, _) => 1,
-        });
+        let has_rows = derived(move || count.get() > 0);
         view! {
             box {
-                style: main_column(),
-                box {
-                    style: group(),
-                    text("Review queue") { style: bold() },
-                    FactLine { facts: facts.get() },
+                style: area(),
+                match has_rows.get() {
+                    true => { list() },
+                    false => { empty("Nothing to review", "R") },
                 },
-                Tabs {
-                    tabs: names.get(),
-                    selected: tab,
-                    style: grow(),
-                    match shown.get() {
-                        1 => { table(0) },
-                        2 => { table(2) },
-                        _ => { empty() },
-                    },
-                },
-                StatusBar { right: hints(), style: no_padding() },
-                Modal {
-                    open: modal,
-                    title: title.get(),
-                    style: dialog_panel(),
-                    on_dismiss: move |()| dismiss_host.answering.set(false),
-                    on_submit: move |()| submit_host.send_answer(),
-                    match this.item.get().is_some() {
-                        true => { body_host.get().expect("the queue handle is set").dialog_body() },
-                        false => { fragment(Vec::new()) },
-                    },
-                },
-            }
-        }
-    }
-
-    /// What the dialog holds for the item.
-    fn dialog_body(&self) -> View {
-        let this = self.clone();
-        let it = derived({
-            let this = self.clone();
-            move || this.current()
-        });
-        let answering = self.answering;
-        let error = self.error;
-        let choice = self.choice;
-        let other = self.other;
-        let form_host = state(Some(this.clone()));
-        view! {
-            box {
-                style: column_style(),
-                match it.get() {
-                    Some(it) => { item_text(&it) },
-                    None => {
-                        view! {
-                            Label {
-                                text: "That item isn't in the queue any more".to_string(),
-                                tone: LabelTone::Muted,
-                            }
-                        }
-                    },
-                },
-                if answering.get() {
-                    match it.get() {
-                        Some(it) => { form_host.get().expect("the queue handle is set").answer_form(&it, choice, other) },
-                        None => { fragment(Vec::new()) },
-                    },
-                },
-                if !error.get().is_empty() {
-                    Label { text: error.get(), tone: LabelTone::Destructive }
-                },
-                box {
-                    style: actions_row(),
-                    box {
-                        style: hints_row(),
-                        each _, h in dialog_hints(it.get().as_ref(), answering.get()) key = h.0.to_string() {
-                            KeyHint { key: h.0.to_string(), label: h.1.to_string() }
-                        },
-                    },
-                    if answering.get() {
-                        box {
-                            style: hints_row(),
-                            Button {
-                                label: "Cancel".to_string(),
-                                variant: ButtonVariant::Secondary,
-                                on_press: move |_| answering.set(false),
-                            },
-                            Button {
-                                label: "Send".to_string(),
-                                on_press: move |_| form_host.get().expect("the queue handle is set").send_answer(),
-                            },
-                        }
-                    },
+                match form_options.get() {
+                    Some(options) => { host.get().expect("the queue handle is set").answer_form(options.clone()) },
+                    None => { fragment(Vec::new()) },
                 },
             }
         }
     }
 
     /// The options as a group of radio rows, `Other` last, with a text field under it.
-    fn answer_form(&self, it: &ItemView, choice: Signal<usize>, other: Signal<String>) -> View {
-        let options = it.item.options.clone();
-        let mut rows = options.clone();
-        rows.push("Other".to_string());
+    fn answer_form(&self, options: Vec<String>) -> View {
+        let choice = self.choice;
+        let other = self.other;
+        let error = self.error;
         let with_options = !options.is_empty();
         let n = options.len();
+        let mut rows = options;
+        rows.push("Other".to_string());
         let show_text = derived(move || !with_options || choice.get() == n);
         let radio = state(rows);
         let wrapper = node_ref();
@@ -778,157 +904,106 @@ impl Queue {
                 nav::focus_in(&doc, node);
             }
         });
+        let host = state(Some(self.clone()));
         view! {
             box {
                 ref: wrapper,
-                style: column_style(),
+                style: form_style(),
+                on_key_press: move |ev| {
+                    let this = host.get().expect("the queue handle is set");
+                    if ev.code == KeyCode::Esc {
+                        ev.prevent_default();
+                        ev.stop_propagation();
+                        this.leave_form();
+                    } else if ev.code == KeyCode::Char('s')
+                        && ev.modifiers.contains(KeyModifiers::CONTROL)
+                    {
+                        ev.prevent_default();
+                        ev.stop_propagation();
+                        this.send_answer();
+                    }
+                },
                 if with_options {
                     RadioGroup { options: radio.get(), selected: choice },
                 },
                 if show_text.get() {
-                    TextInput { value: other, placeholder: "Your answer".to_string() }
+                    TextInput {
+                        value: other,
+                        placeholder: "Your answer".to_string(),
+                        on_submit: move |()| host.get().expect("the queue handle is set").send_answer(),
+                    }
+                },
+                if !error.get().is_empty() {
+                    Label { text: error.get(), tone: LabelTone::Destructive }
+                },
+                box {
+                    style: hints_row(),
+                    Button {
+                        label: "Cancel".to_string(),
+                        variant: ButtonVariant::Secondary,
+                        on_press: move |_| host.get().expect("the queue handle is set").leave_form(),
+                    },
+                    Button {
+                        label: "Send".to_string(),
+                        on_press: move |_| host.get().expect("the queue handle is set").send_answer(),
+                    },
                 },
             }
         }
     }
 }
 
-/// The hints a dialog shows: the marks and answer the item takes, and how to leave.
-fn dialog_hints(it: Option<&ItemView>, answering: bool) -> Vec<(&'static str, &'static str)> {
-    let mut hints = Vec::new();
-    if answering {
-        hints.push(("ctrl+s", "send"));
-        hints.push(("tab", "next"));
-    } else if let Some(it) = it {
-        let marks = marks_of(it);
-        if marks.contains(&QueueMark::Seen) {
-            hints.push(("s", "seen"));
-        }
-        if marks.contains(&QueueMark::Back) {
-            hints.push(("b", "back"));
-        }
-        if marks.contains(&QueueMark::Done) {
-            hints.push(("d", "done"));
-        }
-        if answerable(it) {
-            hints.push(("a", "answer"));
-        }
-        if can_start_there(it) {
-            hints.push(("n", "start there"));
-        }
-        if it.item.links.iter().take(9).any(|l| is_web(&l.target)) {
-            hints.push(("1-9", "link"));
-        }
-    }
-    hints.push(("esc", "close"));
-    hints
+fn colored(variable: &str) -> Style {
+    let mut style = Style::new();
+    style.color(Color::var(variable));
+    style
 }
 
-/// One line of the item's text in the dialog.
-#[derive(Clone, PartialEq)]
-struct TextLine {
-    text: String,
-    tone: LabelTone,
-    wrap: bool,
-}
-
-fn text_line(text: String, tone: LabelTone, wrap: bool) -> TextLine {
-    TextLine { text, tone, wrap }
-}
-
-/// The lines under the dialog's head: lines (new ones marked), links, when it was posted, how it
-/// ended, and what is in flight or refused.
-fn item_lines(it: &ItemView, now: u64) -> Vec<TextLine> {
-    let item = &it.item;
-    let mut out = Vec::new();
-    for (i, line) in item.lines.iter().enumerate() {
-        if item.new_lines.contains(&i) {
-            out.push(text_line(format!("new  {line}"), LabelTone::Warning, true));
-        } else {
-            out.push(text_line(line.clone(), LabelTone::Default, true));
-        }
-    }
-    for text in link_lines(item) {
-        out.push(text_line(text, LabelTone::Muted, false));
-    }
-    let mut meta = format!("posted {}", ago(item.posted_ms, now));
-    if item.updates > 0 {
-        meta.push_str(&format!(
-            " · {} update{}, the last {}",
-            item.updates,
-            if item.updates == 1 { "" } else { "s" },
-            ago(item.updated_ms, now)
-        ));
-    }
-    if item.machine != it.hub_machine {
-        meta.push_str(&format!(" · from {}", item.machine));
-    }
-    out.push(text_line(meta, LabelTone::Muted, false));
-    if let Some(d) = item
-        .default
-        .as_ref()
-        .filter(|_| item.kind == QueueKind::Decision)
-    {
-        out.push(text_line(format!("Default: {d}"), LabelTone::Muted, false));
-    }
-    if item.cleared_ms.is_some() {
-        out.push(text_line(how(it), LabelTone::Muted, true));
-    }
-    if item.kind == QueueKind::Decision && item.cleared_ms.is_none() && !it.can_answer {
-        out.push(text_line(no_answer_line(it), LabelTone::Muted, true));
-    }
-    if let Some(p) = it.pending {
-        let text = if p == "answer" {
-            "sending the answer…"
-        } else {
-            "sending…"
-        };
-        out.push(text_line(text.to_string(), LabelTone::Muted, false));
-    }
-    if let Some(r) = &it.refused {
-        out.push(text_line(
-            format!("Refused: {}", why(r)),
-            LabelTone::Destructive,
-            true,
-        ));
-    }
-    out
-}
-
-/// The item's text in the dialog: its kind, project and machine, then its lines.
-fn item_text(it: &ItemView) -> View {
-    let lines = state(item_lines(it, hubs::now_ms()));
-    let (kind, tone) = (kind_word(it.item.kind).to_string(), kind_tone(it.item.kind));
-    let (project, machine) = (it.project_name.clone(), it.hub_machine.clone());
+fn title_row(unseen: bool, title: String, refusal: String) -> View {
+    let refusal = state(refusal);
     view! {
         box {
-            style: column_style(),
-            box {
-                style: hints_row(),
-                Label { text: kind.clone(), tone: tone, style: bold() },
-                Label { text: project.clone() },
-                Label { text: machine.clone(), tone: LabelTone::Muted },
+            style: line(),
+            if unseen {
+                text("● ") { style: colored("--warning") },
             },
-            each i, l in lines.get() key = i {
-                Label {
-                    text: l.text.clone(),
-                    tone: l.tone,
-                    style: if l.wrap { wrapping() } else { Style::new() },
-                }
+            if !unseen {
+                text("  "),
+            },
+            text(title.clone()),
+            if !refusal.get().is_empty() {
+                text(refusal.get()) { style: colored("--destructive") },
             },
         }
     }
 }
 
-fn hints() -> View {
-    fragment([
-        view! { KeyHint { key: "enter".to_string(), label: "open".to_string() } },
-        view! { KeyHint { key: "s".to_string(), label: "seen".to_string() } },
-        view! { KeyHint { key: "b".to_string(), label: "back".to_string() } },
-        view! { KeyHint { key: "d".to_string(), label: "done".to_string() } },
-        view! { KeyHint { key: "esc".to_string(), label: "board".to_string() } },
-        view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-    ])
+/// One row of the list.
+fn row_view(content: &Content) -> View {
+    match content.clone() {
+        Content::Heading(name) => {
+            let mut style = muted();
+            style.bold(true);
+            view! { box { style: line(), text(name) { style: style.clone() } } }
+        }
+        Content::Title {
+            unseen,
+            text: title,
+            refusal,
+        } => title_row(unseen, title, refusal),
+        Content::Facts(facts) => view! {
+            box { style: indented(), FactLine { facts: facts.clone() } }
+        },
+        Content::Text { text: body, tone } => view! {
+            box { style: indented(), Label { text: body.clone(), tone: tone } }
+        },
+        Content::Link(body) => view! {
+            box { style: indented(), text(body.clone()) }
+        },
+        Content::Hint(body) => view! {
+            box { style: indented(), text(body.clone()) { style: faint() } }
+        },
+    }
 }
 
 fn area() -> Style {
@@ -940,16 +1015,11 @@ fn area() -> Style {
     style
 }
 
-fn column_style() -> Style {
+fn form_style() -> Style {
     let mut style = Style::new();
     style.flex_direction(FlexDirection::Column);
-    style
-}
-
-fn dialog_panel() -> Style {
-    let mut style = Style::new();
-    style.width(Length::Cells(76));
-    style.min_height(Length::Cells(0));
+    style.flex_shrink(0.0);
+    style.padding(EdgeInsets::new(1, 0, 0, 2));
     style
 }
 
@@ -957,19 +1027,6 @@ fn hints_row() -> Style {
     let mut style = Style::new();
     style.flex_direction(FlexDirection::Row);
     style.gap(FlexGap::new(0, 2));
-    style
-}
-
-fn actions_row() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style.justify_content(tuidom::style::JustifyContent::SpaceBetween);
-    style
-}
-
-fn wrapping() -> Style {
-    let mut style = Style::new();
-    style.text_wrap(TextWrap::Wrap);
     style
 }
 
@@ -1021,7 +1078,6 @@ mod tests {
     fn the_board_counts_items_to_review() {
         assert_eq!(review_text(0), "");
         assert_eq!(review_text(3), "3 to review");
-        assert_eq!(tab_names(3, 0, 12), ["Unseen 3", "Open 0", "History 12"]);
     }
 
     #[test]
@@ -1043,26 +1099,199 @@ mod tests {
         assert_eq!(why("odd"), "odd");
     }
 
+    fn keys(rows: &[PaneRow]) -> Vec<Part> {
+        rows.iter().map(|r| r.key.part.clone()).collect()
+    }
+
+    fn lists(
+        unseen: Vec<ItemView>,
+        open: Vec<ItemView>,
+        history: Vec<ItemView>,
+    ) -> [Vec<ItemView>; 3] {
+        [unseen, open, history]
+    }
+
     #[test]
-    fn cells_follow_the_item_and_what_is_in_flight() {
-        let mut it = item(QueueKind::Decision);
-        let cells: Vec<String> = (0..5).map(|c| cell_text(&it, c, 180_000, 0)).collect();
-        assert_eq!(cells, ["decision", "claude", "Ship it?", "jupiter", "3m"]);
-        it.pending = Some("seen");
-        assert_eq!(cell_text(&it, 4, 180_000, 0), "sending…");
-        it.pending = None;
-        it.refused = Some("refused: unknown_item".into());
+    fn the_list_has_a_heading_for_each_group_that_holds_items() {
+        let rows = build_rows(
+            &lists(
+                vec![item(QueueKind::Done)],
+                Vec::new(),
+                vec![item(QueueKind::Done)],
+            ),
+            None,
+            "",
+            false,
+            56,
+            0,
+        );
         assert_eq!(
-            cell_text(&it, 2, 0, 0),
-            "Ship it?  ! the hub no longer has that item"
+            keys(&rows),
+            [
+                Part::Heading("Unseen"),
+                Part::Title,
+                Part::Facts,
+                Part::Heading("Earlier"),
+                Part::Title,
+                Part::Facts
+            ]
+        );
+        assert!(
+            build_rows(
+                &lists(Vec::new(), Vec::new(), Vec::new()),
+                None,
+                "",
+                false,
+                56,
+                0
+            )
+            .is_empty()
         );
     }
 
     #[test]
-    fn history_rows_say_how_the_item_ended_and_when() {
-        let mut it = item(QueueKind::Action);
-        it.item.updated_ms = 0;
+    fn a_title_row_marks_the_unseen_and_says_what_a_refusal_was() {
+        let mut it = item(QueueKind::Decision);
+        it.refused = Some("refused: unknown_item".into());
+        let rows = build_rows(
+            &lists(vec![it.clone()], Vec::new(), Vec::new()),
+            None,
+            "",
+            false,
+            80,
+            0,
+        );
+        assert_eq!(
+            rows[1].content,
+            Content::Title {
+                unseen: true,
+                text: "Ship it?".into(),
+                refusal: "  ! the hub no longer has that item".into()
+            }
+        );
+        it.item.seen_ms = Some(1);
+        let rows = build_rows(
+            &lists(Vec::new(), vec![it], Vec::new()),
+            None,
+            "",
+            false,
+            80,
+            0,
+        );
+        assert!(matches!(
+            rows[1].content,
+            Content::Title { unseen: false, .. }
+        ));
+    }
+
+    #[test]
+    fn a_fact_line_has_the_kind_project_machine_and_age_or_how_it_ended() {
+        let texts = |rows: &[PaneRow]| match &rows[2].content {
+            Content::Facts(f) => f.iter().map(|f| f.text.clone()).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        let mut it = item(QueueKind::Decision);
+        let rows = build_rows(
+            &lists(vec![it.clone()], Vec::new(), Vec::new()),
+            None,
+            "",
+            false,
+            80,
+            180_000,
+        );
+        assert_eq!(texts(&rows), ["decision", "claude", "jupiter", "3m"]);
+        it.pending = Some("seen");
+        let rows = build_rows(
+            &lists(vec![it.clone()], Vec::new(), Vec::new()),
+            None,
+            "",
+            false,
+            80,
+            180_000,
+        );
+        assert_eq!(texts(&rows)[3], "sending…");
+        it.pending = None;
         it.item.cleared_ms = Some(120_000);
+        it.item.done_ms = Some(1);
+        let rows = build_rows(
+            &lists(Vec::new(), Vec::new(), vec![it]),
+            None,
+            "",
+            false,
+            80,
+            300_000,
+        );
+        assert_eq!(texts(&rows), ["decision", "claude", "done", "3m"]);
+    }
+
+    #[test]
+    fn the_open_item_adds_its_text_links_how_it_stands_and_its_keys() {
+        use claude_hub::protocol::QueueLink;
+        let mut it = item(QueueKind::Decision);
+        it.item.lines = vec![
+            "first line of the text that is long".into(),
+            "second".into(),
+        ];
+        it.item.new_lines = vec![1];
+        it.item.default = Some("yes".into());
+        it.item.links = vec![QueueLink {
+            label: Some("PR".into()),
+            target: "https://example.org/1".into(),
+        }];
+        let id = (it.hub_id.clone(), it.item.id.clone());
+        let rows = build_rows(
+            &lists(vec![it], Vec::new(), Vec::new()),
+            Some(&id),
+            "",
+            false,
+            24,
+            0,
+        );
+        let texts: Vec<String> = rows
+            .iter()
+            .filter_map(|r| match &r.content {
+                Content::Text { text, .. } | Content::Link(text) | Content::Hint(text) => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts[0], "first line of the");
+        assert_eq!(texts[1], "text that is long");
+        assert_eq!(texts[2], "new  second");
+        assert_eq!(texts[3], "→ PR  https://exam…");
+        assert!(
+            texts.iter().any(|t| t.starts_with("posted now")),
+            "{texts:?}"
+        );
+        assert!(texts.iter().any(|t| t == "Default: yes"), "{texts:?}");
+        assert!(texts.last().unwrap().starts_with("s seen"), "{texts:?}");
+        assert!(keys(&rows).contains(&Part::Link(0)));
+    }
+
+    #[test]
+    fn an_error_shows_under_the_open_item_unless_the_form_is_up() {
+        let it = item(QueueKind::Done);
+        let id = (it.hub_id.clone(), it.item.id.clone());
+        let has_error = |answering| {
+            build_rows(&lists(vec![it.clone()], Vec::new(), Vec::new()), Some(&id), "boom", answering, 56, 0)
+                .iter()
+                .any(|r| matches!(&r.content, Content::Text { text, tone } if text == "boom" && *tone == LabelTone::Destructive))
+        };
+        assert!(has_error(false));
+        assert!(!has_error(true));
+    }
+
+    #[test]
+    fn text_wraps_at_spaces() {
+        assert_eq!(wrap_text("aaa bbb ccc", 7), ["aaa bbb", "ccc"]);
+        assert_eq!(wrap_text("", 7), [""]);
+        assert_eq!(wrap_text("abcdefghij k", 4), ["abcdefghij", "k"]);
+    }
+
+    #[test]
+    fn history_items_say_how_they_ended() {
+        let mut it = item(QueueKind::Action);
         assert_eq!(ended_text(&it), "seen");
         it.item.done_ms = Some(1);
         assert_eq!(ended_text(&it), "done");
@@ -1075,46 +1304,17 @@ mod tests {
             session_id: None,
         });
         assert_eq!(ended_text(&it), "answered \"yes\"");
-        let titles: Vec<String> = (0..3).map(|t| columns(t)[3].title.to_string()).collect();
-        assert_eq!(titles, ["Machine", "Machine", "Ended"]);
-        assert_eq!(cell_text(&it, 3, 0, 2), "answered \"yes\"");
-        assert_eq!(cell_text(&it, 3, 0, 1), "jupiter");
-        assert_eq!(cell_text(&it, 4, 300_000, 2), "3m");
-        assert_eq!(cell_text(&it, 4, 300_000, 1), "5m");
     }
 
     #[test]
-    fn links_are_numbered_and_only_web_ones_open() {
-        use claude_hub::protocol::QueueLink;
-        let mut it = item(QueueKind::Done);
-        it.item.links = vec![
-            QueueLink {
-                label: Some("PR".into()),
-                target: "https://example.org/1".into(),
-            },
-            QueueLink {
-                label: None,
-                target: "/tmp/notes.md".into(),
-            },
-        ];
-        assert_eq!(
-            link_lines(&it.item),
-            ["1 PR  https://example.org/1", "2 /tmp/notes.md"]
-        );
+    fn only_web_links_open_and_an_unanswerable_decision_can_start_a_session_there() {
         assert!(is_web("HTTP://x.y"));
         assert!(!is_web("/tmp/notes.md"));
-        assert!(dialog_hints(Some(&it), false).contains(&("1-9", "link")));
-        it.item.links.remove(0);
-        assert!(!dialog_hints(Some(&it), false).contains(&("1-9", "link")));
-    }
-
-    #[test]
-    fn an_unanswerable_open_decision_can_start_a_session_there() {
         let mut it = item(QueueKind::Decision);
         assert!(!can_start_there(&it));
         it.can_answer = false;
         assert!(can_start_there(&it));
-        assert!(dialog_hints(Some(&it), false).contains(&("n", "start there")));
+        assert!(item_hint(&it).ends_with("n start there"));
         it.item.cleared_ms = Some(1);
         assert!(!can_start_there(&it));
     }

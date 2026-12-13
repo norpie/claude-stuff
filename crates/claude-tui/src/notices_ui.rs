@@ -12,7 +12,7 @@ use tuidom_ui::{
     view,
 };
 
-use crate::drawer_ui::{empty, row2};
+use crate::drawer_ui::{empty, fit, fit_facts, row2};
 use crate::hubs::{self, SharedSessions};
 use crate::inbox_ui::{age_text, area};
 use crate::nav;
@@ -206,12 +206,18 @@ impl NoticesScreen {
         let handle = state(Some(self.clone()));
         let selected = self.selected;
         let wrap = self.wrap;
+        let width = state(56u16);
         let list = move || {
             on_mount(move || nav::focus_wrapped(wrap));
             let render = Callback::new(move |at: usize| -> View {
                 let this = handle.get().expect("the notifications handle is set");
+                let room = usize::from(width.get()).saturating_sub(3).max(8);
                 match this.rows().get(at) {
-                    Some(row) => row2(title_text(row), facts_of(row, hubs::now_ms()), false),
+                    Some(row) => row2(
+                        fit(&title_text(row), room),
+                        fit_facts(facts_of(row, hubs::now_ms()), room - 2),
+                        false,
+                    ),
                     None => view! { box {} },
                 }
             });
@@ -225,6 +231,7 @@ impl NoticesScreen {
                 box {
                     ref: wrap,
                     style: area(),
+                    on_size_change: move |ev| width.set(ev.width),
                     List {
                         count: count.get(),
                         selected: selected,

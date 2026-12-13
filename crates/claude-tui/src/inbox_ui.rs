@@ -5,7 +5,7 @@ use tuidom::style::{FlexDirection, Length, Style};
 use tuidom_components::{Fact, List, ListProps};
 use tuidom_ui::{Callback, NodeRef, Signal, View, derived, node_ref, on_mount, state, view};
 
-use crate::drawer_ui::{empty, row2};
+use crate::drawer_ui::{empty, fit, fit_facts, row2};
 use crate::hubs::{self, SharedSessions};
 use crate::nav;
 use crate::session_ui::Session;
@@ -146,17 +146,23 @@ impl Inbox {
         let handle = state(Some(self.clone()));
         let selected = self.selected;
         let wrap = self.wrap;
+        let width = state(56u16);
         let list = move || {
             on_mount(move || nav::focus_wrapped(wrap));
             let render = Callback::new(move |at: usize| -> View {
                 let this = handle.get().expect("the inbox handle is set");
+                let room = usize::from(width.get()).saturating_sub(3).max(8);
                 match this.rows().get(at) {
                     Some(row) => {
                         let facts = fact_texts(row, hubs::now_ms())
                             .into_iter()
                             .map(Fact::new)
                             .collect();
-                        row2(title_text(row), facts, row.stale)
+                        row2(
+                            fit(&title_text(row), room),
+                            fit_facts(facts, room - 2),
+                            row.stale,
+                        )
                     }
                     None => view! { box {} },
                 }
@@ -168,6 +174,7 @@ impl Inbox {
                 box {
                     ref: wrap,
                     style: area(),
+                    on_size_change: move |ev| width.set(ev.width),
                     List {
                         count: count.get(),
                         selected: selected,

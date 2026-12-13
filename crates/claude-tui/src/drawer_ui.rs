@@ -8,7 +8,9 @@ use tuidom_components::{
 use tuidom_ui::{Signal, View, component, derived, effect, state, untracked, view};
 
 use crate::overlay::{Layers, Overlay, Tab};
-use crate::ui::{centered, group, grow, muted};
+use unicode_width::UnicodeWidthStr;
+
+use crate::ui::{cell, centered, group, grow, muted};
 
 const TABS: [Tab; 3] = [Tab::Questions, Tab::Review, Tab::Notifications];
 
@@ -31,17 +33,47 @@ pub fn tab_labels(questions: usize, review: usize, notices: usize) -> Vec<String
 }
 
 /// The hint line under the pane.
-pub fn hint_text(tab: Tab) -> &'static str {
-    match tab {
-        Tab::Review => "enter open  h l tabs  s seen  b back  d done  esc close",
+pub fn hint_text(tab: Tab, form: bool) -> &'static str {
+    match (tab, form) {
+        (Tab::Review, true) => "ctrl+s send  tab next  esc cancel",
+        (Tab::Review, false) => "enter open  h l tabs  s seen  b back  d done  esc close",
         _ => "enter open  h l tabs  esc close",
     }
+}
+
+/// `text` cut to `width` cells with an ellipsis, without padding.
+pub(crate) fn fit(text: &str, width: usize) -> String {
+    cell(text, width).trim_end().to_string()
+}
+
+/// `facts` cut to `width` cells with their ` · ` separators: the first that doesn't fit is cut
+/// with an ellipsis and the rest are left out.
+pub(crate) fn fit_facts(facts: Vec<Fact>, width: usize) -> Vec<Fact> {
+    let mut left = width;
+    let mut out = Vec::new();
+    for (i, mut fact) in facts.into_iter().enumerate() {
+        let sep = if i == 0 { 0 } else { 3 };
+        let need = UnicodeWidthStr::width(fact.text.as_str());
+        if left < sep + 2 {
+            break;
+        }
+        left -= sep;
+        if need <= left {
+            left -= need;
+            out.push(fact);
+        } else {
+            fact.text = fit(&fact.text, left);
+            out.push(fact);
+            break;
+        }
+    }
+    out
 }
 
 /// The keys the open drawer takes: `h` and `l` (and the arrows) between tabs, else the tab's own.
 /// Esc, `q` and Backspace are the caller's.
 pub fn key(layers: &Layers, tab: Tab, key: &KeyEvent) -> bool {
-    if tab == Tab::Review && layers.queue.modal_open() {
+    if tab == Tab::Review && layers.queue.form_open() {
         return layers.queue.key(key);
     }
     if key.modifiers.is_empty() {
@@ -124,7 +156,10 @@ fn DrawerBody(layers: Signal<Option<Layers>>) -> View {
             )
         })
     };
-    let hint = derived(move || hint_text(TABS[tab.get().min(2)]));
+    let hint = {
+        let layers = layers.clone();
+        derived(move || hint_text(TABS[tab.get().min(2)], layers.queue.answering_now()))
+    };
     let handle = state(Some(layers));
     view! {
         box {
@@ -137,7 +172,7 @@ fn DrawerBody(layers: Signal<Option<Layers>>) -> View {
                     style: grow(),
                     match tab.get() {
                         0 => { handle.get().expect("set").inbox.pane() },
-                        1 => { handle.get().expect("set").queue.view() },
+                        1 => { handle.get().expect("set").queue.pane() },
                         _ => { handle.get().expect("set").notices.pane() },
                     },
                     text(hint.get()) { style: faint() },
@@ -153,7 +188,7 @@ pub(crate) fn faint() -> Style {
     style
 }
 
-fn indented() -> Style {
+pub(crate) fn indented() -> Style {
     let mut style = Style::new();
     style.flex_direction(FlexDirection::Row);
     style.width(Length::Percent(100.0));
@@ -162,7 +197,7 @@ fn indented() -> Style {
     style
 }
 
-fn line() -> Style {
+pub(crate) fn line() -> Style {
     let mut style = Style::new();
     style.flex_direction(FlexDirection::Row);
     style.width(Length::Percent(100.0));

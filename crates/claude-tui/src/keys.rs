@@ -275,16 +275,29 @@ pub const KEYS: &[KeyDef] = &[
     place("Questions", "h  l", "the drawer's other tabs"),
     place("Questions", "enter", "show its session"),
     place("Questions", "esc  q", "close the drawer"),
-    place("Review queue", "j  k", "next or previous item"),
+    place("Review queue", "j  k", "next or previous row"),
+    place("Review queue", "h  l", "the drawer's other tabs"),
     place(
         "Review queue",
-        "h  l",
-        "the drawer's other tabs (1 2 3: unseen, open, history)",
+        "enter",
+        "open or close the item, or open a link",
     ),
-    place("Review queue", "enter", "open the item"),
-    place("Review queue", "s  b", "mark seen, or send to the back"),
+    place(
+        "Review queue",
+        "s  b",
+        "mark seen, or send to the back (on any row of the item)",
+    ),
     place("Review queue", "d", "mark an open action done"),
-    place("Review queue", "a", "answer a decision"),
+    place(
+        "Review queue",
+        "a",
+        "answer a decision (ctrl+s sends, esc leaves the form)",
+    ),
+    place(
+        "Review queue",
+        "n",
+        "start a session where a decision can't be answered",
+    ),
     place("Review queue", "esc  q", "close the drawer"),
     place("Notifications", "j  k", "next or previous (newest first)"),
     place("Notifications", "h  l", "the drawer's other tabs"),
@@ -491,7 +504,7 @@ fn element_key(app: &App, key: &mut KeyEvent, overlay: Overlay, view: FullView) 
                     key.code,
                     KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace
                 )
-                && !(tab == Tab::Review && layers.queue.modal_open());
+                && !(tab == Tab::Review && layers.queue.form_open());
             if back {
                 key.prevent_default();
                 layers.close_overlay();

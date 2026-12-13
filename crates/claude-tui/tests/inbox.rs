@@ -157,10 +157,14 @@ async fn the_drawer_shows_each_tab_at_80_and_160_columns() {
         wait_for(&mut h, "alpha").await;
         h.type_text("A");
         wait_for(&mut h, "Colour: Which colour").await;
-        for (key, needle) in [("A", "Questions 1"), ("l", "Unseen 0"), ("l", "Heads up")] {
+        for (key, needle) in [
+            ("A", "Questions 1"),
+            ("l", "Nothing to review"),
+            ("l", "Heads up"),
+        ] {
             if key == "A" {
                 eprintln!("--- {width} columns, Questions");
-            } else if needle == "Unseen 0" {
+            } else if needle == "Nothing to review" {
                 eprintln!("--- {width} columns, Review");
             } else {
                 eprintln!("--- {width} columns, Notifications");

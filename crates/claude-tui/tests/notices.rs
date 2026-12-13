@@ -115,7 +115,7 @@ async fn a_review_notification_opens_the_queue_on_its_item() {
     wait_for(&mut h, "first line", true).await;
     let screen = h.screen();
     eprintln!("{screen}");
-    assert!(screen.contains("Unseen 1"), "{screen}");
+    assert!(screen.contains("Review 1"), "{screen}");
     assert!(screen.contains("Build is red"), "{screen}");
     assert!(screen.contains("s seen"), "{screen}");
 }
