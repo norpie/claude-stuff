@@ -25,6 +25,7 @@ element; an open question is answered in a modal opened with Enter or `a` on its
 6. **`lockview` (the user, 12-13).** The design reserves a place for the locks and landings view; `lockview`
    fills it later in both clients.
 7. **No protocol changes** (the lead's default): the redesign reads what the hub already sends.
+8. **After an answer (the user, 12-13).** The prompt box keeps the keys in normal mode, as stage 6 built it.
 
 ## Stages
 
