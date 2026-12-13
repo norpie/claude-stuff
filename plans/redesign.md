@@ -38,9 +38,9 @@ Order and files from `docs/tui-design.md` § Stages 2–6: stage 2 alone, then 3
    - [x] the user's look (18:16, "looks good, go ahead")
 2. **Global keys and the palette** (done 18:53). Brief `briefs/done/redesign-keys.md`. A key layer with global, view and element scopes; the palette.
 3. **Answering in place** (in progress). Brief `briefs/redesign-answer.md`. The open question's options in the transcript take the keys; the modal goes.
-4. **Starting a session as an overlay** (in progress). Brief `briefs/redesign-start.md`.
+4. **Starting a session as an overlay** (done 19:20). Brief `briefs/done/redesign-start.md`.
 5. **Notices and the queue as overlays** (in progress; its Review card after 3). Brief `briefs/redesign-drawer.md`.
-6. **One look.** The style sheet applied to every view.
+6. **One look.** The style sheet applied to every view. Also: the start modal's width as the screen less 4 (fixed 76 now), the Start rows of the Keys help (`keys.rs`).
 
 ## Left open
 
@@ -61,3 +61,10 @@ Order and files from `docs/tui-design.md` § Stages 2–6: stage 2 alone, then 3
   shown earlier leaves the other's transcript up about 30 s (repro in the brief; unchecked on main). The first
   land was refused by an orphaned `tmux-autoreload` from the worker's tmux test (second time today); later briefs
   say to run tmux with `-f /dev/null` on an own `-L` socket. Stages 3, 4 and 5 started.
+- 2026-12-13 19:20 Stage 4 landed (f89dcd2): New session is a centred modal over any view (`n`, the palette,
+  `n` on a project at its folder); steps machine, root, folders, form, New folder as a step; Esc back then
+  closed; a start closes it and goes home to the `starting` row. The worker's call, open to the user: parity's
+  start progress and worded reasons are seen by reopening the modal (`n`); the row has the word, a failure
+  toasts. Starts are now followed with the modal closed, so End + new's session opens when ready (new). 535/535
+  in claude-tui. Not seen in a real terminal. Four `tmux-autoreload` processes left by 12-08 test runs in `/tmp`
+  stopped.
