@@ -635,6 +635,14 @@ impl Sessions {
             .cloned()
     }
 
+    /// How a question that is no longer open ended.
+    pub fn settled(&self, hub_id: &str, session_id: &str, question_id: &str) -> Option<Settled> {
+        self.session(hub_id, session_id)?
+            .settled
+            .get(question_id)
+            .cloned()
+    }
+
     /// Notes an answer about to be sent; the hub's `AnswerResult` replaces the note.
     pub fn answering(&mut self, hub_id: &str, session_id: &str, question_id: &str) {
         if let Some(s) = self.session_mut(hub_id, session_id) {

@@ -428,9 +428,6 @@ pub fn on_key(app: &App, key: &mut KeyEvent) {
         session.dialog_key(key);
         return;
     }
-    if home && session.answer_open() {
-        return;
-    }
     if overlay == Overlay::Start && layers.starter.modal_open() {
         return;
     }
@@ -595,7 +592,7 @@ fn go_home(app: &App) {
 }
 
 /// Shows the open question after the one `a` went to last (the first when there was none or it
-/// has settled), in the answer modal.
+/// has settled), with its card holding the keys.
 fn next_question(app: &App) {
     let rows = app.sessions.read(|s| s.inbox());
     if rows.is_empty() {

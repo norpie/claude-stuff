@@ -6,28 +6,26 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use claude_hub::protocol::{Action, ClientMsg, ServerMsg};
+use claude_hub::protocol::{Action, Answers, ClientMsg, Question, QuestionOutcome, ServerMsg};
 use claude_transcript::starts::Want;
-use claude_transcript::transcript::{Item, Older, QuestionState};
+use claude_transcript::transcript::{Older, Sent};
 use jiff::tz::TimeZone;
 use tuidom::Document;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::Span;
 use tuidom::style::{
-    Color, EdgeInsets, FlexDirection, FlexGap, JustifyContent, Length, Overflow, ScrollbarCharset,
-    ScrollbarShow, Style,
+    Color, EdgeInsets, FlexDirection, FlexGap, Length, Overflow, ScrollbarCharset, ScrollbarShow,
+    Style,
 };
 use tuidom_components::{
-    BarShown, Button, ButtonProps, ButtonVariant, Checkbox, CheckboxProps, ConfirmDialog,
-    ConfirmDialogProps, Fact, FactLine, FactLineProps, Hints, KeyHint, KeyHintProps, Label,
-    LabelProps, LabelTone, Modal, ModalProps, RadioGroup, RadioGroupProps, Scrollable,
-    ScrollableProps, SnakeSpinner, SnakeSpinnerProps, Spinner, SpinnerProps, StatusBar,
-    StatusBarProps, SuggestionKeys, Suggestions, SuggestionsProps, TextArea, TextAreaProps,
-    TextInput, TextInputProps, Tree, TreeNode, TreeProps, VimMode, accent_bar,
+    BarShown, ConfirmDialog, ConfirmDialogProps, Fact, FactLine, FactLineProps, Hints, KeyHint,
+    KeyHintProps, Label, LabelProps, LabelTone, SnakeSpinner, SnakeSpinnerProps, Spinner,
+    SpinnerProps, StatusBar, StatusBarProps, SuggestionKeys, Suggestions, SuggestionsProps,
+    TextArea, TextAreaProps, Tree, TreeNode, TreeProps, VimMode, accent_bar,
 };
 use tuidom_ui::{
-    Callback, NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_cleanup,
-    on_mount, state, untracked, view,
+    Callback, NodeRef, Signal, View, derived, dyn_spans, effect, node_ref, on_cleanup, on_mount,
+    state, untracked, view,
 };
 
 use crate::agents_ui;
@@ -38,6 +36,7 @@ use crate::hubs::{self, Links, SharedBoard, SharedSessions};
 use crate::images::{self, ImageSource, Mode, State as ImageState};
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
+use crate::question_ui::{QuestionCard, QuestionCardProps};
 use crate::render::{RowImage, item_images, sent_text};
 use crate::requests::Reply;
 use crate::running_ui::{Line, heading as running_heading, running_lines, scheduled_lines, strip};
@@ -47,7 +46,7 @@ use crate::slash_menu::{items_for, query_of};
 use crate::start_ui::{self, Starter};
 use crate::toasts::Toasts;
 use crate::transcript_pane::{Anchor, Pane as PaneModel, Row, opens};
-use crate::ui::{bold, centered, grow, main_column, muted, no_padding, since, state_word};
+use crate::ui::{bold, centered, grow, main_column, no_padding, since, state_word};
 
 /// The tree's id for the session's own conversation.
 const MAIN: &str = "main";
@@ -84,15 +83,17 @@ pub enum Pane {
 /// The session and agent the viewport was last fed with.
 type Fed = (Target, Option<String>);
 
-/// The answer form's question.
-#[derive(Debug, Clone)]
-struct Panel {
-    target: Target,
-    question_id: String,
-}
-
 /// A question's form is kept per hub, session and question.
 type FormKey = (String, String, String);
+
+/// The question the card shows: the shown session's oldest open one, whichever conversation
+/// asked it. Compared whole, questions included, so a change under the same key shows.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct CardQ {
+    key: FormKey,
+    questions: Vec<Question>,
+    asker: String,
+}
 
 /// What a `y` would do, asked in the confirmation dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,17 +163,22 @@ pub struct Session {
     /// Bumped after each change to the pane, so the footer redraws.
     paint: Signal<u64>,
     painted: Arc<AtomicU64>,
-    panel: Arc<Mutex<Option<Panel>>>,
-    /// The answer modal is shown while `answer_open`, for the form `answer_key` names.
-    answer_open: Signal<bool>,
-    answer_key: Signal<Option<FormKey>>,
+    /// The question the card shows in the prompt box's place, if any.
+    card: Signal<Option<CardQ>>,
+    /// The card's wrapper, and whether the keyboard is under it.
+    card_wrap: NodeRef,
+    card_focused: Signal<bool>,
+    /// The next card to mount takes the keyboard.
+    want_card: Arc<Mutex<bool>>,
     /// Why the answer wasn't sent, from this client's side.
     answer_error: Signal<String>,
     forms: Arc<Mutex<BTreeMap<FormKey, AnswerForm>>>,
+    /// How the card's question ended elsewhere, shown in the footer for a few seconds.
+    note: Signal<String>,
+    /// The middle column's height, to cap the card.
+    column_height: Signal<u16>,
     /// An item to select once the open conversation has it (from the inbox).
     pending_select: Arc<Mutex<Option<String>>>,
-    /// Open the answer modal once the pending selection lands.
-    pending_answer: Arc<Mutex<bool>>,
     pub prompt: PromptBox,
     toasts: Toasts,
     /// What the confirmation dialog asks; it is shown while `confirm_open`.
@@ -228,14 +234,21 @@ impl Session {
             fed: Arc::new(Mutex::new(None)),
             paint: state(0),
             painted: Arc::new(AtomicU64::new(0)),
-            panel: Arc::new(Mutex::new(None)),
-            answer_open: state(false),
-            answer_key: state(None),
+            card: state(None),
+            card_wrap: node_ref(),
+            card_focused: state(false),
+            want_card: Arc::new(Mutex::new(false)),
             answer_error: state(String::new()),
             forms: Arc::new(Mutex::new(BTreeMap::new())),
+            note: state(String::new()),
+            column_height: state(0),
             pending_select: Arc::new(Mutex::new(None)),
-            pending_answer: Arc::new(Mutex::new(false)),
         };
+        let cards = session.clone();
+        effect(move || {
+            let next = cards.card_question();
+            untracked(|| cards.set_card(next));
+        });
         if let Some(doc) = doc {
             let mode = session.mode;
             let handle = doc.on_terminal_info(move |ev| mode.set(image_mode(Some(&ev.info))));
@@ -362,7 +375,7 @@ impl Session {
         );
     }
 
-    /// Opens a session on a question and its answer modal.
+    /// Opens a session on a question, with the keyboard on its card.
     pub fn answer_question(
         &self,
         hub_id: &str,
@@ -387,15 +400,13 @@ impl Session {
         select: Option<String>,
         answer: bool,
     ) {
-        self.close_panel();
         *self
             .pending_select
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = select;
-        *self
-            .pending_answer
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = answer;
+        if answer {
+            self.want_card_keys();
+        }
         self.agent.set(agent);
         self.agent_node.set(None);
         self.agents_open.set(HashSet::new());
@@ -455,15 +466,101 @@ impl Session {
         self.focus_pane(Pane::List);
     }
 
-    fn close_panel(&self) {
-        *self.panel.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.answer_open.set(false);
-        self.answer_key.set(None);
+    /// The shown session's oldest open question, whichever conversation asked it.
+    fn card_question(&self) -> Option<CardQ> {
+        self.sessions.revision().get();
+        let target = self.open.get()?;
+        self.sessions.read(|s| {
+            let row = s
+                .inbox()
+                .into_iter()
+                .find(|r| r.hub_id == target.hub_id && r.session_id == target.session_id)?;
+            let open = s.open_question(&row.hub_id, &row.session_id, &row.question_id)?;
+            Some(CardQ {
+                key: (row.hub_id, row.session_id, row.question_id),
+                questions: open.questions.clone(),
+                asker: if row.agent_id.is_some() {
+                    row.agent_type
+                } else {
+                    String::new()
+                },
+            })
+        })
     }
 
-    /// The answer modal is showing.
-    pub fn answer_open(&self) -> bool {
-        untracked(|| self.answer_open.get())
+    /// Shows `next` as the card, when it differs from what shows.
+    fn set_card(&self, next: Option<CardQ>) {
+        let before = self.card.get();
+        if before == next {
+            return;
+        }
+        let before_key = before.as_ref().map(|c| c.key.clone());
+        let next_key = next.as_ref().map(|c| c.key.clone());
+        if before_key != next_key {
+            self.answer_error.set(String::new());
+            match &next_key {
+                Some(_) => {
+                    if self.prompt.focused.get() || self.prompt.has_focus() {
+                        *self.want_card.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                    }
+                    self.prompt.focused.set(false);
+                }
+                None => self.card_focused.set(false),
+            }
+            if let Some(key) = before_key {
+                self.note_settled(&key);
+            }
+        }
+        self.card.set(next);
+    }
+
+    /// When a question ended on another device, or without an answer, says how in the footer.
+    fn note_settled(&self, key: &FormKey) {
+        if untracked(|| self.open.get()).is_none_or(|t| t.hub_id != key.0 || t.session_id != key.1)
+        {
+            return;
+        }
+        let (sent, settled) = self.sessions.read(|s| {
+            (
+                s.sent(&key.0, &key.1, &key.2),
+                s.settled(&key.0, &key.1, &key.2),
+            )
+        });
+        if matches!(sent, Some(Sent::Sending | Sent::Accepted)) {
+            return;
+        }
+        let Some(settled) = settled else {
+            return;
+        };
+        let text = match settled.outcome {
+            QuestionOutcome::AnsweredInTerminal => "Answered in terminal".to_string(),
+            QuestionOutcome::Answered => match settled.by {
+                Some(by) => format!("Answered from {by}"),
+                None => "Answered".to_string(),
+            },
+            QuestionOutcome::Aborted => "Dismissed".to_string(),
+            QuestionOutcome::Gone => "Withdrawn".to_string(),
+        };
+        self.note.set(text.clone());
+        let note = self.note;
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            if untracked(|| note.get()) == text {
+                note.set(String::new());
+            }
+        });
+    }
+
+    /// Gives the card the keyboard: now when it is on screen, else when it mounts.
+    fn want_card_keys(&self) {
+        let mounted = self.card_wrap.node().is_some() && untracked(|| self.card.get()).is_some();
+        if mounted
+            && let (Some(doc), Some(node)) = (self.card_wrap.document(), self.card_wrap.node())
+            && nav::focus_in(&doc, node)
+        {
+            return;
+        }
+        *self.want_card.lock().unwrap_or_else(|e| e.into_inner()) = true;
     }
 
     fn repaint(&self) {
@@ -551,19 +648,8 @@ impl Session {
         self.rows.set(rows);
         self.selected.set(selected);
         self.keep_place(place);
-        self.sync_panel(&target);
         self.ask_older(&target, agent.as_deref(), false, false);
         self.repaint();
-        let answer = leave
-            && std::mem::take(
-                &mut *self
-                    .pending_answer
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()),
-            );
-        if answer {
-            self.open_panel();
-        }
     }
 
     /// Lays the pane out for `mode`, keeping the place the view was at.
@@ -671,109 +757,10 @@ impl Session {
         self.repaint();
     }
 
-    /// Closes the answer modal when its question is no longer open, and keeps the question on
-    /// screen while it is.
-    fn sync_panel(&self, target: &Target) {
-        let question = {
-            let panel = self.panel.lock().unwrap_or_else(|e| e.into_inner());
-            panel
-                .as_ref()
-                .filter(|p| p.target == *target)
-                .map(|p| p.question_id.clone())
-        };
-        let Some(question_id) = question else {
-            return;
-        };
-        let open = self.sessions.read(|s| {
-            s.open_question(&target.hub_id, &target.session_id, &question_id)
-                .is_some()
-        });
-        if !open {
-            self.close_panel();
-            return;
-        }
-        let height = usize::from(untracked(|| self.size.get()).1).max(1);
-        let offset = self.current_offset();
-        let to = {
-            let pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
-            (pane.selected_id() == Some(question_id.as_str()))
-                .then(|| pane.reveal_selected(offset, height))
-        };
-        if let Some(to) = to
-            && to != offset
-        {
-            self.scroll_to(to);
-        }
-    }
-
-    /// Opens the answer modal on the selected item when it is an open question.
-    fn open_panel(&self) -> bool {
-        let Some(target) = untracked(|| self.open.get()) else {
-            return false;
-        };
-        let selected = self
-            .pane
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .selected_item()
-            .cloned();
-        let Some(Item::Question {
-            id,
-            questions,
-            state: QuestionState::Open,
-            ..
-        }) = selected
-        else {
-            return false;
-        };
-        self.forms
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry((target.hub_id.clone(), target.session_id.clone(), id.clone()))
-            .or_insert_with(|| AnswerForm::new(&questions));
-        let key = (target.hub_id.clone(), target.session_id.clone(), id.clone());
-        *self.panel.lock().unwrap_or_else(|e| e.into_inner()) = Some(Panel {
-            target,
-            question_id: id,
-        });
+    /// Sends the card's answers for `key`, unless the hub can't take them.
+    fn send_answers(&self, key: &FormKey, answers: Answers) {
         self.answer_error.set(String::new());
-        self.answer_key.set(Some(key));
-        self.answer_open.set(true);
-        self.repaint();
-        true
-    }
-
-    fn panel_form_key(panel: &Panel) -> FormKey {
-        (
-            panel.target.hub_id.clone(),
-            panel.target.session_id.clone(),
-            panel.question_id.clone(),
-        )
-    }
-
-    /// Sends the form's answers, unless the hub can't take them or the form isn't complete.
-    fn send_answer(&self) {
-        let Some(panel) = self.panel.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
-            return;
-        };
-        self.answer_error.set(String::new());
-        let form_key = Self::panel_form_key(&panel);
-        let answers = self
-            .forms
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&form_key)
-            .map(AnswerForm::answers);
-        let answers = match answers {
-            Some(Ok(a)) => a,
-            Some(Err(e)) => return self.answer_error.set(e),
-            None => return,
-        };
-        let (hub, session, question) = (
-            panel.target.hub_id.as_str(),
-            panel.target.session_id.as_str(),
-            panel.question_id.as_str(),
-        );
+        let (hub, session, question) = (key.0.as_str(), key.1.as_str(), key.2.as_str());
         if let Err(reason) = self.sessions.read(|s| s.can_send(hub, session, None)) {
             return self.answer_error.set(reason.to_string());
         }
@@ -799,225 +786,65 @@ impl Session {
         }
     }
 
-    fn edit_form(&self, key: &FormKey, edit: impl FnOnce(&mut AnswerForm)) {
-        if let Some(form) = self
+    /// The card for `c`, with the form kept for its question.
+    fn card_view(&self, c: &CardQ) -> View {
+        let grab = std::mem::take(&mut *self.want_card.lock().unwrap_or_else(|e| e.into_inner()));
+        let form = self
             .forms
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get_mut(key)
-        {
-            edit(form);
-        }
-    }
-
-    /// The modal's title: the first question's header.
-    fn answer_title(&self) -> String {
-        let Some(key) = self.answer_key.get() else {
-            return String::new();
-        };
-        let forms = self.forms.lock().unwrap_or_else(|e| e.into_inner());
-        forms
-            .get(&key)
-            .and_then(|f| f.questions().first())
-            .map(|q| q.header.clone())
-            .filter(|h| !h.is_empty())
-            .unwrap_or_else(|| "Answer".to_string())
-    }
-
-    /// One question's fields, built when the modal opens from what the form holds. Each field's
-    /// signal writes back to the form, which outlives the modal.
-    fn question_fields(&self, key: &FormKey, form: &AnswerForm, qi: usize) -> View {
-        let q = &form.questions()[qi];
-        let n = q.options.len();
-        let other_on = state(form.other_on(qi));
-        let other_text = state(form.other_text(qi).to_string());
-        {
-            let this = self.clone();
-            let key = key.clone();
-            effect(move || {
-                let text = other_text.get();
-                this.edit_form(&key, |f| f.set_other_text(qi, &text));
-            });
-        }
-        let multi = q.multi_select;
-        // With one question its header is the modal's title already.
-        let shown_header = if form.questions().len() == 1 {
-            String::new()
-        } else {
-            q.header.clone()
-        };
-        let (header, question) = (state(shown_header), state(q.question.clone()));
-        let labels: Vec<String> = q.options.iter().map(option_text).collect();
-        let mut radio = labels.clone();
-        radio.push("Other".to_string());
-        let radio = state(radio);
-        let ons: Vec<Signal<bool>> = (0..n).map(|oi| state(form.is_picked(qi, oi))).collect();
-        let labels = state(
-            labels
-                .into_iter()
-                .zip(ons.iter().copied())
-                .collect::<Vec<_>>(),
-        );
-        for (oi, on) in ons.iter().copied().enumerate() {
-            let this = self.clone();
-            let key = key.clone();
-            effect(move || {
-                let on = on.get();
-                this.edit_form(&key, |f| f.set_picked(qi, oi, on));
-            });
-        }
-        let start = if form.other_on(qi) {
-            n
-        } else {
-            (0..n)
-                .find(|&oi| form.is_picked(qi, oi))
-                .unwrap_or(usize::MAX)
-        };
-        let selected = state(start);
-        let preview_rows: Vec<(String, Style)> = q
-            .options
-            .iter()
-            .filter_map(|o| {
-                let preview = o.preview.as_deref().filter(|p| !p.is_empty())?;
-                let head = std::iter::once((o.label.clone(), bold()));
-                Some(head.chain(preview.lines().map(|l| (l.to_string(), muted()))))
-            })
-            .flatten()
-            .collect();
-        let preview_rows = state(preview_rows);
-        {
-            let this = self.clone();
-            let key = key.clone();
-            effect(move || {
-                if multi {
-                    let on = other_on.get();
-                    this.edit_form(&key, |f| f.set_other_on(qi, on));
-                    return;
-                }
-                let at = selected.get();
-                if at < n {
-                    this.edit_form(&key, |f| f.pick_one(qi, at));
-                } else if at == n {
-                    this.edit_form(&key, |f| f.set_other_on(qi, true));
-                }
-                other_on.set(at == n);
-            });
-        }
-        view! {
-            box {
-                style: answer_style(),
-                if !header.get().is_empty() {
-                    Label { text: header.get(), style: bold() }
-                },
-                Label { text: question.get(), style: wrapping() },
-                if multi {
-                    Label { text: "Choose any".to_string(), tone: LabelTone::Muted },
-                    each oi, (label, on) in labels.get() key = oi {
-                        Checkbox { checked: on, label: label.clone() }
-                    },
-                    Checkbox { checked: other_on, label: "Other".to_string() },
-                },
-                if !multi {
-                    RadioGroup { options: radio.get(), selected: selected },
-                },
-                if other_on.get() {
-                    TextInput { value: other_text, placeholder: "Other answer".to_string() }
-                },
-                if !preview_rows.get().is_empty() {
-                    box {
-                        style: preview_style(),
-                        each i, (text, style) in preview_rows.get() key = i {
-                            Label { text: text.clone(), style: style.clone() }
-                        }
-                    },
-                },
-            }
-        }
-    }
-
-    /// The form's fields and its send button.
-    fn answer_body(&self) -> View {
-        let Some(key) = untracked(|| self.answer_key.get()) else {
-            return view! { box {} };
-        };
-        let Some(form) = self
-            .forms
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&key)
+            .get(&c.key)
             .cloned()
-        else {
-            return view! { box {} };
-        };
-        let indexes = state((0..form.questions().len()).collect::<Vec<_>>());
-        let error = self.answer_error;
-        let sent = {
+            .unwrap_or_else(|| AnswerForm::new(&c.questions));
+        let keep = {
             let this = self.clone();
-            let key = key.clone();
-            derived(move || {
-                this.sessions.revision().get();
-                this.sessions
-                    .read(|s| s.sent(&key.0, &key.1, &key.2))
-                    .map(|sent| sent_text(&sent))
-                    .unwrap_or_default()
+            let key = c.key.clone();
+            Callback::new(move |form: AnswerForm| {
+                this.forms
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key.clone(), form);
             })
         };
-        let sender = self.clone();
-        // Reached through a `Copy` handle, since the `each` body is rebuilt from an `FnMut` closure.
-        let fields = state({
+        let send = {
             let this = self.clone();
-            let key = key.clone();
-            let form = form.clone();
-            Some((this.clone(), key.clone(), form.clone()))
-        });
-        let wrapper = node_ref();
-        on_mount(move || {
-            if let (Some(doc), Some(node)) = (wrapper.document(), wrapper.node()) {
-                nav::focus_in(&doc, node);
-            }
-        });
-        let closer = self.clone();
+            let key = c.key.clone();
+            Callback::new(move |answers: Answers| this.send_answers(&key, answers))
+        };
+        let note = {
+            let this = self.clone();
+            let key = c.key.clone();
+            derived(move || {
+                let error = this.answer_error.get();
+                if !error.is_empty() {
+                    return (error, true);
+                }
+                this.sessions.revision().get();
+                match this.sessions.read(|s| s.sent(&key.0, &key.1, &key.2)) {
+                    Some(sent) => (sent_text(&sent), matches!(sent, Sent::Refused { .. })),
+                    None => (String::new(), false),
+                }
+            })
+        };
+        let column = self.column_height;
+        let asker = c.asker.clone();
+        let card_wrap = self.card_wrap;
+        let focused = self.card_focused;
         view! {
             box {
-                style: answer_body_style(),
-                Scrollable {
-                    style: answer_scroll(),
-                    box {
-                        ref: wrapper,
-                        style: answer_style(),
-                        each _, qi in indexes.get() key = qi {
-                            { {
-                                let (this, key, form) = fields.get().expect("the form is set");
-                                this.question_fields(&key, &form, qi)
-                            } }
-                        },
-                    },
-                },
-                if !error.get().is_empty() {
-                    Label { text: error.get(), style: destructive() }
-                },
-                if !sent.get().is_empty() {
-                    Label { text: sent.get(), tone: LabelTone::Muted }
-                },
-                box {
-                    style: actions_row(),
-                    box {
-                        style: hints_row(),
-                        KeyHint { key: "enter".to_string(), label: "send".to_string() },
-                        KeyHint { key: "esc".to_string(), label: "close".to_string() },
-                    },
-                    box {
-                        style: hints_row(),
-                        Button {
-                            label: "Cancel".to_string(),
-                            variant: ButtonVariant::Secondary,
-                            on_press: move |_| closer.close_panel(),
-                        },
-                        Button {
-                            label: "Send answer".to_string(),
-                            on_press: move |_| sender.send_answer(),
-                        },
-                    },
+                ref: card_wrap,
+                style: panel_area(),
+                on_focus: move |_| focused.set(true),
+                on_blur: move |_| focused.set(false),
+                QuestionCard {
+                    form: form.clone(),
+                    on_change: keep.clone(),
+                    on_send: send.clone(),
+                    asker: asker.clone(),
+                    note: note.get().0,
+                    note_error: note.get().1,
+                    grab: grab,
+                    max_rows: (column.get() / 2).max(8),
                 },
             }
         }
@@ -1306,6 +1133,10 @@ impl Session {
             facts.push(Fact::new(format!("{queued} queued")));
         }
         facts.push(Fact::new(self.older_text()));
+        let note = self.note.get();
+        if !note.is_empty() {
+            facts.push(Fact::new(note));
+        }
         facts
     }
 
@@ -1442,6 +1273,9 @@ impl Session {
         ) {
             return false;
         }
+        if untracked(|| self.card_focused.get()) {
+            return self.card_key(key);
+        }
         key.prevent_default();
         let pane = self.focus.get();
         if self
@@ -1488,6 +1322,24 @@ impl Session {
         true
     }
 
+    /// Keys the card left alone: Esc, Backspace and `h` go back to the list, `l` to the agents
+    /// when they show beside. Everything else is for the session and global keys.
+    fn card_key(&self, key: &mut KeyEvent) -> bool {
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return false;
+        }
+        match key.code {
+            KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('h') => self.focus_list(),
+            KeyCode::Char('l') if untracked(|| self.wide()) => self.focus_pane(Pane::Tree),
+            _ => return false,
+        }
+        key.prevent_default();
+        true
+    }
+
     /// Keys while the prompt box has the keyboard. True when it took the key (or the input will).
     pub fn prompt_key(&self, key: &mut KeyEvent) -> bool {
         if !self.prompt.has_focus() {
@@ -1529,7 +1381,12 @@ impl Session {
     }
 
     pub fn focus_prompt(&self) {
-        if untracked(|| self.open.get()).is_some() {
+        if untracked(|| self.open.get()).is_none() {
+            return;
+        }
+        if untracked(|| self.card.get()).is_some() {
+            self.want_card_keys();
+        } else {
             self.prompt.focus();
         }
     }
@@ -1716,7 +1573,6 @@ impl Session {
                 self.move_view(|p, _, _| p.first(), Follow::Leave)
             }
             KeyCode::Char('G') | KeyCode::End => self.move_view(|p, _, h| p.last(h), Follow::Join),
-            KeyCode::Enter if self.open_panel() => {}
             KeyCode::Enter if self.open_conversation() => {}
             KeyCode::Enter | KeyCode::Char(' ') => self.toggle_selected(),
             KeyCode::Char('v') => self.open_images(),
@@ -1846,18 +1702,12 @@ impl Session {
         let rows = self.rows;
         let following = self.following;
         let selected = self.selected;
-        let answer_title = {
-            let this = this.clone();
-            derived(move || this.answer_title())
-        };
-        let answer_open = self.answer_open;
-        let answer_key = self.answer_key;
+        let card = self.card;
+        let column_height = self.column_height;
         let answer_host = state({
             let this = this.clone();
             Some(this.clone())
         });
-        let answer_closer = this.clone();
-        let answer_submitter = this.clone();
         let focus = self.focus;
         let box_focused = self.prompt.focused;
         let vim_mode = self.prompt.vim_mode;
@@ -2100,6 +1950,7 @@ impl Session {
             view! {
                 box {
                     style: session_column(),
+                    on_size_change: move |ev| column_height.set(ev.height),
                     box {
                         ref: transcript_ref,
                         focusable: true,
@@ -2114,6 +1965,10 @@ impl Session {
                     box {
                         style: panel_wrap(),
                         on_size_change: move |ev| main_width.set(ev.width),
+                        each _, c in card.get().into_iter().collect::<Vec<_>>() key = c.key.clone() {
+                            { answer_host.get().expect("the screen handle is set").card_view(&c) }
+                        },
+                        if card.get().is_none() {
                         box {
                             ref: prompt_wrap,
                             style: panel_area(),
@@ -2169,6 +2024,7 @@ impl Session {
                                 on_dismiss: move |()| dismissed.set(Some(text.get())),
                             },
                         },
+                        },
                         StatusBar {
                             left: view! { FactLine { facts: place.get() } },
                             left_min: footer_min.get(),
@@ -2199,17 +2055,6 @@ impl Session {
                 },
                 if right_beside.get() {
                     { right() },
-                },
-                Modal {
-                    open: answer_open,
-                    title: answer_title.get(),
-                    style: answer_panel(),
-                    on_dismiss: move |_| answer_closer.close_panel(),
-                    on_submit: move |_| answer_submitter.send_answer(),
-                    match answer_key.get() {
-                        Some(_) => { answer_host.get().expect("the screen handle is set").answer_body() },
-                        None => { fragment(Vec::new()) },
-                    },
                 },
                 ConfirmDialog {
                     open: confirm_open,
@@ -2766,48 +2611,9 @@ fn lines_area() -> Style {
     style
 }
 
-fn answer_panel() -> Style {
-    let mut style = Style::new();
-    style.width(Length::Cells(70));
-    style.min_height(Length::Cells(0));
-    style
-}
-
-fn answer_body_style() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(tuidom::style::FlexDirection::Column);
-    style.min_height(Length::Cells(0));
-    style
-}
-
-fn answer_scroll() -> Style {
-    let mut style = Style::new();
-    style.min_height(Length::Cells(0));
-    style
-}
-
-fn answer_style() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(tuidom::style::FlexDirection::Column);
-    style
-}
-
-fn preview_style() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(tuidom::style::FlexDirection::Column);
-    style.padding(EdgeInsets::new(0, 0, 0, 2));
-    style
-}
-
 fn wrapping() -> Style {
     let mut style = Style::new();
     style.text_wrap(tuidom::style::TextWrap::Wrap);
-    style
-}
-
-fn destructive() -> Style {
-    let mut style = Style::new();
-    style.color(Color::var("--destructive"));
     style
 }
 
@@ -2873,14 +2679,6 @@ fn older_words(older: &Older) -> String {
             };
             format!("Earlier messages can't be loaded: {why} · r to try again")
         }
-    }
-}
-
-/// An option's row text: its label, then its description.
-fn option_text(option: &claude_hub::protocol::QuestionOption) -> String {
-    match option.description.as_deref().filter(|d| !d.is_empty()) {
-        Some(d) => format!("{}  {d}", option.label),
-        None => option.label.clone(),
     }
 }
 
@@ -3053,21 +2851,6 @@ fn sidebar_tree(groups_above: bool) -> Style {
     if groups_above {
         style.min_height(Length::Cells(TREE_MIN));
     }
-    style
-}
-
-fn actions_row() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style.justify_content(JustifyContent::SpaceBetween);
-    style.margin(EdgeInsets::new(1, 0, 0, 0));
-    style
-}
-
-fn hints_row() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style.gap(FlexGap::new(0, 2));
     style
 }
 
