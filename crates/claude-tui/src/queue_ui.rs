@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use claude_hub::protocol::{Answers, Question, QuestionOption, QueueKind, QueueMark};
 use claude_transcript::queue::ItemView;
 use tuidom::event::{KeyCode, KeyEvent};
-use tuidom::style::{Color, FlexDirection, Length, Style};
+
 use tuidom_components::{
     Fact, FactLine, FactLineProps, Label, LabelProps, LabelTone, List, ListProps,
 };
@@ -19,13 +19,13 @@ use tuidom_ui::{
 use unicode_width::UnicodeWidthStr;
 
 use crate::answer::AnswerForm;
-use crate::drawer_ui::{empty, faint, fit, fit_facts, indented, line};
+use crate::drawer_ui::{empty, fit, fit_facts};
 use crate::hubs::{self, Links, SharedSessions};
 use crate::inbox_ui::age_text;
 use crate::nav;
 use crate::question_ui::{QuestionCard, QuestionCardProps};
 use crate::start_ui::Starter;
-use crate::ui::muted;
+use crate::style::{destructive, faint, group, grow, indented, muted, row, warning};
 
 /// `QueueOpened` goes out at most this often (the app's rule).
 const OPENED_EVERY_MS: u64 = 60_000;
@@ -817,7 +817,7 @@ impl Queue {
             view! {
                 box {
                     ref: wrap,
-                    style: area(),
+                    style: grow(),
                     on_size_change: move |ev| width.set(ev.width),
                     List {
                         count: count.get(),
@@ -825,7 +825,7 @@ impl Queue {
                         render: render,
                         on_activate: activate,
                         row_height: 1,
-                        style: area(),
+                        style: grow(),
                     },
                 }
             }
@@ -833,7 +833,7 @@ impl Queue {
         let has_rows = derived(move || count.get() > 0);
         view! {
             box {
-                style: area(),
+                style: grow(),
                 match has_rows.get() {
                     true => { list() },
                     false => { empty("Nothing to review", "R") },
@@ -909,7 +909,7 @@ impl Queue {
         let asker = it.project_name.clone();
         view! {
             box {
-                style: card_area(),
+                style: group(),
                 on_focus: move |_| focused.set(true),
                 on_blur: move |_| focused.set(false),
                 QuestionCard {
@@ -929,26 +929,20 @@ impl Queue {
     }
 }
 
-fn colored(variable: &str) -> Style {
-    let mut style = Style::new();
-    style.color(Color::var(variable));
-    style
-}
-
 fn title_row(unseen: bool, title: String, refusal: String) -> View {
     let refusal = state(refusal);
     view! {
         box {
-            style: line(),
+            style: row(),
             if unseen {
-                text("● ") { style: colored("--warning") },
+                text("● ") { style: warning() },
             },
             if !unseen {
                 text("  "),
             },
             text(title.clone()),
             if !refusal.get().is_empty() {
-                text(refusal.get()) { style: colored("--destructive") },
+                text(refusal.get()) { style: destructive() },
             },
         }
     }
@@ -960,7 +954,7 @@ fn row_view(content: &Content) -> View {
         Content::Heading(name) => {
             let mut style = muted();
             style.bold(true);
-            view! { box { style: line(), text(name) { style: style.clone() } } }
+            view! { box { style: row(), text(name) { style: style.clone() } } }
         }
         Content::Title {
             unseen,
@@ -980,22 +974,6 @@ fn row_view(content: &Content) -> View {
             box { style: indented(), text(body.clone()) { style: faint() } }
         },
     }
-}
-
-fn area() -> Style {
-    let mut style = Style::new();
-    style.flex_grow(1.0);
-    style.flex_basis(Length::Cells(0));
-    style.min_height(Length::Cells(0));
-    style.flex_direction(FlexDirection::Column);
-    style
-}
-
-fn card_area() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.flex_direction(FlexDirection::Column);
-    style
 }
 
 #[cfg(test)]

@@ -5,65 +5,17 @@ use std::collections::BTreeSet;
 
 use claude_hub::protocol::Answers;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
-use tuidom::style::{BackgroundClip, Color, EdgeInsets, Length, Overflow, Sides, Style};
-use tuidom_components::{TextInput, TextInputProps, accent_bar};
+
+use tuidom::style::Style;
+use tuidom_components::{TextInput, TextInputProps};
 use tuidom_ui::{Callback, Signal, View, component, node_ref, on_mount, state, untracked, view};
 use unicode_width::UnicodeWidthStr;
 
 use crate::answer::{AnswerForm, Step, answer_of};
 use crate::nav;
-use crate::ui::{bold, group, muted};
-
-fn colored(variable: &str) -> Style {
-    let mut style = Style::new();
-    style.color(Color::var(variable));
-    style
-}
-
-fn faint() -> Style {
-    colored("--faint-foreground")
-}
-
-fn warning() -> Style {
-    colored("--warning")
-}
-
-fn destructive() -> Style {
-    colored("--destructive")
-}
-
-fn one_line() -> Style {
-    let mut style = Style::new();
-    style.height(Length::Cells(1));
-    style.flex_shrink(0.0);
-    style.overflow(Overflow::Clip);
-    style
-}
-
-fn card_style(max_rows: u16) -> Style {
-    let mut style = group();
-    style.max_height(if max_rows > 0 {
-        Length::Cells(max_rows)
-    } else {
-        Length::Percent(50.0)
-    });
-    style.overflow_y(Overflow::Scroll);
-    style.width(Length::Percent(100.0));
-    style.min_width(Length::Cells(0));
-    style.background(Color::var("--input"));
-    style.border(accent_bar());
-    style.border_color(Color::var("--primary"));
-    style.background_clip(BackgroundClip::PaddingBox);
-    style.padding(EdgeInsets::new(0, 1, 0, 1));
-    style
-}
-
-/// The field sits inside the card, whose own bar is enough.
-fn bare_field() -> Style {
-    let mut style = Style::new();
-    style.border(accent_bar().with_sides(Sides::new(false, false, false, false)));
-    style
-}
+use crate::style::{
+    self, accent, bare_field, bold, destructive, faint, group, muted, one_line, warning,
+};
 
 fn cells(text: &str) -> usize {
     UnicodeWidthStr::width(text)
@@ -223,7 +175,7 @@ pub fn QuestionCard(
         box {
             ref: root,
             focusable: true,
-            style: card_style(max_rows.get()),
+            style: style::card(max_rows.get()),
             on_size_change: move |ev| width.set(usize::from(ev.width)),
             on_key_press: move |ev| {
                 key_press(ev, &key_card, escapes, &on_escape, focus_card);
@@ -427,11 +379,7 @@ fn card_body(
                 }
             };
             let head = format!("{marker} {mark}{} {label}", i + 1);
-            let style = if i == hi {
-                colored("--primary")
-            } else {
-                Style::new()
-            };
+            let style = if i == hi { accent() } else { Style::new() };
             if desc.is_empty() {
                 options.push((head, style));
             } else if cells(&head) + 2 + cells(&desc) <= inner {

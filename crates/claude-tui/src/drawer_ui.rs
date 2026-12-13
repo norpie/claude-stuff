@@ -1,7 +1,7 @@
 //! The drawer on the right edge: the questions, the review queue and the notifications as three tabs.
 
 use tuidom::event::{KeyCode, KeyEvent};
-use tuidom::style::{Color, EdgeInsets, FlexDirection, Length, Style};
+use tuidom::style::Style;
 use tuidom_components::{
     Drawer, DrawerProps, Edge, Fact, FactLine, FactLineProps, Tabs, TabsProps,
 };
@@ -10,17 +10,13 @@ use tuidom_ui::{Signal, View, component, derived, effect, state, untracked, view
 use crate::overlay::{Layers, Overlay, Tab};
 use unicode_width::UnicodeWidthStr;
 
-use crate::ui::{cell, centered, group, grow, muted};
+use crate::style::{self, centered, faint, group, grow, indented, muted, row};
+use crate::ui::cell;
 
 const TABS: [Tab; 3] = [Tab::Questions, Tab::Review, Tab::Notifications];
 
 pub fn tab_index(tab: Tab) -> usize {
     TABS.iter().position(|t| *t == tab).unwrap_or(0)
-}
-
-/// The drawer is 60 cells wide, the screen less 20 when narrower.
-pub fn drawer_size(width: u16) -> u16 {
-    60.min(width.saturating_sub(20)).max(20)
 }
 
 /// The tab labels: the name and the count of what it holds.
@@ -110,7 +106,7 @@ pub fn view(layers: &Layers, width: Signal<u16>) -> View {
         Drawer {
             open: open,
             edge: Edge::Right,
-            size: drawer_size(width.get()),
+            size: style::drawer_size(width.get()),
             title: "Inbox".to_string(),
             on_dismiss: move |_| close.close_overlay(),
             DrawerBody { layers: handle },
@@ -182,29 +178,6 @@ fn DrawerBody(layers: Signal<Option<Layers>>) -> View {
     }
 }
 
-pub(crate) fn faint() -> Style {
-    let mut style = Style::new();
-    style.color(Color::var("--faint-foreground"));
-    style
-}
-
-pub(crate) fn indented() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style.width(Length::Percent(100.0));
-    style.flex_shrink(0.0);
-    style.padding(EdgeInsets::new(0, 0, 0, 2));
-    style
-}
-
-pub(crate) fn line() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style.width(Length::Percent(100.0));
-    style.flex_shrink(0.0);
-    style
-}
-
 /// One row of a list in the drawer: a title over a line of facts; a `stale` row reads muted.
 pub(crate) fn row2(title: String, facts: Vec<Fact>, stale: bool) -> View {
     let title_style = if stale { muted() } else { Style::new() };
@@ -212,7 +185,7 @@ pub(crate) fn row2(title: String, facts: Vec<Fact>, stale: bool) -> View {
         box {
             style: group(),
             box {
-                style: line(),
+                style: row(),
                 text(title.clone()) { style: title_style.clone() },
             },
             box {

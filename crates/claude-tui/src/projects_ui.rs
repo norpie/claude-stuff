@@ -4,7 +4,7 @@
 use claude_hub::protocol::{KnownProject, PastSession, ServerMsg};
 use claude_transcript::starts::Want;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
-use tuidom::style::{Length, Style};
+
 use tuidom_components::{
     Column, Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone,
     StatusBar, StatusBarProps, Table, TableProps,
@@ -20,7 +20,7 @@ use crate::nav;
 use crate::requests::Reply;
 use crate::session_ui::Session;
 use crate::start_ui::{Stage, Starter};
-use crate::ui::{bold, centered, group, grow, main_column, muted, no_padding};
+use crate::style::{bold, centered, group, grow, main_column, muted, no_padding};
 
 /// A known project with the hub it is on.
 #[derive(Debug, Clone, PartialEq)]
@@ -586,7 +586,7 @@ impl Projects {
         let handle = state(Some(this.clone()));
         view! {
             box {
-                style: area(),
+                style: grow(),
                 match at_list.get() {
                     true => { handle.get().expect("the projects handle is set").projects_table() },
                     false => { handle.get().expect("the projects handle is set").pasts_table() },
@@ -694,15 +694,6 @@ fn hints(list: bool) -> View {
             })
             .collect::<Vec<_>>(),
     )
-}
-
-fn area() -> Style {
-    let mut style = Style::new();
-    style.flex_grow(1.0);
-    style.flex_basis(Length::Cells(0));
-    style.min_height(Length::Cells(0));
-    style.flex_direction(tuidom::style::FlexDirection::Column);
-    style
 }
 
 #[cfg(test)]

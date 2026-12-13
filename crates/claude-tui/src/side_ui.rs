@@ -5,9 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use jiff::tz::TimeZone;
-use tuidom::style::{
-    Color, EdgeInsets, FlexDirection, FlexGap, JustifyContent, Length, Overflow, Style, TextWrap,
-};
+use tuidom::style::{FlexDirection, Length, Overflow, Style};
 use tuidom_components::{
     FactLine, FactLineProps, Label, LabelProps, LabelTone, List, ListProps, ProgressBar,
     ProgressBarProps, Spinner, SpinnerProps, Tone,
@@ -25,11 +23,12 @@ use crate::keys::Action;
 use crate::overlay::{FullView, Tab};
 use crate::queue_ui::review_text;
 use crate::session_ui::{Pane, Session, Target};
-use crate::ui::{bold, cell, grow, hub_text, hub_tone, muted, session_facts};
+use crate::style::{
+    self, LEFT, accent, bold, colored, destructive, group, grow, muted, row, side_column, spread,
+    warning, wrapping,
+};
+use crate::ui::{cell, hub_text, hub_tone, session_facts};
 use crate::usage_text::{self, Level};
-
-/// The left column's width, padding included.
-pub const LEFT: u16 = 30;
 
 /// The room inside the column's padding.
 const INNER: usize = LEFT as usize - 4;
@@ -153,8 +152,6 @@ pub struct Tag {
     pub width: usize,
 }
 
-const TAG_COLOURS: [&str; 3] = ["--chart-2", "--chart-3", "--chart-5"];
-
 /// A tag per machine name: the first letter in upper case; the first two letters where machines
 /// share it; the first letter and the machine's place among those where the two clash as well.
 /// The colour cycles over the sorted names.
@@ -204,7 +201,7 @@ where
         .zip(texts)
         .enumerate()
         .map(|(i, (name, text))| {
-            let colour = TAG_COLOURS[i % TAG_COLOURS.len()];
+            let colour = style::TAGS[i % style::TAGS.len()];
             (
                 name,
                 Tag {
@@ -406,10 +403,10 @@ pub fn mark_of(row: &SessionRow) -> Mark {
     }
     match row.state {
         State::Stale | State::Away | State::Ended => Mark::Ring,
-        State::Waiting => Mark::Dot("--warning"),
+        State::Waiting => Mark::Dot(style::WARNING),
         State::Busy => Mark::Spinner,
         State::Agents | State::Tasks => Mark::AgentSpinner,
-        State::Idle => Mark::Dot("--muted-foreground"),
+        State::Idle => Mark::Dot(style::MUTED_FOREGROUND),
     }
 }
 
@@ -884,7 +881,7 @@ impl Side {
                     let label = cell(&heading_text(&project, count, folded), INNER - 1);
                     view! {
                         box {
-                            style: hub_row(),
+                            style: row(),
                             on_click: move |_| click.call(i),
                             text(label.trim_end().to_string()) { style: bold() },
                         }
@@ -895,10 +892,10 @@ impl Side {
                     let failed = word.failed();
                     view! {
                         box {
-                            style: hub_row(),
+                            style: row(),
                             text("  "),
                             if failed {
-                                text("●") { style: colored("--destructive") },
+                                text("●") { style: destructive() },
                             },
                             if !failed {
                                 Spinner {},
@@ -912,7 +909,7 @@ impl Side {
                     let label = cell(&gone_heading_text(count, folded), INNER - 1);
                     view! {
                         box {
-                            style: hub_row(),
+                            style: row(),
                             on_click: move |_| click.call(i),
                             text(label.trim_end().to_string()) { style: bold() },
                         }
@@ -924,11 +921,11 @@ impl Side {
                     let (text, count) = detail_text(&text, questions, INNER - 1 - 4);
                     view! {
                         box {
-                            style: hub_row(),
+                            style: row(),
                             on_click: move |_| click.call(i),
                             text("    "),
                             text(text) { style: muted() },
-                            text(count) { style: colored("--warning") },
+                            text(count) { style: warning() },
                         }
                     }
                 }
@@ -937,17 +934,17 @@ impl Side {
                     let (busy, waiting) = (agent.busy, agent.waiting);
                     view! {
                         box {
-                            style: hub_row(),
+                            style: row(),
                             on_click: move |_| click.call(i),
                             text("    "),
                             if busy {
                                 Spinner {},
                             },
                             if !busy && waiting {
-                                text("◐") { style: colored("--primary") },
+                                text("◐") { style: accent() },
                             },
                             if !busy && !waiting {
-                                text("●") { style: colored("--muted-foreground") },
+                                text("●") { style: muted() },
                             },
                             text(format!(" {label}")) { style: muted() },
                         }
@@ -956,7 +953,7 @@ impl Side {
                 Some(Entry::MoreAgents { count, .. }) => {
                     view! {
                         box {
-                            style: hub_row(),
+                            style: row(),
                             on_click: move |_| click.call(i),
                             text(more_agents_text(count)) { style: muted() },
                         }
@@ -964,26 +961,26 @@ impl Side {
                 }
                 Some(Entry::Session { row, tag }) => {
                     let (name, tag_text) = session_text(&row, tag.as_ref());
-                    let tag_colour = tag.as_ref().map_or("--muted-foreground", |t| t.colour);
+                    let tag_colour = tag.as_ref().map_or(style::MUTED_FOREGROUND, |t| t.colour);
                     let mark = mark_of(&row);
                     let current = open_marker(&open, &row);
                     let mut label_style = Style::new();
                     label_style.bold(current);
                     if row.stale {
-                        label_style.color(Color::var("--muted-foreground"));
+                        label_style.color(style::var(style::MUTED_FOREGROUND));
                     }
                     view! {
                         box {
-                            style: hub_row(),
+                            style: style::row(),
                             on_click: move |_| click.call(i),
                             text("  "),
                             match mark {
                                 Mark::Spinner => { view! { Spinner {} } },
                                 Mark::AgentSpinner => { view! {
-                                    frames(SPINNER_FRAMES, SPINNER_INTERVAL) { style: colored("--muted-foreground") }
+                                    frames(SPINNER_FRAMES, SPINNER_INTERVAL) { style: muted() }
                                 } },
                                 Mark::Dot(var) => { view! { text("●") { style: colored(var) } } },
-                                Mark::Ring => { view! { text("○") { style: colored("--muted-foreground") } } },
+                                Mark::Ring => { view! { text("○") { style: muted() } } },
                             },
                             text(format!(" {name}")) { style: label_style.clone() },
                             text(tag_text) { style: colored(tag_colour) },
@@ -1013,16 +1010,16 @@ impl Side {
 
         view! {
             box {
-                style: column_style(),
+                style: side_column(LEFT),
                 box {
-                    style: group_style(),
+                    style: group(),
                     text("claude-tui") { style: bold() },
                     FactLine { facts: counts.get(), style: wrapping() },
                     each i, hub in hub_facts.get() key = format!("{i}:{}:{:?}", hub.first, hub.under) {
                         box {
-                            style: group_style(),
+                            style: group(),
                             box {
-                                style: hub_row(),
+                                style: row(),
                                 if let Some(tag) = hub.tag.clone() {
                                     text(format!("{} ", tag.text)) { style: colored(tag.colour) },
                                 },
@@ -1030,7 +1027,7 @@ impl Side {
                             },
                             if let Some((pad, second)) = hub.under.clone() {
                                 box {
-                                    style: hub_row(),
+                                    style: row(),
                                     text(pad.clone()),
                                     text(second.clone()) { style: muted() },
                                 },
@@ -1040,11 +1037,11 @@ impl Side {
                 },
                 if has_needs.get() {
                     box {
-                        style: group_style(),
+                        style: group(),
                         text("Needs you") { style: bold() },
                         each _, line in waiting.get() key = format!("{}|{}", line.text, line.key) {
                             box {
-                                style: spread_row(),
+                                style: spread(),
                                 on_click: move |_| clicked.set(Some(line.action)),
                                 Label { text: line.text.clone(), tone: line.tone },
                                 text(line.key) { style: muted() },
@@ -1066,10 +1063,10 @@ impl Side {
                 },
                 if has_bars.get() {
                     box {
-                        style: group_style(),
+                        style: group(),
                         each _, bar in bars.get() key = bar.key.clone() {
                             box {
-                                style: bar_row(),
+                                style: row(),
                                 text(format!("{:<5} ", bar.label)),
                                 ProgressBar {
                                     value: bar.fraction,
@@ -1082,10 +1079,10 @@ impl Side {
                     },
                 },
                 box {
-                    style: spread_row(),
+                    style: spread(),
                     on_click: move |_| clicked.set(Some(Action::Open(FullView::Locks))),
                     box {
-                        style: hub_row(),
+                        style: row(),
                         text("Locks") { style: bold() },
                         text("  not tracked yet") { style: muted() },
                     },
@@ -1131,14 +1128,6 @@ fn level_tone(level: Level) -> Tone {
     }
 }
 
-fn bar_row() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style.width(Length::Percent(100.0));
-    style.flex_shrink(0.0);
-    style
-}
-
 /// The room left of the label and the percent: 5, a space, the bar, a space, 6.
 fn bar_track() -> Style {
     let mut style = Style::new();
@@ -1147,31 +1136,9 @@ fn bar_track() -> Style {
     style
 }
 
-fn colored(var: &str) -> Style {
-    let mut style = Style::new();
-    style.color(Color::var(var));
-    style
-}
-
 /// The room for a name before a tag of `tag_width` cells and a space.
 fn name_room(tag_width: usize) -> usize {
     INNER - 1 - 4 - tag_width - 1
-}
-
-fn hub_row() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style
-}
-
-/// A row with its text at the left and a key at the right.
-fn spread_row() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style.justify_content(JustifyContent::SpaceBetween);
-    style.width(Length::Percent(100.0));
-    style.flex_shrink(0.0);
-    style
 }
 
 fn row_box() -> Style {
@@ -1179,31 +1146,6 @@ fn row_box() -> Style {
     style.flex_direction(FlexDirection::Row);
     style.width(Length::Percent(100.0));
     style.overflow(Overflow::Clip);
-    style
-}
-
-fn wrapping() -> Style {
-    let mut style = Style::new();
-    style.text_wrap(TextWrap::Wrap);
-    style
-}
-
-fn group_style() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.flex_direction(FlexDirection::Column);
-    style
-}
-
-/// The column: on `--card`, padded `1 2`, its groups a row apart.
-fn column_style() -> Style {
-    let mut style = Style::new();
-    style.width(Length::Cells(LEFT));
-    style.flex_shrink(0.0);
-    style.flex_direction(FlexDirection::Column);
-    style.background(Color::var("--card"));
-    style.padding(EdgeInsets::symmetric(2, 1));
-    style.gap(FlexGap::new(1, 0));
     style
 }
 
@@ -1584,11 +1526,11 @@ mod tests {
         );
         assert_eq!(
             mark_of(&row("h", "a", "p", State::Waiting)),
-            Mark::Dot("--warning")
+            Mark::Dot(style::WARNING)
         );
         assert_eq!(
             mark_of(&row("h", "a", "p", State::Idle)),
-            Mark::Dot("--muted-foreground")
+            Mark::Dot(style::MUTED_FOREGROUND)
         );
         assert_eq!(mark_of(&row("h", "a", "p", State::Away)), Mark::Ring);
         let mut stale = row("h", "a", "p", State::Idle);
@@ -1635,8 +1577,8 @@ mod tests {
         assert_eq!(
             tags(&["mars", "jupiter"]),
             [
-                ("jupiter".into(), "J".into(), "--chart-2"),
-                ("mars".into(), "M".into(), "--chart-3"),
+                ("jupiter".into(), "J".into(), style::CHART[1]),
+                ("mars".into(), "M".into(), style::CHART[2]),
             ]
         );
         let names: Vec<_> = tags(&["mars", "mercury"])

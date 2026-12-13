@@ -1,7 +1,7 @@
 //! The Keys and Locks full views.
 
 use tuidom::event::KeyCode;
-use tuidom::style::{Color, FlexDirection, FlexGap, FlexWrap, Length, Overflow, Style};
+use tuidom::style::{FlexDirection, Length, Overflow, Style};
 use tuidom_components::{
     KeyHint, KeyHintProps, Label, LabelProps, LabelTone, StatusBar, StatusBarProps,
 };
@@ -10,36 +10,12 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::keys;
 use crate::nav;
-use crate::ui::{bold, centered, group, main_column, no_padding};
-
-fn columns() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style.flex_wrap(FlexWrap::Wrap);
-    style.gap(FlexGap::new(1, 4));
-    style.flex_grow(1.0);
-    style.min_height(Length::Cells(0));
-    style
-}
-
-fn line() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style.width(Length::Percent(100.0));
-    style.flex_shrink(0.0);
-    style
-}
+use crate::style::{self, bold, centered, columns, group, main_column, muted, no_padding};
 
 fn key_cell(width: u16) -> Style {
     let mut style = Style::new();
     style.width(Length::Cells(width));
     style.flex_shrink(0.0);
-    style
-}
-
-fn muted() -> Style {
-    let mut style = Style::new();
-    style.color(Color::var("--muted-foreground"));
     style
 }
 
@@ -123,7 +99,7 @@ fn column((title, lines): (String, Vec<(String, String)>)) -> View {
             text(title.clone()) { style: bold() },
             each i, row in lines.clone() key = i {
                 box {
-                    style: line(),
+                    style: style::row(),
                     box {
                         style: key_cell(width),
                         text(row.0.clone()) { style: bold() },

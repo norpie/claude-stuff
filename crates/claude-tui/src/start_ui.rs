@@ -11,7 +11,7 @@ use claude_hub::protocol::{FolderListing, ServerMsg, StartOptions};
 use claude_transcript::starts::{StartState, StartView, Want};
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
-use tuidom::style::{Color, FlexDirection, FlexGap, Length, Overflow, Style, TextWrap};
+use tuidom::style::{FlexDirection, Length, Overflow, Style};
 use tuidom_components::{
     Button, ButtonProps, Combobox, ComboboxProps, FileEntry, FilePicker, FilePickerProps,
     FilePickerRef, FileSource, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, List,
@@ -28,8 +28,12 @@ use crate::hubs::{self, Links, SharedBoard, SharedSessions};
 use crate::nav;
 use crate::requests::Reply;
 use crate::session_ui::Session;
+use crate::style::{
+    MODAL, bold, destructive, form, group, grow, hints_row, muted, one_line, span_destructive,
+    span_muted, span_success, wrapping,
+};
 use crate::toasts::Toasts;
-use crate::ui::{bold, grow, muted, vim_list_keys};
+use crate::ui::vim_list_keys;
 
 /// How far into starting a session the screen is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1198,9 +1202,9 @@ impl Starter {
     fn tail_lines(&self) -> Vec<Vec<Span>> {
         self.sessions.revision().get();
         let plain = SpanStyle::default();
-        let dim = SpanStyle::default().color(Color::var("--muted-foreground"));
-        let bad = SpanStyle::default().color(Color::var("--destructive"));
-        let ok = SpanStyle::default().color(Color::var("--success"));
+        let dim = span_muted();
+        let bad = span_destructive();
+        let ok = span_success();
         let line = |text: String, style: SpanStyle| vec![Span::new(text, style)];
         let mut out: Vec<Vec<Span>> = Vec::new();
         if let Some(h) = self.hub.get() {
@@ -1380,7 +1384,7 @@ impl Starter {
         view! {
             box {
                 ref: wrap,
-                style: form_style(),
+                style: form(),
                 box {
                     style: field_style(),
                     Label { text: "Model".to_string(), tone: LabelTone::Muted },
@@ -1430,7 +1434,7 @@ impl Starter {
         view! {
             box {
                 ref: wrap,
-                style: group_style(),
+                style: group(),
                 TextInput {
                     value: name,
                     placeholder: "Folder name".to_string(),
@@ -1500,7 +1504,7 @@ impl Starter {
                         text(head.0.clone()) { style: head.1.style() }
                     },
                     box {
-                        style: area(),
+                        style: list_area(),
                         if stage.get() == Stage::Hub {
                             HubStep {},
                         },
@@ -1518,7 +1522,7 @@ impl Starter {
                         },
                     },
                     box {
-                        style: tail_style(),
+                        style: group(),
                         each _, i in tail_idx.get() key = i {
                             box {
                                 style: one_line(),
@@ -1606,28 +1610,9 @@ impl Head {
         match self {
             Head::Bold => bold(),
             Head::Dim => muted(),
-            Head::Bad => {
-                let mut style = Style::new();
-                style.color(Color::var("--destructive"));
-                style
-            }
+            Head::Bad => destructive(),
         }
     }
-}
-
-fn wrapping() -> Style {
-    let mut style = Style::new();
-    style.text_wrap(TextWrap::Wrap);
-    style
-}
-
-/// The form's controls keep their own width instead of stretching across the screen, a blank
-/// row apart.
-fn form_style() -> Style {
-    let mut style = grow();
-    style.gap(FlexGap::new(1, 0));
-    style.align_items(tuidom::style::AlignItems::FlexStart);
-    style
 }
 
 fn field_style() -> Style {
@@ -1638,16 +1623,9 @@ fn field_style() -> Style {
     style
 }
 
-fn group_style() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.flex_direction(FlexDirection::Column);
-    style
-}
-
 fn modal_style() -> Style {
     let mut style = Style::new();
-    style.width(Length::Cells(76));
+    style.width(Length::Cells(MODAL));
     style.max_height(Length::Cells(24));
     style
 }
@@ -1668,37 +1646,15 @@ fn folded() -> Style {
     style
 }
 
-fn hints_row() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style.gap(FlexGap::new(0, 2));
-    style
-}
-
-fn tail_style() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.flex_direction(tuidom::style::FlexDirection::Column);
-    style
-}
-
 fn bold_span() -> SpanStyle {
     SpanStyle::default().bold()
 }
 
-fn area() -> Style {
+fn list_area() -> Style {
     let mut style = Style::new();
     style.height(Length::Cells(12));
     style.min_height(Length::Cells(0));
     style.flex_direction(tuidom::style::FlexDirection::Column);
-    style.overflow(Overflow::Clip);
-    style
-}
-
-fn one_line() -> Style {
-    let mut style = Style::new();
-    style.height(Length::Cells(1));
-    style.flex_shrink(0.0);
     style.overflow(Overflow::Clip);
     style
 }

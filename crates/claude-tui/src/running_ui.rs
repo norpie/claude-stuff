@@ -5,7 +5,7 @@ use claude_hub::protocol::{BackgroundTask, CronJob};
 use claude_transcript::running::cron_words;
 use jiff::tz::TimeZone;
 
-use crate::session_ui::RIGHT;
+use crate::style::RIGHT;
 use crate::ui::{cell, since};
 
 /// The column's text width: its width less the padding on both sides.

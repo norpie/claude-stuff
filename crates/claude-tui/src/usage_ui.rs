@@ -8,7 +8,7 @@ use claude_transcript::usage::UsageView;
 use jiff::tz::TimeZone;
 use tuidom::canvas::{CanvasBuffer, CanvasStyle};
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
-use tuidom::style::{Color, FlexDirection, FlexGap, FlexWrap, Length, ResolvedColor, Style};
+use tuidom::style::{Color, FlexDirection, Length, ResolvedColor, Style};
 use tuidom::{Document, NodeId};
 use tuidom_components::{
     Column, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone,
@@ -19,7 +19,7 @@ use tuidom_ui::{NodeRef, Signal, View, derived, fragment, node_ref, on_mount, st
 use crate::hubs::{self, SharedSessions};
 use crate::nav;
 use crate::sessions::SpendRow;
-use crate::ui::{bold, grow, main_column, no_padding};
+use crate::style::{self, bold, colored, group, grow, line, main_column, no_padding, wrap_row};
 use crate::usage_chart::{self, Chart, Ink};
 use crate::usage_text::{self, Level, LimitText};
 
@@ -298,7 +298,7 @@ impl UsageScreen {
             box {
                 style: main_column(),
                 box {
-                    style: header(),
+                    style: group(),
                     text("Usage") { style: bold() },
                     FactLine { facts: facts.get() },
                 },
@@ -308,13 +308,13 @@ impl UsageScreen {
                     Scrollable {
                         style: grow(),
                         box {
-                            style: body(),
+                            style: group(),
                             each i, block in blocks.get() key = block_key(i, &block) {
                                 { block_view(block.clone(), cursor, plot, tz.get().unwrap_or(TimeZone::UTC)) }
                             },
                             if has_rows.get() {
                                 box {
-                                    style: body(),
+                                    style: group(),
                                     text("Sessions by share of the week") { style: bold() },
                                     box {
                                         style: table_box(count.get()),
@@ -374,7 +374,7 @@ fn block_view(
             let limit = state(Some(l.clone()));
             view! {
                 box {
-                    style: limit_box(),
+                    style: group(),
                     text(l.label.clone()) { style: bold() },
                     { meter_view(limit.get()) },
                     Label { text: l.figures.clone() },
@@ -387,7 +387,7 @@ fn block_view(
         Block::Facts(lines) => {
             view! {
                 box {
-                    style: body(),
+                    style: group(),
                     each i, pairs in lines.clone() key = format!("{i}") {
                         box {
                             style: line(),
@@ -493,13 +493,13 @@ fn swatch(ink: Ink) -> &'static str {
     }
 }
 
-fn ink_var(ink: Ink) -> String {
+fn ink_var(ink: Ink) -> &'static str {
     match ink {
-        Ink::Model(slot) if slot < 5 => format!("--chart-{}", slot + 1),
-        Ink::Measured => "--foreground".to_string(),
-        Ink::Forecast => "--warning".to_string(),
-        Ink::Cursor => "--primary".to_string(),
-        _ => "--muted-foreground".to_string(),
+        Ink::Model(slot) if slot < 5 => style::CHART[slot],
+        Ink::Measured => style::FOREGROUND,
+        Ink::Forecast => style::WARNING,
+        Ink::Cursor => style::PRIMARY,
+        _ => style::MUTED_FOREGROUND,
     }
 }
 
@@ -523,7 +523,7 @@ impl Colors {
 
     fn get(&self, var: &str) -> ResolvedColor {
         self.doc
-            .resolve_color(self.node, &Color::var(var))
+            .resolve_color(self.node, &style::var(var))
             .ok()
             .flatten()
             .unwrap_or(self.foreground)
@@ -538,9 +538,9 @@ fn meter_view(l: Option<LimitText>) -> View {
     let size = state(0u16);
     let canvas = node_ref();
     let tone = match l.level {
-        Level::Normal => "--primary",
-        Level::Warning => "--warning",
-        Level::Critical => "--destructive",
+        Level::Normal => style::PRIMARY,
+        Level::Warning => style::WARNING,
+        Level::Critical => style::DESTRUCTIVE,
     };
     view! {
         canvas {
@@ -554,8 +554,8 @@ fn meter_view(l: Option<LimitText>) -> View {
                 if let Some(colors) = Colors::at(canvas) {
                     let paint = |p: Paint| match p {
                         Paint::Tone => colors.get(tone),
-                        Paint::Track => colors.get("--muted"),
-                        Paint::Foreground => colors.get("--foreground"),
+                        Paint::Track => colors.get(style::TRACK),
+                        Paint::Foreground => colors.get(style::FOREGROUND),
                     };
                     for (x, c) in meter_cells(usize::from(width), &l).iter().enumerate() {
                         let style = CanvasStyle {
@@ -595,7 +595,7 @@ fn chart_view(
     };
     view! {
         box {
-            style: body(),
+            style: group(),
             text(title.clone()) { style: bold() },
             box {
                 style: wrap_row(),
@@ -633,8 +633,8 @@ fn chart_view(
                                     continue;
                                 }
                                 let style = CanvasStyle {
-                                    fg: Some(colors.get(&ink_var(cell.ink))),
-                                    bg: cell.bg.map(|b| colors.get(&ink_var(b))),
+                                    fg: Some(colors.get(ink_var(cell.ink))),
+                                    bg: cell.bg.map(|b| colors.get(ink_var(b))),
                                     ..CanvasStyle::default()
                                 };
                                 buffer.set(x as u16, y as u16, &cell.ch.to_string(), style);
@@ -666,34 +666,6 @@ fn hints() -> View {
     ])
 }
 
-fn header() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.flex_direction(FlexDirection::Column);
-    style
-}
-
-fn body() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.flex_direction(FlexDirection::Column);
-    style
-}
-
-fn line() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.flex_direction(FlexDirection::Row);
-    style
-}
-
-fn limit_box() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.flex_direction(FlexDirection::Column);
-    style
-}
-
 /// A canvas one row high, as wide as its box.
 fn one_row() -> Style {
     let mut style = Style::new();
@@ -709,21 +681,6 @@ fn chart_canvas() -> Style {
     style.flex_shrink(0.0);
     style.width(Length::Percent(100.0));
     style.height(Length::Cells(12));
-    style
-}
-
-fn wrap_row() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.flex_direction(FlexDirection::Row);
-    style.flex_wrap(FlexWrap::Wrap);
-    style.gap(FlexGap { row: 0, column: 2 });
-    style
-}
-
-fn colored(var: String) -> Style {
-    let mut style = Style::new();
-    style.color(Color::var(var));
     style
 }
 

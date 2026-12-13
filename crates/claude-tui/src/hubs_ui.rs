@@ -19,8 +19,9 @@ use tuidom_ui::{
 use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
 use crate::nav;
+use crate::style::{bold, centered, group, grow, main_column, no_padding};
 use crate::toasts::Toasts;
-use crate::ui::{bold, centered, grow, hub_text, hub_tone, main_column, no_padding};
+use crate::ui::{hub_text, hub_tone};
 
 /// One paired hub as the table shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -339,7 +340,7 @@ impl HubsScreen {
             box {
                 style: main_column(),
                 box {
-                    style: header(),
+                    style: group(),
                     text("Hubs") { style: bold() },
                     FactLine { facts: facts.get() },
                 },
@@ -389,13 +390,6 @@ fn hints() -> View {
         view! { KeyHint { key: "esc".to_string(), label: "board".to_string() } },
         view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
     ])
-}
-
-fn header() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.flex_direction(tuidom::style::FlexDirection::Column);
-    style
 }
 
 fn dialog() -> Style {

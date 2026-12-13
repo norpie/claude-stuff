@@ -1,7 +1,7 @@
 //! The inbox: every open question on every hub, oldest first. It is the drawer's Questions tab.
 
 use tuidom::event::KeyEvent;
-use tuidom::style::{FlexDirection, Length, Style};
+
 use tuidom_components::{Fact, List, ListProps};
 use tuidom_ui::{Callback, NodeRef, Signal, View, derived, node_ref, on_mount, state, view};
 
@@ -10,6 +10,7 @@ use crate::hubs::{self, SharedSessions};
 use crate::nav;
 use crate::session_ui::Session;
 use crate::sessions::InboxRow;
+use crate::style::grow;
 
 /// How long ago `asked_ms` was at `now_ms`: `now`, `5m`, `3h` or `2d`.
 pub fn age_text(asked_ms: u64, now_ms: u64) -> String {
@@ -173,7 +174,7 @@ impl Inbox {
             view! {
                 box {
                     ref: wrap,
-                    style: area(),
+                    style: grow(),
                     on_size_change: move |ev| width.set(ev.width),
                     List {
                         count: count.get(),
@@ -181,7 +182,7 @@ impl Inbox {
                         render: render,
                         on_activate: activate,
                         row_height: 2,
-                        style: area(),
+                        style: grow(),
                     },
                 }
             }
@@ -189,7 +190,7 @@ impl Inbox {
         let has_rows = derived(move || count.get() > 0);
         view! {
             box {
-                style: area(),
+                style: grow(),
                 match has_rows.get() {
                     true => { list() },
                     false => { empty("No open questions", "A") },
@@ -197,15 +198,6 @@ impl Inbox {
             }
         }
     }
-}
-
-pub(crate) fn area() -> Style {
-    let mut style = Style::new();
-    style.flex_grow(1.0);
-    style.flex_basis(Length::Cells(0));
-    style.min_height(Length::Cells(0));
-    style.flex_direction(FlexDirection::Column);
-    style
 }
 
 #[cfg(test)]

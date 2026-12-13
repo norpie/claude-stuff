@@ -5,9 +5,6 @@ use std::sync::Arc;
 
 use jiff::tz::TimeZone;
 use tuidom::event::{KeyCode, KeyModifiers};
-use tuidom::style::{
-    AlignItems, Color, EdgeInsets, FlexDirection, FlexGap, JustifyContent, Length, Style,
-};
 use tuidom_components::{
     CommandPalette, CommandPaletteProps, Fact, LabelTone, ListKeys, MenuItem, Theme, Toaster,
     ToasterProps, install_theme,
@@ -34,6 +31,7 @@ use crate::queue_ui::{Queue, review_text};
 use crate::session_ui::Session;
 use crate::side_ui::Side;
 use crate::start_ui::Starter;
+use crate::style::column;
 use crate::toasts::{Toasts, ToastsFill, ToastsFillProps};
 use crate::usage_ui::UsageScreen;
 
@@ -168,63 +166,6 @@ pub fn session_facts(sessions: usize, ended: usize, questions: usize, review: us
         facts.push(Fact::new(review_text(review)).tone(LabelTone::Warning));
     }
     facts
-}
-
-pub(crate) fn column() -> Style {
-    let mut style = Style::new();
-    style.width(Length::Percent(100.0));
-    style.height(Length::Percent(100.0));
-    style.flex_direction(FlexDirection::Column);
-    style
-}
-
-pub(crate) fn grow() -> Style {
-    let mut style = Style::new();
-    style.flex_grow(1.0);
-    style.flex_basis(Length::Cells(0));
-    style.min_height(Length::Cells(0));
-    style.flex_direction(FlexDirection::Column);
-    style
-}
-
-/// A screen's main column: two columns at the sides, one row at the top, groups a row apart.
-pub(crate) fn main_column() -> Style {
-    let mut style = grow();
-    style.padding(EdgeInsets::new(1, 2, 0, 2));
-    style.gap(FlexGap::new(1, 0));
-    style
-}
-
-pub(crate) fn group() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.flex_direction(FlexDirection::Column);
-    style
-}
-
-pub(crate) fn centered() -> Style {
-    let mut style = grow();
-    style.justify_content(JustifyContent::Center);
-    style.align_items(AlignItems::Center);
-    style
-}
-
-pub(crate) fn no_padding() -> Style {
-    let mut style = Style::new();
-    style.padding(EdgeInsets::all(0));
-    style
-}
-
-pub(crate) fn bold() -> Style {
-    let mut style = Style::new();
-    style.bold(true);
-    style
-}
-
-pub(crate) fn muted() -> Style {
-    let mut style = Style::new();
-    style.color(Color::var("--muted-foreground"));
-    style
 }
 
 /// The palette's entries, each with what it runs.

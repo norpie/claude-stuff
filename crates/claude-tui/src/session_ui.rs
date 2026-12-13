@@ -13,15 +13,12 @@ use jiff::tz::TimeZone;
 use tuidom::Document;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::Span;
-use tuidom::style::{
-    Color, EdgeInsets, FlexDirection, FlexGap, Length, Overflow, ScrollbarCharset, ScrollbarShow,
-    Style,
-};
+use tuidom::style::{FlexDirection, Length, Overflow, Style};
 use tuidom_components::{
     BarShown, ConfirmDialog, ConfirmDialogProps, Fact, FactLine, FactLineProps, Hints, KeyHint,
     KeyHintProps, Label, LabelProps, LabelTone, SnakeSpinner, SnakeSpinnerProps, Spinner,
     SpinnerProps, StatusBar, StatusBarProps, SuggestionKeys, Suggestions, SuggestionsProps,
-    TextArea, TextAreaProps, Tree, TreeNode, TreeProps, VimMode, accent_bar,
+    TextArea, TextAreaProps, Tree, TreeNode, TreeProps, VimMode,
 };
 use tuidom_ui::{
     Callback, NodeRef, Signal, View, component, derived, dyn_spans, effect, fragment, node_ref,
@@ -44,24 +41,23 @@ use crate::sessions::{Head, TreeRow};
 use crate::side_ui::Side;
 use crate::slash_menu::{items_for, query_of};
 use crate::start_ui::{self, Starter};
+use crate::style::{
+    self, RIGHT, WIDE, bold, card_fill, centered, faint, group, grow, item, lines, main_column,
+    no_padding, one_line, row, shell, side_column, transcript, wrapping,
+};
 use crate::toasts::Toasts;
 use crate::transcript_pane::{Anchor, Pane as PaneModel, Row, opens};
-use crate::ui::{bold, centered, grow, main_column, no_padding, since, state_word};
+use crate::ui::{since, state_word};
 
 /// The tree's id for the session's own conversation.
 const MAIN: &str = "main";
 
-/// The width of the right column (the session's info and agent tree), padding included.
-pub const RIGHT: u16 = 34;
 /// Rows the agents' tree keeps when the running and scheduled groups are shown: its heading and
 /// four rows.
 const TREE_MIN: u16 = 5;
 
 /// The room in the right column for a tree row, which its padding takes four cells from.
 pub const TREE_WIDTH: usize = RIGHT as usize - 4;
-
-/// The screen width from which all three columns show; below it the right column folds away.
-const WIDE: u16 = crate::side_ui::LEFT + RIGHT + 50;
 
 /// The session on screen.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -847,7 +843,7 @@ impl Session {
         view! {
             box {
                 ref: card_wrap,
-                style: panel_area(),
+                style: group(),
                 on_focus: move |_| focused.set(true),
                 on_blur: move |_| focused.set(false),
                 QuestionCard {
@@ -1901,7 +1897,7 @@ impl Session {
             let agent_activate = agent_calls.get().expect("the callbacks are set");
             view! {
                 box {
-                    style: right_column(),
+                    style: side_column(RIGHT),
                     box {
                         style: head_group(),
                         text(head.with(|h| h.0.clone())) { style: bold() },
@@ -1953,7 +1949,7 @@ impl Session {
                         text("Agents") { style: bold() },
                         box {
                             ref: tree_wrap,
-                            style: lines_area(),
+                            style: lines(),
                             on_focus: move |_| focus.set(Pane::Tree),
                             Tree {
                                 nodes: agents.get(),
@@ -1975,7 +1971,7 @@ impl Session {
                     box {
                         ref: transcript_ref,
                         focusable: true,
-                        style: transcript_style(following.get()),
+                        style: transcript(following.get()),
                         on_focus: move |_| focus.set(Pane::Transcript),
                         on_size_change: move |ev| size.set((ev.width, ev.height)),
                         on_scroll: move |ev| answer_host.get().expect("the screen handle is set").on_scroll(ev.y),
@@ -1992,7 +1988,7 @@ impl Session {
                         if card.get().is_none() {
                         box {
                             ref: prompt_wrap,
-                            style: panel_area(),
+                            style: group(),
                             on_focus: move |_| box_focused.set(true),
                             on_blur: move |_| box_focused.set(false),
                             TextArea {
@@ -2010,12 +2006,12 @@ impl Session {
                                 error: box_error.get(),
                                 footer: view! {
                                     box {
-                                        style: footer_row(),
+                                        style: row(),
                                         FactLine { facts: box_facts.with(|f| f.0.clone()) },
                                         if box_facts.with(|f| f.1) {
-                                            text(" · ") { style: colored("--faint-foreground") },
+                                            text(" · ") { style: faint() },
                                             SnakeSpinner { track_width: 6, snake_len: 4 },
-                                            text(" · ") { style: colored("--faint-foreground") },
+                                            text(" · ") { style: faint() },
                                         },
                                         FactLine { facts: box_facts.with(|f| f.2.clone()) },
                                     }
@@ -2150,24 +2146,6 @@ fn unix_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-fn colored(var: &str) -> Style {
-    let mut style = Style::new();
-    style.color(Color::var(var));
-    style
-}
-
-/// The transcript pane: a scroll container that follows the end while it is at it.
-fn transcript_style(following: bool) -> Style {
-    let mut style = lines_area();
-    style.overflow_y(Overflow::Scroll);
-    style.overflow_x(Overflow::Clip);
-    style.gap(FlexGap::new(1, 0));
-    style.scroll_follow_end(following);
-    style.scrollbar_show(ScrollbarShow::WhenScrolling);
-    style.scrollbar_charset(ScrollbarCharset::half_block());
-    style
-}
-
 /// One item of the transcript: a column of one-row boxes, one per line, behind a gutter of two
 /// cells that is a bar while the item is selected.
 fn transcript_item(
@@ -2203,7 +2181,7 @@ fn transcript_item(
     let after = state(after);
     let lines = state(row.lines);
     let style = derived(move || {
-        item_style(
+        item(
             selected.with(|s| s.as_deref() == Some(id.as_str())),
             focus.get() == Pane::Transcript,
         )
@@ -2260,7 +2238,7 @@ fn plain_item(
     let after = state(after);
     let lines = state(row.lines);
     let style = derived(move || {
-        item_style(
+        item(
             selected.with(|s| s.as_deref() == Some(id.as_str())),
             focus.get() == Pane::Transcript,
         )
@@ -2552,14 +2530,13 @@ fn image_wrap(rows: usize, card: bool) -> Style {
     style.flex_shrink(0.0);
     style.overflow(Overflow::Clip);
     if card {
-        style.background(Color::var("--card"));
+        style.background(card_fill());
     }
     style
 }
 
 fn image_inset(indent: usize) -> Style {
-    let mut style = Style::new();
-    style.padding(EdgeInsets::new(0, 0, 0, indent as u16));
+    let mut style = style::indent(indent as u16);
     style.flex_grow(1.0);
     style.min_height(Length::Cells(0));
     style
@@ -2599,50 +2576,9 @@ fn split_glyph(line: &[Span], at: usize) -> (Vec<Span>, Vec<Span>) {
     (before, after)
 }
 
-fn footer_row() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style
-}
-
 fn spinner_line() -> Style {
     let mut style = one_line();
     style.flex_direction(FlexDirection::Row);
-    style
-}
-
-fn item_style(selected: bool, focused: bool) -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Column);
-    style.flex_shrink(0.0);
-    if selected {
-        style.border(accent_bar());
-        style.border_color(Color::var(if focused {
-            "--primary"
-        } else {
-            "--muted-foreground"
-        }));
-        style.padding(EdgeInsets::new(0, 0, 0, 1));
-    } else {
-        style.padding(EdgeInsets::new(0, 0, 0, 2));
-    }
-    style
-}
-
-fn lines_area() -> Style {
-    let mut style = Style::new();
-    style.flex_grow(1.0);
-    style.flex_basis(Length::Cells(0));
-    style.min_height(Length::Cells(0));
-    style.min_width(Length::Cells(0));
-    style.flex_direction(tuidom::style::FlexDirection::Column);
-    style.overflow(Overflow::Clip);
-    style
-}
-
-fn wrapping() -> Style {
-    let mut style = Style::new();
-    style.text_wrap(tuidom::style::TextWrap::Wrap);
     style
 }
 
@@ -2711,13 +2647,6 @@ fn older_words(older: &Older) -> String {
     }
 }
 
-fn panel_area() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.flex_direction(tuidom::style::FlexDirection::Column);
-    style
-}
-
 /// The `/` menu's keys: the arrows and Ctrl-p and Ctrl-n move, Enter and Tab choose.
 fn menu_keys() -> SuggestionKeys {
     let plain = |code| (code, KeyModifiers::empty());
@@ -2739,17 +2668,9 @@ fn session_column() -> Style {
 
 /// The box and the footer together, as wide as the main column whatever their text is.
 fn panel_wrap() -> Style {
-    let mut style = panel_area();
+    let mut style = group();
     style.width(Length::Percent(100.0));
     style.min_width(Length::Cells(0));
-    style
-}
-
-fn one_line() -> Style {
-    let mut style = Style::new();
-    style.height(Length::Cells(1));
-    style.flex_shrink(0.0);
-    style.overflow(Overflow::Clip);
     style
 }
 
@@ -2826,34 +2747,6 @@ fn hints(kind: u8) -> (&'static [Hint], &'static [usize]) {
             &[0, 1, 2, 5, 4, 3, 6],
         ),
     }
-}
-
-/// The screen: the sidebar and the main column side by side.
-fn shell() -> Style {
-    let mut style = Style::new();
-    style.width(Length::Percent(100.0));
-    style.height(Length::Percent(100.0));
-    style.flex_direction(FlexDirection::Row);
-    style
-}
-
-/// The right column: on `--card`, padded `1 2`, its groups a row apart.
-fn right_column() -> Style {
-    let mut style = Style::new();
-    style.width(Length::Cells(RIGHT));
-    style.flex_shrink(0.0);
-    style.flex_direction(FlexDirection::Column);
-    style.background(Color::var("--card"));
-    style.padding(EdgeInsets::symmetric(2, 1));
-    style.gap(FlexGap::new(1, 0));
-    style
-}
-
-fn group() -> Style {
-    let mut style = Style::new();
-    style.flex_shrink(0.0);
-    style.flex_direction(FlexDirection::Column);
-    style
 }
 
 /// The head group: the title and the two lines its facts fit to, so what is below stays put

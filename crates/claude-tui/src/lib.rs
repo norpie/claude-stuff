@@ -27,6 +27,7 @@ pub mod sessions;
 pub mod side_ui;
 pub mod slash_menu;
 pub mod start_ui;
+pub mod style;
 pub mod toasts;
 pub mod transcript_pane;
 pub mod ui;

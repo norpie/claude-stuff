@@ -13,7 +13,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
-use tuidom::style::{Color, FlexDirection, Length, Style, TextWrap};
+use tuidom::style::{Length, Style};
 use tuidom_components::{
     CodeView, CodeViewProps, Column, Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label,
     LabelProps, LabelTone, StatusBar, StatusBarProps, Table, TableProps, Tabs, TabsProps,
@@ -28,7 +28,7 @@ use crate::hubs::{self, Links, SharedSessions};
 use crate::inbox_ui::age_text;
 use crate::nav;
 use crate::requests::Reply;
-use crate::ui::{bold, centered, group, grow, main_column, no_padding};
+use crate::style::{self, bold, centered, group, grow, main_column, no_padding, wrapping};
 
 /// How many commits a page of the log holds.
 pub const PAGE: u32 = 200;
@@ -66,19 +66,6 @@ pub fn lane_text(row: &GraphRow) -> String {
     lane_cells(row).into_iter().map(|(c, _)| c).collect()
 }
 
-/// The theme colours the lanes cycle through, by a lane's colour number.
-const LANE_COLORS: [&str; 5] = [
-    "--chart-1",
-    "--chart-2",
-    "--chart-3",
-    "--chart-4",
-    "--chart-5",
-];
-
-fn lane_color(color: u16) -> Color {
-    Color::var(LANE_COLORS[usize::from(color) % LANE_COLORS.len()])
-}
-
 /// A row's lanes as spans, each lane in its own colour.
 pub fn lane_spans(row: &GraphRow) -> Vec<Span> {
     let mut spans: Vec<Span> = Vec::new();
@@ -90,7 +77,7 @@ pub fn lane_spans(row: &GraphRow) -> Vec<Span> {
             span.text.push(c);
         } else {
             let style = match color {
-                Some(color) => SpanStyle::default().color(lane_color(color)),
+                Some(color) => SpanStyle::default().color(style::lane_colour(color)),
                 None => SpanStyle::default(),
             };
             spans.push(Span::new(c.to_string(), style));
@@ -200,7 +187,7 @@ fn ref_spans(refs: &[GitRefLabel]) -> Vec<Span> {
                 spans.push(Span::plain(", "));
             }
             let style = if r.current {
-                SpanStyle::default().color(Color::var("--primary")).bold()
+                style::span_accent().bold()
             } else {
                 SpanStyle::default()
             };
@@ -326,10 +313,6 @@ fn time_text(ms: u64) -> String {
         .unwrap_or_default()
 }
 
-fn span_style(color: &str) -> SpanStyle {
-    SpanStyle::default().color(Color::var(color))
-}
-
 /// A diff line's spans: the old and new numbers muted, then the text toned by its kind.
 pub fn diff_spans(line: &DiffLine, digits: usize) -> Vec<Span> {
     let number = |n: Option<u32>| match n {
@@ -338,17 +321,17 @@ pub fn diff_spans(line: &DiffLine, digits: usize) -> Vec<Span> {
     };
     let numbers = format!("{} {}  ", number(line.old), number(line.new));
     let (sign, color) = match line.kind {
-        DiffKind::Add => ("+", Some("--success")),
-        DiffKind::Del => ("-", Some("--destructive")),
-        DiffKind::Hunk => ("", Some("--muted-foreground")),
-        DiffKind::Note => ("", Some("--muted-foreground")),
+        DiffKind::Add => ("+", Some(style::span_success())),
+        DiffKind::Del => ("-", Some(style::span_destructive())),
+        DiffKind::Hunk => ("", Some(style::span_muted())),
+        DiffKind::Note => ("", Some(style::span_muted())),
         DiffKind::Ctx => (" ", None),
     };
     let text = format!("{sign}{}", line.text);
     vec![
-        Span::new(numbers, span_style("--muted-foreground")),
+        Span::new(numbers, style::span_muted()),
         match color {
-            Some(c) => Span::new(text, span_style(c)),
+            Some(c) => Span::new(text, c),
             None => Span::plain(text),
         },
     ]
@@ -951,7 +934,7 @@ impl GitScreen {
         view! {
             box {
                 ref: wrap,
-                style: area(),
+                style: grow(),
                 Table {
                     columns: log_columns(),
                     count: count.get(),
@@ -1017,17 +1000,17 @@ impl GitScreen {
         let activate = state(rows);
         view! {
             box {
-                style: area(),
+                style: grow(),
                 FactLine { facts: facts.clone() },
                 if empty {
                     box {
-                        style: area(),
+                        style: grow(),
                         { Self::message_view("Nothing changed".to_string()) },
                     }
                 } else {
                     box {
                         ref: wrap,
-                        style: area(),
+                        style: grow(),
                         Table {
                             columns: change_columns(),
                             count: shown.get().len(),
@@ -1123,7 +1106,7 @@ impl GitScreen {
         let oid = state(info.oid);
         view! {
             box {
-                style: area(),
+                style: grow(),
                 box {
                     style: group(),
                     box {
@@ -1143,7 +1126,7 @@ impl GitScreen {
                 },
                 box {
                     ref: wrap,
-                    style: area(),
+                    style: grow(),
                     Table {
                         columns: file_columns(),
                         count: files.get().len(),
@@ -1184,7 +1167,7 @@ impl GitScreen {
         });
         view! {
             box {
-                style: area(),
+                style: grow(),
                 box {
                     style: group(),
                     text(title.clone()) { style: bold() },
@@ -1455,7 +1438,7 @@ fn diff_code(lines: Vec<DiffLine>, wrap: Signal<bool>, width: Signal<u16>) -> Vi
     });
     view! {
         box {
-            style: area(),
+            style: grow(),
             on_size_change: move |ev| width.set(ev.width),
             CodeView {
                 count: rows.with(Vec::len),
@@ -1502,25 +1485,10 @@ fn hints(kind: usize) -> View {
     }
 }
 
-fn area() -> Style {
-    let mut style = Style::new();
-    style.flex_grow(1.0);
-    style.flex_basis(Length::Cells(0));
-    style.min_height(Length::Cells(0));
-    style.flex_direction(FlexDirection::Column);
-    style
-}
-
 fn head_row() -> Style {
     let mut style = Style::new();
     style.height(Length::Cells(1));
     style.flex_shrink(0.0);
-    style
-}
-
-fn wrapping() -> Style {
-    let mut style = Style::new();
-    style.text_wrap(TextWrap::Wrap);
     style
 }
 
