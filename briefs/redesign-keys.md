@@ -177,3 +177,12 @@ spec; I review each diff, run the TUI by eye in a terminal after step 3, and fix
   Decisions: the entries are filled into a signal by an effect when the palette opens, not a `derived`, so
   the list can't change under the picked index as the palette closes; Review queue shows under both Suggested
   (with its unseen count) and Open, as in the prototype; "ended" is the session head's `State::Ended`.
+- **18:41 step 3 landed on the branch (e50e1f9)**: lint clean, nextest 1370/1370; no test changed. The Keys
+  and Locks full views are in `help_ui.rs`; the `KeyHelp` modal and the help signal are gone.
+- **18:42 seen by eye** (the step 3 binary in tmux, 120×36, `--dir` an empty temp dir, so no hub and no
+  sessions): `?` shows the Keys view in columns, PgDn scrolls it to the Start/Questions/Review/Notifications
+  groups; Esc home; `U` Usage, `R` over it opens Review, `R` again closes it back to Usage, `N` then Esc back to
+  Usage, `q` home; `ctrl+p` shows Suggested/Open/Views (no Sessions or This session without sessions); typing
+  "locks" and Enter opens Locks and landings; `q` `q` goes home and quits. Not seen by eye: anything that needs
+  a session (the prompt's alt forms, `a`, `[ ]`, session keys from the list, the palette's session groups);
+  step 4's tests cover those.
