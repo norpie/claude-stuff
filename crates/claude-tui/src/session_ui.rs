@@ -39,7 +39,7 @@ use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
 use crate::requests::Reply;
-use crate::running_ui::{Line, running_lines, scheduled_lines, strip};
+use crate::running_ui::{Line, heading as running_heading, running_lines, scheduled_lines, strip};
 use crate::sessions::{Head, TreeRow};
 use crate::side_ui::Side;
 use crate::slash_menu::{items_for, query_of};
@@ -129,6 +129,8 @@ pub struct Session {
     width: Signal<u16>,
     /// Narrow screen: the agents show in the list's place.
     agents_left: Signal<bool>,
+    /// The `Running` and `Scheduled` groups show every entry in full.
+    pub running_full: Signal<bool>,
     /// The session list's wrapper.
     list_wrap: NodeRef,
     /// The pane to focus once the column a swap put on screen has mounted.
@@ -207,6 +209,7 @@ impl Session {
             focus: state(Pane::List),
             width: state(u16::MAX),
             agents_left: state(false),
+            running_full: state(false),
             list_wrap: node_ref(),
             pending: Arc::new(Mutex::new(None)),
             size: state((0, 0)),
@@ -1083,7 +1086,7 @@ impl Session {
 
     /// The sidebar's context and plan rows for the shown conversation, two each; none when the
     /// session has no figures at all. `–` stands where this conversation has none.
-    fn figure_lines(&self) -> (Vec<String>, Vec<String>) {
+    fn figure_lines(&self) -> (Vec<(String, LabelTone)>, Vec<String>) {
         self.sessions.revision().get();
         let Some(t) = self.open.get() else {
             return (Vec::new(), Vec::new());
@@ -1116,24 +1119,60 @@ impl Session {
                 .map(|l| if l.is_empty() { " ".to_string() } else { l })
                 .collect()
         };
-        (keep(context), keep(plan))
+        let now_ms = crate::hubs::now_ms();
+        let run = crate::usage_text::run_line(
+            f.model.as_deref(),
+            f.started_ms,
+            f.ended_ms,
+            f.output,
+            now_ms,
+        );
+        let tone = match f.context.as_ref().map(crate::usage_text::context_level) {
+            Some(crate::usage_text::Level::Critical) => LabelTone::Destructive,
+            Some(crate::usage_text::Level::Warning) => LabelTone::Warning,
+            _ => LabelTone::Muted,
+        };
+        let mut toned: Vec<(String, LabelTone)> = Vec::new();
+        if !run.is_empty() {
+            toned.push((run, LabelTone::Muted));
+        }
+        let first = toned.len();
+        toned.extend(keep(context).into_iter().map(|l| (l, LabelTone::Muted)));
+        if let Some(line) = toned.get_mut(first) {
+            line.1 = tone;
+        }
+        (toned, keep(plan))
     }
 
     /// The lines of the `Running` and `Scheduled` groups; the same for the session's own
     /// conversation and its agents, since the tasks belong to the session.
-    fn running_groups(&self) -> (Vec<Line>, Vec<Line>) {
+    /// The groups' headings come with them: `▸` when something is cut or hidden, `▾` when open in
+    /// full.
+    fn running_groups(&self) -> (Vec<Line>, Vec<Line>, String, String) {
         self.sessions.revision().get();
+        let full = self.running_full.get();
         let Some(t) = self.open.get() else {
-            return (Vec::new(), Vec::new());
+            return (Vec::new(), Vec::new(), String::new(), String::new());
         };
         let (tasks, crons) = self.sessions.read(|s| s.running(&t.hub_id, &t.session_id));
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
-        (
-            running_lines(&tasks, &self.tz, now_ms),
-            scheduled_lines(&crons, &self.tz, now_ms),
-        )
+        let group = |name: &str, cut: Vec<Line>, all: Vec<Line>| {
+            let heading = running_heading(name, full, cut != all);
+            (if full { all } else { cut }, heading)
+        };
+        let (running, running_head) = group(
+            "Running",
+            running_lines(&tasks, &self.tz, now_ms, false),
+            running_lines(&tasks, &self.tz, now_ms, true),
+        );
+        let (scheduled, scheduled_head) = group(
+            "Scheduled",
+            scheduled_lines(&crons, &self.tz, now_ms, false),
+            scheduled_lines(&crons, &self.tz, now_ms, true),
+        );
+        (running, scheduled, running_head, scheduled_head)
     }
 
     /// The open session's state as the board shows it; `Idle` when none is open.
@@ -1718,6 +1757,7 @@ impl Session {
             let this = this.clone();
             derived(move || this.agent_nodes())
         };
+        let running_full = self.running_full;
         let agent_node = self.agent_node;
         let agents_open = self.agents_open;
         let agent_activate = {
@@ -1937,8 +1977,8 @@ impl Session {
                         box {
                             style: group(),
                             text("Context") { style: bold() },
-                            each i, line in figures.with(|f| f.0.clone()) key = i {
-                                Label { text: line.clone(), tone: LabelTone::Muted }
+                            each i, line in figures.with(|f| f.0.clone()) key = format!("{i}:{:?}", line.1) {
+                                Label { text: line.0.clone(), tone: line.1 }
                             },
                         }
                     },
@@ -1954,7 +1994,8 @@ impl Session {
                     if running.with(|r| !r.0.is_empty()) {
                         box {
                             style: running_group(),
-                            text("Running") { style: bold() },
+                            on_click: move |_| running_full.update(|f| *f = !*f),
+                            text(running.with(|r| r.2.clone())) { style: bold() },
                             each i, line in running.with(|r| r.0.clone()) key = format!("{i}:{}", line.text) {
                                 { running_line(line.clone()) }
                             },
@@ -1963,7 +2004,8 @@ impl Session {
                     if running.with(|r| !r.1.is_empty()) {
                         box {
                             style: running_group(),
-                            text("Scheduled") { style: bold() },
+                            on_click: move |_| running_full.update(|f| *f = !*f),
+                            text(running.with(|r| r.3.clone())) { style: bold() },
                             each i, line in running.with(|r| r.1.clone()) key = format!("{i}:{}", line.text) {
                                 { running_line(line.clone()) }
                             },

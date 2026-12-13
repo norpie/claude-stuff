@@ -20,14 +20,67 @@ pub struct Line {
     pub muted: bool,
 }
 
-fn line(text: &str, muted: bool) -> Line {
+fn flatten(text: &str) -> String {
     let flat: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
+    flat.trim().to_string()
+}
+
+fn line(text: &str, muted: bool) -> Line {
     Line {
-        text: cell(flat.trim(), INNER).trim_end().to_string(),
+        text: cell(&flatten(text), INNER).trim_end().to_string(),
         muted,
+    }
+}
+
+/// `text` broken into lines of at most `INNER` cells, at spaces where it can be and inside a word
+/// that is wider than a line.
+fn wrap(text: &str) -> Vec<String> {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut used = 0;
+    for word in text.split(' ').filter(|w| !w.is_empty()) {
+        let width = word.width();
+        if used > 0 && used + 1 + width <= INNER {
+            current.push(' ');
+            current.push_str(word);
+            used += 1 + width;
+            continue;
+        }
+        if used > 0 {
+            lines.push(std::mem::take(&mut current));
+            used = 0;
+        }
+        for c in word.chars() {
+            let w = c.width().unwrap_or(0);
+            if used + w > INNER {
+                lines.push(std::mem::take(&mut current));
+                used = 0;
+            }
+            current.push(c);
+            used += w;
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
+/// The line or lines for `text`: one cut to the column, or when `full` all of it wrapped.
+fn push(out: &mut Vec<Line>, text: &str, muted: bool, full: bool) {
+    if full {
+        let flat = flatten(text);
+        let lines = wrap(&flat);
+        if lines.is_empty() {
+            out.push(line(text, muted));
+        }
+        out.extend(lines.into_iter().map(|text| Line { text, muted }));
+    } else {
+        out.push(line(text, muted));
     }
 }
 
@@ -41,15 +94,15 @@ fn join(parts: &[String]) -> String {
 }
 
 /// Muted detail lines: the parts on one line joined by `·`, or one line each when they don't fit.
-fn details(parts: &[String], out: &mut Vec<Line>) {
+fn details(parts: &[String], out: &mut Vec<Line>, full: bool) {
     let joined = join(parts);
     if unicode_width::UnicodeWidthStr::width(joined.as_str()) <= INNER {
         if !joined.is_empty() {
-            out.push(line(&joined, true));
+            push(out, &joined, true, full);
         }
     } else {
         for part in parts.iter().filter(|p| !p.is_empty()) {
-            out.push(line(part, true));
+            push(out, part, true, full);
         }
     }
 }
@@ -60,26 +113,45 @@ fn more(hidden: usize, out: &mut Vec<Line>) {
     }
 }
 
+/// A group's heading: `Running ▸` when something in it is cut or hidden and the group isn't open
+/// in full, `Running ▾` when it is, the name alone when nothing is cut.
+pub fn heading(name: &str, full: bool, cut: bool) -> String {
+    if full {
+        format!("{name} ▾")
+    } else if cut {
+        format!("{name} ▸")
+    } else {
+        name.to_string()
+    }
+}
+
 /// Each task: its description, its kind and start, and its command when that says something else.
-pub fn running_lines(tasks: &[BackgroundTask], tz: &TimeZone, now_ms: u64) -> Vec<Line> {
+/// With `full`, every task and each line wrapped to the column instead of cut.
+pub fn running_lines(
+    tasks: &[BackgroundTask],
+    tz: &TimeZone,
+    now_ms: u64,
+    full: bool,
+) -> Vec<Line> {
     let mut out = Vec::new();
-    for t in tasks.iter().take(SHOWN) {
+    let shown = if full { tasks.len() } else { SHOWN };
+    for t in tasks.iter().take(shown) {
         let command = t.command.as_deref().map(str::trim).unwrap_or_default();
         let title = [t.description.trim(), command, t.kind.as_str()]
             .into_iter()
             .find(|s| !s.is_empty())
             .unwrap_or(t.id.as_str());
-        out.push(line(title, false));
+        push(&mut out, title, false, full);
         let since = t
             .started_ms
             .map(|ms| format!("since {}", since(ms, tz, now_ms)))
             .unwrap_or_default();
-        details(&[t.kind.clone(), since], &mut out);
+        details(&[t.kind.clone(), since], &mut out, full);
         if !command.is_empty() && command != t.description.trim() {
-            out.push(line(command, true));
+            push(&mut out, command, true, full);
         }
     }
-    more(tasks.len().saturating_sub(SHOWN), &mut out);
+    more(tasks.len().saturating_sub(shown), &mut out);
     out
 }
 
@@ -115,28 +187,27 @@ pub fn strip(tasks: &[BackgroundTask], crons: &[CronJob]) -> Option<String> {
 }
 
 /// Each cron job: its prompt, then its schedule in words with the next run, or `once` with its
-/// time.
-pub fn scheduled_lines(crons: &[CronJob], tz: &TimeZone, now_ms: u64) -> Vec<Line> {
+/// time. With `full`, every job and each line wrapped to the column instead of cut.
+pub fn scheduled_lines(crons: &[CronJob], tz: &TimeZone, now_ms: u64, full: bool) -> Vec<Line> {
     let mut out = Vec::new();
-    for c in crons.iter().take(SHOWN) {
+    let shown = if full { crons.len() } else { SHOWN };
+    for c in crons.iter().take(shown) {
         let words = cron_words(c);
-        out.push(line(
-            if c.prompt.trim().is_empty() {
-                &words
-            } else {
-                &c.prompt
-            },
-            false,
-        ));
+        let title = if c.prompt.trim().is_empty() {
+            &words
+        } else {
+            &c.prompt
+        };
+        push(&mut out, title, false, full);
         let parts = match (c.recurring, c.next_ms) {
             (false, Some(ms)) => vec!["once".into(), since(ms, tz, now_ms)],
             (false, None) => vec!["once".into(), words],
             (true, Some(ms)) => vec![words, format!("next {}", since(ms, tz, now_ms))],
             (true, None) => vec![words],
         };
-        details(&parts, &mut out);
+        details(&parts, &mut out, full);
     }
-    more(crons.len().saturating_sub(SHOWN), &mut out);
+    more(crons.len().saturating_sub(shown), &mut out);
     out
 }
 
@@ -181,7 +252,12 @@ mod tests {
     #[test]
     fn a_task_shows_its_description_kind_since_and_a_different_command() {
         let tz = TimeZone::UTC;
-        let lines = running_lines(&[task("b1", "wait for build", Some("sleep 600"))], &tz, NOW);
+        let lines = running_lines(
+            &[task("b1", "wait for build", Some("sleep 600"))],
+            &tz,
+            NOW,
+            false,
+        );
         assert_eq!(
             texts(&lines),
             ["wait for build", "shell · since 22:03", "sleep 600"]
@@ -190,7 +266,12 @@ mod tests {
             lines.iter().map(|l| l.muted).collect::<Vec<_>>(),
             [false, true, true]
         );
-        let same = running_lines(&[task("b1", "sleep 600", Some("sleep 600"))], &tz, NOW);
+        let same = running_lines(
+            &[task("b1", "sleep 600", Some("sleep 600"))],
+            &tz,
+            NOW,
+            false,
+        );
         assert_eq!(texts(&same), ["sleep 600", "shell · since 22:03"]);
     }
 
@@ -198,25 +279,28 @@ mod tests {
     fn a_task_from_another_day_says_the_day() {
         let mut t = task("b1", "old", None);
         t.started_ms = Some(NOW - 2 * DAY);
-        let lines = running_lines(&[t], &TimeZone::UTC, NOW);
+        let lines = running_lines(&[t], &TimeZone::UTC, NOW, false);
         assert_eq!(lines[1].text, "shell · since 12 Nov 22:13");
     }
 
     #[test]
     fn nothing_gives_no_lines_and_more_than_five_end_in_a_count() {
         let tz = TimeZone::UTC;
-        assert!(running_lines(&[], &tz, NOW).is_empty());
-        assert!(scheduled_lines(&[], &tz, NOW).is_empty());
+        assert!(running_lines(&[], &tz, NOW, false).is_empty());
+        assert!(scheduled_lines(&[], &tz, NOW, false).is_empty());
         let tasks: Vec<_> = (0..8).map(|i| task(&format!("b{i}"), "t", None)).collect();
-        let lines = running_lines(&tasks, &tz, NOW);
+        let lines = running_lines(&tasks, &tz, NOW, false);
         assert_eq!(lines.len(), 5 * 2 + 1);
         assert_eq!(lines.last().unwrap().text, "+3 more");
         let crons: Vec<_> = (0..6).map(|_| cron("p", true, None)).collect();
         assert_eq!(
-            scheduled_lines(&crons, &tz, NOW).last().unwrap().text,
+            scheduled_lines(&crons, &tz, NOW, false)
+                .last()
+                .unwrap()
+                .text,
             "+1 more"
         );
-        assert_eq!(scheduled_lines(&crons[..5], &tz, NOW).len(), 10);
+        assert_eq!(scheduled_lines(&crons[..5], &tz, NOW, false).len(), 10);
     }
 
     #[test]
@@ -226,15 +310,54 @@ mod tests {
             &[cron("check the queue", true, Some(NOW + 120_000))],
             &tz,
             NOW,
+            false,
         );
         assert_eq!(
             texts(&lines),
             ["check the queue", "every 2 minutes · next 22:15"]
         );
-        let once = scheduled_lines(&[cron("ship", false, Some(NOW + 60_000))], &tz, NOW);
+        let once = scheduled_lines(&[cron("ship", false, Some(NOW + 60_000))], &tz, NOW, false);
         assert_eq!(texts(&once), ["ship", "once · 22:14"]);
-        let nothing_next = scheduled_lines(&[cron("ship", false, None)], &tz, NOW);
+        let nothing_next = scheduled_lines(&[cron("ship", false, None)], &tz, NOW, false);
         assert_eq!(texts(&nothing_next), ["ship", "once · 10 Dec at 01:31"]);
+    }
+
+    #[test]
+    fn full_gives_every_entry_and_wraps_instead_of_cutting() {
+        let tz = TimeZone::UTC;
+        let tasks: Vec<_> = (0..8).map(|i| task(&format!("b{i}"), "t", None)).collect();
+        let lines = running_lines(&tasks, &tz, NOW, true);
+        assert_eq!(lines.len(), 8 * 2);
+        assert!(lines.iter().all(|l| l.text != "+3 more"));
+        let crons: Vec<_> = (0..6).map(|_| cron("p", true, None)).collect();
+        assert_eq!(scheduled_lines(&crons, &tz, NOW, true).len(), 12);
+
+        let long = "alpha beta gamma delta epsilon zeta eta theta iota kappa";
+        let cut = running_lines(&[task("b1", long, None)], &tz, NOW, false);
+        assert!(cut[0].text.ends_with('…'));
+        let wrapped = running_lines(&[task("b1", long, None)], &tz, NOW, true);
+        let title: Vec<_> = wrapped.iter().take_while(|l| !l.muted).collect();
+        assert!(title.len() > 1);
+        assert!(title.iter().all(|l| l.text.chars().count() <= INNER));
+        let joined: Vec<_> = title.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(joined.join(" "), long);
+    }
+
+    #[test]
+    fn a_word_wider_than_the_column_is_split() {
+        let word = "x".repeat(INNER + 5);
+        let lines = wrap(&word);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].chars().count(), INNER);
+        assert_eq!(lines[1], "xxxxx");
+    }
+
+    #[test]
+    fn a_heading_shows_whether_something_is_cut_or_open() {
+        assert_eq!(heading("Running", false, false), "Running");
+        assert_eq!(heading("Running", false, true), "Running ▸");
+        assert_eq!(heading("Running", true, true), "Running ▾");
+        assert_eq!(heading("Scheduled", true, false), "Scheduled ▾");
     }
 
     #[test]
@@ -243,6 +366,7 @@ mod tests {
             &[cron("p", true, Some(NOW + DAY + 3_600_000))],
             &TimeZone::UTC,
             NOW,
+            false,
         );
         // Too long for one line, so the next run goes under the words.
         assert_eq!(texts(&lines), ["p", "every 2 minutes", "next 15 Nov 23:13"]);
@@ -251,11 +375,16 @@ mod tests {
     #[test]
     fn control_characters_become_spaces_and_wide_characters_are_cut_by_cells() {
         let tz = TimeZone::UTC;
-        let lines = running_lines(&[task("b1", "a\nb\tc\u{1b}d", Some("x\ny"))], &tz, NOW);
+        let lines = running_lines(
+            &[task("b1", "a\nb\tc\u{1b}d", Some("x\ny"))],
+            &tz,
+            NOW,
+            false,
+        );
         assert_eq!(lines[0].text, "a b c d");
         assert_eq!(lines[2].text, "x y");
         let wide = "漢字".repeat(20);
-        let lines = running_lines(&[task("b1", &wide, None)], &tz, NOW);
+        let lines = running_lines(&[task("b1", &wide, None)], &tz, NOW, false);
         let cut = &lines[0].text;
         let width = unicode_width::UnicodeWidthStr::width(cut.as_str());
         assert!(cut.ends_with('…'));

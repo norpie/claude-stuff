@@ -295,6 +295,63 @@ pub fn context_lines(ctx: &ContextInfo) -> Vec<String> {
     vec![first, String::new()]
 }
 
+/// How full the context is against its auto-compact point: over 95% critical, over 80% a warning.
+/// Without an auto-compact point there is nothing to measure against.
+pub fn context_level(ctx: &ContextInfo) -> Level {
+    let Some(at) = ctx.autocompact_at.filter(|a| *a > 0) else {
+        return Level::Normal;
+    };
+    let share = ctx.tokens as f64 / at as f64 * 100.0;
+    if share > 95.0 {
+        Level::Critical
+    } else if share > 80.0 {
+        Level::Warning
+    } else {
+        Level::Normal
+    }
+}
+
+/// The model's family (`opus`, `sonnet`, `haiku`, `fable`) found in its id, else the id.
+pub fn model_name(id: &str) -> String {
+    let lower = id.to_lowercase();
+    ["opus", "sonnet", "haiku", "fable"]
+        .into_iter()
+        .find(|name| lower.contains(name))
+        .map_or_else(|| id.to_string(), str::to_string)
+}
+
+/// `12s`, `3m 12s`, `1h 04m`.
+pub fn span(ms: u64) -> String {
+    let secs = ms / 1000;
+    match secs {
+        0..=59 => format!("{secs}s"),
+        60..=3599 => format!("{}m {:02}s", secs / 60, secs % 60),
+        _ => format!("{}h {:02}m", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+/// `opus · 3m 12s · 12k out`: the model, how long it ran (to its end, else to now) and the output
+/// tokens, each left out when not known.
+pub fn run_line(
+    model: Option<&str>,
+    started_ms: Option<u64>,
+    ended_ms: Option<u64>,
+    output: Option<u64>,
+    now_ms: u64,
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(model) = model.filter(|m| !m.is_empty()) {
+        parts.push(model_name(model));
+    }
+    if let Some(start) = started_ms {
+        parts.push(span(ended_ms.unwrap_or(now_ms).saturating_sub(start)));
+    }
+    if let Some(out) = output {
+        parts.push(format!("{} out", kilo(out)));
+    }
+    parts.join(" · ")
+}
+
 /// Two rows: `x% own` and `y% with agents` for a conversation with agents, else the share and an
 /// empty row. The Fable share rides on the last row.
 pub fn plan_lines(own: &Spend, total: &Spend, has_agents: bool) -> Vec<String> {
@@ -481,6 +538,68 @@ mod tests {
                 "12.3%", "1.0%", "0.123%", "0.05%", "0.001%", "<0.001%", "0%"
             ]
         );
+    }
+
+    #[test]
+    fn the_context_level_follows_the_autocompact_point() {
+        let at = |tokens, autocompact_at| ContextInfo {
+            tokens,
+            window: Some(1_000_000),
+            autocompact_at,
+        };
+        assert_eq!(context_level(&at(80_000, Some(100_000))), Level::Normal);
+        assert_eq!(context_level(&at(80_001, Some(100_000))), Level::Warning);
+        assert_eq!(context_level(&at(95_000, Some(100_000))), Level::Warning);
+        assert_eq!(context_level(&at(95_001, Some(100_000))), Level::Critical);
+        assert_eq!(context_level(&at(999_999, None)), Level::Normal);
+        assert_eq!(context_level(&at(999_999, Some(0))), Level::Normal);
+    }
+
+    #[test]
+    fn a_model_is_named_by_its_family() {
+        assert_eq!(model_name("claude-opus-4-1-20250805"), "opus");
+        assert_eq!(model_name("claude-sonnet-4-5"), "sonnet");
+        assert_eq!(model_name("Claude-Haiku-4"), "haiku");
+        assert_eq!(model_name("fable-1"), "fable");
+        assert_eq!(model_name("gpt-9"), "gpt-9");
+    }
+
+    #[test]
+    fn spans_are_short() {
+        assert_eq!(span(0), "0s");
+        assert_eq!(span(12_000), "12s");
+        assert_eq!(span(59_999), "59s");
+        assert_eq!(span(192_000), "3m 12s");
+        assert_eq!(span(3_600_000 + 4 * 60_000 + 30_000), "1h 04m");
+        assert_eq!(span(26 * 3_600_000), "26h 00m");
+    }
+
+    #[test]
+    fn a_run_line_leaves_out_what_it_lacks() {
+        let started = 1_000_000;
+        assert_eq!(
+            run_line(
+                Some("claude-opus-4"),
+                Some(started),
+                None,
+                Some(12_000),
+                started + 192_000
+            ),
+            "opus · 3m 12s · 12k out"
+        );
+        assert_eq!(
+            run_line(
+                None,
+                Some(started),
+                Some(started + 5_000),
+                None,
+                started + 99_000
+            ),
+            "5s"
+        );
+        assert_eq!(run_line(Some("claude-opus-4"), None, None, None, 5), "opus");
+        assert_eq!(run_line(None, None, None, None, 5), "");
+        assert_eq!(run_line(Some(""), None, None, Some(800), 5), "800 out");
     }
 
     #[test]
