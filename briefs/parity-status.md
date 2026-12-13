@@ -77,3 +77,9 @@ Builder: a `coder` builds steps 1-5 (they write code across several files); I re
 checks.
 
 ## Findings
+
+- 12:22 Step 1 done (175a38b, 3ebc956, ba905b4; crate tests 361/361, lint clean). Decision: a word on
+  every agent node cost labels 9 cells of the 30-cell column (six integration tests lost their label text), so
+  an agent node carries a word only for `waiting`, `failed` and `killed`, where the mark can't say it; main
+  always has its word. The footer and header use `word` for every state. Main's dot stays accent while any
+  agent is live, and is now also accent when only tasks run.
