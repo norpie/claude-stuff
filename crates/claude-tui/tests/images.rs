@@ -237,3 +237,164 @@ async fn v_on_an_image_that_did_not_load_says_so() {
     h.type_text("v");
     common::wait_toast(&mut h, "Image not loaded yet").await;
 }
+
+#[allow(unsafe_code)]
+fn set_clipboard(command: &str) {
+    // Each test runs in its own process under nextest, so nothing else reads the environment.
+    unsafe { std::env::set_var("CLAUDE_TUI_CLIPBOARD_IMAGE", command) };
+}
+
+/// A command-running session `s1` (and an agent `a1` when `agent`), the screen on its transcript.
+async fn open_prompt_session(agent: bool) -> (common::TempHub, tempfile::TempDir, Harness) {
+    let hub = common::start("testbox").await;
+    hub.hello_runs_commands("s1", "/work/alpha", "main").await;
+    hub.say("s1", "u1", None, "user", "hello there").await;
+    if agent {
+        hub.events(
+            "s1",
+            json!([{"type": "agent", "id": "a1", "agent_type": "Explore",
+                    "description": "look around", "status": "running"}]),
+        )
+        .await;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    drop(
+        hubs::pair(dir.path(), &hub.payload().await, "tui@test")
+            .await
+            .unwrap(),
+    );
+    let path = dir.path().to_path_buf();
+    let mut h = Harness::new(WIDTH, HEIGHT, move || ui::root(path));
+    wait_for(&mut h, "alpha", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Message the session", true).await;
+    (hub, dir, h)
+}
+
+fn png_file(dir: &Path, name: &str) -> std::path::PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, PNG).unwrap();
+    path
+}
+
+fn type_line(h: &mut Harness, text: &str) {
+    h.press_with(KeyCode::Enter, tuidom::event::KeyModifiers::ALT);
+    h.type_text(text);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_path_line_attaches_its_image_and_goes_with_the_prompt() {
+    let (hub, _dir, mut h) = open_prompt_session(false).await;
+    let files = tempfile::tempdir().unwrap();
+    let shot = png_file(files.path(), "shot.png");
+    h.type_text("i");
+    h.type_text("describe this");
+    type_line(&mut h, &shot.display().to_string());
+    wait_for(&mut h, "▣ shot.png · PNG 75 B", true).await;
+    h.press(KeyCode::Enter);
+    let command = {
+        let commands = hub.poll_commands("s1").await;
+        assert_eq!(commands.len(), 1, "{commands:?}");
+        commands.into_iter().next().unwrap()
+    };
+    assert_eq!(command["type"], "prompt");
+    let text = command["text"].as_str().unwrap();
+    assert!(text.starts_with("describe this"), "{text}");
+    assert!(!text.contains("shot.png"), "{text}");
+    let stored = command["images"].as_array().unwrap();
+    assert_eq!(stored.len(), 1, "{command}");
+    assert_eq!(
+        std::fs::read(stored[0].as_str().unwrap()).unwrap(),
+        PNG,
+        "{command}"
+    );
+    assert!(text.contains("[Image: "), "{text}");
+    // The row the mod echoes shows the image as a chip, not the path line.
+    hub.say("s1", "u2", None, "user", text).await;
+    wait_for(&mut h, "· PNG 4×2 · 75 B", true).await;
+    wait_for(&mut h, "▣ shot.png", false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_v_attaches_the_clipboards_image_and_backspace_drops_it() {
+    let (hub, _dir, mut h) = open_prompt_session(false).await;
+    let files = tempfile::tempdir().unwrap();
+    let shot = png_file(files.path(), "clip.png");
+    set_clipboard(&format!("cat {}", shot.display()));
+    h.type_text("i");
+    h.press_with(KeyCode::Char('v'), tuidom::event::KeyModifiers::CONTROL);
+    wait_for(&mut h, "▣ clipboard 1 · PNG 75 B", true).await;
+    h.press(KeyCode::Backspace);
+    wait_for(&mut h, "▣ clipboard 1", false).await;
+    h.press_with(KeyCode::Char('v'), tuidom::event::KeyModifiers::CONTROL);
+    wait_for(&mut h, "▣ clipboard 2 · PNG 75 B", true).await;
+    // A prompt of the image alone may be sent.
+    h.press(KeyCode::Enter);
+    let commands = hub.poll_commands("s1").await;
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert_eq!(commands[0]["images"].as_array().unwrap().len(), 1);
+    assert!(
+        commands[0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("[Image: ")
+    );
+    wait_for(&mut h, "▣ clipboard 2", false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_big_file_and_a_fifth_image_are_refused_with_their_reasons() {
+    let (hub, _dir, mut h) = open_prompt_session(false).await;
+    let files = tempfile::tempdir().unwrap();
+    let big = files.path().join("big.png");
+    let mut bytes = PNG.to_vec();
+    bytes.resize(6 * 1024 * 1024, 0);
+    std::fs::write(&big, bytes).unwrap();
+    h.type_text("i");
+    h.type_text("look");
+    type_line(&mut h, &big.display().to_string());
+    wait_for(&mut h, "▣ big.png · too big", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Not sent · big.png · too big", true).await;
+    hub.poll_empty("s1").await;
+
+    // Drop the big one: select its line and replace the text.
+    let (hub, _dir, mut h) = {
+        drop((hub, h));
+        open_prompt_session(false).await
+    };
+    h.type_text("i");
+    h.type_text("five");
+    for n in 1..=5 {
+        let p = png_file(files.path(), &format!("p{n}.png"));
+        type_line(&mut h, &p.display().to_string());
+    }
+    wait_for(&mut h, "▣ p5.png · too many", true).await;
+    assert!(h.screen().contains("▣ p4.png · PNG 75 B"), "{}", h.screen());
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Not sent · p5.png · too many", true).await;
+    hub.poll_empty("s1").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_to_an_agent_with_an_image_is_not_sent() {
+    let (hub, _dir, mut h) = open_prompt_session(true).await;
+    wait_for(&mut h, "look around", true).await;
+    let files = tempfile::tempdir().unwrap();
+    let shot = png_file(files.path(), "shot.png");
+    h.type_text("l");
+    h.type_text("j");
+    h.type_text("i");
+    wait_for(&mut h, "Note to this agent", true).await;
+    h.type_text("see this");
+    type_line(&mut h, &shot.display().to_string());
+    wait_for(&mut h, "▣ shot.png · PNG 75 B", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(
+        &mut h,
+        "Not sent · images go to the main conversation",
+        true,
+    )
+    .await;
+    hub.poll_empty("s1").await;
+}

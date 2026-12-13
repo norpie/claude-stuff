@@ -2,6 +2,7 @@
 //! to the session, and the `/` menu above it.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -9,12 +10,14 @@ use claude_hub::protocol::{Action, ClientMsg, ServerMsg, SlashCommand};
 use claude_transcript::commands::check_text;
 use claude_transcript::starts::Want;
 use tuidom::Document;
-use tuidom::event::{KeyCode, KeyEvent};
+use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom_components::VimMode;
 use tuidom_ui::{NodeRef, Signal, node_ref, state, untracked};
 
 use crate::hubs::{self, Links, SharedSessions};
+use crate::images;
 use crate::nav;
+use crate::render::Line;
 use crate::requests::Reply;
 use crate::session_ui::Target;
 use crate::slash_menu::query_of;
@@ -64,6 +67,10 @@ pub struct PromptBox {
     /// The text the menu was dismissed at, which keeps it closed until the text changes.
     pub dismissed: Signal<Option<String>>,
     drafts: Arc<Mutex<BTreeMap<DraftKey, String>>>,
+    /// Images pasted from the clipboard, kept with the draft they were attached to.
+    pub clips: Signal<Vec<Clip>>,
+    clip_drafts: Arc<Mutex<BTreeMap<DraftKey, Vec<Clip>>>>,
+    clip_count: Arc<AtomicU64>,
     current: Arc<Mutex<Option<DraftKey>>>,
     counter: Arc<AtomicU64>,
     /// When each session's commands were last asked for.
@@ -83,6 +90,9 @@ impl PromptBox {
             error: state(String::new()),
             dismissed: state(None),
             drafts: Arc::new(Mutex::new(BTreeMap::new())),
+            clips: state(Vec::new()),
+            clip_drafts: Arc::new(Mutex::new(BTreeMap::new())),
+            clip_count: Arc::new(AtomicU64::new(0)),
             current: Arc::new(Mutex::new(None)),
             counter: Arc::new(AtomicU64::new(0)),
             asked: Arc::new(Mutex::new(BTreeMap::new())),
@@ -114,9 +124,16 @@ impl PromptBox {
             return;
         }
         let typed = untracked(|| self.text.get());
+        let clips = untracked(|| self.clips.get());
         {
             let mut drafts = self.drafts.lock().unwrap_or_else(|e| e.into_inner());
+            let mut kept = self.clip_drafts.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(from) = current.take() {
+                if clips.is_empty() {
+                    kept.remove(&from);
+                } else {
+                    kept.insert(from.clone(), clips);
+                }
                 if typed.is_empty() {
                     drafts.remove(&from);
                 } else {
@@ -124,6 +141,17 @@ impl PromptBox {
                 }
             }
         }
+        let clips_next = to
+            .as_ref()
+            .and_then(|k| {
+                self.clip_drafts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(k)
+                    .cloned()
+            })
+            .unwrap_or_default();
+        self.clips.set(clips_next);
         let next = to
             .as_ref()
             .and_then(|k| {
@@ -160,27 +188,99 @@ impl PromptBox {
     pub fn send_text(&self, target: &Target, agent: Option<&str>) {
         self.error.set(String::new());
         let text = untracked(|| self.text.get());
-        let text = text.trim_end();
-        if text.trim().is_empty() {
+        let clips = untracked(|| self.clips.get());
+        let (rest, entries) = entries(&text, &clips);
+        let text = rest.trim_end();
+        if text.trim().is_empty() && entries.is_empty() {
             return;
         }
         let action = match agent {
-            None => Action::Prompt {
-                text: text.to_string(),
-                images: Vec::new(),
-            },
-            Some(agent_id) => Action::Note {
-                agent_id: agent_id.to_string(),
-                text: text.to_string(),
-            },
+            None => {
+                let mut images = Vec::new();
+                for entry in &entries {
+                    match entry.prepared() {
+                        Ok(image) => images.push(image),
+                        Err(why) => {
+                            self.error
+                                .set(format!("Not sent · {} · {why}", entry.label));
+                            return;
+                        }
+                    }
+                }
+                Action::Prompt {
+                    text: text.to_string(),
+                    images,
+                }
+            }
+            Some(agent_id) => {
+                if !entries.is_empty() {
+                    self.error
+                        .set("Not sent · images go to the main conversation".to_string());
+                    return;
+                }
+                Action::Note {
+                    agent_id: agent_id.to_string(),
+                    text: text.to_string(),
+                }
+            }
         };
-        if let Err(e) = check_text(text) {
+        if !text.trim().is_empty()
+            && let Err(e) = check_text(text)
+        {
             self.error.set(format!("Not sent · {e}"));
             return;
         }
         if self.act(target, agent, action) {
             self.text.set(String::new());
+            self.clips.set(Vec::new());
         }
+    }
+
+    /// The chips under the box: the image files named by its lines, then the clipboard's images.
+    pub fn strip(&self) -> Vec<Line> {
+        let text = self.text.get();
+        let clips = self.clips.get();
+        entries(&text, &clips)
+            .1
+            .iter()
+            .map(|e| images::chip_text(&e.label, e.media, e.len, e.refusal.as_deref()))
+            .collect()
+    }
+
+    /// Ctrl-V: attaches the clipboard's image.
+    fn attach_clipboard(&self) {
+        self.error.set(String::new());
+        let bytes = match images::clipboard_image() {
+            Ok(bytes) => bytes,
+            Err(why) => {
+                self.error.set(format!("Not attached · {why}"));
+                return;
+            }
+        };
+        if let Err(why) = images::attachment(&bytes) {
+            self.error.set(format!("Not attached · {why}"));
+            return;
+        }
+        let text = untracked(|| self.text.get());
+        let clips = untracked(|| self.clips.get());
+        let taken = entries(&text, &clips)
+            .1
+            .iter()
+            .filter(|e| e.refusal.is_none())
+            .count();
+        if taken >= images::MAX_IMAGES {
+            self.error.set(format!(
+                "Not attached · {} images at most",
+                images::MAX_IMAGES
+            ));
+            return;
+        }
+        let n = self.clip_count.fetch_add(1, Ordering::Relaxed) + 1;
+        let clip = Clip {
+            label: format!("clipboard {n}"),
+            bytes: Arc::new(bytes),
+        };
+        self.clips.update(|c| c.push(clip));
     }
 
     /// Sends an action to the session (to an agent's note when `agent` is set). False, with the
@@ -301,6 +401,21 @@ impl PromptBox {
     /// here; the rest goes to the input (typing, newlines, the cursor, Enter's send) or on to the
     /// screen's own keys.
     pub fn key(&self, key: &mut KeyEvent) -> bool {
+        if key.code == KeyCode::Char('v') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            key.prevent_default();
+            self.attach_clipboard();
+            return true;
+        }
+        if key.code == KeyCode::Backspace
+            && untracked(|| self.text.get()).is_empty()
+            && untracked(|| !self.clips.get().is_empty())
+        {
+            key.prevent_default();
+            self.clips.update(|c| {
+                c.pop();
+            });
+            return true;
+        }
         if key.code != KeyCode::Esc || untracked(|| self.vim_mode.get()) != VimMode::Normal {
             return false;
         }
@@ -311,4 +426,108 @@ impl PromptBox {
         }
         true
     }
+}
+
+/// An image pasted from the clipboard.
+#[derive(Debug, Clone)]
+pub struct Clip {
+    pub label: String,
+    pub bytes: Arc<Vec<u8>>,
+}
+
+impl PartialEq for Clip {
+    fn eq(&self, other: &Self) -> bool {
+        self.label == other.label && Arc::ptr_eq(&self.bytes, &other.bytes)
+    }
+}
+
+enum Source {
+    Path(PathBuf),
+    Clip(Arc<Vec<u8>>),
+}
+
+/// An image about to go with the prompt, or the reason it can't.
+struct Entry {
+    label: String,
+    media: Option<&'static str>,
+    len: usize,
+    refusal: Option<String>,
+    source: Source,
+}
+
+impl Entry {
+    /// The attachment to send: a file is read now.
+    fn prepared(&self) -> Result<claude_hub::protocol::PromptImage, String> {
+        if let Some(why) = &self.refusal {
+            return Err(why.clone());
+        }
+        match &self.source {
+            Source::Clip(bytes) => images::attachment(bytes),
+            Source::Path(path) => {
+                images::attachment(&std::fs::read(path).map_err(|_| "can't read".to_string())?)
+            }
+        }
+    }
+}
+
+fn refusal(media: Option<&str>, len: usize) -> Option<String> {
+    if len > images::MAX_BYTES {
+        Some("too big".into())
+    } else if media.is_none() {
+        Some("not an image".into())
+    } else {
+        None
+    }
+}
+
+/// The text without its image path lines, and the images it names and `clips` hold. Those past
+/// the fourth are refused.
+fn entries(text: &str, clips: &[Clip]) -> (String, Vec<Entry>) {
+    let (rest, paths) = images::prompt_image_paths(text);
+    let mut out = Vec::new();
+    for path in paths {
+        let label = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let entry = match images::file_head(&path) {
+            Ok((media, len)) => Entry {
+                label,
+                media,
+                len,
+                refusal: refusal(media, len),
+                source: Source::Path(path),
+            },
+            Err(_) => Entry {
+                label,
+                media: None,
+                len: 0,
+                refusal: Some("can't read".into()),
+                source: Source::Path(path),
+            },
+        };
+        out.push(entry);
+    }
+    for clip in clips {
+        let media = images::sniff(&clip.bytes);
+        out.push(Entry {
+            label: clip.label.clone(),
+            media,
+            len: clip.bytes.len(),
+            refusal: refusal(media, clip.bytes.len()),
+            source: Source::Clip(clip.bytes.clone()),
+        });
+    }
+    let mut taken = 0;
+    for entry in &mut out {
+        if entry.refusal.is_some() {
+            continue;
+        }
+        if taken == images::MAX_IMAGES {
+            entry.refusal = Some("too many".into());
+        } else {
+            taken += 1;
+        }
+    }
+    (rest, out)
 }

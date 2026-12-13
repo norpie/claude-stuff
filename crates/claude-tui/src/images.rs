@@ -275,15 +275,30 @@ pub fn chip_line(label: &str, state: &State) -> Line {
 
 /// A chip for an attachment not sent yet: `▣ shot.png · PNG 240 KB`, or `▣ x.png · too big`.
 pub fn attachment_chip(label: &str, bytes: &[u8], refused: Option<&str>) -> Line {
-    let text = match (refused, sniff(bytes)) {
-        (Some(why), _) => format!("▣ {label} · {why}"),
-        (None, media) => format!(
+    chip_text(label, sniff(bytes), bytes.len(), refused)
+}
+
+/// [`attachment_chip`] from what is known of the image without its bytes.
+pub fn chip_text(label: &str, media: Option<&str>, len: usize, refused: Option<&str>) -> Line {
+    let text = match refused {
+        Some(why) => format!("▣ {label} · {why}"),
+        None => format!(
             "▣ {label} · {} {}",
             media.map(format_name).unwrap_or_default(),
-            human_size(bytes.len())
+            human_size(len)
         ),
     };
     vec![Span::new(text, dim())]
+}
+
+/// The media type from the first bytes of a file, and its size.
+pub fn file_head(path: &Path) -> std::io::Result<(Option<&'static str>, usize)> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len() as usize;
+    let mut head = [0u8; 12];
+    let n = file.read(&mut head)?;
+    Ok((sniff(&head[..n]), len))
 }
 
 /// Decoded images, kept so a render returns the same `Arc` as the one before. `key` names the

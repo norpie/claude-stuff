@@ -642,11 +642,13 @@ fn body_lines(
             };
             let mut out = vec![on_card(header(label, label_style, *at_ms, tz))];
             let text = text_without_images(text);
-            out.extend(
-                wrapped(&text, &plain(), card_width)
-                    .into_iter()
-                    .map(on_card),
-            );
+            if !text.trim().is_empty() {
+                out.extend(
+                    wrapped(&text, &plain(), card_width)
+                        .into_iter()
+                        .map(on_card),
+                );
+            }
             reserve(item, mode, &mut out, slots, on_card);
             out
         }

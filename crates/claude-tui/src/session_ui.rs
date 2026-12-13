@@ -1916,6 +1916,10 @@ impl Session {
                 && vim_mode.get() == VimMode::Insert
                 && dismissed.get() != Some(text.get())
         });
+        let strip = {
+            let this = this.clone();
+            derived(move || this.prompt.strip())
+        };
         let box_facts = {
             let this = this.clone();
             derived(move || this.box_facts(&menu.get()))
@@ -2148,6 +2152,12 @@ impl Session {
                                         FactLine { facts: box_facts.with(|f| f.2.clone()) },
                                     }
                                 },
+                            },
+                            each _, line in strip.get() key = line.iter().map(|s| s.text.as_str()).collect::<String>() {
+                                box {
+                                    style: one_line(),
+                                    text(line.clone()),
+                                }
                             },
                             Suggestions {
                                 items: menu_items.get(),

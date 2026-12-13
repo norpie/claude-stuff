@@ -1338,6 +1338,26 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_of_images_alone_has_no_blank_text_row() {
+        let mut p = pane();
+        let Item::Prompt { id, at_ms, .. } = image_prompt() else {
+            unreachable!()
+        };
+        let only = Item::Prompt {
+            id,
+            at_ms,
+            text: "[Image: /tmp/a.png]".into(),
+            from: None,
+            via: None,
+        };
+        p.set_items(vec![only], true, 0);
+        let row = &p.rows()[0];
+        // fill, header, the slot, fill
+        assert_eq!(row.lines.len(), 4, "{:?}", text(row));
+        assert_eq!(row.images[0].at, 2);
+    }
+
+    #[test]
     fn card_placeholders_keep_the_card_fill() {
         let mut p = pane();
         p.set_items(vec![image_prompt()], true, 0);
