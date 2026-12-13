@@ -21,8 +21,9 @@ Its line budget is 200 (see the shared rules' line budgets).
 - **Each check-in**, in order:
   1. `workflow-checkin`, acting on each line. It prints nothing when all is well; it flags files two worktrees
      both changed, low disk, what can be cleared, an agent working with no transcript write for 20 minutes
-     (read its last lines, then message it or stop it), and one that has waited on its own background work past
-     45 minutes, which should have sent `Waiting:` (ask what it waits on).
+     (read its last lines, then message it or stop it), one that has waited on its own background work past
+     45 minutes, which should have sent `Waiting:` (ask what it waits on), and a `workflow-lock` hold past 10 min
+     (30 for a build): stop a hung run of this repo's by its PID. (inference, 12-13: a hung kernel held the GPU 28 min.)
   2. The notices that arrived since the lead's last turn. A final report is handled as usual. A waiting notice
      needs nothing, but one carrying a final report (an agent that reported with its own background work still
      running) is handled now and the agent asked to stop that work. A coder's finish notice belongs to its
