@@ -165,3 +165,8 @@ code; I review each diff, run the renders and keep the notes.
 - 20:03 f1fae44: the questions line shows `a` and runs `NextQuestion`. The suite ran 981 of 1396 before it
   stopped on the one known failure (`answers.rs:183`, "0 open questions", stage 3's); 980 passed. Steps 1–3
   are done; step 4 waits for stage 3 on `main` (the lead was told 20:03).
+- 20:04 Stage 3 (and stage 4) landed; rebased onto `main` b64c51c. One conflict, in `ui.rs`'s
+  `screen_kind`: stage 4 had already taken the start overlay out of it, so it is now `match layers.view()`
+  alone, and the `Overlay` import goes. How to embed the card: `briefs/done/redesign-answer.md` § Where it
+  stands (`QuestionCard` in an `each … key = item id` block, `AnswerForm::new(&[question])`, `on_send`,
+  `escapable`/`on_escape`, `grab`, `note_error`, `max_rows`; `Session::card_view` is the worked example).
