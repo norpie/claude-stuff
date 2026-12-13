@@ -146,3 +146,14 @@ spec); step 6 stays with me (runs on the device and reading results).
   `--plugin-dir <worktree>/plugins/hub --settings '{"enabledPlugins":{"hub@claude-stuff":false},"remoteControlAtStartup":false}'`.
   Screens `adb exec-out screencap -p`, taps from `uiautomator dump`. Record `screen_off_timeout` and DND before
   changing; clean up `adb reverse`, the hub and tmux by PID, and test folders under `~/.claude/projects/`.
+- **Steps 2–5 done** (coder, reviewed by diff): 54f1eee transcript (`ui/runs.js`; `raw` vs display `items`,
+  heights by id in `measured`; "new below" counts raw items; Clear button and confirm), f73e468 machines and
+  pairing (`reconnect_one`, `pair(.., name)`, `device_name`; test `pairing_lists_the_device_under_the_given_name`
+  against `/admin/clients`; 88 claude-app tests pass), 9cedd05 queue default (`is-default`, focus once) and
+  git (folder from the open log only; `dl-old`/`dl-new` columns), fc364e6 usage (`ui/forecast.js`,
+  `Board.byShare`, `#u-sessions`). 52 node tests pass. No hub/protocol change.
+- **Test rig (15:00)**: hub `/tmp/pa/bin/claude-hub-pa` (copy of this branch's debug build), PID in
+  `/tmp/pa/hub.pid`, port 47961 on 127.0.0.1, config `/tmp/pa/config.toml`; tmux server `/tmp/pa/tmux.sock`
+  (PID `/tmp/pa/tmux.pid`), windows 1 `alpha` (main), 2 `alpha` worktree `feat`, 3 `beta`; 1 and 3 left on an
+  AskUserQuestion (colour, fruits) after four Bash calls. Note20 is `R5CN807MWEY` (USB); `192.168.1.97` on adb
+  is the user's tablet, not touched.
