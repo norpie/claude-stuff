@@ -7,7 +7,7 @@ where a changed word or hint breaks them (say which). Nothing runs at the same t
 
 ## Where it stands
 
-Steps 1–3 built (e0c6a5f, 850d1b8, 8349ce2). Order changed: step 6's renders (without its rule asserts) come next, so steps 2–5 are
+Steps 1–4 built (e0c6a5f, 850d1b8, 8349ce2, 61e3303). Order changed: step 6's renders (without its rule asserts) come next, so steps 2–5 are
 judged on renders; the asserts follow step 5.
 
 ## The task
@@ -144,3 +144,12 @@ and look at them, and keep this brief. They write code across many files, so the
   stays two lines in its head, not centered. Git told refusals from messages by their first words; step 4
   makes the callers say which. Still a toast: a start `Not sent` (machine offline), which the design lists as
   an action's failure; left as is (the modal has closed by then? not checked).
+- 21:58 Step 4 (dcd05c5 git's messages say whether they failed, 61e3303, renders af3d693): `modal_width` from
+  the screen for the start and pairing modals (`Starter::width`, `HubsScreen::width` filled by `ui.rs`);
+  ctrl+s pairs, `y`/`n` on remove-hub (`HubsScreen::dialog_key`); start and drawer hints are `StatusBar`s
+  (`style::hint_bar`); palette `Images of the selected item  v` (`Action::Images`, session scope); Keys help
+  Start rows rewritten from the handlers, one group per stage. `Not sent` shows in the modal while it is open,
+  a toast after (untested: needs a hub going offline mid-send). New tests in `starts.rs`, `hubs_screen.rs`,
+  `images.rs`; 565/565. Open: `v` has two help rows and two handlers (session_ui's arm and the key def),
+  cleaned in step 5; the start modal's folder step isn't in the renders (the usage hub has no roots), step 6
+  adds a scenario with `start_with_starts`.
