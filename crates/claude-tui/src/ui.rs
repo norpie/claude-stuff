@@ -9,8 +9,8 @@ use tuidom::style::{
     AlignItems, Color, EdgeInsets, FlexDirection, FlexGap, JustifyContent, Length, Style,
 };
 use tuidom_components::{
-    CommandPalette, CommandPaletteProps, Fact, KeyHelp, KeyHelpProps, LabelTone, ListKeys,
-    MenuItem, Theme, Toaster, ToasterProps, install_theme,
+    CommandPalette, CommandPaletteProps, Fact, LabelTone, ListKeys, MenuItem, Theme, Toaster,
+    ToasterProps, install_theme,
 };
 use tuidom_ui::{
     Callback, View, derived, effect, on_cleanup, provide_context, state, untracked, use_document,
@@ -20,6 +20,7 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::board::{HubStatus, State};
 use crate::git_ui::{self, GitScreen};
+use crate::help_ui::{KeysView, KeysViewProps, LocksView, LocksViewProps};
 use crate::hubs::{self, Links};
 use crate::hubs_ui::HubsScreen;
 use crate::inbox_ui::{Inbox, questions_text};
@@ -226,16 +227,6 @@ pub(crate) fn muted() -> Style {
 }
 
 /// The palette's entries, each with what it runs.
-/// A full view that its stage hasn't built yet: one muted line.
-fn placeholder(text: &'static str) -> View {
-    view! {
-        box {
-            style: centered(),
-            text(text) { style: muted() },
-        }
-    }
-}
-
 /// The arrows, Home, End and the Page keys plus the vim keys, for every list, table and tree.
 pub(crate) fn vim_list_keys() -> ListKeys {
     let plain = |c| (KeyCode::Char(c), KeyModifiers::empty());
@@ -342,7 +333,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         starter.clone(),
     );
     let palette = state(false);
-    let help = state(false);
 
     let doc = use_document().expect("the root has a document");
     // In forms and dialogs `j` and `k` move focus like the arrows; lists take them first.
@@ -373,7 +363,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         links.clone(),
         toasts,
         palette,
-        help,
         doc.clone(),
     );
     let key_app = app.clone();
@@ -462,8 +451,8 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
                 7 => { git_screen.get().expect("the git handle is set").view() },
                 8 => { usage_screen.get().expect("the usage handle is set").view() },
                 9 => { hubs_view.get().expect("the hubs handle is set").view() },
-                10 => { placeholder("Locks and landings: lockview fills this view") },
-                11 => { placeholder("Keys: the help view fills this view") },
+                10 => LocksView {},
+                11 => KeysView {},
                 _ => { screen.get().expect("the screen handle is set").view(side_view.get().expect("the side handle is set")) },
             },
             CommandPalette {
@@ -472,7 +461,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
                 placeholder: "Type a command".to_string(),
                 on_select: run_command.get(),
             },
-            KeyHelp { open: help, groups: keys::help_groups() },
             ToastsFill { into: toasts_slot },
             }
         }

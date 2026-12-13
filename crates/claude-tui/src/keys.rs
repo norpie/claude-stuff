@@ -382,7 +382,6 @@ pub struct App {
     pub links: Links,
     pub toasts: Toasts,
     pub palette: Signal<bool>,
-    pub help: Signal<bool>,
     pub doc: Document,
     /// The hub, session and question `a` went to last.
     last_question: Arc<Mutex<Option<(String, String, String)>>>,
@@ -397,7 +396,6 @@ impl App {
         links: Links,
         toasts: Toasts,
         palette: Signal<bool>,
-        help: Signal<bool>,
         doc: Document,
     ) -> App {
         App {
@@ -407,7 +405,6 @@ impl App {
             links,
             toasts,
             palette,
-            help,
             doc,
             last_question: Arc::new(Mutex::new(None)),
         }
@@ -418,7 +415,7 @@ impl App {
 pub fn on_key(app: &App, key: &mut KeyEvent) {
     let layers = &app.layers;
     let session = &layers.session;
-    if app.palette.get() || app.help.get() {
+    if app.palette.get() {
         return;
     }
     let overlay = layers.overlay();
@@ -524,7 +521,7 @@ pub fn run(app: &App, action: Action) {
     let session = &layers.session;
     match action {
         Action::Palette => app.palette.set(true),
-        Action::Keys => app.help.set(true),
+        Action::Keys => layers.open_view(FullView::Keys),
         Action::New => {
             if untracked(|| layers.overlay()) == Overlay::Start {
                 layers.close_overlay();

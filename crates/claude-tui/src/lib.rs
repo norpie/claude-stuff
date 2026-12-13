@@ -3,6 +3,7 @@ pub mod answer;
 pub mod board;
 pub mod footer;
 pub mod git_ui;
+pub mod help_ui;
 pub mod hubs;
 pub mod hubs_ui;
 pub mod images;
