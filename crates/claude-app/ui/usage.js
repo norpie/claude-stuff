@@ -215,7 +215,7 @@ const Usage = (() => {
       hero.append(el("div", { class: "empty" }, "No reading yet."));
       return;
     }
-    const [label, num, meter] = limitRow("Weekly · all models", all, f);
+    const [label, num, meter, forecast] = limitRow("Weekly · all models", all, f);
     const side = el("div", { class: "hero-side" });
     const resets = f?.resets_at ?? f?.until ?? all.resets_at;
     const l1 = el("div");
@@ -223,6 +223,7 @@ const Usage = (() => {
     const l2 = el("div", {}, whenFmt.format(new Date(resets)));
     side.append(l1, l2);
     hero.append(label, num, side, meter);
+    if (forecast) hero.append(forecast);
 
     for (const l of limits) {
       if (l.kind === "weekly_all") continue;
@@ -232,7 +233,7 @@ const Usage = (() => {
       const row = limitRow(`${l.model ? `Weekly · ${l.model}` : l.label}${left}`, l, lf);
       row[0].classList.add("next");
       row[1].classList.add("wide");
-      hero.append(...row);
+      hero.append(...row.filter(Boolean));
     }
   }
 
@@ -267,7 +268,8 @@ const Usage = (() => {
       mark.style.left = `calc(${clamp(pace)}% - 1px)`;
       meter.append(mark);
     }
-    return [label, num, meter];
+    const text = Forecast.line(f, (t) => whenFmt.format(new Date(t)));
+    return [label, num, meter, text ? el("div", { class: "hero-forecast" }, text) : null];
   }
 
   // ---- the window chart
@@ -611,6 +613,35 @@ const Usage = (() => {
     }
   }
 
+  // The board's sessions by their share of the week; the hub sends no account with a session, so
+  // every account's tab shows them all.
+  function renderSessions() {
+    const box = $("u-sessions");
+    const list = Board.byShare(typeof board !== "undefined" ? board.sessions : []);
+    if (!list.length) {
+      box.replaceChildren(el("p", { class: "empty" }, "No sessions with a share yet."));
+      return;
+    }
+    box.replaceChildren(...list.map((s) => {
+      const fable = (s.spend.total.scoped || []).find((x) => x.model === "Fable");
+      const fig = (name, v) => {
+        const b = el("span", { class: "u-fig" });
+        b.append(el("i", {}, name), el("b", {}, v == null ? "" : fmtShare(v)));
+        return b;
+      };
+      const row = el("button", { class: "u-sess" });
+      row.onclick = () => { location.hash = Transcript.route(s); };
+      const what = [s.name || s.branch].filter(Boolean).join("");
+      const top = el("div", { class: "u-sess-top" });
+      top.append(el("span", { class: "u-sess-project" }, s.project), what ? el("span", { class: "u-sess-name" }, what) : "");
+      const figs = el("div", { class: "u-figs" });
+      figs.append(fig("own", s.spend.own.all), fig("total", s.spend.total.all));
+      figs.append(fig("Fable", fable ? fable.percent : null));
+      row.append(top, el("div", { class: "u-sess-meta" }, s.machine || ""), figs);
+      return row;
+    }));
+  }
+
   function renderFacts() {
     const dl = $("u-facts");
     dl.replaceChildren();
@@ -619,7 +650,9 @@ const Usage = (() => {
     if (f?.state === "projected") {
       add("Now", `${fmtPct(f.pace_per_hour ?? 0)}/h`);
       add("At this pace", f.pace_crosses_at ? `100% ${whenFmt.format(new Date(f.pace_crosses_at))}` : "stays under");
-      add("Expected", f.crosses_at ? `100% ${whenFmt.format(new Date(f.crosses_at))}` : "stays under");
+      add("Expected", Forecast.expected(f, (t) => whenFmt.format(new Date(t))));
+      if (!f.crosses_at && f.upper_crosses_at) add("Could run out", whenFmt.format(new Date(f.upper_crosses_at)));
+      if (typeof f.daily_budget === "number") add("Daily budget", `${fmtPct(f.daily_budget)} a day`);
       add("Headroom", fmtPct(Math.max(0, 100 - f.expected_at_reset)));
       add("Elsewhere", fmtPct(f.elsewhere));
       add("Method", `${f.method}, ${f.profile_windows} wk`);
@@ -666,6 +699,7 @@ const Usage = (() => {
     $("usage").classList.toggle("failed", !has);
     renderTabs();
     renderSources();
+    renderSessions();
     if (!has) {
       V = S = null;
       renderHeader();
@@ -721,6 +755,7 @@ const Usage = (() => {
   function tick() {
     renderHome();
     if (visible && V) { renderHeader(); renderHero(); renderSources(); }
+    if (visible) renderSessions();
   }
 
   return { receive, routed, tick, week, onChange: (fn) => { changed = fn; } };

@@ -28,5 +28,10 @@ const Board = (() => {
     return (inbox || []).some((q) => q.hub_id === s.hub_id && q.session_id === s.session_id);
   }
 
-  return { groups, waiting };
+  // The sessions with a share of the week, the largest first.
+  function byShare(sessions) {
+    return sessions.filter((s) => s.spend).sort((a, b) => b.spend.total.all - a.spend.total.all);
+  }
+
+  return { groups, waiting, byShare };
 })();

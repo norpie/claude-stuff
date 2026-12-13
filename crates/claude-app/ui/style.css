@@ -612,6 +612,19 @@ html.scanning .screen { display: none; }
 .usage .bars .track span { display: block; height: 100%; border-radius: 2px; background: var(--ink-2); opacity: .7; }
 .usage .bars li:first-child .track span { background: var(--accent); opacity: 1; }
 .usage .facts { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 7px 10px; font-size: 13px; }
+.usage .hero-forecast { grid-column: 1 / -1; color: var(--ink-3); font-size: 12.5px; }
+.usage .u-sessions { display: flex; flex-direction: column; }
+.usage .u-sess { display: grid; grid-template-columns: 1fr; gap: 1px; width: 100%; padding: 9px 0; border: 0; border-top: 1px solid var(--rule);
+  background: transparent; text-align: left; }
+.usage .u-sess:first-child { border-top: 0; padding-top: 2px; }
+.usage .u-sess-top { display: flex; gap: 8px; min-width: 0; font-size: 14px; }
+.usage .u-sess-project { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.usage .u-sess-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.usage .u-sess-meta { color: var(--ink-3); font-size: 12.5px; }
+.usage .u-figs { display: flex; gap: 14px; margin-top: 2px; font-size: 12.5px; }
+.usage .u-fig { display: inline-flex; gap: 5px; min-width: 6.5em; }
+.usage .u-fig i { font-style: normal; color: var(--ink-3); }
+.usage .u-fig b { font-weight: 600; color: var(--ink); }
 .usage .facts dt { color: var(--ink-2); }
 .usage .facts dd { margin: 0; text-align: right; color: var(--ink); }
 .usage .hero .empty { grid-column: 1 / -1; padding: 18px 0 6px; font-size: 14px; }

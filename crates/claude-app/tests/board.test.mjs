@@ -46,6 +46,13 @@ test("waiting: false for no question, another session's or hub's question", () =
   assert.equal(B.waiting(session("a", "p"), [ask("a", "hub2")]), false);
 });
 
+test("byShare: only sessions with a spend, largest total first", () => {
+  const B = load();
+  const spent = (id, all) => session(id, "p", { spend: { own: { all: 0 }, total: { all } } });
+  const out = B.byShare([spent("a", 1), session("b", "p"), spent("c", 5), spent("d", 3)]);
+  assert.deepEqual(plain(out).map((s) => s.session_id), ["c", "d", "a"]);
+});
+
 test("waiting: false for an ended, away or stale session", () => {
   const B = load();
   for (const off of [{ ended: true }, { connected: false }, { live: false }]) {
