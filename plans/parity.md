@@ -50,9 +50,22 @@ Files are the stage's own so that stages running at once don't share one; stages
    - [x] git: commit parents, refs and cut files, feature gate, refresh, wrap (`w`)
 5. **Usage chart in the TUI** (in progress). Brief `briefs/parity-usage.md`. Item 37: history chart, projects, pace, even-pace mark.
 6. **Images in the TUI** (in progress). Brief `briefs/parity-images.md`. Items 16, 17, by decision 3.
-7. **The app's side** (in progress). Brief `briefs/parity-app.md`. Items 39–50, checked on the Note20 before landing.
+7. **The app's side** (done 15:34). Brief `briefs/done/parity-app.md`, screens `briefs/parity-app-shots/`.
+   - [x] board: project headings (foldable), waiting state
+   - [x] transcript: folded tool runs, answered questions with every option, Clear
+   - [x] reconnect per machine and all; device name when pairing
+   - [x] queue default preselected; git folder and old/new line numbers
+   - [x] usage: forecast line (spread, could run out, daily budget), sessions by share of the week
+   - [-] 41 and 44 by design (Left open)
 
 ## Left open
+
+- 41, the agent tree beside the transcript: by design; a tree column leaves a phone's transcript too narrow.
+- 44, a notices list in the app: by design; the Android shade is that list.
+- Answered questions reloaded after a restart show no ticked option in either client: the hub's history
+  doesn't carry the answers (a protocol change; not taken, by decision 4).
+- `docs/code.md` lacks the app's new `board.js`, `runs.js`, `forecast.js` and the `device_name`, `reconnect`
+  (one hub) and named `pair` commands.
 
 ## Log
 
@@ -75,3 +88,7 @@ Files are the stage's own so that stages running at once don't share one; stages
 - 2026-12-13 14:25 Stage 7 started beside stage 5 (no shared files; the order in decision 2 kept the app last
   in planning, not as a dependency). Stage 6 waits on the user's answer on images.
 - 2026-12-13 14:24 The user chose inline images with a chip fallback; stage 6 started.
+- 2026-12-13 15:34 Stage 7 landed (235b517), checked on the Note20 in two passes (the first found six look faults,
+  among them answered questions on an orange fill from a CSS class shared with the queue). Its own
+  `workflow-land --check` failed twice on TUI timing tests (no TUI file changed; the machine had three stages
+  building); a full workspace run passed 1304/1304 and the land's check passed. No protocol change.
