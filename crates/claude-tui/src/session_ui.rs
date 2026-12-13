@@ -36,7 +36,7 @@ use crate::hubs::{self, Links, SharedSessions};
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
 use crate::render::sent_text;
-use crate::running_ui::{Line, running_lines, scheduled_lines};
+use crate::running_ui::{Line, running_lines, scheduled_lines, strip};
 use crate::sessions::{Head, TreeRow};
 use crate::side_ui::Side;
 use crate::slash_menu::{items_for, query_of};
@@ -1132,10 +1132,18 @@ impl Session {
         if let Some(r) = row
             && !busy
         {
-            facts.push(Fact::new(if r.ended { "ended" } else { "idle" }));
+            facts.push(Fact::new(agents_ui::word(r, self.main_state())));
         }
         let mut after = Vec::new();
         let rest = if busy { &mut after } else { &mut facts };
+        if !self.wide()
+            && let Some(t) = self.open.get()
+        {
+            let (tasks, crons) = self.sessions.read(|s| s.running(&t.hub_id, &t.session_id));
+            if let Some(fact) = strip(&tasks, &crons) {
+                rest.push(Fact::new(fact));
+            }
+        }
         rest.push(Fact::new(match self.prompt.vim_mode.get() {
             VimMode::Normal => "normal",
             VimMode::Insert => "insert",

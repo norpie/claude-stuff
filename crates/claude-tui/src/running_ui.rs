@@ -98,6 +98,37 @@ pub fn running_lines(tasks: &[BackgroundTask], tz: &TimeZone, now_ms: u64) -> Ve
     out
 }
 
+/// Width of the newest task's title in the strip.
+const STRIP_TITLE: usize = 24;
+
+/// The prompt footer's one-line summary of what runs in the background: the newest task's title,
+/// ` +N` for the other tasks and ` · N scheduled` for the cron jobs. None when there are neither.
+pub fn strip(tasks: &[BackgroundTask], crons: &[CronJob]) -> Option<String> {
+    let mut out = String::new();
+    if let Some(t) = tasks.iter().max_by_key(|t| t.started_ms) {
+        let command = t.command.as_deref().map(str::trim).unwrap_or_default();
+        let title = [t.description.trim(), command, t.kind.trim()]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or(t.id.as_str());
+        let flat: String = title
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        out.push_str(cell(flat.trim(), STRIP_TITLE).trim_end());
+        if tasks.len() > 1 {
+            out.push_str(&format!(" +{}", tasks.len() - 1));
+        }
+    }
+    if !crons.is_empty() {
+        if !out.is_empty() {
+            out.push_str(" · ");
+        }
+        out.push_str(&format!("{} scheduled", crons.len()));
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// Each cron job: its prompt, then its schedule in words with the next run, or `once` with its
 /// time.
 pub fn scheduled_lines(crons: &[CronJob], tz: &TimeZone, now_ms: u64) -> Vec<Line> {
@@ -244,5 +275,53 @@ mod tests {
         let width = unicode_width::UnicodeWidthStr::width(cut.as_str());
         assert!(cut.ends_with('…'));
         assert!((INNER - 1..=INNER).contains(&width), "{cut:?}");
+    }
+
+    #[test]
+    fn the_strip_names_the_newest_task_and_counts_the_rest() {
+        assert_eq!(strip(&[], &[]), None);
+        let mut old = task("t1", "old build", None);
+        old.started_ms = Some(NOW - 900_000);
+        let new = task("t2", "watch the logs of everything", None);
+        assert_eq!(
+            strip(&[new.clone(), old.clone()], &[]).as_deref(),
+            Some("watch the logs of every… +1")
+        );
+        assert_eq!(
+            strip(&[old, new], &[]).as_deref(),
+            Some("watch the logs of every… +1")
+        );
+    }
+
+    #[test]
+    fn the_strip_takes_the_last_task_when_none_has_a_start() {
+        let mut a = task("t1", "first", None);
+        let mut b = task("t2", "second", None);
+        a.started_ms = None;
+        b.started_ms = None;
+        assert_eq!(strip(&[a, b], &[]).as_deref(), Some("second +1"));
+    }
+
+    #[test]
+    fn the_strip_falls_back_from_description_to_command_kind_and_id() {
+        let by_command = task("t1", "", Some("make\ttest"));
+        assert_eq!(strip(&[by_command], &[]).as_deref(), Some("make test"));
+        assert_eq!(
+            strip(&[task("t1", "", None)], &[]).as_deref(),
+            Some("shell")
+        );
+        let mut bare = task("t9", "", None);
+        bare.kind.clear();
+        assert_eq!(strip(&[bare], &[]).as_deref(), Some("t9"));
+    }
+
+    #[test]
+    fn the_strip_counts_cron_jobs() {
+        let jobs = [cron("ping", true, None), cron("once", false, None)];
+        assert_eq!(strip(&[], &jobs).as_deref(), Some("2 scheduled"));
+        assert_eq!(
+            strip(&[task("t1", "build", None)], &jobs[..1]).as_deref(),
+            Some("build · 1 scheduled")
+        );
     }
 }
