@@ -6,7 +6,11 @@ use tuidom::style::{
     AlignItems, BackgroundClip, Color, EdgeInsets, FlexDirection, FlexGap, FlexWrap,
     JustifyContent, Length, Overflow, ScrollbarCharset, ScrollbarShow, Sides, Style, TextWrap,
 };
-use tuidom_components::{LabelTone, accent_bar};
+use tuidom_components::{
+    Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, LabelTone, StatusBar, StatusBarProps,
+    accent_bar,
+};
+use tuidom_ui::{View, state, view};
 
 /// Width of the left column, padding included.
 pub const LEFT: u16 = 30;
@@ -365,4 +369,46 @@ pub fn span_success() -> SpanStyle {
 
 pub fn span_destructive() -> SpanStyle {
     span_colour(DESTRUCTIVE)
+}
+
+/// The header of a full view: the title bold, ` · `, then the facts muted, on one row.
+pub fn full_header(title: &str, facts: Vec<Fact>) -> View {
+    let title = title.to_string();
+    view! {
+        box {
+            style: line(),
+            text(title.clone()) { style: bold() },
+            text(" · ") { style: faint() },
+            FactLine { facts: facts.clone(), style: muted() },
+        }
+    }
+}
+
+/// The footer of a full view: `esc back` at the left; at the right the view's own hints (the
+/// first kept longest), `? keys` unless the view is the keys view, and `ctrl+p commands`, which
+/// is the last to go.
+pub fn full_footer(own: &[(&str, &str)], keys: bool) -> View {
+    let mut hints: Vec<(String, String, i32)> = own
+        .iter()
+        .enumerate()
+        .map(|(i, (key, label))| (key.to_string(), label.to_string(), 50 - i as i32))
+        .collect();
+    if keys {
+        hints.push(("?".to_string(), "keys".to_string(), 1));
+    }
+    hints.push(("ctrl+p".to_string(), "commands".to_string(), 100));
+    let hints = state(hints);
+    view! {
+        StatusBar {
+            left: view! {
+                KeyHint { key: "esc".to_string(), label: "back".to_string(), priority: 100 }
+            },
+            right: view! {
+                each _, h in hints.get() key = h.0.clone() {
+                    KeyHint { key: h.0.clone(), label: h.1.clone(), priority: h.2 }
+                }
+            },
+            style: no_padding(),
+        }
+    }
 }

@@ -2,36 +2,21 @@
 
 use tuidom::event::KeyCode;
 use tuidom::style::{FlexDirection, Length, Overflow, Style};
-use tuidom_components::{
-    KeyHint, KeyHintProps, Label, LabelProps, LabelTone, StatusBar, StatusBarProps,
-};
-use tuidom_ui::{View, component, fragment, node_ref, on_mount, view};
+use tuidom_components::{Fact, Label, LabelProps, LabelTone};
+use tuidom_ui::{View, component, node_ref, on_mount, view};
 use unicode_width::UnicodeWidthStr;
 
 use crate::keys;
 use crate::nav;
-use crate::style::{self, bold, centered, columns, group, main_column, muted, no_padding};
+use crate::style::{
+    self, bold, centered, columns, full_footer, full_header, group, main_column, muted,
+};
 
 fn key_cell(width: u16) -> Style {
     let mut style = Style::new();
     style.width(Length::Cells(width));
     style.flex_shrink(0.0);
     style
-}
-
-/// The footer both views share: back at the left, the palette at the right.
-fn footer() -> View {
-    view! {
-        StatusBar {
-            left: fragment([
-                view! { KeyHint { key: "esc".to_string(), label: "back".to_string() } },
-            ]),
-            right: fragment([
-                view! { KeyHint { key: "ctrl+p".to_string(), label: "commands".to_string() } },
-            ]),
-            style: no_padding(),
-        }
-    }
 }
 
 /// Every key by scope, scrolling when it is taller than the screen.
@@ -53,7 +38,7 @@ pub fn KeysView() -> View {
     view! {
         box {
             style: main_column(),
-            text("Keys") { style: bold() },
+            { full_header("Keys", vec![Fact::new("every key, by scope")]) },
             box {
                 ref: area,
                 focusable: true,
@@ -81,7 +66,7 @@ pub fn KeysView() -> View {
                     },
                 },
             },
-            { footer() },
+            { full_footer(&[], false) },
         }
     }
 }
@@ -117,7 +102,7 @@ pub fn LocksView() -> View {
     view! {
         box {
             style: main_column(),
-            text("Locks and landings") { style: bold() },
+            { full_header("Locks", vec![Fact::new("not tracked yet")]) },
             box {
                 style: centered(),
                 Label {
@@ -125,7 +110,7 @@ pub fn LocksView() -> View {
                     tone: LabelTone::Muted,
                 },
             },
-            { footer() },
+            { full_footer(&[], true) },
         }
     }
 }

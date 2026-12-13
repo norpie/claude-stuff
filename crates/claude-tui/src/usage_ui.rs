@@ -11,15 +11,17 @@ use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::style::{Color, FlexDirection, Length, ResolvedColor, Style};
 use tuidom::{Document, NodeId};
 use tuidom_components::{
-    Column, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone,
-    Scrollable, ScrollableProps, StatusBar, StatusBarProps, Table, TableProps, use_palette,
+    Column, Label, LabelProps, LabelTone, Scrollable, ScrollableProps, Table, TableProps,
+    use_palette,
 };
-use tuidom_ui::{NodeRef, Signal, View, derived, fragment, node_ref, on_mount, state, view};
+use tuidom_ui::{NodeRef, Signal, View, derived, node_ref, on_mount, state, view};
 
 use crate::hubs::{self, SharedSessions};
 use crate::nav;
 use crate::sessions::SpendRow;
-use crate::style::{self, bold, colored, group, grow, line, main_column, no_padding, wrap_row};
+use crate::style::{
+    self, bold, colored, full_footer, full_header, group, grow, line, main_column, wrap_row,
+};
 use crate::usage_chart::{self, Chart, Ink};
 use crate::usage_text::{self, Level, LimitText};
 
@@ -297,11 +299,7 @@ impl UsageScreen {
         view! {
             box {
                 style: main_column(),
-                box {
-                    style: group(),
-                    text("Usage") { style: bold() },
-                    FactLine { facts: facts.get() },
-                },
+                { full_header("Usage", facts.get()) },
                 box {
                     ref: wrap,
                     style: grow(),
@@ -337,7 +335,7 @@ impl UsageScreen {
                         },
                     },
                 },
-                StatusBar { right: hints(), style: no_padding() },
+                { full_footer(HINTS, true) },
             }
         }
     }
@@ -656,17 +654,8 @@ fn chart_view(
     }
 }
 
-fn hints() -> View {
-    fragment([
-        view! { KeyHint { key: "j k".to_string(), label: "scroll".to_string() } },
-        view! { KeyHint { key: "[ ]".to_string(), label: "window".to_string() } },
-        view! { KeyHint { key: "h l".to_string(), label: "readout".to_string() } },
-        view! { KeyHint { key: "esc".to_string(), label: "board".to_string() } },
-        view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-    ])
-}
+const HINTS: &[(&str, &str)] = &[("j k", "scroll"), ("[ ]", "window"), ("h l", "readout")];
 
-/// A canvas one row high, as wide as its box.
 fn one_row() -> Style {
     let mut style = Style::new();
     style.flex_shrink(0.0);

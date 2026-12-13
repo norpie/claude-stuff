@@ -5,13 +5,8 @@ use claude_hub::protocol::{KnownProject, PastSession, ServerMsg};
 use claude_transcript::starts::Want;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use tuidom_components::{
-    Column, Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone,
-    StatusBar, StatusBarProps, Table, TableProps,
-};
-use tuidom_ui::{
-    NodeRef, Signal, View, derived, effect, fragment, node_ref, on_mount, state, view,
-};
+use tuidom_components::{Column, Fact, Label, LabelProps, LabelTone, Table, TableProps};
+use tuidom_ui::{NodeRef, Signal, View, derived, effect, node_ref, on_mount, state, view};
 
 use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
@@ -20,7 +15,7 @@ use crate::nav;
 use crate::requests::Reply;
 use crate::session_ui::Session;
 use crate::start_ui::{Stage, Starter};
-use crate::style::{bold, centered, group, grow, main_column, muted, no_padding};
+use crate::style::{centered, full_footer, full_header, group, grow, main_column, muted};
 
 /// A known project with the hub it is on.
 #[derive(Debug, Clone, PartialEq)]
@@ -646,8 +641,7 @@ impl Projects {
                 style: main_column(),
                 box {
                     style: group(),
-                    text("Projects") { style: bold() },
-                    FactLine { facts: facts.get() },
+                    { full_header("Projects", facts.get()) },
                     each i, note in notes.get() key = format!("{i}:{note}") {
                         text(note.clone()) { style: muted() }
                     },
@@ -666,34 +660,12 @@ impl Projects {
 }
 
 fn project_bar(list: bool) -> View {
-    view! { StatusBar { right: hints(list), style: no_padding() } }
-}
-
-fn hints(list: bool) -> View {
-    let pairs: &[(&str, &str)] = if list {
-        &[
-            ("enter", "past sessions"),
-            ("n", "new session"),
-            ("esc", "back"),
-            ("?", "keys"),
-        ]
+    let own: &[(&str, &str)] = if list {
+        &[("enter", "past sessions"), ("n", "new session")]
     } else {
-        &[
-            ("enter", "open"),
-            ("m", "model"),
-            ("n", "new session"),
-            ("esc", "back"),
-            ("?", "keys"),
-        ]
+        &[("enter", "open"), ("m", "model"), ("n", "new session")]
     };
-    fragment(
-        pairs
-            .iter()
-            .map(|(key, label)| {
-                view! { KeyHint { key: key.to_string(), label: label.to_string() } }
-            })
-            .collect::<Vec<_>>(),
-    )
+    full_footer(own, true)
 }
 
 #[cfg(test)]

@@ -8,18 +8,15 @@ use jiff::tz::TimeZone;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::style::{Length, Style};
 use tuidom_components::{
-    Column, ConfirmDialog, ConfirmDialogProps, FactLine, FactLineProps, KeyHint, KeyHintProps,
-    Label, LabelProps, LabelTone, Modal, ModalProps, StatusBar, StatusBarProps, Table, TableProps,
-    TextInput, TextInputProps,
+    Column, ConfirmDialog, ConfirmDialogProps, Label, LabelProps, LabelTone, Modal, ModalProps,
+    Table, TableProps, TextInput, TextInputProps,
 };
-use tuidom_ui::{
-    NodeRef, Signal, View, derived, fragment, node_ref, on_mount, state, untracked, view,
-};
+use tuidom_ui::{NodeRef, Signal, View, derived, node_ref, on_mount, state, untracked, view};
 
 use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
 use crate::nav;
-use crate::style::{bold, centered, group, grow, main_column, no_padding};
+use crate::style::{centered, full_footer, full_header, grow, main_column};
 use crate::toasts::Toasts;
 use crate::ui::{hub_text, hub_tone};
 
@@ -339,16 +336,12 @@ impl HubsScreen {
         view! {
             box {
                 style: main_column(),
-                box {
-                    style: group(),
-                    text("Hubs") { style: bold() },
-                    FactLine { facts: facts.get() },
-                },
+                { full_header("Hubs", facts.get()) },
                 match has_rows.get() {
                     true => { table() },
                     false => { empty() },
                 },
-                StatusBar { right: hints(), style: no_padding() },
+                { full_footer(HINTS, true) },
                 Modal {
                     open: pairing,
                     title: "Pair a hub".to_string(),
@@ -382,15 +375,7 @@ impl HubsScreen {
     }
 }
 
-fn hints() -> View {
-    fragment([
-        view! { KeyHint { key: "p".to_string(), label: "pair".to_string() } },
-        view! { KeyHint { key: "x".to_string(), label: "remove".to_string() } },
-        view! { KeyHint { key: "r".to_string(), label: "reconnect".to_string() } },
-        view! { KeyHint { key: "esc".to_string(), label: "board".to_string() } },
-        view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-    ])
-}
+const HINTS: &[(&str, &str)] = &[("p", "pair"), ("x", "remove"), ("r", "reconnect")];
 
 fn dialog() -> Style {
     let mut style = Style::new();

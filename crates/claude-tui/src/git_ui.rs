@@ -15,8 +15,8 @@ use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::{Length, Style};
 use tuidom_components::{
-    CodeView, CodeViewProps, Column, Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label,
-    LabelProps, LabelTone, StatusBar, StatusBarProps, Table, TableProps, Tabs, TabsProps,
+    CodeView, CodeViewProps, Column, Fact, FactLine, FactLineProps, Label, LabelProps, LabelTone,
+    Table, TableProps, Tabs, TabsProps,
 };
 use tuidom_ui::{
     NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount, state,
@@ -28,7 +28,9 @@ use crate::hubs::{self, Links, SharedSessions};
 use crate::inbox_ui::age_text;
 use crate::nav;
 use crate::requests::Reply;
-use crate::style::{self, bold, centered, group, grow, main_column, no_padding, wrapping};
+use crate::style::{
+    self, bold, centered, full_footer, full_header, group, grow, main_column, wrapping,
+};
 
 /// How many commits a page of the log holds.
 pub const PAGE: u32 = 200;
@@ -1211,16 +1213,12 @@ impl GitScreen {
         view! {
             box {
                 style: main_column(),
-                box {
-                    style: group(),
-                    text("Git") { style: bold() },
-                    FactLine { facts: facts.get() },
-                },
+                { full_header("Git", facts.get()) },
                 match blocked.get() {
                     Some(text) => { Self::message_view(text.clone()) },
                     None => { host.get().expect("the git handle is set").body() },
                 },
-                StatusBar { right: hints(hints_kind.get()), style: no_padding() },
+                { full_footer(hints(hints_kind.get()), true) },
             }
         }
     }
@@ -1450,38 +1448,13 @@ fn diff_code(lines: Vec<DiffLine>, wrap: Signal<bool>, width: Signal<u16>) -> Vi
     }
 }
 
-fn hints(kind: usize) -> View {
+fn hints(kind: usize) -> &'static [(&'static str, &'static str)] {
     match kind {
-        0 => fragment([
-            view! { KeyHint { key: "enter".to_string(), label: "open".to_string() } },
-            view! { KeyHint { key: "h l".to_string(), label: "tab".to_string() } },
-            view! { KeyHint { key: "r".to_string(), label: "reload".to_string() } },
-            view! { KeyHint { key: "esc".to_string(), label: "session".to_string() } },
-            view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-        ]),
-        4 => fragment([
-            view! { KeyHint { key: "esc".to_string(), label: "session".to_string() } },
-            view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-        ]),
-        3 => fragment([
-            view! { KeyHint { key: "enter".to_string(), label: "diff".to_string() } },
-            view! { KeyHint { key: "1 2".to_string(), label: "parent".to_string() } },
-            view! { KeyHint { key: "r".to_string(), label: "reload".to_string() } },
-            view! { KeyHint { key: "esc".to_string(), label: "back".to_string() } },
-            view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-        ]),
-        1 => fragment([
-            view! { KeyHint { key: "enter".to_string(), label: "diff".to_string() } },
-            view! { KeyHint { key: "r".to_string(), label: "reload".to_string() } },
-            view! { KeyHint { key: "esc".to_string(), label: "back".to_string() } },
-            view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-        ]),
-        _ => fragment([
-            view! { KeyHint { key: "w".to_string(), label: "wrap".to_string() } },
-            view! { KeyHint { key: "r".to_string(), label: "reload".to_string() } },
-            view! { KeyHint { key: "esc".to_string(), label: "back".to_string() } },
-            view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-        ]),
+        0 => &[("enter", "open"), ("h l", "tab"), ("r", "reload")],
+        4 => &[],
+        3 => &[("enter", "diff"), ("1 2", "parent"), ("r", "reload")],
+        1 => &[("enter", "diff"), ("r", "reload")],
+        _ => &[("w", "wrap"), ("r", "reload")],
     }
 }
 
