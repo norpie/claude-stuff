@@ -1181,12 +1181,14 @@ impl Session {
             self.sessions
                 .read(|s| s.waiting_prompts(&t.hub_id, &t.session_id, self.agent.get().as_deref()))
         });
-        let mut facts = vec![Fact::new(place)];
-        if queued > 0 {
-            facts.push(Fact::new(format!("{queued} queued")));
-        }
+        // First, so the footer keeps it whole whatever else is cut (`first_fact_width`).
+        let mut facts = Vec::new();
         if self.new_below.get() {
             facts.push(Fact::new("new below · G".to_string()).tone(LabelTone::Accent));
+        }
+        facts.push(Fact::new(place));
+        if queued > 0 {
+            facts.push(Fact::new(format!("{queued} queued")));
         }
         facts.push(Fact::new(self.older_text()));
         facts
@@ -2258,7 +2260,7 @@ fn older_words(older: &Older) -> String {
                 "unknown_row" => "the hub can't find where these messages are in the transcript",
                 "read_failed" => "the hub couldn't read the transcript",
                 "bad_request" => "the hub couldn't read the request",
-                "no_answer" => "the hub didn't answer; it may be older than this app",
+                "no_answer" => "the hub didn't answer; it may be older than this client",
                 other => other,
             };
             format!("Earlier messages can't be loaded: {why} · r to try again")
@@ -2503,7 +2505,7 @@ mod tests {
         );
         assert_eq!(
             refused("no_answer"),
-            "Earlier messages can't be loaded: the hub didn't answer; it may be older than this app · r to try again"
+            "Earlier messages can't be loaded: the hub didn't answer; it may be older than this client · r to try again"
         );
         assert_eq!(
             refused("odd"),

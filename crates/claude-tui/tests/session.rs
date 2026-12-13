@@ -777,7 +777,7 @@ async fn a_message_from_an_agent_is_a_card_closed_to_its_header() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_row_arriving_while_scrolled_up_says_new_below_until_the_end_is_joined() {
-    let (hub, _dir, mut h) = board_with_session_at(200).await;
+    let (hub, _dir, mut h) = board_with_session_at(120).await;
     for n in 0..60 {
         hub.say(
             "s1",
