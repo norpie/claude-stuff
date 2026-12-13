@@ -510,11 +510,22 @@ pub fn teaser_of(queue: &claude_transcript::queue::QueueView, now_ms: u64) -> Te
             } else {
                 " · updated"
             };
-            let meta = format!(" · {} · {age}{updated}", it.project_name);
+            let tail = format!(" · {age}{updated}");
+            let room = INNER.saturating_sub(kind.chars().count());
+            // The project gives way first: ` · ` and the tail stay whole.
+            let project_room = room.saturating_sub(3 + tail.chars().count());
+            let project = if project_room == 0 {
+                String::new()
+            } else {
+                cell(&it.project_name, project_room).trim_end().to_string()
+            };
+            let meta = if project.is_empty() {
+                cell(&tail, room).trim_end().to_string()
+            } else {
+                format!(" · {project}{tail}")
+            };
             TeaserItem {
-                meta: cell(&meta, INNER.saturating_sub(kind.chars().count()))
-                    .trim_end()
-                    .to_string(),
+                meta,
                 kind,
                 tone: kind_tone(it.item.kind),
                 title: cell(&it.item.title, INNER).trim_end().to_string(),
@@ -1532,16 +1543,26 @@ mod tests {
     }
 
     #[test]
+    fn a_long_project_name_is_cut_before_the_age_and_updated() {
+        let mut long = queue_item("1", false, &[], true);
+        long.project_name = "a-very-long-project-name".into();
+        let view = claude_transcript::queue::QueueView {
+            unseen: vec![long],
+            ..Default::default()
+        };
+        let meta = &teaser_of(&view, 3 * 60_000).items[0].meta;
+        assert!(meta.ends_with(" · 3m · updated"), "{meta}");
+        assert!(meta.contains('…'), "{meta}");
+        assert!(meta.chars().count() + "done".len() <= INNER, "{meta}");
+    }
+
+    #[test]
     fn the_teaser_shows_three_items_and_counts_the_rest() {
         let view = claude_transcript::queue::QueueView {
             unseen: vec![
                 queue_item("1", false, &["first line", "second"], false),
                 queue_item("2", true, &[], false),
-                {
-                    let mut item = queue_item("3", false, &[], true);
-                    item.project_name = "web".into();
-                    item
-                },
+                queue_item("3", false, &[], true),
                 queue_item("4", false, &[], false),
                 queue_item("5", false, &[], false),
             ],
@@ -1555,7 +1576,7 @@ mod tests {
         assert_eq!(teaser.items[0].body.as_deref(), Some("first line"));
         assert_eq!(teaser.items[1].meta, " · claude · sending…");
         assert_eq!(teaser.items[1].body, None);
-        assert_eq!(teaser.items[2].meta, " · web · 3m · updated");
+        assert_eq!(teaser.items[2].meta, " · cla… · 3m · updated");
         assert_eq!(teaser.items[2].title, "title 3");
         let none = teaser_of(&claude_transcript::queue::QueueView::default(), 0);
         assert!(none.head.is_empty() && none.items.is_empty());
