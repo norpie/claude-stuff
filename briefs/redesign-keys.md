@@ -170,3 +170,10 @@ spec; I review each diff, run the TUI by eye in a terminal after step 3, and fix
   actions go home first; `App` has no `Side` (Prev/Next use `group_rows`); the `j k Esc` prevent-default rule
   is skipped in git, as before. Review: git's `q` still leaves the whole view (the spec says `q` is Esc in a
   full view): fixed in step 2.
+- **18:37 step 2 landed on the branch (ab63659)**: lint clean, nextest 1370/1370 (8 new unit tests in
+  `palette.rs`). Git's `q` is now Esc (`back_one`); no git test changed. Test changed: `tests/board.rs`
+  `the_palette_and_help_open_and_the_empty_screen_says_so` checks the headings "Suggested", "Views" and types
+  "Quit" for the hint check (its old "Session list" entry is gone; the design's groups don't have it).
+  Decisions: the entries are filled into a signal by an effect when the palette opens, not a `derived`, so
+  the list can't change under the picked index as the palette closes; Review queue shows under both Suggested
+  (with its unseen count) and Open, as in the prototype; "ended" is the session head's `State::Ended`.
