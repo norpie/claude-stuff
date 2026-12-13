@@ -300,3 +300,64 @@ async fn two_lanes_draw_in_two_colours() {
     let corner = fg(&mut h, "╮");
     assert_ne!(node, corner, "{}", h.screen());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_shows_its_parents_and_a_key_opens_the_second() {
+    let repo = repo_with_merge();
+    let (_hub, _dir, mut h) = git_screen(repo.path(), 120, 200).await;
+    wait_for(&mut h, "Merge feat", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "merge of", true).await;
+    let screen = h.screen();
+    assert!(screen.contains("(main)"), "the refs:\n{screen}");
+    assert!(screen.contains("1 2 parent"), "{screen}");
+    // The second parent is the branch's commit.
+    h.type_text("2");
+    wait_for(&mut h, "feature work", true).await;
+    wait_for(&mut h, "c.txt", true).await;
+    assert!(!h.screen().contains("merge of"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_status_change_shows_on_the_next_visit_without_a_reload() {
+    let repo = repo_with_merge();
+    let p = repo.path();
+    let (_hub, _dir, mut h) = git_screen(p, 120, 200).await;
+    wait_for(&mut h, "Merge feat", true).await;
+    h.type_text("l");
+    wait_for(&mut h, "Changes", true).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!h.screen().contains("fresh.txt"), "{}", h.screen());
+    write(p, "fresh.txt", "new\n");
+    // Out to the session and back in: the changes are asked again.
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "Message the session", true).await;
+    h.type_text("L");
+    wait_for(&mut h, "Git", true).await;
+    h.type_text("l");
+    wait_for(&mut h, "fresh.txt", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_diff_line_wraps_and_w_unwraps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    git(p, 0, &["init", "-q", "-b", "main"]);
+    write(p, "a.txt", "one\n");
+    git(p, 1, &["add", "."]);
+    git(p, 1, &["commit", "-q", "-m", "first"]);
+    let long = format!("{}TAILMARK", "word ".repeat(30));
+    write(p, "a.txt", &format!("one\n{long}\n"));
+    git(p, 2, &["commit", "-q", "-am", "second"]);
+    let (_hub, _dir, mut h) = git_screen(p, 80, 200).await;
+    wait_for(&mut h, "second", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "a.txt", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "TAILMARK", true).await;
+    assert!(h.screen().contains("w wrap"), "{}", h.screen());
+    h.type_text("w");
+    wait_for(&mut h, "TAILMARK", false).await;
+    h.type_text("w");
+    wait_for(&mut h, "TAILMARK", true).await;
+}

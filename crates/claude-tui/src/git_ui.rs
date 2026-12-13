@@ -19,8 +19,10 @@ use tuidom_components::{
     LabelProps, LabelTone, StatusBar, StatusBarProps, Table, TableProps, Tabs, TabsProps,
 };
 use tuidom_ui::{
-    NodeRef, Signal, View, derived, effect, fragment, node_ref, on_mount, state, untracked, view,
+    NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount, state,
+    untracked, view,
 };
+use unicode_width::UnicodeWidthChar;
 
 use crate::hubs::{self, Links, SharedSessions};
 use crate::inbox_ui::age_text;
@@ -183,10 +185,17 @@ pub fn ref_text(refs: &[GitRefLabel]) -> String {
 /// The subject cell as spans: the refs in parentheses, the current branch in the accent colour,
 /// then the subject. The text is `ref_text` and the subject.
 pub fn subject_spans(row: &GraphRow) -> Vec<Span> {
+    let mut spans = ref_spans(&row.refs);
+    spans.push(Span::plain(row.subject.clone()));
+    spans
+}
+
+/// The refs in parentheses with the current branch in the accent colour; empty without refs.
+fn ref_spans(refs: &[GitRefLabel]) -> Vec<Span> {
     let mut spans = Vec::new();
-    if !row.refs.is_empty() {
+    if !refs.is_empty() {
         spans.push(Span::plain("("));
-        for (i, r) in row.refs.iter().enumerate() {
+        for (i, r) in refs.iter().enumerate() {
             if i > 0 {
                 spans.push(Span::plain(", "));
             }
@@ -199,8 +208,70 @@ pub fn subject_spans(row: &GraphRow) -> Vec<Span> {
         }
         spans.push(Span::plain(") "));
     }
-    spans.push(Span::plain(row.subject.clone()));
     spans
+}
+
+/// A commit's head line: its refs, then its subject in bold.
+pub fn commit_head_spans(subject: &str, refs: &[GitRefLabel]) -> Vec<Span> {
+    let mut spans = ref_spans(refs);
+    spans.push(Span::new(subject.to_string(), SpanStyle::default().bold()));
+    spans
+}
+
+/// The line under a merge's head: its parents' short oids.
+pub fn merge_text(parents: &[String]) -> String {
+    let shorts: Vec<String> = parents
+        .iter()
+        .map(|p| p.chars().take(8).collect())
+        .collect();
+    format!("merge of {}", shorts.join(" "))
+}
+
+/// A diff's lines as rows `width` cells wide: a line that is longer carries on in the rows
+/// under it, indented by the gutter of numbers.
+pub fn wrap_diff(lines: &[DiffLine], width: usize, digits: usize) -> Vec<Vec<Span>> {
+    let gutter = digits * 2 + 3;
+    let room = width.saturating_sub(gutter);
+    let mut out = Vec::new();
+    for line in lines {
+        let spans = diff_spans(line, digits);
+        if room < 2 {
+            out.push(spans);
+            continue;
+        }
+        let mut parts = spans.into_iter();
+        let (Some(numbers), Some(text)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let mut chunks = split_width(&text.text, room).into_iter();
+        let first = chunks.next().unwrap_or_default();
+        out.push(vec![numbers, Span::new(first, text.style.clone())]);
+        for chunk in chunks {
+            out.push(vec![
+                Span::plain(" ".repeat(gutter)),
+                Span::new(chunk, text.style.clone()),
+            ]);
+        }
+    }
+    out
+}
+
+/// `text` cut into pieces of at most `room` cells.
+fn split_width(text: &str, room: usize) -> Vec<String> {
+    let mut pieces = Vec::new();
+    let mut piece = String::new();
+    let mut cells = 0;
+    for c in text.chars() {
+        let w = c.width().unwrap_or(0);
+        if cells + w > room && cells > 0 {
+            pieces.push(std::mem::take(&mut piece));
+            cells = 0;
+        }
+        piece.push(c);
+        cells += w;
+    }
+    pieces.push(piece);
+    pieces
 }
 
 /// A refusal or failure in words.
@@ -389,6 +460,11 @@ pub struct GitScreen {
     changes_sel: Signal<usize>,
     files_sel: Signal<usize>,
     wrap: NodeRef,
+    /// Diffs wrap their long lines (on by default); kept for the run.
+    diff_wrap: Signal<bool>,
+    diff_width: Signal<u16>,
+    /// Why the screen shows no git view, when it can't.
+    blocked: Signal<Option<String>>,
 }
 
 impl GitScreen {
@@ -407,6 +483,9 @@ impl GitScreen {
             changes_sel: state(0),
             files_sel: state(0),
             wrap: node_ref(),
+            diff_wrap: state(true),
+            diff_width: state(0),
+            blocked: state(None),
         }
     }
 
@@ -426,7 +505,25 @@ impl GitScreen {
         self.log_sel.set(0);
         self.changes_sel.set(0);
         self.files_sel.set(0);
+        let has_git = self
+            .sessions
+            .read(|s| s.features(hub_id).iter().any(|f| f == "git"));
+        if !has_git {
+            let machine = self
+                .sessions
+                .read(|s| s.head(hub_id, session_id).map(|h| h.machine))
+                .unwrap_or_else(|| "the machine".to_string());
+            self.blocked.set(Some(format!(
+                "{machine}'s hub has no git view (it is too old)"
+            )));
+            self.open.set(true);
+            return;
+        }
+        self.blocked.set(None);
         self.reload_log();
+        if let Some(t) = self.target() {
+            self.ask(&t, self.status_want(&t), None);
+        }
         self.open.set(true);
     }
 
@@ -499,6 +596,9 @@ impl GitScreen {
         let Some(t) = self.target() else {
             return;
         };
+        if untracked(|| self.blocked.get()).is_some() {
+            return;
+        }
         match untracked(|| self.level.get()) {
             Level::Top if untracked(|| self.tab.get()) == 0 => self.reload_log(),
             Level::Top => self.ask(&t, self.status_want(&t), None),
@@ -514,6 +614,9 @@ impl GitScreen {
             return;
         }
         self.sessions.revision().get();
+        if self.blocked.get().is_some() {
+            return;
+        }
         let Some(t) = self.target() else {
             return;
         };
@@ -608,7 +711,8 @@ impl GitScreen {
             }
             return;
         }
-        let top = untracked(|| self.level.get()) == Level::Top;
+        let level = untracked(|| self.level.get());
+        let top = level == Level::Top;
         match key.code {
             KeyCode::Esc | KeyCode::Backspace => self.back_one(),
             KeyCode::Char('q') => self.leave(),
@@ -617,6 +721,14 @@ impl GitScreen {
             KeyCode::Char('r') => self.reload(),
             KeyCode::Char('h' | '1') if top => self.tab.set(0),
             KeyCode::Char('l' | '2') if top => self.tab.set(1),
+            KeyCode::Char('w') if matches!(level, Level::Diff(_)) => {
+                self.diff_wrap.set(!self.diff_wrap.get());
+            }
+            KeyCode::Char(c @ '1'..='9') => {
+                if let Level::Commit(oid) = &level {
+                    self.open_parent(oid, usize::from(c as u8 - b'1'));
+                }
+            }
             _ => {}
         }
     }
@@ -734,37 +846,77 @@ impl GitScreen {
 
     fn open_commit(&self, at: usize) {
         if let Some(row) = self.log_row(at) {
-            self.files_sel.set(0);
-            self.level.set(Level::Commit(row.oid));
+            self.enter_commit(row.oid);
         }
+    }
+
+    fn enter_commit(&self, oid: String) {
+        if let Some(t) = self.target() {
+            self.ask(&t, self.commit_want(&t, &oid), None);
+        }
+        self.files_sel.set(0);
+        self.level.set(Level::Commit(oid));
+    }
+
+    /// Opens parent `n` (from 0) of a merge.
+    fn open_parent(&self, oid: &str, n: usize) {
+        if let Loaded::Ready(info) = self.commit_loaded(oid)
+            && let Some(commit) = &info.commit
+            && commit.parents.len() > 1
+            && let Some(parent) = commit.parents.get(n)
+        {
+            self.enter_commit(parent.clone());
+        }
+    }
+
+    /// Whether the commit shown is a merge.
+    fn is_merge(&self, oid: &str) -> bool {
+        match self.commit_loaded(oid) {
+            Loaded::Ready(info) => info.commit.is_some_and(|c| c.parents.len() > 1),
+            _ => false,
+        }
+    }
+
+    /// The refs the log shows for a commit.
+    fn log_refs(&self, oid: &str) -> Vec<GitRefLabel> {
+        let st = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        st.rows
+            .iter()
+            .find(|r| r.oid == oid)
+            .map(|r| r.refs.clone())
+            .unwrap_or_default()
     }
 
     fn open_commit_file(&self, oid: &str, file: &GitFile) {
         let Some(t) = self.target() else {
             return;
         };
-        self.level.set(Level::Diff(GitDiffRef {
-            session_id: t.session_id,
-            agent_id: t.agent_id,
+        let diff = GitDiffRef {
+            session_id: t.session_id.clone(),
+            agent_id: t.agent_id.clone(),
             source: GitDiffSource::Commit,
             oid: Some(oid.to_string()),
             path: file.path.clone(),
             old_path: file.old_path.clone(),
-        }));
+        };
+        self.ask(&t, Want::GitDiff(diff.clone()), None);
+        self.level.set(Level::Diff(diff));
     }
 
     fn open_change(&self, row: &ChangeRow) {
         let Some(t) = self.target() else {
             return;
         };
-        self.level.set(Level::Diff(GitDiffRef {
-            session_id: t.session_id,
-            agent_id: t.agent_id,
+        let diff = GitDiffRef {
+            session_id: t.session_id.clone(),
+            agent_id: t.agent_id.clone(),
             source: row.source,
             oid: None,
             path: row.file.path.clone(),
             old_path: row.file.old_path.clone(),
-        }));
+        };
+        self.ask(&t, Want::GitDiff(diff.clone()), None);
+        self.level.set(Level::Diff(diff));
     }
 
     fn message_view(text: String) -> View {
@@ -946,6 +1098,27 @@ impl GitScreen {
             .as_ref()
             .map(|c| c.subject.clone())
             .unwrap_or_default();
+        let refs = info
+            .commit
+            .as_ref()
+            .map(|c| c.refs.clone())
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| self.log_refs(&info.oid));
+        let head = state(commit_head_spans(&subject, &refs));
+        let merge = info
+            .commit
+            .as_ref()
+            .filter(|c| c.parents.len() > 1)
+            .map(|c| merge_text(&c.parents))
+            .unwrap_or_default();
+        let merge = state(merge);
+        let note = if info.files_cut {
+            "more files"
+        } else if info.files.is_empty() {
+            "no files"
+        } else {
+            ""
+        };
         let facts = commit_facts(&info);
         let body = message_body(&info.message);
         let has_body = !body.is_empty();
@@ -958,8 +1131,14 @@ impl GitScreen {
                 style: area(),
                 box {
                     style: group(),
-                    text(subject.clone()) { style: bold() },
+                    box {
+                        style: head_row(),
+                        { dyn_spans(move || head.get()) },
+                    },
                     FactLine { facts: facts.clone() },
+                    if !merge.get().is_empty() {
+                        Label { text: merge.get(), tone: LabelTone::Muted }
+                    },
                 },
                 if has_body {
                     box {
@@ -992,12 +1171,16 @@ impl GitScreen {
                         style: grow(),
                     },
                 },
+                if !note.is_empty() {
+                    Label { text: note.to_string(), tone: LabelTone::Muted }
+                },
             }
         }
     }
 
     fn diff_view(&self, diff: GitDiffRef) -> View {
         let this = self.clone();
+        let (wrap_on, width) = (self.diff_wrap, self.diff_width);
         let title = diff_title(&diff);
         let loaded = derived(move || match this.diff_loaded(&diff) {
             Loaded::Ready(lines) => Some(Ok(lines)),
@@ -1014,7 +1197,7 @@ impl GitScreen {
                 match loaded.get() {
                     None => { Self::message_view(String::new()) },
                     Some(Err(text)) => { Self::message_view(text.clone()) },
-                    Some(Ok(lines)) => { diff_code(lines.clone()) },
+                    Some(Ok(lines)) => { diff_code(lines.clone(), wrap_on, width) },
                 },
             }
         }
@@ -1027,17 +1210,25 @@ impl GitScreen {
             effect(move || this.drive());
         }
         let level = self.level;
-        let tab = self.tab;
-        let kind = derived(move || level.get().kind());
         let facts = {
             let this = this.clone();
             derived(move || this.head_facts())
         };
-        let hints_kind = derived(move || match level.get() {
-            Level::Top => 0,
-            Level::Commit(_) => 1,
-            Level::Diff(_) => 2,
-        });
+        let blocked = self.blocked;
+        let hints_kind = {
+            let this = this.clone();
+            derived(move || {
+                if blocked.get().is_some() {
+                    return 4;
+                }
+                match level.get() {
+                    Level::Top => 0,
+                    Level::Commit(oid) if this.is_merge(&oid) => 3,
+                    Level::Commit(_) => 1,
+                    Level::Diff(_) => 2,
+                }
+            })
+        };
         let host = state(Some(this.clone()));
         view! {
             box {
@@ -1047,7 +1238,24 @@ impl GitScreen {
                     text("Git") { style: bold() },
                     FactLine { facts: facts.get() },
                 },
-                match kind.get() {
+                match blocked.get() {
+                    Some(text) => { Self::message_view(text.clone()) },
+                    None => { host.get().expect("the git handle is set").body() },
+                },
+                StatusBar { right: hints(hints_kind.get()), style: no_padding() },
+            }
+        }
+    }
+
+    /// The level the screen is on, under the title.
+    fn body(&self) -> View {
+        let this = self.clone();
+        let level = self.level;
+        let tab = self.tab;
+        let kind = derived(move || level.get().kind());
+        let host = state(Some(this.clone()));
+        view! {
+            match kind.get() {
                     0 => {
                         view! {
                             Tabs {
@@ -1073,8 +1281,6 @@ impl GitScreen {
                             _ => { fragment(Vec::new()) },
                         }
                     },
-                },
-                StatusBar { right: hints(hints_kind.get()), style: no_padding() },
             }
         }
     }
@@ -1233,7 +1439,7 @@ fn diff_title(diff: &GitDiffRef) -> String {
     format!("{}  {what}", diff.path)
 }
 
-fn diff_code(lines: Vec<DiffLine>) -> View {
+fn diff_code(lines: Vec<DiffLine>, wrap: Signal<bool>, width: Signal<u16>) -> View {
     let digits = lines
         .iter()
         .flat_map(|l| [l.old, l.new])
@@ -1242,20 +1448,26 @@ fn diff_code(lines: Vec<DiffLine>) -> View {
         .unwrap_or(0)
         .to_string()
         .len();
-    let count = lines.len();
     let lines = state(lines);
+    let rows = derived(move || {
+        let lines = lines.get();
+        let cells = usize::from(width.get());
+        if wrap.get() && cells > 0 {
+            wrap_diff(&lines, cells, digits)
+        } else {
+            lines.iter().map(|l| diff_spans(l, digits)).collect()
+        }
+    });
     view! {
-        CodeView {
-            count: count,
-            numbers: false,
-            line: move |i: usize| {
-                lines
-                    .get()
-                    .get(i)
-                    .map(|l| diff_spans(l, digits))
-                    .unwrap_or_default()
+        box {
+            style: area(),
+            on_size_change: move |ev| width.set(ev.width),
+            CodeView {
+                count: rows.with(Vec::len),
+                numbers: false,
+                line: move |i: usize| rows.with(|r| r.get(i).cloned().unwrap_or_default()),
+                style: grow(),
             },
-            style: grow(),
         }
     }
 }
@@ -1269,6 +1481,17 @@ fn hints(kind: usize) -> View {
             view! { KeyHint { key: "esc".to_string(), label: "session".to_string() } },
             view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
         ]),
+        4 => fragment([
+            view! { KeyHint { key: "esc".to_string(), label: "session".to_string() } },
+            view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
+        ]),
+        3 => fragment([
+            view! { KeyHint { key: "enter".to_string(), label: "diff".to_string() } },
+            view! { KeyHint { key: "1 2".to_string(), label: "parent".to_string() } },
+            view! { KeyHint { key: "r".to_string(), label: "reload".to_string() } },
+            view! { KeyHint { key: "esc".to_string(), label: "back".to_string() } },
+            view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
+        ]),
         1 => fragment([
             view! { KeyHint { key: "enter".to_string(), label: "diff".to_string() } },
             view! { KeyHint { key: "r".to_string(), label: "reload".to_string() } },
@@ -1276,6 +1499,7 @@ fn hints(kind: usize) -> View {
             view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
         ]),
         _ => fragment([
+            view! { KeyHint { key: "w".to_string(), label: "wrap".to_string() } },
             view! { KeyHint { key: "r".to_string(), label: "reload".to_string() } },
             view! { KeyHint { key: "esc".to_string(), label: "back".to_string() } },
             view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
@@ -1289,6 +1513,13 @@ fn area() -> Style {
     style.flex_basis(Length::Cells(0));
     style.min_height(Length::Cells(0));
     style.flex_direction(FlexDirection::Column);
+    style
+}
+
+fn head_row() -> Style {
+    let mut style = Style::new();
+    style.height(Length::Cells(1));
+    style.flex_shrink(0.0);
     style
 }
 
@@ -1432,6 +1663,48 @@ mod tests {
         assert_eq!(rows[1].source, GitDiffSource::Unstaged);
         let facts: Vec<String> = status_facts(&status).into_iter().map(|f| f.text).collect();
         assert_eq!(facts, ["main", "origin/main", "2 ahead, 0 behind"]);
+    }
+
+    #[test]
+    fn a_long_diff_line_wraps_under_the_gutter() {
+        let line = |text: &str| DiffLine {
+            kind: DiffKind::Add,
+            text: text.to_string(),
+            old: None,
+            new: Some(1),
+        };
+        // digits 1: the numbers take 5 cells, so 5 are left of 10.
+        let rows = wrap_diff(&[line("abcdefghij"), line("ab")], 10, 1);
+        let text = |r: &Vec<Span>| r.iter().map(|s| s.text.as_str()).collect::<String>();
+        let texts: Vec<String> = rows.iter().map(text).collect();
+        assert_eq!(texts, ["  1  +abcd", "     efghi", "     j", "  1  +ab"]);
+        // Too narrow to wrap: one row each.
+        assert_eq!(wrap_diff(&[line("abcdefghij")], 5, 1).len(), 1);
+        // Wide characters stay whole.
+        let rows = wrap_diff(&[line("日本語日本")], 11, 1);
+        assert!(rows.len() > 1);
+        assert!(rows.iter().all(|r| r[1].text.chars().all(|c| c != '\0')));
+    }
+
+    #[test]
+    fn a_commit_head_has_its_refs_and_a_merge_its_parents() {
+        let refs = vec![GitRefLabel {
+            name: "main".into(),
+            kind: claude_hub::protocol::GitRefKind::Branch,
+            current: true,
+        }];
+        let spans = commit_head_spans("Merge feat", &refs);
+        let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(text, "(main) Merge feat");
+        let plain: String = commit_head_spans("x", &[])
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect();
+        assert_eq!(plain, "x");
+        assert_eq!(
+            merge_text(&["0123456789".to_string(), "abcdefabcdef".to_string()]),
+            "merge of 01234567 abcdefab"
+        );
     }
 
     #[test]
