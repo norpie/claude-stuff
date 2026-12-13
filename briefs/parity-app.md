@@ -7,8 +7,9 @@ decision 4 is no protocol changes unless an item needs one.
 
 ## Where it stands
 
-Spec written (14:26); steps 1–5 to a coder. The TUI's stages 1–4 landed (`briefs/done/parity-*.md`); the TUI side of each item below is what
-the app should match.
+Done (14:58). Items 39, 40, 42, 43, 45–50 built (steps 1–5 and one fix commit) and seen on the Note20 in two
+passes; 41 and 44 written up as by design (Findings), for the plan's "Left open". Screens in
+`briefs/parity-app-shots/`. Open: see "Left open" at the end of Findings.
 
 ## The symptom
 
@@ -172,3 +173,24 @@ spec); step 6 stays with me (runs on the device and reading results).
   5. `Reconnect all` floats mid-head between "Machines" and "Pair";
   6. the sessions card prints a bare "Fable" label when there is no Fable share, and the figures don't line
      up between rows.
+- **Fixed in b8d298b (coder), phone pass 2 (14:55–14:57, APK at b8d298b)**: all six look right: plain
+  headings with a `WAITING` tag on folded beta, answered options readable with ✓ on Red and Pear (answered
+  from the phone), Clear in a neutral outline, Reconnect all beside Pair, the sessions card in columns
+  without an empty Fable. Screens: `briefs/parity-app-shots/1-…9-*.webp`.
+- **Clean-up (14:58)**: the app's pa-test pairing removed on the phone, `adb reverse` removed, the hub
+  (PID 2939561; the saved 2939559 was its launching shell) and the tmux server stopped, test folders
+  `~/.claude/projects/-tmp-pa-root-{alpha,beta}` deleted, Note20 settings unchanged (600000, zen 1). The
+  coder's worktree and branch removed.
+
+### Left open
+
+- **Answered questions after an app restart** show every option unmarked plus the tool's result text: the
+  hub's history carries no `answers`, only the result (`t3`, 14:56). The TUI gets the same data. Parsing the
+  result text would fix both; not done (it is Claude Code's wording, not a format).
+- **Reconnect on one hub** was tapped on the phone, but for a hub that stays unreachable nothing visible
+  changes (the status line keeps its wording); the kick is covered by
+  `pairing_lists_the_device_under_the_given_name` in `tests/hubs.rs`.
+- **Seen in passing, not from this stage**: with no hubs' questions and the queue emptied by removing a hub,
+  "Waiting on you" shows an empty card without "No open questions." until the next board; the "cleared"
+  command line says "from note20-test" rather than "from this phone" after a reinstall. An old test hub
+  `narr` (unreachable) is still paired on the Note20; it was there before this stage and was left alone.
