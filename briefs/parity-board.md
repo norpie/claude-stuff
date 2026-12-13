@@ -9,8 +9,13 @@ brief. Anything else in another stage's file: message the lead first.
 
 ## Where it stands
 
-Spec written (12:48), building with a coder. Stage 1 (landed 6dd3d5b, `briefs/done/parity-status.md`) added
-`agents_ui::word`, `TreeRow.status`, the footer strip and `ui::since`; build on those.
+Done (14:18): steps 1–6 built by a coder and reviewed, rebased onto main after stages 3 and 4 landed;
+workspace tests 1303/1303 before the last hub-line fix, claude-tui 446/446 after it, lint clean. Items 5–14,
+25, 29 and 38 show in the TUI, with the choices for the 30-cell column under Findings. The unreachable-hub
+flake was the left column's hub line wrapping a long reconnect error (fixed in step 6). Not checked by eye
+against a live hub; the integration tests render against a temp hub. Left open: an away session has unit tests
+only (the temp hub can't make one without ending it); start rows open nothing; per-agent figures show for the
+selected node only; run times refresh on store changes, not every second.
 
 Outside the file list, approved by the lead (12:45): in `session_ui.rs` only `figure_lines`, the Context group's
 `Label` and `running_line`/the Running and Scheduled groups (stage 3 stays out of those); `queue_ui.rs`
@@ -172,3 +177,9 @@ Builder: a `coder` builds steps 1–6 (code across several files); I review each
   "jupiter reconnecting" was the pairing connection's close, not a reconnect. Fix (step 6): the left column's
   hub entry is two fixed rows that don't wrap, so a long error can't take the board's room. The full error
   stays on the hubs screen (`H`).
+- 14:18 Rebased onto main (19d3b0e). The conflicts were session_ui.rs's import line and the new tests at the end
+  of `tests/queue.rs`; I kept both sides. Two of our tests needed main's start wording ("No word from the
+  session yet") and the split hub line. Step 6 (2995e45, fbf1ba5): the hub entry is two rows, `mars
+  unreachable` / `since 14:04 · <error cut>`, or `jupiter connected` / `<address>`. The time is never cut. The
+  board tests wait for the long error before reading, at height 16. Workspace 1303/1303 after 2995e45;
+  claude-tui 446/446 after fbf1ba5; lint clean.
