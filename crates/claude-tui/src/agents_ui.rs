@@ -234,15 +234,12 @@ fn shape(rows: &[TreeRow], main: State) -> Vec<TreeNode> {
 }
 
 /// The ids of the nodes that have children and open on their own when they first appear: all but
-/// the `N done` node and what is nested in it.
+/// the `N done` node, so what is nested in it shows once it is opened.
 pub fn opening(nodes: &[TreeNode]) -> Vec<String> {
     let mut out = Vec::new();
     let mut todo: Vec<&TreeNode> = nodes.iter().collect();
     while let Some(node) = todo.pop() {
-        if node.id == DONE {
-            continue;
-        }
-        if !node.children.is_empty() {
+        if !node.children.is_empty() && node.id != DONE {
             out.push(node.id.clone());
         }
         todo.extend(node.children.iter());
@@ -367,7 +364,7 @@ mod tests {
         let tree = nodes(&sample(), State::Agents, 40);
         let mut open = opening(&tree);
         open.sort();
-        assert_eq!(open, ["main"]);
+        assert_eq!(open, ["c", "main"]);
     }
 
     #[test]

@@ -654,3 +654,132 @@ async fn a_long_name_keeps_nearly_the_whole_row_and_each_machines_tag_has_its_co
     one.handle.stop().await;
     two.handle.stop().await;
 }
+
+/// The index of the first screen line containing `needle`.
+fn line_of(screen: &str, needle: &str) -> usize {
+    screen
+        .lines()
+        .position(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("{needle:?} isn't on the screen:\n{screen}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_line_sits_under_its_session_row() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "alpha", true).await;
+    hub.events(
+        "s1",
+        json!([{"type": "agent", "id": "a1", "agent_type": "Explore",
+                "description": "look around", "status": "running"}]),
+    )
+    .await;
+    wait_for(&mut h, "Explore  look", true).await;
+    let screen = h.screen();
+    let session = line_of(&screen, "main");
+    assert_eq!(line_of(&screen, "Explore  look"), session + 1, "{screen}");
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_question_counts_under_its_session_until_it_is_answered() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "alpha", true).await;
+    let held = hub.ask(
+        "s1",
+        "q1",
+        json!([{"question": "Which?", "header": "Pick", "multi_select": false,
+                "options": [{"label": "Red"}, {"label": "Blue"}]}]),
+    );
+    wait_for(&mut h, "1 question", true).await;
+    let screen = h.screen();
+    assert_eq!(
+        line_of(&screen, "1 question"),
+        line_of(&screen, "main") + 1,
+        "{screen}"
+    );
+    hub.answered_in_terminal("s1", "q1", json!({})).await;
+    held.await.unwrap();
+    wait_for(&mut h, "1 question", false).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_session_waits_under_a_folded_heading_that_enter_opens() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "▾ alpha", true).await;
+    hub.events("s1", json!([{"type": "end", "at_ms": 5}])).await;
+    wait_for(&mut h, "▸ Ended or away  1", true).await;
+    assert!(!h.screen().contains("▾ alpha"), "{}", h.screen());
+    assert!(!h.screen().contains("alpha · ended"), "{}", h.screen());
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "▾ Ended or away  1", true).await;
+    wait_for(&mut h, "alpha · ended", true).await;
+    h.type_text("j");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "No session open", false).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_of_an_unreachable_hub_come_after_the_reachable_ones() {
+    let (one, two) = (common::start("mars").await, common::start("jupiter").await);
+    // The second hello is the newer, so it leads while its hub is up.
+    two.hello("j1", "/work/beta", "dev").await;
+    one.hello("m1", "/work/alpha", "main").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &one).await;
+    pair_with(dir.path(), &two).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "mars connected", true).await;
+    wait_for(&mut h, "jupiter connected", true).await;
+    wait_for(&mut h, "main", true).await;
+    wait_for(&mut h, "dev", true).await;
+    let screen = h.screen();
+    assert!(
+        line_of(&screen, "main") < line_of(&screen, "dev"),
+        "{screen}"
+    );
+
+    one.handle.stop().await;
+    wait_for(&mut h, "mars unreachable since", true).await;
+    let screen = h.screen();
+    assert!(
+        line_of(&screen, "dev") < line_of(&screen, "main"),
+        "{screen}"
+    );
+    assert!(screen.contains("unreachable"), "{screen}");
+    two.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_that_failed_stays_on_the_board_with_its_word() {
+    let hub = common::start_with_starts("testbox", Duration::from_millis(500)).await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "testbox connected", true).await;
+    h.type_text("n");
+    wait_for(&mut h, "proj/  dev", true).await;
+    h.type_text("s");
+    wait_for(&mut h, "Model", true).await;
+    h.press(KeyCode::Tab);
+    h.press(KeyCode::Tab);
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "failed: no_hello", true).await;
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "no word yet", true).await;
+    assert!(h.screen().contains("plain"), "{}", h.screen());
+}

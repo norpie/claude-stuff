@@ -171,3 +171,11 @@ async fn the_notifications_fit_80_columns() {
         "a line is wider than the screen:\n{screen}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_notification_toasts_its_kind_project_and_title() {
+    let (hub, _dir, mut h) = board(120).await;
+    hub.notify("s1", "Heads up", "the build is red").await;
+    common::wait_toast(&mut h, "notify · alpha").await;
+    assert!(h.screen().contains("Heads up"), "{}", h.screen());
+}

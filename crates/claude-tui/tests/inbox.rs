@@ -88,3 +88,43 @@ async fn on_a_wide_screen_the_question_shows_what_the_fixed_width_cut() {
     held.await.unwrap();
     hub.handle.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_inbox_shows_the_branch_and_how_many_more_questions_a_card_holds() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "feature-x").await;
+    let dir = tempfile::tempdir().unwrap();
+    drop(
+        hubs::pair(dir.path(), &hub.payload().await, "tui@test")
+            .await
+            .unwrap(),
+    );
+    let mut h = Harness::new(200, 36, {
+        let dir = dir.path().to_path_buf();
+        move || ui::root(dir)
+    });
+    wait_for(&mut h, "alpha").await;
+    let held = hub.ask(
+        "s1",
+        "q1",
+        json!([
+            {"question": "Which colour?", "header": "Colour", "multi_select": false,
+             "options": [{"label": "Red"}, {"label": "Blue"}]},
+            {"question": "Which size?", "header": "Size", "multi_select": false,
+             "options": [{"label": "S"}, {"label": "L"}]}
+        ]),
+    );
+    h.type_text("i");
+    wait_for(&mut h, "(+1 more)").await;
+    let screen = h.screen();
+    for header in [
+        "Machine", "Project", "Branch", "Session", "Agent", "Question", "Age",
+    ] {
+        assert!(screen.contains(header), "{header}:\n{screen}");
+    }
+    let row = screen.lines().find(|l| l.contains("(+1 more)")).unwrap();
+    assert!(row.contains("feature-x") && row.contains("main"), "{row}");
+    hub.answered_in_terminal("s1", "q1", json!({})).await;
+    held.await.unwrap();
+    hub.handle.stop().await;
+}

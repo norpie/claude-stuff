@@ -1022,3 +1022,85 @@ async fn the_left_columns_hub_line_says_where_it_is_connected() {
     wait_for(&mut h, "connected via", true).await;
     hub.handle.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_agents_with_a_finished_subtree_fold_into_done_and_the_rest_keep_their_place() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    hub.events(
+        "s1",
+        json!([
+            {"type": "agent", "id": "p", "agent_type": "Explore",
+             "description": "done parent", "status": "completed"},
+            {"type": "agent", "id": "pc", "parent_id": "p", "agent_type": "Explore",
+             "description": "done child", "status": "completed"},
+            {"type": "agent", "id": "q", "agent_type": "Plan",
+             "description": "ended parent", "status": "completed"},
+            {"type": "agent", "id": "qc", "parent_id": "q", "agent_type": "Plan",
+             "description": "live child", "status": "running"}
+        ]),
+    )
+    .await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "the board is fixed", true).await;
+    wait_for(&mut h, "▸ 2 done", true).await;
+    wait_for(&mut h, "live child", true).await;
+    let screen = h.screen();
+    assert!(!screen.contains("done parent"), "{screen}");
+    let lines: Vec<&str> = screen.lines().collect();
+    let parent = lines
+        .iter()
+        .position(|l| l.contains("Plan  ended parent"))
+        .unwrap();
+    let child = lines[parent + 1];
+    let column = |line: &str, at: usize| line[..at].chars().count();
+    let qx = column(
+        lines[parent],
+        lines[parent].find("Plan  ended parent").unwrap(),
+    );
+    let cx = column(child, child.rfind("Plan  live child").unwrap());
+    assert!(
+        cx > qx,
+        "the child is nested under its ended parent:\n{screen}"
+    );
+
+    h.type_text("l");
+    h.type_text("jjj");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "▾ 2 done", true).await;
+    wait_for(&mut h, "Explore  done child", true).await;
+    let (px, py) = h.find_text("Explore  done parent").unwrap();
+    let (dx, dy) = h.find_text("Explore  done child").unwrap();
+    assert_eq!(dy, py + 1, "{}", h.screen());
+    assert!(dx > px, "{}", h.screen());
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_context_group_leads_with_the_run_line_and_warns_near_autocompact() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    hub.context("s1", 85_000, 1_000_000, Some(100_000)).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "85k of 100k · 85%", true).await;
+    let screen = h.screen();
+    let (x, y) = h.find_text("Context").unwrap();
+    let (_, cy) = h.find_text("85k of 100k").unwrap();
+    assert_eq!(cy, y + 2, "the run line sits between:\n{screen}");
+    let run: String = screen
+        .lines()
+        .nth(usize::try_from(y + 1).unwrap())
+        .unwrap()
+        .chars()
+        .skip(usize::try_from(x).unwrap())
+        .collect::<String>()
+        .trim()
+        .to_string();
+    assert!(
+        run.ends_with('s') && run.chars().next().is_some_and(|c| c.is_ascii_digit()),
+        "{run:?}\n{screen}"
+    );
+    let (cx, cy) = h.find_text("85k of 100k").unwrap();
+    let warned = h.cell(cx, cy).unwrap().fg;
+    let muted = h.cell(x, y + 1).unwrap().fg;
+    assert_ne!(warned, muted, "{screen}");
+    hub.handle.stop().await;
+}

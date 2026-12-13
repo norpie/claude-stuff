@@ -546,3 +546,48 @@ async fn n_starts_a_session_in_the_project_of_a_decision_nobody_can_answer() {
     wait_for(&mut h, &format!("{}/proj", hub.root.display()), true).await;
     assert!(!h.screen().contains("Review queue"), "{}", h.screen());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_teaser_lists_each_item_with_its_first_line() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post("poster", "k1", "problem", "First one", json!({}))
+        .await;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    hub.review_post("poster", "k2", "done", "Second one", json!({}))
+        .await;
+    let mut h = mount(dir.path(), WIDTH);
+    wait_for(&mut h, "Second one", true).await;
+    let screen = h.screen();
+    assert!(screen.contains("First one"), "{screen}");
+    assert!(screen.contains("problem · alpha"), "{screen}");
+    assert!(screen.contains("done · alpha"), "{screen}");
+    assert!(screen.matches("first line").count() >= 2, "{screen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hub_hears_queue_opened_once_the_teaser_shows_and_the_window_has_focus() {
+    let (hub, dir) = hub_with_poster().await;
+    let mut h = mount(dir.path(), WIDTH);
+    wait_for(&mut h, "alpha", true).await;
+    h.runtime().simulate_window_blur();
+    hub.review_post("poster", "k1", "done", "Merged", json!({}))
+        .await;
+    wait_for(&mut h, "Merged", true).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let list = hub.review("poster", json!({"action": "list"})).await;
+    assert!(
+        list["last_opened_ms"].is_null(),
+        "heard while the window was blurred: {list}"
+    );
+    h.runtime().simulate_window_focus();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        h.screen();
+        let list = hub.review("poster", json!({"action": "list"})).await;
+        if list["last_opened_ms"].is_u64() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the hub never heard QueueOpened");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}

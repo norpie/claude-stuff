@@ -166,3 +166,29 @@ async fn an_idle_lead_with_a_task_says_so_in_the_footer_below_the_wide_width() {
         hub.handle.stop().await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_on_the_running_group_shows_every_line_in_full() {
+    let hub = common::start("testbox").await;
+    hub.hello("s1", "/work/alpha", "main").await;
+    let (_dir, mut h) = mount(&hub, 160, 40).await;
+    wait_for(&mut h, "alpha", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Message the session", true).await;
+    let long = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda ZZEND";
+    hub.events(
+        "s1",
+        json!([{"type": "tasks", "tasks": [task("b1", long, "make")]}]),
+    )
+    .await;
+    wait_for(&mut h, "Running ▸", true).await;
+    assert!(!h.screen().contains("ZZEND"), "{}", h.screen());
+
+    h.click_text("Running ▸");
+    wait_for(&mut h, "Running ▾", true).await;
+    wait_for(&mut h, "ZZEND", true).await;
+
+    h.click_text("Running ▾");
+    wait_for(&mut h, "ZZEND", false).await;
+    wait_for(&mut h, "Running ▸", true).await;
+}
