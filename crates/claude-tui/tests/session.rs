@@ -777,9 +777,19 @@ async fn a_message_from_an_agent_is_a_card_closed_to_its_header() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_row_arriving_while_scrolled_up_says_new_below_until_the_end_is_joined() {
-    let (hub, _dir, mut h) = board_with_session_at(120).await;
+    let (hub, _dir, mut h) = board_with_session_at(200).await;
+    for n in 0..60 {
+        hub.say(
+            "s1",
+            &format!("f{n}"),
+            None,
+            "assistant",
+            &format!("filler {n}"),
+        )
+        .await;
+    }
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "the board is fixed", true).await;
+    wait_for(&mut h, "filler 59", true).await;
     h.type_text("g");
     wait_for(&mut h, "line 1/", true).await;
     assert!(!h.screen().contains("new below"), "{}", h.screen());
