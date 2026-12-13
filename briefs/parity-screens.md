@@ -14,6 +14,12 @@ the lead for one line in `ui.rs` (`queue.set_starter(starter.clone())`) for item
 (queue) next. Notes from them: the new-folder dialog's error is a wrapping label under the input (tuidom's
 `TextInput` clips its own error row to one line, so it gets `" "` only to mark the field); `begin_in` has no
 integration test yet, since only the queue's `n` calls it: step 3's test covers it.
+12:47 Steps 3 and 4 on the branch (3fbee4b, de368f3); `nextest -p claude-tui` 373/373, lint clean. Items 26–28 and
+30–36 done; 29 left for stage 2. Untested: the git feature-gate message (the test hub always offers `git`) and
+`begin_in`'s "isn't under the roots" error. Queue links open with `xdg-open` (or `CLAUDE_TUI_OPENER`) on the
+machine the TUI runs on. Under load, two existing git page tests
+(`the_selection_stays_in_view_while_pages_come_in` and another) took over 60 s of the 2-minute kill, and one
+timed out once; they take ~3 s on a quiet machine.
 
 ## The symptom
 
