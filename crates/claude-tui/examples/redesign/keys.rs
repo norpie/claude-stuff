@@ -1,0 +1,557 @@
+//! The key layer: one table of every key, read by the dispatcher and by the Keys view, and the
+//! actions that keys, the palette and clicks share.
+
+use std::sync::Arc;
+
+use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
+use tuidom_components::{Toast, ToasterHandle};
+use tuidom_ui::{NodeRef, Signal};
+
+use crate::data::{Demo, Status};
+
+/// What covers the whole screen. `Home` is the session screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Screen {
+    #[default]
+    Home,
+    Git,
+    Usage,
+    Projects,
+    Hubs,
+    Locks,
+    Keys,
+}
+
+impl Screen {
+    pub fn name(self) -> &'static str {
+        match self {
+            Screen::Home => "Home",
+            Screen::Git => "Git",
+            Screen::Usage => "Usage",
+            Screen::Projects => "Projects",
+            Screen::Hubs => "Hubs",
+            Screen::Locks => "Locks and landings",
+            Screen::Keys => "Keys",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Tab {
+    #[default]
+    Questions,
+    Review,
+    Notifications,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 3] = [Tab::Questions, Tab::Review, Tab::Notifications];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Tab::Questions => "Questions",
+            Tab::Review => "Review",
+            Tab::Notifications => "Notifications",
+        }
+    }
+
+    fn step(self, by: isize) -> Tab {
+        let at = Tab::ALL.iter().position(|t| *t == self).unwrap_or(0) as isize;
+        Tab::ALL[(at + by).rem_euclid(3) as usize]
+    }
+}
+
+/// What is open over the screen. Only one at a time.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Overlay {
+    #[default]
+    None,
+    Start,
+    Drawer(Tab),
+}
+
+/// A confirmation waiting for `y` or `n`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Confirm {
+    Stop,
+    Clear,
+    End,
+}
+
+impl Confirm {
+    pub fn title(self) -> &'static str {
+        match self {
+            Confirm::Stop => "Stop the turn?",
+            Confirm::Clear => "Clear the conversation?",
+            Confirm::End => "End the session?",
+        }
+    }
+
+    fn done(self) -> &'static str {
+        match self {
+            Confirm::Stop => "prototype: would stop the turn",
+            Confirm::Clear => "prototype: would clear the session",
+            Confirm::End => "prototype: would end the session",
+        }
+    }
+}
+
+/// Everything a key, the palette or a click may act on. All of it is `Copy`.
+#[derive(Clone, Copy)]
+pub struct Ui {
+    pub demo: Signal<Option<Arc<Demo>>>,
+    pub shown: Signal<usize>,
+    pub view: Signal<Screen>,
+    pub overlay: Signal<Overlay>,
+    pub palette: Signal<bool>,
+    pub confirm: Signal<Option<Confirm>>,
+    pub confirm_open: Signal<bool>,
+    pub watched: Signal<Vec<bool>>,
+    pub width: Signal<u16>,
+    pub toaster: Option<ToasterHandle>,
+    pub root: NodeRef,
+    pub prompt: NodeRef,
+}
+
+impl Ui {
+    pub fn demo(&self) -> Arc<Demo> {
+        self.demo.get().expect("set at the start")
+    }
+
+    pub fn toast(&self, text: &str) {
+        if let Some(toaster) = self.toaster {
+            toaster.show(Toast {
+                title: text.to_string(),
+                ..Toast::default()
+            });
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Action {
+    Palette,
+    Keys,
+    New,
+    NextQuestion,
+    Drawer(Tab),
+    Open(Screen),
+    Prev,
+    Next,
+    Back,
+    Quit,
+    Write,
+    Ask(Confirm),
+    Watch,
+    OpenCleared,
+    LoadEarlier,
+    TabPrev,
+    TabNext,
+    Show(usize),
+    Info(&'static str),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bind {
+    Char(char),
+    Ctrl(char),
+    Esc,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scope {
+    Global,
+    Session,
+    Element,
+    Drawer,
+}
+
+impl Scope {
+    pub fn title(self) -> &'static str {
+        match self {
+            Scope::Global => "Global",
+            Scope::Session => "The shown session (home)",
+            Scope::Element => "The focused element",
+            Scope::Drawer => "Overlays and views",
+        }
+    }
+}
+
+pub struct KeyDef {
+    /// The keys as a hint writes them.
+    pub text: &'static str,
+    pub does: &'static str,
+    pub scope: Scope,
+    /// What the dispatcher listens for; empty for keys the focused element handles itself.
+    pub binds: &'static [(Bind, Action)],
+}
+
+use Action as A;
+use Bind::{Char, Ctrl, Esc};
+
+const fn def(
+    text: &'static str,
+    does: &'static str,
+    scope: Scope,
+    binds: &'static [(Bind, Action)],
+) -> KeyDef {
+    KeyDef {
+        text,
+        does,
+        scope,
+        binds,
+    }
+}
+
+pub const KEYS: &[KeyDef] = &[
+    def(
+        "ctrl+p  :",
+        "the palette",
+        Scope::Global,
+        &[(Ctrl('p'), A::Palette), (Char(':'), A::Palette)],
+    ),
+    def("?", "keys", Scope::Global, &[(Char('?'), A::Keys)]),
+    def("n", "new session", Scope::Global, &[(Char('n'), A::New)]),
+    def(
+        "a",
+        "the next open question",
+        Scope::Global,
+        &[(Char('a'), A::NextQuestion)],
+    ),
+    def(
+        "A",
+        "drawer: questions",
+        Scope::Global,
+        &[(Char('A'), A::Drawer(Tab::Questions))],
+    ),
+    def(
+        "R",
+        "drawer: review",
+        Scope::Global,
+        &[(Char('R'), A::Drawer(Tab::Review))],
+    ),
+    def(
+        "N",
+        "drawer: notifications",
+        Scope::Global,
+        &[(Char('N'), A::Drawer(Tab::Notifications))],
+    ),
+    def(
+        "P  U  H",
+        "projects, usage, hubs",
+        Scope::Global,
+        &[
+            (Char('P'), A::Open(Screen::Projects)),
+            (Char('U'), A::Open(Screen::Usage)),
+            (Char('H'), A::Open(Screen::Hubs)),
+        ],
+    ),
+    def(
+        "K",
+        "locks and landings",
+        Scope::Global,
+        &[(Char('K'), A::Open(Screen::Locks))],
+    ),
+    def(
+        "L",
+        "git of the shown session",
+        Scope::Global,
+        &[(Char('L'), A::Open(Screen::Git))],
+    ),
+    def(
+        "[  ]",
+        "previous, next session",
+        Scope::Global,
+        &[(Char('['), A::Prev), (Char(']'), A::Next)],
+    ),
+    def("esc", "back one level", Scope::Global, &[(Esc, A::Back)]),
+    def(
+        "q",
+        "quit at home, else back",
+        Scope::Global,
+        &[(Char('q'), A::Quit)],
+    ),
+    def(
+        "i",
+        "write in the prompt",
+        Scope::Session,
+        &[(Char('i'), A::Write)],
+    ),
+    def(
+        "s",
+        "stop the turn",
+        Scope::Session,
+        &[(Char('s'), A::Ask(Confirm::Stop))],
+    ),
+    def(
+        "C  E",
+        "clear, end the session",
+        Scope::Session,
+        &[
+            (Char('C'), A::Ask(Confirm::Clear)),
+            (Char('E'), A::Ask(Confirm::End)),
+        ],
+    ),
+    def(
+        "w",
+        "watch or unwatch",
+        Scope::Session,
+        &[(Char('w'), A::Watch)],
+    ),
+    def(
+        "o",
+        "open the session a /clear started",
+        Scope::Session,
+        &[(Char('o'), A::OpenCleared)],
+    ),
+    def(
+        "r",
+        "load earlier rows",
+        Scope::Session,
+        &[(Char('r'), A::LoadEarlier)],
+    ),
+    def("tab  shift+tab", "next, previous pane", Scope::Session, &[]),
+    def("h  l", "one pane left or right", Scope::Session, &[]),
+    def(
+        "j  k  g  G",
+        "move in a list, table or tree",
+        Scope::Element,
+        &[],
+    ),
+    def(
+        "ctrl+d  ctrl+u",
+        "half a page down, up",
+        Scope::Element,
+        &[],
+    ),
+    def("enter  space", "open, toggle", Scope::Element, &[]),
+    def(
+        "h  l",
+        "the drawer's previous, next tab",
+        Scope::Drawer,
+        &[(Char('h'), A::TabPrev), (Char('l'), A::TabNext)],
+    ),
+    def("y  n", "confirm, cancel a confirmation", Scope::Drawer, &[]),
+    def("esc  q", "close the overlay", Scope::Drawer, &[]),
+];
+
+/// The first plain key bound to `action`, for a hint.
+pub fn hint_for(action: Action) -> String {
+    KEYS.iter()
+        .flat_map(|d| d.binds.iter())
+        .find(|(_, a)| *a == action)
+        .map(|(b, _)| match b {
+            Char(c) => c.to_string(),
+            Ctrl(c) => format!("ctrl+{c}"),
+            Esc => "esc".to_string(),
+        })
+        .unwrap_or_default()
+}
+
+/// The help view's groups: each scope's title over its `(keys, does)` lines.
+pub fn help_groups() -> Vec<(String, Vec<(String, String)>)> {
+    [Scope::Global, Scope::Session, Scope::Element, Scope::Drawer]
+        .into_iter()
+        .map(|scope| {
+            (
+                scope.title().to_string(),
+                KEYS.iter()
+                    .filter(|d| d.scope == scope)
+                    .map(|d| (d.text.to_string(), d.does.to_string()))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// What a key event stands for, with the alt forms folded onto the plain ones.
+fn bind_of(key: &KeyEvent) -> Option<Bind> {
+    let m = key.modifiers;
+    let alt = m.contains(KeyModifiers::ALT);
+    let ctrl = m.contains(KeyModifiers::CONTROL);
+    match key.code {
+        KeyCode::Esc => Some(Esc),
+        KeyCode::Char(c) if ctrl && !alt => Some(Ctrl(c.to_ascii_lowercase())),
+        KeyCode::Char(c) if !ctrl => {
+            let c = if m.contains(KeyModifiers::SHIFT) && c.is_ascii_lowercase() {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            };
+            Some(Char(c))
+        }
+        _ => None,
+    }
+}
+
+/// Handles a key from the root. Plain keys act only outside text fields, and the same keys act
+/// with alt held inside them.
+pub fn on_key(ui: &Ui, key: &mut KeyEvent) {
+    if ui.palette.get() {
+        return;
+    }
+    if ui.confirm_open.get() {
+        let answer = match key.code {
+            KeyCode::Char('y') => Some(true),
+            KeyCode::Char('n') => Some(false),
+            _ => None,
+        };
+        if let Some(yes) = answer {
+            key.prevent_default();
+            ui.confirm_open.set(false);
+            answered(ui, yes);
+        }
+        return;
+    }
+    if key.edits_input() {
+        return;
+    }
+    let Some(bind) = bind_of(key) else {
+        return;
+    };
+    let home = ui.view.get() == Screen::Home && ui.overlay.get() == Overlay::None;
+    let drawer = matches!(ui.overlay.get(), Overlay::Drawer(_));
+    let found = KEYS.iter().find_map(|d| {
+        d.binds
+            .iter()
+            .find(|(b, _)| *b == bind)
+            .map(|(_, a)| (d.scope, *a))
+    });
+    let Some((scope, action)) = found else {
+        return;
+    };
+    let allowed = match scope {
+        Scope::Global => true,
+        Scope::Session => home,
+        Scope::Drawer => drawer,
+        Scope::Element => false,
+    };
+    if allowed {
+        key.prevent_default();
+        run(ui, action);
+    }
+}
+
+/// The result of a confirmation.
+pub fn answered(ui: &Ui, yes: bool) {
+    if let Some(what) = ui.confirm.get()
+        && yes
+    {
+        ui.toast(what.done());
+    }
+    ui.confirm.set(None);
+}
+
+/// Does what `action` says. Keys, the palette and clicks all come here.
+pub fn run(ui: &Ui, action: Action) {
+    let count = ui.demo().sessions.len();
+    match action {
+        Action::Palette => {
+            ui.palette.set(true);
+        }
+        Action::Keys => open_screen(ui, Screen::Keys),
+        Action::New => ui.overlay.set(Overlay::Start),
+        Action::NextQuestion => {
+            let demo = ui.demo();
+            let from = ui.shown.get();
+            let next = (1..=count)
+                .map(|step| (from + step) % count)
+                .find(|i| demo.sessions[*i].open_questions() > 0);
+            match next {
+                Some(i) => {
+                    ui.overlay.set(Overlay::None);
+                    ui.view.set(Screen::Home);
+                    ui.shown.set(i);
+                }
+                None => ui.toast("No open questions"),
+            }
+        }
+        Action::Drawer(tab) => {
+            let now = ui.overlay.get();
+            ui.overlay.set(if now == Overlay::Drawer(tab) {
+                Overlay::None
+            } else {
+                Overlay::Drawer(tab)
+            });
+        }
+        Action::Open(screen) => open_screen(ui, screen),
+        Action::Prev => ui.shown.set((ui.shown.get() + count - 1) % count),
+        Action::Next => ui.shown.set((ui.shown.get() + 1) % count),
+        Action::Back => {
+            if ui.overlay.get() != Overlay::None {
+                ui.overlay.set(Overlay::None);
+            } else if ui.view.get() != Screen::Home {
+                ui.view.set(Screen::Home);
+            }
+        }
+        Action::Quit => {
+            if ui.view.get() == Screen::Home && ui.overlay.get() == Overlay::None {
+                if let Some(doc) = ui.root.document() {
+                    doc.quit();
+                }
+            } else {
+                run(ui, Action::Back);
+            }
+        }
+        Action::Write => {
+            home(ui);
+            if let (Some(doc), Some(node)) = (ui.prompt.document(), ui.prompt.node()) {
+                claude_tui::nav::focus_in(&doc, node);
+            }
+        }
+        Action::Ask(what) => {
+            home(ui);
+            if what == Confirm::Stop && ui.demo().sessions[ui.shown.get()].status != Status::Running
+            {
+                ui.toast("Nothing running");
+                return;
+            }
+            ui.confirm.set(Some(what));
+            ui.confirm_open.set(true);
+        }
+        Action::Watch => {
+            let at = ui.shown.get();
+            let mut now = false;
+            ui.watched.update(|w| {
+                if w.len() <= at {
+                    w.resize(at + 1, false);
+                }
+                w[at] = !w[at];
+                now = w[at];
+            });
+            ui.toast(if now {
+                "Watching"
+            } else {
+                "No longer watching"
+            });
+        }
+        Action::OpenCleared => ui.toast("prototype: would open the session /clear started"),
+        Action::LoadEarlier => ui.toast("prototype: would load earlier rows"),
+        Action::TabPrev | Action::TabNext => {
+            if let Overlay::Drawer(tab) = ui.overlay.get() {
+                let by = if action == Action::TabPrev { -1 } else { 1 };
+                ui.overlay.set(Overlay::Drawer(tab.step(by)));
+            }
+        }
+        Action::Show(i) => {
+            home(ui);
+            ui.shown.set(i);
+        }
+        Action::Info(text) => ui.toast(text),
+    }
+}
+
+fn home(ui: &Ui) {
+    ui.overlay.set(Overlay::None);
+    ui.view.set(Screen::Home);
+}
+
+fn open_screen(ui: &Ui, screen: Screen) {
+    ui.overlay.set(Overlay::None);
+    ui.view.set(screen);
+}
+
+/// Whether the shown session can take the session actions at all.
+pub fn live(demo: &Demo, shown: usize) -> bool {
+    demo.sessions[shown].status != Status::Ended
+}

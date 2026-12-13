@@ -6,6 +6,8 @@
 #![allow(dead_code)]
 
 mod data;
+mod keys;
+mod palette;
 mod shell;
 mod style;
 

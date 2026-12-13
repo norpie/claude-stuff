@@ -1,8 +1,8 @@
 //! The style sheet of the design's Style section, as small functions over `tuidom::style::Style`.
 
 use tuidom::style::{
-    AlignItems, Color, EdgeInsets, FlexDirection, FlexGap, JustifyContent, Length, Overflow,
-    ScrollbarCharset, ScrollbarShow, Style,
+    AlignItems, Color, EdgeInsets, FlexDirection, FlexGap, FlexWrap, JustifyContent, Length,
+    Overflow, ScrollbarCharset, ScrollbarShow, Style,
 };
 use tuidom_components::LabelTone;
 
@@ -184,5 +184,35 @@ pub fn bar_track(inner: u16) -> Style {
     let mut style = Style::new();
     style.width(Length::Cells(inner.saturating_sub(13).max(1)));
     style.flex_shrink(0.0);
+    style
+}
+
+/// Groups side by side, wrapping.
+pub fn columns() -> Style {
+    let mut style = Style::new();
+    style.flex_direction(FlexDirection::Row);
+    style.flex_wrap(FlexWrap::Wrap);
+    style.gap(FlexGap::new(1, 4));
+    style.flex_grow(1.0);
+    style.min_height(Length::Cells(0));
+    style
+}
+
+/// The cell of a key in the keys view, as wide as the widest key of its group.
+pub fn key_cell(width: u16) -> Style {
+    let mut style = Style::new();
+    style.width(Length::Cells(width));
+    style.flex_shrink(0.0);
+    style
+}
+
+/// A tab of a drawer: bold with a rule under it while it is the shown one.
+pub fn tab(active: bool) -> Style {
+    let mut style = Style::new();
+    style.padding(EdgeInsets::new(0, 2, 0, 0));
+    style.bold(active);
+    if !active {
+        style.color(Color::var("--muted-foreground"));
+    }
     style
 }

@@ -2,21 +2,26 @@
 //! cells, the right column.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use claude_tui::transcript_pane::{Pane, Row};
 use jiff::tz::TimeZone;
-use tuidom::event::KeyCode;
 use tuidom::spans::Span;
+use tuidom::style::{Length, Style};
 use tuidom_components::{
-    BarShown, Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone,
-    List, ListProps, ProgressBar, ProgressBarProps, Spinner, SpinnerProps, StatusBar,
-    StatusBarProps, TextArea, TextAreaProps, Theme, Tone, Tree, TreeMark, TreeNode, TreeProps,
-    install_theme,
+    BarShown, CommandPalette, CommandPaletteProps, ConfirmDialog, ConfirmDialogProps, Drawer,
+    DrawerProps, Edge, Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps,
+    LabelTone, List, ListProps, Modal, ModalProps, ProgressBar, ProgressBarProps, Spinner,
+    SpinnerProps, StatusBar, StatusBarProps, TextArea, TextAreaProps, Theme, Toaster, ToasterProps,
+    Tone, Tree, TreeMark, TreeNode, TreeProps, install_theme, use_toaster,
 };
-use tuidom_ui::{Callback, View, derived, effect, fragment, state, use_document, view};
+use tuidom_ui::{
+    Callback, View, component, derived, effect, fragment, node_ref, state, use_document, view,
+};
 
 use crate::data::{Demo, Session, Standing, Status};
+use crate::keys::{self, Action, Confirm, Overlay, Screen, Tab, Ui};
+use crate::palette;
 use crate::style::{self, LEFT, RIGHT, WIDE};
 
 const CONTEXT_WINDOW_K: u32 = 200;
@@ -41,15 +46,37 @@ fn entries(demo: &Demo) -> Vec<Entry> {
     out
 }
 
+static DEMO: OnceLock<Arc<Demo>> = OnceLock::new();
+
 pub fn root(demo: Demo) -> View {
     install_theme(Theme::default());
-    let demo = Arc::new(demo);
+    DEMO.get_or_init(|| Arc::new(demo));
+    view! { Toaster { Home {} } }
+}
+
+#[component]
+fn Home() -> View {
+    let demo = Arc::clone(DEMO.get().expect("set by root"));
     let list = Arc::new(entries(&demo));
-    let demo_s = state(Some(Arc::clone(&demo)));
-    let list_s = state(Some(Arc::clone(&list)));
     let shown = state(0usize);
     let cursor = state(0usize);
     let width = state(0u16);
+    let start_open = state(false);
+    let drawer_open = state(false);
+    let ui = Ui {
+        demo: state(Some(Arc::clone(&demo))),
+        shown,
+        view: state(Screen::Home),
+        overlay: state(Overlay::None),
+        palette: state(false),
+        confirm: state(None),
+        confirm_open: state(false),
+        watched: state(vec![false; demo.sessions.len()]),
+        width,
+        toaster: use_toaster(),
+        root: node_ref(),
+        prompt: node_ref(),
+    };
 
     {
         let list = Arc::clone(&list);
@@ -63,33 +90,243 @@ pub fn root(demo: Demo) -> View {
             }
         });
     }
+    effect(move || {
+        let overlay = ui.overlay.get();
+        start_open.set(overlay == Overlay::Start);
+        drawer_open.set(matches!(overlay, Overlay::Drawer(_)));
+    });
 
-    let count = demo.sessions.len();
     let doc = use_document().expect("the app has a document");
     let top = doc.root();
-    let quit = doc.clone();
-    doc.on_key_press(top, move |key| {
-        if key.edits_input() || !key.modifiers.is_empty() {
-            return;
-        }
-        match key.code {
-            KeyCode::Char('q') => quit.quit(),
-            KeyCode::Char('[') => shown.set((shown.get() + count - 1) % count),
-            KeyCode::Char(']') => shown.set((shown.get() + 1) % count),
-            _ => {}
-        }
-    })
-    .expect("registering the key handler");
+    doc.on_key_press(top, move |key| keys::on_key(&ui, key))
+        .expect("registering the key handler");
 
+    let commands = derived(move || {
+        ui.palette.get();
+        palette::entries(&ui)
+    });
+    let home_style = derived(move || {
+        let mut style = style::screen();
+        if ui.view.get() != Screen::Home {
+            style.width(Length::Cells(0));
+            style.height(Length::Cells(0));
+            style.overflow(tuidom::style::Overflow::Clip);
+        }
+        style
+    });
     let wide = derived(move || width.get() >= WIDE);
+    let list = state(Some(list));
     view! {
         box {
+            ref: ui.root,
             style: style::screen(),
             on_size_change: move |ev| width.set(ev.width),
-            { left_column(&shared(demo_s), &shared(list_s), shown, cursor) },
-            { middle_column(&shared(demo_s), shown) },
-            if wide.get() {
-                { right_column(&shared(demo_s), shown) },
+            box {
+                style: home_style.get(),
+                { left_column(&ui, &shared(list), cursor) },
+                { middle_column(&ui) },
+                if wide.get() {
+                    { right_column(&ui) },
+                },
+            },
+            if ui.view.get() != Screen::Home {
+                { full_view(&ui) },
+            },
+            Modal {
+                open: start_open,
+                title: "New session".to_string(),
+                style: modal_width(width.get()),
+                on_dismiss: move |_| ui.overlay.set(Overlay::None),
+                box {
+                    style: style::centered(),
+                    text("placeholder: the start steps") { style: style::muted() },
+                },
+            },
+            Drawer {
+                open: drawer_open,
+                edge: Edge::Right,
+                size: drawer_size(width.get()),
+                title: "Inbox".to_string(),
+                on_dismiss: move |_| ui.overlay.set(Overlay::None),
+                { drawer_body(&ui) },
+            },
+            CommandPalette {
+                open: ui.palette,
+                commands: commands.get().iter().map(|e| e.item.clone()).collect::<Vec<_>>(),
+                placeholder: "Type a command".to_string(),
+                on_select: move |i: usize| {
+                    if let Some(entry) = commands.get().get(i) {
+                        keys::run(&ui, entry.action);
+                    }
+                },
+            },
+            ConfirmDialog {
+                open: ui.confirm_open,
+                title: ui.confirm.get().map(Confirm::title).unwrap_or("").to_string(),
+                message: "y to confirm, n to cancel".to_string(),
+                destructive: true,
+                on_result: move |yes: bool| keys::answered(&ui, yes),
+            },
+        }
+    }
+}
+
+fn modal_width(width: u16) -> Style {
+    let mut style = Style::new();
+    style.width(Length::Cells(76.min(width.saturating_sub(4)).max(20)));
+    style.max_height(Length::Cells(24));
+    style
+}
+
+fn drawer_size(width: u16) -> u16 {
+    60.min(width.saturating_sub(20)).max(20)
+}
+
+fn drawer_body(ui: &Ui) -> View {
+    let ui = *ui;
+    let demo = ui.demo();
+    let counts = vec![
+        (
+            Tab::Questions,
+            demo.sessions
+                .iter()
+                .map(Session::open_questions)
+                .sum::<usize>(),
+        ),
+        (
+            Tab::Review,
+            demo.review
+                .iter()
+                .filter(|r| r.standing != Standing::History)
+                .count(),
+        ),
+        (Tab::Notifications, demo.notices.len()),
+    ];
+    view! {
+        box {
+            style: style::grow(),
+            box {
+                style: style::row(),
+                each i, tab in counts.clone() key = i {
+                    box {
+                        style: style::tab(ui.overlay.get() == Overlay::Drawer(tab.0)),
+                        on_click: move |_| ui.overlay.set(Overlay::Drawer(tab.0)),
+                        text(format!("{} {}", tab.0.name(), tab.1)),
+                    }
+                },
+            },
+            box {
+                style: style::centered(),
+                text(format!("placeholder: {}", match ui.overlay.get() {
+                    Overlay::Drawer(tab) => tab.name(),
+                    _ => "",
+                })) { style: style::muted() },
+            },
+        }
+    }
+}
+
+/// A full view's frame: its header, its body and its footer.
+fn full_view(ui: &Ui) -> View {
+    let ui = *ui;
+    let screen = ui.view.get();
+    let demo = ui.demo();
+    let session = &demo.sessions[ui.shown.get()];
+    let facts: Vec<Fact> = match screen {
+        Screen::Git => vec![session_label(session, &demo), Fact::new(session.branch)],
+        Screen::Usage => vec![
+            Fact::new(format!("5h {:.0}%", demo.usage.five_hour * 100.0)),
+            Fact::new(format!("week {:.0}%", demo.usage.week * 100.0)),
+        ],
+        Screen::Projects => vec![Fact::new(format!("{} projects", demo.projects.len()))],
+        Screen::Hubs => vec![Fact::new(format!("{} hubs", demo.hubs.len()))],
+        Screen::Locks => vec![Fact::new("none held")],
+        Screen::Keys => vec![Fact::new("every key, by scope")],
+        Screen::Home => Vec::new(),
+    };
+    let own: &[(&str, &str)] = match screen {
+        Screen::Git => &[("enter", "open"), ("r", "reload")],
+        Screen::Usage => &[("[ ]", "window")],
+        Screen::Projects => &[("enter", "open"), ("n", "new session here")],
+        Screen::Hubs => &[("x", "remove"), ("p", "pair")],
+        Screen::Keys | Screen::Locks | Screen::Home => &[],
+    };
+    let mut hints: Vec<(String, String)> = own
+        .iter()
+        .map(|(k, l)| (k.to_string(), l.to_string()))
+        .collect();
+    if screen != Screen::Keys {
+        hints.push(("?".to_string(), "keys".to_string()));
+    }
+    hints.push(("ctrl+p".to_string(), "commands".to_string()));
+    view! {
+        box {
+            style: style::main_column(),
+            box {
+                style: style::group(),
+                box {
+                    style: style::row(),
+                    text(screen.name()) { style: style::heading() },
+                    text("  ·  ") { style: style::faint() },
+                    FactLine { facts: facts.clone() },
+                },
+            },
+            if screen == Screen::Keys {
+                { keys_body(keys::help_groups()) },
+            },
+            if screen != Screen::Keys {
+                box {
+                    style: style::centered(),
+                    text(format!("placeholder: {}", screen.name().to_lowercase())) { style: style::muted() },
+                },
+            },
+            StatusBar {
+                left: view! { KeyHint { key: "esc".to_string(), label: "back".to_string() } },
+                right: hint_views(&hints),
+                style: style::footer(),
+            },
+        }
+    }
+}
+
+fn hint_views(hints: &[(String, String)]) -> View {
+    fragment(hints.iter().enumerate().map(|(i, h)| {
+        let (key, label) = (h.0.clone(), h.1.clone());
+        view! { KeyHint { key: key.clone(), label: label.clone(), priority: i as i32 } }
+    }))
+}
+
+fn keys_body(groups: Vec<(String, Vec<(String, String)>)>) -> View {
+    view! {
+        box {
+            style: style::columns(),
+            each i, group in groups.clone() key = i {
+                { keys_column(group.clone()) },
+            },
+        }
+    }
+}
+
+fn keys_column((title, lines): (String, Vec<(String, String)>)) -> View {
+    let width = lines
+        .iter()
+        .map(|(k, _)| unicode_width::UnicodeWidthStr::width(k.as_str()))
+        .max()
+        .unwrap_or(0);
+    let width = u16::try_from(width).unwrap_or(u16::MAX);
+    view! {
+        box {
+            style: style::group(),
+            text(title.clone()) { style: style::heading() },
+            each i, line in lines.clone() key = i {
+                box {
+                    style: style::row(),
+                    box {
+                        style: style::key_cell(width),
+                        text(line.0.clone()) { style: style::heading() },
+                    },
+                    text(format!("  {}", line.1)) { style: style::muted() },
+                },
             },
         }
     }
@@ -114,12 +351,10 @@ fn status_tone(status: Status) -> LabelTone {
     }
 }
 
-fn left_column(
-    demo: &Arc<Demo>,
-    list: &Arc<Vec<Entry>>,
-    shown: tuidom_ui::Signal<usize>,
-    cursor: tuidom_ui::Signal<usize>,
-) -> View {
+fn left_column(ui: &Ui, list: &Arc<Vec<Entry>>, cursor: tuidom_ui::Signal<usize>) -> View {
+    let ui = *ui;
+    let shown = ui.shown;
+    let demo = &ui.demo();
     let offline = demo.hubs.iter().filter(|h| !h.online).count();
     let mut hub_facts = vec![Fact::new(format!("{} hubs", demo.hubs.len()))];
     if offline > 0 {
@@ -133,15 +368,27 @@ fn left_column(
         .filter(|r| r.standing != Standing::History)
         .count();
     let notices = demo.notices.len();
-    let mut needs: Vec<(String, &'static str)> = Vec::new();
+    let mut needs: Vec<(String, &'static str, Action)> = Vec::new();
     if questions > 0 {
-        needs.push((plural(questions, "question", "questions"), "a"));
+        needs.push((
+            plural(questions, "question", "questions"),
+            "a",
+            Action::NextQuestion,
+        ));
     }
     if to_review > 0 {
-        needs.push((format!("{to_review} to review"), "R"));
+        needs.push((
+            format!("{to_review} to review"),
+            "R",
+            Action::Drawer(Tab::Review),
+        ));
     }
     if notices > 0 {
-        needs.push((plural(notices, "notification", "notifications"), "N"));
+        needs.push((
+            plural(notices, "notification", "notifications"),
+            "N",
+            Action::Drawer(Tab::Notifications),
+        ));
     }
 
     let bars = vec![
@@ -182,6 +429,7 @@ fn left_column(
                     each i, need in needs.get() key = i {
                         box {
                             style: style::spread(),
+                            on_click: move |_| keys::run(&ui, need.2),
                             text(need.0.clone()),
                             text(need.1) { style: style::muted() },
                         }
@@ -215,6 +463,7 @@ fn left_column(
             },
             box {
                 style: style::spread(),
+                on_click: move |_| keys::run(&ui, Action::Open(Screen::Locks)),
                 box {
                     style: style::row(),
                     text("Locks  "),
@@ -303,7 +552,10 @@ fn mark_view(status: Status) -> View {
     }
 }
 
-fn middle_column(demo: &Arc<Demo>, shown: tuidom_ui::Signal<usize>) -> View {
+fn middle_column(ui: &Ui) -> View {
+    let ui = *ui;
+    let shown = ui.shown;
+    let demo = &ui.demo();
     let wide_enough = state(80usize);
     let draft = state(String::new());
     let following = state(true);
@@ -353,6 +605,7 @@ fn middle_column(demo: &Arc<Demo>, shown: tuidom_ui::Signal<usize>) -> View {
                 },
             },
             box {
+                ref: ui.prompt,
                 style: style::panel(),
                 TextArea {
                     value: draft,
@@ -379,7 +632,8 @@ fn hints() -> View {
     fragment([
         view! { KeyHint { key: "tab".to_string(), label: "pane".to_string(), priority: 1 } },
         view! { KeyHint { key: "[ ]".to_string(), label: "session".to_string(), priority: 2 } },
-        view! { KeyHint { key: "q".to_string(), label: "quit".to_string(), priority: 3 } },
+        view! { KeyHint { key: "n".to_string(), label: "new".to_string(), priority: 3 } },
+        view! { KeyHint { key: "?".to_string(), label: "keys".to_string(), priority: 4 } },
         view! { KeyHint { key: "ctrl+p".to_string(), label: "commands".to_string(), priority: 9 } },
     ])
 }
@@ -443,21 +697,24 @@ fn split_glyph(line: &[Span], at: usize) -> (Vec<Span>, Vec<Span>) {
     (before, after)
 }
 
-fn right_column(demo: &Arc<Demo>, shown: tuidom_ui::Signal<usize>) -> View {
+fn right_column(ui: &Ui) -> View {
+    let ui = *ui;
+    let shown = ui.shown;
+    let demo = &ui.demo();
     let expanded = state(HashSet::from(["main".to_string()]));
     let selected = state(None::<String>);
     let head = derived({
         let demo = Arc::clone(demo);
         move || {
             let s = &demo.sessions[shown.get()];
-            (
-                s.name,
-                vec![
-                    Fact::new(demo.hubs[s.hub].name),
-                    Fact::new(s.status.word()).tone(status_tone(s.status)),
-                ],
-                s.branch,
-            )
+            let mut facts = vec![
+                Fact::new(demo.hubs[s.hub].name),
+                Fact::new(s.status.word()).tone(status_tone(s.status)),
+            ];
+            if ui.watched.get().get(shown.get()).copied().unwrap_or(false) {
+                facts.push(Fact::new("watched").tone(LabelTone::Accent));
+            }
+            (s.name, facts, s.branch)
         }
     });
     let figures = derived({
