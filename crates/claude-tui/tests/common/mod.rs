@@ -279,6 +279,15 @@ esac
 /// project agent `helper`) and `plain`, the models `opus` and `haiku`, the fake tmux, and a
 /// session that doesn't say hello within `hello_timeout` fails its start.
 pub async fn start_with_starts(machine: &str, hello_timeout: Duration) -> TempHub {
+    starts_hub(machine, hello_timeout, false).await
+}
+
+/// `start_with_starts` with a second root, `second`, beside the first.
+pub async fn start_with_two_roots(machine: &str) -> TempHub {
+    starts_hub(machine, Duration::from_secs(60), true).await
+}
+
+async fn starts_hub(machine: &str, hello_timeout: Duration, two_roots: bool) -> TempHub {
     use claude_hub::server::start::StartConfig;
     use claude_hub::server::{Options, serve_with};
     use std::os::unix::fs::PermissionsExt;
@@ -313,7 +322,13 @@ pub async fn start_with_starts(machine: &str, hello_timeout: Duration) -> TempHu
         first_message_timeout: Duration::from_millis(300),
     };
     let start = StartConfig {
-        roots: vec![root.clone()],
+        roots: if two_roots {
+            let second = dir.path().join("second");
+            std::fs::create_dir_all(second.join("other")).unwrap();
+            vec![root.clone(), second]
+        } else {
+            vec![root.clone()]
+        },
         models: vec!["opus".into(), "haiku".into()],
         tmux: tmux.display().to_string(),
         tmux_session: "hub-test".into(),

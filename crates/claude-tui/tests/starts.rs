@@ -371,3 +371,102 @@ async fn end_plus_stops_the_session_and_starts_a_new_one_in_its_folder() {
         hub.tmux_log()
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn n_opens_the_modal_over_the_list_and_esc_steps_back_then_closes() {
+    let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    let cwd = hub.root.join("proj");
+    hub.hello("s1", &cwd.display().to_string(), "dev").await;
+    wait_for(&mut h, "proj", true).await;
+    h.type_text("n");
+    wait_for(&mut h, "proj/  dev", true).await;
+    assert!(h.screen().contains("New session"), "{}", h.screen());
+    h.type_text("s");
+    wait_for(&mut h, "start here", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "start here", false).await;
+    wait_for(&mut h, "proj/  dev", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "New session", false).await;
+    // The list has its keys again: Enter opens the session.
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Message the session", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn n_over_a_full_view_keeps_the_view_and_esc_returns_to_it() {
+    let (_hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    h.type_text("H");
+    wait_for(&mut h, "Hubs", true).await;
+    h.type_text("n");
+    wait_for(&mut h, "New session", true).await;
+    assert!(h.screen().contains("Hubs"), "{}", h.screen());
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "New session", false).await;
+    assert!(h.screen().contains("Hubs"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_palette_opens_the_new_session_modal() {
+    let (_hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    h.press_with(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    wait_for(&mut h, "Type a command", true).await;
+    h.type_text("New session");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "proj/  dev", true).await;
+    assert!(h.screen().contains("New session"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn n_on_a_project_opens_the_form_at_its_folder_and_esc_goes_back_to_projects() {
+    let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    hub.past_session("res-3", &hub.root.join("proj"), "Earlier work", 60);
+    h.type_text("P");
+    wait_for(&mut h, "1 sessions", true).await;
+    h.type_text("n");
+    wait_for(&mut h, "start here", true).await;
+    wait_for(&mut h, "Model", true).await;
+    assert!(
+        h.screen().contains(&format!("{}/proj", hub.root.display())),
+        "{}",
+        h.screen()
+    );
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "start here", false).await;
+    wait_for(&mut h, "proj/  dev", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "New session", false).await;
+    assert!(h.screen().contains("1 sessions"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_from_over_projects_lands_home_with_the_starting_row() {
+    let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    hub.past_session("res-4", &hub.root.join("proj"), "Earlier work", 60);
+    h.type_text("P");
+    wait_for(&mut h, "1 sessions", true).await;
+    h.type_text("n");
+    wait_for(&mut h, "Model", true).await;
+    h.press_with(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    wait_for(&mut h, "New session", false).await;
+    wait_for(&mut h, "starting", true).await;
+    assert!(!h.screen().contains("1 sessions"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_two_roots_esc_from_the_folders_goes_to_the_roots() {
+    let hub = common::start_with_two_roots("testbox").await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path());
+    wait_for(&mut h, "testbox connected", true).await;
+    h.type_text("n");
+    wait_for(&mut h, "pick a folder root", true).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "folders", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "pick a folder root", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "New session", false).await;
+}
