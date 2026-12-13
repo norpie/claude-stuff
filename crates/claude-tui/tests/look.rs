@@ -400,23 +400,6 @@ fn total_of(screen: &str) -> Option<usize> {
         .ok()
 }
 
-/// Waits for the footer's total to change from `before`.
-async fn wait_for_total_to_change(h: &mut Harness, before: usize) -> usize {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let screen = h.screen();
-        match total_of(&screen) {
-            Some(total) if total != before => return total,
-            _ => {}
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the total stayed {before}:\n{screen}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn the_wheel_scrolls_the_transcript_and_leaves_following() {
     let (_hub, _dir, mut h) = long_session(80, 1).await;
@@ -449,9 +432,9 @@ async fn a_new_reply_leaves_a_scrolled_up_view_alone_and_shows_at_the_end() {
     let (hub, _dir, mut h) = long_session(80, 1).await;
     h.scroll(70, 8, 5);
     let screen = h.screen();
-    let (top, total) = (top_row(&screen), total_of(&screen).unwrap());
+    let top = top_row(&screen);
     hub.events("s1", replies(80, 1, 1)).await;
-    wait_for_total_to_change(&mut h, total).await;
+    wait_for(&mut h, "new below", true).await;
     assert_eq!(top_row(&h.screen()), top);
     assert!(!h.screen().contains("reply number 80"));
 
@@ -477,10 +460,10 @@ async fn k_then_a_new_reply_does_not_move_the_view() {
     let (hub, _dir, mut h) = long_session(80, 1).await;
     h.type_text("k");
     let screen = h.screen();
-    let total = total_of(&screen).unwrap_or_else(|| panic!("k left following:\n{screen}"));
+    assert!(total_of(&screen).is_some(), "k left following:\n{screen}");
     let rows = pane_rows(&screen);
     hub.events("s1", replies(80, 1, 1)).await;
-    wait_for_total_to_change(&mut h, total).await;
+    wait_for(&mut h, "new below", true).await;
     assert_eq!(pane_rows(&h.screen()), rows);
 }
 
