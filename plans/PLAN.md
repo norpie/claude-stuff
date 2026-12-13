@@ -277,6 +277,32 @@ What one client shows or does, the other does too, unless it is phone- or termin
 - Exit: every gap in `briefs/parity.md` is closed or listed as by design, parked or moved, and the user calls it
   done after using the TUI.
 
+## `lockview`: the machine's work queue in the app and the TUI
+
+See from the phone or the TUI what `workflow-lock` is doing on each machine: who holds the machine (a build, a
+quiet timing run, a load run) and each resource (the test phone, ...), since when and for which repo, session and
+command, and who waits behind them; and the `workflow-land` runs in progress. Today the lock is plain `flock`
+and leaves no record of holders or waiters, so the lock has to write one (a state dir per machine) that the hub
+reads and sends to both clients.
+
+- State: draft (12-13)
+- Needs: `locks`
+- Optional: `parity` (built once in both clients rather than twice)
+- Exit: with builds and a `--need` run queued on a machine, both clients show the holder and the waiters within a
+  few seconds of each change, and the user finds it useful in a day's work.
+
+## `redesign`: one integrated TUI
+
+After parity, the TUI's style and structure reworked so it feels like one tool, not separate screens: starting a
+session, the notices, the review queue and similar flows open as modals or panes over the board and session
+instead of full screens, with a consistent look throughout. Starts with a design study the user looks at before
+anything is built.
+
+- State: draft (12-13)
+- Needs: `parity`
+- Optional: `lockview` (its view is designed into the new layout rather than retrofitted)
+- Exit: the user has worked through the reworked TUI for a day and calls it done.
+
 ## Later: to look into
 
 Ideas raised but not yet milestones. Each becomes one when it is taken up.
