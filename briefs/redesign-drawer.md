@@ -10,7 +10,12 @@ there few and separate.
 
 ## Where it stands
 
-Not started. Stage 2 landed the overlay state, which opens today's queue, notices and inbox screens until now.
+Spec written (Steps below); building with a coder. Stage 2 landed the overlay state, which opens today's queue,
+notices and inbox screens until now. The lead approved (12-13) three `keys.rs` changes, each in its own hunk:
+the drawer arm of `element_key` calls `drawer_ui::key`, the `queue.modal_open()` branch of `on_key` goes, and
+the help rows for the three tabs are reworded; and the test changes in `tests/keys.rs` and `tests/board.rs`
+where they wait for the "Review queue" title. Stage 3 was told: the drawer is titled "Inbox", the Questions
+tab's empty state says "No open questions", and "0 open questions" goes (its `answers.rs` assert).
 
 ## The task
 
@@ -37,4 +42,102 @@ done, so no plugin process is left with its directory in your worktree (it block
 
 ## Steps
 
+All in `crates/claude-tui`. The reference is the prototype (`examples/redesign/overlays.rs` `DrawerBody`,
+`questions_pane`, `notifications_pane`, `review_pane`; `shell.rs` `Drawer { … }`, `drawer_size`,
+`left_column`'s Needs you and Locks). Each step ends with the lint and tests from `AGENTS.md` passing and a
+commit. The model types stay: `Inbox`, `Queue`, `NoticesScreen` keep their state, their `open` signals (which
+one is true says the tab, so `Layers::overlay()` needs no change) and their key fns; what goes is each one's
+full-screen `view()` (title, fact line, `Table`, `StatusBar`, the queue's `Tabs` and `Modal`).
+
+1. **The drawer, with Questions and Notifications.** Files: new `src/drawer_ui.rs` (+ `mod` in `lib.rs`),
+   `inbox_ui.rs`, `notices_ui.rs`, `queue_ui.rs` (only so it still builds as a pane: its old view can stay as
+   the Review pane until step 2), `ui.rs`, `keys.rs` (the three approved hunks), `tests/inbox.rs`,
+   `tests/notices.rs`, `tests/keys.rs`, `tests/board.rs`.
+   - `drawer_ui.rs`: a `DrawerView` (or fn) rendering one tuidom `Drawer` (`edge: Right`,
+     `size: 60.min(width - 20).max(20)`, title `"Inbox"`), open while `Layers::overlay()` is
+     `Overlay::Drawer(_)`, `on_dismiss` = `layers.close_overlay()`. Inside: `Tabs` with labels
+     `Questions N`, `Review N` (N = unseen + open items), `Notifications N`; the selected index kept in step with
+     the overlay both ways (as `DrawerBody` does); the tab's pane under it; at the bottom one muted hint line
+     (`enter open  h l tabs  esc close`; Review adds `s seen  b back  d done`).
+   - `drawer_ui::key(layers, tab, key) -> bool`, called from `keys.rs`'s drawer arm: plain `h`/`l` (and the
+     left/right arrows if the Tabs don't already take them) step to the previous/next tab, clamped, through
+     `layers.open_overlay(Overlay::Drawer(..))`; otherwise the tab's own `key`. Esc/`q`/Backspace stay as now in
+     `keys.rs` (close back to what is beneath).
+   - `ui.rs`: the three Drawer arms of `screen_kind` stop choosing a screen: under a drawer the view beneath
+     (home or the full view) stays drawn, and the drawer is added next to `CommandPalette` in the tree. The
+     width for `size` comes from an `on_size_change` on the root box or the document's size. Few lines, kept
+     apart from the Start arm (stage 4 edits that).
+   - Questions pane (`inbox_ui.rs`, `Inbox::pane()`): a `List` with `row_height: 2`, oldest first, the rows of
+     `sessions.inbox()`. Line 1: `header: question` (newlines to spaces) with ` (+N more)`; line 2, indented
+     and muted, a `FactLine`: `project › session name` (branch when there's no name), the agent
+     (`type description`) when it isn't the main conversation, the machine, the age or `sending…`. A stale row
+     reads muted throughout. Enter: as `activate` today (closes the drawer, shows the session on the question;
+     stage 3 moves the keys to the card). Empty: one muted centered line `No open questions`, the key `A` under
+     it, faint.
+   - Notifications pane (`notices_ui.rs`, `NoticesScreen::pane()`): same list shape, newest first. Line 1 the
+     title; line 2: kind word (question toned warning, review warning), project, the text's first line, machine,
+     age. Enter as `activate` today, except a review notification opens the Review tab on its item
+     (`queue.show_item`, which from step 2 opens it in place). Empty: `No notifications`, `N`.
+   - The focus goes to the pane's list when the drawer opens and when the tab changes (`nav::focus_wrapped` /
+     `focus_in`, as the screens do now). Known tuidom faults: `on_mount` doesn't fire inside a reactive `{ fn() }`
+     block, and `display: none` at a switch panics in taffy; if a pane needs a workaround, stop and say so.
+   - Old full-screen code of the inbox and notices goes (columns, `cell_text`, hints); their unit tests move to
+     the new row-text fns. `toasts` (`NoticesScreen::alert`) stays as is.
+   - Tests: `tests/inbox.rs` and `tests/notices.rs` drive the drawer (A/N, Enter, Esc, h/l, `(+N more)`,
+     `sending…` where they had it, 80 columns); `tests/keys.rs`/`tests/board.rs` wait on `Review ` tab text or
+     the drawer instead of the `Review queue` title. New in `tests/keys.rs`: `A` then `l` shows the Review tab,
+     `h` back; `N` on the Notifications tab closes it.
+   - Check: lint, `cargo nextest run -p claude-tui`, and a text render of the drawer at 80 and 160 columns in the
+     test output.
+2. **The Review tab: one list, items open in place.** Files: `queue_ui.rs`, `drawer_ui.rs` (only if the pane's
+   call changes), `keys.rs` (help rows only), `tests/queue.rs`.
+   - `Queue::pane()`: one `List` (row height 1) of rows built from `queue_view`: heading `Unseen`, its items,
+     `Open`, its items, `Earlier` (today's history, last 48 h), each heading left out when empty. An item is two
+     rows: the title (`● ` in warning when unseen, else two spaces; a refusal appended `  ! why`) and an indented
+     muted fact line (kind word in its tone, project, machine or, under Earlier, `ended_text`, the age or
+     `sending…`). The open item (one at a time, `Signal<Option<(hub, id)>>`) adds rows under its fact line:
+     its text lines wrapped to the drawer's inner width (new ones marked `new` in warning), each link as its own
+     row (`→ label  target`), the meta line (`posted …`, updates, `from`), `Default: …`, how it ended, the
+     no-session line, what is in flight, `Refused: …`, an error line (destructive) when the last action failed,
+     and a faint hint row of the keys it takes now (`s seen  b back  d done  a answer  n start there`).
+   - Enter on a title or fact row opens or closes that item; Enter on a web link row opens it (`open_url`), a
+     failure goes to the error line. `s`/`b`/`d` act on the item of the selected row (by `marks_of`), whether open
+     or not; `n` on an unanswerable open decision starts a session there (as the dialog's `n`); `a` on an
+     answerable decision opens today's answer form (RadioGroup of options with `Other`, TextInput, Cancel/Send,
+     `ctrl+s` sends, Esc leaves the form, then closes the item) below the list, as the card will sit; it goes in
+     step 4.
+   - The selection follows the selected row's key (item id and row kind) when rows come and go, as `side_ui`'s
+     list does, so a mark that moves an item doesn't jump the cursor onto another.
+   - `show_item(hub, id)`: switch to the Review tab, open that item and select its title row.
+   - Old code goes: `columns`, `tab_names`, the dialog, `dialog_hints`, link digits.
+   - Tests: `tests/queue.rs` rewritten for the pane (headings, marks, back order, history, links, start there,
+     answering a decision with the form, refusal, sending…, a review notification opening its item).
+   - Check: lint and tests; renders at 80 and 160 columns.
+3. **Needs you and the Locks line.** Files: `side_ui.rs`, `ui.rs` (one line to give `Side` the action
+   callback), `tests/queue.rs` (the teaser tests), `tests/board.rs` only if the counts line text it waits on moves.
+   - The counts line keeps `N sessions · M ended`. Under the hubs, a `Needs you` heading (bold) and one clickable
+     row per kind, the key right-aligned and muted: `N open question(s)` (warning) `a`; `N to review`
+     (warning) `R`, or when nothing is unseen but actions are open, `N open` muted `R`; `N notification(s)` `N`.
+     The block is left out when all are zero. The teaser goes (`Teaser`, `teaser_of`, its tests) but
+     `teaser_shown()` keeps its meaning (unseen or open items) for `QueueOpened` in `ui.rs`.
+   - Pinned at the bottom under the usage bars: `Locks` and a muted `not tracked yet`, with `K` right-aligned;
+     a click opens `FullView::Locks`.
+   - A click runs a `keys::Action` through a callback `Side` gets after the `App` exists
+     (`side.set_actions(Callback)` in `ui.rs`).
+   - Tests: the teaser tests become Needs you tests (the counts, the line with only open actions, a click on
+     the review line opens the drawer on Review, `QueueOpened` still sent when the line shows with window focus).
+   - Check: lint and tests; renders at 80 and 120 columns.
+4. **The decision card** (after stage 3 lands; rebase onto `main` first). Files: `queue_ui.rs`,
+   `tests/queue.rs`. An open, answerable decision shows stage 3's question card (`question_ui.rs`) under the
+   list in place of step 2's form, as one single-select question (options, Other); the card takes digits/j/k/
+   Enter as in a session, Esc on it closes the item; a send failure shows in the card's footer. Check: lint and
+   tests.
+
+Who builds: steps 1–4 go to one `coder`, resumed for each step, since each writes a few hundred lines of UI
+code; I review each diff, run the renders and keep the notes.
+
 ## Findings
+- 12-13: stage 3 changes `render.rs`'s "Open: Enter to answer" to "answering below" and the asserts on it
+  (`tests/inbox.rs:55`) and on "Send answer" (`tests/notices.rs:91,100`). Keep those lines as they are where
+  possible; on the rebase after stage 3 lands, keep stage 3's wording. `Session::answer_question` and
+  `show_question` keep their signatures.
