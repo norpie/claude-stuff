@@ -788,9 +788,7 @@ async fn a_start_that_failed_stays_on_the_board_with_its_word() {
     h.press(KeyCode::Tab);
     h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "No word from the session yet", true).await;
-    h.press(KeyCode::Esc);
-    h.press(KeyCode::Esc);
+    wait_for(&mut h, "New session", false).await;
     wait_for(&mut h, "no word yet", true).await;
     assert!(h.screen().contains("plain"), "{}", h.screen());
 }

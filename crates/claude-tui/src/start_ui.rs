@@ -11,18 +11,16 @@ use claude_hub::protocol::{FolderListing, ServerMsg, StartOptions};
 use claude_transcript::starts::{StartState, StartView, Want};
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
-use tuidom::style::{
-    Color, FlexDirection, FlexGap, JustifyContent, Length, Overflow, Style, TextWrap,
-};
+use tuidom::style::{Color, FlexDirection, FlexGap, Length, Overflow, Style, TextWrap};
 use tuidom_components::{
-    Button, ButtonProps, ButtonVariant, Combobox, ComboboxProps, FileEntry, FilePicker,
-    FilePickerProps, FilePickerRef, FileSource, KeyHint, KeyHintProps, Label, LabelProps,
-    LabelTone, List, ListProps, Modal, ModalProps, PickMode, SegmentedControl,
-    SegmentedControlProps, StatusBar, StatusBarProps, TextInput, TextInputProps, file_picker_ref,
+    Button, ButtonProps, Combobox, ComboboxProps, FileEntry, FilePicker, FilePickerProps,
+    FilePickerRef, FileSource, KeyHint, KeyHintProps, Label, LabelProps, LabelTone, List,
+    ListProps, Modal, ModalProps, PickMode, SegmentedControl, SegmentedControlProps, TextInput,
+    TextInputProps, file_picker_ref,
 };
 use tuidom_ui::{
-    NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount,
-    provide_context, state, untracked, view,
+    NodeRef, Signal, View, component, derived, dyn_spans, effect, fragment, node_ref, on_cleanup,
+    on_mount, provide_context, state, untracked, use_context, view,
 };
 
 use crate::board::HubStatus;
@@ -31,7 +29,7 @@ use crate::nav;
 use crate::requests::Reply;
 use crate::session_ui::Session;
 use crate::toasts::Toasts;
-use crate::ui::{bold, grow, main_column, muted, no_padding, vim_list_keys};
+use crate::ui::{bold, grow, muted, vim_list_keys};
 
 /// How far into starting a session the screen is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -363,12 +361,14 @@ pub struct Starter {
     session: Session,
     toasts: Toasts,
     pub open: Signal<bool>,
+    /// Counts the starts sent from the form, for the layers to go home on.
+    pub started: Signal<u64>,
     stage: Signal<Stage>,
     hub: Signal<Option<String>>,
     root: Signal<Option<String>>,
     path: Signal<String>,
     sel: Signal<usize>,
-    /// The new-folder dialog is open, the name typed in it and why it was refused.
+    /// The new-folder step is showing, the name typed in it and why it was refused.
     naming: Signal<bool>,
     name: Signal<String>,
     name_error: Signal<String>,
@@ -392,6 +392,7 @@ pub struct Starter {
     wrap_root: NodeRef,
     wrap_browse: NodeRef,
     wrap_form: NodeRef,
+    wrap_name: NodeRef,
     /// A folder (absolute, on the hub's machine) waiting for the hub's roots to place it.
     pending_at: Signal<Option<String>>,
     /// Why a folder given to `begin_in` couldn't be placed.
@@ -413,6 +414,7 @@ impl Starter {
             session,
             toasts,
             open: state(false),
+            started: state(0),
             stage: state(Stage::Hub),
             hub: state(None),
             root: state(None),
@@ -434,11 +436,14 @@ impl Starter {
             wrap_root: node_ref(),
             wrap_browse: node_ref(),
             wrap_form: node_ref(),
+            wrap_name: node_ref(),
             pending_at: state(None),
             at_error: state(String::new()),
         };
         let driven = starter.clone();
         effect(move || driven.drive());
+        let followed = starter.clone();
+        effect(move || followed.follow());
         let (typed, refused) = (starter.name, starter.name_error);
         effect(move || {
             typed.get();
@@ -451,7 +456,7 @@ impl Starter {
         self.open.get()
     }
 
-    /// The new-folder dialog has the keys.
+    /// The new-folder step has the keys.
     pub fn modal_open(&self) -> bool {
         self.naming.get()
     }
@@ -472,10 +477,6 @@ impl Starter {
     }
 
     fn reset(&self) {
-        self.watched
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
         *self.creating.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.sel.set(0);
         self.naming.set(false);
@@ -505,13 +506,7 @@ impl Starter {
 
     /// Opens the screen in a folder, on the form or (to show the starts) the folder list.
     pub fn begin_at(&self, hub: &str, root: &str, path: &str, stage: Stage) {
-        let keep = self
-            .watched
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
         self.reset();
-        *self.watched.lock().unwrap_or_else(|e| e.into_inner()) = keep;
         self.hub.set(Some(hub.to_string()));
         self.root.set(Some(root.to_string()));
         self.path.set(path.to_string());
@@ -522,13 +517,7 @@ impl Starter {
     /// Opens the screen on the form for an absolute folder of the hub's machine, once the hub's
     /// roots say which one holds it.
     pub fn begin_in(&self, hub: &str, folder: &str) {
-        let keep = self
-            .watched
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
         self.reset();
-        *self.watched.lock().unwrap_or_else(|e| e.into_inner()) = keep;
         self.hub.set(Some(hub.to_string()));
         self.stage.set(Stage::Root);
         self.pending_at.set(Some(folder.to_string()));
@@ -545,14 +534,6 @@ impl Starter {
 
     /// Hides the screen without forgetting the starts it follows.
     pub fn hide(&self) {
-        self.open.set(false);
-    }
-
-    pub fn close(&self) {
-        self.watched
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
         self.open.set(false);
     }
 
@@ -639,8 +620,7 @@ impl Starter {
         }
     }
 
-    /// Asks for what the screen shows, picks the only root, notes a made folder and opens the
-    /// session of a start that is ready.
+    /// Asks for what the screen shows, picks the only root and notes a made folder.
     fn drive(&self) {
         if !self.open.get() {
             return;
@@ -701,7 +681,22 @@ impl Starter {
             );
         }
         self.settle_creating(&hub);
-        self.open_ready(&hub);
+    }
+
+    /// Follows the starts sent from here, with the screen open or not.
+    fn follow(&self) {
+        self.sessions.revision().get();
+        let mut hubs: Vec<String> = self
+            .watched
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(h, _)| h.clone())
+            .collect();
+        hubs.dedup();
+        for hub in hubs {
+            self.open_ready(&hub);
+        }
     }
 
     fn settle_creating(&self, hub: &str) {
@@ -754,7 +749,7 @@ impl Starter {
     }
 
     /// Opens the session of a watched start once it is ready and on the board, whichever came
-    /// first.
+    /// first, and then stops watching it.
     fn open_ready(&self, hub: &str) {
         let watched = self
             .watched
@@ -792,7 +787,10 @@ impl Starter {
                 .iter()
                 .find(|v| v.start_id == id && v.state == StartState::Ready && v.on_board);
             if let Some(session_id) = ready.and_then(|v| v.session_id.clone()) {
-                self.close();
+                self.watched
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|(_, w)| *w != id);
                 self.session.show(hub, &session_id, None);
                 return;
             }
@@ -819,10 +817,21 @@ impl Starter {
                     self.stage.set(Stage::Root);
                     self.sel.set(0);
                 } else {
-                    self.close();
+                    self.to_hubs_or_close();
                 }
             }
-            _ => self.close(),
+            Stage::Root => self.to_hubs_or_close(),
+            Stage::Hub => self.hide(),
+        }
+    }
+
+    fn to_hubs_or_close(&self) {
+        if self.hubs().len() > 1 {
+            self.hub.set(None);
+            self.stage.set(Stage::Hub);
+            self.sel.set(0);
+        } else {
+            self.hide();
         }
     }
 
@@ -901,11 +910,7 @@ impl Starter {
         }
         if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
             key.prevent_default();
-            if stage == Stage::Form {
-                self.back();
-            } else {
-                self.close();
-            }
+            self.back();
             return true;
         }
         match stage {
@@ -948,15 +953,7 @@ impl Starter {
                     self.ask(&hub, Want::Roots);
                 }
             }
-            KeyCode::Char('h') | KeyCode::Backspace => {
-                if self.stage.get() == Stage::Root && self.hubs().len() > 1 {
-                    self.hub.set(None);
-                    self.stage.set(Stage::Hub);
-                    self.sel.set(0);
-                } else {
-                    self.close();
-                }
-            }
+            KeyCode::Char('h') | KeyCode::Backspace => self.back(),
             _ => return false,
         }
         true
@@ -1011,20 +1008,16 @@ impl Starter {
         }
     }
 
-    /// The `New folder` dialog's title, naming where the folder goes.
-    fn new_folder_title(&self) -> String {
-        let Some(root) = self.root.get() else {
-            return "New folder".to_string();
-        };
-        let parent = self.new_folder_parent(&root);
-        let place = if parent.is_empty() {
-            Path::new(&root)
+    /// Where the new folder goes: the parent's name, or the root's.
+    fn new_folder_place(&self, root: &str) -> String {
+        let parent = self.new_folder_parent(root);
+        if parent.is_empty() {
+            Path::new(root)
                 .file_name()
-                .map_or(root.clone(), |n| n.to_string_lossy().into_owned())
+                .map_or(root.to_string(), |n| n.to_string_lossy().into_owned())
         } else {
             parent
-        };
-        format!("New folder in {place}")
+        }
     }
 
     /// The selected folder under `root` as the hub names it, empty for the root itself.
@@ -1103,25 +1096,36 @@ impl Starter {
             .get()
             .and_then(|i| agents.get(i))
             .and_then(|a| a.0.clone());
-        self.send_start(&hub, &root, &self.path.get(), model, agent, None);
+        if self.send_start(&hub, &root, &self.path.get(), model, agent, None) {
+            self.started.update(|n| *n += 1);
+            self.hide();
+        }
     }
 
-    fn title(&self) -> String {
+    fn step_line(&self) -> String {
         let hub = self.hub.get();
-        let machine = hub.as_ref().and_then(|h| {
-            self.hubs()
-                .into_iter()
-                .find(|(id, _)| id == h)
-                .map(|(_, m)| m)
-        });
+        let machine = hub
+            .as_ref()
+            .and_then(|h| {
+                self.hubs()
+                    .into_iter()
+                    .find(|(id, _)| id == h)
+                    .map(|(_, m)| m)
+            })
+            .unwrap_or_default();
         match self.stage.get() {
-            Stage::Hub => "New session  pick a machine".to_string(),
-            Stage::Root => format!(
-                "New session  {}  pick a folder root",
-                machine.unwrap_or_default()
-            ),
-            Stage::Browse => format!("New session  {}  folders", machine.unwrap_or_default()),
-            Stage::Form => format!("New session  {}  start here", machine.unwrap_or_default()),
+            Stage::Hub => "pick a machine".to_string(),
+            Stage::Root => format!("{machine} · pick a folder root"),
+            Stage::Browse if self.naming.get() => {
+                let place = self
+                    .root
+                    .get()
+                    .map(|r| self.new_folder_place(&r))
+                    .unwrap_or_default();
+                format!("{machine} · new folder in {place}")
+            }
+            Stage::Browse => format!("{machine} · folders"),
+            Stage::Form => format!("{machine} · start here"),
         }
     }
 
@@ -1202,7 +1206,6 @@ impl Starter {
         if let Some(h) = self.hub.get() {
             let starts = self.sessions.read(|s| s.starts(&h));
             if !starts.is_empty() {
-                out.push(line(String::new(), plain.clone()));
                 out.push(line("Starts".into(), bold_span()));
             }
             let newest = starts
@@ -1257,7 +1260,7 @@ impl Starter {
                 }
             }
         }
-        out.truncate(14);
+        out.truncate(6);
         out
     }
 
@@ -1324,10 +1327,12 @@ impl Starter {
         };
         let root = PathBuf::from(root);
         let (selected, folders) = (self.selected, self.folders);
+        let naming = self.naming;
+        let wrap_style = derived(move || if naming.get() { folded() } else { grow() });
         view! {
             box {
                 ref: wrap,
-                style: grow(),
+                style: wrap_style.get(),
                 FilePicker {
                     root: root.clone(),
                     mode: PickMode::Folder,
@@ -1397,15 +1402,54 @@ impl Starter {
         }
     }
 
+    /// The new-folder step: a name field over the folders, which stay mounted (and open) beneath.
+    fn name_view(&self) -> View {
+        let wrap = self.wrap_name;
+        on_mount(move || {
+            if let Some(doc) = wrap.document()
+                && let Some(node) = wrap.node()
+            {
+                nav::focus_in(&doc, node);
+            }
+        });
+        let back_to = self.wrap_browse;
+        on_cleanup(move || {
+            if let Some(doc) = back_to.document()
+                && let Some(node) = back_to.node()
+            {
+                nav::focus_in(&doc, node);
+            }
+        });
+        let (name, name_error, note) = (self.name, self.name_error, self.note);
+        // The input's own message row is one clipped line, so the reason is drawn here, wrapped;
+        // the input gets a blank error only to show it as invalid.
+        let name_errors = derived(move || {
+            let e = name_error.get();
+            if e.is_empty() { Vec::new() } else { vec![e] }
+        });
+        view! {
+            box {
+                ref: wrap,
+                style: group_style(),
+                TextInput {
+                    value: name,
+                    placeholder: "Folder name".to_string(),
+                    error: if name_error.get().is_empty() { String::new() } else { " ".to_string() },
+                    description: note.get(),
+                },
+                each _, e in name_errors.get() key = e.clone() {
+                    Label { text: e.clone(), tone: LabelTone::Destructive, style: wrapping() }
+                },
+            }
+        }
+    }
+
     pub fn view(&self) -> View {
+        provide_context(self.clone());
         let this = self.clone();
-        let title = {
+        let step_line = {
             let this = this.clone();
-            derived(move || this.title())
-        };
-        let new_title = {
-            let this = this.clone();
-            derived(move || this.new_folder_title())
+            derived(move || this.step_line())
         };
         let heads = {
             let this = this.clone();
@@ -1416,43 +1460,61 @@ impl Starter {
             derived(move || this.tail_lines())
         };
         let tail_idx = derived(move || (0..tail.with(Vec::len)).collect::<Vec<_>>());
-        let stage = this.stage;
-        let naming = this.naming;
-        let name = this.name;
-        let name_error = this.name_error;
-        let note = this.note;
-        // The input's own message row is one clipped line, so the reason is drawn here, wrapped;
-        // the input gets a blank error only to show it as invalid.
-        let name_errors = derived(move || {
-            let e = name_error.get();
-            if e.is_empty() { Vec::new() } else { vec![e] }
-        });
-        let bar_kind = derived(move || match stage.get() {
-            Stage::Hub => 0,
-            Stage::Root => 1,
-            Stage::Browse => 2,
-            Stage::Form => 3,
+        let (open, stage, naming) = (this.open, this.stage, this.naming);
+        let bar_kind = derived(move || match (stage.get(), naming.get()) {
+            (Stage::Hub, _) => 0,
+            (Stage::Root, _) => 1,
+            (Stage::Browse, false) => 2,
+            (Stage::Browse, true) => 4,
+            (Stage::Form, _) => 3,
         });
         let handle = state(Some(this.clone()));
         view! {
-            box {
-                style: grow(),
+            Modal {
+                open: open,
+                title: "New session".to_string(),
+                dismissible: false,
+                style: modal_style(),
+                on_submit: move |_| {
+                    let starter = handle.get().expect("the start handle is set");
+                    if starter.naming.get() {
+                        starter.make_folder();
+                    }
+                },
                 box {
-                    style: main_column(),
-                    box {
-                        style: group_style(),
-                        text(title.get()) { style: bold() },
-                        each _, head in heads.get() key = format!("{}{}", head.1 as u8, head.0) {
-                            text(head.0.clone()) { style: head.1.style() }
-                        },
+                    style: body_style(),
+                    on_key_press: move |ev| {
+                        if ev.code == KeyCode::Esc && ev.modifiers.is_empty() {
+                            ev.prevent_default();
+                            ev.stop_propagation();
+                            let starter = handle.get().expect("the start handle is set");
+                            if starter.naming.get() {
+                                starter.naming.set(false);
+                            } else {
+                                starter.back();
+                            }
+                        }
+                    },
+                    text(step_line.get()) { style: muted() },
+                    each _, head in heads.get() key = format!("{}{}", head.1 as u8, head.0) {
+                        text(head.0.clone()) { style: head.1.style() }
                     },
                     box {
                         style: area(),
-                        match stage.get() {
-                            Stage::Hub => { handle.get().expect("the start handle is set").list_view(handle.get().expect("the start handle is set").wrap_hub) },
-                            Stage::Root => { handle.get().expect("the start handle is set").list_view(handle.get().expect("the start handle is set").wrap_root) },
-                            Stage::Browse => { handle.get().expect("the start handle is set").browse_view() },
-                            Stage::Form => { handle.get().expect("the start handle is set").form_view() },
+                        if stage.get() == Stage::Hub {
+                            HubStep {},
+                        },
+                        if stage.get() == Stage::Root {
+                            RootStep {},
+                        },
+                        if stage.get() == Stage::Browse {
+                            BrowseStep {},
+                        },
+                        if stage.get() == Stage::Browse && naming.get() {
+                            NameStep {},
+                        },
+                        if stage.get() == Stage::Form {
+                            FormStep {},
                         },
                     },
                     box {
@@ -1464,79 +1526,62 @@ impl Starter {
                             }
                         },
                     },
-                },
-                Modal {
-                    open: naming,
-                    title: new_title.get(),
-                    style: dialog_style(),
-                    on_submit: move |_| handle.get().expect("the start handle is set").make_folder(),
-                    TextInput {
-                        value: name,
-                        placeholder: "Folder name".to_string(),
-                        error: if name_error.get().is_empty() { String::new() } else { " ".to_string() },
-                        description: note.get(),
-                    },
-                    each _, e in name_errors.get() key = e.clone() {
-                        Label { text: e.clone(), tone: LabelTone::Destructive, style: wrapping() }
-                    },
                     box {
-                        style: actions_row(),
-                        box {
-                            style: hints_row(),
-                            KeyHint { key: "enter".to_string(), label: "make".to_string() },
-                            KeyHint { key: "esc".to_string(), label: "cancel".to_string() },
-                        },
-                        box {
-                            style: hints_row(),
-                            Button {
-                                label: "Cancel".to_string(),
-                                variant: ButtonVariant::Secondary,
-                                on_press: move |_| naming.set(false),
-                            },
-                            Button {
-                                label: "Make".to_string(),
-                                on_press: move |_| handle.get().expect("the start handle is set").make_folder(),
-                            },
+                        style: hints_row(),
+                        match bar_kind.get() {
+                            0 => { hints(0) },
+                            1 => { hints(1) },
+                            2 => { hints(2) },
+                            3 => { hints(3) },
+                            _ => { hints(4) },
                         },
                     },
-                },
-                match bar_kind.get() {
-                    0 => { start_bar(0) },
-                    1 => { start_bar(1) },
-                    2 => { start_bar(2) },
-                    _ => { start_bar(3) },
                 },
             }
         }
     }
 }
 
-/// The footer for the hub list (0), the root list (1), the folders (2) or the form (3).
-fn start_bar(kind: u8) -> View {
-    view! { StatusBar { right: hints(kind), style: no_padding() } }
+fn starter() -> Starter {
+    use_context::<Starter>().expect("the starter is provided by its view")
 }
 
+#[component]
+fn HubStep() -> View {
+    let starter = starter();
+    starter.list_view(starter.wrap_hub)
+}
+
+#[component]
+fn RootStep() -> View {
+    let starter = starter();
+    starter.list_view(starter.wrap_root)
+}
+
+#[component]
+fn BrowseStep() -> View {
+    starter().browse_view()
+}
+
+#[component]
+fn NameStep() -> View {
+    starter().name_view()
+}
+
+#[component]
+fn FormStep() -> View {
+    starter().form_view()
+}
+
+/// The keys under the step: the hub list (0), the root list (1), the folders (2), the form (3)
+/// or the new folder's name (4).
 fn hints(kind: u8) -> View {
     let pairs: &[(&str, &str)] = match kind {
-        0 => &[("enter", "select"), ("esc", "cancel"), ("?", "keys")],
-        1 => &[
-            ("enter", "select"),
-            ("r", "reload"),
-            ("esc", "cancel"),
-            ("?", "keys"),
-        ],
-        2 => &[
-            ("enter", "pick"),
-            ("N", "new folder"),
-            ("esc", "back"),
-            ("?", "keys"),
-        ],
-        _ => &[
-            ("ctrl+s", "start"),
-            ("tab", "next"),
-            ("esc", "back"),
-            ("?", "keys"),
-        ],
+        0 => &[("enter", "select"), ("esc", "back")],
+        1 => &[("enter", "select"), ("r", "reload"), ("esc", "back")],
+        2 => &[("enter", "pick"), ("N", "new folder"), ("esc", "back")],
+        3 => &[("ctrl+s", "start"), ("tab", "next"), ("esc", "back")],
+        _ => &[("enter", "make"), ("esc", "back")],
     };
     fragment(
         pairs
@@ -1600,17 +1645,26 @@ fn group_style() -> Style {
     style
 }
 
-fn dialog_style() -> Style {
+fn modal_style() -> Style {
     let mut style = Style::new();
-    style.width(Length::Cells(60));
+    style.width(Length::Cells(76));
+    style.max_height(Length::Cells(24));
     style
 }
 
-fn actions_row() -> Style {
+fn body_style() -> Style {
     let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style.justify_content(JustifyContent::SpaceBetween);
-    style.margin(tuidom::style::EdgeInsets::new(1, 0, 0, 0));
+    style.flex_direction(FlexDirection::Column);
+    style.min_height(Length::Cells(0));
+    style
+}
+
+/// The folders while the name is asked: kept mounted, so what is open stays open.
+fn folded() -> Style {
+    let mut style = Style::new();
+    style.height(Length::Cells(0));
+    style.flex_shrink(0.0);
+    style.overflow(Overflow::Clip);
     style
 }
 
@@ -1634,8 +1688,7 @@ fn bold_span() -> SpanStyle {
 
 fn area() -> Style {
     let mut style = Style::new();
-    style.flex_grow(1.0);
-    style.flex_basis(Length::Cells(0));
+    style.height(Length::Cells(12));
     style.min_height(Length::Cells(0));
     style.flex_direction(tuidom::style::FlexDirection::Column);
     style.overflow(Overflow::Clip);

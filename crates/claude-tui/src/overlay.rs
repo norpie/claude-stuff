@@ -95,8 +95,15 @@ impl Layers {
             let now = watch.overlay();
             let back = watch.back.swap(false, Ordering::SeqCst);
             let was = std::mem::replace(&mut *seen.lock().unwrap_or_else(|e| e.into_inner()), now);
-            if was != Overlay::None && now == Overlay::None && !back {
+            if was != Overlay::None && was != Overlay::Start && now == Overlay::None && !back {
                 watch.close_views();
+            }
+        });
+        let started = layers.starter.started;
+        let home = layers.clone();
+        effect(move || {
+            if started.get() > 0 {
+                untracked(|| home.close_views());
             }
         });
         layers

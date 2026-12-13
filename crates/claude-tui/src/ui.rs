@@ -393,11 +393,10 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         }
     });
     let screen_kind = derived(move || match layers.overlay() {
-        Overlay::Start => 3,
         Overlay::Drawer(Tab::Questions) => 1,
         Overlay::Drawer(Tab::Review) => 5,
         Overlay::Drawer(Tab::Notifications) => 6,
-        Overlay::None => match layers.view() {
+        Overlay::None | Overlay::Start => match layers.view() {
             FullView::Git => 7,
             FullView::Projects => 4,
             FullView::Usage => 8,
@@ -444,7 +443,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             style: column(),
             match screen_kind.get() {
                 1 => { inbox_screen.get().expect("the inbox handle is set").view() },
-                3 => { start_screen.get().expect("the start handle is set").view() },
                 4 => { projects_screen.get().expect("the projects handle is set").view() },
                 5 => { queue_screen.get().expect("the queue handle is set").view() },
                 6 => { notices_screen.get().expect("the notifications handle is set").view() },
@@ -455,6 +453,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
                 11 => KeysView {},
                 _ => { screen.get().expect("the screen handle is set").view(side_view.get().expect("the side handle is set")) },
             },
+            { start_screen.get().expect("the start handle is set").view() },
             CommandPalette {
                 open: palette,
                 commands: items.get(),

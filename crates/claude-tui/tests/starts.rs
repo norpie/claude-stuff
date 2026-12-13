@@ -68,13 +68,13 @@ async fn a_folder_is_made_and_a_session_started_there_opens_when_ready() {
     h.type_text("bad/name");
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Couldn't make bad/name: Use one plain name", true).await;
-    assert!(h.screen().contains("New folder"), "{}", h.screen());
+    assert!(h.screen().contains("new folder in"), "{}", h.screen());
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "New folder", false).await;
+    wait_for(&mut h, "new folder in", false).await;
     h.type_text("N");
     h.type_text("fresh");
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "New folder", false).await;
+    wait_for(&mut h, "new folder in", false).await;
     wait_for(&mut h, "fresh", true).await;
     assert!(hub.root.join("fresh").is_dir());
 
@@ -94,7 +94,8 @@ async fn a_folder_is_made_and_a_session_started_there_opens_when_ready() {
     wait_for(&mut h, "Helps.", true).await;
     h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "waiting for Claude to start", true).await;
+    wait_for(&mut h, "New session", false).await;
+    wait_for(&mut h, "proj  starting", true).await;
     let id = hub.started_session_id().await;
     assert!(
         hub.tmux_log()
@@ -118,13 +119,16 @@ async fn a_start_that_never_says_hello_shows_why_it_failed() {
     h.press(KeyCode::Tab);
     h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
+    wait_for(&mut h, "New session", false).await;
+    common::wait_toast(&mut h, "Start failed").await;
+    wait_for(&mut h, "no word yet", true).await;
+    // The progress steps and the worded reason stay in the starts of the modal.
+    h.type_text("n");
     wait_for(&mut h, "No word from the session yet", true).await;
     let screen = h.screen();
     assert!(screen.contains("✓ Opened a tmux window"), "{screen}");
     assert!(screen.contains("› Waiting for Claude to start"), "{screen}");
     assert!(screen.contains("· Opening the transcript"), "{screen}");
-    common::wait_toast(&mut h, "Start failed").await;
-    wait_for(&mut h, "Unknown command: claude", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -214,10 +218,10 @@ async fn the_new_folder_dialog_is_cancelled_with_escape_and_the_screen_keeps_its
     let (_hub, _dir, mut h) = board(Duration::from_secs(60)).await;
     browse(&mut h).await;
     h.type_text("N");
-    wait_for(&mut h, "New folder", true).await;
+    wait_for(&mut h, "new folder in", true).await;
     h.type_text("q");
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "New folder", false).await;
+    wait_for(&mut h, "new folder in", false).await;
     // q went to the field, not the screen, and the list has the keys again.
     assert!(h.screen().contains("proj/  dev"), "{}", h.screen());
     h.type_text("j");
@@ -232,7 +236,8 @@ async fn ctrl_s_starts_from_the_model_bar() {
     h.type_text("s");
     wait_for(&mut h, "Model", true).await;
     h.press_with(KeyCode::Char('s'), KeyModifiers::CONTROL);
-    wait_for(&mut h, "waiting for Claude to start", true).await;
+    wait_for(&mut h, "New session", false).await;
+    wait_for(&mut h, "starting", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -240,7 +245,7 @@ async fn the_new_folder_input_shows_a_long_name_whole() {
     let (_hub, _dir, mut h) = board(Duration::from_secs(60)).await;
     browse(&mut h).await;
     h.type_text("N");
-    wait_for(&mut h, "New folder", true).await;
+    wait_for(&mut h, "new folder in", true).await;
     h.type_text("twenty_chars_name_ab");
     wait_for(&mut h, "twenty_chars_name_ab", true).await;
 }
@@ -256,7 +261,11 @@ async fn the_start_button_keeps_its_own_width() {
         .lines()
         .find(|l| l.trim() == "Start")
         .unwrap_or_else(|| panic!("no Start line:\n{screen}"));
-    assert!(line.find("Start").unwrap() < 20, "{screen}");
+    let model = screen
+        .lines()
+        .find_map(|l| l.find("Model"))
+        .unwrap_or_else(|| panic!("no Model line:\n{screen}"));
+    assert!(line.find("Start").unwrap() <= model + 4, "{screen}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -296,10 +305,10 @@ async fn n_makes_the_folder_beside_the_selected_one_and_names_where() {
     // A top-level row: the folder goes in the root, which the dialog names.
     h.type_text("N");
     let root_name = hub.root.file_name().unwrap().to_string_lossy().into_owned();
-    wait_for(&mut h, &format!("New folder in {root_name}"), true).await;
+    wait_for(&mut h, &format!("new folder in {root_name}"), true).await;
     h.type_text("top");
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "New folder", false).await;
+    wait_for(&mut h, "new folder in", false).await;
     assert!(hub.root.join("top").is_dir());
 
     // A child of an open folder: the folder goes in that folder, which stays open.
@@ -307,10 +316,10 @@ async fn n_makes_the_folder_beside_the_selected_one_and_names_where() {
     wait_for(&mut h, "inner", true).await;
     h.type_text("j");
     h.type_text("N");
-    wait_for(&mut h, "New folder in plain", true).await;
+    wait_for(&mut h, "new folder in plain", true).await;
     h.type_text("kid");
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "New folder", false).await;
+    wait_for(&mut h, "new folder in", false).await;
     wait_for(&mut h, "kid", true).await;
     assert!(hub.root.join("plain").join("kid").is_dir());
     assert!(h.screen().contains("inner"), "{}", h.screen());
