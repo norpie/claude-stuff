@@ -142,7 +142,8 @@ async fn a_past_session_is_resumed_from_the_project_list_and_opens_on_its_hello(
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Earlier work", true).await;
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "resume", true).await;
+    wait_for(&mut h, "New session", false).await;
+    wait_for(&mut h, "starting", true).await;
     let id = hub.started_session_id().await;
     assert_eq!(id, "res-1");
     assert!(
@@ -170,7 +171,8 @@ async fn m_picks_the_model_a_past_session_is_resumed_with() {
     h.type_text("m");
     wait_for(&mut h, "model haiku", true).await;
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "resume", true).await;
+    wait_for(&mut h, "New session", false).await;
+    wait_for(&mut h, "starting", true).await;
     let id = hub.started_session_id().await;
     assert_eq!(id, "res-2");
     assert!(

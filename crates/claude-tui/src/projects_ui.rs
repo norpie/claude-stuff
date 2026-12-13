@@ -332,8 +332,6 @@ impl Projects {
                 if past.live {
                     self.session.show(&p.hub_id, &past.session_id, None);
                 } else {
-                    self.starter
-                        .begin_at(&p.hub_id, &p.root, &p.path, Stage::Browse);
                     self.starter.send_start(
                         &p.hub_id,
                         &p.root,
@@ -400,7 +398,6 @@ impl Projects {
                     }),
                 };
                 if let Some((hub, root, path)) = target {
-                    self.open.set(false);
                     self.starter.begin_at(&hub, &root, &path, Stage::Form);
                 }
             }
