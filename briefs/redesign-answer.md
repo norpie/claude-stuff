@@ -165,3 +165,10 @@ run, and do step 5 myself.
 - Step 2 (d4ad8b8): `AnswerForm` also derives `Default` (tuidom signals need it). Review found `asker`, `note`
   and `note_error` read once at mount, so the note couldn't change while the card was up; sent back as the first
   fix of step 3. Max height is 50% of the parent, to check in step 3. Empty headers show as `Q<n>`.
+- Step 3 (4ed4739..373cc4e, cherry-picked from the coder): the note fix with a Harness test; a `max_rows` prop,
+  fed half the middle column's height (min 8), since the card's parent has no definite height and 50% didn't
+  resolve; `answering below`; the card in the session (`Session.card` set by an effect from
+  `card_question()`, mounted keyed by the question; `want_card` grabs; `card_key` for Esc/h/l; the settled note
+  from a new read-only `Sessions::settled`). `sync_panel` went whole: it only kept the modal's question on
+  screen. 526/544 then; the 18 failures all waited for modal strings. Found in review: nothing took the keys
+  when the card went; step 4 gives them back to the box when the card had them.
