@@ -1,0 +1,551 @@
+//! The home layout of the design's Layout section: the left column, the middle and, from 114
+//! cells, the right column.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use claude_tui::transcript_pane::{Pane, Row};
+use jiff::tz::TimeZone;
+use tuidom::event::KeyCode;
+use tuidom::spans::Span;
+use tuidom_components::{
+    BarShown, Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone,
+    List, ListProps, ProgressBar, ProgressBarProps, Spinner, SpinnerProps, StatusBar,
+    StatusBarProps, TextArea, TextAreaProps, Theme, Tone, Tree, TreeMark, TreeNode, TreeProps,
+    install_theme,
+};
+use tuidom_ui::{Callback, View, derived, effect, fragment, state, use_document, view};
+
+use crate::data::{Demo, Session, Standing, Status};
+use crate::style::{self, LEFT, RIGHT, WIDE};
+
+const CONTEXT_WINDOW_K: u32 = 200;
+
+/// A line of the session list: a project's heading, or one of its sessions.
+#[derive(Clone, Copy)]
+enum Entry {
+    Heading(usize),
+    Session(usize),
+}
+
+fn entries(demo: &Demo) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for (p, _) in demo.projects.iter().enumerate() {
+        out.push(Entry::Heading(p));
+        for (s, session) in demo.sessions.iter().enumerate() {
+            if session.project == p {
+                out.push(Entry::Session(s));
+            }
+        }
+    }
+    out
+}
+
+pub fn root(demo: Demo) -> View {
+    install_theme(Theme::default());
+    let demo = Arc::new(demo);
+    let list = Arc::new(entries(&demo));
+    let demo_s = state(Some(Arc::clone(&demo)));
+    let list_s = state(Some(Arc::clone(&list)));
+    let shown = state(0usize);
+    let cursor = state(0usize);
+    let width = state(0u16);
+
+    {
+        let list = Arc::clone(&list);
+        effect(move || {
+            let at = shown.get();
+            if let Some(i) = list
+                .iter()
+                .position(|e| matches!(e, Entry::Session(s) if *s == at))
+            {
+                cursor.set(i);
+            }
+        });
+    }
+
+    let count = demo.sessions.len();
+    let doc = use_document().expect("the app has a document");
+    let top = doc.root();
+    let quit = doc.clone();
+    doc.on_key_press(top, move |key| {
+        if key.edits_input() || !key.modifiers.is_empty() {
+            return;
+        }
+        match key.code {
+            KeyCode::Char('q') => quit.quit(),
+            KeyCode::Char('[') => shown.set((shown.get() + count - 1) % count),
+            KeyCode::Char(']') => shown.set((shown.get() + 1) % count),
+            _ => {}
+        }
+    })
+    .expect("registering the key handler");
+
+    let wide = derived(move || width.get() >= WIDE);
+    view! {
+        box {
+            style: style::screen(),
+            on_size_change: move |ev| width.set(ev.width),
+            { left_column(&shared(demo_s), &shared(list_s), shown, cursor) },
+            { middle_column(&shared(demo_s), shown) },
+            if wide.get() {
+                { right_column(&shared(demo_s), shown) },
+            },
+        }
+    }
+}
+
+fn shared<T: Send + Sync + 'static>(held: tuidom_ui::Signal<Option<Arc<T>>>) -> Arc<T> {
+    held.get().expect("set at the start")
+}
+
+fn session_label(session: &Session, demo: &Demo) -> Fact {
+    Fact::new(demo.projects[session.project].name)
+        .part(" › ", LabelTone::Faint)
+        .part(session.name, LabelTone::Default)
+}
+
+fn status_tone(status: Status) -> LabelTone {
+    match status {
+        Status::Running => LabelTone::Accent,
+        Status::Waiting => LabelTone::Warning,
+        Status::Idle => LabelTone::Success,
+        Status::Ended => LabelTone::Muted,
+    }
+}
+
+fn left_column(
+    demo: &Arc<Demo>,
+    list: &Arc<Vec<Entry>>,
+    shown: tuidom_ui::Signal<usize>,
+    cursor: tuidom_ui::Signal<usize>,
+) -> View {
+    let offline = demo.hubs.iter().filter(|h| !h.online).count();
+    let mut hub_facts = vec![Fact::new(format!("{} hubs", demo.hubs.len()))];
+    if offline > 0 {
+        hub_facts.push(Fact::new(format!("{offline} offline")).tone(LabelTone::Warning));
+    }
+
+    let questions: usize = demo.sessions.iter().map(Session::open_questions).sum();
+    let to_review = demo
+        .review
+        .iter()
+        .filter(|r| r.standing != Standing::History)
+        .count();
+    let notices = demo.notices.len();
+    let mut needs: Vec<(String, &'static str)> = Vec::new();
+    if questions > 0 {
+        needs.push((plural(questions, "question", "questions"), "a"));
+    }
+    if to_review > 0 {
+        needs.push((format!("{to_review} to review"), "R"));
+    }
+    if notices > 0 {
+        needs.push((plural(notices, "notification", "notifications"), "N"));
+    }
+
+    let bars = vec![
+        ("5h".to_string(), demo.usage.five_hour),
+        ("Week".to_string(), demo.usage.week),
+        (demo.usage.model_label.to_string(), demo.usage.model_week),
+    ];
+    let inner = LEFT - 4;
+    let locks = if demo.locks.held == 0 && demo.locks.waiting == 0 {
+        "none held".to_string()
+    } else {
+        format!("{} held · {} waiting", demo.locks.held, demo.locks.waiting)
+    };
+
+    let needs = state(needs);
+    let render = session_rows(demo, list, shown);
+    let rows = list.len();
+    let on_activate = {
+        let list = Arc::clone(list);
+        Callback::new(move |i: usize| {
+            if let Some(Entry::Session(s)) = list.get(i) {
+                shown.set(*s);
+            }
+        })
+    };
+    view! {
+        box {
+            style: style::side_column(LEFT),
+            box {
+                style: style::group(),
+                text("claude") { style: style::heading() },
+                FactLine { facts: hub_facts.clone() },
+            },
+            if !needs.get().is_empty() {
+                box {
+                    style: style::group(),
+                    text("Needs you") { style: style::heading() },
+                    each i, need in needs.get() key = i {
+                        box {
+                            style: style::spread(),
+                            text(need.0.clone()),
+                            text(need.1) { style: style::muted() },
+                        }
+                    },
+                }
+            },
+            box {
+                style: style::grow(),
+                List {
+                    count: rows,
+                    selected: cursor,
+                    render: render,
+                    on_activate: on_activate,
+                    style: style::grow(),
+                },
+            },
+            box {
+                style: style::group(),
+                each i, bar in bars.clone() key = i {
+                    box {
+                        style: style::row(),
+                        text(format!("{:<5} ", bar.0)),
+                        ProgressBar {
+                            value: bar.1,
+                            tone: usage_tone(bar.1),
+                            style: style::bar_track(inner),
+                        },
+                        text(format!(" {:>5.0}%", bar.1 * 100.0)),
+                    }
+                },
+            },
+            box {
+                style: style::spread(),
+                box {
+                    style: style::row(),
+                    text("Locks  "),
+                    text(locks.clone()) { style: style::muted() },
+                },
+                text("K") { style: style::muted() },
+            },
+        }
+    }
+}
+
+fn usage_tone(fraction: f64) -> Tone {
+    if fraction >= 0.9 {
+        Tone::Destructive
+    } else if fraction >= 0.75 {
+        Tone::Warning
+    } else {
+        Tone::Default
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn session_rows(
+    demo: &Arc<Demo>,
+    list: &Arc<Vec<Entry>>,
+    shown: tuidom_ui::Signal<usize>,
+) -> Callback<usize, View> {
+    let demo = Arc::clone(demo);
+    let list = Arc::clone(list);
+    Callback::new(move |i: usize| -> View {
+        match list.get(i).copied() {
+            None => view! { box { style: style::row() } },
+            Some(Entry::Heading(p)) => {
+                let n = demo.sessions.iter().filter(|s| s.project == p).count();
+                let label = format!("▾ {}  {n}", demo.projects[p].name);
+                view! {
+                    box {
+                        style: style::row(),
+                        text(label.clone()) { style: style::heading() },
+                    }
+                }
+            }
+            Some(Entry::Session(s)) => {
+                let session = &demo.sessions[s];
+                let name = session.name;
+                let status = session.status;
+                let hub = &demo.hubs[session.hub];
+                let tag = if hub.online {
+                    String::new()
+                } else {
+                    format!("  {}", hub.name)
+                };
+                let current = derived(move || shown.get() == s);
+                let label_style = derived(move || {
+                    let mut st = if status == Status::Ended {
+                        style::muted()
+                    } else {
+                        tuidom::style::Style::new()
+                    };
+                    st.bold(current.get());
+                    st
+                });
+                view! {
+                    box {
+                        style: style::row(),
+                        text("  "),
+                        { mark_view(status) },
+                        text(format!(" {name}")) { style: label_style.get() },
+                        text(tag.clone()) { style: style::warning() },
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn mark_view(status: Status) -> View {
+    match status {
+        Status::Running => view! { Spinner {} },
+        Status::Waiting => view! { text("?") { style: style::warning() } },
+        Status::Idle => view! { text("●") { style: style::success() } },
+        Status::Ended => view! { text("○") { style: style::muted() } },
+    }
+}
+
+fn middle_column(demo: &Arc<Demo>, shown: tuidom_ui::Signal<usize>) -> View {
+    let wide_enough = state(80usize);
+    let draft = state(String::new());
+    let following = state(true);
+    let sessions = Arc::clone(demo);
+    let rows = derived({
+        let demo = Arc::clone(demo);
+        move || {
+            let session = &demo.sessions[shown.get()];
+            let mut pane = Pane::new(TimeZone::UTC);
+            pane.set_width(wide_enough.get());
+            pane.set_at_start(true);
+            pane.set_items(session.transcript.clone(), true, 0);
+            let w = wide_enough.get();
+            pane.rows().into_iter().map(|r| (w, r)).collect::<Vec<_>>()
+        }
+    });
+    let box_facts = derived(move || {
+        let session = &sessions.sessions[shown.get()];
+        vec![
+            Fact::new(session.model).tone(LabelTone::Accent),
+            Fact::new(session.status.word()).tone(status_tone(session.status)),
+            Fact::new(session.branch),
+        ]
+    });
+    let place = derived({
+        let demo = Arc::clone(demo);
+        move || vec![session_label(&demo.sessions[shown.get()], &demo)]
+    });
+    let placeholder = derived({
+        let demo = Arc::clone(demo);
+        move || format!("Write to {}", demo.sessions[shown.get()].name)
+    });
+    let ended = derived({
+        let demo = Arc::clone(demo);
+        move || demo.sessions[shown.get()].status == Status::Ended
+    });
+
+    view! {
+        box {
+            style: style::main_column(),
+            box {
+                focusable: true,
+                style: style::transcript(following.get()),
+                on_size_change: move |ev| wide_enough.set(usize::from(ev.width)),
+                each _, entry in rows.get() key = format!("{}:{}:{}:{}", shown.get(), entry.0, entry.1.id, entry.1.version) {
+                    { item_view(entry.1.clone()) }
+                },
+            },
+            box {
+                style: style::panel(),
+                TextArea {
+                    value: draft,
+                    rows: 1,
+                    max_rows: 6,
+                    placeholder: placeholder.get(),
+                    disabled: ended.get(),
+                    submit_on_enter: true,
+                    on_submit: move |_| draft.set(String::new()),
+                    bar: BarShown::Always,
+                    footer: view! { FactLine { facts: box_facts.get() } },
+                },
+                StatusBar {
+                    left: view! { FactLine { facts: place.get() } },
+                    right: hints(),
+                    style: style::footer(),
+                },
+            },
+        }
+    }
+}
+
+fn hints() -> View {
+    fragment([
+        view! { KeyHint { key: "tab".to_string(), label: "pane".to_string(), priority: 1 } },
+        view! { KeyHint { key: "[ ]".to_string(), label: "session".to_string(), priority: 2 } },
+        view! { KeyHint { key: "q".to_string(), label: "quit".to_string(), priority: 3 } },
+        view! { KeyHint { key: "ctrl+p".to_string(), label: "commands".to_string(), priority: 9 } },
+    ])
+}
+
+/// One transcript item: a column of one-row boxes behind a gutter of two cells. A running
+/// tool's glyph is a `Spinner`.
+fn item_view(row: Row) -> View {
+    let lines: Vec<Vec<Span>> = row.lines.iter().cloned().collect();
+    let (before, after) = match (row.spin_at, lines.first()) {
+        (Some(at), Some(first)) => split_glyph(first, at),
+        _ => (Vec::new(), Vec::new()),
+    };
+    let spin = row.spin_at.is_some();
+    let before = state(before);
+    let after = state(after);
+    let rest: Vec<Vec<Span>> = lines.iter().skip(usize::from(spin)).cloned().collect();
+    view! {
+        box {
+            style: style::item(),
+            if spin {
+                box {
+                    style: style::one_line(),
+                    text(before.get()),
+                    Spinner {},
+                    text(after.get()),
+                },
+            },
+            each i, line in rest.clone() key = i {
+                box {
+                    style: style::one_line(),
+                    text(line.clone()),
+                },
+            },
+        }
+    }
+}
+
+/// A line's spans around the one-cell glyph at `at`.
+fn split_glyph(line: &[Span], at: usize) -> (Vec<Span>, Vec<Span>) {
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    let mut seen = 0;
+    for span in line {
+        let n = span.text.chars().count();
+        if seen + n <= at {
+            before.push(span.clone());
+        } else if seen > at {
+            after.push(span.clone());
+        } else {
+            let k = at - seen;
+            let head: String = span.text.chars().take(k).collect();
+            let tail: String = span.text.chars().skip(k + 1).collect();
+            if !head.is_empty() {
+                before.push(Span::new(head, span.style.clone()));
+            }
+            if !tail.is_empty() {
+                after.push(Span::new(tail, span.style.clone()));
+            }
+        }
+        seen += n;
+    }
+    (before, after)
+}
+
+fn right_column(demo: &Arc<Demo>, shown: tuidom_ui::Signal<usize>) -> View {
+    let expanded = state(HashSet::from(["main".to_string()]));
+    let selected = state(None::<String>);
+    let head = derived({
+        let demo = Arc::clone(demo);
+        move || {
+            let s = &demo.sessions[shown.get()];
+            (
+                s.name,
+                vec![
+                    Fact::new(demo.hubs[s.hub].name),
+                    Fact::new(s.status.word()).tone(status_tone(s.status)),
+                ],
+                s.branch,
+            )
+        }
+    });
+    let figures = derived({
+        let demo = Arc::clone(demo);
+        move || {
+            let s = &demo.sessions[shown.get()];
+            let pct = s.context_k * 100 / CONTEXT_WINDOW_K;
+            let tone = if pct >= 80 {
+                LabelTone::Warning
+            } else {
+                LabelTone::Default
+            };
+            (
+                format!("{}k of {CONTEXT_WINDOW_K}k tokens", s.context_k),
+                format!("{pct}% of the window"),
+                tone,
+            )
+        }
+    });
+    let plan = derived({
+        let demo = Arc::clone(demo);
+        move || {
+            demo.sessions[shown.get()]
+                .plan
+                .iter()
+                .map(|(text, done)| format!("{} {text}", if *done { "[x]" } else { "[ ]" }))
+                .collect::<Vec<_>>()
+        }
+    });
+    let nodes = derived({
+        let demo = Arc::clone(demo);
+        move || agent_nodes(&demo.sessions[shown.get()])
+    });
+    view! {
+        box {
+            style: style::side_column(RIGHT),
+            box {
+                style: style::group(),
+                text(head.get().0) { style: style::heading() },
+                FactLine { facts: head.get().1 },
+                Label { text: head.get().2.to_string(), tone: LabelTone::Muted },
+            },
+            box {
+                style: style::group(),
+                text("Context") { style: style::heading() },
+                Label { text: figures.get().0, tone: figures.get().2 },
+                Label { text: figures.get().1, tone: LabelTone::Muted },
+            },
+            box {
+                style: style::group(),
+                text("Plan") { style: style::heading() },
+                each i, line in plan.get() key = i {
+                    Label { text: line.clone(), tone: LabelTone::Muted }
+                },
+            },
+            box {
+                style: style::grow(),
+                text("Agents") { style: style::heading() },
+                Tree {
+                    nodes: nodes.get(),
+                    expanded: expanded,
+                    selected: selected,
+                    style: style::grow(),
+                },
+            },
+        }
+    }
+}
+
+fn agent_nodes(session: &Session) -> Vec<TreeNode> {
+    let mut main = TreeNode::new("main", session.name);
+    main.mark = match session.status {
+        Status::Running => TreeMark::Spinner,
+        Status::Waiting => TreeMark::text("?", LabelTone::Warning),
+        Status::Idle => TreeMark::text("●", LabelTone::Success),
+        Status::Ended => TreeMark::text("○", LabelTone::Muted),
+    };
+    for agent in &session.agents {
+        let mut node = TreeNode::new(agent.id, agent.kind);
+        node.detail = agent.description.to_string();
+        node.mark = if agent.asking {
+            TreeMark::text("?", LabelTone::Warning)
+        } else if agent.running {
+            TreeMark::Spinner
+        } else {
+            TreeMark::text("●", LabelTone::Muted)
+        };
+        main.children.push(node);
+    }
+    vec![main]
+}
