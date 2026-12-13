@@ -7,7 +7,8 @@ where a changed word or hint breaks them (say which). Nothing runs at the same t
 
 ## Where it stands
 
-20:50: spec written (Steps), nothing built yet. Stages 1–5 landed (main 3b1a587). Next: a coder builds step 1.
+Step 1 built (e0c6a5f). Order changed: step 6's renders (without its rule asserts) come next, so steps 2–5 are
+judged on renders; the asserts follow step 5.
 
 ## The task
 
@@ -128,3 +129,6 @@ and look at them, and keep this brief. They write code across many files, so the
   `n new session on the board` and its load failure is muted; the drawer is titled `Inbox` with a plain-text
   hint line; the start modal's hints are a plain row; only Keys and Locks have `esc back` / `ctrl+p commands`.
   `tests/look.rs` already exists (layout tests of the box and footer); step 6 adds to it.
+- 20:54 Step 1 (e0c6a5f, one commit: the sheet and its users only build together): grep clean, 560/560. Added
+  `style::line()` (a row without `width: 100%`) for usage's Forecast table, which `row()` pushed out of shape;
+  `hub_row`, `bar_row`, `footer_row` became `row()` (width 100%), not yet seen in renders.
