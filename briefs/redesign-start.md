@@ -9,7 +9,7 @@ there few and separate.
 
 ## Where it stands
 
-Step 1 done (19:06); step 2 (projects) with the coder. Stage 2 landed the overlay state (`overlay.rs`), which opens
+Steps 1 and 2 done (19:08); step 3 (tests of every way in and out) with the coder. Stage 2 landed the overlay state (`overlay.rs`), which opens
 today's start screen until now.
 
 Decision (mine, for the lead to overrule): the modal closes on a start, as the design says, so the progress steps
@@ -100,3 +100,6 @@ run the checks and look at it by eye in tmux.
   Width a fixed 76 (the card caps at 100% of the screen; no 4-cell margin on a narrow terminal). No tuidom fault.
   `starts board keys queue`: 71/71. Shared lines: `overlay.rs` +9 (Start closes are back; `started` effect
   closes views), `ui.rs` 3 (Start shares the None arm, the `3 =>` arm out, the modal mounted beside the palette).
+- 19:08 Step 2 (a6193bf): `n` in projects opens the modal over the view (3 lines out of `projects_ui.rs`);
+  a resume only sends the start. 71/71. Width stays 76: the only screen width is `ui.rs`'s `on_size_change`
+  (shared with stage 5), so it waits for stage 6's style pass.
