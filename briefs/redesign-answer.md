@@ -158,3 +158,10 @@ Who builds: steps 1–4 write code, so one `coder` builds them in turn in one wo
 run, and do step 5 myself.
 
 ## Findings
+
+- Step 1 (9a385e5): the coder's choices kept: Other chosen again on a single page reopens typing; multi Other
+  off keeps its text; `choose`/`move_highlight` do nothing on Submit; an Other that is on with no text counts as
+  unanswered.
+- Step 2 (d4ad8b8): `AnswerForm` also derives `Default` (tuidom signals need it). Review found `asker`, `note`
+  and `note_error` read once at mount, so the note couldn't change while the card was up; sent back as the first
+  fix of step 3. Max height is 50% of the parent, to check in step 3. Empty headers show as `Q<n>`.
