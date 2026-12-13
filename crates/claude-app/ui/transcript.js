@@ -63,8 +63,12 @@ const Transcript = (() => {
   let key = null; // { hub_id, session_id, agent_id }
   let rev = 0;
   let head = null;
-  let items = [];
-  let heights = []; // measured, or estimated until rendered
+  let raw = []; // the hub's items
+  let items = []; // what is shown: raw with its tool runs folded (Runs.rows)
+  const runOpen = new Map(); // run id -> opened (true) or folded (false) by the user
+  let inRun = new Set(); // ids of the tools shown under an open run
+  const measured = new Map(); // item id -> measured height, kept while the item is folded away
+  let heights = []; // of `items`: measured, or estimated until rendered
   let offsets = [0]; // offsets[i]: top of item i within the list; offsets[n]: the list's height
   let offsetsStale = true;
   const nodes = new Map(); // id -> { item, node }
@@ -83,6 +87,7 @@ const Transcript = (() => {
     const lines = (text, per) => Math.ceil(((text || "").length + 1) / per);
     switch (item.kind) {
       case "tool": return 38 + (item.images && hubHas("tool_image") ? 112 : 0);
+      case "run": return 38;
       case "notice": return 34;
       case "slash": return 34;
       case "prompt": {
@@ -97,9 +102,38 @@ const Transcript = (() => {
       case "command": return item.action === "abort" || item.action === "stop" || item.slash ? 40 : 76 + 21 * lines(item.text, 40);
       case "question": return item.state === "open"
         ? 140 + item.questions.reduce((n, q) => n + 70 + 52 * (q.options.length + 1), 0)
-        : 110 + 30 * item.questions.length;
+        : 80 + item.questions.reduce((n, q) => n + 56 + 22 * q.options.length, 0);
       default: return 40;
     }
+  }
+
+  const runSig = (it) => `${it.open}|${it.tools.map((t) => `${t.id}:${t.state}`).join(",")}`;
+
+  // Rebuilds what is shown from the hub's items, keeping the heights measured so far.
+  function rebuild() {
+    items = Runs.rows(raw, runOpen);
+    inRun = new Set();
+    for (const it of items) if (it.kind === "run" && it.open) for (const t of it.tools) inRun.add(t.id);
+    heights = items.map((it) => measured.get(it.id) ?? estimate(it));
+    offsetsStale = true;
+  }
+
+  function toggleRun(it) {
+    const open = !it.open;
+    runOpen.set(it.id, open);
+    let pin = null;
+    if (items.length) {
+      computeOffsets();
+      const y = scroller.scrollTop - list.offsetTop;
+      const i = items.findIndex((x) => x.id === it.id);
+      if (i >= 0) pin = { id: it.id, index: i, within: y - offsets[i] };
+    }
+    rebuild();
+    if (pin) {
+      pin.index = items.findIndex((x) => x.id === pin.id);
+      if (pin.index < 0) pin = null;
+    }
+    render(false, pin);
   }
 
   function computeOffsets() {
@@ -123,10 +157,16 @@ const Transcript = (() => {
   function nodeFor(i) {
     const item = items[i];
     const cached = nodes.get(item.id);
-    if (cached && cached.item === item) return cached.node;
+    // A run row is made anew on every rebuild: it is the same while its tools and state are.
+    const sig = item.kind === "run" ? runSig(item) : null;
+    if (cached && (sig != null ? cached.sig === sig : cached.item === item)) {
+      cached.node.classList.toggle("in-run", inRun.has(item.id));
+      return cached.node;
+    }
     const node = build(item);
     node.dataset.index = i;
-    nodes.set(item.id, { item, node });
+    node.classList.toggle("in-run", inRun.has(item.id));
+    nodes.set(item.id, { item, node, sig });
     return node;
   }
 
@@ -193,7 +233,7 @@ const Transcript = (() => {
     let changed = false;
     for (let i = first; i <= last; i++) {
       const hgt = wanted[i - first].offsetHeight;
-      if (hgt && Math.abs(hgt - heights[i]) > 0.5) { heights[i] = hgt; changed = true; }
+      if (hgt && Math.abs(hgt - heights[i]) > 0.5) { heights[i] = hgt; measured.set(items[i].id, hgt); changed = true; }
     }
     if (changed) { offsetsStale = true; computeOffsets(); }
     topPad.style.height = `${offsets[first]}px`;
@@ -279,7 +319,7 @@ const Transcript = (() => {
       invoke("open_transcript", { key });
       return;
     }
-    const before = items.length;
+    const before = raw.length;
     // What the user looks at, to keep in place when items above it change.
     let pin = null;
     if (loaded && !stick && delta.base !== 0 && items.length) {
@@ -289,32 +329,35 @@ const Transcript = (() => {
       pin = { id: items[i].id, index: i, within: y - offsets[i] };
     }
     if (delta.base === 0) {
+      raw = [];
       items = [];
       heights = [];
+      measured.clear();
+      runOpen.clear();
       nodes.clear();
     }
     const tail = delta.base === 0 ? 0 : delta.tail;
-    const keepFrom = items.length - tail;
-    const old = items.slice(delta.from, keepFrom);
-    const fresh = delta.items.map((it, j) => {
+    const keepFrom = raw.length - tail;
+    const old = raw.slice(delta.from, keepFrom);
+    // A changed item keeps its measured height until it is measured again; a new one starts from
+    // its estimate.
+    delta.items.forEach((it, j) => {
       const prev = old[j];
       const cached = nodes.get(it.id);
-      // A changed item keeps its measured height until it is measured again.
-      return prev && prev.id === it.id && cached ? cached.node.offsetHeight || estimate(it) : estimate(it);
+      if (prev && prev.id === it.id && cached) measured.set(it.id, cached.node.offsetHeight || estimate(it));
+      else measured.delete(it.id);
     });
-    items.splice(delta.from, keepFrom - delta.from, ...delta.items);
-    heights.splice(delta.from, keepFrom - delta.from, ...fresh);
+    raw.splice(delta.from, keepFrom - delta.from, ...delta.items);
     // The page's items are new objects: a replaced one's node is never reused.
     for (const it of old) {
       const c = nodes.get(it.id);
       if (c && c.item === it) { c.node.remove(); nodes.delete(it.id); }
     }
+    rebuild();
     if (pin) {
-      if (pin.index >= keepFrom) pin.index += items.length - before;
-      else if (pin.index >= delta.from) pin.index = items.findIndex((it) => it.id === pin.id);
-      if (pin.index < 0 || pin.index >= items.length) pin = null;
+      pin.index = items.findIndex((it) => it.id === pin.id);
+      if (pin.index < 0) pin = null;
     }
-    offsetsStale = true;
     rev = delta.rev;
     head = delta.head;
     renderStart();
@@ -328,8 +371,8 @@ const Transcript = (() => {
       return;
     }
     if (seekTarget()) return;
-    if (!stick && delta.base !== 0 && tail === 0 && items.length > before) {
-      unseen += items.length - before;
+    if (!stick && delta.base !== 0 && tail === 0 && raw.length > before) {
+      unseen += raw.length - before;
       $("t-latest").hidden = false;
     }
     render(true, pin);
@@ -352,11 +395,11 @@ const Transcript = (() => {
     }
     if (older.state !== "start") {
       el.replaceChildren(head.session.live
-        ? h("p", { class: "working" }, h("i"), items.length ? "Loading earlier messages" : "Loading")
+        ? h("p", { class: "working" }, h("i"), raw.length ? "Loading earlier messages" : "Loading")
         : h("p", {}, "Machine offline"));
       return;
     }
-    if (!items.length) {
+    if (!raw.length) {
       el.replaceChildren(h("p", {}, "Nothing yet"));
       return;
     }
@@ -543,6 +586,14 @@ const Transcript = (() => {
       return node;
     },
 
+    run(it) {
+      return h("div", {},
+        h("button", { class: "run-line", "aria-expanded": String(it.open), onclick: () => toggleRun(it) },
+          h("span", { class: "run-chev" }, it.open ? "▾" : "▸"),
+          !it.open && Runs.running(it.tools) ? h("span", { class: "working" }, h("i")) : null,
+          h("span", { class: "run-label" }, Runs.label(it.tools))));
+    },
+
     agent(it) {
       const state = it.state === "running" ? (it.background ? "background" : "running")
         : it.state === "failed" ? "failed" : it.background ? "background" : "done";
@@ -680,10 +731,19 @@ const Transcript = (() => {
 
     if (!open) {
       for (const q of it.questions) {
-        const given = it.answers && it.answers[q.question];
+        const given = (it.answers && it.answers[q.question]) || "";
+        const parts = given ? (q.multi_select ? given.split(", ") : [given]) : [];
+        const labels = new Set(q.options.map((o) => o.label));
+        const other = parts.filter((p) => !labels.has(p));
         node.append(h("div", { class: "q-done" },
+          q.header ? h("span", { class: "q-header" }, q.header) : null,
           h("p", { class: "q-text" }, q.question),
-          given ? h("p", { class: "q-answer" }, "→ ", given) : null));
+          q.options.map((o) => {
+            const on = parts.includes(o.label);
+            return h("p", { class: `q-optline ${on ? "on" : ""}` }, on ? "✓" : "•", " ", o.label,
+              o.description ? ` — ${o.description}` : null);
+          }),
+          other.length ? h("p", { class: "q-answer" }, "→ ", other.join(", ")) : null));
       }
       if (it.state === "answered" && it.by) node.append(h("p", { class: "q-by" }, `from ${it.by}`));
       if (!it.answers && it.result) node.append(h("p", { class: "q-by" }, it.result));
@@ -802,10 +862,14 @@ const Transcript = (() => {
     key = k;
     rev = 0;
     head = null;
+    raw = [];
     items = [];
     heights = [];
     offsetsStale = true;
     nodes.clear();
+    measured.clear();
+    runOpen.clear();
+    inRun = new Set();
     expanded.clear();
     list.replaceChildren();
     $("t-start").replaceChildren(h("p", {}, "Loading…"));
@@ -850,6 +914,8 @@ const Transcript = (() => {
     $("c-confirm").hidden = true;
     $("t-end-confirm").hidden = true;
     $("t-end-btn").hidden = true;
+    $("t-clear-confirm").hidden = true;
+    $("t-clear-btn").hidden = true;
     $("t-cleared").hidden = true;
     $("t-watch").hidden = true;
     $("compose").hidden = true;
@@ -1049,6 +1115,9 @@ const Transcript = (() => {
     const live = !!s && main && s.live && s.connected && !s.ended && hubHas("stop");
     $("t-end-btn").hidden = !live;
     if (!live) $("t-end-confirm").hidden = true;
+    const clearable = !!s && main && s.live && s.connected && !s.ended;
+    $("t-clear-btn").hidden = !clearable;
+    if (!clearable) $("t-clear-confirm").hidden = true;
     $("t-cleared").hidden = !(s && main && s.ended && s.cleared_to);
     const watch = $("t-watch");
     watch.hidden = !(s && main && s.live && hubHas("notifications"));
@@ -1207,6 +1276,7 @@ const Transcript = (() => {
   $("t-end-btn").addEventListener("click", () => {
     const box = $("t-end-confirm");
     box.hidden = !box.hidden;
+    $("t-clear-confirm").hidden = true;
     const again = $("t-end-new");
     again.hidden = false;
     again.disabled = true;
@@ -1216,6 +1286,16 @@ const Transcript = (() => {
     NewSession.canStartIn(k.hub_id, cwd).then(
       (ok) => { if (key === k) { again.disabled = !ok; again.hidden = !ok; } },
       () => { if (key === k) again.hidden = true; });
+  });
+  $("t-clear-btn").addEventListener("click", () => {
+    const box = $("t-clear-confirm");
+    box.hidden = !box.hidden;
+    $("t-end-confirm").hidden = true;
+  });
+  $("t-clear-keep").addEventListener("click", () => { $("t-clear-confirm").hidden = true; });
+  $("t-clear-go").addEventListener("click", async () => {
+    $("t-clear-confirm").hidden = true;
+    await send({ type: "prompt", text: "/clear", images: [] });
   });
   $("t-end-keep").addEventListener("click", () => { $("t-end-confirm").hidden = true; });
   $("t-end-go").addEventListener("click", async () => {

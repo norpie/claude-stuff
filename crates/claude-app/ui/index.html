@@ -10,6 +10,7 @@
 <script src="percent.js" defer></script>
 <script src="dictation.js" defer></script>
 <script src="enter.js" defer></script>
+<script src="runs.js" defer></script>
 <script src="transcript.js" defer></script>
 <script src="start.js" defer></script>
 <script src="usage.js" defer></script>
@@ -207,6 +208,7 @@
       <div class="t-sub" id="t-sub"></div>
     </div>
     <button class="t-cleared" id="t-cleared" hidden>cleared</button>
+    <button class="t-end-btn" id="t-clear-btn" hidden>Clear</button>
     <button class="t-end-btn" id="t-end-btn" hidden>End</button>
     <button class="t-watch t-git" id="t-git" aria-label="Open the repo" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10"/><path d="M18 11c0 4-12 2-12 6"/></svg>
@@ -222,6 +224,13 @@
       <button class="c-cancel" id="t-end-keep">Keep</button>
       <button class="c-stop-go" id="t-end-go">End</button>
       <button class="c-stop-go" id="t-end-new" disabled>End + new</button>
+    </div>
+  </div>
+  <div class="c-confirm t-end-confirm" id="t-clear-confirm" hidden>
+    <p class="c-q">Clear the conversation?</p>
+    <div class="c-buttons">
+      <button class="c-cancel" id="t-clear-keep">Keep</button>
+      <button class="c-stop-go" id="t-clear-go">Clear</button>
     </div>
   </div>
   <nav class="t-agents" id="t-agents"></nav>

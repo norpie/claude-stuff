@@ -867,3 +867,12 @@ html.wide.full #usage > .u-left, html.wide.full #usage > .u-right { display: fle
 .b-head .b-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .b-head .b-count { font-weight: 500; }
 .b-head .b-waiting { margin-left: auto; color: var(--warn); }
+
+/* Folded tool runs, and answered questions with every option */
+.run-line { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; padding: 7px 0;
+  text-align: left; min-width: 0; font-size: 13px; }
+.run-chev { flex: none; width: 10px; color: var(--ink-3); }
+.run-label { min-width: 0; color: var(--ink-2); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-tool.in-run { margin-left: 12px; }
+.q-optline { margin: 1px 0 0; color: var(--ink-3); font-size: 13px; }
+.q-optline.on { color: var(--ink); }
