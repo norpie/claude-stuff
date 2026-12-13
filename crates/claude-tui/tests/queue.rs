@@ -401,7 +401,14 @@ async fn the_teaser_shows_the_first_unseen_item_and_a_click_opens_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_teaser_counts_the_rest_and_more_opens_the_queue() {
     let (hub, dir) = hub_with_poster().await;
-    for (i, title) in ["First one", "Second one", "Third one"].iter().enumerate() {
+    let titles = [
+        "First one",
+        "Second one",
+        "Third one",
+        "Fourth one",
+        "Fifth one",
+    ];
+    for (i, title) in titles.iter().enumerate() {
         hub.review_post("poster", &format!("k{i}"), "problem", title, json!({}))
             .await;
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -411,9 +418,10 @@ async fn the_teaser_counts_the_rest_and_more_opens_the_queue() {
     let screen = h.screen();
     eprintln!("{screen}");
     assert!(screen.contains("First one"), "{screen}");
-    assert!(!screen.contains("Second one"), "{screen}");
+    assert!(screen.contains("Third one"), "{screen}");
+    assert!(!screen.contains("Fourth one"), "{screen}");
     h.click_text("+2 more");
-    wait_for(&mut h, "Unseen 3", true).await;
+    wait_for(&mut h, "Unseen 5", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

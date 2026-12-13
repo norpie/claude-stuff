@@ -14,7 +14,9 @@ use tuidom_ui::{
     Callback, Derived, Signal, View, derived, effect, on_mount, state, untracked, view,
 };
 
-use crate::board::{Board, SessionRow, State, group_rows};
+use claude_transcript::starts::{StartState, StartView};
+
+use crate::board::{AgentRow, Board, SessionRow, State, group_rows};
 use crate::hubs::{self, SharedBoard, SharedSessions};
 use crate::inbox_ui::age_text;
 use crate::queue_ui::{Queue, kind_tone, kind_word};
@@ -42,6 +44,100 @@ pub enum Entry {
         /// The row's machine, when more than one hub is paired.
         tag: Option<Tag>,
     },
+    /// A start of this client that isn't on the board yet.
+    Start {
+        hub_id: String,
+        start_id: String,
+        folder: String,
+        word: StartWord,
+    },
+    /// `▸ Ended or away  N`.
+    GoneHeading { count: usize, folded: bool },
+    /// The muted line under a session: its branch, its open questions, or where it went.
+    Detail {
+        hub_id: String,
+        session_id: String,
+        text: String,
+        questions: usize,
+    },
+    Agent {
+        hub_id: String,
+        session_id: String,
+        agent: AgentRow,
+    },
+    /// `+N agents` after the first few.
+    MoreAgents {
+        hub_id: String,
+        session_id: String,
+        count: usize,
+    },
+}
+
+/// What a start row says after the folder's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartWord {
+    Starting,
+    TrustPrompt,
+    NoWord,
+    Failed,
+}
+
+impl StartWord {
+    pub fn text(self) -> &'static str {
+        match self {
+            StartWord::Starting => "starting",
+            StartWord::TrustPrompt => "trust prompt",
+            StartWord::NoWord => "no word yet",
+            StartWord::Failed => "failed",
+        }
+    }
+
+    pub fn failed(self) -> bool {
+        self != StartWord::Starting
+    }
+}
+
+/// How long a start stays listed, and a failed one.
+const START_SHOWN_MS: u64 = 10 * 60_000;
+const FAILED_SHOWN_MS: u64 = 2 * 60_000;
+
+/// The folder a start names: the last segment of its path, else its root.
+fn start_folder(view: &StartView) -> String {
+    let last = view.path.trim_end_matches('/').rsplit('/').next();
+    match last {
+        Some(name) if !name.is_empty() => name.to_string(),
+        _ => view.root.clone(),
+    }
+}
+
+fn start_entry(view: &StartView, now_ms: u64) -> Option<Entry> {
+    let failed = view.state == StartState::Failed;
+    let shown = if failed {
+        FAILED_SHOWN_MS
+    } else {
+        START_SHOWN_MS
+    };
+    if view.on_board
+        || view.state == StartState::Lost
+        || now_ms.saturating_sub(view.sent_ms) >= shown
+    {
+        return None;
+    }
+    let word = if !failed {
+        StartWord::Starting
+    } else {
+        match view.reason.as_deref() {
+            Some("untrusted") => StartWord::TrustPrompt,
+            Some("no_hello") => StartWord::NoWord,
+            _ => StartWord::Failed,
+        }
+    };
+    Some(Entry::Start {
+        hub_id: view.hub_id.clone(),
+        start_id: view.start_id.clone(),
+        folder: start_folder(view),
+        word,
+    })
 }
 
 /// A machine's short mark: one or two letters in a chart colour.
@@ -124,7 +220,8 @@ fn tags_of(board: &Board) -> BTreeMap<String, Tag> {
     }
     let hubs = board.hubs().map(|(_, h)| h.machine.clone());
     let rows = board.rows().into_iter().map(|r| r.machine);
-    machine_tags(hubs.chain(rows))
+    let gone = board.gone().into_iter().map(|r| r.machine);
+    machine_tags(hubs.chain(rows).chain(gone))
 }
 
 /// What identifies an entry across updates.
@@ -132,6 +229,11 @@ fn tags_of(board: &Board) -> BTreeMap<String, Tag> {
 pub enum EntryKey {
     Project(String),
     Session(String, String),
+    Start(String, String),
+    Gone,
+    Detail(String, String),
+    Agent(String, String, String),
+    MoreAgents(String, String),
 }
 
 impl Entry {
@@ -141,18 +243,100 @@ impl Entry {
             Entry::Session { row, .. } => {
                 EntryKey::Session(row.hub_id.clone(), row.session_id.clone())
             }
+            Entry::Start {
+                hub_id, start_id, ..
+            } => EntryKey::Start(hub_id.clone(), start_id.clone()),
+            Entry::GoneHeading { .. } => EntryKey::Gone,
+            Entry::Detail {
+                hub_id, session_id, ..
+            } => EntryKey::Detail(hub_id.clone(), session_id.clone()),
+            Entry::Agent {
+                hub_id,
+                session_id,
+                agent,
+            } => EntryKey::Agent(hub_id.clone(), session_id.clone(), agent.agent_id.clone()),
+            Entry::MoreAgents {
+                hub_id, session_id, ..
+            } => EntryKey::MoreAgents(hub_id.clone(), session_id.clone()),
         }
     }
 }
 
-/// The list's entries: a heading per project, then its sessions unless the project is folded.
+/// What the list is built from.
+#[derive(Debug, Clone, Default)]
+pub struct Listing {
+    /// `Board::rows`.
+    pub rows: Vec<SessionRow>,
+    /// `Board::gone`.
+    pub gone: Vec<SessionRow>,
+    /// This client's starts on every hub.
+    pub starts: Vec<StartView>,
+    pub now_ms: u64,
+}
+
+/// How many of a session's agents are listed under it.
+const AGENTS_SHOWN: usize = 3;
+
+/// The lines under a live session: its detail, then its agents.
+fn live_lines(row: &SessionRow, out: &mut Vec<Entry>) {
+    let named = row.name.as_deref().is_some_and(|n| !n.is_empty());
+    let mut parts: Vec<String> = Vec::new();
+    if named && let Some(branch) = row.branch.as_deref().filter(|b| !b.is_empty()) {
+        parts.push(branch.to_string());
+    }
+    if row.stale {
+        parts.push("unreachable".to_string());
+    }
+    if !parts.is_empty() || row.questions > 0 {
+        out.push(Entry::Detail {
+            hub_id: row.hub_id.clone(),
+            session_id: row.session_id.clone(),
+            text: parts.join(" · "),
+            questions: row.questions,
+        });
+    }
+    for agent in row.agents.iter().take(AGENTS_SHOWN) {
+        out.push(Entry::Agent {
+            hub_id: row.hub_id.clone(),
+            session_id: row.session_id.clone(),
+            agent: agent.clone(),
+        });
+    }
+    if row.agents.len() > AGENTS_SHOWN {
+        out.push(Entry::MoreAgents {
+            hub_id: row.hub_id.clone(),
+            session_id: row.session_id.clone(),
+            count: row.agents.len() - AGENTS_SHOWN,
+        });
+    }
+}
+
+/// `<project> · ended 5m ago`, or `away`.
+fn gone_text(row: &SessionRow, now_ms: u64) -> String {
+    let age = age_text(row.last_ms, now_ms);
+    let word = if row.ended { "ended" } else { "away" };
+    if age == "now" {
+        format!("{} · {word} now", row.project)
+    } else {
+        format!("{} · {word} {age} ago", row.project)
+    }
+}
+
+/// The list's entries: this client's starts, a heading per project with its sessions (each with
+/// its detail and agents) unless the project is folded, then the ended and away sessions under
+/// their own heading.
 pub fn entries(
-    rows: Vec<SessionRow>,
+    listing: Listing,
     folded: &HashSet<String>,
+    gone_folded: bool,
     tags: &BTreeMap<String, Tag>,
 ) -> Vec<Entry> {
-    let mut out = Vec::new();
-    for group in group_rows(rows) {
+    let mut out: Vec<Entry> = listing
+        .starts
+        .iter()
+        .filter_map(|s| start_entry(s, listing.now_ms))
+        .collect();
+    for group in group_rows(listing.rows) {
         let is_folded = folded.contains(&group.project);
         out.push(Entry::Heading {
             project: group.project.clone(),
@@ -160,10 +344,36 @@ pub fn entries(
             folded: is_folded,
         });
         if !is_folded {
-            out.extend(group.rows.into_iter().map(|row| Entry::Session {
-                tag: tags.get(&row.machine).cloned(),
-                row: Box::new(row),
-            }));
+            for row in group.rows {
+                let mut lines = Vec::new();
+                live_lines(&row, &mut lines);
+                out.push(Entry::Session {
+                    tag: tags.get(&row.machine).cloned(),
+                    row: Box::new(row),
+                });
+                out.extend(lines);
+            }
+        }
+    }
+    if !listing.gone.is_empty() {
+        out.push(Entry::GoneHeading {
+            count: listing.gone.len(),
+            folded: gone_folded,
+        });
+        if !gone_folded {
+            for row in listing.gone {
+                let detail = Entry::Detail {
+                    hub_id: row.hub_id.clone(),
+                    session_id: row.session_id.clone(),
+                    text: gone_text(&row, listing.now_ms),
+                    questions: 0,
+                };
+                out.push(Entry::Session {
+                    tag: tags.get(&row.machine).cloned(),
+                    row: Box::new(row),
+                });
+                out.push(detail);
+            }
         }
     }
     out
@@ -249,8 +459,8 @@ pub struct Teaser {
     /// `To review` with the unseen count, or `nothing waiting · N open`.
     pub head: String,
     pub quiet: bool,
-    /// The first unseen item: kind, then the rest of its first line, then its title.
-    pub item: Option<TeaserItem>,
+    /// The first unseen items.
+    pub items: Vec<TeaserItem>,
     pub more: Option<String>,
 }
 
@@ -258,11 +468,18 @@ pub struct Teaser {
 pub struct TeaserItem {
     pub kind: String,
     pub tone: LabelTone,
+    /// ` · project · age`, with `sending…` for the age while the hub hasn't answered, and
+    /// ` · updated` when the item has lines the user hasn't seen.
     pub meta: String,
     pub title: String,
+    /// The item's first body line.
+    pub body: Option<String>,
     pub hub_id: String,
     pub item_id: String,
 }
+
+/// How many unseen items the teaser shows.
+const TEASER_ITEMS: usize = 3;
 
 pub fn teaser_of(queue: &claude_transcript::queue::QueueView, now_ms: u64) -> Teaser {
     let unseen = queue.unseen.len();
@@ -277,34 +494,115 @@ pub fn teaser_of(queue: &claude_transcript::queue::QueueView, now_ms: u64) -> Te
             ..Teaser::default()
         };
     }
-    let first = &queue.unseen[0];
-    let kind = kind_word(first.item.kind).to_string();
-    let meta = format!(
-        " · {} · {}",
-        first.project_name,
-        age_text(first.item.updated_ms, now_ms)
-    );
+    let items = queue
+        .unseen
+        .iter()
+        .take(TEASER_ITEMS)
+        .map(|it| {
+            let kind = kind_word(it.item.kind).to_string();
+            let age = if it.pending.is_some() {
+                "sending…".to_string()
+            } else {
+                age_text(it.item.updated_ms, now_ms)
+            };
+            let updated = if it.item.new_lines.is_empty() {
+                ""
+            } else {
+                " · updated"
+            };
+            let meta = format!(" · {} · {age}{updated}", it.project_name);
+            TeaserItem {
+                meta: cell(&meta, INNER.saturating_sub(kind.chars().count()))
+                    .trim_end()
+                    .to_string(),
+                kind,
+                tone: kind_tone(it.item.kind),
+                title: cell(&it.item.title, INNER).trim_end().to_string(),
+                body: it
+                    .item
+                    .lines
+                    .first()
+                    .filter(|l| !l.trim().is_empty())
+                    .map(|l| cell(l.trim(), INNER).trim_end().to_string()),
+                hub_id: it.hub_id.clone(),
+                item_id: it.item.id.clone(),
+            }
+        })
+        .collect();
     Teaser {
         head: unseen.to_string(),
         quiet: false,
-        item: Some(TeaserItem {
-            meta: cell(&meta, INNER.saturating_sub(kind.chars().count()))
-                .trim_end()
-                .to_string(),
-            kind,
-            tone: kind_tone(first.item.kind),
-            title: cell(&first.item.title, INNER).trim_end().to_string(),
-            hub_id: first.hub_id.clone(),
-            item_id: first.item.id.clone(),
-        }),
-        more: (unseen > 1).then(|| format!("+{} more", unseen - 1)),
+        items,
+        more: (unseen > TEASER_ITEMS).then(|| format!("+{} more", unseen - TEASER_ITEMS)),
     }
 }
 
-/// A click on the teaser.
+/// A start row's text after its mark: the folder cut to what the word leaves, and the word.
+pub fn start_text(folder: &str, word: StartWord) -> (String, String) {
+    let word = format!("  {}", word.text());
+    let room = (INNER - 1 - 4).saturating_sub(word.chars().count()).max(1);
+    (format!(" {}", cell(folder, room).trim_end()), word)
+}
+
+/// A detail line's two spans in `room` cells: its text, and the open-question count in warning.
+pub fn detail_text(text: &str, questions: usize, room: usize) -> (String, String) {
+    if questions == 0 {
+        return (cell(text, room).trim_end().to_string(), String::new());
+    }
+    let count = if questions == 1 {
+        "1 question".to_string()
+    } else {
+        format!("{questions} questions")
+    };
+    let count_width = count.chars().count();
+    if text.is_empty() || room <= count_width + 1 {
+        return (String::new(), cell(&count, room).trim_end().to_string());
+    }
+    let text = cell(text, room - count_width - 1);
+    (format!("{} ", text.trim_end()), count)
+}
+
+/// An agent line's text after its mark: `<type>  <description>` cut to the room.
+pub fn agent_text(agent: &AgentRow) -> String {
+    // Indent 4, mark 1, space 1.
+    let room = INNER - 1 - 6;
+    cell(
+        &format!("{}  {}", agent.agent_type, agent.description),
+        room,
+    )
+    .trim_end()
+    .to_string()
+}
+
+/// `+N agents`.
+pub fn more_agents_text(count: usize) -> String {
+    format!(
+        "    +{count} {}",
+        if count == 1 { "agent" } else { "agents" }
+    )
+}
+
+/// `▸ Ended or away  N`.
+pub fn gone_heading_text(count: usize, folded: bool) -> String {
+    format!("{} Ended or away  {count}", if folded { '▸' } else { '▾' })
+}
+
+/// `N notification(s)`.
+pub fn notices_text(count: usize) -> String {
+    format!(
+        "{count} {}",
+        if count == 1 {
+            "notification"
+        } else {
+            "notifications"
+        }
+    )
+}
+
+/// A click on the teaser: an item by its place, or the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Click {
-    Item,
+    Item(usize),
     Queue,
 }
 
@@ -318,6 +616,8 @@ pub struct Side {
     tz: Arc<TimeZone>,
     questions: Derived<usize>,
     folded: Signal<HashSet<String>>,
+    /// The `Ended or away` section; folded until opened.
+    gone_folded: Signal<bool>,
     selected: Signal<usize>,
 }
 
@@ -338,13 +638,38 @@ impl Side {
             tz,
             questions,
             folded: state(HashSet::new()),
+            gone_folded: state(true),
             selected: state(usize::MAX),
         }
     }
 
     fn entries(&self) -> Vec<Entry> {
         let folded = self.folded.get();
-        self.board.read(|b| entries(b.rows(), &folded, &tags_of(b)))
+        let gone_folded = self.gone_folded.get();
+        self.sessions.revision().get();
+        let now_ms = hubs::now_ms();
+        self.board.read(|b| {
+            let starts = b
+                .hubs()
+                .flat_map(|(id, _)| self.sessions.read(|s| s.starts(id)))
+                .collect();
+            let listing = Listing {
+                rows: b.rows(),
+                gone: b.gone(),
+                starts,
+                now_ms,
+            };
+            entries(listing, &folded, gone_folded, &tags_of(b))
+        })
+    }
+
+    /// The teaser has unseen items or open ones to show.
+    pub fn teaser_shown(&self) -> bool {
+        let now = hubs::now_ms();
+        self.sessions.read(|s| {
+            let view = s.queue_view(now);
+            !view.unseen.is_empty() || !view.open.is_empty()
+        })
     }
 
     /// The paired hubs and the sessions listed, for the empty middle.
@@ -363,10 +688,26 @@ impl Side {
                     }
                 });
             }
+            Some(Entry::GoneHeading { .. }) => self.gone_folded.update(|f| *f = !*f),
             Some(Entry::Session { row, .. }) => {
                 self.session.show(&row.hub_id, &row.session_id, None);
             }
-            None => {}
+            Some(
+                Entry::Detail {
+                    hub_id, session_id, ..
+                }
+                | Entry::MoreAgents {
+                    hub_id, session_id, ..
+                },
+            ) => self.session.show(hub_id, session_id, None),
+            Some(Entry::Agent {
+                hub_id,
+                session_id,
+                agent,
+            }) => self
+                .session
+                .show(hub_id, session_id, Some(agent.agent_id.clone())),
+            Some(Entry::Start { .. }) | None => {}
         }
     }
 
@@ -454,15 +795,16 @@ impl Side {
         let counts = {
             let board = self.board.clone();
             let questions = self.questions;
+            let sessions = self.sessions.clone();
             derived(move || {
                 let ended = board.read(Board::ended_count);
-                let sessions = list.with(|l| {
-                    l.iter()
-                        .filter(|e| matches!(e, Entry::Session { .. }))
-                        .count()
-                });
-                let hidden = board.read(|b| b.rows().len()).saturating_sub(sessions);
-                let mut facts = session_facts(sessions + hidden, ended, questions.get(), 0);
+                let live = board.read(|b| b.rows().len());
+                let mut facts = session_facts(live, ended, questions.get(), 0);
+                sessions.revision().get();
+                let notices = sessions.read(|s| s.notices().len());
+                if notices > 0 {
+                    facts.push(Fact::new(notices_text(notices)).tone(LabelTone::Accent));
+                }
                 // The counts on one line, each thing needing the user on a line of its own.
                 let rest = facts.split_off(2);
                 let mut lines = vec![facts];
@@ -500,6 +842,78 @@ impl Side {
                             style: row_box(),
                             on_click: move |_| click.call(i),
                             text(label.trim_end().to_string()) { style: bold() },
+                        }
+                    }
+                }
+                Some(Entry::Start { folder, word, .. }) => {
+                    let (name, word_text) = start_text(&folder, word);
+                    let failed = word.failed();
+                    view! {
+                        box {
+                            style: row_box(),
+                            text("  "),
+                            if failed {
+                                text("●") { style: colored("--destructive") },
+                            },
+                            if !failed {
+                                Spinner {},
+                            },
+                            text(name),
+                            text(word_text) { style: muted() },
+                        }
+                    }
+                }
+                Some(Entry::GoneHeading { count, folded }) => {
+                    let label = cell(&gone_heading_text(count, folded), INNER - 1);
+                    view! {
+                        box {
+                            style: row_box(),
+                            on_click: move |_| click.call(i),
+                            text(label.trim_end().to_string()) { style: bold() },
+                        }
+                    }
+                }
+                Some(Entry::Detail {
+                    text, questions, ..
+                }) => {
+                    let (text, count) = detail_text(&text, questions, INNER - 1 - 4);
+                    view! {
+                        box {
+                            style: row_box(),
+                            on_click: move |_| click.call(i),
+                            text("    "),
+                            text(text) { style: muted() },
+                            text(count) { style: colored("--warning") },
+                        }
+                    }
+                }
+                Some(Entry::Agent { agent, .. }) => {
+                    let label = agent_text(&agent);
+                    let (busy, waiting) = (agent.busy, agent.waiting);
+                    view! {
+                        box {
+                            style: row_box(),
+                            on_click: move |_| click.call(i),
+                            text("    "),
+                            if busy {
+                                Spinner {},
+                            },
+                            if !busy && waiting {
+                                text("◐") { style: colored("--primary") },
+                            },
+                            if !busy && !waiting {
+                                text("●") { style: colored("--muted-foreground") },
+                            },
+                            text(format!(" {label}")) { style: muted() },
+                        }
+                    }
+                }
+                Some(Entry::MoreAgents { count, .. }) => {
+                    view! {
+                        box {
+                            style: row_box(),
+                            on_click: move |_| click.call(i),
+                            text(more_agents_text(count)) { style: muted() },
                         }
                     }
                 }
@@ -560,21 +974,10 @@ impl Side {
             })
         };
         let has_teaser = derived(move || teaser.with(|t| !t.head.is_empty()));
-        let has_item = derived(move || teaser.with(|t| t.item.is_some()));
         let has_more = derived(move || teaser.with(|t| t.more.is_some()));
         let is_quiet = derived(move || teaser.with(|t| t.quiet));
         let head = derived(move || teaser.with(|t| t.head.clone()));
-        let kind = derived(move || teaser.with(|t| t.item.as_ref().map(|i| i.kind.clone())));
-        let kind_text = derived(move || kind.get().unwrap_or_default());
-        let kind_label_tone = derived(move || {
-            teaser.with(|t| t.item.as_ref().map_or(LabelTone::Default, |i| i.tone))
-        });
-        let meta = derived(move || {
-            teaser.with(|t| t.item.as_ref().map(|i| i.meta.clone()).unwrap_or_default())
-        });
-        let title = derived(move || {
-            teaser.with(|t| t.item.as_ref().map(|i| i.title.clone()).unwrap_or_default())
-        });
+        let items = derived(move || teaser.with(|t| t.items.clone()));
         let more = derived(move || teaser.with(|t| t.more.clone().unwrap_or_default()));
         let clicked = state(None::<Click>);
         {
@@ -584,11 +987,11 @@ impl Side {
                 clicked.set(None);
                 match click {
                     Click::Queue => queue.show(),
-                    Click::Item => {
+                    Click::Item(at) => {
                         let item = untracked(|| {
                             teaser.with(|t| {
-                                t.item
-                                    .as_ref()
+                                t.items
+                                    .get(at)
                                     .map(|i| (i.hub_id.clone(), i.item_id.clone()))
                             })
                         });
@@ -667,16 +1070,19 @@ impl Side {
                                 text(format!("  {}", head.get())) { style: muted() },
                             }
                         },
-                        if has_item.get() {
+                        each at, item in items.get() key = format!("{at}|{}|{}|{}|{}", item.hub_id, item.item_id, item.meta, item.body.is_some()) {
                             box {
                                 style: group_style(),
-                                on_click: move |_| clicked.set(Some(Click::Item)),
+                                on_click: move |_| clicked.set(Some(Click::Item(at))),
                                 box {
                                     style: row_box(),
-                                    Label { text: kind_text.get(), tone: kind_label_tone.get() },
-                                    text(meta.get()) { style: muted() },
+                                    Label { text: item.kind.clone(), tone: item.tone },
+                                    text(item.meta.clone()) { style: muted() },
                                 },
-                                text(title.get()),
+                                text(item.title.clone()),
+                                if let Some(body) = item.body.clone() {
+                                    text(body) { style: muted() },
+                                },
                             },
                         },
                         if has_more.get() {
@@ -823,19 +1229,342 @@ mod tests {
             row("h", "b", "alpha", State::Busy),
             row("h", "c", "beta", State::Idle),
         ];
-        let open = entries(rows.clone(), &HashSet::new(), &BTreeMap::new());
+        let open = build(rows.clone(), &HashSet::new());
         assert_eq!(open.len(), 5);
         assert!(matches!(
             &open[0],
             Entry::Heading { project, count: 2, folded: false } if project == "alpha"
         ));
-        let folded = entries(
-            rows,
-            &HashSet::from(["alpha".to_string()]),
-            &BTreeMap::new(),
-        );
+        let folded = build(rows, &HashSet::from(["alpha".to_string()]));
         assert_eq!(folded.len(), 3);
         assert_eq!(folded[1].key(), EntryKey::Project("beta".into()));
+    }
+
+    fn build(rows: Vec<SessionRow>, folded: &HashSet<String>) -> Vec<Entry> {
+        listed(
+            Listing {
+                rows,
+                ..Listing::default()
+            },
+            folded,
+            true,
+        )
+    }
+
+    fn listed(listing: Listing, folded: &HashSet<String>, gone_folded: bool) -> Vec<Entry> {
+        entries(listing, folded, gone_folded, &BTreeMap::new())
+    }
+
+    fn start(id: &str, state: StartState, reason: Option<&str>, sent_ms: u64) -> StartView {
+        StartView {
+            hub_id: "h".into(),
+            start_id: id.into(),
+            root: "/home/u/repos".into(),
+            path: "claude/".into(),
+            model: None,
+            agent: None,
+            resume: None,
+            state,
+            session_id: None,
+            tmux_pane: None,
+            reason: reason.map(str::to_string),
+            output: None,
+            trusted: false,
+            on_board: false,
+            sent_ms,
+        }
+    }
+
+    fn agent_row(id: &str, busy: bool, waiting: bool) -> AgentRow {
+        AgentRow {
+            agent_id: id.into(),
+            agent_type: "Explore".into(),
+            description: format!("look at {id}"),
+            busy,
+            waiting,
+        }
+    }
+
+    fn keys(list: &[Entry]) -> Vec<EntryKey> {
+        list.iter().map(Entry::key).collect()
+    }
+
+    #[test]
+    fn starts_come_first_with_their_word() {
+        let now = 20 * 60_000;
+        let mut gone_on_board = start("c", StartState::Ready, None, now - 1000);
+        gone_on_board.on_board = true;
+        let listing = Listing {
+            rows: vec![row("h", "a", "alpha", State::Idle)],
+            starts: vec![
+                start("a", StartState::Starting, None, now - 1000),
+                start("b", StartState::Failed, Some("untrusted"), now - 1000),
+                gone_on_board,
+                start("d", StartState::Failed, Some("no_hello"), now - 1000),
+                start("e", StartState::Failed, Some("tmux_failed"), now - 1000),
+                start("old", StartState::Starting, None, now - 10 * 60_000),
+                start("oldfail", StartState::Failed, None, now - 2 * 60_000),
+                start("lost", StartState::Lost, None, now - 1000),
+            ],
+            now_ms: now,
+            ..Listing::default()
+        };
+        let list = listed(listing, &HashSet::new(), true);
+        let words: Vec<_> = list
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Start { folder, word, .. } => Some((folder.as_str(), *word)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            words,
+            [
+                ("claude", StartWord::Starting),
+                ("claude", StartWord::TrustPrompt),
+                ("claude", StartWord::NoWord),
+                ("claude", StartWord::Failed),
+            ]
+        );
+        assert!(matches!(list[0], Entry::Start { .. }));
+        assert!(matches!(list[4], Entry::Heading { .. }));
+        let mut rooted = start("r", StartState::Starting, None, now);
+        rooted.path = String::new();
+        assert!(matches!(
+            start_entry(&rooted, now),
+            Some(Entry::Start { folder, .. }) if folder == "/home/u/repos"
+        ));
+    }
+
+    #[test]
+    fn start_words_and_text() {
+        assert_eq!(StartWord::TrustPrompt.text(), "trust prompt");
+        assert_eq!(StartWord::NoWord.text(), "no word yet");
+        assert!(StartWord::Failed.failed() && !StartWord::Starting.failed());
+        let (name, word) = start_text("claude", StartWord::Starting);
+        assert_eq!((name.as_str(), word.as_str()), (" claude", "  starting"));
+        let (name, word) = start_text("a-very-long-folder-name", StartWord::NoWord);
+        assert!(
+            name.chars().count() + word.chars().count() <= INNER - 1 - 2,
+            "{name}{word}"
+        );
+        assert!(name.ends_with('…'));
+    }
+
+    #[test]
+    fn detail_lines_follow_the_session_and_agents_follow_them() {
+        let mut named = row("h", "a", "alpha", State::Busy);
+        named.name = Some("Fix it".into());
+        named.questions = 2;
+        named.agents = (1..=5)
+            .map(|i| agent_row(&format!("g{i}"), false, false))
+            .collect();
+        let mut quiet = row("h", "b", "alpha", State::Idle);
+        quiet.name = Some("Other".into());
+        quiet.branch = None;
+        let unnamed = row("h", "c", "alpha", State::Idle);
+        let list = build(vec![named, quiet, unnamed], &HashSet::new());
+        let session = |s: &str| EntryKey::Session("h".into(), s.into());
+        let detail = |s: &str| EntryKey::Detail("h".into(), s.into());
+        let agent = |g: &str| EntryKey::Agent("h".into(), "a".into(), g.into());
+        assert_eq!(
+            keys(&list),
+            [
+                EntryKey::Project("alpha".into()),
+                session("a"),
+                detail("a"),
+                agent("g1"),
+                agent("g2"),
+                agent("g3"),
+                EntryKey::MoreAgents("h".into(), "a".into()),
+                session("b"),
+                session("c"),
+            ]
+        );
+        assert!(matches!(
+            &list[2],
+            Entry::Detail { text, questions: 2, .. } if text == "main"
+        ));
+        assert!(matches!(&list[6], Entry::MoreAgents { count: 2, .. }));
+    }
+
+    #[test]
+    fn a_stale_row_says_unreachable() {
+        let mut stale = row("h", "a", "alpha", State::Stale);
+        stale.stale = true;
+        stale.name = Some("Fix it".into());
+        let list = build(vec![stale], &HashSet::new());
+        assert!(matches!(
+            &list[2],
+            Entry::Detail { text, questions: 0, .. } if text == "main · unreachable"
+        ));
+        let mut plain = row("h", "b", "alpha", State::Idle);
+        plain.stale = true;
+        let list = build(vec![plain], &HashSet::new());
+        assert!(matches!(
+            &list[2],
+            Entry::Detail { text, .. } if text == "unreachable"
+        ));
+    }
+
+    #[test]
+    fn a_folded_project_hides_the_lines_under_its_sessions() {
+        let mut r = row("h", "a", "alpha", State::Busy);
+        r.questions = 1;
+        r.agents = vec![agent_row("g1", true, false)];
+        let list = build(vec![r], &HashSet::from(["alpha".to_string()]));
+        assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn the_gone_section_is_folded_by_default() {
+        let mut ended = row("h", "e", "alpha", State::Ended);
+        ended.ended = true;
+        ended.last_ms = 1_000;
+        let mut away = row("h", "w", "beta", State::Away);
+        away.away = true;
+        away.last_ms = 5_000;
+        let now = 5_000 + 5 * 60_000;
+        let listing = Listing {
+            rows: vec![row("h", "a", "alpha", State::Idle)],
+            gone: vec![away, ended],
+            now_ms: now,
+            ..Listing::default()
+        };
+        let closed = listed(listing.clone(), &HashSet::new(), true);
+        assert_eq!(closed.len(), 3);
+        assert!(matches!(
+            closed[2],
+            Entry::GoneHeading {
+                count: 2,
+                folded: true
+            }
+        ));
+        assert_eq!(closed[2].key(), EntryKey::Gone);
+        let open = listed(listing, &HashSet::new(), false);
+        assert_eq!(open.len(), 7);
+        assert!(matches!(&open[4], Entry::Detail { text, .. } if text == "beta · away 5m ago"));
+        assert!(matches!(&open[6], Entry::Detail { text, .. } if text == "alpha · ended 5m ago"));
+        assert_eq!(open[3].key(), EntryKey::Session("h".into(), "w".into()));
+    }
+
+    #[test]
+    fn gone_headings_and_counts_read_plainly() {
+        assert_eq!(gone_heading_text(3, true), "▸ Ended or away  3");
+        assert_eq!(gone_heading_text(3, false), "▾ Ended or away  3");
+        assert_eq!(notices_text(1), "1 notification");
+        assert_eq!(notices_text(2), "2 notifications");
+        assert_eq!(more_agents_text(1), "    +1 agent");
+        assert_eq!(more_agents_text(4), "    +4 agents");
+    }
+
+    #[test]
+    fn detail_spans_cut_to_the_room() {
+        assert_eq!(detail_text("main", 0, 21), ("main".into(), String::new()));
+        assert_eq!(detail_text("", 1, 21), (String::new(), "1 question".into()));
+        assert_eq!(
+            detail_text("main", 3, 21),
+            ("main ".into(), "3 questions".into())
+        );
+        let (text, count) = detail_text("a-rather-long-branch-name", 2, 21);
+        assert_eq!(count, "2 questions");
+        assert!(
+            text.chars().count() + count.chars().count() <= 21,
+            "{text}{count}"
+        );
+        assert!(text.contains('…'));
+        let (text, count) = detail_text("x", 2, 8);
+        assert_eq!((text.as_str(), count.chars().count()), ("", 8));
+    }
+
+    #[test]
+    fn an_agent_line_is_type_and_description_cut() {
+        let mut a = agent_row("g1", false, false);
+        assert_eq!(agent_text(&a), "Explore  look at g1");
+        a.description = "an exceedingly long description".into();
+        let text = agent_text(&a);
+        assert_eq!(text.chars().count(), INNER - 1 - 6);
+        assert!(text.ends_with('…'));
+    }
+
+    fn queue_item(
+        id: &str,
+        pending: bool,
+        lines: &[&str],
+        new: bool,
+    ) -> claude_transcript::queue::ItemView {
+        use claude_hub::protocol::{QueueItem, QueueKind, QueueProject};
+        claude_transcript::queue::ItemView {
+            item: QueueItem {
+                id: id.into(),
+                project: QueueProject {
+                    id: "p".into(),
+                    name: "claude".into(),
+                    path: "/w".into(),
+                },
+                key: "k".into(),
+                kind: QueueKind::Done,
+                title: format!("title {id}"),
+                lines: lines.iter().map(|l| l.to_string()).collect(),
+                new_lines: if new { vec![0] } else { Vec::new() },
+                links: Vec::new(),
+                default: None,
+                options: Vec::new(),
+                session_id: "s".into(),
+                machine: "jupiter".into(),
+                posted_ms: 0,
+                updated_ms: 0,
+                updates: 0,
+                order_ms: 0,
+                seen_ms: None,
+                done_ms: None,
+                done_by: None,
+                answer: None,
+                cleared_ms: None,
+            },
+            hub_id: "h".into(),
+            hub_machine: "jupiter".into(),
+            project_name: "claude".into(),
+            can_answer: false,
+            pending: pending.then_some("seen"),
+            refused: None,
+        }
+    }
+
+    #[test]
+    fn the_teaser_shows_three_items_and_counts_the_rest() {
+        let view = claude_transcript::queue::QueueView {
+            unseen: vec![
+                queue_item("1", false, &["first line", "second"], false),
+                queue_item("2", true, &[], false),
+                {
+                    let mut item = queue_item("3", false, &[], true);
+                    item.project_name = "web".into();
+                    item
+                },
+                queue_item("4", false, &[], false),
+                queue_item("5", false, &[], false),
+            ],
+            ..Default::default()
+        };
+        let teaser = teaser_of(&view, 3 * 60_000);
+        assert_eq!(teaser.head, "5");
+        assert_eq!(teaser.items.len(), 3);
+        assert_eq!(teaser.more.as_deref(), Some("+2 more"));
+        assert_eq!(teaser.items[0].meta, " · claude · 3m");
+        assert_eq!(teaser.items[0].body.as_deref(), Some("first line"));
+        assert_eq!(teaser.items[1].meta, " · claude · sending…");
+        assert_eq!(teaser.items[1].body, None);
+        assert_eq!(teaser.items[2].meta, " · web · 3m · updated");
+        assert_eq!(teaser.items[2].title, "title 3");
+        let none = teaser_of(&claude_transcript::queue::QueueView::default(), 0);
+        assert!(none.head.is_empty() && none.items.is_empty());
+        let open = claude_transcript::queue::QueueView {
+            open: vec![queue_item("1", false, &[], false)],
+            ..Default::default()
+        };
+        let quiet = teaser_of(&open, 0);
+        assert!(quiet.quiet && quiet.head == "nothing waiting · 1 open");
     }
 
     #[test]
