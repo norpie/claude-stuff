@@ -138,3 +138,9 @@ Builder: a `coder` builds steps 1–5 (code across several files); I review each
   the teaser shows 3 items (the app 5), each 3 lines (meta, title, first body line). `tests/queue.rs`'s teaser
   test now posts 5 items. The sessions count comes from `Board::rows()`. Start rows don't open anything (the
   start screen is stage 4's). Fixed in step 3: the teaser cuts the project name first so ` · updated` stays.
+- 13:39 Teaser fix (c5ef998) and step 3 (81ed476): claude-tui tests 398/398, lint clean; no integration test
+  changed. `session_ui.rs` diff stays inside the approved places (`running_groups` returns the two headings
+  too). The run line (model, run time, output) sits at the top of the Context group for the selected node,
+  since the tree's rows have no room; it shows only when the session has some figures. Run time refreshes on
+  each store change, not every second. Context colouring needs `autocompact_at` (the app's rule). Step 4 also
+  brings `span` to the app's form (`3m 5s`) and drops `0 out`.
