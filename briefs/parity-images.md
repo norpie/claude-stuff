@@ -8,7 +8,7 @@ same time: stage 5 (`usage_ui.rs`, `usage_text.rs`) and stage 7 (`crates/claude-
 
 ## Where it stands
 
-tuidom already draws images (no tuidom change needed, see Findings). Step 1 done (`e5d68e4`, 14:40); step 2 next.
+tuidom already draws images (no tuidom change needed, see Findings). Steps 1–2 done (`e5d68e4`, `90c275f`, `3210491`); step 3 next.
 
 ## The symptom
 
@@ -118,6 +118,11 @@ Notes on step 1 (`e5d68e4`): 12 unit tests pass, lint clean. Departures accepted
 label, `attachment_chip` builds the strip's chip, `marker_path` parses `[Image:]` lines, `State::Unavailable` for a
 hub without the feature, `sha2` used for the open file's name. Review: `percent_decode` slices the `str` at byte
 offsets, which panics on `%` followed by a multibyte char; fixed in step 2.
+
+Notes on step 2 (`3210491`, with the `percent_decode` fix `90c275f`): crate tests 465/465, lint clean.
+`render::item_laid`/`call_laid` return `Laid { lines, images }`; `item_lines`/`call_lines` stay as Chip-mode
+wrappers so old callers are unchanged. `RowImage.at` indexes the finished lines (after card fill rows). A
+prompt of images alone may keep one blank text row; to look at in step 4.
 
 Who builds: a `coder`, resumed for each step, since each step writes code; I review each diff and run the
 checks.
