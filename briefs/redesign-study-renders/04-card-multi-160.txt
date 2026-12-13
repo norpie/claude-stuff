@@ -36,5 +36,5 @@
   Week                   21%    ┃ ▸ [x] 3 Waiting  who is queued behind it
   Opus                   34%    ┃   [ ] 4 Since  how long it has been held
                                 ┃   [ ] 5 Other…
-  Locks  none held          K   ┃ 1-5 toggle  j k move  space toggle  enter next  tab next
+  Locks  none held          K   ┃ 1-5 toggle  enter next  j k move  tab page
                                 claude › lockview                      tab pane  [ ] session  n new  ? keys  ctrl+p commands

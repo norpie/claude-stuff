@@ -35,6 +35,6 @@
   5h                     62%    ┃   2 The daemon  ask `workflow-lock status` over its socket
   Week                   21%    ┃   3 Both  files first, the socket for the queue
   Opus                   34%    ┃ ▸ ● 4 Other…
-                                ┃ ┃  my own
-  Locks  none held          K   ┃ 1-4 pick  j k move  enter choose  tab next
+                                ┃   my own
+  Locks  none held          K   ┃ 1-4 pick  enter choose  j k move  tab page
                                 claude › lockview                      tab pane  [ ] session  n new  ? keys  ctrl+p commands

@@ -26,4 +26,4 @@
   Week                ┃   2 After the overlays
   Opus                ┃   3 At the end
                       ┃   4 Other…
-  Locks  none held    ┃ 1-4 pick  j k move  enter choose
+  Locks  none held    ┃ 1-4 pick  enter choose  j k move

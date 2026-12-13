@@ -1,30 +1,30 @@
 
-  claude                           Read the lock script and its resources;
-  2 hubs · 1 offline               nothing is held right now. · summary
-
-  Needs you                        Source
-  2 questions              a       Where should the locks view read its data
-  4 to review              R       from?
-  5 notifications          N       • Lock files — read the `workflow-lock`
-                                   state directory
-   ▾ claude  3                     • The daemon — ask `workflow-lock status`
-     ⠴ redesign-study              over its socket
-  ┃  ? lockview                    • Both — files first, the socket for the
-     ● usage-backtest              queue
-   ▾ tuidom  1                     Columns
-     ? list-virtual                Which columns should the table show?
-   ▾ dotfiles  1                   • Resource — the lock's name
-     ○ nix-cleanup  mars           • Holder — the agent or session holding it
-                                   • Waiting — who is queued behind it
-                                   • Since — how long it has been held
-                                   answering below
-
-                                ┃ [Source ✓] · Columns · Submit
-                                ┃ Where should the locks view read its data f
-                                ┃   1 Lock files  read the `workflow-lock` st
-  5h                     62%    ┃   2 The daemon  ask `workflow-lock status`
-  Week                   21%    ┃   3 Both  files first, the socket for the q
+  claude                           state directory
+  2 hubs · 1 offline               • The daemon — ask `workflow-lock status`
+                                   over its socket
+  Needs you                        • Both — files first, the socket for the
+  2 questions              a       queue
+  4 to review              R       Columns
+  5 notifications          N       Which columns should the table show?
+                                   • Resource — the lock's name
+   ▾ claude  3                     • Holder — the agent or session holding it
+     ⠴ redesign-study              • Waiting — who is queued behind it
+  ┃  ? lockview                    • Since — how long it has been held
+     ● usage-backtest              answering below
+   ▾ tuidom  1
+     ? list-virtual             ┃ [Source ✓] · Columns · Submit
+   ▾ dotfiles  1                ┃ Where should the locks view read its
+     ○ nix-cleanup  mars        ┃ data from?
+                                ┃   1 Lock files
+                                ┃     read the `workflow-lock` state
+                                ┃     directory
+                                ┃   2 The daemon
+                                ┃     ask `workflow-lock status` over its
+                                ┃     socket
+                                ┃   3 Both
+  5h                     62%    ┃     files first, the socket for the
+  Week                   21%    ┃     queue
   Opus                   34%    ┃ ▸ ● 4 Other…
-                                ┃ ┃  my own
-  Locks  none held          K   ┃ 1-4 pick  j k move  enter choose  tab next
+                                ┃   my own
+  Locks  none held          K   ┃ 1-4 pick  enter choose  j k move
                                 claude › lockview      ? keys  ctrl+p commands

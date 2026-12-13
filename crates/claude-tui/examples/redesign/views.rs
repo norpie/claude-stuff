@@ -497,10 +497,10 @@ pub fn HubsView() -> View {
             },
             Table {
                 columns: vec![
-                    Column::new("machine", 12),
-                    Column::new("status", 28),
-                    Column::new("addresses", 24).grow(),
-                    Column::new("device", 14),
+                    Column::new("machine", 9),
+                    Column::new("status", 24),
+                    Column::new("addresses", 18).grow(),
+                    Column::new("device", 10),
                 ],
                 count: count,
                 cell: cells(rows.clone()),
@@ -554,6 +554,72 @@ pub fn LocksView() -> View {
                 text("") ,
                 each i, line in sketch.clone() key = i {
                     text(line.clone()) { style: style::faint() },
+                },
+            },
+        }
+    }
+}
+
+/// Every key by scope, scrolling when it is taller than the screen.
+#[component]
+pub fn KeysView() -> View {
+    let area = node_ref();
+    take_focus(area);
+    let groups = keys::help_groups();
+    let mut frame = style::grow();
+    frame.overflow_y(tuidom::style::Overflow::Scroll);
+    frame.flex_direction(tuidom::style::FlexDirection::Column);
+    view! {
+        box {
+            ref: area,
+            focusable: true,
+            style: frame.clone(),
+            on_key_press: move |ev| {
+                let page = i32::from(ui_height() / 2).max(1);
+                let by = match ev.code {
+                    KeyCode::Char('j') | KeyCode::Down => 1,
+                    KeyCode::Char('k') | KeyCode::Up => -1,
+                    KeyCode::PageDown | KeyCode::Char(' ') => page,
+                    KeyCode::PageUp => -page,
+                    _ => return,
+                };
+                ev.stop_propagation();
+                ev.prevent_default();
+                area.scroll_by(0, by);
+            },
+            box {
+                style: style::columns(),
+                each i, group in groups.clone() key = i {
+                    { keys_column(group.clone()) },
+                },
+            },
+        }
+    }
+}
+
+fn ui_height() -> u16 {
+    keys::ui().height.get()
+}
+
+fn keys_column((title, lines): (String, Vec<(String, String)>)) -> View {
+    let width = lines
+        .iter()
+        .map(|(k, _)| unicode_width::UnicodeWidthStr::width(k.as_str()))
+        .max()
+        .unwrap_or(0);
+    let width = u16::try_from(width).unwrap_or(u16::MAX);
+    view! {
+        box {
+            style: style::group(),
+            text(title.clone()) { style: style::heading() },
+            each i, line in lines.clone() key = i {
+                box {
+                    style: style::row(),
+                    box {
+                        style: style::key_cell(width),
+                        text(line.0.clone()) { style: style::heading() },
+                    },
+                    text(format!("  {}", line.1)) { style: style::muted() },
                 },
             },
         }

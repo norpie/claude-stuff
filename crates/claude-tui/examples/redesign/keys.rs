@@ -127,6 +127,7 @@ pub struct Ui {
     pub confirm_open: Signal<bool>,
     pub watched: Signal<Vec<bool>>,
     pub width: Signal<u16>,
+    pub height: Signal<u16>,
     pub toaster: Option<ToasterHandle>,
     pub root: NodeRef,
     pub prompt: NodeRef,

@@ -36,5 +36,5 @@
   Week                   21%    ┃   2 Rebuild  drop every row and build them again
   Opus                   34%    ┃   3 Only the visible  rebuild what is on screen
                                 ┃   4 Other…
-  Locks  none held          K   ┃ 1-4 pick  j k move  enter choose
+  Locks  none held          K   ┃ 1-4 pick  enter choose  j k move
                                 tuidom › list-virtual                  tab pane  [ ] session  n new  ? keys  ctrl+p commands

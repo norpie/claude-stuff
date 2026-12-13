@@ -36,5 +36,5 @@
   Week                   21%    ┃  Write to redesign-study                                            ┃   2 After the overlays
   Opus                   34%    ┃                                                                     ┃   3 At the end
                                 ┃  opus · running · worktree-redesign-study                           ┃   4 Other…
-  Locks  none held          K   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ┃ 1-4 pick  j k move  enter choose
+  Locks  none held          K   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ┃ 1-4 pick  enter choose  j k move
                                 claude › redesign-study                tab pane  [ ] session  n new

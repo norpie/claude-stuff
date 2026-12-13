@@ -28,8 +28,8 @@ use crate::palette;
 use crate::question::{Qn, QuestionCard, QuestionCardProps, qns};
 use crate::style::{self, LEFT, RIGHT, WIDE};
 use crate::views::{
-    GitView, GitViewProps, HubsView, HubsViewProps, LocksView, LocksViewProps, ProjectsView,
-    ProjectsViewProps, UsageView, UsageViewProps,
+    GitView, GitViewProps, HubsView, HubsViewProps, KeysView, KeysViewProps, LocksView,
+    LocksViewProps, ProjectsView, ProjectsViewProps, UsageView, UsageViewProps,
 };
 
 const CONTEXT_WINDOW_K: u32 = 200;
@@ -89,6 +89,7 @@ fn Home() -> View {
         confirm_open: state(false),
         watched: state(vec![false; demo.sessions.len()]),
         width,
+        height: state(40),
         toaster: use_toaster(),
         root: node_ref(),
         prompt: node_ref(),
@@ -147,7 +148,10 @@ fn Home() -> View {
         box {
             ref: ui.root,
             style: style::screen(),
-            on_size_change: move |ev| width.set(ev.width),
+            on_size_change: move |ev| {
+                width.set(ev.width);
+                ui.height.set(ev.height);
+            },
             box {
                 style: home_style.get(),
                 { left_column(&ui, cursor) },
@@ -253,7 +257,7 @@ fn full_view(ui: &Ui) -> View {
                 },
             },
             if screen == Screen::Keys {
-                { keys_body(keys::help_groups()) },
+                KeysView {},
             },
             if screen == Screen::Git {
                 GitView {},
@@ -284,42 +288,6 @@ fn hint_views(hints: &[(String, String)]) -> View {
         let (key, label) = (h.0.clone(), h.1.clone());
         view! { KeyHint { key: key.clone(), label: label.clone(), priority: i as i32 } }
     }))
-}
-
-fn keys_body(groups: Vec<(String, Vec<(String, String)>)>) -> View {
-    view! {
-        box {
-            style: style::columns(),
-            each i, group in groups.clone() key = i {
-                { keys_column(group.clone()) },
-            },
-        }
-    }
-}
-
-fn keys_column((title, lines): (String, Vec<(String, String)>)) -> View {
-    let width = lines
-        .iter()
-        .map(|(k, _)| unicode_width::UnicodeWidthStr::width(k.as_str()))
-        .max()
-        .unwrap_or(0);
-    let width = u16::try_from(width).unwrap_or(u16::MAX);
-    view! {
-        box {
-            style: style::group(),
-            text(title.clone()) { style: style::heading() },
-            each i, line in lines.clone() key = i {
-                box {
-                    style: style::row(),
-                    box {
-                        style: style::key_cell(width),
-                        text(line.0.clone()) { style: style::heading() },
-                    },
-                    text(format!("  {}", line.1)) { style: style::muted() },
-                },
-            },
-        }
-    }
 }
 
 fn shared<T: Send + Sync + 'static>(held: tuidom_ui::Signal<Option<Arc<T>>>) -> Arc<T> {

@@ -46,8 +46,10 @@ pub fn card_ref() -> Option<tuidom_ui::NodeRef> {
     *CARD.lock().unwrap()
 }
 
-fn card_style() -> Style {
+fn card_style(screen_height: u16) -> Style {
     let mut style = style::group();
+    style.max_height(tuidom::style::Length::Cells((screen_height / 2).max(8)));
+    style.overflow_y(tuidom::style::Overflow::Scroll);
     style.width(tuidom::style::Length::Percent(100.0));
     style.min_width(tuidom::style::Length::Cells(0));
     style.background(Color::var("--input"));
@@ -67,6 +69,7 @@ struct Form {
     hi: Signal<Vec<usize>>,
     typing: Signal<bool>,
     other: Signal<String>,
+    width: Signal<usize>,
 }
 
 fn answer_of(qn: &Qn, picks: &[bool], text: &str) -> Option<String> {
@@ -175,6 +178,7 @@ pub fn QuestionCard(
         hi: state(vec![0usize; n]),
         typing: state(false),
         other: state(String::new()),
+        width: state(40usize),
     };
     let root = node_ref();
     let ui = keys::ui();
@@ -228,7 +232,8 @@ pub fn QuestionCard(
         box {
             ref: root,
             focusable: true,
-            style: card_style(),
+            style: card_style(ui.height.get()),
+            on_size_change: move |ev| form.width.set(usize::from(ev.width)),
             on_key_press: move |ev| {
                 let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
                 let alt = ev.modifiers.contains(KeyModifiers::ALT);
@@ -316,10 +321,55 @@ pub fn QuestionCard(
     }
 }
 
+/// `text` broken into lines of at most `width` cells at spaces.
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(8);
+    let mut out: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let have = unicode_width::UnicodeWidthStr::width(line.as_str());
+        let add = unicode_width::UnicodeWidthStr::width(word);
+        if !line.is_empty() && have + 1 + add > width {
+            out.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
+fn cells(text: &str) -> usize {
+    unicode_width::UnicodeWidthStr::width(text)
+}
+
+/// The hints that fit in `width`, most useful first.
+fn fit_hints(hints: &[(&str, &str)], width: usize) -> String {
+    let mut out = String::new();
+    for (key, label) in hints {
+        let item = format!("{key} {label}");
+        let next = if out.is_empty() {
+            item
+        } else {
+            format!("{out}  {item}")
+        };
+        if cells(&next) > width {
+            break;
+        }
+        out = next;
+    }
+    out
+}
+
 fn card_body(qs: &[Qn], form: Form, asker: String, confirm: Callback<()>) -> View {
     let n = qs.len();
     let page = form.page.get();
     let answers = form.answers(qs);
+    let inner = form.width.get().saturating_sub(4).max(12);
     let mut lines: Vec<(String, Style)> = Vec::new();
     if !asker.is_empty() {
         lines.push((format!("{asker} asks"), style::muted()));
@@ -344,15 +394,19 @@ fn card_body(qs: &[Qn], form: Form, asker: String, confirm: Callback<()>) -> Vie
                 "Submit".to_string()
             }))
             .collect();
-        lines.push((strip.join(" · "), style::muted()));
+        for line in wrap_words(&strip.join(" · "), inner) {
+            lines.push((line, style::muted()));
+        }
     }
     let typing = form.typing.get();
     let mut options: Vec<(String, Style)> = Vec::new();
-    #[allow(clippy::needless_late_init)]
-    let hint;
+    let hints: Vec<(&str, &str)>;
+    let top;
     if page < n {
         let qn = &qs[page];
-        lines.push((qn.text.clone(), style::heading()));
+        for line in wrap_words(&qn.text, inner) {
+            lines.push((line, style::heading()));
+        }
         let picks = form.picks.get()[page].clone();
         let text = form.texts.get()[page].clone();
         let hi = form.hi.get()[page];
@@ -375,22 +429,29 @@ fn card_body(qs: &[Qn], form: Form, asker: String, confirm: Callback<()>) -> Vie
             } else {
                 qn.options[i].clone()
             };
-            let mut line = format!("{marker} {mark}{} {label}", i + 1);
-            if !desc.is_empty() {
-                line.push_str(&format!("  {desc}"));
-            }
+            let head = format!("{marker} {mark}{} {label}", i + 1);
             let style = if i == hi {
                 style::colored("--primary")
             } else {
                 Style::new()
             };
-            options.push((line, style));
+            if desc.is_empty() {
+                options.push((head, style));
+            } else if cells(&head) + 2 + cells(&desc) <= inner {
+                options.push((format!("{head}  {desc}"), style));
+            } else {
+                options.push((head, style));
+                let pad = if qn.multi { "      " } else { "    " };
+                for line in wrap_words(&desc, inner.saturating_sub(cells(pad))) {
+                    options.push((format!("{pad}{line}"), style::muted()));
+                }
+            }
         }
-        let top = other + 1;
-        hint = if qn.multi {
-            format!("1-{top} toggle  j k move  space toggle  enter next")
+        top = other + 1;
+        hints = if qn.multi {
+            vec![("enter", "next"), ("j k", "move"), ("tab", "page")]
         } else {
-            format!("1-{top} pick  j k move  enter choose")
+            vec![("enter", "choose"), ("j k", "move"), ("tab", "page")]
         };
     } else {
         lines.push(("Submit".to_string(), style::heading()));
@@ -406,13 +467,23 @@ fn card_body(qs: &[Qn], form: Form, asker: String, confirm: Callback<()>) -> Vie
             };
             options.push((line, style));
         }
-        hint = "enter send  shift+tab back".to_string();
+        top = 0;
+        hints = vec![("enter", "send"), ("shift+tab", "back")];
     }
-    let hint = if n > 1 && page < n {
-        format!("{hint}  tab next")
-    } else {
-        hint
-    };
+    let mut all: Vec<(&str, &str)> = Vec::new();
+    let range = format!("1-{top}");
+    if top > 0 {
+        all.push((
+            range.as_str(),
+            if page < n && qs[page].multi {
+                "toggle"
+            } else {
+                "pick"
+            },
+        ));
+    }
+    all.extend(hints.iter().filter(|h| n > 1 || h.0 != "tab"));
+    let hint = fit_hints(&all, inner);
     let other = form.other;
     let confirm = state(confirm);
     view! {
@@ -432,6 +503,13 @@ fn card_body(qs: &[Qn], form: Form, asker: String, confirm: Callback<()>) -> Vie
     }
 }
 
+/// The field sits inside the card, whose own bar is enough.
+fn bare_field() -> Style {
+    let mut style = Style::new();
+    style.border(accent_bar().with_sides(tuidom::style::Sides::new(false, false, false, false)));
+    style
+}
+
 #[component]
 fn OtherField(value: Signal<String>, on_submit: Callback<()>) -> View {
     let wrap = node_ref();
@@ -445,6 +523,7 @@ fn OtherField(value: Signal<String>, on_submit: Callback<()>) -> View {
                 placeholder: "type the answer".to_string(),
                 mask: None,
                 on_submit: on_submit,
+                style: bare_field(),
             },
         }
     }

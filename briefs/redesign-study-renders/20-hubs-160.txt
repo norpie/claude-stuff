@@ -1,10 +1,10 @@
 
   Hubs  ·  2 hubs
 
-   machine      │ status                       │ addresses                                                                                   │ device
+   machine   │ status                   │ addresses                                                                                              │ device
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ┃jupiter      │ connected                    │ 192.168.1.20:7777                                                                           │ tui@laptop
-   mars         │ unreachable since 14:04      │ 10.0.0.4:7777                                                                               │ tui@laptop
+  ┃jupiter   │ connected                │ 192.168.1.20:7777                                                                                      │ tui@laptop
+   mars      │ unreachable since 14:04  │ 10.0.0.4:7777                                                                                          │ tui@laptop
 
 
 
