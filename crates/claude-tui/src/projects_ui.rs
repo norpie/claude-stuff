@@ -109,6 +109,8 @@ pub struct Projects {
     starter: Starter,
     pub open: Signal<bool>,
     past: Signal<Option<Picked>>,
+    /// The model chosen for resumes (None: not chosen, so the hub's default applies).
+    model: Signal<Option<String>>,
     sel: Signal<usize>,
     wrap: NodeRef,
     wrap_past: NodeRef,
@@ -130,6 +132,7 @@ impl Projects {
             starter,
             open: state(false),
             past: state(None),
+            model: state(None),
             sel: state(0),
             wrap: node_ref(),
             wrap_past: node_ref(),
@@ -187,14 +190,56 @@ impl Projects {
                     self.ensure(&hub, &Want::Projects);
                 }
             }
-            Some(p) => self.ensure(
-                &p.hub_id,
-                &Want::ProjectSessions {
-                    root: p.root,
-                    path: p.path,
-                },
-            ),
+            Some(p) => {
+                self.ensure(&p.hub_id, &Want::Roots);
+                self.ensure(
+                    &p.hub_id,
+                    &Want::ProjectSessions {
+                        root: p.root,
+                        path: p.path,
+                    },
+                );
+            }
         }
+    }
+
+    /// The models a resume on `hub` may take, with None ("default") first when the hub names no
+    /// default model, and the hub's default.
+    fn model_choices(&self, hub: &str) -> (Vec<Option<String>>, Option<String>) {
+        let Some(o) = self.starter.options(hub) else {
+            return (Vec::new(), None);
+        };
+        let mut choices = Vec::new();
+        if o.default_model.is_none() {
+            choices.push(None);
+        }
+        choices.extend(o.models.into_iter().map(Some));
+        (choices, o.default_model)
+    }
+
+    /// The model the next resume takes: the one chosen if the hub offers it, else the hub's
+    /// default.
+    fn model_now(&self, hub: &str) -> Option<String> {
+        let (choices, default) = self.model_choices(hub);
+        let chosen = self.model.get();
+        if chosen.is_some() && choices.contains(&chosen) {
+            chosen
+        } else {
+            default
+        }
+    }
+
+    fn cycle_model(&self, hub: &str) {
+        let (choices, _) = self.model_choices(hub);
+        if choices.is_empty() {
+            return;
+        }
+        let now = self.model_now(hub);
+        let next = choices
+            .iter()
+            .position(|c| *c == now)
+            .map_or(0, |i| (i + 1) % choices.len());
+        self.model.set(choices[next].clone());
     }
 
     /// Every hub's projects, and a line for each hub that has none to show.
@@ -271,6 +316,8 @@ impl Projects {
                             path: picked.path.clone(),
                         },
                     );
+                    self.ensure(&picked.hub_id, &Want::Roots);
+                    self.model.set(None);
                     self.past.set(Some(picked));
                     self.sel.set(0);
                 }
@@ -281,6 +328,7 @@ impl Projects {
                     return;
                 };
                 self.open.set(false);
+                let model = self.model_now(&p.hub_id);
                 if past.live {
                     self.session.show(&p.hub_id, &past.session_id, None);
                 } else {
@@ -290,7 +338,7 @@ impl Projects {
                         &p.hub_id,
                         &p.root,
                         &p.path,
-                        None,
+                        model,
                         None,
                         Some(past.session_id.clone()),
                     );
@@ -322,6 +370,11 @@ impl Projects {
                     self.sel.set(0);
                 } else {
                     self.open.set(false);
+                }
+            }
+            KeyCode::Char('m') => {
+                if let Some(p) = &picked {
+                    self.cycle_model(&p.hub_id);
                 }
             }
             KeyCode::Char(':') => palette.set(true),
@@ -385,7 +438,14 @@ impl Projects {
                 } else {
                     "past sessions"
                 };
-                vec![Fact::new(p.name), Fact::new(format!("{n} {noun}"))]
+                let mut facts = vec![Fact::new(p.name), Fact::new(format!("{n} {noun}"))];
+                if self.starter.options(&p.hub_id).is_some() {
+                    let label = self
+                        .model_now(&p.hub_id)
+                        .unwrap_or_else(|| "default".to_string());
+                    facts.push(Fact::new(format!("model {label}")));
+                }
+                facts
             }
         }
     }
@@ -627,6 +687,7 @@ fn hints(list: bool) -> View {
     } else {
         &[
             ("enter", "open"),
+            ("m", "model"),
             ("n", "new session"),
             ("esc", "back"),
             ("?", "keys"),

@@ -54,6 +54,27 @@ pub enum Load<T> {
 /// A form choice: its value (None: the default or no agent) and its label.
 type Choice = (Option<String>, String);
 
+/// The longest root equal to or a parent of the absolute `path`, trailing slashes ignored: the
+/// root as listed and the path under it.
+pub fn root_of(roots: &[String], path: &str) -> Option<(String, String)> {
+    let folder = path.trim_end_matches('/');
+    let mut best: Option<(&String, &str)> = None;
+    for root in roots {
+        let r = root.trim_end_matches('/');
+        if (folder == r || folder.strip_prefix(r).is_some_and(|t| t.starts_with('/')))
+            && best.is_none_or(|(_, b)| r.len() >= b.len())
+        {
+            best = Some((root, r));
+        }
+    }
+    best.map(|(root, r)| {
+        (
+            root.clone(),
+            folder[r.len()..].trim_start_matches('/').to_string(),
+        )
+    })
+}
+
 /// `folder` under `root` as the hub names it: `/`-separated, empty for the root itself. None
 /// when it is not a plain path under the root.
 pub fn relative(root: &Path, folder: &Path) -> Option<String> {
@@ -371,6 +392,10 @@ pub struct Starter {
     wrap_root: NodeRef,
     wrap_browse: NodeRef,
     wrap_form: NodeRef,
+    /// A folder (absolute, on the hub's machine) waiting for the hub's roots to place it.
+    pending_at: Signal<Option<String>>,
+    /// Why a folder given to `begin_in` couldn't be placed.
+    at_error: Signal<String>,
 }
 
 impl Starter {
@@ -409,6 +434,8 @@ impl Starter {
             wrap_root: node_ref(),
             wrap_browse: node_ref(),
             wrap_form: node_ref(),
+            pending_at: state(None),
+            at_error: state(String::new()),
         };
         let driven = starter.clone();
         effect(move || driven.drive());
@@ -458,6 +485,8 @@ impl Starter {
         self.path.set(String::new());
         self.root.set(None);
         self.selected.set(None);
+        self.pending_at.set(None);
+        self.at_error.set(String::new());
     }
 
     /// Opens the screen on the first step.
@@ -488,6 +517,30 @@ impl Starter {
         self.path.set(path.to_string());
         self.stage.set(stage);
         self.open.set(true);
+    }
+
+    /// Opens the screen on the form for an absolute folder of the hub's machine, once the hub's
+    /// roots say which one holds it.
+    pub fn begin_in(&self, hub: &str, folder: &str) {
+        let keep = self
+            .watched
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        self.reset();
+        *self.watched.lock().unwrap_or_else(|e| e.into_inner()) = keep;
+        self.hub.set(Some(hub.to_string()));
+        self.stage.set(Stage::Root);
+        self.pending_at.set(Some(folder.to_string()));
+        self.open.set(true);
+    }
+
+    /// What the hub offers a start (its roots and models), once it has said.
+    pub fn options(&self, hub: &str) -> Option<StartOptions> {
+        match self.roots(hub) {
+            Load::Ready(o) => Some(o),
+            _ => None,
+        }
     }
 
     /// Hides the screen without forgetting the starts it follows.
@@ -602,6 +655,31 @@ impl Starter {
         };
         self.ensure(&hub, &Want::Roots);
         if stage == Stage::Root
+            && let Some(folder) = self.pending_at.get()
+            && let Load::Ready(options) = self.roots(&hub)
+        {
+            self.pending_at.set(None);
+            match root_of(&options.roots, &folder) {
+                Some((root, path)) => {
+                    self.root.set(Some(root));
+                    self.path.set(path);
+                    self.stage.set(Stage::Form);
+                }
+                None => {
+                    let machine = self
+                        .hubs()
+                        .into_iter()
+                        .find(|(id, _)| *id == hub)
+                        .map(|(_, m)| m)
+                        .unwrap_or_else(|| "the hub".to_string());
+                    self.at_error
+                        .set(format!("{folder} isn't under {machine}'s roots."));
+                }
+            }
+            return;
+        }
+        if stage == Stage::Root
+            && self.at_error.get().is_empty()
             && let Load::Ready(options) = self.roots(&hub)
             && options.roots.len() == 1
         {
@@ -1082,7 +1160,12 @@ impl Starter {
                     "Starting is off on this hub (no roots)".to_string(),
                     Head::Dim,
                 )),
-                Some(Load::Ready(_)) => {}
+                Some(Load::Ready(_)) => {
+                    let why = self.at_error.get();
+                    if !why.is_empty() {
+                        out.push((why, Head::Bad));
+                    }
+                }
             },
             Stage::Browse | Stage::Form => {
                 let (Some(h), Some(root)) = (hub.as_deref(), self.root.get()) else {
@@ -1661,6 +1744,18 @@ mod tests {
 
     fn marks(v: &StartView) -> Vec<StepMark> {
         steps(v).iter().map(|s| s.mark).collect()
+    }
+
+    #[test]
+    fn root_of_picks_the_longest_root_holding_the_folder() {
+        let roots = vec!["/a/".to_string(), "/a/b".to_string(), "/c".to_string()];
+        let at = |p: &str| root_of(&roots, p);
+        assert_eq!(at("/a/x/y/"), Some(("/a/".to_string(), "x/y".to_string())));
+        assert_eq!(at("/a/b"), Some(("/a/b".to_string(), String::new())));
+        assert_eq!(at("/a/b/z"), Some(("/a/b".to_string(), "z".to_string())));
+        assert_eq!(at("/c"), Some(("/c".to_string(), String::new())));
+        assert_eq!(at("/ab/x"), None);
+        assert_eq!(at("/other"), None);
     }
 
     #[test]

@@ -152,6 +152,33 @@ async fn a_past_session_is_resumed_from_the_project_list_and_opens_on_its_hello(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn m_picks_the_model_a_past_session_is_resumed_with() {
+    let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    let proj = hub.root.join("proj");
+    hub.past_session("res-2", &proj, "Earlier work", 60);
+    h.type_text("P");
+    wait_for(&mut h, "1 sessions", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Earlier work", true).await;
+    wait_for(&mut h, "model default", true).await;
+    h.type_text("m");
+    wait_for(&mut h, "model opus", true).await;
+    h.type_text("m");
+    wait_for(&mut h, "model haiku", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "resume", true).await;
+    let id = hub.started_session_id().await;
+    assert_eq!(id, "res-2");
+    assert!(
+        hub.tmux_log()
+            .iter()
+            .any(|l| l.contains("--resume res-2") && l.contains("--model haiku")),
+        "{:?}",
+        hub.tmux_log()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_live_past_session_opens_instead_of_resuming() {
     let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
     let proj = hub.root.join("proj");
