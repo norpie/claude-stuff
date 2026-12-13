@@ -35,7 +35,7 @@ pub fn tab_labels(questions: usize, review: usize, notices: usize) -> Vec<String
 /// The hint line under the pane.
 pub fn hint_text(tab: Tab, form: bool) -> &'static str {
     match (tab, form) {
-        (Tab::Review, true) => "ctrl+s send  tab next  esc cancel",
+        (Tab::Review, true) => "1-9 pick  enter send  esc close",
         (Tab::Review, false) => "enter open  h l tabs  s seen  b back  d done  esc close",
         _ => "enter open  h l tabs  esc close",
     }

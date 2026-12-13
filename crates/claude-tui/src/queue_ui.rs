@@ -2,15 +2,15 @@
 //! Review tab. One list under the headings Unseen, Open and Earlier; Enter opens an item in place,
 //! where it is marked or, for a decision, answered.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use claude_hub::protocol::{QueueKind, QueueMark};
+use claude_hub::protocol::{Answers, Question, QuestionOption, QueueKind, QueueMark};
 use claude_transcript::queue::ItemView;
-use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
-use tuidom::style::{Color, EdgeInsets, FlexDirection, FlexGap, Length, Style};
+use tuidom::event::{KeyCode, KeyEvent};
+use tuidom::style::{Color, FlexDirection, Length, Style};
 use tuidom_components::{
-    Button, ButtonProps, ButtonVariant, Fact, FactLine, FactLineProps, Label, LabelProps,
-    LabelTone, List, ListProps, RadioGroup, RadioGroupProps, TextInput, TextInputProps,
+    Fact, FactLine, FactLineProps, Label, LabelProps, LabelTone, List, ListProps,
 };
 use tuidom_ui::{
     Callback, NodeRef, Signal, View, derived, effect, fragment, node_ref, on_mount, state,
@@ -18,10 +18,12 @@ use tuidom_ui::{
 };
 use unicode_width::UnicodeWidthStr;
 
+use crate::answer::AnswerForm;
 use crate::drawer_ui::{empty, faint, fit, fit_facts, indented, line};
 use crate::hubs::{self, Links, SharedSessions};
 use crate::inbox_ui::age_text;
 use crate::nav;
+use crate::question_ui::{QuestionCard, QuestionCardProps};
 use crate::start_ui::Starter;
 use crate::ui::muted;
 
@@ -143,28 +145,6 @@ pub fn answerable(it: &ItemView) -> bool {
         && it.pending != Some("answer")
 }
 
-/// The answer the form holds: the option picked, or the text typed under `Other` (which is the
-/// last row when there are options, and the only field when there are none).
-pub fn answer_text(options: &[String], choice: usize, other: &str) -> Result<String, String> {
-    let other = other.trim();
-    let text = if options.is_empty() || choice == options.len() {
-        other.to_string()
-    } else {
-        options.get(choice).cloned().unwrap_or_default()
-    };
-    if text.is_empty() {
-        return Err(if options.is_empty() {
-            "Write an answer".to_string()
-        } else {
-            "Pick an option or write an answer".to_string()
-        });
-    }
-    if text.chars().count() > 4000 {
-        return Err(why("bad_answer"));
-    }
-    Ok(text)
-}
-
 /// `now` or `3m ago`.
 fn ago(at_ms: u64, now_ms: u64) -> String {
     match age_text(at_ms, now_ms) {
@@ -269,9 +249,6 @@ pub fn item_hint(it: &ItemView) -> String {
     if marks.contains(&QueueMark::Done) {
         keys.push("d done");
     }
-    if answerable(it) {
-        keys.push("a answer");
-    }
     if can_start_there(it) {
         keys.push("n start there");
     }
@@ -305,7 +282,6 @@ pub fn build_rows(
     lists: &[Vec<ItemView>; 3],
     open: Option<&(String, String)>,
     error: &str,
-    answering: bool,
     width: usize,
     now_ms: u64,
 ) -> Vec<PaneRow> {
@@ -444,13 +420,13 @@ pub fn build_rows(
                     text(&mut rows, piece, LabelTone::Destructive);
                 }
             }
-            if !error.is_empty() && !answering {
+            if !error.is_empty() && !answerable(it) {
                 for piece in wrap_text(error, inner) {
                     text(&mut rows, piece, LabelTone::Destructive);
                 }
             }
             let hint = item_hint(it);
-            if !hint.is_empty() && !answering {
+            if !hint.is_empty() {
                 rows.push(PaneRow {
                     key: key(Part::Hint),
                     content: Content::Hint(fit(&hint, inner)),
@@ -470,10 +446,13 @@ pub struct Queue {
     wrap: NodeRef,
     /// The item that is open in place, by hub and id.
     item: Signal<Option<(String, String)>>,
-    answering: Signal<bool>,
-    choice: Signal<usize>,
-    other: Signal<String>,
     error: Signal<String>,
+    /// Whether the answer card holds the keys.
+    card_focused: Signal<bool>,
+    /// Set when the user opens a decision, so its card takes the keys as it mounts.
+    want_card: Arc<Mutex<bool>>,
+    /// The picks of each decision's card, kept while the item closes and reopens.
+    forms: Arc<Mutex<HashMap<(String, String), AnswerForm>>>,
     /// The row the cursor is on, to keep it there when rows come and go.
     cursor: Arc<Mutex<Option<RowKey>>>,
     opened_sent: Arc<Mutex<Option<u64>>>,
@@ -489,10 +468,10 @@ impl Queue {
             selected: state(0),
             wrap: node_ref(),
             item: state(None),
-            answering: state(false),
-            choice: state(usize::MAX),
-            other: state(String::new()),
             error: state(String::new()),
+            card_focused: state(false),
+            want_card: Arc::new(Mutex::new(false)),
+            forms: Arc::new(Mutex::new(HashMap::new())),
             cursor: Arc::new(Mutex::new(None)),
             opened_sent: Arc::new(Mutex::new(None)),
             starter: Arc::new(Mutex::new(None)),
@@ -514,14 +493,14 @@ impl Queue {
         self.open.get()
     }
 
-    /// Whether the answer form is up (not tracked).
+    /// Whether the answer card holds the keys (not tracked).
     pub fn form_open(&self) -> bool {
-        untracked(|| self.answering.get())
+        untracked(|| self.card_focused.get())
     }
 
-    /// Whether the answer form is up (tracked).
+    /// Whether the answer card holds the keys (tracked).
     pub fn answering_now(&self) -> bool {
-        self.answering.get()
+        self.card_focused.get()
     }
 
     pub fn show(&self) {
@@ -539,7 +518,7 @@ impl Queue {
         let Some(it) = untracked(|| self.find(&id)) else {
             return;
         };
-        self.open_item(&it, false);
+        self.open_item(&it);
         let rows = untracked(|| self.rows_now(56));
         let at = rows
             .iter()
@@ -582,7 +561,6 @@ impl Queue {
             &self.lists(),
             self.item.get().as_ref(),
             &self.error.get(),
-            self.answering.get(),
             width,
             hubs::now_ms(),
         )
@@ -593,11 +571,6 @@ impl Queue {
             .into_iter()
             .flatten()
             .find(|it| it.hub_id == id.0 && it.item.id == id.1)
-    }
-
-    fn current(&self) -> Option<ItemView> {
-        let id = self.item.get()?;
-        self.find(&id)
     }
 
     /// The item of the row the cursor is on.
@@ -611,27 +584,14 @@ impl Queue {
 
     fn close_item(&self) {
         self.item.set(None);
-        self.answering.set(false);
+        self.card_focused.set(false);
         self.error.set(String::new());
     }
 
-    /// Opens `it` in place; `answer` starts the answer form when it takes one.
-    fn open_item(&self, it: &ItemView, answer: bool) {
+    /// Opens `it` in place.
+    fn open_item(&self, it: &ItemView) {
         self.item.set(Some((it.hub_id.clone(), it.item.id.clone())));
         self.error.set(String::new());
-        self.other.set(String::new());
-        self.choice.set(
-            it.item
-                .default
-                .as_ref()
-                .and_then(|d| it.item.options.iter().position(|o| o == d))
-                .unwrap_or(if it.item.options.is_empty() {
-                    0
-                } else {
-                    usize::MAX
-                }),
-        );
-        self.answering.set(answer && answerable(it));
     }
 
     /// Enter on a row: a title or fact line opens or closes its item, a web link opens.
@@ -644,7 +604,8 @@ impl Queue {
                 if untracked(|| self.item.get()).as_ref() == Some(&id) {
                     self.close_item();
                 } else if let Some(it) = untracked(|| self.find(&id)) {
-                    self.open_item(&it, false);
+                    *self.want_card.lock().unwrap_or_else(|e| e.into_inner()) = answerable(&it);
+                    self.open_item(&it);
                 }
             }
             Part::Link(i) => {
@@ -682,38 +643,37 @@ impl Queue {
         self.error.set(text.to_string());
     }
 
-    fn send_answer(&self) {
-        let Some(it) = untracked(|| self.current()) else {
+    /// Sends the card's answer for the decision `id`.
+    fn send_answers(&self, id: &(String, String), answers: Answers) {
+        let Some(it) = untracked(|| self.find(id)) else {
             return;
         };
-        if !answerable(&it) || !untracked(|| self.answering.get()) {
+        if !answerable(&it) {
             return;
         }
-        let text = match answer_text(
-            &it.item.options,
-            untracked(|| self.choice.get()),
-            &untracked(|| self.other.get()),
-        ) {
-            Ok(text) => text,
-            Err(e) => {
-                self.error.set(e);
-                return;
-            }
-        };
+        let text = answers.into_values().next().unwrap_or_default();
+        if text.chars().count() > 4000 {
+            self.error.set(why("bad_answer"));
+            return;
+        }
         let msg = self
             .sessions
             .change(|s| (true, s.queue_answer(&it.hub_id, &it.item.id, &text)));
         if self.links.send(&it.hub_id, msg) {
             self.error.set(String::new());
-            self.answering.set(false);
+            self.card_focused.set(false);
+            self.forms
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(id);
             nav::focus_wrapped(self.wrap);
         } else {
             self.error.set("The hub isn't connected".to_string());
         }
     }
 
-    /// Leaves the answer form and closes its item.
-    fn leave_form(&self) {
+    /// Esc on the card: closes its item.
+    fn leave_card(&self) {
         self.close_item();
         nav::focus_wrapped(self.wrap);
     }
@@ -733,15 +693,10 @@ impl Queue {
         true
     }
 
-    /// The keys the list leaves to the tab (it takes the arrows, Page keys and Enter), and the
-    /// answer form's.
+    /// The keys the list leaves to the tab (it takes the arrows, Page keys and Enter). While the
+    /// card holds the keys, what it lets through is dropped here.
     pub fn key(&self, key: &KeyEvent) -> bool {
         if self.form_open() {
-            if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {
-                self.send_answer();
-            } else if key.modifiers.is_empty() && key.code == KeyCode::Esc {
-                self.leave_form();
-            }
             return true;
         }
         if !key.modifiers.is_empty() {
@@ -751,10 +706,6 @@ impl Queue {
             return false;
         };
         match key.code {
-            KeyCode::Char('a') if answerable(&it) => {
-                self.open_item(&it, true);
-                true
-            }
             KeyCode::Char('n') if can_start_there(&it) => {
                 let starter = self
                     .starter
@@ -775,7 +726,7 @@ impl Queue {
         }
     }
 
-    /// The review list with its answer form, or the empty line.
+    /// The review list with a decision's answer card, or the empty line.
     pub fn pane(&self) -> View {
         let this = self.clone();
         let width = state(56u16);
@@ -786,7 +737,6 @@ impl Queue {
                     &this.lists(),
                     this.item.get().as_ref(),
                     &this.error.get(),
-                    this.answering.get(),
                     usize::from(width.get()),
                     hubs::now_ms(),
                 )
@@ -829,14 +779,11 @@ impl Queue {
             });
         }
         let host = state(Some(this.clone()));
-        let form_options = derived({
+        let card_id = derived({
             let this = this.clone();
             move || {
-                if this.answering.get() {
-                    this.current().map(|it| it.item.options)
-                } else {
-                    None
-                }
+                let id = this.item.get()?;
+                this.find(&id).filter(answerable).map(|_| id)
             }
         });
         let list = move || {
@@ -879,74 +826,91 @@ impl Queue {
                     true => { list() },
                     false => { empty("Nothing to review", "R") },
                 },
-                match form_options.get() {
-                    Some(options) => { host.get().expect("the queue handle is set").answer_form(options.clone()) },
-                    None => { fragment(Vec::new()) },
+                each _, id in card_id.get().into_iter().collect::<Vec<_>>() key = id.clone() {
+                    { host.get().expect("the queue handle is set").card_view(&id) }
                 },
             }
         }
     }
 
-    /// The options as a group of radio rows, `Other` last, with a text field under it.
-    fn answer_form(&self, options: Vec<String>) -> View {
-        let choice = self.choice;
-        let other = self.other;
+    /// The answer card for the decision `id`, with its picks kept while the item closes.
+    fn card_view(&self, id: &(String, String)) -> View {
+        let grab = std::mem::take(&mut *self.want_card.lock().unwrap_or_else(|e| e.into_inner()));
+        let Some(it) = untracked(|| self.find(id)) else {
+            return fragment(Vec::new());
+        };
+        let question = Question {
+            question: it.item.title.clone(),
+            header: String::new(),
+            options: it
+                .item
+                .options
+                .iter()
+                .map(|label| QuestionOption {
+                    label: label.clone(),
+                    description: None,
+                    preview: None,
+                })
+                .collect(),
+            multi_select: false,
+            extra: Default::default(),
+        };
+        let form = self
+            .forms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| {
+                let mut form = AnswerForm::new(std::slice::from_ref(&question));
+                let default = it
+                    .item
+                    .default
+                    .as_ref()
+                    .and_then(|d| it.item.options.iter().position(|o| o == d));
+                if let Some(at) = default {
+                    form.pick_one(0, at);
+                }
+                form
+            });
+        let keep = {
+            let this = self.clone();
+            let id = id.clone();
+            Callback::new(move |form: AnswerForm| {
+                this.forms
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(id.clone(), form);
+            })
+        };
+        let send = {
+            let this = self.clone();
+            let id = id.clone();
+            Callback::new(move |answers: Answers| this.send_answers(&id, answers))
+        };
+        let escape = {
+            let this = self.clone();
+            Callback::new(move |()| this.leave_card())
+        };
         let error = self.error;
-        let with_options = !options.is_empty();
-        let n = options.len();
-        let mut rows = options;
-        rows.push("Other".to_string());
-        let show_text = derived(move || !with_options || choice.get() == n);
-        let radio = state(rows);
-        let wrapper = node_ref();
-        on_mount(move || {
-            if let (Some(doc), Some(node)) = (wrapper.document(), wrapper.node()) {
-                nav::focus_in(&doc, node);
-            }
-        });
-        let host = state(Some(self.clone()));
+        let focused = self.card_focused;
+        let asker = it.project_name.clone();
         view! {
             box {
-                ref: wrapper,
-                style: form_style(),
-                on_key_press: move |ev| {
-                    let this = host.get().expect("the queue handle is set");
-                    if ev.code == KeyCode::Esc {
-                        ev.prevent_default();
-                        ev.stop_propagation();
-                        this.leave_form();
-                    } else if ev.code == KeyCode::Char('s')
-                        && ev.modifiers.contains(KeyModifiers::CONTROL)
-                    {
-                        ev.prevent_default();
-                        ev.stop_propagation();
-                        this.send_answer();
-                    }
-                },
-                if with_options {
-                    RadioGroup { options: radio.get(), selected: choice },
-                },
-                if show_text.get() {
-                    TextInput {
-                        value: other,
-                        placeholder: "Your answer".to_string(),
-                        on_submit: move |()| host.get().expect("the queue handle is set").send_answer(),
-                    }
-                },
-                if !error.get().is_empty() {
-                    Label { text: error.get(), tone: LabelTone::Destructive }
-                },
-                box {
-                    style: hints_row(),
-                    Button {
-                        label: "Cancel".to_string(),
-                        variant: ButtonVariant::Secondary,
-                        on_press: move |_| host.get().expect("the queue handle is set").leave_form(),
-                    },
-                    Button {
-                        label: "Send".to_string(),
-                        on_press: move |_| host.get().expect("the queue handle is set").send_answer(),
-                    },
+                style: card_area(),
+                on_focus: move |_| focused.set(true),
+                on_blur: move |_| focused.set(false),
+                QuestionCard {
+                    form: form.clone(),
+                    on_change: keep.clone(),
+                    on_send: send.clone(),
+                    asker: asker.clone(),
+                    note: error.get(),
+                    note_error: true,
+                    grab: grab,
+                    max_rows: 14,
+                    escapable: true,
+                    on_escape: escape.clone(),
                 },
             }
         }
@@ -1015,18 +979,10 @@ fn area() -> Style {
     style
 }
 
-fn form_style() -> Style {
+fn card_area() -> Style {
     let mut style = Style::new();
-    style.flex_direction(FlexDirection::Column);
     style.flex_shrink(0.0);
-    style.padding(EdgeInsets::new(1, 0, 0, 2));
-    style
-}
-
-fn hints_row() -> Style {
-    let mut style = Style::new();
-    style.flex_direction(FlexDirection::Row);
-    style.gap(FlexGap::new(0, 2));
+    style.flex_direction(FlexDirection::Column);
     style
 }
 
@@ -1121,7 +1077,6 @@ mod tests {
             ),
             None,
             "",
-            false,
             56,
             0,
         );
@@ -1136,17 +1091,7 @@ mod tests {
                 Part::Facts
             ]
         );
-        assert!(
-            build_rows(
-                &lists(Vec::new(), Vec::new(), Vec::new()),
-                None,
-                "",
-                false,
-                56,
-                0
-            )
-            .is_empty()
-        );
+        assert!(build_rows(&lists(Vec::new(), Vec::new(), Vec::new()), None, "", 56, 0).is_empty());
     }
 
     #[test]
@@ -1157,7 +1102,6 @@ mod tests {
             &lists(vec![it.clone()], Vec::new(), Vec::new()),
             None,
             "",
-            false,
             80,
             0,
         );
@@ -1170,14 +1114,7 @@ mod tests {
             }
         );
         it.item.seen_ms = Some(1);
-        let rows = build_rows(
-            &lists(Vec::new(), vec![it], Vec::new()),
-            None,
-            "",
-            false,
-            80,
-            0,
-        );
+        let rows = build_rows(&lists(Vec::new(), vec![it], Vec::new()), None, "", 80, 0);
         assert!(matches!(
             rows[1].content,
             Content::Title { unseen: false, .. }
@@ -1195,7 +1132,6 @@ mod tests {
             &lists(vec![it.clone()], Vec::new(), Vec::new()),
             None,
             "",
-            false,
             80,
             180_000,
         );
@@ -1205,7 +1141,6 @@ mod tests {
             &lists(vec![it.clone()], Vec::new(), Vec::new()),
             None,
             "",
-            false,
             80,
             180_000,
         );
@@ -1217,7 +1152,6 @@ mod tests {
             &lists(Vec::new(), Vec::new(), vec![it]),
             None,
             "",
-            false,
             80,
             300_000,
         );
@@ -1243,7 +1177,6 @@ mod tests {
             &lists(vec![it], Vec::new(), Vec::new()),
             Some(&id),
             "",
-            false,
             24,
             0,
         );
@@ -1270,16 +1203,15 @@ mod tests {
     }
 
     #[test]
-    fn an_error_shows_under_the_open_item_unless_the_form_is_up() {
-        let it = item(QueueKind::Done);
-        let id = (it.hub_id.clone(), it.item.id.clone());
-        let has_error = |answering| {
-            build_rows(&lists(vec![it.clone()], Vec::new(), Vec::new()), Some(&id), "boom", answering, 56, 0)
+    fn an_error_shows_under_the_open_item_unless_its_card_is_up() {
+        let has_error = |it: ItemView| {
+            let id = (it.hub_id.clone(), it.item.id.clone());
+            build_rows(&lists(vec![it], Vec::new(), Vec::new()), Some(&id), "boom", 56, 0)
                 .iter()
                 .any(|r| matches!(&r.content, Content::Text { text, tone } if text == "boom" && *tone == LabelTone::Destructive))
         };
-        assert!(has_error(false));
-        assert!(!has_error(true));
+        assert!(has_error(item(QueueKind::Done)));
+        assert!(!has_error(item(QueueKind::Decision)));
     }
 
     #[test]
@@ -1342,20 +1274,5 @@ mod tests {
         it.pending = Some("answer");
         assert!(!answerable(&it));
         assert!(!answerable(&item(QueueKind::Problem)));
-    }
-
-    #[test]
-    fn the_answer_is_the_option_picked_or_the_other_text() {
-        let options = vec!["yes".to_string(), "no".to_string()];
-        assert_eq!(answer_text(&options, 1, "ignored"), Ok("no".to_string()));
-        assert_eq!(
-            answer_text(&options, 2, "  maybe "),
-            Ok("maybe".to_string())
-        );
-        assert!(answer_text(&options, usize::MAX, "x").is_err());
-        assert!(answer_text(&options, 2, " ").is_err());
-        assert_eq!(answer_text(&[], 0, " free "), Ok("free".to_string()));
-        assert_eq!(answer_text(&[], 0, ""), Err("Write an answer".to_string()));
-        assert!(answer_text(&[], 0, &"x".repeat(4001)).is_err());
     }
 }

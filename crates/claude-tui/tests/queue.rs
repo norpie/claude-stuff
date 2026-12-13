@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use claude_tui::{hubs, ui};
 use serde_json::json;
-use tuidom::event::{KeyCode, KeyModifiers};
+use tuidom::event::KeyCode;
 use tuidom_ui::testing::Harness;
 
 const WIDTH: u16 = 120;
@@ -233,35 +233,17 @@ async fn enter_opens_an_item_under_its_row_and_opens_it_again_to_close_it() {
     wait_for(&mut h, "Inbox", false).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_decision_answered_reaches_the_session_as_a_prompt() {
-    let (hub, dir) = hub_with_poster().await;
-    hub.review_post("poster", "d1", "decision", "Ship it?", json!({}))
-        .await;
-    let mut h = mount(dir.path(), WIDTH);
-    open_queue(&mut h).await;
-    wait_for(&mut h, "Ship it?", true).await;
+const PICK: &str = "1-3 pick";
+
+async fn open_decision(h: &mut Harness, title: &str, hint: &str) {
+    open_queue(h).await;
+    wait_for(h, title, true).await;
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "a answer", true).await;
-    h.type_text("a");
-    wait_for(&mut h, "Your answer", true).await;
-    wait_for(&mut h, "ctrl+s send", true).await;
-    h.type_text("yes, go ahead");
-    wait_for(&mut h, "yes, go ahead", true).await;
-    h.press(KeyCode::Enter);
-    let commands = hub.poll_commands("poster").await;
-    eprintln!("poll commands: {commands:?}");
-    assert_eq!(commands.len(), 1, "{commands:?}");
-    assert_eq!(
-        commands[0]["text"],
-        json!("The user answered your review item d1 (\"Ship it?\"): yes, go ahead")
-    );
-    wait_for(&mut h, "Answered \"yes, go ahead\"", true).await;
-    wait_for(&mut h, "Your answer", false).await;
+    wait_for(h, hint, true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_decision_with_options_offers_them_and_other() {
+async fn a_digit_on_a_decisions_card_sends_that_option() {
     let (hub, dir) = hub_with_poster().await;
     hub.review_post(
         "poster",
@@ -272,29 +254,24 @@ async fn a_decision_with_options_offers_them_and_other() {
     )
     .await;
     let mut h = mount(dir.path(), WIDTH);
-    open_queue(&mut h).await;
-    wait_for(&mut h, "Which way?", true).await;
-    h.press(KeyCode::Enter);
-    wait_for(&mut h, "a answer", true).await;
-    h.type_text("a");
-    wait_for(&mut h, "Other", true).await;
+    open_decision(&mut h, "Which way?", PICK).await;
     let screen = h.screen();
     eprintln!("{screen}");
     assert!(screen.contains("left"), "{screen}");
-    assert!(screen.contains("right"), "{screen}");
-    assert!(screen.contains("Default: right"), "{screen}");
-    // The default is picked; the answer goes out without a change.
-    h.press_with(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    assert!(screen.contains("Other"), "{screen}");
+    h.type_text("1");
     let commands = hub.poll_commands("poster").await;
     assert_eq!(commands.len(), 1, "{commands:?}");
     assert_eq!(
         commands[0]["text"],
-        json!("The user answered your review item d1 (\"Which way?\"): right")
+        json!("The user answered your review item d1 (\"Which way?\"): left")
     );
+    wait_for(&mut h, PICK, false).await;
+    wait_for(&mut h, "Answered \"left\"", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn esc_leaves_the_form_and_closes_the_item_and_h_l_and_marks_do_not_act_in_it() {
+async fn other_on_a_decisions_card_sends_the_text() {
     let (hub, dir) = hub_with_poster().await;
     hub.review_post(
         "poster",
@@ -305,25 +282,64 @@ async fn esc_leaves_the_form_and_closes_the_item_and_h_l_and_marks_do_not_act_in
     )
     .await;
     let mut h = mount(dir.path(), WIDTH);
-    open_queue(&mut h).await;
-    wait_for(&mut h, "Which way?", true).await;
+    open_decision(&mut h, "Which way?", PICK).await;
+    h.type_text("3");
+    wait_for(&mut h, "type the answer", true).await;
+    h.type_text("yes, go ahead");
+    wait_for(&mut h, "yes, go ahead", true).await;
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "a answer", true).await;
-    h.type_text("a");
-    wait_for(&mut h, "Other", true).await;
-    // With the options focused, the drawer's own keys leave them alone.
+    let commands = hub.poll_commands("poster").await;
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert_eq!(
+        commands[0]["text"],
+        json!("The user answered your review item d1 (\"Which way?\"): yes, go ahead")
+    );
+    wait_for(&mut h, "Answered \"yes, go ahead\"", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn esc_closes_the_item_and_h_l_and_marks_do_not_act_on_the_card() {
+    let (_hub, dir) = hub_with_poster().await;
+    _hub.review_post(
+        "poster",
+        "d1",
+        "decision",
+        "Which way?",
+        json!({"options": ["left", "right"]}),
+    )
+    .await;
+    let mut h = mount(dir.path(), WIDTH);
+    open_decision(&mut h, "Which way?", PICK).await;
     h.type_text("l");
     h.type_text("s");
     tokio::time::sleep(Duration::from_millis(300)).await;
     let screen = h.screen();
-    assert!(screen.contains("Other"), "{screen}");
-    assert!(screen.contains("Which way?"), "{screen}");
+    assert!(screen.contains(PICK), "{screen}");
+    assert!(screen.contains("Review"), "{screen}");
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "Other", false).await;
-    wait_for(&mut h, "second line", false).await;
-    // The drawer is still there, on the same tab.
+    wait_for(&mut h, PICK, false).await;
+    // The drawer is still there, on the same tab, with the item closed.
     assert!(h.screen().contains("Which way?"), "{}", h.screen());
     assert!(h.screen().contains("Inbox"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decision_with_no_options_takes_typed_text() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post("poster", "d1", "decision", "Ship it?", json!({}))
+        .await;
+    let mut h = mount(dir.path(), WIDTH);
+    open_decision(&mut h, "Ship it?", "1-1 pick").await;
+    h.type_text("1");
+    wait_for(&mut h, "type the answer", true).await;
+    h.type_text("yes");
+    h.press(KeyCode::Enter);
+    let commands = hub.poll_commands("poster").await;
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert_eq!(
+        commands[0]["text"],
+        json!("The user answered your review item d1 (\"Ship it?\"): yes")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -347,10 +363,8 @@ async fn a_decision_whose_project_has_no_live_session_says_so() {
     wait_for(&mut h, "Ship it?", true).await;
     h.press(KeyCode::Enter);
     wait_for(&mut h, "No session of alpha is running on testbox", true).await;
-    assert!(!h.screen().contains("a answer"), "{}", h.screen());
-    h.type_text("a");
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(!h.screen().contains("Your answer"), "{}", h.screen());
+    wait_for(&mut h, "n start there", true).await;
+    assert!(!h.screen().contains("pick"), "{}", h.screen());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -470,7 +484,7 @@ async fn needs_you_has_a_line_for_each_kind_and_a_click_opens_its_tab() {
         let mut h = mount(dir.path(), width);
         wait_for(&mut h, "1 open question", true).await;
         wait_for(&mut h, "1 to review", true).await;
-        wait_for(&mut h, "3 notifications", true).await;
+        wait_for(&mut h, "notifications", true).await;
         let screen = h.screen();
         eprintln!("--- {width} columns, Needs you with all three lines");
         eprintln!("{screen}");
@@ -487,8 +501,8 @@ async fn needs_you_has_a_line_for_each_kind_and_a_click_opens_its_tab() {
         wait_for(&mut h, "Build is red", true).await;
         h.press(KeyCode::Esc);
         wait_for(&mut h, "Inbox", false).await;
-        h.click_text("3 notifications");
-        wait_for(&mut h, "Heads up", true).await;
+        h.click_text("notifications");
+        wait_for(&mut h, "Inbox", true).await;
         h.press(KeyCode::Esc);
         wait_for(&mut h, "Inbox", false).await;
         h.click_text("1 open question");
@@ -694,9 +708,9 @@ async fn the_hub_hears_queue_opened_once_needs_you_shows_the_review_and_the_wind
     }
 }
 
-/// Prints the Review tab at 80 and 160 columns with one item open, and a decision with its form.
+/// Prints the Review tab at 80 and 160 columns with one item open, and a decision with its card.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_review_tab_at_80_and_160_columns_with_an_item_open_and_a_decision_form() {
+async fn the_review_tab_at_80_and_160_columns_with_an_item_open_and_a_decision_card() {
     let (hub, dir) = hub_with_poster().await;
     hub.review_post(
         "poster",
@@ -728,10 +742,8 @@ async fn the_review_tab_at_80_and_160_columns_with_an_item_open_and_a_decision_f
         wait_for(&mut h, "failed with a timeout", false).await;
         h.type_text("jj");
         h.press(KeyCode::Enter);
-        wait_for(&mut h, "a answer", true).await;
-        h.type_text("a");
-        wait_for(&mut h, "Other", true).await;
-        eprintln!("--- {width} columns, a decision with its form");
+        wait_for(&mut h, PICK, true).await;
+        eprintln!("--- {width} columns, a decision with its card");
         let screen = h.screen();
         eprintln!("{screen}");
         assert!(

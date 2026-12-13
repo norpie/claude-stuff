@@ -280,7 +280,7 @@ pub const KEYS: &[KeyDef] = &[
     place(
         "Review queue",
         "enter",
-        "open or close the item, or open a link",
+        "open or close the item (a decision takes digits, enter sends, esc closes), or open a link",
     ),
     place(
         "Review queue",
@@ -288,11 +288,6 @@ pub const KEYS: &[KeyDef] = &[
         "mark seen, or send to the back (on any row of the item)",
     ),
     place("Review queue", "d", "mark an open action done"),
-    place(
-        "Review queue",
-        "a",
-        "answer a decision (ctrl+s sends, esc leaves the form)",
-    ),
     place(
         "Review queue",
         "n",
