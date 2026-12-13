@@ -133,3 +133,8 @@ Builder: a `coder` builds steps 1–5 (code across several files); I review each
 - 12:59 Step 1 done (b584cbc): claude-tui tests 379/379, lint clean. Away means the session's own
   `info.connected` is false (a session of a down hub is stale, not away). Test helpers in `inbox_ui.rs` and
   `side_ui.rs` gained the new fields.
+- 13:32 Step 2 done (7f2ed1f): claude-tui tests 389/389, lint clean. Choices for the 26 cells: up to 3 agent
+  lines per session then `+N agent(s)`; the question count kept whole on a detail line, the text before it cut;
+  the teaser shows 3 items (the app 5), each 3 lines (meta, title, first body line). `tests/queue.rs`'s teaser
+  test now posts 5 items. The sessions count comes from `Board::rows()`. Start rows don't open anything (the
+  start screen is stage 4's). Fixed in step 3: the teaser cuts the project name first so ` · updated` stays.
