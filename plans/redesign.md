@@ -30,11 +30,11 @@ element; an open question is answered in a modal opened with Enter or `a` on its
 
 Stages 2–6 are drafted; their order, files and split are settled from stage 1's study and the user's look.
 
-1. **Design study and prototype** (look point). Brief `briefs/redesign-study.md`.
-   - [ ] survey: every view, flow and key today, with its scope (global, view, focused element)
-   - [ ] the design: layout, overlays, the global key map, the palette's contents, answering in place, the
+1. **Design study and prototype** (look point; built 17:57). Brief `briefs/redesign-study.md`.
+   - [x] survey: every view, flow and key today, with its scope (global, view, focused element)
+   - [x] the design: layout, overlays, the global key map, the palette's contents, answering in place, the
      style sheet (colours, borders, spacing, headings), the `lockview` slot
-   - [ ] a prototype the user runs with one command on fake data, plus text renders at 80 and 160 columns
+   - [x] a prototype the user runs with one command on fake data, plus text renders at 80 and 160 columns
    - [ ] the user's look
 2. **Global keys and the palette.** A key layer with global, view and element scopes; the palette.
 3. **Answering in place.** The open question's options in the transcript take the keys; the modal goes.
@@ -47,3 +47,9 @@ Stages 2–6 are drafted; their order, files and split are settled from stage 1'
 ## Log
 
 - 2026-12-13 16:43 Planned after `parity` closed; the user's decisions 2–6 from four questions. Stage 1 started.
+- 2026-12-13 18:01 Stage 1 landed (360e1b3): `docs/tui-design.md`, a prototype run with
+  `nix develop -c cargo run -p claude-tui --example redesign` (canned data; `crates/claude-tui/examples/redesign/`),
+  44 renders in `briefs/redesign-study-renders/`. No tuidom change needed. tuidom faults for stage 2: `display: none`
+  on a view switch panics in taffy ("invalid SlotMap key used"; the prototype sizes the box 0×0); `on_mount`
+  doesn't fire inside a reactive block. Proposed order: 2, then 3–5 in parallel (5's Review tab after 3), then 6.
+  Waits on the user's look.

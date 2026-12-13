@@ -1,10 +1,9 @@
-# Status (2026-12-13 16:43)
+# Status (2026-12-13 18:01)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- `redesign` stage 1, design study and prototype: worker, from 16:47 (`briefs/redesign-study.md`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked; 40–42 landed, 41 and 42 not deployed (`plans/polish.md`).
 
@@ -18,7 +17,7 @@
 
 ## Milestones
 
-- `redesign` one integrated TUI: active; stage 1, the study, ends at a look point (`plans/redesign.md`)
+- `redesign` one integrated TUI: active; stage 1 built, waits on your look at the prototype (`plans/redesign.md`)
 - `locks` one lock for the whole machine: active; its exit is met, the week's count is left (`plans/locks.md`)
 - `land` the same landing steps in every repo: active; only ky-legal's `scripts/up` run is left, after 01:18 on 12-12 (`plans/land.md`)
 - `polish` the app, TUI, notifications and usage window from use: active; items 1–42 done, the list empty until your next ones (`plans/polish.md`)
