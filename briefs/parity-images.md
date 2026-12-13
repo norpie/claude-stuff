@@ -8,7 +8,8 @@ same time: stage 5 (`usage_ui.rs`, `usage_text.rs`) and stage 7 (`crates/claude-
 
 ## Where it stands
 
-tuidom already draws images (no tuidom change needed, see Findings). Steps 1–4 done (`e5d68e4`, `90c275f`, `3210491`, `7683692`, `afe793d`); step 5 (fixes from the step 4 review) next.
+tuidom already draws images (no tuidom change needed, see Findings). All five steps done (`e5d68e4`, `90c275f`, `3210491`, `7683692`, `afe793d`, `a954ffd`); `workflow-land --check`
+next, then the report. Open: nothing seen by eye in a real terminal (see Findings, "Not seen").
 
 ## The symptom
 
@@ -149,6 +150,11 @@ the raw `[Image: …]` lines; `clipboard_image` blocks the UI thread with no tim
    it; a command row shows no `[Image:` text; a clipboard script that sleeps 5 s fails within ~2 s. Check: lint,
    full workspace tests.
 
+Notes on step 5 (`a954ffd`): workspace tests 1337/1337, lint clean. `images::first_line_is_image_path` gates the
+menu; `images::command_text` gives command rows ` · N images`; the clipboard read polls `try_wait` and kills the
+child after 2 s (with `CLAUDE_TUI_CLIPBOARD_IMAGE` that child is `sh`, so a grandchild may outlive it; `wl-paste`
+and `xclip` are run directly).
+
 Who builds: a `coder`, resumed for each step, since each step writes code; I review each diff and run the
 checks.
 
@@ -167,3 +173,10 @@ checks.
   tuidom decides kitty graphics inside tmux by the attached terminal's name, and placeholders only for kitty or
   Ghostty, so for this setup `Auto` should resolve to sixel (drawn by tmux, which reports it in its DA1). Not seen
   by eye yet.
+- **Not seen** (15:50): no run in a real terminal. Sixel inside tmux in the user's alacritty-graphics, the inline
+  image's size (12 rows, width by aspect, capped at the pane) and its card background, and the real `wl-paste`
+  Ctrl-V were not seen by eye; the tests check an `image` node in the document and use a clipboard script. A look
+  in the user's terminal is the remaining check: `CLAUDE_TUI_IMAGES=chip` forces chips if inline misbehaves.
+- **Path attach and the clipboard, both**: a path line covers a file dropped or pasted into the terminal (it
+  arrives as typed text, since tuidom has no paste event); Ctrl-V covers a screenshot on the clipboard, which no
+  terminal can paste as text.
