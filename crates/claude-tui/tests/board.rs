@@ -160,9 +160,10 @@ async fn a_stopped_hub_shows_unreachable_while_the_other_stays_live() {
     wait_for(&mut h, "mars connected", true).await;
 
     one.handle.stop().await;
-    wait_for(&mut h, "mars unreachable since", true).await;
+    wait_for(&mut h, "mars unreachable", true).await;
     // The first error is short; later retries bring a long one, which must not push the list down.
-    wait_for(&mut h, "the hub closed", false).await;
+    wait_for(&mut h, "the hub", false).await;
+    wait_for(&mut h, "since ", true).await;
     let screen = h.screen();
     assert!(screen.contains("jupiter connected"), "{screen}");
     let stale = screen.lines().find(|l| l.contains("main")).unwrap();
@@ -755,8 +756,9 @@ async fn sessions_of_an_unreachable_hub_come_after_the_reachable_ones() {
     );
 
     one.handle.stop().await;
-    wait_for(&mut h, "mars unreachable since", true).await;
-    wait_for(&mut h, "the hub closed", false).await;
+    wait_for(&mut h, "mars unreachable", true).await;
+    wait_for(&mut h, "the hub", false).await;
+    wait_for(&mut h, "since ", true).await;
     let screen = h.screen();
     assert!(
         line_of(&screen, "dev") < line_of(&screen, "main"),

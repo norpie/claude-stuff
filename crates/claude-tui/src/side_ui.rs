@@ -548,15 +548,16 @@ pub fn teaser_of(queue: &claude_transcript::queue::QueueView, now_ms: u64) -> Te
     }
 }
 
-/// A hub's text in two lines: before the first ` via ` or ` ·`, and after it. A text with neither
-/// is one line and an empty second.
+/// A hub's text in two lines: split at the first ` via ` (dropped) or at the space before ` since `
+/// (kept, so the time stays whole in the second line). A text with neither is one line and an
+/// empty second.
 pub fn hub_lines(text: &str) -> (String, String) {
-    let at = [" via ", " · "]
+    let at = [(" via ", 5), (" since ", 1)]
         .iter()
-        .filter_map(|sep| text.find(sep).map(|i| (i, sep.len())))
+        .filter_map(|(sep, skip)| text.find(sep).map(|i| (i, *skip)))
         .min_by_key(|(i, _)| *i);
     match at {
-        Some((i, len)) => (text[..i].to_string(), text[i + len..].to_string()),
+        Some((i, skip)) => (text[..i].to_string(), text[i + skip..].to_string()),
         None => (text.to_string(), String::new()),
     }
 }
@@ -1289,8 +1290,8 @@ mod tests {
         assert_eq!(
             hub_lines("mars unreachable since 14:04 · the hub closed the connection"),
             (
-                "mars unreachable since 14:04".to_string(),
-                "the hub closed the connection".to_string()
+                "mars unreachable".to_string(),
+                "since 14:04 · the hub closed the connection".to_string()
             )
         );
         assert_eq!(
@@ -1298,8 +1299,8 @@ mod tests {
             ("mars connecting".to_string(), String::new())
         );
         assert_eq!(
-            hub_lines("a · b via c"),
-            ("a".to_string(), "b via c".to_string())
+            hub_lines("a via b since c"),
+            ("a".to_string(), "b since c".to_string())
         );
     }
 
@@ -1307,11 +1308,14 @@ mod tests {
     fn hub_cut_keeps_each_line_to_the_room_after_the_tag() {
         let long = format!("mars unreachable since 14:04 · {}", "x".repeat(80));
         let (first, second) = hub_cut(&long, None);
-        assert_eq!(first, "mars unreachable since 14…");
+        assert_eq!(first, "mars unreachable");
         assert_eq!(second.chars().count(), INNER);
+        assert!(second.starts_with("since 14:04 · x"), "{second}");
         assert!(second.ends_with('…'));
+        let (_, second) = hub_cut("mars unreachable since 12 Dec 14:04 · gone", None);
+        assert_eq!(second, "since 12 Dec 14:04 · gone");
         let (first, second) = hub_cut(&long, Some(2));
-        assert_eq!(first.chars().count(), INNER - 3);
+        assert_eq!(first, "mars unreachable");
         assert_eq!(second.chars().count(), INNER - 3);
         let (first, second) = hub_cut("mars connecting", Some(1));
         assert_eq!((first.as_str(), second.as_str()), ("mars connecting", ""));
