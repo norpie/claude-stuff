@@ -89,3 +89,39 @@ aged stuck 30
 reports stuck 'working, no transcript write for 30 min' "an agent working with no write for 20 minutes is reported"
 aged stuck 5
 silent stuck "an agent working with a recent write isn't"
+
+export XDG_RUNTIME_DIR=$tmp/run
+locks=$XDG_RUNTIME_DIR/workflow-locks
+mkdir -p "$locks"
+sleep 600 &
+holder=$!
+trap 'kill "$holder" 2>/dev/null || true; rm -rf "${tmp:?}"' EXIT
+stat=$(<"/proc/$holder/stat")
+stat=${stat##*) }
+# shellcheck disable=SC2086
+set -- $stat
+ticks=${20}
+hold() { # <file> <pid> <ticks> <minutes ago> <options and command>
+    printf '%s\n' "$2" "$3" "repo (worktree w)" "a session" "$(date -d "$4 minutes ago" '+%F %T')" "$5" >"$locks/$1"
+}
+lock_report() { (cd "$repo" && "$checkin" 2>&1 | grep '^lock:' || true); }
+hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 25 "--quiet --need=gpu python bench.py "
+hold "machine.lock.$holder.holder" "$holder" "$ticks" 25 "--quiet --need=gpu python bench.py "
+[[ $(lock_report | grep -c "held 25 min by repo (worktree w), session \"a session\", pid $holder: --quiet") == 1 ]] ||
+    fail "a quiet hold past 10 minutes is reported once per process, got: $(lock_report)"
+ok "a quiet hold past 10 minutes is reported once per process"
+rm -f "$locks"/*.holder
+hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 5 "--quiet --need=gpu python bench.py "
+[[ -z $(lock_report) ]] || fail "a quiet hold of 5 minutes isn't reported, got: $(lock_report)"
+ok "a quiet hold of 5 minutes isn't reported"
+hold "machine.lock.$holder.holder" "$holder" "$ticks" 20 "--build cargo build "
+[[ -z $(lock_report) ]] || fail "a build hold of 20 minutes isn't reported, got: $(lock_report)"
+ok "a build hold of 20 minutes isn't reported"
+hold "machine.lock.$holder.holder" "$holder" "$ticks" 40 "--build cargo build "
+lock_report | grep -q "held 40 min.*--build" || fail "a build hold past 30 minutes is reported, got: $(lock_report)"
+ok "a build hold past 30 minutes is reported"
+rm -f "$locks"/*.holder
+hold "machine.lock.$holder.holder" "$holder" "$((ticks + 1))" 60 "--quiet python bench.py "
+hold "machine.gate.$holder.holder" "$holder" "$ticks" 60 "--quiet python bench.py "
+[[ -z $(lock_report) ]] || fail "a dead holder's record and a waiter aren't reported, got: $(lock_report)"
+ok "a dead holder's record and a waiter aren't reported"

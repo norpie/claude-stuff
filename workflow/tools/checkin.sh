@@ -5,9 +5,9 @@
 #
 # Checks: files two worktrees both changed; low free disk; agents started from this repo's sessions in the last
 # day that may be stuck (working with no transcript write for 20 minutes) or waiting on their own background work
-# past 45 minutes; and, only when something can be cleared, which worktrees and `worktree-*` branches are already
-# in main. Branches named in .claude/parked-branches.txt (one per line, `#` comments) are skipped there. It only
-# reports.
+# past 45 minutes; `workflow-lock` holds, in any repo, past 10 minutes (30 for `--build`); and, only when something
+# can be cleared, which worktrees and `worktree-*` branches are already in main. Branches named in
+# .claude/parked-branches.txt (one per line, `#` comments) are skipped there. It only reports.
 set -euo pipefail
 main=$(dirname -- "$(git rev-parse --path-format=absolute --git-common-dir)")
 out=()
@@ -63,6 +63,29 @@ while IFS= read -r log; do
         ((idle < 20)) || say "agent: $what working, no transcript write for ${idle} min"
     fi
 done < <(find "$projects" -path '*/subagents/*.jsonl' -mmin -1440 2>/dev/null)
+
+# workflow-lock's holder records (pid, start ticks, repo, session, start time, options and command). A run that hangs
+# while its agent waits on it writes nothing, so only the length of the hold shows it; every repo's holds are listed,
+# since one hang blocks all the others.
+start_ticks() {
+    local stat
+    { stat=$(<"/proc/$1/stat"); } 2>/dev/null || return 1
+    stat=${stat##*) }
+    # shellcheck disable=SC2086
+    set -- $stat
+    echo "${20}"
+}
+declare -A seen_hold=()
+for file in "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/workflow-locks/*.lock.*.holder; do
+    { mapfile -t f <"$file"; } 2>/dev/null || continue
+    ((${#f[@]} >= 6)) && [[ -z ${seen_hold[${f[0]}]-} ]] || continue
+    [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] || continue
+    seen_hold[${f[0]}]=1
+    held=$(((now - $(date -d "${f[4]}" +%s)) / 60))
+    limit=10
+    [[ ${f[5]} != --build\ * ]] || limit=30
+    ((held < limit)) || say "lock: held ${held} min by ${f[2]}, session \"${f[3]}\", pid ${f[0]}: ${f[5]:0:160}"
+done
 
 free_gb=$(df -BG --output=avail "$main" | tail -1 | tr -dc '0-9')
 ((free_gb >= 30)) || say "disk: ${free_gb} GB free"
