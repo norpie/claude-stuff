@@ -8,7 +8,7 @@ same time: stage 5 (`usage_ui.rs`, `usage_text.rs`) and stage 7 (`crates/claude-
 
 ## Where it stands
 
-tuidom already draws images (no tuidom change needed, see Findings). Steps 1–2 done (`e5d68e4`, `90c275f`, `3210491`); step 3 next.
+tuidom already draws images (no tuidom change needed, see Findings). Steps 1–3 done (`e5d68e4`, `90c275f`, `3210491`, `7683692`); step 4 next, with a timing check of two slow tests.
 
 ## The symptom
 
@@ -123,6 +123,14 @@ Notes on step 2 (`3210491`, with the `percent_decode` fix `90c275f`): crate test
 `render::item_laid`/`call_laid` return `Laid { lines, images }`; `item_lines`/`call_lines` stay as Chip-mode
 wrappers so old callers are unchanged. `RowImage.at` indexes the finished lines (after card fill rows). A
 prompt of images alone may keep one blank text row; to look at in step 4.
+
+Notes on step 3 (`7683692`): 5 tests in `tests/images.rs` pass (chips headless with `PNG 4×2 · 75 B`, an
+`image` node with sixel declared, `v` and a click run the opener with the bytes, `not_found` chip and toast).
+Items without images keep the old per-line view (`plain_item`). Toasts carry the messages. The `ui.rs` edit is the
+one help line for `v`. Crate run 469/470: one test timed out at 120 s in each of two runs, a different one each
+time (`look::the_place_stays_whole_with_the_box_focused`, `git::the_selection_stays_in_view_while_pages_come_in`),
+load average 67; both pass alone (77 s, 38 s). Not yet compared with the parent commit: asked of the coder
+before step 4. The test hub keeps prompt images in `<dir>/state/images`.
 
 Who builds: a `coder`, resumed for each step, since each step writes code; I review each diff and run the
 checks.
