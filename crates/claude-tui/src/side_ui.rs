@@ -548,6 +548,46 @@ pub fn teaser_of(queue: &claude_transcript::queue::QueueView, now_ms: u64) -> Te
     }
 }
 
+/// A hub's text in two lines: before the first ` via ` or ` ·`, and after it. A text with neither
+/// is one line and an empty second.
+pub fn hub_lines(text: &str) -> (String, String) {
+    let at = [" via ", " · "]
+        .iter()
+        .filter_map(|sep| text.find(sep).map(|i| (i, sep.len())))
+        .min_by_key(|(i, _)| *i);
+    match at {
+        Some((i, len)) => (text[..i].to_string(), text[i + len..].to_string()),
+        None => (text.to_string(), String::new()),
+    }
+}
+
+/// One hub in the column: its machine's tag, and the two lines of `hub_lines` cut to the room
+/// after the tag (the second under the first).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HubLine {
+    pub tag: Option<Tag>,
+    pub first: String,
+    /// The padding that lines the second line up under the first, and the second line.
+    pub under: Option<(String, String)>,
+    pub tone: LabelTone,
+}
+
+/// The two lines of `text` cut with `…` to what is left of the column after a tag of `tag_width`
+/// cells and its space. The second is empty when `text` has none.
+pub fn hub_cut(text: &str, tag_width: Option<usize>) -> (String, String) {
+    let room = INNER.saturating_sub(tag_width.map_or(0, |w| w + 1)).max(1);
+    let (first, second) = hub_lines(text);
+    let cut = |s: &str| cell(s, room).trim_end().to_string();
+    (
+        cut(&first),
+        if second.is_empty() {
+            second
+        } else {
+            cut(&second)
+        },
+    )
+}
+
 /// A start row's text after its mark: the folder cut to what the word leaves, and the word.
 pub fn start_text(folder: &str, word: StartWord) -> (String, String) {
     let word = format!("  {}", word.text());
@@ -792,8 +832,8 @@ impl Side {
                     .map(|(_, hub)| {
                         (
                             hub.machine.clone(),
-                            Fact::new(hub_text(&hub.machine, &hub.status, &tz))
-                                .tone(hub_tone(&hub.status)),
+                            hub_text(&hub.machine, &hub.status, &tz),
+                            hub_tone(&hub.status),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -801,7 +841,18 @@ impl Side {
             hubs.sort_by(|a, b| a.0.cmp(&b.0));
             let tags = board.read(tags_of);
             hubs.into_iter()
-                .map(|(machine, fact)| (tags.get(&machine).cloned(), fact))
+                .map(|(machine, text, tone)| {
+                    let tag = tags.get(&machine).cloned();
+                    let tag_width = tag.as_ref().map(|t| t.text.chars().count());
+                    let (first, second) = hub_cut(&text, tag_width);
+                    let pad = " ".repeat(tag_width.map_or(0, |w| w + 1));
+                    HubLine {
+                        tag,
+                        first,
+                        under: (!second.is_empty()).then_some((pad, second)),
+                        tone,
+                    }
+                })
                 .collect::<Vec<_>>()
         });
         let counts = {
@@ -851,7 +902,7 @@ impl Side {
                     let label = cell(&heading_text(&project, count, folded), INNER - 1);
                     view! {
                         box {
-                            style: row_box(),
+                            style: hub_row(),
                             on_click: move |_| click.call(i),
                             text(label.trim_end().to_string()) { style: bold() },
                         }
@@ -862,7 +913,7 @@ impl Side {
                     let failed = word.failed();
                     view! {
                         box {
-                            style: row_box(),
+                            style: hub_row(),
                             text("  "),
                             if failed {
                                 text("●") { style: colored("--destructive") },
@@ -879,7 +930,7 @@ impl Side {
                     let label = cell(&gone_heading_text(count, folded), INNER - 1);
                     view! {
                         box {
-                            style: row_box(),
+                            style: hub_row(),
                             on_click: move |_| click.call(i),
                             text(label.trim_end().to_string()) { style: bold() },
                         }
@@ -891,7 +942,7 @@ impl Side {
                     let (text, count) = detail_text(&text, questions, INNER - 1 - 4);
                     view! {
                         box {
-                            style: row_box(),
+                            style: hub_row(),
                             on_click: move |_| click.call(i),
                             text("    "),
                             text(text) { style: muted() },
@@ -904,7 +955,7 @@ impl Side {
                     let (busy, waiting) = (agent.busy, agent.waiting);
                     view! {
                         box {
-                            style: row_box(),
+                            style: hub_row(),
                             on_click: move |_| click.call(i),
                             text("    "),
                             if busy {
@@ -923,7 +974,7 @@ impl Side {
                 Some(Entry::MoreAgents { count, .. }) => {
                     view! {
                         box {
-                            style: row_box(),
+                            style: hub_row(),
                             on_click: move |_| click.call(i),
                             text(more_agents_text(count)) { style: muted() },
                         }
@@ -941,7 +992,7 @@ impl Side {
                     }
                     view! {
                         box {
-                            style: row_box(),
+                            style: hub_row(),
                             on_click: move |_| click.call(i),
                             text("  "),
                             match mark {
@@ -1025,13 +1076,23 @@ impl Side {
                     each _, line in counts.get() key = line.iter().map(|f| f.text.clone()).collect::<Vec<_>>().join("|") {
                         FactLine { facts: line.clone(), style: wrapping() }
                     },
-                    each i, hub in hub_facts.get() key = format!("{i}:{}", hub.1.text) {
+                    each i, hub in hub_facts.get() key = format!("{i}:{}:{:?}", hub.first, hub.under) {
                         box {
-                            style: hub_row(),
-                            if let Some(tag) = hub.0.clone() {
-                                text(format!("{} ", tag.text)) { style: colored(tag.colour) },
+                            style: group_style(),
+                            box {
+                                style: hub_row(),
+                                if let Some(tag) = hub.tag.clone() {
+                                    text(format!("{} ", tag.text)) { style: colored(tag.colour) },
+                                },
+                                Label { text: hub.first.clone(), tone: hub.tone },
                             },
-                            FactLine { facts: vec![hub.1.clone()], style: wrapping() },
+                            if let Some((pad, second)) = hub.under.clone() {
+                                box {
+                                    style: hub_row(),
+                                    text(pad.clone()),
+                                    text(second.clone()) { style: muted() },
+                                },
+                            },
                         }
                     },
                 },
@@ -1069,14 +1130,14 @@ impl Side {
                         style: group_style(),
                         if is_quiet.get() {
                             box {
-                                style: row_box(),
+                                style: hub_row(),
                                 on_click: move |_| clicked.set(Some(Click::Queue)),
                                 text(head.get()) { style: muted() },
                             }
                         },
                         if !is_quiet.get() {
                             box {
-                                style: row_box(),
+                                style: hub_row(),
                                 on_click: move |_| clicked.set(Some(Click::Queue)),
                                 text("To review") { style: bold() },
                                 text(format!("  {}", head.get())) { style: muted() },
@@ -1087,7 +1148,7 @@ impl Side {
                                 style: group_style(),
                                 on_click: move |_| clicked.set(Some(Click::Item(at))),
                                 box {
-                                    style: row_box(),
+                                    style: hub_row(),
                                     Label { text: item.kind.clone(), tone: item.tone },
                                     text(item.meta.clone()) { style: muted() },
                                 },
@@ -1099,7 +1160,7 @@ impl Side {
                         },
                         if has_more.get() {
                             box {
-                                style: row_box(),
+                                style: hub_row(),
                                 on_click: move |_| clicked.set(Some(Click::Queue)),
                                 text(more.get()) { style: muted() },
                             }
@@ -1215,6 +1276,46 @@ fn column_style() -> Style {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hub_lines_split_at_the_first_separator() {
+        assert_eq!(
+            hub_lines("jupiter connected via 127.0.0.1:7777"),
+            (
+                "jupiter connected".to_string(),
+                "127.0.0.1:7777".to_string()
+            )
+        );
+        assert_eq!(
+            hub_lines("mars unreachable since 14:04 · the hub closed the connection"),
+            (
+                "mars unreachable since 14:04".to_string(),
+                "the hub closed the connection".to_string()
+            )
+        );
+        assert_eq!(
+            hub_lines("mars connecting"),
+            ("mars connecting".to_string(), String::new())
+        );
+        assert_eq!(
+            hub_lines("a · b via c"),
+            ("a".to_string(), "b via c".to_string())
+        );
+    }
+
+    #[test]
+    fn hub_cut_keeps_each_line_to_the_room_after_the_tag() {
+        let long = format!("mars unreachable since 14:04 · {}", "x".repeat(80));
+        let (first, second) = hub_cut(&long, None);
+        assert_eq!(first, "mars unreachable since 14…");
+        assert_eq!(second.chars().count(), INNER);
+        assert!(second.ends_with('…'));
+        let (first, second) = hub_cut(&long, Some(2));
+        assert_eq!(first.chars().count(), INNER - 3);
+        assert_eq!(second.chars().count(), INNER - 3);
+        let (first, second) = hub_cut("mars connecting", Some(1));
+        assert_eq!((first.as_str(), second.as_str()), ("mars connecting", ""));
+    }
 
     fn row(hub: &str, id: &str, project: &str, state: State) -> SessionRow {
         SessionRow {

@@ -161,6 +161,8 @@ async fn a_stopped_hub_shows_unreachable_while_the_other_stays_live() {
 
     one.handle.stop().await;
     wait_for(&mut h, "mars unreachable since", true).await;
+    // The first error is short; later retries bring a long one, which must not push the list down.
+    wait_for(&mut h, "the hub closed", false).await;
     let screen = h.screen();
     assert!(screen.contains("jupiter connected"), "{screen}");
     let stale = screen.lines().find(|l| l.contains("main")).unwrap();
@@ -754,6 +756,7 @@ async fn sessions_of_an_unreachable_hub_come_after_the_reachable_ones() {
 
     one.handle.stop().await;
     wait_for(&mut h, "mars unreachable since", true).await;
+    wait_for(&mut h, "the hub closed", false).await;
     let screen = h.screen();
     assert!(
         line_of(&screen, "dev") < line_of(&screen, "main"),
@@ -777,7 +780,7 @@ async fn a_start_that_failed_stays_on_the_board_with_its_word() {
     h.press(KeyCode::Tab);
     h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "failed: no_hello", true).await;
+    wait_for(&mut h, "No word from the session yet", true).await;
     h.press(KeyCode::Esc);
     h.press(KeyCode::Esc);
     wait_for(&mut h, "no word yet", true).await;

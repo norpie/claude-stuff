@@ -1019,7 +1019,7 @@ async fn an_open_agent_puts_its_word_in_the_head_in_place_of_the_sessions() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_left_columns_hub_line_says_where_it_is_connected() {
     let (hub, _dir, mut h) = board_with_session().await;
-    wait_for(&mut h, "connected via", true).await;
+    wait_for(&mut h, "127.0.0.1", true).await;
     hub.handle.stop().await;
 }
 
