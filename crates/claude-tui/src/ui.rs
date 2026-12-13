@@ -22,10 +22,12 @@ use crate::git_ui::{self, GitScreen};
 use crate::hubs::{self, Links};
 use crate::hubs_ui::HubsScreen;
 use crate::inbox_ui::{Inbox, questions_text};
+use crate::keys::{self, Action, App};
 use crate::notices_ui::NoticesScreen;
+use crate::overlay::{FullView, Layers, Overlay, Tab};
 use crate::projects_ui::Projects;
 use crate::queue_ui::{Queue, review_text};
-use crate::session_ui::{Pane, Session};
+use crate::session_ui::Session;
 use crate::side_ui::Side;
 use crate::start_ui::Starter;
 use crate::toasts::{Toasts, ToastsFill, ToastsFillProps};
@@ -221,229 +223,67 @@ pub(crate) fn muted() -> Style {
     style
 }
 
-/// Every screen that covers the session screen, to close them before one opens.
-#[derive(Clone)]
-struct Screens {
-    inbox: Inbox,
-    queue: Queue,
-    notices: NoticesScreen,
-    git: GitScreen,
-    usage: UsageScreen,
-    hubs: HubsScreen,
-    projects: Projects,
-    starter: Starter,
-}
-
-impl Screens {
-    fn close(&self) {
-        self.inbox.open.set(false);
-        self.queue.open.set(false);
-        self.notices.open.set(false);
-        self.git.open.set(false);
-        self.usage.open.set(false);
-        self.hubs.open.set(false);
-        self.projects.open.set(false);
-        self.starter.hide();
+/// The palette's entries, each with what it runs.
+/// A full view that its stage hasn't built yet: one muted line.
+fn placeholder(text: &'static str) -> View {
+    view! {
+        box {
+            style: centered(),
+            text(text) { style: muted() },
+        }
     }
 }
 
-fn commands() -> Vec<MenuItem> {
+fn commands() -> Vec<(MenuItem, Command)> {
+    use Action as A;
+    let key = |item: MenuItem, action: Action| {
+        let hint = keys::hint_for(action);
+        let item = if hint.is_empty() {
+            item
+        } else {
+            item.hint(hint)
+        };
+        (item, Command::Key(action))
+    };
     vec![
-        MenuItem::new("New session").hint("n").heading("Suggested"),
-        MenuItem::new("Review queue").hint("R"),
-        MenuItem::new("Notifications").hint("N"),
-        MenuItem::new("Inbox").hint("i"),
-        MenuItem::new("Projects").hint("P"),
-        MenuItem::new("Message the session")
-            .hint("i")
-            .heading("Session"),
-        MenuItem::new("Stop the turn").hint("s"),
-        MenuItem::new("Clear the conversation").hint("C"),
-        MenuItem::new("End the session").hint("E"),
-        MenuItem::new("Git log and changes").hint("L"),
-        MenuItem::new("Session list").hint("esc"),
-        MenuItem::new("Reconnect all").heading("App"),
-        MenuItem::new("Usage").hint("U"),
-        MenuItem::new("Hubs").hint("H"),
-        MenuItem::new("Running tasks in full"),
-        MenuItem::new("Quit").hint("q"),
+        key(MenuItem::new("New session").heading("Suggested"), A::New),
+        key(MenuItem::new("Review queue"), A::Drawer(Tab::Review)),
+        key(
+            MenuItem::new("Notifications"),
+            A::Drawer(Tab::Notifications),
+        ),
+        key(MenuItem::new("Inbox"), A::Drawer(Tab::Questions)),
+        key(MenuItem::new("Projects"), A::Open(FullView::Projects)),
+        key(
+            MenuItem::new("Message the session").heading("Session"),
+            A::Write,
+        ),
+        key(MenuItem::new("Stop the turn"), A::Stop),
+        key(MenuItem::new("Clear the conversation"), A::Clear),
+        key(MenuItem::new("End the session"), A::End),
+        key(MenuItem::new("Git log and changes"), A::Open(FullView::Git)),
+        (
+            MenuItem::new("Session list").hint("esc"),
+            Command::SessionList,
+        ),
+        (
+            MenuItem::new("Reconnect all").heading("App"),
+            Command::ReconnectAll,
+        ),
+        key(MenuItem::new("Usage"), A::Open(FullView::Usage)),
+        key(MenuItem::new("Hubs"), A::Open(FullView::Hubs)),
+        (MenuItem::new("Running tasks in full"), Command::RunningFull),
+        key(MenuItem::new("Quit"), A::Quit),
     ]
 }
 
-fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
-    let keys = |pairs: &[(&str, &str)]| {
-        pairs
-            .iter()
-            .map(|(k, d)| (k.to_string(), d.to_string()))
-            .collect()
-    };
-    vec![
-        (
-            "Session list".to_string(),
-            keys(&[
-                ("j  down", "next line"),
-                ("k  up", "previous line"),
-                ("g  home", "first line"),
-                ("G  end", "last line"),
-                ("ctrl+d", "half a page down"),
-                ("ctrl+u", "half a page up"),
-                ("enter", "open the session here, or fold a project"),
-                ("l  right", "to the transcript"),
-                ("i", "the inbox of open questions"),
-                ("R", "the review queue (from any pane)"),
-                ("N", "notifications"),
-                ("n", "start a new session"),
-                ("P", "projects and their past sessions"),
-                ("U  H", "usage, hubs"),
-            ]),
-        ),
-        (
-            "Inbox".to_string(),
-            keys(&[
-                ("j  k", "next or previous question"),
-                ("g  G", "first or last"),
-                ("enter", "open the question in its transcript"),
-                ("esc  q", "back"),
-            ]),
-        ),
-        (
-            "Notifications".to_string(),
-            keys(&[
-                ("j  k", "next or previous (newest first)"),
-                (
-                    "enter",
-                    "open what it is about: a question's answer, the session or the queue item",
-                ),
-                ("esc  q", "back"),
-            ]),
-        ),
-        (
-            "Hubs".to_string(),
-            keys(&[
-                ("H", "the paired hubs"),
-                ("j  k", "next or previous hub"),
-                ("p", "pair a hub from its pairing code"),
-                ("x", "remove the selected hub"),
-                ("r", "reconnect the selected hub"),
-                ("esc  q", "back"),
-            ]),
-        ),
-        (
-            "Usage".to_string(),
-            keys(&[
-                ("U", "plan limits, forecasts and each session's share"),
-                ("j  k  pgup  pgdn", "scroll"),
-                ("esc  q", "back"),
-            ]),
-        ),
-        (
-            "Git".to_string(),
-            keys(&[
-                ("L", "open the git view from a session"),
-                ("j  k", "next or previous line"),
-                ("h  l  1 2", "log or changes"),
-                ("enter", "open the commit, then a file's diff"),
-                ("r", "reload"),
-                ("esc", "back one level, then to the session"),
-            ]),
-        ),
-        (
-            "Review queue".to_string(),
-            keys(&[
-                ("j  k", "next or previous item"),
-                ("h  l  1 2 3", "unseen, open or history"),
-                ("enter", "open the item"),
-                ("s  b", "mark seen, or send to the back"),
-                ("d", "mark an open action done"),
-                ("a", "answer a decision"),
-                ("esc  q", "back"),
-            ]),
-        ),
-        (
-            "Projects".to_string(),
-            keys(&[
-                ("j  k", "next or previous"),
-                (
-                    "enter",
-                    "past sessions of the project, then open or resume one",
-                ),
-                ("n", "start a session in the project"),
-                ("r", "reload"),
-                ("esc  q  h", "back"),
-            ]),
-        ),
-        (
-            "Start".to_string(),
-            keys(&[
-                ("j  k", "move"),
-                ("enter", "pick the folder, or choose a hub or root"),
-                ("l  right", "open a folder"),
-                ("h  left", "close a folder"),
-                (
-                    "backspace",
-                    "show the folders above the root (the hub refuses them)",
-                ),
-                (".", "show or hide hidden folders"),
-                ("N", "make a folder in the root"),
-                ("s", "start in the root"),
-                ("r", "reload the folders"),
-                ("ctrl+s", "start, from any control of the form"),
-                ("(form) tab  j  k  enter", "other control, move, press"),
-                ("esc", "back"),
-            ]),
-        ),
-        (
-            "Session".to_string(),
-            keys(&[
-                (
-                    "tab",
-                    "switch between the list, the transcript, the box and the agents",
-                ),
-                ("h  l", "one column left or right"),
-                ("j  k", "next or previous (agent or item)"),
-                ("g  G", "first or last (G follows the end)"),
-                ("ctrl+d  ctrl+u", "half a page down or up"),
-                ("enter", "open the agent a row is from"),
-                ("space", "open or close a run, call or card"),
-                ("v", "open the selected item's images"),
-                ("enter  a", "answer an open question"),
-                (
-                    "(answer) tab  j  k  space",
-                    "move between options, pick, type in Other",
-                ),
-                ("(answer) enter", "send the answer"),
-                ("(answer) esc", "close the answer, keeping what was picked"),
-                ("esc  q  backspace", "to the session list"),
-                ("r", "load earlier messages again"),
-                ("i  p", "write a message (a note on an agent)"),
-                (
-                    "(message) enter",
-                    "send; alt+enter or shift+enter for a new line",
-                ),
-                (
-                    "(message) esc",
-                    "insert to normal mode, normal mode to leave the box",
-                ),
-                (
-                    "(message) /",
-                    "command menu: up down, enter completes, esc closes",
-                ),
-                ("s", "stop the running turn (asks: y/n)"),
-                ("w", "watch or unwatch: its turn ends notify this device"),
-                ("C", "clear the conversation (asks: y/n)"),
-                ("E", "end the session (asks: y/n)"),
-                ("o", "open the session a /clear started"),
-            ]),
-        ),
-        (
-            "App".to_string(),
-            keys(&[
-                (":  ctrl+p", "command palette"),
-                ("?", "this list"),
-                ("q", "quit"),
-            ]),
-        ),
-    ]
+/// What a palette entry does.
+#[derive(Clone, Copy)]
+enum Command {
+    Key(Action),
+    SessionList,
+    ReconnectAll,
+    RunningFull,
 }
 
 /// The arrows, Home, End and the Page keys plus the vim keys, for every list, table and tree.
@@ -545,7 +385,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     queue.set_starter(starter.clone());
     session.set_starter(starter.clone());
     let projects = Projects::new(
-        sessions,
+        sessions.clone(),
         shared.clone(),
         links_for_session,
         session.clone(),
@@ -565,217 +405,62 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         .push((KeyCode::Char('k'), KeyModifiers::empty()));
     doc.set_focus_keys(focus_keys);
     provide_context(vim_list_keys());
-    let keys_doc = doc.clone();
-    let keyed = session.clone();
-    let keys_inbox = inbox.clone();
-    let keys_queue = queue.clone();
-    let keys_notices = notices.clone();
-    let keys_git = git.clone();
-    let keys_usage = usage.clone();
-    let keys_hubs = hubs_screen.clone();
-    let keys_starter = starter.clone();
-    let keys_projects = projects.clone();
-    doc.on_key_press(doc.root(), move |key| {
-        if palette.get() || help.get() {
-            return;
-        }
-        if keys_git.is_open() {
-            if !key.edits_input() {
-                keys_git.key(key, palette, help);
-            }
-            return;
-        }
-        // The session screen is the home; the other screens cover it.
-        let home = !(keys_starter.is_open()
-            || keys_projects.is_open()
-            || keys_inbox.is_open()
-            || keys_queue.is_open()
-            || keys_notices.is_open()
-            || keys_usage.is_open()
-            || keys_hubs.is_open());
-        if home && keyed.dialog_open() {
-            keyed.dialog_key(key);
-            return;
-        }
-        if home && keyed.answer_open() {
-            return;
-        }
-        if keys_starter.is_open() && keys_starter.modal_open() {
-            return;
-        }
-        if keys_hubs.is_open() && keys_hubs.modal_open() {
-            return;
-        }
-        if home && keyed.prompt_key(key) {
-            return;
-        }
-        if key.edits_input() {
-            return;
-        }
-        // Neither moves focus: the screens' lists and tables keep it.
-        let in_form = keys_starter.is_open() && keys_starter.in_form();
-        if !in_form
-            && key.modifiers.is_empty()
-            && matches!(key.code, KeyCode::Char('j' | 'k') | KeyCode::Esc)
-        {
-            key.prevent_default();
-        }
-        if home {
-            let plain = !key.modifiers.contains(KeyModifiers::CONTROL);
-            if plain {
-                match key.code {
-                    KeyCode::Char('R') => return keys_queue.show(),
-                    KeyCode::Char('N') => return keys_notices.show(),
-                    KeyCode::Char('U') => return keys_usage.show(),
-                    KeyCode::Char('H') => return keys_hubs.show(),
-                    KeyCode::Char('n') => return keys_starter.begin(),
-                    KeyCode::Char('P') => return keys_projects.show(),
-                    KeyCode::Char('L') => {
-                        if let Some((hub, session, agent)) = keyed.git_target() {
-                            keys_git.show(&hub, &session, agent);
-                        }
-                        return;
-                    }
-                    _ => {}
-                }
-            }
-            if plain && keyed.pane() == Pane::List {
-                match key.code {
-                    KeyCode::Char('q') => return keys_doc.quit(),
-                    KeyCode::Char('i') => return keys_inbox.show(),
-                    _ => {}
-                }
-            }
-            keyed.key(key, palette, help);
-            return;
-        }
-        if keys_starter.is_open() {
-            keys_starter.key(key, palette, help);
-            return;
-        }
-        if keys_projects.is_open() {
-            keys_projects.key(key, palette, help);
-            return;
-        }
-        if keys_inbox.is_open() {
-            keys_inbox.key(key, palette, help);
-            return;
-        }
-        if keys_queue.is_open() {
-            keys_queue.key(key, palette, help);
-            return;
-        }
-        if keys_notices.is_open() {
-            keys_notices.key(key, palette, help);
-            return;
-        }
-        if keys_usage.is_open() {
-            keys_usage.key(key, palette, help);
-            return;
-        }
-        if keys_hubs.is_open() {
-            keys_hubs.key(key, palette, help);
-        }
-    })
-    .expect("registering the key handler");
+    let layers = Layers::new(
+        starter.clone(),
+        inbox.clone(),
+        queue.clone(),
+        notices.clone(),
+        git.clone(),
+        usage.clone(),
+        hubs_screen.clone(),
+        projects.clone(),
+        session.clone(),
+    );
+    let app = App::new(
+        layers.clone(),
+        sessions.clone(),
+        shared.clone(),
+        links.clone(),
+        toasts,
+        palette,
+        help,
+        doc.clone(),
+    );
+    let key_app = app.clone();
+    doc.on_key_press(doc.root(), move |key| keys::on_key(&key_app, key))
+        .expect("registering the key handler");
 
-    let quit_doc = doc.clone();
+    let commands = commands();
+    let entries: Vec<MenuItem> = commands.iter().map(|(item, _)| item.clone()).collect();
+    let entries = state(entries);
+    let actions: Vec<Command> = commands.iter().map(|(_, command)| *command).collect();
     let back = session.clone();
-    let screens = Screens {
-        inbox: inbox.clone(),
-        queue: queue.clone(),
-        notices: notices.clone(),
-        git: git.clone(),
-        usage: usage.clone(),
-        hubs: hubs_screen.clone(),
-        projects: projects.clone(),
-        starter: starter.clone(),
-    };
-    let palette_inbox = inbox.clone();
-    let palette_queue = queue.clone();
-    let palette_notices = notices.clone();
-    let palette_git = git.clone();
-    let palette_usage = usage.clone();
-    let palette_hubs = hubs_screen.clone();
-    let palette_starter = starter.clone();
-    let palette_projects = projects.clone();
     let palette_running = session.running_full;
-    let run_command = Callback::new(move |i: usize| match i {
-        0 => {
-            screens.close();
-            palette_starter.begin();
-        }
-        1 => {
-            screens.close();
-            palette_queue.show();
-        }
-        2 => {
-            screens.close();
-            palette_notices.show();
-        }
-        3 => {
-            screens.close();
-            palette_inbox.show();
-        }
-        4 => {
-            screens.close();
-            palette_projects.show();
-        }
-        5 => back.focus_prompt(),
-        6 => back.stop_turn(),
-        7 => back.ask_clear(),
-        8 => back.ask_end(),
-        9 => {
-            if let Some((hub, session, agent)) = back.git_target() {
-                palette_git.show(&hub, &session, agent);
-            }
-        }
-        10 => {
-            screens.close();
+    let palette_app = app.clone();
+    let run_command = Callback::new(move |i: usize| match actions.get(i) {
+        Some(Command::Key(action)) => keys::run(&palette_app, *action),
+        Some(Command::SessionList) => {
+            palette_app.layers.home();
             back.focus_list();
         }
-        11 => {
-            links.reconnect_all();
-        }
-        12 => {
-            screens.close();
-            palette_usage.show();
-        }
-        13 => {
-            screens.close();
-            palette_hubs.show();
-        }
-        14 => palette_running.update(|full| *full = !*full),
-        _ => quit_doc.quit(),
+        Some(Command::ReconnectAll) => palette_app.links.reconnect_all(),
+        Some(Command::RunningFull) => palette_running.update(|full| *full = !*full),
+        None => {}
     });
-    let inbox_open = inbox.open;
-    let queue_open = queue.open;
-    let notices_open = notices.open;
-    let git_open = git.open;
-    let usage_open = usage.open;
-    let hubs_open = hubs_screen.open;
-    let start_open = starter.open;
-    let projects_open = projects.open;
-    let screen_kind = derived(move || {
-        if git_open.get() {
-            7
-        } else if start_open.get() {
-            3
-        } else if projects_open.get() {
-            4
-        } else if inbox_open.get() {
-            1
-        } else if queue_open.get() {
-            5
-        } else if notices_open.get() {
-            6
-        } else if usage_open.get() {
-            8
-        } else if hubs_open.get() {
-            9
-        } else {
-            2
-        }
+    let screen_kind = derived(move || match layers.overlay() {
+        Overlay::Start => 3,
+        Overlay::Drawer(Tab::Questions) => 1,
+        Overlay::Drawer(Tab::Review) => 5,
+        Overlay::Drawer(Tab::Notifications) => 6,
+        Overlay::None => match layers.view() {
+            FullView::Git => 7,
+            FullView::Projects => 4,
+            FullView::Usage => 8,
+            FullView::Hubs => 9,
+            FullView::Locks => 10,
+            FullView::Keys => 11,
+            FullView::Home => 2,
+        },
     });
     notices.alert(toasts);
     // `QueueOpened` while the session screen shows with the teaser on it and the terminal in focus.
@@ -821,15 +506,17 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
                 7 => { git_screen.get().expect("the git handle is set").view() },
                 8 => { usage_screen.get().expect("the usage handle is set").view() },
                 9 => { hubs_view.get().expect("the hubs handle is set").view() },
+                10 => { placeholder("Locks and landings: lockview fills this view") },
+                11 => { placeholder("Keys: the help view fills this view") },
                 _ => { screen.get().expect("the screen handle is set").view(side_view.get().expect("the side handle is set")) },
             },
             CommandPalette {
                 open: palette,
-                commands: commands(),
+                commands: entries.get(),
                 placeholder: "Type a command".to_string(),
                 on_select: run_command.get(),
             },
-            KeyHelp { open: help, groups: key_groups() },
+            KeyHelp { open: help, groups: keys::help_groups() },
             ToastsFill { into: toasts_slot },
             }
         }

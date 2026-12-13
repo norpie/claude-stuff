@@ -349,7 +349,7 @@ impl Projects {
 
     /// Handles the keys the table leaves to the screen (it takes the arrows, Page keys and
     /// Enter itself).
-    pub fn key(&self, key: &KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+    pub fn key(&self, key: &KeyEvent) -> bool {
         let picked = self.past.get();
         let (rows, _) = self.projects();
         let len = match &picked {
@@ -358,10 +358,7 @@ impl Projects {
         };
         let at = self.sel.get().min(len.saturating_sub(1));
         if key.modifiers.contains(KeyModifiers::CONTROL) {
-            if key.code == KeyCode::Char('p') {
-                palette.set(true);
-            }
-            return;
+            return false;
         }
         match key.code {
             KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') | KeyCode::Char('h') => {
@@ -377,8 +374,6 @@ impl Projects {
                     self.cycle_model(&p.hub_id);
                 }
             }
-            KeyCode::Char(':') => palette.set(true),
-            KeyCode::Char('?') => help.set(true),
             KeyCode::Char('r') => match &picked {
                 None => {
                     for (hub, _) in self.hubs() {
@@ -409,8 +404,9 @@ impl Projects {
                     self.starter.begin_at(&hub, &root, &path, Stage::Form);
                 }
             }
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     /// The counts under the title.

@@ -470,22 +470,23 @@ impl Queue {
     }
 
     /// Handles the keys the table leaves to the screen, and the dialog's.
-    pub fn key(&self, key: &KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+    pub fn key(&self, key: &KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
                 // The options take Enter themselves; the text field sends on it.
-                KeyCode::Char('s') if self.modal_open() => self.send_answer(),
-                KeyCode::Char('p') => palette.set(true),
-                _ => {}
+                KeyCode::Char('s') if self.modal_open() => {
+                    self.send_answer();
+                    return true;
+                }
+                _ => return false,
             }
-            return;
         }
         if self.modal_open() {
             if untracked(|| self.answering.get()) {
-                return;
+                return true;
             }
             let Some(it) = self.current_untracked() else {
-                return;
+                return true;
             };
             match key.code {
                 KeyCode::Char('a') if answerable(&it) => self.answering.set(true),
@@ -515,22 +516,21 @@ impl Queue {
                     }
                 }
             }
-            return;
+            return true;
         }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => self.open.set(false),
-            KeyCode::Char(':') => palette.set(true),
-            KeyCode::Char('?') => help.set(true),
             KeyCode::Char('h') => self.switch_tab(self.tab.get().saturating_sub(1)),
             KeyCode::Char('l') => self.switch_tab((self.tab.get() + 1).min(2)),
             KeyCode::Char(c @ '1'..='3') => self.switch_tab(usize::from(c as u8 - b'1')),
             KeyCode::Char('a') => self.open_item(self.selected.get(), true),
             code => {
-                if let Some(it) = self.row_at(self.selected.get()) {
-                    self.mark_key(&it, code);
-                }
+                return self
+                    .row_at(self.selected.get())
+                    .is_some_and(|it| self.mark_key(&it, code));
             }
         }
+        true
     }
 
     fn current_untracked(&self) -> Option<ItemView> {

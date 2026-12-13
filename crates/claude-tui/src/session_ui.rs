@@ -423,7 +423,7 @@ impl Session {
     }
 
     /// Starts or stops this device's watch on the session: its turn ends then notify the device.
-    fn toggle_watch(&self) {
+    pub fn toggle_watch(&self) {
         let Some(t) = untracked(|| self.open.get()) else {
             return;
         };
@@ -1269,7 +1269,7 @@ impl Session {
     }
 
     /// `r`: asks for the older rows again, wherever the view is.
-    fn retry_older(&self) {
+    pub fn retry_older(&self) {
         let Some(t) = untracked(|| self.open.get()) else {
             return;
         };
@@ -1430,17 +1430,17 @@ impl Session {
 
     /// Handles a key on the session screen. Tab and Shift-Tab are left to the engine, which
     /// moves focus between the tree, the transcript and the box.
-    pub fn key(&self, key: &mut KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+    pub fn key(&self, key: &mut KeyEvent) -> bool {
         if key.code == KeyCode::Tab && self.focus.get() == Pane::Tree {
             key.prevent_default();
             self.focus_pane(Pane::List);
-            return;
+            return true;
         }
         if matches!(
             key.code,
             KeyCode::Tab | KeyCode::BackTab | KeyCode::PageUp | KeyCode::PageDown
         ) {
-            return;
+            return false;
         }
         key.prevent_default();
         let pane = self.focus.get();
@@ -1455,35 +1455,23 @@ impl Session {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl {
             match key.code {
-                KeyCode::Char('p') => palette.set(true),
                 KeyCode::Char('d') if pane == Pane::Transcript => {
                     self.move_view(|p, o, h| p.half_down(o, h), Follow::AtEnd)
                 }
                 KeyCode::Char('u') if pane == Pane::Transcript => {
                     self.move_view(|p, o, h| p.half_up(o, h), Follow::Leave)
                 }
-                _ => {}
+                _ => return false,
             }
-            return;
+            return true;
         }
         let wide = untracked(|| self.wide());
         match key.code {
-            KeyCode::Char(':') => palette.set(true),
-            KeyCode::Char('?') => help.set(true),
             KeyCode::Char('l') | KeyCode::Right if pane == Pane::List => {
                 self.focus_pane(Pane::Transcript)
             }
-            _ if pane == Pane::List => {}
-            KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => self.focus_list(),
-            KeyCode::Char('i') | KeyCode::Char('p') => {
-                self.focus_prompt();
-            }
-            KeyCode::Char('r') => self.retry_older(),
-            KeyCode::Char('s') => self.stop_turn(),
-            KeyCode::Char('w') => self.toggle_watch(),
-            KeyCode::Char('C') => self.ask_confirm(Confirm::Clear),
-            KeyCode::Char('E') => self.ask_end(),
-            KeyCode::Char('o') => self.open_cleared(),
+            _ if pane == Pane::List => return false,
+            KeyCode::Esc | KeyCode::Backspace => self.focus_list(),
             KeyCode::Char('h') => self.focus_pane(if pane == Pane::Tree && wide {
                 Pane::Transcript
             } else {
@@ -1493,10 +1481,11 @@ impl Session {
             KeyCode::Left if pane == Pane::Transcript => self.focus_pane(Pane::List),
             KeyCode::Right if pane == Pane::Transcript => self.focus_pane(Pane::Tree),
             code => match pane {
-                Pane::Transcript => self.transcript_key(code),
-                Pane::Tree | Pane::List => {}
+                Pane::Transcript => return self.transcript_key(code),
+                Pane::Tree | Pane::List => return false,
             },
         }
+        true
     }
 
     /// Keys while the prompt box has the keyboard. True when it took the key (or the input will).
@@ -1523,7 +1512,9 @@ impl Session {
             took = true;
         }
         let typing_commands = untracked(|| self.prompt.vim_mode.get()) != VimMode::Insert
-            && !key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
             && matches!(key.code, KeyCode::Char(_));
         let took = took || key.edits_input() || typing_commands;
         if !self.prompt.has_focus()
@@ -1703,7 +1694,7 @@ impl Session {
     }
 
     /// `o`: opens the session that replaced this one through `/clear`.
-    fn open_cleared(&self) {
+    pub fn open_cleared(&self) {
         let Some(t) = untracked(|| self.open.get()) else {
             return;
         };
@@ -1715,7 +1706,7 @@ impl Session {
         }
     }
 
-    fn transcript_key(&self, code: KeyCode) {
+    fn transcript_key(&self, code: KeyCode) -> bool {
         match code {
             KeyCode::Char('j') | KeyCode::Down => {
                 self.move_view(|p, o, h| p.down(o, h), Follow::AtEnd)
@@ -1725,12 +1716,13 @@ impl Session {
                 self.move_view(|p, _, _| p.first(), Follow::Leave)
             }
             KeyCode::Char('G') | KeyCode::End => self.move_view(|p, _, h| p.last(h), Follow::Join),
-            KeyCode::Enter | KeyCode::Char('a') if self.open_panel() => {}
+            KeyCode::Enter if self.open_panel() => {}
             KeyCode::Enter if self.open_conversation() => {}
             KeyCode::Enter | KeyCode::Char(' ') => self.toggle_selected(),
             KeyCode::Char('v') => self.open_images(),
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     /// Shows the conversation the selected item is from or about, when it isn't the one shown.

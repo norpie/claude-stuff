@@ -247,17 +247,12 @@ impl UsageScreen {
         self.cursor.set(Some(next));
     }
 
-    pub fn key(&self, key: &KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+    pub fn key(&self, key: &KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
-            if key.code == KeyCode::Char('p') {
-                palette.set(true);
-            }
-            return;
+            return false;
         }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => self.open.set(false),
-            KeyCode::Char(':') => palette.set(true),
-            KeyCode::Char('?') => help.set(true),
             KeyCode::Char('[') => {
                 let last = self.windows().saturating_sub(1);
                 self.offset.set((self.offset.get() + 1).min(last));
@@ -265,8 +260,9 @@ impl UsageScreen {
             KeyCode::Char(']') => self.offset.set(self.offset.get().saturating_sub(1)),
             KeyCode::Char('h') | KeyCode::Left => self.move_cursor(false),
             KeyCode::Char('l') | KeyCode::Right => self.move_cursor(true),
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     pub fn view(&self) -> View {

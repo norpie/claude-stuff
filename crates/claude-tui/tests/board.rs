@@ -240,9 +240,13 @@ async fn the_palette_and_help_open_and_the_empty_screen_says_so() {
     );
 
     h.type_text("?");
-    assert!(h.screen().contains("half a page down"), "{}", h.screen());
+    assert!(
+        h.screen().contains("the next open question"),
+        "{}",
+        h.screen()
+    );
     h.press(KeyCode::Esc);
-    assert!(!h.screen().contains("half a page down"));
+    assert!(!h.screen().contains("the next open question"));
 
     h.type_text(":");
     let screen = h.screen();

@@ -704,20 +704,15 @@ impl GitScreen {
         }
     }
 
-    pub fn key(&self, key: &KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+    pub fn key(&self, key: &KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
-            if key.code == KeyCode::Char('p') {
-                palette.set(true);
-            }
-            return;
+            return false;
         }
         let level = untracked(|| self.level.get());
         let top = level == Level::Top;
         match key.code {
             KeyCode::Esc | KeyCode::Backspace => self.back_one(),
             KeyCode::Char('q') => self.leave(),
-            KeyCode::Char(':') => palette.set(true),
-            KeyCode::Char('?') => help.set(true),
             KeyCode::Char('r') => self.reload(),
             KeyCode::Char('h' | '1') if top => self.tab.set(0),
             KeyCode::Char('l' | '2') if top => self.tab.set(1),
@@ -729,8 +724,9 @@ impl GitScreen {
                     self.open_parent(oid, usize::from(c as u8 - b'1'));
                 }
             }
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     fn log_len(&self) -> usize {

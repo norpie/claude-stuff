@@ -138,19 +138,15 @@ impl Inbox {
 
     /// Handles the keys the table leaves to the screen (it takes the arrows, Page keys and
     /// Enter itself).
-    pub fn key(&self, key: &KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+    pub fn key(&self, key: &KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
-            if key.code == KeyCode::Char('p') {
-                palette.set(true);
-            }
-            return;
+            return false;
         }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => self.open.set(false),
-            KeyCode::Char(':') => palette.set(true),
-            KeyCode::Char('?') => help.set(true),
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     pub fn view(&self) -> View {

@@ -119,7 +119,7 @@ async fn board_with_question_at(
 
 /// From the board through the inbox to the answer modal on the question.
 async fn open_panel(h: &mut Harness) {
-    h.type_text("i");
+    h.type_text("A");
     wait_for(h, "Inbox", true).await;
     h.press(KeyCode::Enter);
     wait_for(h, "Open: Enter to answer", true).await;
@@ -132,7 +132,7 @@ async fn an_open_question_shows_in_the_count_the_inbox_and_its_transcript() {
     let (hub, _dir, mut h, held) = board_with_question(colour()).await;
     assert!(h.screen().contains("1 open question"), "{}", h.screen());
 
-    h.type_text("i");
+    h.type_text("A");
     wait_for(&mut h, "Colour: Which colour?", true).await;
     let screen = h.screen();
     assert!(screen.contains("testbox"), "{screen}");
@@ -178,7 +178,7 @@ async fn a_single_select_answer_reaches_the_mod_and_closes_the_question() {
     h.press(KeyCode::Esc);
     wait_for(&mut h, "enter open", true).await;
     wait_for(&mut h, "open question", false).await;
-    h.type_text("i");
+    h.type_text("A");
     wait_for(&mut h, "No open questions", true).await;
     assert!(h.screen().contains("0 open questions"), "{}", h.screen());
     hub.handle.stop().await;
@@ -314,7 +314,7 @@ async fn a_question_asked_by_an_agent_opens_in_the_agents_conversation() {
         last
     });
     wait_for(&mut h, "1 open question", true).await;
-    h.type_text("i");
+    h.type_text("A");
     wait_for(&mut h, "Explore", true).await;
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Open: Enter to answer", true).await;
@@ -365,7 +365,7 @@ async fn a_send_that_cannot_go_is_a_toast_and_the_modal_stays() {
 
 /// Like `open_panel` on a screen too short to show the question's hint line.
 async fn open_panel_short(h: &mut Harness) {
-    h.type_text("i");
+    h.type_text("A");
     wait_for(h, "Inbox", true).await;
     h.press(KeyCode::Enter);
     wait_for(h, "Agents", true).await;

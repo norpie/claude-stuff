@@ -886,47 +886,32 @@ impl Starter {
 
     /// The keys the screen's components leave to it. In the form only the keys that no control
     /// takes get here, so `j` and `k` are left to move focus.
-    pub fn key(&self, key: &mut KeyEvent, palette: Signal<bool>, help: Signal<bool>) {
+    pub fn key(&self, key: &mut KeyEvent) -> bool {
         let stage = self.stage.get();
         if stage != Stage::Form {
             key.prevent_default();
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
-            if key.code == KeyCode::Char('p') {
-                key.prevent_default();
-                palette.set(true);
-            } else if key.code == KeyCode::Char('s') && stage == Stage::Form {
+            if key.code == KeyCode::Char('s') && stage == Stage::Form {
                 key.prevent_default();
                 self.start_from_form();
+                return true;
             }
-            return;
+            return false;
         }
-        match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => {
-                key.prevent_default();
-                if stage == Stage::Form {
-                    self.back();
-                } else {
-                    self.close();
-                }
-                return;
+        if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
+            key.prevent_default();
+            if stage == Stage::Form {
+                self.back();
+            } else {
+                self.close();
             }
-            KeyCode::Char(':') => {
-                key.prevent_default();
-                palette.set(true);
-                return;
-            }
-            KeyCode::Char('?') => {
-                key.prevent_default();
-                help.set(true);
-                return;
-            }
-            _ => {}
+            return true;
         }
         match stage {
             Stage::Hub | Stage::Root => self.list_key(key.code),
             Stage::Browse => self.browse_key(key.code),
-            Stage::Form => {}
+            Stage::Form => false,
         }
     }
 
@@ -955,7 +940,7 @@ impl Starter {
     }
 
     /// The hub or root list.
-    fn list_key(&self, code: KeyCode) {
+    fn list_key(&self, code: KeyCode) -> bool {
         match code {
             KeyCode::Char('l') => self.activate(self.sel.get()),
             KeyCode::Char('r') => {
@@ -972,8 +957,9 @@ impl Starter {
                     self.close();
                 }
             }
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     /// What the hub or root list holds: the value and its label.
@@ -989,7 +975,7 @@ impl Starter {
     }
 
     /// The keys the picker leaves: it takes the arrows, Enter, `h` and `l`, Backspace and `.`.
-    fn browse_key(&self, code: KeyCode) {
+    fn browse_key(&self, code: KeyCode) -> bool {
         match code {
             KeyCode::Char('N') => {
                 self.name.set(String::new());
@@ -1010,8 +996,9 @@ impl Starter {
                     }
                 }
             }
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     /// Where `N` makes a folder: beside the selected one, in its parent under `root`; the root

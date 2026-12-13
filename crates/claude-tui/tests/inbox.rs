@@ -42,7 +42,7 @@ async fn a_question_that_arrives_while_the_inbox_is_open_can_be_opened_with_ente
     );
     let mut h = mount(dir.path());
     wait_for(&mut h, "alpha").await;
-    h.type_text("i");
+    h.type_text("A");
     wait_for(&mut h, "No open questions").await;
     let held = hub.ask(
         "s1",
@@ -71,7 +71,7 @@ async fn on_a_wide_screen_the_question_shows_what_the_fixed_width_cut() {
     let path = dir.path().to_path_buf();
     let mut h = Harness::new(220, 36, move || ui::root(path));
     wait_for(&mut h, "alpha").await;
-    h.type_text("i");
+    h.type_text("A");
     wait_for(&mut h, "No open questions").await;
     let question = format!(
         "{} ENDMARK",
@@ -114,7 +114,7 @@ async fn the_inbox_shows_the_branch_and_how_many_more_questions_a_card_holds() {
              "options": [{"label": "S"}, {"label": "L"}]}
         ]),
     );
-    h.type_text("i");
+    h.type_text("A");
     wait_for(&mut h, "(+1 more)").await;
     let screen = h.screen();
     for header in [

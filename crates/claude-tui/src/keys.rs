@@ -1,0 +1,652 @@
+//! The key layer: one table of every key, read by the dispatcher and by the help view, and the
+//! actions that keys, the palette and clicks share.
+
+use std::sync::{Arc, Mutex};
+
+use tuidom::Document;
+use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
+use tuidom_ui::{Signal, untracked};
+
+use crate::board::group_rows;
+use crate::hubs::{Links, SharedBoard, SharedSessions};
+use crate::overlay::{FullView, Layers, Overlay, Tab};
+use crate::toasts::Toasts;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Action {
+    Palette,
+    Keys,
+    New,
+    NextQuestion,
+    Drawer(Tab),
+    Open(FullView),
+    Prev,
+    Next,
+    Back,
+    Quit,
+    Write,
+    Stop,
+    Clear,
+    End,
+    Watch,
+    OpenCleared,
+    LoadEarlier,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bind {
+    Char(char),
+    Ctrl(char),
+    Esc,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scope {
+    /// From anywhere.
+    Global,
+    /// At home, on the shown session.
+    Session,
+    /// The focused list, table, tree or transcript.
+    Element,
+    /// In a text field.
+    Typing,
+    /// An overlay, a full view or a confirmation, by its name.
+    Place(&'static str),
+}
+
+impl Scope {
+    pub fn title(self) -> &'static str {
+        match self {
+            Scope::Global => "Global",
+            Scope::Session => "The shown session (home)",
+            Scope::Element => "The focused element",
+            Scope::Typing => "Typing",
+            Scope::Place(name) => name,
+        }
+    }
+}
+
+pub struct KeyDef {
+    /// The keys as a hint writes them.
+    pub text: &'static str,
+    pub does: &'static str,
+    pub scope: Scope,
+    /// What the dispatcher listens for; empty for keys that something else handles.
+    pub binds: &'static [(Bind, Action)],
+}
+
+use Action as A;
+use Bind::{Char, Ctrl, Esc};
+
+const fn def(
+    text: &'static str,
+    does: &'static str,
+    scope: Scope,
+    binds: &'static [(Bind, Action)],
+) -> KeyDef {
+    KeyDef {
+        text,
+        does,
+        scope,
+        binds,
+    }
+}
+
+const fn place(name: &'static str, text: &'static str, does: &'static str) -> KeyDef {
+    def(text, does, Scope::Place(name), &[])
+}
+
+pub const KEYS: &[KeyDef] = &[
+    def(
+        "ctrl+p  :",
+        "the palette (ctrl+p also while typing)",
+        Scope::Global,
+        &[(Ctrl('p'), A::Palette), (Char(':'), A::Palette)],
+    ),
+    def("?", "keys", Scope::Global, &[(Char('?'), A::Keys)]),
+    def("n", "new session", Scope::Global, &[(Char('n'), A::New)]),
+    def(
+        "a",
+        "the next open question",
+        Scope::Global,
+        &[(Char('a'), A::NextQuestion)],
+    ),
+    def(
+        "A",
+        "drawer: questions",
+        Scope::Global,
+        &[(Char('A'), A::Drawer(Tab::Questions))],
+    ),
+    def(
+        "R",
+        "drawer: review",
+        Scope::Global,
+        &[(Char('R'), A::Drawer(Tab::Review))],
+    ),
+    def(
+        "N",
+        "drawer: notifications",
+        Scope::Global,
+        &[(Char('N'), A::Drawer(Tab::Notifications))],
+    ),
+    def(
+        "P  U  H",
+        "projects, usage, hubs",
+        Scope::Global,
+        &[
+            (Char('P'), A::Open(FullView::Projects)),
+            (Char('U'), A::Open(FullView::Usage)),
+            (Char('H'), A::Open(FullView::Hubs)),
+        ],
+    ),
+    def(
+        "K",
+        "locks and landings",
+        Scope::Global,
+        &[(Char('K'), A::Open(FullView::Locks))],
+    ),
+    def(
+        "L",
+        "git of the shown session",
+        Scope::Global,
+        &[(Char('L'), A::Open(FullView::Git))],
+    ),
+    def(
+        "[  ]",
+        "previous, next session",
+        Scope::Global,
+        &[(Char('['), A::Prev), (Char(']'), A::Next)],
+    ),
+    def(
+        "esc",
+        "back one level: the overlay, the view's level, then home",
+        Scope::Global,
+        &[(Esc, A::Back)],
+    ),
+    def(
+        "q",
+        "quit at home, else back",
+        Scope::Global,
+        &[(Char('q'), A::Quit)],
+    ),
+    def(
+        "i",
+        "write in the prompt",
+        Scope::Session,
+        &[(Char('i'), A::Write)],
+    ),
+    def(
+        "s",
+        "stop the turn (asks)",
+        Scope::Session,
+        &[(Char('s'), A::Stop)],
+    ),
+    def(
+        "C  E",
+        "clear, end the session (asks)",
+        Scope::Session,
+        &[(Char('C'), A::Clear), (Char('E'), A::End)],
+    ),
+    def(
+        "w",
+        "watch or unwatch",
+        Scope::Session,
+        &[(Char('w'), A::Watch)],
+    ),
+    def(
+        "o",
+        "open the session a /clear started",
+        Scope::Session,
+        &[(Char('o'), A::OpenCleared)],
+    ),
+    def(
+        "r",
+        "load earlier rows again",
+        Scope::Session,
+        &[(Char('r'), A::LoadEarlier)],
+    ),
+    def("tab  shift+tab", "next, previous pane", Scope::Session, &[]),
+    def("h  l", "one pane left or right", Scope::Session, &[]),
+    def(
+        "j  k  g  G",
+        "move in a list, table or tree",
+        Scope::Element,
+        &[],
+    ),
+    def(
+        "ctrl+d  ctrl+u",
+        "half a page down, up",
+        Scope::Element,
+        &[],
+    ),
+    def("enter  space", "open, toggle", Scope::Element, &[]),
+    def("v", "the selected item's images", Scope::Element, &[]),
+    def(
+        "esc  backspace",
+        "from the transcript or agents to the list",
+        Scope::Element,
+        &[],
+    ),
+    def(
+        "alt+key",
+        "any global or session key while typing",
+        Scope::Typing,
+        &[],
+    ),
+    def("ctrl+p", "the palette", Scope::Typing, &[]),
+    def(
+        "esc",
+        "insert to normal mode, then out of the box",
+        Scope::Typing,
+        &[],
+    ),
+    def("enter", "send", Scope::Typing, &[]),
+    def("alt+enter  shift+enter", "a new line", Scope::Typing, &[]),
+    def(
+        "/",
+        "the command menu: up down, enter completes, esc closes",
+        Scope::Typing,
+        &[],
+    ),
+    def("ctrl+v", "paste an image", Scope::Typing, &[]),
+    place("Start", "j  k", "move"),
+    place("Start", "enter", "pick the folder, or choose a hub or root"),
+    place("Start", "l  right", "open a folder"),
+    place("Start", "h  left", "close a folder"),
+    place(
+        "Start",
+        "backspace",
+        "show the folders above the root (the hub refuses them)",
+    ),
+    place("Start", ".", "show or hide hidden folders"),
+    place("Start", "N", "make a folder in the root"),
+    place("Start", "s", "start in the root"),
+    place("Start", "r", "reload the folders"),
+    place("Start", "ctrl+s", "start, from any control of the form"),
+    place(
+        "Start",
+        "(form) tab  j  k  enter",
+        "other control, move, press",
+    ),
+    place("Start", "esc", "back"),
+    place("Questions", "j  k", "next or previous question"),
+    place("Questions", "g  G", "first or last"),
+    place("Questions", "enter", "open the question in its transcript"),
+    place("Questions", "esc  q", "back"),
+    place("Review queue", "j  k", "next or previous item"),
+    place("Review queue", "h  l  1 2 3", "unseen, open or history"),
+    place("Review queue", "enter", "open the item"),
+    place("Review queue", "s  b", "mark seen, or send to the back"),
+    place("Review queue", "d", "mark an open action done"),
+    place("Review queue", "a", "answer a decision"),
+    place("Review queue", "esc  q", "back"),
+    place("Notifications", "j  k", "next or previous (newest first)"),
+    place(
+        "Notifications",
+        "enter",
+        "open what it is about: a question's answer, the session or the queue item",
+    ),
+    place("Notifications", "esc  q", "back"),
+    place("Projects", "j  k", "next or previous"),
+    place(
+        "Projects",
+        "enter",
+        "past sessions of the project, then open or resume one",
+    ),
+    place("Projects", "n", "start a session in the project"),
+    place("Projects", "r", "reload"),
+    place("Projects", "esc  q  h", "back"),
+    place("Git", "j  k", "next or previous line"),
+    place("Git", "h  l  1 2", "log or changes"),
+    place("Git", "enter", "open the commit, then a file's diff"),
+    place("Git", "r", "reload"),
+    place("Git", "esc", "back one level, then to the session"),
+    place("Usage", "j  k  pgup  pgdn", "scroll"),
+    place("Usage", "[  ]", "older, newer window"),
+    place("Usage", "esc  q", "back"),
+    place("Hubs", "j  k", "next or previous hub"),
+    place("Hubs", "p", "pair a hub from its pairing code"),
+    place("Hubs", "x", "remove the selected hub"),
+    place("Hubs", "r", "reconnect the selected hub"),
+    place("Hubs", "esc  q", "back"),
+    place("Confirmations", "y  n", "confirm, cancel"),
+    place(
+        "Confirmations",
+        "+",
+        "in End: end it and start a new one here",
+    ),
+];
+
+/// The first bind of `action`, as a hint writes it.
+pub fn hint_for(action: Action) -> String {
+    KEYS.iter()
+        .flat_map(|d| d.binds.iter())
+        .find(|(_, a)| *a == action)
+        .map(|(b, _)| match b {
+            Char(c) => c.to_string(),
+            Ctrl(c) => format!("ctrl+{c}"),
+            Esc => "esc".to_string(),
+        })
+        .unwrap_or_default()
+}
+
+/// The help view's groups: each scope's title over its `(keys, does)` lines.
+pub fn help_groups() -> Vec<(String, Vec<(String, String)>)> {
+    let mut scopes = vec![Scope::Global, Scope::Session, Scope::Element, Scope::Typing];
+    for def in KEYS {
+        if matches!(def.scope, Scope::Place(_)) && !scopes.contains(&def.scope) {
+            scopes.push(def.scope);
+        }
+    }
+    scopes
+        .into_iter()
+        .map(|scope| {
+            (
+                scope.title().to_string(),
+                KEYS.iter()
+                    .filter(|d| d.scope == scope)
+                    .map(|d| (d.text.to_string(), d.does.to_string()))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// What a key event stands for and whether alt was held. Alt is folded away: a shifted lower
+/// case letter is the capital, ctrl and a letter is `Ctrl`.
+pub fn bind_of(key: &KeyEvent) -> Option<(Bind, bool)> {
+    let m = key.modifiers;
+    let alt = m.contains(KeyModifiers::ALT);
+    let ctrl = m.contains(KeyModifiers::CONTROL);
+    match key.code {
+        KeyCode::Esc => Some((Esc, alt)),
+        KeyCode::Char(c) if ctrl => Some((Ctrl(c.to_ascii_lowercase()), alt)),
+        KeyCode::Char(c) => {
+            let c = if m.contains(KeyModifiers::SHIFT) && c.is_ascii_lowercase() {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            };
+            Some((Char(c), alt))
+        }
+        _ => None,
+    }
+}
+
+/// Everything a key, the palette or a click may act on.
+#[derive(Clone)]
+pub struct App {
+    pub layers: Layers,
+    pub sessions: SharedSessions,
+    pub board: SharedBoard,
+    pub links: Links,
+    pub toasts: Toasts,
+    pub palette: Signal<bool>,
+    pub help: Signal<bool>,
+    pub doc: Document,
+    /// The hub, session and question `a` went to last.
+    last_question: Arc<Mutex<Option<(String, String, String)>>>,
+}
+
+impl App {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        layers: Layers,
+        sessions: SharedSessions,
+        board: SharedBoard,
+        links: Links,
+        toasts: Toasts,
+        palette: Signal<bool>,
+        help: Signal<bool>,
+        doc: Document,
+    ) -> App {
+        App {
+            layers,
+            sessions,
+            board,
+            links,
+            toasts,
+            palette,
+            help,
+            doc,
+            last_question: Arc::new(Mutex::new(None)),
+        }
+    }
+}
+
+/// Handles a key from the root: the narrowest scope that has it acts.
+pub fn on_key(app: &App, key: &mut KeyEvent) {
+    let layers = &app.layers;
+    let session = &layers.session;
+    if app.palette.get() || app.help.get() {
+        return;
+    }
+    let overlay = layers.overlay();
+    let view = layers.view();
+    let home = overlay == Overlay::None && view == FullView::Home;
+    if home && session.dialog_open() {
+        session.dialog_key(key);
+        return;
+    }
+    if home && session.answer_open() {
+        return;
+    }
+    if overlay == Overlay::Start && layers.starter.modal_open() {
+        return;
+    }
+    if overlay == Overlay::None && view == FullView::Hubs && layers.hubs.modal_open() {
+        return;
+    }
+    if overlay == Overlay::Drawer(Tab::Review) && layers.queue.modal_open() {
+        layers.queue.key(key);
+        return;
+    }
+    let ctrl_p = key.modifiers.contains(KeyModifiers::CONTROL)
+        && !key.modifiers.contains(KeyModifiers::ALT)
+        && key.code == KeyCode::Char('p');
+    if ctrl_p {
+        key.prevent_default();
+        run(app, Action::Palette);
+        return;
+    }
+    if home && session.prompt_key(key) {
+        return;
+    }
+    if key.edits_input() {
+        return;
+    }
+    let in_form = overlay == Overlay::Start && layers.starter.in_form();
+    if !in_form
+        && view != FullView::Git
+        && key.modifiers.is_empty()
+        && matches!(key.code, KeyCode::Char('j' | 'k') | KeyCode::Esc)
+    {
+        key.prevent_default();
+    }
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    if !alt && element_key(app, key, overlay, view) {
+        return;
+    }
+    let Some((bind, _)) = bind_of(key) else {
+        return;
+    };
+    let session_scope = KEYS.iter().filter(|d| d.scope == Scope::Session && home);
+    let global_scope = KEYS.iter().filter(|d| d.scope == Scope::Global);
+    let found = session_scope
+        .chain(global_scope)
+        .find_map(|d| d.binds.iter().find(|(b, _)| *b == bind).map(|(_, a)| *a));
+    if let Some(action) = found {
+        key.prevent_default();
+        run(app, action);
+    }
+}
+
+/// The open overlay's or full view's own keys, or the session's at home. True when one acted.
+fn element_key(app: &App, key: &mut KeyEvent, overlay: Overlay, view: FullView) -> bool {
+    let layers = &app.layers;
+    match overlay {
+        Overlay::Drawer(tab) => {
+            let back = key.modifiers.is_empty()
+                && matches!(
+                    key.code,
+                    KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace
+                );
+            if back {
+                key.prevent_default();
+                layers.close_overlay();
+                return true;
+            }
+            match tab {
+                Tab::Questions => layers.inbox.key(key),
+                Tab::Review => layers.queue.key(key),
+                Tab::Notifications => layers.notices.key(key),
+            }
+        }
+        Overlay::Start => {
+            let mut acted = false;
+            layers.closing_back(|| acted = layers.starter.key(key));
+            acted
+        }
+        Overlay::None => match view {
+            FullView::Home => layers.session.key(key),
+            FullView::Git => layers.git.key(key),
+            FullView::Usage => layers.usage.key(key),
+            FullView::Projects => layers.projects.key(key),
+            FullView::Hubs => layers.hubs.key(key),
+            FullView::Locks | FullView::Keys => false,
+        },
+    }
+}
+
+/// Does what `action` says. Keys, the palette and clicks all come here.
+pub fn run(app: &App, action: Action) {
+    let layers = &app.layers;
+    let session = &layers.session;
+    match action {
+        Action::Palette => app.palette.set(true),
+        Action::Keys => app.help.set(true),
+        Action::New => {
+            if untracked(|| layers.overlay()) == Overlay::Start {
+                layers.close_overlay();
+            } else {
+                layers.open_overlay(Overlay::Start);
+            }
+        }
+        Action::NextQuestion => next_question(app),
+        Action::Drawer(tab) => {
+            if untracked(|| layers.overlay()) == Overlay::Drawer(tab) {
+                layers.close_overlay();
+            } else {
+                layers.open_overlay(Overlay::Drawer(tab));
+            }
+        }
+        Action::Open(view) => layers.open_view(view),
+        Action::Prev => neighbour(app, -1),
+        Action::Next => neighbour(app, 1),
+        Action::Back => {
+            if untracked(|| layers.overlay()) != Overlay::None {
+                layers.close_overlay();
+            } else {
+                layers.home();
+            }
+        }
+        Action::Quit => {
+            if untracked(|| layers.at_home()) {
+                app.doc.quit();
+            } else {
+                run(app, Action::Back);
+            }
+        }
+        Action::Write => {
+            go_home(app);
+            session.focus_prompt();
+        }
+        Action::Stop => {
+            go_home(app);
+            session.stop_turn();
+        }
+        Action::Clear => {
+            go_home(app);
+            session.ask_clear();
+        }
+        Action::End => {
+            go_home(app);
+            session.ask_end();
+        }
+        Action::Watch => {
+            go_home(app);
+            session.toggle_watch();
+        }
+        Action::OpenCleared => {
+            go_home(app);
+            session.open_cleared();
+        }
+        Action::LoadEarlier => {
+            go_home(app);
+            session.retry_older();
+        }
+    }
+}
+
+fn go_home(app: &App) {
+    if !untracked(|| app.layers.at_home()) {
+        app.layers.home();
+    }
+}
+
+/// Shows the open question after the one `a` went to last (the first when there was none or it
+/// has settled), in the answer modal.
+fn next_question(app: &App) {
+    let rows = app.sessions.read(|s| s.inbox());
+    if rows.is_empty() {
+        app.toasts.info("No open questions");
+        return;
+    }
+    let mut last = app.last_question.lock().unwrap_or_else(|e| e.into_inner());
+    let after = last.as_ref().and_then(|(hub, session, question)| {
+        rows.iter().position(|r| {
+            r.hub_id == *hub && r.session_id == *session && r.question_id == *question
+        })
+    });
+    let row = &rows[after.map_or(0, |at| (at + 1) % rows.len())];
+    *last = Some((
+        row.hub_id.clone(),
+        row.session_id.clone(),
+        row.question_id.clone(),
+    ));
+    drop(last);
+    app.layers.home();
+    app.layers.session.answer_question(
+        &row.hub_id,
+        &row.session_id,
+        row.agent_id.clone(),
+        &row.question_id,
+    );
+}
+
+/// Shows the live session `step` places from the shown one in the list's order, wrapping.
+fn neighbour(app: &App, step: isize) {
+    let rows: Vec<_> = app
+        .board
+        .read(|b| group_rows(b.rows()))
+        .into_iter()
+        .flat_map(|g| g.rows)
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    let shown = untracked(|| app.layers.session.open.get());
+    let at = shown.and_then(|t| {
+        rows.iter()
+            .position(|r| r.hub_id == t.hub_id && r.session_id == t.session_id)
+    });
+    let len = rows.len() as isize;
+    let to = match at {
+        Some(at) => (at as isize + step).rem_euclid(len),
+        None if step > 0 => 0,
+        None => len - 1,
+    } as usize;
+    app.layers
+        .session
+        .show(&rows[to].hub_id, &rows[to].session_id, None);
+}
