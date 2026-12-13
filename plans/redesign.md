@@ -37,7 +37,7 @@ Order and files from `docs/tui-design.md` § Stages 2–6: stage 2 alone, then 3
    - [x] a prototype the user runs with one command on fake data, plus text renders at 80 and 160 columns
    - [x] the user's look (18:16, "looks good, go ahead")
 2. **Global keys and the palette** (done 18:53). Brief `briefs/done/redesign-keys.md`. A key layer with global, view and element scopes; the palette.
-3. **Answering in place** (in progress). Brief `briefs/redesign-answer.md`. The open question's options in the transcript take the keys; the modal goes.
+3. **Answering in place** (done 20:04). Brief `briefs/done/redesign-answer.md`. The open question's options in the transcript take the keys; the modal goes.
 4. **Starting a session as an overlay** (done 19:20). Brief `briefs/done/redesign-start.md`.
 5. **Notices and the queue as overlays** (in progress; its Review card after 3). Brief `briefs/redesign-drawer.md`.
 6. **One look.** The style sheet applied to every view. Also: the start modal's width as the screen less 4 (fixed 76 now), the Start rows of the Keys help (`keys.rs`).
@@ -68,3 +68,8 @@ Order and files from `docs/tui-design.md` § Stages 2–6: stage 2 alone, then 3
   toasts. Starts are now followed with the modal closed, so End + new's session opens when ready (new). 535/535
   in claude-tui. Not seen in a real terminal. Four `tmux-autoreload` processes left by 12-08 test runs in `/tmp`
   stopped.
+- 2026-12-13 20:04 Stage 3 landed (b64c51c): the question card (`question_ui.rs`) takes the prompt box's place for
+  the shown session's oldest open question: digits pick and send, multi toggles, Other types, several questions
+  page to Submit, `<agent> asks`, settled elsewhere returns the draft with a 4 s note, a failed send keeps the
+  picks. The answer modal is gone. 1403/1403. Seen as text renders only. For stage 6 or the user: after a send
+  the box has the keys, so the list is three Esc away (insert, normal, out). Stage 5 told to embed the card.
