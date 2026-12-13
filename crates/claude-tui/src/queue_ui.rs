@@ -20,6 +20,7 @@ use tuidom_ui::{
 use crate::hubs::{self, Links, SharedSessions};
 use crate::inbox_ui::age_text;
 use crate::nav;
+use crate::start_ui::Starter;
 use crate::ui::{bold, centered, group, grow, main_column, no_padding};
 
 /// `QueueOpened` goes out at most this often (the app's rule).
@@ -76,19 +77,39 @@ pub fn why(reason: &str) -> String {
     .to_string()
 }
 
-pub fn columns() -> Vec<Column> {
+/// The columns of a tab (0 unseen, 1 open, 2 history). History has how the item ended where the
+/// others have the machine.
+pub fn columns(tab: usize) -> Vec<Column> {
+    let history = tab == 2;
     vec![
         Column::new("Kind", 9),
         Column::new("Project", 14),
-        Column::new("Title", 48),
-        Column::new("Machine", 10),
+        Column::new("Title", if history { 38 } else { 48 }),
+        if history {
+            Column::new("Ended", 20)
+        } else {
+            Column::new("Machine", 10)
+        },
         Column::new("Age", 7),
     ]
 }
 
-/// The text of one cell: kind, project, title, machine and age. A refusal follows the title; a
-/// mark or answer in flight replaces the age.
-pub fn cell_text(it: &ItemView, column: usize, now_ms: u64) -> String {
+/// How a cleared item ended, short: `answered "x"`, `done by y`, `done` or `seen`.
+pub fn ended_text(it: &ItemView) -> String {
+    if let Some(a) = &it.item.answer {
+        return format!("answered \"{}\"", a.text.replace('\n', " "));
+    }
+    match (&it.item.done_ms, &it.item.done_by) {
+        (Some(_), Some(by)) => format!("done by {by}"),
+        (Some(_), None) => "done".to_string(),
+        _ => "seen".to_string(),
+    }
+}
+
+/// The text of one cell: kind, project, title, machine (history: how it ended) and age (history:
+/// since it was cleared). A refusal follows the title; a mark or answer in flight replaces the
+/// age.
+pub fn cell_text(it: &ItemView, column: usize, now_ms: u64, tab: usize) -> String {
     match column {
         0 => kind_word(it.item.kind).to_string(),
         1 => it.project_name.clone(),
@@ -96,15 +117,67 @@ pub fn cell_text(it: &ItemView, column: usize, now_ms: u64) -> String {
             Some(r) => format!("{}  ! {}", it.item.title, why(r)),
             None => it.item.title.clone(),
         },
+        3 if tab == 2 => ended_text(it),
         3 => it.hub_machine.clone(),
         _ => {
             if it.pending.is_some() {
                 "sending…".to_string()
+            } else if tab == 2 {
+                age_text(it.item.cleared_ms.unwrap_or(it.item.updated_ms), now_ms)
             } else {
                 age_text(it.item.updated_ms, now_ms)
             }
         }
     }
+}
+
+/// Whether a link's target opens from the dialog.
+pub fn is_web(target: &str) -> bool {
+    let t = target.to_ascii_lowercase();
+    t.starts_with("http://") || t.starts_with("https://")
+}
+
+/// The link lines of the dialog: the first nine are numbered, to open with that key.
+pub fn link_lines(item: &claude_hub::protocol::QueueItem) -> Vec<String> {
+    item.links
+        .iter()
+        .enumerate()
+        .map(|(i, link)| {
+            let text = match &link.label {
+                Some(l) => format!("{l}  {}", link.target),
+                None => link.target.clone(),
+            };
+            if i < 9 {
+                format!("{} {text}", i + 1)
+            } else {
+                text
+            }
+        })
+        .collect()
+}
+
+/// Opens `url` with `CLAUDE_TUI_OPENER` if set, else `xdg-open`, without waiting for it.
+pub fn open_url(url: &str) -> Result<(), String> {
+    let opener = std::env::var("CLAUDE_TUI_OPENER").unwrap_or_else(|_| "xdg-open".to_string());
+    let mut child = std::process::Command::new(opener)
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// A decision nobody can answer from here, so a session can be started in its project.
+pub fn can_start_there(it: &ItemView) -> bool {
+    it.item.kind == QueueKind::Decision
+        && it.item.cleared_ms.is_none()
+        && !it.can_answer
+        && it.item.answer.is_none()
 }
 
 /// An item that is waiting for the user's first look.
@@ -204,6 +277,7 @@ pub struct Queue {
     other: Signal<String>,
     error: Signal<String>,
     opened_sent: Arc<Mutex<Option<u64>>>,
+    starter: Arc<Mutex<Option<Starter>>>,
 }
 
 impl Queue {
@@ -222,7 +296,13 @@ impl Queue {
             other: state(String::new()),
             error: state(String::new()),
             opened_sent: Arc::new(Mutex::new(None)),
+            starter: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// The new-session screen that `n` opens on a project.
+    pub fn set_starter(&self, starter: Starter) {
+        *self.starter.lock().unwrap_or_else(|e| e.into_inner()) = Some(starter);
     }
 
     pub fn is_open(&self) -> bool {
@@ -409,6 +489,26 @@ impl Queue {
             };
             match key.code {
                 KeyCode::Char('a') if answerable(&it) => self.answering.set(true),
+                KeyCode::Char('n') if can_start_there(&it) => {
+                    let starter = self
+                        .starter
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
+                    if let Some(starter) = starter {
+                        self.modal.set(false);
+                        self.open.set(false);
+                        starter.begin_in(&it.hub_id, &it.item.project.path);
+                    }
+                }
+                KeyCode::Char(c @ '1'..='9') => {
+                    let link = it.item.links.get(usize::from(c as u8 - b'1'));
+                    if let Some(link) = link.filter(|l| is_web(&l.target))
+                        && let Err(e) = open_url(&link.target)
+                    {
+                        self.error.set(format!("Couldn't open the link ({e})"));
+                    }
+                }
                 code => {
                     if self.mark_key(&it, code) {
                         self.modal.set(false);
@@ -493,20 +593,20 @@ impl Queue {
                 untracked(|| nav::focus_wrapped(wrap));
             });
         }
-        let table = move || {
+        let table = move |at_tab: usize| {
             on_mount(move || nav::focus_wrapped(wrap));
             view! {
                 box {
                     ref: wrap,
                     style: area(),
                     Table {
-                        columns: columns(),
+                        columns: columns(at_tab),
                         count: count.get(),
                         cell: move |(row, column): (usize, usize)| {
                             let this = handle.get().expect("the queue handle is set");
                             this.rows()
                                 .get(row)
-                                .map(|r| cell_text(r, column, hubs::now_ms()))
+                                .map(|r| cell_text(r, column, hubs::now_ms(), at_tab))
                                 .unwrap_or_default()
                         },
                         row_tone: move |row: usize| {
@@ -555,7 +655,12 @@ impl Queue {
             let this = this.clone();
             Some(this.clone())
         });
-        let has_rows = derived(move || count.get() > 0);
+        // The history table has other columns, so each arm builds its own.
+        let shown = derived(move || match (count.get() > 0, tab.get()) {
+            (false, _) => 0,
+            (true, 2) => 2,
+            (true, _) => 1,
+        });
         view! {
             box {
                 style: main_column(),
@@ -568,9 +673,10 @@ impl Queue {
                     tabs: names.get(),
                     selected: tab,
                     style: grow(),
-                    match has_rows.get() {
-                        true => { table() },
-                        false => { empty() },
+                    match shown.get() {
+                        1 => { table(0) },
+                        2 => { table(2) },
+                        _ => { empty() },
                     },
                 },
                 StatusBar { right: hints(), style: no_padding() },
@@ -701,6 +807,12 @@ fn dialog_hints(it: Option<&ItemView>, answering: bool) -> Vec<(&'static str, &'
         if answerable(it) {
             hints.push(("a", "answer"));
         }
+        if can_start_there(it) {
+            hints.push(("n", "start there"));
+        }
+        if it.item.links.iter().take(9).any(|l| is_web(&l.target)) {
+            hints.push(("1-9", "link"));
+        }
     }
     hints.push(("esc", "close"));
     hints
@@ -730,11 +842,7 @@ fn item_lines(it: &ItemView, now: u64) -> Vec<TextLine> {
             out.push(text_line(line.clone(), LabelTone::Default, true));
         }
     }
-    for link in &item.links {
-        let text = match &link.label {
-            Some(l) => format!("{l}  {}", link.target),
-            None => link.target.clone(),
-        };
+    for text in link_lines(item) {
         out.push(text_line(text, LabelTone::Muted, false));
     }
     let mut meta = format!("posted {}", ago(item.posted_ms, now));
@@ -932,16 +1040,77 @@ mod tests {
     #[test]
     fn cells_follow_the_item_and_what_is_in_flight() {
         let mut it = item(QueueKind::Decision);
-        let cells: Vec<String> = (0..5).map(|c| cell_text(&it, c, 180_000)).collect();
+        let cells: Vec<String> = (0..5).map(|c| cell_text(&it, c, 180_000, 0)).collect();
         assert_eq!(cells, ["decision", "claude", "Ship it?", "jupiter", "3m"]);
         it.pending = Some("seen");
-        assert_eq!(cell_text(&it, 4, 180_000), "sending…");
+        assert_eq!(cell_text(&it, 4, 180_000, 0), "sending…");
         it.pending = None;
         it.refused = Some("refused: unknown_item".into());
         assert_eq!(
-            cell_text(&it, 2, 0),
+            cell_text(&it, 2, 0, 0),
             "Ship it?  ! the hub no longer has that item"
         );
+    }
+
+    #[test]
+    fn history_rows_say_how_the_item_ended_and_when() {
+        let mut it = item(QueueKind::Action);
+        it.item.updated_ms = 0;
+        it.item.cleared_ms = Some(120_000);
+        assert_eq!(ended_text(&it), "seen");
+        it.item.done_ms = Some(1);
+        assert_eq!(ended_text(&it), "done");
+        it.item.done_by = Some("alice".into());
+        assert_eq!(ended_text(&it), "done by alice");
+        it.item.answer = Some(claude_hub::protocol::QueueAnswer {
+            text: "yes".into(),
+            by: "phone".into(),
+            at_ms: 1,
+            session_id: None,
+        });
+        assert_eq!(ended_text(&it), "answered \"yes\"");
+        let titles: Vec<String> = (0..3).map(|t| columns(t)[3].title.to_string()).collect();
+        assert_eq!(titles, ["Machine", "Machine", "Ended"]);
+        assert_eq!(cell_text(&it, 3, 0, 2), "answered \"yes\"");
+        assert_eq!(cell_text(&it, 3, 0, 1), "jupiter");
+        assert_eq!(cell_text(&it, 4, 300_000, 2), "3m");
+        assert_eq!(cell_text(&it, 4, 300_000, 1), "5m");
+    }
+
+    #[test]
+    fn links_are_numbered_and_only_web_ones_open() {
+        use claude_hub::protocol::QueueLink;
+        let mut it = item(QueueKind::Done);
+        it.item.links = vec![
+            QueueLink {
+                label: Some("PR".into()),
+                target: "https://example.org/1".into(),
+            },
+            QueueLink {
+                label: None,
+                target: "/tmp/notes.md".into(),
+            },
+        ];
+        assert_eq!(
+            link_lines(&it.item),
+            ["1 PR  https://example.org/1", "2 /tmp/notes.md"]
+        );
+        assert!(is_web("HTTP://x.y"));
+        assert!(!is_web("/tmp/notes.md"));
+        assert!(dialog_hints(Some(&it), false).contains(&("1-9", "link")));
+        it.item.links.remove(0);
+        assert!(!dialog_hints(Some(&it), false).contains(&("1-9", "link")));
+    }
+
+    #[test]
+    fn an_unanswerable_open_decision_can_start_a_session_there() {
+        let mut it = item(QueueKind::Decision);
+        assert!(!can_start_there(&it));
+        it.can_answer = false;
+        assert!(can_start_there(&it));
+        assert!(dialog_hints(Some(&it), false).contains(&("n", "start there")));
+        it.item.cleared_ms = Some(1);
+        assert!(!can_start_there(&it));
     }
 
     #[test]

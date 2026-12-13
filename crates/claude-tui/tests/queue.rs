@@ -430,3 +430,111 @@ async fn with_only_open_actions_the_teaser_says_nothing_waits() {
     wait_for(&mut h, "nothing waiting · 1 open", true).await;
     assert!(!h.screen().contains("To review"), "{}", h.screen());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_seen_item_ends_in_history_as_seen() {
+    let (hub, dir) = hub_with_poster().await;
+    hub.review_post("poster", "d1", "done", "Merged the thing", json!({}))
+        .await;
+    hub.review_post("poster", "d2", "done", "Still unseen", json!({}))
+        .await;
+    let mut h = mount(dir.path(), WIDTH);
+    open_queue(&mut h).await;
+    wait_for(&mut h, "Merged the thing", true).await;
+    wait_for(&mut h, "Still unseen", true).await;
+    h.type_text("s");
+    wait_for(&mut h, "History 1", true).await;
+    h.type_text("3");
+    wait_for(&mut h, "Ended", true).await;
+    let screen = h.screen();
+    let row = screen
+        .lines()
+        .find(|l| l.contains("Merged the thing"))
+        .unwrap_or_else(|| panic!("no row:\n{screen}"));
+    assert!(row.contains("seen"), "{screen}");
+    assert!(!screen.contains("Machine"), "{screen}");
+    h.type_text("1");
+    wait_for(&mut h, "Machine", true).await;
+}
+
+#[allow(unsafe_code)]
+fn set_opener(script: &Path) {
+    // Each test runs in its own process under nextest, so nothing else reads the environment.
+    unsafe { std::env::set_var("CLAUDE_TUI_OPENER", script) };
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_numbered_web_link_opens_with_its_key() {
+    use std::os::unix::fs::PermissionsExt;
+    let (hub, dir) = hub_with_poster().await;
+    let tools = tempfile::tempdir().unwrap();
+    let out = tools.path().join("opened");
+    let script = tools.path().join("opener");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho \"$1\" > {}\n", out.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    set_opener(&script);
+    hub.review_post(
+        "poster",
+        "l1",
+        "done",
+        "Has links",
+        json!({"links": [
+            {"label": "PR", "target": "https://example.org/pr/1"},
+            {"target": "/tmp/notes.md"},
+        ]}),
+    )
+    .await;
+    let mut h = mount(dir.path(), WIDTH);
+    open_queue(&mut h).await;
+    wait_for(&mut h, "Has links", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "1 PR  https://example.org/pr/1", true).await;
+    assert!(h.screen().contains("2 /tmp/notes.md"), "{}", h.screen());
+    assert!(h.screen().contains("1-9 link"), "{}", h.screen());
+    // A path is only text: its key opens nothing.
+    h.type_text("2");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!out.exists());
+    h.type_text("1");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let text = loop {
+        let text = std::fs::read_to_string(&out).unwrap_or_default();
+        if text.ends_with('\n') {
+            break text;
+        }
+        assert!(Instant::now() < deadline, "the opener never ran");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(text.trim(), "https://example.org/pr/1");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn n_starts_a_session_in_the_project_of_a_decision_nobody_can_answer() {
+    let hub = common::start_with_starts("testbox", Duration::from_secs(60)).await;
+    let proj = hub.root.join("proj");
+    hub.hello_runs_commands("poster", &proj.display().to_string(), "dev")
+        .await;
+    hub.review_post("poster", "d1", "decision", "Ship it?", json!({}))
+        .await;
+    hub.events(
+        "poster",
+        json!([{"type": "end", "reason": "logout", "at_ms": 3}]),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount(dir.path(), WIDTH);
+    wait_for(&mut h, "testbox", true).await;
+    h.type_text("R");
+    wait_for(&mut h, "Ship it?", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "n start there", true).await;
+    h.type_text("n");
+    wait_for(&mut h, "Model", true).await;
+    wait_for(&mut h, &format!("{}/proj", hub.root.display()), true).await;
+    assert!(!h.screen().contains("Review queue"), "{}", h.screen());
+}
