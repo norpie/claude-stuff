@@ -11,7 +11,9 @@ use claude_hub::protocol::{FolderListing, ServerMsg, StartOptions};
 use claude_transcript::starts::{StartState, StartView, Want};
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
-use tuidom::style::{Color, FlexDirection, FlexGap, JustifyContent, Length, Overflow, Style};
+use tuidom::style::{
+    Color, FlexDirection, FlexGap, JustifyContent, Length, Overflow, Style, TextWrap,
+};
 use tuidom_components::{
     Button, ButtonProps, ButtonVariant, Combobox, ComboboxProps, FileEntry, FilePicker,
     FilePickerProps, FilePickerRef, FileSource, KeyHint, KeyHintProps, Label, LabelProps,
@@ -152,16 +154,184 @@ fn folder_at(root: &str, path: &str) -> PathBuf {
     }
 }
 
+const LISTING_WHY: [(&str, &str); 5] = [
+    (
+        "unknown_root",
+        "That root is no longer in the hub's config.",
+    ),
+    ("bad_path", "That isn't a plain folder under the root."),
+    ("not_found", "That folder isn't there any more."),
+    ("not_a_folder", "That's a file, not a folder."),
+    ("read_failed", "The hub couldn't read that folder."),
+];
+
+const CREATE_WHY: [(&str, &str); 3] = [
+    (
+        "bad_name",
+        "Use one plain name: no slashes, and not starting with a dot.",
+    ),
+    ("exists", "Something with that name is already there."),
+    ("create_failed", "The hub couldn't make the folder."),
+];
+
+const START_WHY: [(&str, &str); 8] = [
+    ("off", "No roots in the hub's config"),
+    ("unknown_model", "The hub doesn't offer that model."),
+    ("unknown_agent", "That agent isn't defined for this folder."),
+    ("bad_start", "The hub turned the request down as malformed."),
+    ("tmux_failed", "tmux couldn't open a window for it."),
+    ("no_hello", "No word from the session yet"),
+    (
+        "bad_resume",
+        "That session can't be resumed in this folder.",
+    ),
+    ("live", "That session is running already."),
+];
+
+fn find(table: &[(&str, &str)], reason: &str) -> Option<String> {
+    table
+        .iter()
+        .find(|(k, _)| *k == reason)
+        .map(|(_, v)| v.to_string())
+}
+
+/// Why a folder listing was refused, in words.
+pub fn listing_why(reason: &str) -> String {
+    match reason {
+        "no_answer" => "The hub didn't answer".to_string(),
+        "disconnected" => "The hub isn't connected".to_string(),
+        _ => find(&LISTING_WHY, reason).unwrap_or_else(|| format!("Refused: {reason}")),
+    }
+}
+
+/// Why a new folder was refused, in words.
+pub fn create_why(reason: &str) -> String {
+    find(&CREATE_WHY, reason)
+        .or_else(|| find(&LISTING_WHY, reason))
+        .unwrap_or_else(|| format!("Refused: {reason}"))
+}
+
+/// Why a start failed, in words.
+pub fn start_why(reason: &str) -> String {
+    find(&START_WHY, reason)
+        .or_else(|| find(&LISTING_WHY, reason))
+        .unwrap_or_else(|| format!("Failed: {reason}"))
+}
+
 /// A start's state as the list shows it.
 pub fn state_text(view: &StartView) -> String {
+    let reason = view.reason.as_deref().unwrap_or("unknown");
     match view.state {
-        StartState::Sending => "sending".to_string(),
-        StartState::Starting => "starting".to_string(),
-        StartState::Launched => "launched".to_string(),
-        StartState::Ready => "ready".to_string(),
-        StartState::Failed => format!("failed: {}", view.reason.as_deref().unwrap_or("unknown")),
-        StartState::Lost => "lost".to_string(),
+        StartState::Sending => "asking the hub".to_string(),
+        StartState::Starting => "opening a tmux window".to_string(),
+        StartState::Launched if view.trusted => "trusted, waiting for Claude to start".to_string(),
+        StartState::Launched => "waiting for Claude to start".to_string(),
+        StartState::Ready => "opening the transcript".to_string(),
+        StartState::Failed if reason == "untrusted" => {
+            "Claude asks whether to trust the folder: answer in the terminal".to_string()
+        }
+        StartState::Failed => start_why(reason),
+        StartState::Lost => "The hub restarted".to_string(),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepMark {
+    Done,
+    Now,
+    Todo,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub mark: StepMark,
+    pub label: String,
+    pub note: Option<String>,
+}
+
+/// The steps of a start's progress, as the app lists them.
+pub fn steps(view: &StartView) -> Vec<Step> {
+    let step = |mark, label: &str, note: Option<String>| Step {
+        mark,
+        label: label.to_string(),
+        note,
+    };
+    let after = |want: StartState| {
+        let order = [
+            StartState::Sending,
+            StartState::Starting,
+            StartState::Launched,
+            StartState::Ready,
+        ];
+        let Some(at) = order.iter().position(|s| *s == view.state) else {
+            return StepMark::Todo;
+        };
+        let i = order.iter().position(|s| *s == want).unwrap_or(0);
+        match at.cmp(&i) {
+            std::cmp::Ordering::Greater => StepMark::Done,
+            std::cmp::Ordering::Equal => StepMark::Now,
+            std::cmp::Ordering::Less => StepMark::Todo,
+        }
+    };
+    let failed_state = view.state == StartState::Failed;
+    let untrusted = failed_state && view.reason.as_deref() == Some("untrusted");
+    let waiting = failed_state && view.reason.as_deref() == Some("no_hello");
+    let failed = failed_state && !untrusted && !waiting;
+    let ready = view.state == StartState::Ready;
+    let mut out = vec![
+        if failed && view.tmux_pane.is_none() {
+            step(StepMark::Failed, "The hub turned it down", None)
+        } else {
+            let mark = if view.state == StartState::Sending {
+                StepMark::Now
+            } else {
+                StepMark::Done
+            };
+            step(mark, "Asked the hub", None)
+        },
+        step(
+            if view.tmux_pane.is_some() {
+                StepMark::Done
+            } else if failed {
+                StepMark::Todo
+            } else {
+                after(StartState::Starting)
+            },
+            "Opened a tmux window",
+            view.tmux_pane.clone(),
+        ),
+        step(
+            if ready {
+                StepMark::Done
+            } else if view.state == StartState::Launched || untrusted || waiting {
+                StepMark::Now
+            } else {
+                StepMark::Todo
+            },
+            if untrusted {
+                "Claude asks whether to trust the folder"
+            } else {
+                "Waiting for Claude to start"
+            },
+            if untrusted {
+                Some("answer in the terminal".to_string())
+            } else if view.trusted {
+                Some("trusted".to_string())
+            } else {
+                None
+            },
+        ),
+        step(
+            if ready { StepMark::Now } else { StepMark::Todo },
+            "Opening the transcript",
+            None,
+        ),
+    ];
+    if view.state == StartState::Lost {
+        out.truncate(1);
+    }
+    out
 }
 
 #[derive(Clone)]
@@ -477,9 +647,11 @@ impl Starter {
                     return;
                 };
                 match c.reason {
-                    Some(reason) => self
-                        .name_error
-                        .set(format!("Couldn't make {} ({reason})", c.name)),
+                    Some(reason) => self.name_error.set(format!(
+                        "Couldn't make {}: {}",
+                        c.name,
+                        create_why(&reason)
+                    )),
                     None => {
                         self.naming.set(false);
                         self.toasts.info(&format!("Made {}", c.name));
@@ -497,7 +669,7 @@ impl Starter {
                 *self.creating.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 self.note.set(String::new());
                 self.name_error
-                    .set(format!("Couldn't make {asked} ({reason})"));
+                    .set(format!("Couldn't make {asked}: {}", create_why(&reason)));
             }
             _ => {}
         }
@@ -532,8 +704,10 @@ impl Starter {
                     first
                 };
                 if first {
-                    self.toasts
-                        .fail("Start failed", v.reason.as_deref().unwrap_or("unknown"));
+                    self.toasts.fail(
+                        "Start failed",
+                        &start_why(v.reason.as_deref().unwrap_or("unknown")),
+                    );
                 }
             }
             let ready = starts
@@ -821,6 +995,25 @@ impl Starter {
         (models, agents)
     }
 
+    /// The selected agent's description: one entry, or none when it has no text.
+    fn agent_description(&self) -> Vec<String> {
+        self.sessions.revision().get();
+        let (Some(hub), Some(root), Some(i)) =
+            (self.hub.get(), self.root.get(), self.agent_sel.get())
+        else {
+            return Vec::new();
+        };
+        let Load::Ready(l) = self.folder(&hub, &root, &self.path.get()) else {
+            return Vec::new();
+        };
+        i.checked_sub(1)
+            .and_then(|i| l.agents.get(i))
+            .map(|a| a.description.trim().to_string())
+            .filter(|d| !d.is_empty())
+            .into_iter()
+            .collect()
+    }
+
     fn model_labels(&self) -> Vec<String> {
         self.sessions.revision().get();
         self.choices().0.into_iter().map(|c| c.1).collect()
@@ -883,7 +1076,7 @@ impl Starter {
             Stage::Root => match hub.as_deref().map(|h| self.roots(h)) {
                 Some(Load::Loading) | None => out.push(("Loading…".to_string(), Head::Dim)),
                 Some(Load::Failed(r)) => {
-                    out.push((format!("Couldn't load ({r})  r asks again"), Head::Bad))
+                    out.push((format!("{}  r asks again", listing_why(&r)), Head::Bad))
                 }
                 Some(Load::Ready(o)) if o.roots.is_empty() => out.push((
                     "Starting is off on this hub (no roots)".to_string(),
@@ -911,7 +1104,7 @@ impl Starter {
                     }
                     Load::Failed(r) => {
                         out.push((here, Head::Bold));
-                        out.push((format!("Couldn't load ({r})  r asks again"), Head::Bad));
+                        out.push((format!("{}  r asks again", listing_why(&r)), Head::Bad));
                     }
                     Load::Ready(l) => {
                         let branch = l
@@ -933,6 +1126,7 @@ impl Starter {
         let plain = SpanStyle::default();
         let dim = SpanStyle::default().color(Color::var("--muted-foreground"));
         let bad = SpanStyle::default().color(Color::var("--destructive"));
+        let ok = SpanStyle::default().color(Color::var("--success"));
         let line = |text: String, style: SpanStyle| vec![Span::new(text, style)];
         let mut out: Vec<Vec<Span>> = Vec::new();
         if let Some(h) = self.hub.get() {
@@ -941,7 +1135,12 @@ impl Starter {
                 out.push(line(String::new(), plain.clone()));
                 out.push(line("Starts".into(), bold_span()));
             }
-            for v in starts.iter().rev().take(6) {
+            let newest = starts
+                .iter()
+                .rev()
+                .take(6)
+                .position(|v| !(v.state == StartState::Ready && v.on_board));
+            for (n, v) in starts.iter().rev().take(6).enumerate() {
                 let place = if v.path.is_empty() {
                     "(root)".to_string()
                 } else {
@@ -952,12 +1151,26 @@ impl Starter {
                     (None, Some(m)) => m.clone(),
                     (None, None) => "default".to_string(),
                 };
-                let style = if v.state == StartState::Failed {
+                let asking = v.state == StartState::Failed
+                    && matches!(v.reason.as_deref(), Some("no_hello" | "untrusted"));
+                let style = if v.state == StartState::Failed && !asking {
                     bad.clone()
                 } else {
                     plain.clone()
                 };
                 out.push(line(format!("  {place}  {what}  {}", state_text(v)), style));
+                if newest == Some(n) {
+                    for s in steps(v) {
+                        let (mark, style) = match s.mark {
+                            StepMark::Done => ("✓", ok.clone()),
+                            StepMark::Now => ("›", plain.clone()),
+                            StepMark::Todo => ("·", dim.clone()),
+                            StepMark::Failed => ("✗", bad.clone()),
+                        };
+                        let note = s.note.map(|n| format!("  {n}")).unwrap_or_default();
+                        out.push(line(format!("    {mark} {}{note}", s.label), style));
+                    }
+                }
                 if v.state == StartState::Failed
                     && let Some(output) = &v.output
                 {
@@ -1083,6 +1296,10 @@ impl Starter {
             let this = self.clone();
             derived(move || this.agent_labels())
         };
+        let about = {
+            let this = self.clone();
+            derived(move || this.agent_description())
+        };
         let model_sel = self.model_sel;
         let agent_sel = self.agent_sel;
         view! {
@@ -1098,6 +1315,9 @@ impl Starter {
                     style: field_style(),
                     Label { text: "Agent".to_string(), tone: LabelTone::Muted },
                     Combobox { options: agents.get(), selected: agent_sel },
+                    each _, d in about.get() key = d.clone() {
+                        Label { text: d.clone(), tone: LabelTone::Muted, style: wrapping() }
+                    },
                 },
                 Button {
                     label: "Start".to_string(),
@@ -1131,6 +1351,12 @@ impl Starter {
         let name = this.name;
         let name_error = this.name_error;
         let note = this.note;
+        // The input's own message row is one clipped line, so the reason is drawn here, wrapped;
+        // the input gets a blank error only to show it as invalid.
+        let name_errors = derived(move || {
+            let e = name_error.get();
+            if e.is_empty() { Vec::new() } else { vec![e] }
+        });
         let bar_kind = derived(move || match stage.get() {
             Stage::Hub => 0,
             Stage::Root => 1,
@@ -1177,8 +1403,11 @@ impl Starter {
                     TextInput {
                         value: name,
                         placeholder: "Folder name".to_string(),
-                        error: name_error.get(),
+                        error: if name_error.get().is_empty() { String::new() } else { " ".to_string() },
                         description: note.get(),
+                    },
+                    each _, e in name_errors.get() key = e.clone() {
+                        Label { text: e.clone(), tone: LabelTone::Destructive, style: wrapping() }
                     },
                     box {
                         style: actions_row(),
@@ -1269,6 +1498,12 @@ impl Head {
             }
         }
     }
+}
+
+fn wrapping() -> Style {
+    let mut style = Style::new();
+    style.text_wrap(TextWrap::Wrap);
+    style
 }
 
 /// The form's controls keep their own width instead of stretching across the screen, a blank
@@ -1402,5 +1637,136 @@ mod tests {
             ServerMsg::Folder(listing(Some("bad_path"))),
         );
         assert_eq!(refused, Err("bad_path".to_string()));
+    }
+
+    fn view(state: StartState, reason: Option<&str>, pane: bool, trusted: bool) -> StartView {
+        StartView {
+            hub_id: "h".into(),
+            start_id: "s".into(),
+            root: "/r".into(),
+            path: String::new(),
+            model: None,
+            agent: None,
+            resume: None,
+            state,
+            session_id: None,
+            tmux_pane: pane.then(|| "%3".to_string()),
+            reason: reason.map(str::to_string),
+            output: None,
+            trusted,
+            on_board: false,
+            sent_ms: 0,
+        }
+    }
+
+    fn marks(v: &StartView) -> Vec<StepMark> {
+        steps(v).iter().map(|s| s.mark).collect()
+    }
+
+    #[test]
+    fn refusals_are_worded_and_unknown_ones_name_the_reason() {
+        assert_eq!(
+            listing_why("not_found"),
+            "That folder isn't there any more."
+        );
+        assert_eq!(listing_why("no_answer"), "The hub didn't answer");
+        assert_eq!(listing_why("disconnected"), "The hub isn't connected");
+        assert_eq!(listing_why("weird"), "Refused: weird");
+        assert_eq!(
+            create_why("exists"),
+            "Something with that name is already there."
+        );
+        assert_eq!(
+            create_why("bad_path"),
+            "That isn't a plain folder under the root."
+        );
+        assert_eq!(create_why("weird"), "Refused: weird");
+        assert_eq!(
+            start_why("tmux_failed"),
+            "tmux couldn't open a window for it."
+        );
+        assert_eq!(
+            start_why("read_failed"),
+            "The hub couldn't read that folder."
+        );
+        assert_eq!(start_why("weird"), "Failed: weird");
+    }
+
+    #[test]
+    fn state_text_is_in_words() {
+        let t = |s, r: Option<&str>, trusted| state_text(&view(s, r, false, trusted));
+        assert_eq!(t(StartState::Sending, None, false), "asking the hub");
+        assert_eq!(
+            t(StartState::Starting, None, false),
+            "opening a tmux window"
+        );
+        assert_eq!(
+            t(StartState::Launched, None, false),
+            "waiting for Claude to start"
+        );
+        assert_eq!(
+            t(StartState::Launched, None, true),
+            "trusted, waiting for Claude to start"
+        );
+        assert_eq!(t(StartState::Ready, None, false), "opening the transcript");
+        assert_eq!(
+            t(StartState::Failed, Some("untrusted"), false),
+            "Claude asks whether to trust the folder: answer in the terminal"
+        );
+        assert_eq!(
+            t(StartState::Failed, Some("no_hello"), false),
+            "No word from the session yet"
+        );
+        assert_eq!(
+            t(StartState::Failed, Some("bad_resume"), false),
+            "That session can't be resumed in this folder."
+        );
+        assert_eq!(t(StartState::Failed, Some("x"), false), "Failed: x");
+        assert_eq!(t(StartState::Lost, None, false), "The hub restarted");
+    }
+
+    #[test]
+    fn steps_follow_the_start_through_its_states() {
+        use StepMark::{Done, Failed, Now, Todo};
+        let m = |s, r, pane| marks(&view(s, r, pane, false));
+        assert_eq!(m(StartState::Sending, None, false), [Now, Todo, Todo, Todo]);
+        assert_eq!(
+            m(StartState::Starting, None, false),
+            [Done, Now, Todo, Todo]
+        );
+        assert_eq!(m(StartState::Launched, None, true), [Done, Done, Now, Todo]);
+        assert_eq!(m(StartState::Ready, None, true), [Done, Done, Done, Now]);
+        assert_eq!(
+            m(StartState::Failed, Some("tmux_failed"), false),
+            [Failed, Todo, Todo, Todo]
+        );
+        assert_eq!(
+            m(StartState::Failed, Some("tmux_failed"), true),
+            [Done, Done, Todo, Todo]
+        );
+        assert_eq!(
+            m(StartState::Failed, Some("no_hello"), true),
+            [Done, Done, Now, Todo]
+        );
+        assert_eq!(m(StartState::Lost, None, false), [Done]);
+    }
+
+    #[test]
+    fn steps_carry_the_pane_the_trust_and_the_untrusted_prompt() {
+        let s = steps(&view(StartState::Launched, None, true, true));
+        assert_eq!(s[0].label, "Asked the hub");
+        assert_eq!(s[1].label, "Opened a tmux window");
+        assert_eq!(s[1].note.as_deref(), Some("%3"));
+        assert_eq!(s[2].label, "Waiting for Claude to start");
+        assert_eq!(s[2].note.as_deref(), Some("trusted"));
+        assert_eq!(s[3].label, "Opening the transcript");
+
+        let s = steps(&view(StartState::Failed, Some("untrusted"), true, false));
+        assert_eq!(s[2].label, "Claude asks whether to trust the folder");
+        assert_eq!(s[2].note.as_deref(), Some("answer in the terminal"));
+        assert_eq!(s[2].mark, StepMark::Now);
+
+        let s = steps(&view(StartState::Failed, Some("bad_start"), false, false));
+        assert_eq!(s[0].label, "The hub turned it down");
     }
 }

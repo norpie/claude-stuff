@@ -67,7 +67,7 @@ async fn a_folder_is_made_and_a_session_started_there_opens_when_ready() {
     h.type_text("N");
     h.type_text("bad/name");
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "Couldn't make bad/name (bad_name)", true).await;
+    wait_for(&mut h, "Couldn't make bad/name: Use one plain name", true).await;
     assert!(h.screen().contains("New folder"), "{}", h.screen());
     h.press(KeyCode::Esc);
     wait_for(&mut h, "New folder", false).await;
@@ -91,9 +91,10 @@ async fn a_folder_is_made_and_a_session_started_there_opens_when_ready() {
     h.press(KeyCode::Down);
     h.press(KeyCode::Enter);
     wait_for(&mut h, "helper  (project) ▾", true).await;
+    wait_for(&mut h, "Helps.", true).await;
     h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "launched", true).await;
+    wait_for(&mut h, "waiting for Claude to start", true).await;
     let id = hub.started_session_id().await;
     assert!(
         hub.tmux_log()
@@ -117,7 +118,11 @@ async fn a_start_that_never_says_hello_shows_why_it_failed() {
     h.press(KeyCode::Tab);
     h.press(KeyCode::Tab);
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "failed: no_hello", true).await;
+    wait_for(&mut h, "No word from the session yet", true).await;
+    let screen = h.screen();
+    assert!(screen.contains("✓ Opened a tmux window"), "{screen}");
+    assert!(screen.contains("› Waiting for Claude to start"), "{screen}");
+    assert!(screen.contains("· Opening the transcript"), "{screen}");
     common::wait_toast(&mut h, "Start failed").await;
     wait_for(&mut h, "Unknown command: claude", true).await;
 }
@@ -200,7 +205,7 @@ async fn ctrl_s_starts_from_the_model_bar() {
     h.type_text("s");
     wait_for(&mut h, "Model", true).await;
     h.press_with(KeyCode::Char('s'), KeyModifiers::CONTROL);
-    wait_for(&mut h, "launched", true).await;
+    wait_for(&mut h, "waiting for Claude to start", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
