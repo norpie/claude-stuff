@@ -951,7 +951,7 @@ impl Session {
 
     /// The agents tree.
     fn agent_nodes(&self) -> Vec<TreeNode> {
-        agents_ui::nodes(&self.tree(), self.main_waiting(), TREE_WIDTH)
+        agents_ui::nodes(&self.tree(), self.main_state(), TREE_WIDTH)
     }
 
     /// Enter on a node: `N done` opens or closes; an agent's conversation is shown already, so
@@ -1057,15 +1057,15 @@ impl Session {
         )
     }
 
-    /// Whether the session waits on the user.
-    fn main_waiting(&self) -> bool {
+    /// The open session's state as the board shows it; `Idle` when none is open.
+    fn main_state(&self) -> crate::board::State {
         self.sessions.revision().get();
         let Some(t) = self.open.get() else {
-            return false;
+            return crate::board::State::Idle;
         };
         self.sessions
             .read(|s| s.head(&t.hub_id, &t.session_id))
-            .is_some_and(|h| h.state == crate::board::State::Waiting)
+            .map_or(crate::board::State::Idle, |h| h.state)
     }
 
     /// `Loading older…`, `Start of the conversation`, why older rows can't come, or nothing.

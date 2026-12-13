@@ -136,6 +136,8 @@ pub struct TreeRow {
     pub ended: bool,
     /// An agent that ended in failure or was killed.
     pub failed: bool,
+    /// The agent's listed status; empty for the session's own conversation.
+    pub status: String,
 }
 
 /// What the top of a session's view shows, as the board shows it.
@@ -543,6 +545,7 @@ impl Sessions {
             busy: s.info.busy,
             ended: s.info.ended.is_some(),
             failed: false,
+            status: String::new(),
         }];
         let mut children: BTreeMap<Option<&str>, Vec<&Agent>> = BTreeMap::new();
         for a in s.agents.values() {
@@ -832,6 +835,7 @@ fn walk<'a>(
             busy: !ended && s.agent_busy.contains(&a.info.id),
             ended,
             failed: crate::board::failed(a),
+            status: a.info.status.clone(),
         });
         walk(s, children, Some(a.info.id.as_str()), depth + 1, seen, rows);
     }

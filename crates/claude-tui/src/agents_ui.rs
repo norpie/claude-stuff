@@ -3,8 +3,11 @@
 
 use tuidom_components::{LabelTone, TreeMark, TreeNode};
 
+use unicode_width::UnicodeWidthStr;
+
+use crate::board::State;
 use crate::sessions::TreeRow;
-use crate::ui::cell;
+use crate::ui::{cell, state_word};
 
 /// The id of the session's own conversation in the tree.
 pub const MAIN: &str = "main";
@@ -34,6 +37,38 @@ fn mark(busy: bool, tone: LabelTone) -> TreeMark {
     }
 }
 
+/// What a row is doing, in one word: the same everywhere the tree, the footer and the header
+/// name it. `main` is the head's state.
+pub fn word(row: &TreeRow, main: State) -> String {
+    if row.agent_id.is_none() {
+        return if row.ended {
+            "ended".to_string()
+        } else if row.busy {
+            "working".to_string()
+        } else if main == State::Waiting {
+            "waiting".to_string()
+        } else {
+            state_word(main).to_string()
+        };
+    }
+    let word = if row.ended {
+        if !row.failed {
+            "done"
+        } else if row.status == "killed" {
+            "killed"
+        } else {
+            "failed"
+        }
+    } else if row.busy {
+        "working"
+    } else if row.status == "waiting" {
+        "waiting"
+    } else {
+        "idle"
+    };
+    word.to_string()
+}
+
 fn label_of(row: &TreeRow) -> String {
     match row.agent_id {
         None => "main".to_string(),
@@ -41,25 +76,29 @@ fn label_of(row: &TreeRow) -> String {
     }
 }
 
-/// The tree: `rows` is the session's tree in order; `waiting` is a session waiting on the user;
-/// `width` is the column's inner width, which labels are cut to with `…`. Empty when there are no
-/// rows.
-pub fn nodes(rows: &[TreeRow], waiting: bool, width: usize) -> Vec<TreeNode> {
-    let mut nodes = shape(rows, waiting);
+/// The tree: `rows` is the session's tree in order; `main` is the head's state; `width` is the
+/// column's inner width, which labels are cut to with `…` to leave room for each state word. Empty
+/// when there are no rows.
+pub fn nodes(rows: &[TreeRow], main: State, width: usize) -> Vec<TreeNode> {
+    let mut nodes = shape(rows, main);
     cut_labels(&mut nodes, width, 0);
     nodes
 }
 
 /// A row is the list's bar, two cells a level, the fold marker and the mark, each with its space.
 fn cut_labels(nodes: &mut [TreeNode], width: usize, depth: usize) {
-    let room = width.saturating_sub(1 + 2 * depth + 2 + 2).max(1);
     for node in nodes {
+        let detail = match node.detail.width() {
+            0 => 0,
+            w => 2 + w,
+        };
+        let room = width.saturating_sub(1 + 2 * depth + 2 + 2 + detail).max(1);
         node.label = cell(&node.label, room).trim_end().to_string();
         cut_labels(&mut node.children, width, depth + 1);
     }
 }
 
-fn shape(rows: &[TreeRow], waiting: bool) -> Vec<TreeNode> {
+fn shape(rows: &[TreeRow], main: State) -> Vec<TreeNode> {
     if rows.is_empty() {
         return Vec::new();
     }
@@ -69,7 +108,6 @@ fn shape(rows: &[TreeRow], waiting: bool) -> Vec<TreeNode> {
             .take_while(|r| r.depth > rows[at].depth)
             .any(|r| !r.ended)
     };
-    let any_live = rows.iter().skip(1).any(|r| !r.ended);
 
     // Live nodes in order, `live[0]` being main, and for each the live node it nests under.
     let mut live: Vec<TreeNode> = Vec::new();
@@ -90,16 +128,17 @@ fn shape(rows: &[TreeRow], waiting: bool) -> Vec<TreeNode> {
             done.push(
                 TreeNode::new(id, label_of(row))
                     .tone(LabelTone::Muted)
-                    .mark(mark(false, tone)),
+                    .mark(mark(false, tone))
+                    .detail(word(row, main)),
             );
             continue;
         }
         let dot = if row.agent_id.is_none() {
             if row.ended {
                 LabelTone::Muted
-            } else if waiting {
+            } else if main == State::Waiting {
                 LabelTone::Warning
-            } else if any_live {
+            } else if matches!(main, State::Agents | State::Tasks) {
                 LabelTone::Accent
             } else {
                 LabelTone::Muted
@@ -114,12 +153,18 @@ fn shape(rows: &[TreeRow], waiting: bool) -> Vec<TreeNode> {
         } else {
             LabelTone::Default
         };
+        let mark = if !row.busy && row.agent_id.is_some() && row.status == "waiting" {
+            TreeMark::text("◐", LabelTone::Accent)
+        } else {
+            mark(row.busy, dot)
+        };
         parent_of.push(stack.last().map_or(0, |(_, i)| *i));
         stack.push((row.depth, live.len()));
         live.push(
             TreeNode::new(id, label_of(row))
                 .tone(tone)
-                .mark(mark(row.busy, dot)),
+                .mark(mark)
+                .detail(word(row, main)),
         );
     }
     if !done.is_empty() {
@@ -164,6 +209,7 @@ mod tests {
             busy,
             ended,
             failed,
+            status: String::new(),
         }
     }
 
@@ -183,7 +229,7 @@ mod tests {
 
     #[test]
     fn done_agents_fold_into_one_node_under_main() {
-        let tree = nodes(&sample(), false, 40);
+        let tree = nodes(&sample(), State::Agents, 40);
         assert_eq!(ids(&tree), ["main"]);
         let main = &tree[0];
         assert_eq!(ids(&main.children), ["a", "b", "done"]);
@@ -203,17 +249,17 @@ mod tests {
 
     #[test]
     fn marks_follow_what_each_is_doing() {
-        let tree = nodes(&sample(), false, 40);
+        let tree = nodes(&sample(), State::Agents, 40);
         let main = &tree[0];
         // Agents are live and no turn runs in main: the accent dot, not the warning one.
         assert_eq!(main.mark, TreeMark::text("●", LabelTone::Accent));
         assert_eq!(main.children[0].mark, TreeMark::Spinner);
         assert_eq!(main.children[1].mark, TreeMark::text("●", LabelTone::Muted));
-        let alone = nodes(&sample()[..1], false, 40);
+        let alone = nodes(&sample()[..1], State::Idle, 40);
         assert_eq!(alone[0].mark, TreeMark::text("●", LabelTone::Muted));
-        let waiting = nodes(&sample()[..1], true, 40);
+        let waiting = nodes(&sample()[..1], State::Waiting, 40);
         assert_eq!(waiting[0].mark, TreeMark::text("●", LabelTone::Warning));
-        let busy = nodes(&[row(None, 0, true, false, false)], false, 40);
+        let busy = nodes(&[row(None, 0, true, false, false)], State::Busy, 40);
         assert_eq!(busy[0].mark, TreeMark::Spinner);
     }
 
@@ -225,7 +271,7 @@ mod tests {
             row(Some("b"), 2, false, true, false),
             row(Some("c"), 3, true, false, false),
         ];
-        let tree = nodes(&rows, false, 40);
+        let tree = nodes(&rows, State::Agents, 40);
         let a = &tree[0].children[0];
         assert_eq!(a.id, "a");
         // `a` waits on its live child `c`, which sits under it because `b` is done.
@@ -237,7 +283,7 @@ mod tests {
 
     #[test]
     fn nodes_with_children_open_on_their_own_except_the_done_node() {
-        let tree = nodes(&sample(), false, 40);
+        let tree = nodes(&sample(), State::Agents, 40);
         let mut open = opening(&tree);
         open.sort();
         assert_eq!(open, ["main"]);
@@ -253,11 +299,91 @@ mod tests {
     }
 
     #[test]
-    fn labels_are_cut_to_the_room_left_at_their_depth() {
-        // `Explore  look` is 13 cells; at depth 1 a 20-cell column leaves 20 - 7 = 13.
-        let tree = nodes(&sample(), false, 20);
+    fn labels_are_cut_to_the_room_left_after_the_state_word() {
+        // `Explore  look` is 13 cells and `working` takes 2 + 7; at depth 1 a 29-cell column leaves 13.
+        let tree = nodes(&sample(), State::Agents, 29);
         assert_eq!(tree[0].children[0].label, "Explore  look");
-        let tree = nodes(&sample(), false, 18);
+        let tree = nodes(&sample(), State::Agents, 27);
         assert_eq!(tree[0].children[0].label, "Explore  l…");
+        assert_eq!(tree[0].children[0].detail, "working");
+    }
+
+    fn with_status(mut r: TreeRow, status: &str) -> TreeRow {
+        r.status = status.to_string();
+        r
+    }
+
+    #[test]
+    fn an_agent_reads_by_what_it_is_doing() {
+        let m = State::Idle;
+        let live = |busy, status| {
+            word(
+                &with_status(row(Some("a"), 1, busy, false, false), status),
+                m,
+            )
+        };
+        assert_eq!(live(true, "running"), "working");
+        assert_eq!(live(false, "running"), "idle");
+        assert_eq!(live(false, "waiting"), "waiting");
+        let ended = |failed, status| {
+            word(
+                &with_status(row(Some("a"), 1, false, true, failed), status),
+                m,
+            )
+        };
+        assert_eq!(ended(false, "completed"), "done");
+        assert_eq!(ended(true, "killed"), "killed");
+        assert_eq!(ended(true, "failed"), "failed");
+    }
+
+    #[test]
+    fn main_reads_by_the_head_state() {
+        let main = row(None, 0, false, false, false);
+        assert_eq!(word(&main, State::Agents), "agents \u{200d}working");
+        assert_eq!(word(&main, State::Tasks), "tasks \u{200d}running");
+        assert_eq!(word(&main, State::Waiting), "waiting");
+        assert_eq!(word(&main, State::Idle), "idle");
+        assert_eq!(
+            word(&row(None, 0, true, false, false), State::Busy),
+            "working"
+        );
+        assert_eq!(
+            word(&row(None, 0, false, true, false), State::Ended),
+            "ended"
+        );
+    }
+
+    #[test]
+    fn a_waiting_agent_gets_its_own_mark() {
+        let rows = vec![
+            row(None, 0, false, false, false),
+            with_status(row(Some("a"), 1, false, false, false), "waiting"),
+            with_status(row(Some("k"), 1, false, true, true), "killed"),
+            with_status(row(Some("f"), 1, false, true, true), "failed"),
+        ];
+        let tree = nodes(&rows, State::Idle, 40);
+        let a = &tree[0].children[0];
+        assert_eq!(a.mark, TreeMark::text("◐", LabelTone::Accent));
+        assert_eq!(a.detail, "waiting");
+        let done = &tree[0].children[1];
+        assert_eq!(done.children[0].detail, "killed");
+        assert_eq!(done.children[1].detail, "failed");
+        assert_eq!(
+            done.children[0].mark,
+            TreeMark::text("●", LabelTone::Destructive)
+        );
+    }
+
+    #[test]
+    fn main_is_accented_when_only_tasks_run() {
+        let rows = &sample()[..1];
+        assert_eq!(
+            nodes(rows, State::Tasks, 40)[0].mark,
+            TreeMark::text("●", LabelTone::Accent)
+        );
+        assert_eq!(
+            nodes(rows, State::Tasks, 40)[0].detail,
+            "tasks \u{200d}running"
+        );
     }
 }
