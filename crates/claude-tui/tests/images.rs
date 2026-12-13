@@ -192,13 +192,16 @@ async fn a_terminal_with_sixel_gets_the_image_in_the_chips_place() {
     wait_for(&mut h, "▣ c1-1.png", true).await;
     h.runtime().set_terminal_info(sixel());
     let deadline = Instant::now() + Duration::from_secs(30);
-    while drawn(&mut h).is_empty() {
-        assert!(Instant::now() < deadline, "no image node:\n{}", h.screen());
+    // The prompt's image and the tool's load separately; wait for both.
+    while drawn(&mut h).len() < 2 || h.screen().contains("▣ c1-1.png") {
+        assert!(
+            Instant::now() < deadline,
+            "images not drawn:\n{}",
+            h.screen()
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(drawn(&mut h).iter().all(|d| *d == (4, 2)));
-    let screen = h.screen();
-    assert!(!screen.contains("▣ c1-1.png"), "{screen}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
