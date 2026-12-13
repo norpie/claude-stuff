@@ -192,6 +192,14 @@ pub struct RowKey {
     pub part: Part,
 }
 
+/// The keys of the rows as last shown, and a row that went missing with the index the selection
+/// was left on.
+#[derive(Default)]
+struct Cursor {
+    shown: Vec<RowKey>,
+    lost: Option<(RowKey, usize)>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {
     Heading(&'static str),
@@ -453,8 +461,8 @@ pub struct Queue {
     want_card: Arc<Mutex<bool>>,
     /// The picks of each decision's card, kept while the item closes and reopens.
     forms: Arc<Mutex<HashMap<(String, String), AnswerForm>>>,
-    /// The row the cursor is on, to keep it there when rows come and go.
-    cursor: Arc<Mutex<Option<RowKey>>>,
+    /// What keeps the selection on its row when rows come and go.
+    cursor: Arc<Mutex<Cursor>>,
     opened_sent: Arc<Mutex<Option<u64>>>,
     starter: Arc<Mutex<Option<Starter>>>,
 }
@@ -472,7 +480,7 @@ impl Queue {
             card_focused: state(false),
             want_card: Arc::new(Mutex::new(false)),
             forms: Arc::new(Mutex::new(HashMap::new())),
-            cursor: Arc::new(Mutex::new(None)),
+            cursor: Arc::new(Mutex::new(Cursor::default())),
             opened_sent: Arc::new(Mutex::new(None)),
             starter: Arc::new(Mutex::new(None)),
         }
@@ -506,7 +514,7 @@ impl Queue {
     pub fn show(&self) {
         self.selected.set(0);
         self.close_item();
-        *self.cursor.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.cursor.lock().unwrap_or_else(|e| e.into_inner()) = Cursor::default();
         self.open.set(true);
         self.queue_opened(hubs::now_ms());
     }
@@ -525,7 +533,8 @@ impl Queue {
             .position(|r| r.key.item.as_ref() == Some(&id) && r.key.part == Part::Title);
         if let Some(at) = at {
             self.selected.set(at);
-            *self.cursor.lock().unwrap_or_else(|e| e.into_inner()) = Some(rows[at].key.clone());
+            self.cursor.lock().unwrap_or_else(|e| e.into_inner()).lost =
+                Some((rows[at].key.clone(), at));
         }
     }
 
@@ -749,33 +758,33 @@ impl Queue {
             let cursor = Arc::clone(&self.cursor);
             effect(move || {
                 let rows = rows.get();
+                let at = untracked(|| selected.get());
                 let mut cursor = cursor.lock().unwrap_or_else(|e| e.into_inner());
-                let found = match cursor.as_ref() {
+                // The row under the selection before this change, unless a row that went missing
+                // is still awaited at the index the selection was left on.
+                let want = match cursor.lost.take() {
+                    Some((key, lost_at)) if lost_at == at => Some(key),
+                    _ => cursor.shown.get(at).cloned(),
+                };
+                let found = match &want {
                     Some(k) => rows.iter().position(|r| &r.key == k),
                     None => rows.iter().position(|r| r.key.part == Part::Title),
                 };
                 match found {
-                    Some(at) => {
-                        if untracked(|| selected.get()) != at {
-                            selected.set(at);
+                    Some(to) if to != at => selected.set(to),
+                    Some(_) => {}
+                    // A row can be missing for a moment while a mark goes through, so its key is
+                    // kept for when it comes back rather than moved to whatever row now sits at
+                    // the index.
+                    None => {
+                        let to = at.min(rows.len().saturating_sub(1));
+                        if to != at {
+                            selected.set(to);
                         }
-                        *cursor = Some(rows[at].key.clone());
+                        cursor.lost = want.map(|k| (k, to));
                     }
-                    None if !rows.is_empty() => {
-                        let at = untracked(|| selected.get()).min(rows.len() - 1);
-                        *cursor = Some(rows[at].key.clone());
-                    }
-                    None => {}
                 }
-            });
-        }
-        {
-            let cursor = Arc::clone(&self.cursor);
-            effect(move || {
-                let at = selected.get();
-                if let Some(row) = untracked(|| rows.get()).get(at) {
-                    *cursor.lock().unwrap_or_else(|e| e.into_inner()) = Some(row.key.clone());
-                }
+                cursor.shown = rows.iter().map(|r| r.key.clone()).collect();
             });
         }
         let host = state(Some(this.clone()));
