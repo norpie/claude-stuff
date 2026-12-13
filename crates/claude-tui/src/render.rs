@@ -808,7 +808,7 @@ fn body_lines(
         } => {
             let mut out = question_lines(questions, answers.as_ref(), width);
             let (word, style) = match state {
-                QuestionState::Open => ("Open: Enter to answer".to_string(), warning()),
+                QuestionState::Open => ("answering below".to_string(), warning()),
                 QuestionState::Answered | QuestionState::Done => ("Answered".to_string(), plain()),
                 QuestionState::AnsweredInTerminal => ("Answered in terminal".to_string(), plain()),
                 QuestionState::Aborted => ("Dismissed".to_string(), muted()),
@@ -1286,7 +1286,7 @@ mod tests {
         let lines = item_lines(&item, 60, false, &utc());
         assert_eq!(
             text_of(&lines),
-            [" Pick", " Which?", " • A — first", " Open: Enter to answer"]
+            [" Pick", " Which?", " • A — first", " answering below"]
         );
         assert_eq!(lines[3][1].style, warning());
     }
