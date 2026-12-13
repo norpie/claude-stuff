@@ -676,6 +676,7 @@ impl Side {
 
     /// The teaser has unseen items or open ones to show.
     pub fn teaser_shown(&self) -> bool {
+        self.sessions.revision().get();
         let now = hubs::now_ms();
         self.sessions.read(|s| {
             let view = s.queue_view(now);

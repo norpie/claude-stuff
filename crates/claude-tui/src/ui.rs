@@ -12,7 +12,9 @@ use tuidom_components::{
     CommandPalette, CommandPaletteProps, Fact, KeyHelp, KeyHelpProps, LabelTone, ListKeys,
     MenuItem, Theme, Toaster, ToasterProps, install_theme,
 };
-use tuidom_ui::{Callback, View, derived, on_cleanup, provide_context, state, use_document, view};
+use tuidom_ui::{
+    Callback, View, derived, effect, on_cleanup, provide_context, state, use_document, view,
+};
 use unicode_width::UnicodeWidthChar;
 
 use crate::board::{HubStatus, State};
@@ -263,6 +265,7 @@ fn commands() -> Vec<MenuItem> {
         MenuItem::new("Reconnect all").heading("App"),
         MenuItem::new("Usage").hint("U"),
         MenuItem::new("Hubs").hint("H"),
+        MenuItem::new("Running tasks in full"),
         MenuItem::new("Quit").hint("q"),
     ]
 }
@@ -695,6 +698,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let palette_hubs = hubs_screen.clone();
     let palette_starter = starter.clone();
     let palette_projects = projects.clone();
+    let palette_running = session.running_full;
     let run_command = Callback::new(move |i: usize| match i {
         0 => {
             screens.close();
@@ -740,6 +744,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             screens.close();
             palette_hubs.show();
         }
+        14 => palette_running.update(|full| *full = !*full),
         _ => quit_doc.quit(),
     });
     let inbox_open = inbox.open;
@@ -771,6 +776,19 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             2
         }
     });
+    notices.alert(toasts);
+    // `QueueOpened` while the session screen shows with the teaser on it and the terminal in focus.
+    let focus_tick = state(0u64);
+    let _ = doc.on_window_focus(move |_| focus_tick.update(|n| *n += 1));
+    {
+        let (queue, side, doc) = (queue.clone(), side.clone(), doc.clone());
+        effect(move || {
+            focus_tick.get();
+            if screen_kind.get() == 2 && side.teaser_shown() && doc.window_focused() {
+                queue.queue_opened(hubs::now_ms());
+            }
+        });
+    }
     let inbox_screen = state(Some(inbox.clone()));
     let queue_screen = state(Some(queue.clone()));
     let notices_screen = state(Some(notices.clone()));

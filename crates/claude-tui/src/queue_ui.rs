@@ -342,7 +342,7 @@ impl Queue {
     }
 
     /// Tells the hubs with a queue the user looks at it, at most once a minute.
-    fn queue_opened(&self, now_ms: u64) {
+    pub(crate) fn queue_opened(&self, now_ms: u64) {
         {
             let mut sent = self.opened_sent.lock().unwrap_or_else(|e| e.into_inner());
             if sent.is_some_and(|at| now_ms.saturating_sub(at) < OPENED_EVERY_MS) {

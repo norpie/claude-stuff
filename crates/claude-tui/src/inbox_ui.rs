@@ -38,28 +38,53 @@ pub fn questions_text(count: usize) -> String {
 pub fn columns() -> Vec<Column> {
     vec![
         Column::new("Machine", 10),
-        Column::new("Project", 16),
-        Column::new("Agent", 12),
-        Column::new("Question", 60).grow(),
-        Column::new("Age", 6),
+        Column::new("Project", 14),
+        Column::new("Branch", 12),
+        Column::new("Session", 16),
+        Column::new("Agent", 18),
+        Column::new("Question", 40).grow(),
+        Column::new("Age", 9),
     ]
 }
 
-/// The text of one cell of a row: machine, project, agent type, `header: question` and the age.
+/// The text of one cell of a row: machine, project, branch, the session's name, the agent
+/// (`type description`), `header: question` with ` (+N more)` for a card of several, and the age
+/// (`sending…` while the answer is on its way).
 pub fn cell_text(row: &InboxRow, column: usize, now_ms: u64) -> String {
     match column {
         0 => row.machine.clone(),
         1 => row.project.clone(),
-        2 => row.agent_type.clone(),
-        3 => {
+        2 => row.branch.clone().unwrap_or_default(),
+        3 => row.name.clone().unwrap_or_default(),
+        4 => if row.agent_description.is_empty() {
+            row.agent_type.clone()
+        } else {
+            format!("{} {}", row.agent_type, row.agent_description)
+        }
+        .replace('\n', " "),
+        5 => {
             let question = if row.header.is_empty() {
                 row.text.clone()
             } else {
                 format!("{}: {}", row.header, row.text)
             };
-            question.replace('\n', " ")
+            let mut question = question.replace('\n', " ");
+            if row.questions > 1 {
+                question.push_str(&format!(" (+{} more)", row.questions - 1));
+            }
+            question
         }
+        _ if row.sending => "sending…".to_string(),
         _ => age_text(row.asked_ms, now_ms),
+    }
+}
+
+/// Stale rows read muted: their hub isn't connected.
+pub fn row_tone(row: &InboxRow) -> LabelTone {
+    if row.stale {
+        LabelTone::Muted
+    } else {
+        LabelTone::Default
     }
 }
 
@@ -171,6 +196,10 @@ impl Inbox {
                                 .map(|r| cell_text(r, column, hubs::now_ms()))
                                 .unwrap_or_default()
                         },
+                        row_tone: move |row: usize| {
+                            let this = handle.get().expect("the inbox handle is set");
+                            this.rows().get(row).map_or(LabelTone::Default, row_tone)
+                        },
                         selected: selected,
                         on_activate: move |at: usize| {
                             handle.get().expect("the inbox handle is set").activate(at)
@@ -267,14 +296,59 @@ mod tests {
     }
 
     #[test]
-    fn cells_are_machine_project_agent_question_and_age() {
-        let r = row("Colour", "Which colour?", 0);
-        let cells: Vec<String> = (0..5).map(|c| cell_text(&r, c, 180_000)).collect();
+    fn cells_are_machine_project_branch_session_agent_question_and_age() {
+        let mut r = row("Colour", "Which colour?", 0);
+        r.branch = Some("main".into());
+        r.name = Some("Fix it".into());
+        let cells: Vec<String> = (0..7).map(|c| cell_text(&r, c, 180_000)).collect();
         assert_eq!(
             cells,
-            ["jupiter", "claude", "main", "Colour: Which colour?", "3m"]
+            [
+                "jupiter",
+                "claude",
+                "main",
+                "Fix it",
+                "main",
+                "Colour: Which colour?",
+                "3m"
+            ]
         );
-        assert_eq!(cell_text(&row("", "plain", 0), 3, 0), "plain");
-        assert_eq!(cell_text(&row("", "a\nb", 0), 3, 0), "a b");
+        assert_eq!(cell_text(&row("", "plain", 0), 5, 0), "plain");
+        assert_eq!(cell_text(&row("", "a\nb", 0), 5, 0), "a b");
+        let bare = row("", "q", 0);
+        assert_eq!(
+            (cell_text(&bare, 2, 0), cell_text(&bare, 3, 0)),
+            (String::new(), String::new())
+        );
+    }
+
+    #[test]
+    fn an_agent_cell_says_its_type_and_description() {
+        let mut r = row("", "q", 0);
+        r.agent_type = "Explore".into();
+        assert_eq!(cell_text(&r, 4, 0), "Explore");
+        r.agent_description = "read the logs".into();
+        assert_eq!(cell_text(&r, 4, 0), "Explore read the logs");
+    }
+
+    #[test]
+    fn a_card_of_several_questions_says_how_many_more() {
+        let mut r = row("Pick", "Which?", 0);
+        r.questions = 3;
+        assert_eq!(cell_text(&r, 5, 0), "Pick: Which? (+2 more)");
+        r.questions = 1;
+        assert_eq!(cell_text(&r, 5, 0), "Pick: Which?");
+    }
+
+    #[test]
+    fn the_age_reads_sending_while_the_answer_goes_and_stale_rows_are_muted() {
+        let mut r = row("", "q", 0);
+        r.sending = true;
+        assert_eq!(cell_text(&r, 6, 180_000), "sending…");
+        r.sending = false;
+        assert_eq!(cell_text(&r, 6, 180_000), "3m");
+        assert_eq!(row_tone(&r), LabelTone::Default);
+        r.stale = true;
+        assert_eq!(row_tone(&r), LabelTone::Muted);
     }
 }

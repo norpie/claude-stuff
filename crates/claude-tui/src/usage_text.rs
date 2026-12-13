@@ -601,7 +601,10 @@ mod tests {
         assert_eq!(run_line(Some("claude-opus-4"), None, None, None, 5), "opus");
         assert_eq!(run_line(None, None, None, None, 5), "");
         assert_eq!(run_line(Some(""), None, None, Some(800), 5), "800 out");
-        assert_eq!(run_line(Some("claude-opus-4"), None, None, Some(0), 5), "opus");
+        assert_eq!(
+            run_line(Some("claude-opus-4"), None, None, Some(0), 5),
+            "opus"
+        );
     }
 
     #[test]

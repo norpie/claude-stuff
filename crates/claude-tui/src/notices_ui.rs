@@ -1,6 +1,9 @@
 //! The notifications screen: what the hubs have standing for this device, newest first. Enter goes
 //! to what the notification is about.
 
+use std::collections::HashSet;
+use std::sync::Mutex;
+
 use claude_hub::protocol::NotificationKind;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::style::{FlexDirection, Length, Style};
@@ -8,7 +11,9 @@ use tuidom_components::{
     Column, Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone,
     StatusBar, StatusBarProps, Table, TableProps,
 };
-use tuidom_ui::{NodeRef, Signal, View, derived, fragment, node_ref, on_mount, state, view};
+use tuidom_ui::{
+    NodeRef, Signal, View, derived, effect, fragment, node_ref, on_mount, state, untracked, view,
+};
 
 use crate::hubs::{self, SharedSessions};
 use crate::inbox_ui::age_text;
@@ -16,6 +21,7 @@ use crate::nav;
 use crate::queue_ui::Queue;
 use crate::session_ui::Session;
 use crate::sessions::NoticeRow;
+use crate::toasts::Toasts;
 use crate::ui::{bold, centered, group, grow, main_column, no_padding};
 
 pub fn kind_word(kind: NotificationKind) -> &'static str {
@@ -68,6 +74,22 @@ pub fn cell_text(row: &NoticeRow, column: usize, now_ms: u64) -> String {
     }
 }
 
+/// The notices in `rows` not seen before and no older than `since_ms`. Every row is recorded as
+/// seen, so one that is skipped now isn't returned later.
+pub fn fresh(
+    seen: &mut HashSet<(String, String)>,
+    rows: &[NoticeRow],
+    since_ms: u64,
+) -> Vec<NoticeRow> {
+    rows.iter()
+        .filter(|r| {
+            let new = seen.insert((r.hub_id.clone(), r.notification.id.clone()));
+            new && r.notification.at_ms >= since_ms
+        })
+        .cloned()
+        .collect()
+}
+
 #[derive(Clone)]
 pub struct NoticesScreen {
     sessions: SharedSessions,
@@ -92,6 +114,39 @@ impl NoticesScreen {
 
     pub fn is_open(&self) -> bool {
         self.open.get()
+    }
+
+    /// Toasts each notification that arrives from now on, `<kind> · <project>` with its title,
+    /// unless it is for the session open on screen.
+    pub fn alert(&self, toasts: Toasts) {
+        let sessions = self.sessions.clone();
+        let open = self.session.open;
+        let since_ms = hubs::now_ms();
+        let seen = Mutex::new(HashSet::new());
+        effect(move || {
+            sessions.revision().get();
+            let rows = sessions.read(|s| s.notices());
+            let fresh = fresh(
+                &mut seen.lock().unwrap_or_else(|e| e.into_inner()),
+                &rows,
+                since_ms,
+            );
+            let looking = untracked(|| open.get());
+            for r in fresh {
+                let n = &r.notification;
+                let here = looking
+                    .as_ref()
+                    .is_some_and(|t| t.hub_id == r.hub_id && t.session_id == n.session_id);
+                if !here {
+                    toasts.info(&format!(
+                        "{} · {}: {}",
+                        kind_word(n.kind),
+                        r.project,
+                        n.title.replace('\n', " ")
+                    ));
+                }
+            }
+        });
     }
 
     pub fn show(&self) {
@@ -270,6 +325,43 @@ mod tests {
                 devices: Vec::new(),
             },
         }
+    }
+
+    fn notice(hub: &str, id: &str, at_ms: u64) -> NoticeRow {
+        let mut r = row(NotificationKind::Turn, "");
+        r.hub_id = hub.into();
+        r.notification.id = id.into();
+        r.notification.at_ms = at_ms;
+        r
+    }
+
+    #[test]
+    fn fresh_gives_new_notices_since_the_start_once() {
+        let mut seen = HashSet::new();
+        let rows = vec![notice("h", "old", 5), notice("h", "a", 100)];
+        let got = fresh(&mut seen, &rows, 50);
+        let ids: Vec<_> = got.iter().map(|r| r.notification.id.as_str()).collect();
+        assert_eq!(ids, ["a"]);
+        assert!(fresh(&mut seen, &rows, 50).is_empty());
+
+        let more = vec![rows[0].clone(), rows[1].clone(), notice("h", "b", 120)];
+        let got = fresh(&mut seen, &more, 50);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].notification.id, "b");
+    }
+
+    #[test]
+    fn an_old_notice_is_recorded_so_it_never_comes_back() {
+        let mut seen = HashSet::new();
+        assert!(fresh(&mut seen, &[notice("h", "old", 5)], 50).is_empty());
+        assert!(fresh(&mut seen, &[notice("h", "old", 500)], 50).is_empty());
+    }
+
+    #[test]
+    fn the_same_id_on_two_hubs_is_two_notices() {
+        let mut seen = HashSet::new();
+        let rows = vec![notice("h1", "n", 100), notice("h2", "n", 100)];
+        assert_eq!(fresh(&mut seen, &rows, 0).len(), 2);
     }
 
     #[test]

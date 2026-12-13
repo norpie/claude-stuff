@@ -69,7 +69,7 @@ async fn on_a_wide_screen_the_question_shows_what_the_fixed_width_cut() {
             .unwrap(),
     );
     let path = dir.path().to_path_buf();
-    let mut h = Harness::new(200, 36, move || ui::root(path));
+    let mut h = Harness::new(220, 36, move || ui::root(path));
     wait_for(&mut h, "alpha").await;
     h.type_text("i");
     wait_for(&mut h, "No open questions").await;
