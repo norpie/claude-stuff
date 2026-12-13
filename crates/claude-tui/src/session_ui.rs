@@ -43,7 +43,7 @@ use crate::side_ui::Side;
 use crate::slash_menu::{items_for, query_of};
 use crate::toasts::Toasts;
 use crate::transcript_pane::{Anchor, Pane as PaneModel, Row};
-use crate::ui::{bold, centered, grow, main_column, no_padding, since, state_word};
+use crate::ui::{bold, centered, grow, main_column, muted, no_padding, since, state_word};
 
 /// The tree's id for the session's own conversation.
 const MAIN: &str = "main";
@@ -777,6 +777,17 @@ impl Session {
                 .unwrap_or(usize::MAX)
         };
         let selected = state(start);
+        let preview_rows: Vec<(String, Style)> = q
+            .options
+            .iter()
+            .filter_map(|o| {
+                let preview = o.preview.as_deref().filter(|p| !p.is_empty())?;
+                let head = std::iter::once((o.label.clone(), bold()));
+                Some(head.chain(preview.lines().map(|l| (l.to_string(), muted()))))
+            })
+            .flatten()
+            .collect();
+        let preview_rows = state(preview_rows);
         {
             let this = self.clone();
             let key = key.clone();
@@ -814,6 +825,14 @@ impl Session {
                 },
                 if other_on.get() {
                     TextInput { value: other_text, placeholder: "Other answer".to_string() }
+                },
+                if !preview_rows.get().is_empty() {
+                    box {
+                        style: preview_style(),
+                        each i, (text, style) in preview_rows.get() key = i {
+                            Label { text: text.clone(), style: style.clone() }
+                        }
+                    },
                 },
             }
         }
@@ -2158,6 +2177,13 @@ fn answer_scroll() -> Style {
 fn answer_style() -> Style {
     let mut style = Style::new();
     style.flex_direction(tuidom::style::FlexDirection::Column);
+    style
+}
+
+fn preview_style() -> Style {
+    let mut style = Style::new();
+    style.flex_direction(tuidom::style::FlexDirection::Column);
+    style.padding(EdgeInsets::new(0, 0, 0, 2));
     style
 }
 

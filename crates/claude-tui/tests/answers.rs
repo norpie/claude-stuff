@@ -425,3 +425,15 @@ async fn a_single_question_shows_its_header_once() {
     assert_eq!(in_modal.count(), 1, "{screen}");
     hub.handle.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_option_preview_shows_under_the_choices() {
+    let questions = json!([{"question": "Which layout?", "header": "Layout", "multi_select": false,
+        "options": [{"label": "Wide", "preview": "+----+\n|    |"}, {"label": "Tall"}]}]);
+    let (hub, _dir, mut h, _held) = board_with_question(questions).await;
+    open_panel(&mut h).await;
+    let screen = h.screen();
+    assert!(screen.contains("+----+"), "{screen}");
+    assert!(screen.contains("|    |"), "{screen}");
+    hub.handle.stop().await;
+}
