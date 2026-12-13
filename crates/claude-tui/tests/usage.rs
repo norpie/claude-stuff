@@ -49,7 +49,7 @@ async fn usage_screen(width: u16, height: u16) -> (common::TempHub, tempfile::Te
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_screen_shows_the_limits_their_forecasts_and_the_sessions_shares() {
-    let (_hub, _dir, mut h) = usage_screen(120, 40).await;
+    let (_hub, _dir, mut h) = usage_screen(120, 90).await;
     wait_for(&mut h, "Sessions by share of the week", true).await;
     let screen = h.screen();
     eprintln!("{screen}");
@@ -72,7 +72,7 @@ async fn the_screen_shows_the_limits_their_forecasts_and_the_sessions_shares() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_account_names_its_machine_once_and_the_table_has_a_row_above() {
     for width in [80u16, 120] {
-        let (_hub, _dir, mut h) = usage_screen(width, 40).await;
+        let (_hub, _dir, mut h) = usage_screen(width, 90).await;
         wait_for(&mut h, "Sessions by share of the week", true).await;
         let screen = h.screen();
         eprintln!("{width} columns:\n{screen}");
