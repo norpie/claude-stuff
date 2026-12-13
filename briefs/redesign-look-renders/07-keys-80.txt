@@ -1,0 +1,30 @@
+
+  Keys
+
+  Global                                                                     █
+  ctrl+p  :  the palette (ctrl+p also while typing)                          █
+  ?          keys                                                            █
+  n          new session                                                     █
+  a          the next open question                                          █
+  A          drawer: questions                                               █
+  R          drawer: review                                                  ░
+  N          drawer: notifications                                           ░
+  P  U  H    projects, usage, hubs                                           ░
+  K          locks and landings                                              ░
+  L          git of the shown session                                        ░
+  [  ]       previous, next session                                          ░
+  esc        back one level: the overlay, the view's level, then home        ░
+  q          quit at home, else back                                         ░
+                                                                             ░
+  The shown session (home)                                                   ░
+  i               write in the prompt                                        ░
+  s               stop the turn (asks)                                       ░
+  C  E            clear, end the session (asks)                              ░
+  w               watch or unwatch                                           ░
+  o               open the session a /clear started                          ░
+  r               load earlier rows again                                    ░
+  tab  shift+tab  next, previous pane                                        ░
+  h  l            one pane left or right                                     ░
+                                                                             ░
+
+  esc back                                                     ctrl+p commands

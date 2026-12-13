@@ -1,0 +1,45 @@
+
+  claude-tui
+  2 sessions · 0 ended
+  testbox connected
+  127.0.0.1:35537
+
+  Needs you
+  2 to review              R
+  3 notifications          N
+
+   ▾ alphadhp3yR  1
+  ┃  ● main
+   ▾ poster  1
+     ● main
+
+
+
+
+
+
+
+                                                                                        No session open
+                                                                               enter on a session opens it here
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Week                 21.0%
+  Fable                21.0%
+
+  Locks  not tracked yet    K
+                                                                                                            enter open  n new session  ctrl+p commands  ? keys

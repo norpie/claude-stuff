@@ -1,0 +1,45 @@
+
+  Hubs
+  no hubs paired
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                               Pair a hub
+                                               Pairing code
+                                               ┃  not a code
+                                               not a claude-hub pairing code: not a claude-hub pairing payload
+                                               Device name
+                                                  tui@jupiter:.tmpWONg6a
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                              p pair  x remove  r reconnect  esc board  ? keys

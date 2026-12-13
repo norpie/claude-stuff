@@ -1,0 +1,30 @@
+
+  claude-tui
+  2 sessions · 0 ended             You  01:00
+  testbox connected                pick something
+  127.0.0.1:34237
+
+  Needs you                        Here is a short answer.
+  2 to review              R
+  3 noti
+           Type a command                                        esc
+   ▾ alp
+  ┃  ● m   Suggested                                                 █
+   ▾ pos  ┃New session                                             n █
+     ● m   Review queue (2 unseen)                                 R █
+                                                                     ░
+           Sessions                                                  ░
+           alphaxUvNkD › main                                        ░
+           poster › main                                             ░
+                                                                     ░
+           This session                                              ░
+           Write a message                                         i ░
+
+
+
+                                ┃
+  Week                 21.0%    ┃  Message the session
+  Fable                21.0%    ┃
+                                ┃  main · idle · normal
+  Locks  not tracked yet    K   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                following · St…  i message  enter open  s stop

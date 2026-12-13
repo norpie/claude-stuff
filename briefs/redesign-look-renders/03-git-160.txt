@@ -1,0 +1,45 @@
+
+  Git
+  main · /tmp/nix-shell.wHPiVF/alphadhp3yR
+
+    Log    Changes
+   Graph  │ Commit    │ Subject                                                                                                          │ Author     │ Age
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ┃●      │ 97ffcbd3  │ (main) second commit                                                                                             │ Ann        │ now
+   ●      │ e257f62d  │ first commit                                                                                                     │ Ann        │ now
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                            enter open  h l tab  r reload  esc session  ? keys

@@ -1,0 +1,30 @@
+
+  Hubs
+  1 hub
+
+   Machine      │ Status                   │ Addresses              │ Device
+  ────────────────────────────────────────────────────────────────────────────
+  ┃testbox      │ connected via 127.0.0.1… │ 127.0.0.1:34237        │ b4c3c928
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                              p pair  x remove  r reconnect  esc board  ? keys

@@ -1,0 +1,30 @@
+
+  claude-tui
+  2 sessions · 0 ended             You  01:00
+  testbox connected                pick something
+  127.0.0.1:34237
+
+  Needs you                        Here is a short answer.
+  2 to review              R
+  3 notifications          N
+                                   You  01:00
+   ▾ alphaxUvNkD  1                and another thing
+  ┃  ● main
+   ▾ poster  1
+     ● main                     ┃  Colour
+                                ┃  Which colour?
+                                ┃  • Red — warm
+                                ┃  • Blue
+                                ┃  Asked
+
+
+
+
+
+
+                                ┃
+  Week                 21.0%    ┃  Message the session
+  Fable                21.0%    ┃
+                                ┃  main · idle · normal
+  Locks  not tracked yet    K   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                following · St…  i message  enter open  s stop
