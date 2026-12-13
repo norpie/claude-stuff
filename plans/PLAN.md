@@ -281,9 +281,10 @@ What one client shows or does, the other does too, unless it is phone- or termin
 
 See from the phone or the TUI what `workflow-lock` is doing on each machine: who holds the machine (a build, a
 quiet timing run, a load run) and each resource (the test phone, ...), since when and for which repo, session and
-command, and who waits behind them; and the `workflow-land` runs in progress. Today the lock is plain `flock`
-and leaves no record of holders or waiters, so the lock has to write one (a state dir per machine) that the hub
-reads and sends to both clients.
+command, and who waits behind them; and the `workflow-land` runs in progress. The lock already writes a
+record per holder (`$XDG_RUNTIME_DIR/workflow-locks/<lock>.<pid>.holder`: pid, repo, session, start, options,
+command; the gate's holder is the next in line), read by `workflow-checkin` since 0c3c2c7; the rest of the waiters
+and the `workflow-land` runs have none yet. The hub reads these and sends them to both clients.
 
 - State: draft (12-13)
 - Needs: `locks`
