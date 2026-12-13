@@ -126,7 +126,15 @@ Paths are under `crates/claude-tui/`. The left column is 30 cells (26 inside); t
    teaser shows, the done group's nesting, the run line, the full running text. Check: workspace tests and
    lint pass.
 
-Builder: a `coder` builds steps 1–5 (code across several files); I review each diff and run the checks.
+6. **Hub lines that keep their size.** Files: `src/side_ui.rs`, `tests/board.rs`. Pure `hub_lines(text) ->
+   (String, String)` splits `ui::hub_text` at its first ` via ` or ` · `: `jupiter connected` / `127.0.0.1:…`,
+   `mars unreachable since 14:04` / `<error>`; other texts are one line with an empty second line. The hub
+   entry draws them as two rows with no wrap, each cut to the room after the tag with `…`, the second muted;
+   an empty second row is left out. Unit tests for `hub_lines` and the cut. The two board tests stay at
+   height 16 and wait for the error text to change before reading (as the probe did), so they cover the long
+   error. Check: workspace tests and lint pass.
+
+Builder: a `coder` builds steps 1–6 (code across several files); I review each diff and run the checks.
 
 ## Findings
 
@@ -149,3 +157,18 @@ Builder: a `coder` builds steps 1–5 (code across several files); I review each
   entry `Running tasks in full`, `notices.alert(toasts)`, and the `QueueOpened` effect (session screen showing,
   `Side::teaser_shown`, `doc.window_focused()`, re-run on `on_window_focus`). `queue_ui.rs`: `queue_opened` is
   `pub(crate)`. The alert skips notices for the open session even while another screen covers it. No bell.
+- 14:03 Toast description (e03758b) and step 5 (53450cd): workspace 1273/1273 on the last run, lint clean.
+  The temp hub can't make a session away without ending it, so the away path has unit tests only. `opening`
+  again opens nodes nested under `N done` (skips only the `done` node). Window focus is driven through
+  `h.runtime().simulate_window_blur/focus()`.
+- 14:10 **The unreachable-hub flake** (lead's request; `tests/board.rs`
+  `a_stopped_hub_shows_unreachable_while_the_other_stays_live`, also the new
+  `sessions_of_an_unreachable_hub_come_after_the_reachable_ones`). The cause is the layout, and the board is
+  fine: the hub's first error is "the hub closed the connection" (`claude-hub/src/client.rs:636`). About 1 s
+  later, the first reconnect replaces it with the `race_connect` error (`:530`, "no address answered
+  (127.0.0.1:…: connect: Connection refused (os error 111))"). The left column's hub line wraps to 5 rows, and
+  at the harness's 16 rows the List shrinks and clips its last rows ("main"). A probe that waited for the
+  second error failed every time; under load the screen is read after the retry. The lead's reading of
+  "jupiter reconnecting" was the pairing connection's close, not a reconnect. Fix (step 6): the left column's
+  hub entry is two fixed rows that don't wrap, so a long error can't take the board's room. The full error
+  stays on the hubs screen (`H`).
