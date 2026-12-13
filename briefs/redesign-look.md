@@ -7,7 +7,7 @@ where a changed word or hint breaks them (say which). Nothing runs at the same t
 
 ## Where it stands
 
-Steps 1–4 built (e0c6a5f, 850d1b8, 8349ce2, 61e3303). Order changed: step 6's renders (without its rule asserts) come next, so steps 2–5 are
+Steps 1–5 built (e0c6a5f, 850d1b8, 8349ce2, 61e3303, c2a78bd). Order changed: step 6's renders (without its rule asserts) come next, so steps 2–5 are
 judged on renders; the asserts follow step 5.
 
 ## The task
@@ -153,3 +153,11 @@ and look at them, and keep this brief. They write code across many files, so the
   `images.rs`; 565/565. Open: `v` has two help rows and two handlers (session_ui's arm and the key def),
   cleaned in step 5; the start modal's folder step isn't in the renders (the usage hub has no roots), step 6
   adds a scenario with `start_with_starts`.
+- 22:09 Step 5 (c2a78bd, renders 3328184): `PromptBox::focus_normal`; whenever the card closes with the box
+  wanted, the box gets the keys in normal mode. After a digit sends, **one** Esc reaches the list (normal mode
+  → list), down from three; `i` types at once. Chosen over focusing the transcript so the draft keeps the
+  focus and the global keys work at once. The drawer's hint bar is left out while a decision's card has the
+  keys. `v`: one key def (session scope) and one help row; session_ui's arm dropped. Tests: added
+  `answers.rs::after_an_answer_one_esc_reaches_the_list`, `queue.rs::a_decisions_card_in_the_drawer_shows_one_hint_line`;
+  changed `answers.rs::a_question_replaces_the_box_and_takes_the_keys_the_box_had` (types `A` then `x` in
+  normal mode). 567/567.
