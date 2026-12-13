@@ -8,8 +8,11 @@ need a shared file outside your list (`sessions.rs`, `render.rs`, `claude-transc
 
 ## Where it stands
 
-Spec written (see Steps); building with a coder. The lead approved adding `status` to `TreeRow` in
-`sessions.rs` (12-13), the only change outside the file list.
+Done (12:38): all five steps built by a coder and reviewed; workspace tests 1228/1228, lint clean. Items 1-4
+of `briefs/parity.md` show in the TUI. Outside the file list: `sessions.rs` (`TreeRow.status`, approved by the
+lead) and one assertion in `hubs_ui.rs`. Not checked by eye in a terminal against a live hub; the integration
+tests render against a temp hub. Not drawn: the Running group still folds away under 114 cells; narrow screens
+get the footer's state word and one-line strip instead.
 
 ## The symptom
 
@@ -89,3 +92,6 @@ checks.
   changed one assertion in `hubs_ui.rs` (its status column now reads `connected via <address>`). Step 3: an
   open agent's word made the header one line shorter than the session's `agents working`, and the tree moved
   (`the_agents_rows_stay_put_between_main_and_an_agent`); the head group now keeps three rows at least.
+- 12:38 Step 5 done (ef59167): integration tests for the waiting agent's mark and word, killed and failed
+  words, the open agent's word in the head, `connected via` in the left column, and the footer's word and
+  strip at 100 and 120 columns. Workspace tests 1228/1228, lint clean.
