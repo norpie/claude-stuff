@@ -34,6 +34,10 @@ pub struct LimitText {
     pub figures: String,
     /// What the forecast says, when there is one.
     pub forecast: Option<String>,
+    /// Where an even use of the window would stand now, 0 to 1; weekly limits only.
+    pub pace: Option<f64>,
+    /// What is expected at the reset, 0 to 1; only with a projection.
+    pub projected: Option<f64>,
 }
 
 /// One account's reading as the screen draws it.
@@ -146,7 +150,29 @@ fn forecast_line(f: &Value, tz: &TimeZone) -> Option<String> {
     Some(parts.join(" · "))
 }
 
-fn limit_text(limit: &Value, forecast: &Value, now_ms: i64, tz: &TimeZone) -> LimitText {
+const WEEK_MS: f64 = 7.0 * 24.0 * 3_600_000.0;
+
+/// Where a weekly limit would stand if its window were used evenly: the share of the window
+/// passed, 0 to 1.
+fn even_pace(limit: &Value, forecast: &Value, now_ms: i64) -> Option<f64> {
+    if !matches!(limit["kind"].as_str(), Some("weekly_all" | "weekly_scoped")) {
+        return None;
+    }
+    let resets = ms(&forecast["resets_at"])
+        .or_else(|| ms(&forecast["until"]))
+        .or_else(|| ms(&limit["resets_at"]))?;
+    let left = (resets - now_ms) as f64;
+    Some((1.0 - left / WEEK_MS).clamp(0.0, 1.0))
+}
+
+fn limit_text(
+    limit: &Value,
+    forecast: &Value,
+    excluded: &[String],
+    now_ms: i64,
+    generated_ms: i64,
+    tz: &TimeZone,
+) -> LimitText {
     let projected = forecast["state"] == "projected";
     let current = if projected {
         forecast["current"].as_f64()
@@ -166,14 +192,91 @@ fn limit_text(limit: &Value, forecast: &Value, now_ms: i64, tz: &TimeZone) -> Li
     } else if let Some(t) = ms(&forecast["resets_at"]).or_else(|| ms(&limit["resets_at"])) {
         figures.push_str(&format!("  resets in {}", until(t, now_ms)));
     }
+    let mut label = label_of(limit);
+    if limit["kind"] != "weekly_all"
+        && limit["model"]
+            .as_str()
+            .is_some_and(|m| excluded.contains(&m.to_lowercase()))
+    {
+        label.push_str(" · left out of the forecast above");
+    }
+    let pace = even_pace(limit, forecast, generated_ms);
+    if let Some(p) = pace {
+        figures.push_str(&format!("  even pace {}", pct(p * 100.0)));
+    }
     LimitText {
-        label: label_of(limit),
+        label,
         short: short_label_of(limit),
         level: level_of(&limit["severity"]),
         fraction: (current / 100.0).clamp(0.0, 1.0),
         figures,
         forecast: forecast_line(forecast, tz),
+        pace,
+        projected: forecast["expected_at_reset"]
+            .as_f64()
+            .filter(|_| projected)
+            .map(|e| (e / 100.0).clamp(0.0, 1.0)),
     }
+}
+
+/// The rows of the pace card: now, at this pace, expected, headroom, elsewhere and the method;
+/// none without a projection.
+pub fn pace_facts(forecast: &Value, tz: &TimeZone) -> Option<Vec<(String, String)>> {
+    if forecast["state"] != "projected" {
+        return None;
+    }
+    let crossing = |v: &Value| match ms(v) {
+        Some(t) => format!("100% {}", when(t, tz)),
+        None => "stays under".to_string(),
+    };
+    let expected = forecast["expected_at_reset"].as_f64().unwrap_or(0.0);
+    let row = |k: &str, v: String| (k.to_string(), v);
+    Some(vec![
+        row(
+            "Now",
+            format!(
+                "{}/h",
+                pct(forecast["pace_per_hour"].as_f64().unwrap_or(0.0))
+            ),
+        ),
+        row("At this pace", crossing(&forecast["pace_crosses_at"])),
+        row("Expected", crossing(&forecast["crosses_at"])),
+        row("Headroom", pct((100.0 - expected).max(0.0))),
+        row(
+            "Elsewhere",
+            pct(forecast["elsewhere"].as_f64().unwrap_or(0.0)),
+        ),
+        row(
+            "Method",
+            format!(
+                "{}, {} wk",
+                forecast["method"].as_str().unwrap_or(""),
+                forecast["profile_windows"].as_i64().unwrap_or(0)
+            ),
+        ),
+    ])
+}
+
+/// A window's top five projects with at least 0.05%, as `(name, percent)`.
+pub fn project_rows(window: &Value) -> Vec<(String, f64)> {
+    window["projects"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|p| Some((p["name"].as_str()?, p["value"].as_f64()?)))
+                .filter(|(_, v)| *v >= 0.05)
+                .take(5)
+                .map(|(name, v)| {
+                    let name = if name == "(unknown)" {
+                        "Before projects were recorded"
+                    } else {
+                        name
+                    };
+                    (name.to_string(), v)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// An account's limits and when it was read, from a shown reading.
@@ -198,6 +301,15 @@ pub fn account(shown: &Shown, now_ms: i64, tz: &TimeZone) -> AccountText {
                 .unwrap_or_default()
         ),
     };
+    let generated_ms = ms(&shown.view["generated_at"]).unwrap_or(now_ms);
+    let excluded: Vec<String> = state["forecasts"]["weekly_all"]["excluded"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| m.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
     let limits = state["snapshot"]["limits"]
         .as_array()
         .map(|limits| {
@@ -208,7 +320,14 @@ pub fn account(shown: &Shown, now_ms: i64, tz: &TimeZone) -> AccountText {
                         Some(m) => format!("{}:{m}", l["kind"].as_str().unwrap_or("")),
                         None => l["kind"].as_str().unwrap_or("").to_string(),
                     };
-                    limit_text(l, &state["forecasts"][key.as_str()], now_ms, tz)
+                    limit_text(
+                        l,
+                        &state["forecasts"][key.as_str()],
+                        &excluded,
+                        now_ms,
+                        generated_ms,
+                        tz,
+                    )
                 })
                 .collect()
         })
@@ -449,7 +568,10 @@ mod tests {
         assert_eq!(all.label, "Weekly · all models");
         assert_eq!(all.level, Level::Normal);
         assert_eq!(all.fraction, 0.41);
-        assert_eq!(all.figures, "41.0% → 87.8%  resets in 3 d 21 h");
+        assert_eq!(
+            all.figures,
+            "41.0% → 87.8%  resets in 3 d 21 h  even pace 44.6%"
+        );
         let line = all.forecast.as_deref().unwrap();
         assert!(
             line.starts_with("expected 87.8% at reset ± 20.9 · could run out "),
@@ -494,6 +616,96 @@ mod tests {
         assert_eq!(a.limits[0].forecast, None);
         let empty = account(&shown(json!({})), NOW, &TimeZone::UTC);
         assert!(empty.limits.is_empty());
+    }
+
+    #[test]
+    fn a_weekly_limit_has_an_even_pace_and_an_expected_mark() {
+        let a = account(&shown(state()), NOW, &TimeZone::UTC);
+        let all = &a.limits[0];
+        let pace = 1.0 - (3.0 * 24.0 + 21.0) / (7.0 * 24.0);
+        assert!((all.pace.unwrap() - pace).abs() < 1e-9);
+        assert_eq!(all.projected, Some(0.878));
+        assert!(
+            all.figures.ends_with("  even pace 44.6%"),
+            "{}",
+            all.figures
+        );
+        let fable = &a.limits[1];
+        assert!((fable.pace.unwrap() - (1.0 - 2.0 / 168.0)).abs() < 1e-9);
+        assert_eq!(fable.projected, None);
+        let session = json!({"snapshot": {"limits": [
+            {"kind": "five_hour", "percent": 5.0, "resets_at": iso(NOW + 3_600_000)}]}});
+        let a = account(&shown(session), NOW, &TimeZone::UTC);
+        assert_eq!(a.limits[0].pace, None);
+        assert!(!a.limits[0].figures.contains("even pace"));
+        let mut over = state();
+        over["forecasts"]["weekly_all"]["resets_at"] = json!(iso(NOW + 9 * 86_400_000));
+        let a = account(&shown(over), NOW, &TimeZone::UTC);
+        assert_eq!(a.limits[0].pace, Some(0.0));
+        assert!(a.limits[0].figures.ends_with("  even pace 0%"));
+    }
+
+    #[test]
+    fn a_limit_left_out_of_the_forecast_says_so() {
+        let mut s = state();
+        s["forecasts"]["weekly_all"]["excluded"] = json!(["fable"]);
+        let a = account(&shown(s), NOW, &TimeZone::UTC);
+        assert_eq!(a.limits[0].label, "Weekly · all models");
+        assert_eq!(
+            a.limits[1].label,
+            "Weekly · Fable · left out of the forecast above"
+        );
+        let a = account(&shown(state()), NOW, &TimeZone::UTC);
+        assert_eq!(a.limits[1].label, "Weekly · Fable");
+    }
+
+    #[test]
+    fn the_pace_card_has_six_rows_and_only_for_a_projection() {
+        let s = state();
+        let rows = pace_facts(&s["forecasts"]["weekly_all"], &TimeZone::UTC).unwrap();
+        let keys: Vec<&str> = rows.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "Now",
+                "At this pace",
+                "Expected",
+                "Headroom",
+                "Elsewhere",
+                "Method"
+            ]
+        );
+        assert_eq!(rows[2].1, "stays under");
+        assert!(rows[1].1.starts_with("100% "), "{}", rows[1].1);
+        assert_eq!(rows[3].1, "12.2%");
+        let f = json!({"state": "projected", "expected_at_reset": 120.0, "pace_per_hour": 0.5,
+            "crosses_at": iso(NOW), "elsewhere": 3.0, "method": "profile", "profile_windows": 4});
+        let rows = pace_facts(&f, &TimeZone::UTC).unwrap();
+        assert_eq!(rows[0].1, "0.5%/h");
+        assert_eq!(rows[1].1, "stays under");
+        assert!(rows[2].1.starts_with("100% "));
+        assert_eq!(rows[3].1, "0%");
+        assert_eq!(rows[4].1, "3.0%");
+        assert_eq!(rows[5].1, "profile, 4 wk");
+        assert_eq!(
+            pace_facts(&s["forecasts"]["weekly_scoped:Fable"], &TimeZone::UTC),
+            None
+        );
+        assert_eq!(pace_facts(&Value::Null, &TimeZone::UTC), None);
+    }
+
+    #[test]
+    fn projects_are_the_top_five_above_a_twentieth_of_a_percent() {
+        let p = |name: &str, value: f64| json!({"name": name, "value": value});
+        let w = json!({"projects": [p("a", 9.0), p("(unknown)", 4.0), p("b", 3.0), p("c", 2.0),
+            p("d", 1.0), p("e", 0.5), p("f", 0.01)]});
+        let rows = project_rows(&w);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[1], ("Before projects were recorded".to_string(), 4.0));
+        assert_eq!(rows[4].0, "d");
+        let few = json!({"projects": [p("a", 1.0), p("b", 0.04)]});
+        assert_eq!(project_rows(&few), [("a".to_string(), 1.0)]);
+        assert!(project_rows(&json!({})).is_empty());
     }
 
     #[test]
