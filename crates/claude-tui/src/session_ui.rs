@@ -1188,12 +1188,13 @@ impl Session {
             self.sessions
                 .read(|s| s.waiting_prompts(&t.hub_id, &t.session_id, self.agent.get().as_deref()))
         });
-        // First, so the footer keeps it whole whatever else is cut (`first_fact_width`).
-        let mut facts = Vec::new();
-        if self.new_below.get() {
-            facts.push(Fact::new("new below · G".to_string()).tone(LabelTone::Accent));
-        }
-        facts.push(Fact::new(place));
+        // One fact with the place, since the footer keeps only the first fact whole
+        // (`first_fact_width`).
+        let mut facts = vec![if self.new_below.get() {
+            Fact::new(format!("new below · G  {place}")).tone(LabelTone::Accent)
+        } else {
+            Fact::new(place)
+        }];
         if queued > 0 {
             facts.push(Fact::new(format!("{queued} queued")));
         }
