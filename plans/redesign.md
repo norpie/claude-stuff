@@ -39,8 +39,8 @@ Order and files from `docs/tui-design.md` § Stages 2–6: stage 2 alone, then 3
 2. **Global keys and the palette** (done 18:53). Brief `briefs/done/redesign-keys.md`. A key layer with global, view and element scopes; the palette.
 3. **Answering in place** (done 20:04). Brief `briefs/done/redesign-answer.md`. The open question's options in the transcript take the keys; the modal goes.
 4. **Starting a session as an overlay** (done 19:20). Brief `briefs/done/redesign-start.md`.
-5. **Notices and the queue as overlays** (in progress; its Review card after 3). Brief `briefs/redesign-drawer.md`.
-6. **One look.** The style sheet applied to every view. Also: the start modal's width as the screen less 4 (fixed 76 now), the Start rows of the Keys help (`keys.rs`).
+5. **Notices and the queue as overlays** (done 20:37). Brief `briefs/done/redesign-drawer.md`.
+6. **One look** (in progress). Brief `briefs/redesign-look.md`. The style sheet applied to every view. Also: the start modal's width as the screen less 4 (fixed 76 now), the Start rows of the Keys help (`keys.rs`).
 
 ## Left open
 
@@ -73,3 +73,11 @@ Order and files from `docs/tui-design.md` § Stages 2–6: stage 2 alone, then 3
   page to Submit, `<agent> asks`, settled elsewhere returns the draft with a 4 s note, a failed send keeps the
   picks. The answer modal is gone. 1403/1403. Seen as text renders only. For stage 6 or the user: after a send
   the box has the keys, so the list is three Esc away (insert, normal, out). Stage 5 told to embed the card.
+- 2026-12-13 20:37 Stage 5 landed (b23c60a): one drawer, titled Inbox, with Questions, Review and Notifications
+  tabs and counts; `A`/`R`/`N` open, switch or close it, `h`/`l` between tabs; two-line lists; Review groups
+  Unseen, Open and Earlier and opens an item in place, a decision answered on stage 3's card. The old three
+  screens are gone; a Needs you block and a `Locks  not tracked yet  K` line replace the side teaser. Two
+  review-cursor faults fixed on the way (selection by index across a mark; rows found at a fixed width 56).
+  1418/1418. Text renders only. Left for stage 6: two hint lines while a decision's card has the keys.
+  `sending…` and `Refused:` covered by unit tests only (the test hub can't refuse). Two more orphaned
+  `tmux-autoreload` processes, from earlier workers' deleted worktrees, stopped before landing. Stage 6 started.
