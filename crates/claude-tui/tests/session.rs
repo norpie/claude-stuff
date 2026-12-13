@@ -312,7 +312,7 @@ async fn history_is_asked_for_only_once_the_top_is_near() {
     let screen = h.screen();
     assert!(!screen.contains("Think briefly"), "{screen}");
     assert!(!screen.contains("Start of the conversation"), "{screen}");
-    assert!(!screen.contains("Loading older"), "{screen}");
+    assert!(!screen.contains("Loading earlier"), "{screen}");
 
     // Scrolling up asks for the page once the top is near, and the older rows join above.
     let deadline = Instant::now() + Duration::from_secs(60);

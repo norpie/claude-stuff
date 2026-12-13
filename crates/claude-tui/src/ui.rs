@@ -410,6 +410,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("(answer) enter", "send the answer"),
                 ("(answer) esc", "close the answer, keeping what was picked"),
                 ("esc  q  backspace", "to the session list"),
+                ("r", "load earlier messages again"),
                 ("i  p", "write a message (a note on an agent)"),
                 (
                     "(message) enter",

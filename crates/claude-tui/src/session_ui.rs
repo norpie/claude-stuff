@@ -522,7 +522,7 @@ impl Session {
         self.selected.set(selected);
         self.keep_place(place);
         self.sync_panel(&target);
-        self.ask_older(&target, agent.as_deref(), false);
+        self.ask_older(&target, agent.as_deref(), false, false);
         self.repaint();
         let answer = leave
             && std::mem::take(
@@ -588,7 +588,7 @@ impl Session {
         self.following.set(at_end);
         if wants && let Some(t) = untracked(|| self.open.get()) {
             let agent = untracked(|| self.agent.get());
-            self.ask_older(&t, agent.as_deref(), true);
+            self.ask_older(&t, agent.as_deref(), true, false);
         }
         self.repaint();
     }
@@ -947,8 +947,9 @@ impl Session {
 
     /// Asks the hub for older rows when the view is near the top and there may be some. After an
     /// ask that got no answer, only the user's own move (`user`) asks again, so a dead hub isn't
-    /// asked in a loop.
-    fn ask_older(&self, target: &Target, agent: Option<&str>, user: bool) {
+    /// asked in a loop. `force` (the `r` key) asks wherever the view is, and again after any
+    /// refusal.
+    fn ask_older(&self, target: &Target, agent: Option<&str>, user: bool, force: bool) {
         let height = usize::from(untracked(|| self.size.get()).1).max(1);
         let following = untracked(|| self.following.get());
         let offset = self.current_offset();
@@ -962,13 +963,13 @@ impl Session {
             };
             pane.wants_older(offset, height)
         };
-        if !wants {
+        if !wants && !force {
             return;
         }
         let ask = self.sessions.change(|s| {
             let may = match s.older(&target.hub_id, &target.session_id, agent) {
                 Older::More => true,
-                Older::Refused { reason } => user && reason == "no_answer",
+                Older::Refused { reason } => force || (user && reason == "no_answer"),
                 _ => false,
             };
             let ask = if may {
@@ -1139,25 +1140,28 @@ impl Session {
             .map_or(crate::board::State::Idle, |h| h.state)
     }
 
-    /// `Loading older…`, `Start of the conversation`, why older rows can't come, or nothing.
+    /// What the older rows are doing, or why they can't come.
     fn older_text(&self) -> String {
         self.paint.get();
         let Some(t) = self.open.get() else {
             return String::new();
         };
         let agent = self.agent.get();
-        match self
-            .sessions
-            .read(|s| s.older(&t.hub_id, &t.session_id, agent.as_deref()))
-        {
-            Older::More => String::new(),
-            Older::Loading { .. } => "Loading older…".to_string(),
-            Older::Start => "Start of the conversation".to_string(),
-            Older::Refused { reason } if reason == "no_answer" => {
-                "Older history didn't come: move up to ask again".to_string()
-            }
-            Older::Refused { reason } => format!("Older history unavailable ({reason})"),
-        }
+        older_words(
+            &self
+                .sessions
+                .read(|s| s.older(&t.hub_id, &t.session_id, agent.as_deref())),
+        )
+    }
+
+    /// `r`: asks for the older rows again, wherever the view is.
+    fn retry_older(&self) {
+        let Some(t) = untracked(|| self.open.get()) else {
+            return;
+        };
+        let agent = untracked(|| self.agent.get());
+        self.ask_older(&t, agent.as_deref(), true, true);
+        self.repaint();
     }
 
     /// The footer's left: where the view is, what is queued and what the older rows are doing.
@@ -1357,6 +1361,7 @@ impl Session {
             KeyCode::Char('i') | KeyCode::Char('p') => {
                 self.focus_prompt();
             }
+            KeyCode::Char('r') => self.retry_older(),
             KeyCode::Char('s') => self.stop_turn(),
             KeyCode::Char('w') => self.toggle_watch(),
             KeyCode::Char('C') => self.ask_confirm(Confirm::Clear),
@@ -1571,7 +1576,7 @@ impl Session {
         }
         if let Some(t) = untracked(|| self.open.get()) {
             let agent = untracked(|| self.agent.get());
-            self.ask_older(&t, agent.as_deref(), true);
+            self.ask_older(&t, agent.as_deref(), true, false);
         }
         self.repaint();
     }
@@ -2240,6 +2245,27 @@ fn destructive() -> Style {
     style
 }
 
+/// What the footer says of the older rows: why they can't be loaded, with the key to ask again.
+fn older_words(older: &Older) -> String {
+    match older {
+        Older::More => String::new(),
+        Older::Loading { .. } => "Loading earlier messages".to_string(),
+        Older::Start => "Start of the conversation".to_string(),
+        Older::Refused { reason } => {
+            let why = match reason.as_str() {
+                "unknown_session" => "the hub can't find this session's transcript",
+                "unknown_agent" => "the hub can't find this agent's transcript",
+                "unknown_row" => "the hub can't find where these messages are in the transcript",
+                "read_failed" => "the hub couldn't read the transcript",
+                "bad_request" => "the hub couldn't read the request",
+                "no_answer" => "the hub didn't answer; it may be older than this app",
+                other => other,
+            };
+            format!("Earlier messages can't be loaded: {why} · r to try again")
+        }
+    }
+}
+
 /// An option's row text: its label, then its description.
 fn option_text(option: &claude_hub::protocol::QuestionOption) -> String {
     match option.description.as_deref().filter(|d| !d.is_empty()) {
@@ -2453,6 +2479,36 @@ mod tests {
 
     fn texts(facts: &[Fact]) -> Vec<&str> {
         facts.iter().map(|f| f.text.as_str()).collect()
+    }
+
+    #[test]
+    fn older_words_say_what_is_happening_and_how_to_retry() {
+        assert_eq!(older_words(&Older::More), "");
+        assert_eq!(
+            older_words(&Older::Loading {
+                before: None,
+                ask: 1
+            }),
+            "Loading earlier messages"
+        );
+        assert_eq!(older_words(&Older::Start), "Start of the conversation");
+        let refused = |reason: &str| {
+            older_words(&Older::Refused {
+                reason: reason.into(),
+            })
+        };
+        assert_eq!(
+            refused("read_failed"),
+            "Earlier messages can't be loaded: the hub couldn't read the transcript · r to try again"
+        );
+        assert_eq!(
+            refused("no_answer"),
+            "Earlier messages can't be loaded: the hub didn't answer; it may be older than this app · r to try again"
+        );
+        assert_eq!(
+            refused("odd"),
+            "Earlier messages can't be loaded: odd · r to try again"
+        );
     }
 
     #[test]
