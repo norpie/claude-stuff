@@ -77,16 +77,60 @@ pub fn clock(ms: u64, tz: &TimeZone) -> String {
         .unwrap_or_else(|_| "--:--".to_string())
 }
 
+/// `HH:MM` when `ms` is today (by `now_ms`) in `tz`, else `D Mon HH:MM`.
+pub fn since(ms: u64, tz: &TimeZone, now_ms: u64) -> String {
+    let zoned = |ms: u64| {
+        i64::try_from(ms)
+            .ok()
+            .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+            .map(|t| t.to_zoned(tz.clone()))
+    };
+    match (zoned(ms), zoned(now_ms)) {
+        (Some(at), Some(now)) if at.date() == now.date() => at.strftime("%H:%M").to_string(),
+        (Some(at), _) => at.strftime("%-d %b %H:%M").to_string(),
+        _ => "--:--".to_string(),
+    }
+}
+
+/// `error` without its `http(s)://` runs and the `:` or space before each.
+fn without_urls(error: &str) -> String {
+    let mut out = String::new();
+    let mut rest = error;
+    while let Some(at) = ["http://", "https://"]
+        .iter()
+        .filter_map(|p| rest.find(p))
+        .min()
+    {
+        out.push_str(&rest[..at]);
+        out.truncate(out.trim_end_matches([':', ' ']).len());
+        let after = &rest[at..];
+        rest = after.find(char::is_whitespace).map_or("", |n| &after[n..]);
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
 pub fn hub_text(machine: &str, status: &HubStatus, tz: &TimeZone) -> String {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    hub_text_at(machine, status, tz, now_ms)
+}
+
+fn hub_text_at(machine: &str, status: &HubStatus, tz: &TimeZone, now_ms: u64) -> String {
     let machine = if machine.is_empty() { "hub" } else { machine };
     match status {
         HubStatus::Connecting => format!("{machine} connecting"),
-        HubStatus::Connected { .. } => format!("{machine} connected"),
+        HubStatus::Connected { address } => format!("{machine} connected via {address}"),
         HubStatus::Down { since_ms, error } => {
-            format!(
-                "{machine} unreachable since {} ({error})",
-                clock(*since_ms, tz)
-            )
+            let text = format!(
+                "{machine} unreachable since {}",
+                since(*since_ms, tz, now_ms)
+            );
+            match without_urls(error).as_str() {
+                "" => text,
+                error => format!("{text} · {error}"),
+            }
         }
         HubStatus::Refused { reason } => {
             format!("{machine} refused ({reason}): pair again")
@@ -802,18 +846,34 @@ mod tests {
                 },
                 &t
             ),
-            "mars connected"
+            "mars connected via a"
+        );
+        let down = |error: &str| HubStatus::Down {
+            since_ms: 3_600_000 * 13 + 60_000 * 7,
+            error: error.into(),
+        };
+        let same_day = 3_600_000 * 15;
+        let later = 86_400_000 * 2 + 3_600_000 * 15;
+        assert_eq!(
+            hub_text_at("mars", &down("timed out"), &t, same_day),
+            "mars unreachable since 13:07 · timed out"
         );
         assert_eq!(
-            hub_text(
-                "mars",
-                &HubStatus::Down {
-                    since_ms: 3_600_000 * 13 + 60_000 * 7,
-                    error: "timed out".into()
-                },
-                &t
-            ),
-            "mars unreachable since 13:07 (timed out)"
+            hub_text_at("mars", &down("timed out"), &t, later),
+            "mars unreachable since 1 Jan 13:07 · timed out"
+        );
+        let cert = "invalid peer certificate: UnknownIssuer: https://docs.rs/rustls/x#y";
+        assert_eq!(
+            hub_text_at("mars", &down(cert), &t, same_day),
+            "mars unreachable since 13:07 · invalid peer certificate: UnknownIssuer"
+        );
+        assert_eq!(
+            hub_text_at("mars", &down("see http://a.b/c now"), &t, same_day),
+            "mars unreachable since 13:07 · see now"
+        );
+        assert_eq!(
+            hub_text_at("mars", &down("https://a.b"), &t, same_day),
+            "mars unreachable since 13:07"
         );
         assert_eq!(
             hub_text(

@@ -6,7 +6,7 @@ use claude_transcript::running::cron_words;
 use jiff::tz::TimeZone;
 
 use crate::session_ui::RIGHT;
-use crate::ui::cell;
+use crate::ui::{cell, since};
 
 /// The column's text width: its width less the padding on both sides.
 pub const INNER: usize = RIGHT as usize - 4;
@@ -28,21 +28,6 @@ fn line(text: &str, muted: bool) -> Line {
     Line {
         text: cell(flat.trim(), INNER).trim_end().to_string(),
         muted,
-    }
-}
-
-/// `HH:MM`, with the day in front when `ms` isn't today.
-fn when(ms: u64, tz: &TimeZone, now_ms: u64) -> String {
-    let zoned = |ms: u64| {
-        i64::try_from(ms)
-            .ok()
-            .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
-            .map(|t| t.to_zoned(tz.clone()))
-    };
-    match (zoned(ms), zoned(now_ms)) {
-        (Some(at), Some(now)) if at.date() == now.date() => at.strftime("%H:%M").to_string(),
-        (Some(at), _) => at.strftime("%-d %b %H:%M").to_string(),
-        _ => "--:--".to_string(),
     }
 }
 
@@ -87,7 +72,7 @@ pub fn running_lines(tasks: &[BackgroundTask], tz: &TimeZone, now_ms: u64) -> Ve
         out.push(line(title, false));
         let since = t
             .started_ms
-            .map(|ms| format!("since {}", when(ms, tz, now_ms)))
+            .map(|ms| format!("since {}", since(ms, tz, now_ms)))
             .unwrap_or_default();
         details(&[t.kind.clone(), since], &mut out);
         if !command.is_empty() && command != t.description.trim() {
@@ -144,9 +129,9 @@ pub fn scheduled_lines(crons: &[CronJob], tz: &TimeZone, now_ms: u64) -> Vec<Lin
             false,
         ));
         let parts = match (c.recurring, c.next_ms) {
-            (false, Some(ms)) => vec!["once".into(), when(ms, tz, now_ms)],
+            (false, Some(ms)) => vec!["once".into(), since(ms, tz, now_ms)],
             (false, None) => vec!["once".into(), words],
-            (true, Some(ms)) => vec![words, format!("next {}", when(ms, tz, now_ms))],
+            (true, Some(ms)) => vec![words, format!("next {}", since(ms, tz, now_ms))],
             (true, None) => vec![words],
         };
         details(&parts, &mut out);

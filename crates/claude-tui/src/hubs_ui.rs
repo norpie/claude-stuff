@@ -424,7 +424,7 @@ mod tests {
                 },
                 &tz
             ),
-            "connected"
+            "connected via a"
         );
         assert_eq!(
             status_text(
