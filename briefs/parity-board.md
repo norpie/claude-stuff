@@ -144,3 +144,8 @@ Builder: a `coder` builds steps 1–5 (code across several files); I review each
   since the tree's rows have no room; it shows only when the session has some figures. Run time refreshes on
   each store change, not every second. Context colouring needs `autocompact_at` (the app's rule). Step 4 also
   brings `span` to the app's form (`3m 5s`) and drops `0 out`.
+- 13:43 Span fix (75bd770) and step 4 (ac61b2a): lint clean; the one failure, `tests/inbox.rs` wide-screen cut,
+  came from the inbox's new columns (harness width 200 to 220). `ui.rs` got three short additions: the palette
+  entry `Running tasks in full`, `notices.alert(toasts)`, and the `QueueOpened` effect (session screen showing,
+  `Side::teaser_shown`, `doc.window_focused()`, re-run on `on_window_focus`). `queue_ui.rs`: `queue_opened` is
+  `pub(crate)`. The alert skips notices for the open session even while another screen covers it. No bell.
