@@ -19,10 +19,15 @@ use tuidom_ui::{
     Callback, View, component, derived, effect, fragment, node_ref, state, use_document, view,
 };
 
-use crate::data::{Demo, Session, Standing, Status};
-use crate::keys::{self, Action, Confirm, Overlay, Screen, Tab, Ui};
+use crate::data::{Demo, FRESH, Session, Standing, Status};
+use crate::keys::{self, Action, Confirm, Overlay, Screen, Started, Tab, Ui};
+use crate::overlays::{DrawerBody, DrawerBodyProps, StartBody, StartBodyProps};
 use crate::palette;
 use crate::style::{self, LEFT, RIGHT, WIDE};
+use crate::views::{
+    GitView, GitViewProps, HubsView, HubsViewProps, LocksView, LocksViewProps, ProjectsView,
+    ProjectsViewProps, UsageView, UsageViewProps,
+};
 
 const CONTEXT_WINDOW_K: u32 = 200;
 
@@ -31,16 +36,25 @@ const CONTEXT_WINDOW_K: u32 = 200;
 enum Entry {
     Heading(usize),
     Session(usize),
+    /// A start in progress, by the folder it opens.
+    Starting(usize),
 }
 
-fn entries(demo: &Demo) -> Vec<Entry> {
+fn entries(demo: &Demo, started: Started) -> Vec<Entry> {
     let mut out = Vec::new();
     for (p, _) in demo.projects.iter().enumerate() {
         out.push(Entry::Heading(p));
         for (s, session) in demo.sessions.iter().enumerate() {
-            if session.project == p {
+            if session.project == p && s != FRESH {
                 out.push(Entry::Session(s));
             }
+        }
+        match started {
+            Started::Starting { project, folder } if project == p => {
+                out.push(Entry::Starting(folder));
+            }
+            Started::Ready { project } if project == p => out.push(Entry::Session(FRESH)),
+            _ => {}
         }
     }
     out
@@ -57,7 +71,6 @@ pub fn root(demo: Demo) -> View {
 #[component]
 fn Home() -> View {
     let demo = Arc::clone(DEMO.get().expect("set by root"));
-    let list = Arc::new(entries(&demo));
     let shown = state(0usize);
     let cursor = state(0usize);
     let width = state(0u16);
@@ -76,12 +89,20 @@ fn Home() -> View {
         toaster: use_toaster(),
         root: node_ref(),
         prompt: node_ref(),
+        review: state(demo.review.iter().map(|r| r.standing).collect()),
+        review_open: state(None),
+        started: state(Started::No),
+        start_at: state(None),
+        level: state(0),
+        review_cur: state(None),
     };
+    keys::set_ui(ui);
 
     {
-        let list = Arc::clone(&list);
+        let demo = Arc::clone(&demo);
         effect(move || {
             let at = shown.get();
+            let list = entries(&demo, ui.started.get());
             if let Some(i) = list
                 .iter()
                 .position(|e| matches!(e, Entry::Session(s) if *s == at))
@@ -115,7 +136,6 @@ fn Home() -> View {
         style
     });
     let wide = derived(move || width.get() >= WIDE);
-    let list = state(Some(list));
     view! {
         box {
             ref: ui.root,
@@ -123,7 +143,7 @@ fn Home() -> View {
             on_size_change: move |ev| width.set(ev.width),
             box {
                 style: home_style.get(),
-                { left_column(&ui, &shared(list), cursor) },
+                { left_column(&ui, cursor) },
                 { middle_column(&ui) },
                 if wide.get() {
                     { right_column(&ui) },
@@ -135,12 +155,10 @@ fn Home() -> View {
             Modal {
                 open: start_open,
                 title: "New session".to_string(),
+                dismissible: false,
                 style: modal_width(width.get()),
                 on_dismiss: move |_| ui.overlay.set(Overlay::None),
-                box {
-                    style: style::centered(),
-                    text("placeholder: the start steps") { style: style::muted() },
-                },
+                StartBody {},
             },
             Drawer {
                 open: drawer_open,
@@ -148,7 +166,7 @@ fn Home() -> View {
                 size: drawer_size(width.get()),
                 title: "Inbox".to_string(),
                 on_dismiss: move |_| ui.overlay.set(Overlay::None),
-                { drawer_body(&ui) },
+                DrawerBody {},
             },
             CommandPalette {
                 open: ui.palette,
@@ -180,50 +198,6 @@ fn modal_width(width: u16) -> Style {
 
 fn drawer_size(width: u16) -> u16 {
     60.min(width.saturating_sub(20)).max(20)
-}
-
-fn drawer_body(ui: &Ui) -> View {
-    let ui = *ui;
-    let demo = ui.demo();
-    let counts = vec![
-        (
-            Tab::Questions,
-            demo.sessions
-                .iter()
-                .map(Session::open_questions)
-                .sum::<usize>(),
-        ),
-        (
-            Tab::Review,
-            demo.review
-                .iter()
-                .filter(|r| r.standing != Standing::History)
-                .count(),
-        ),
-        (Tab::Notifications, demo.notices.len()),
-    ];
-    view! {
-        box {
-            style: style::grow(),
-            box {
-                style: style::row(),
-                each i, tab in counts.clone() key = i {
-                    box {
-                        style: style::tab(ui.overlay.get() == Overlay::Drawer(tab.0)),
-                        on_click: move |_| ui.overlay.set(Overlay::Drawer(tab.0)),
-                        text(format!("{} {}", tab.0.name(), tab.1)),
-                    }
-                },
-            },
-            box {
-                style: style::centered(),
-                text(format!("placeholder: {}", match ui.overlay.get() {
-                    Overlay::Drawer(tab) => tab.name(),
-                    _ => "",
-                })) { style: style::muted() },
-            },
-        }
-    }
 }
 
 /// A full view's frame: its header, its body and its footer.
@@ -274,11 +248,20 @@ fn full_view(ui: &Ui) -> View {
             if screen == Screen::Keys {
                 { keys_body(keys::help_groups()) },
             },
-            if screen != Screen::Keys {
-                box {
-                    style: style::centered(),
-                    text(format!("placeholder: {}", screen.name().to_lowercase())) { style: style::muted() },
-                },
+            if screen == Screen::Git {
+                GitView {},
+            },
+            if screen == Screen::Usage {
+                UsageView {},
+            },
+            if screen == Screen::Projects {
+                ProjectsView {},
+            },
+            if screen == Screen::Hubs {
+                HubsView {},
+            },
+            if screen == Screen::Locks {
+                LocksView {},
             },
             StatusBar {
                 left: view! { KeyHint { key: "esc".to_string(), label: "back".to_string() } },
@@ -351,10 +334,11 @@ fn status_tone(status: Status) -> LabelTone {
     }
 }
 
-fn left_column(ui: &Ui, list: &Arc<Vec<Entry>>, cursor: tuidom_ui::Signal<usize>) -> View {
+fn left_column(ui: &Ui, cursor: tuidom_ui::Signal<usize>) -> View {
     let ui = *ui;
     let shown = ui.shown;
     let demo = &ui.demo();
+    let list = &Arc::new(entries(demo, ui.started.get()));
     let offline = demo.hubs.iter().filter(|h| !h.online).count();
     let mut hub_facts = vec![Fact::new(format!("{} hubs", demo.hubs.len()))];
     if offline > 0 {
@@ -499,8 +483,27 @@ fn session_rows(
     Callback::new(move |i: usize| -> View {
         match list.get(i).copied() {
             None => view! { box { style: style::row() } },
+            Some(Entry::Starting(folder)) => {
+                let name = demo
+                    .folders
+                    .get(folder)
+                    .map_or("new folder", |f| f.name.as_str())
+                    .to_string();
+                view! {
+                    box {
+                        style: style::row(),
+                        text("  "),
+                        Spinner {},
+                        text(format!(" {name}")),
+                        text("  starting") { style: style::muted() },
+                    }
+                }
+            }
             Some(Entry::Heading(p)) => {
-                let n = demo.sessions.iter().filter(|s| s.project == p).count();
+                let n = list[i + 1..]
+                    .iter()
+                    .take_while(|e| !matches!(e, Entry::Heading(_)))
+                    .count();
                 let label = format!("▾ {}  {n}", demo.projects[p].name);
                 view! {
                     box {

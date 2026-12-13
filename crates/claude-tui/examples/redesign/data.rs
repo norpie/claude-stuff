@@ -11,10 +11,53 @@ const BASE_MS: u64 = 1_797_152_400_000;
 pub struct Hub {
     pub name: &'static str,
     pub online: bool,
+    pub status: &'static str,
+    pub addresses: &'static str,
+    pub device: &'static str,
 }
 
 pub struct Project {
     pub name: &'static str,
+    pub machine: &'static str,
+    pub last: &'static str,
+}
+
+/// A folder under `~/repos` the start modal can open a session in.
+#[derive(Clone)]
+pub struct Folder {
+    pub name: String,
+    pub branch: String,
+    pub project: usize,
+}
+
+pub struct Commit {
+    pub lane: &'static str,
+    pub hash: &'static str,
+    pub subject: &'static str,
+    pub author: &'static str,
+    pub age: &'static str,
+    pub files: Vec<(&'static str, &'static str)>,
+}
+
+pub struct Past {
+    pub project: usize,
+    pub name: &'static str,
+    pub ended: &'static str,
+}
+
+/// The session that a finished start becomes; it is not in the list until then.
+pub const FRESH: usize = 5;
+
+/// The prototype's clock: 40 minutes after the first item of every transcript.
+pub const NOW_MS: u64 = BASE_MS + 40 * 60_000;
+
+pub fn age(at_ms: u64) -> String {
+    let minutes = NOW_MS.saturating_sub(at_ms) / 60_000;
+    if minutes < 60 {
+        format!("{minutes} min")
+    } else {
+        format!("{} h", minutes / 60)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -125,6 +168,8 @@ pub enum NoticeKind {
 
 pub struct Notice {
     pub kind: NoticeKind,
+    pub session_idx: usize,
+    pub review_idx: Option<usize>,
     pub title: &'static str,
     pub session: &'static str,
     pub age: &'static str,
@@ -148,6 +193,9 @@ pub struct Demo {
     pub sessions: Vec<Session>,
     pub review: Vec<Review>,
     pub notices: Vec<Notice>,
+    pub folders: Vec<Folder>,
+    pub commits: Vec<Commit>,
+    pub past: Vec<Past>,
     pub usage: Usage,
     pub locks: Locks,
 }
@@ -158,16 +206,34 @@ pub fn demo() -> Demo {
             Hub {
                 name: "jupiter",
                 online: true,
+                status: "connected",
+                addresses: "192.168.1.20:7777",
+                device: "tui@laptop",
             },
             Hub {
                 name: "mars",
                 online: false,
+                status: "unreachable since 14:04",
+                addresses: "10.0.0.4:7777",
+                device: "tui@laptop",
             },
         ],
         projects: vec![
-            Project { name: "claude" },
-            Project { name: "tuidom" },
-            Project { name: "dotfiles" },
+            Project {
+                name: "claude",
+                machine: "jupiter",
+                last: "now",
+            },
+            Project {
+                name: "tuidom",
+                machine: "jupiter",
+                last: "35 min",
+            },
+            Project {
+                name: "dotfiles",
+                machine: "mars",
+                last: "2 d",
+            },
         ],
         sessions: vec![
             redesign_study(),
@@ -175,9 +241,13 @@ pub fn demo() -> Demo {
             usage_backtest(),
             list_virtual(),
             nix_cleanup(),
+            fresh(),
         ],
         review: review_items(),
         notices: notices(),
+        folders: folders(),
+        commits: commits(),
+        past: past(),
         usage: Usage {
             five_hour: 0.62,
             week: 0.21,
@@ -732,32 +802,169 @@ fn notices() -> Vec<Notice> {
         Notice {
             kind: NoticeKind::Question,
             title: "Where should the locks view read its data from?",
+            session_idx: 1,
+            review_idx: None,
             session: "claude › lockview",
             age: "2 min",
         },
         Notice {
             kind: NoticeKind::Turn,
             title: "Turn ended",
+            session_idx: 2,
+            review_idx: None,
             session: "claude › usage-backtest",
             age: "9 min",
         },
         Notice {
             kind: NoticeKind::Notify,
             title: "The build finished in 41 s",
+            session_idx: 0,
+            review_idx: None,
             session: "claude › redesign-study",
             age: "12 min",
         },
         Notice {
             kind: NoticeKind::Review,
             title: "Which look point first?",
+            session_idx: 0,
+            review_idx: Some(0),
             session: "claude › redesign-study",
             age: "14 min",
         },
         Notice {
             kind: NoticeKind::Question,
             title: "Should the list keep its rows when the data changes?",
+            session_idx: 3,
+            review_idx: None,
             session: "tuidom › list-virtual",
             age: "20 min",
+        },
+    ]
+}
+
+fn fresh() -> Session {
+    Session {
+        name: "new-session",
+        project: 0,
+        hub: 0,
+        status: Status::Idle,
+        model: "opus",
+        branch: "main",
+        context_k: 0,
+        plan: Vec::new(),
+        agents: Vec::new(),
+        transcript: vec![Item::Notice {
+            id: "n1".into(),
+            at_ms: NOW_MS,
+            text: "Session started. Write a message to begin.".into(),
+        }],
+    }
+}
+
+fn folders() -> Vec<Folder> {
+    [
+        ("claude", "main", 0),
+        ("tuidom", "list-virtual", 1),
+        ("dotfiles", "main", 2),
+        ("tandem", "main", 0),
+        ("notes", "main", 0),
+        ("website", "redesign", 0),
+    ]
+    .into_iter()
+    .map(|(name, branch, project)| Folder {
+        name: name.into(),
+        branch: branch.into(),
+        project,
+    })
+    .collect()
+}
+
+fn commits() -> Vec<Commit> {
+    let c = |lane, hash, subject, author, age, files| Commit {
+        lane,
+        hash,
+        subject,
+        author,
+        age,
+        files,
+    };
+    vec![
+        c(
+            "● ",
+            "ee26fd9",
+            "feat(tui): scaffold the redesign prototype",
+            "norpie",
+            "12 min",
+            vec![
+                ("A", "crates/claude-tui/examples/redesign/data.rs"),
+                ("A", "crates/claude-tui/examples/redesign/shell.rs"),
+                ("A", "crates/claude-tui/examples/redesign/style.rs"),
+            ],
+        ),
+        c(
+            "● ",
+            "52f3f8f",
+            "docs(redesign): say what changes from today",
+            "norpie",
+            "1 h",
+            vec![("M", "docs/tui-design.md")],
+        ),
+        c(
+            "│●",
+            "65b5df5",
+            "docs(redesign): write the survey into the brief",
+            "claude",
+            "2 h",
+            vec![("M", "briefs/redesign-study.md")],
+        ),
+        c(
+            "●╯",
+            "ae8e029",
+            "docs(parity): close the milestone, start redesign",
+            "norpie",
+            "5 h",
+            vec![("M", "plans/PLAN.md"), ("M", "STATUS.md")],
+        ),
+        c(
+            "● ",
+            "cb4371d",
+            "docs(parity): land stage 6",
+            "norpie",
+            "6 h",
+            vec![("M", "plans/parity.md")],
+        ),
+        c(
+            "● ",
+            "cce632c",
+            "test(tui): wait for both images in the sixel test",
+            "claude",
+            "1 d",
+            vec![("M", "crates/claude-tui/tests/images.rs")],
+        ),
+    ]
+}
+
+fn past() -> Vec<Past> {
+    vec![
+        Past {
+            project: 0,
+            name: "parity-stage6",
+            ended: "5 h ago",
+        },
+        Past {
+            project: 0,
+            name: "usage-stage3",
+            ended: "1 d ago",
+        },
+        Past {
+            project: 1,
+            name: "tab-focus",
+            ended: "2 d ago",
+        },
+        Past {
+            project: 2,
+            name: "flake-update",
+            ended: "3 d ago",
         },
     ]
 }

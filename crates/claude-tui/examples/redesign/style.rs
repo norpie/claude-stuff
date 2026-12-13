@@ -216,3 +216,32 @@ pub fn tab(active: bool) -> Style {
     }
     style
 }
+
+/// A line under a row's title, in line with it.
+pub fn indented() -> Style {
+    let mut style = row();
+    style.padding(EdgeInsets::new(0, 0, 0, 2));
+    style
+}
+
+/// A list with a bounded height inside a modal.
+pub fn list_box() -> Style {
+    let mut style = group();
+    style.height(Length::Cells(12));
+    style
+}
+
+/// A form: its fields a row apart.
+pub fn form() -> Style {
+    let mut style = group();
+    style.gap(FlexGap::new(1, 0));
+    style
+}
+
+/// The track of a limit's bar in the usage view.
+pub fn usage_bar() -> Style {
+    let mut style = Style::new();
+    style.width(Length::Cells(40));
+    style.flex_shrink(0.0);
+    style
+}

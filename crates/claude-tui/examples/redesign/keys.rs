@@ -1,13 +1,13 @@
 //! The key layer: one table of every key, read by the dispatcher and by the Keys view, and the
 //! actions that keys, the palette and clicks share.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom_components::{Toast, ToasterHandle};
 use tuidom_ui::{NodeRef, Signal};
 
-use crate::data::{Demo, Status};
+use crate::data::{Demo, FRESH, Standing, Status};
 
 /// What covers the whole screen. `Home` is the session screen.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -76,6 +76,21 @@ pub enum Confirm {
     Stop,
     Clear,
     End,
+    RemoveHub,
+}
+
+/// The session a start is making: a `starting` row in the list, then the fresh session.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Started {
+    #[default]
+    No,
+    Starting {
+        project: usize,
+        folder: usize,
+    },
+    Ready {
+        project: usize,
+    },
 }
 
 impl Confirm {
@@ -84,6 +99,7 @@ impl Confirm {
             Confirm::Stop => "Stop the turn?",
             Confirm::Clear => "Clear the conversation?",
             Confirm::End => "End the session?",
+            Confirm::RemoveHub => "Remove the hub?",
         }
     }
 
@@ -92,6 +108,7 @@ impl Confirm {
             Confirm::Stop => "prototype: would stop the turn",
             Confirm::Clear => "prototype: would clear the session",
             Confirm::End => "prototype: would end the session",
+            Confirm::RemoveHub => "prototype: would remove the hub",
         }
     }
 }
@@ -111,9 +128,36 @@ pub struct Ui {
     pub toaster: Option<ToasterHandle>,
     pub root: NodeRef,
     pub prompt: NodeRef,
+    /// The review items' standing, changed by `s`, `b` and `d`.
+    pub review: Signal<Vec<Standing>>,
+    /// The review item shown open in place.
+    pub review_open: Signal<Option<usize>>,
+    pub started: Signal<Started>,
+    /// A folder the start modal opens at, for the projects view.
+    pub start_at: Signal<Option<usize>>,
+    /// How far into a full view the user is: the git view's commit and file, a project's sessions.
+    pub level: Signal<u8>,
+    /// The review item under the drawer's cursor.
+    pub review_cur: Signal<Option<usize>>,
+}
+
+static UI: OnceLock<Ui> = OnceLock::new();
+
+/// The prototype's one `Ui`, for components that take no props.
+pub fn ui() -> Ui {
+    *UI.get().expect("set by Home")
+}
+
+pub fn set_ui(ui: Ui) {
+    UI.get_or_init(|| ui);
 }
 
 impl Ui {
+    /// Whether session `i` is in the list.
+    pub fn listed(&self, i: usize) -> bool {
+        i != FRESH || matches!(self.started.get(), Started::Ready { .. })
+    }
+
     pub fn demo(&self) -> Arc<Demo> {
         self.demo.get().expect("set at the start")
     }
@@ -147,6 +191,7 @@ pub enum Action {
     LoadEarlier,
     TabPrev,
     TabNext,
+    ReviewMark(char),
     Show(usize),
     Info(&'static str),
 }
@@ -331,6 +376,28 @@ pub const KEYS: &[KeyDef] = &[
         Scope::Drawer,
         &[(Char('h'), A::TabPrev), (Char('l'), A::TabNext)],
     ),
+    def(
+        "s  b  d",
+        "review: seen, back, done",
+        Scope::Drawer,
+        &[
+            (Char('s'), A::ReviewMark('s')),
+            (Char('b'), A::ReviewMark('b')),
+            (Char('d'), A::ReviewMark('d')),
+        ],
+    ),
+    def(
+        "enter",
+        "open the row in place or show its session",
+        Scope::Drawer,
+        &[],
+    ),
+    def(
+        "n  p  x",
+        "projects: new here; hubs: pair, remove",
+        Scope::Drawer,
+        &[],
+    ),
     def("y  n", "confirm, cancel a confirmation", Scope::Drawer, &[]),
     def("esc  q", "close the overlay", Scope::Drawer, &[]),
 ];
@@ -390,6 +457,9 @@ pub fn on_key(ui: &Ui, key: &mut KeyEvent) {
     if ui.palette.get() {
         return;
     }
+    if ui.overlay.get() == Overlay::Start {
+        return;
+    }
     if ui.confirm_open.get() {
         let answer = match key.code {
             KeyCode::Char('y') => Some(true),
@@ -411,22 +481,17 @@ pub fn on_key(ui: &Ui, key: &mut KeyEvent) {
     };
     let home = ui.view.get() == Screen::Home && ui.overlay.get() == Overlay::None;
     let drawer = matches!(ui.overlay.get(), Overlay::Drawer(_));
-    let found = KEYS.iter().find_map(|d| {
-        d.binds
-            .iter()
-            .find(|(b, _)| *b == bind)
-            .map(|(_, a)| (d.scope, *a))
-    });
-    let Some((scope, action)) = found else {
-        return;
-    };
-    let allowed = match scope {
+    let allowed = |scope: Scope| match scope {
         Scope::Global => true,
         Scope::Session => home,
         Scope::Drawer => drawer,
         Scope::Element => false,
     };
-    if allowed {
+    let found = KEYS
+        .iter()
+        .filter(|d| allowed(d.scope))
+        .find_map(|d| d.binds.iter().find(|(b, _)| *b == bind).map(|(_, a)| *a));
+    if let Some(action) = found {
         key.prevent_default();
         run(ui, action);
     }
@@ -450,13 +515,16 @@ pub fn run(ui: &Ui, action: Action) {
             ui.palette.set(true);
         }
         Action::Keys => open_screen(ui, Screen::Keys),
-        Action::New => ui.overlay.set(Overlay::Start),
+        Action::New => {
+            ui.start_at.set(None);
+            ui.overlay.set(Overlay::Start);
+        }
         Action::NextQuestion => {
             let demo = ui.demo();
             let from = ui.shown.get();
             let next = (1..=count)
                 .map(|step| (from + step) % count)
-                .find(|i| demo.sessions[*i].open_questions() > 0);
+                .find(|i| ui.listed(*i) && demo.sessions[*i].open_questions() > 0);
             match next {
                 Some(i) => {
                     ui.overlay.set(Overlay::None);
@@ -475,11 +543,22 @@ pub fn run(ui: &Ui, action: Action) {
             });
         }
         Action::Open(screen) => open_screen(ui, screen),
-        Action::Prev => ui.shown.set((ui.shown.get() + count - 1) % count),
-        Action::Next => ui.shown.set((ui.shown.get() + 1) % count),
+        Action::Prev | Action::Next => {
+            let step = if action == Action::Prev { count - 1 } else { 1 };
+            let mut at = ui.shown.get();
+            for _ in 0..count {
+                at = (at + step) % count;
+                if ui.listed(at) {
+                    break;
+                }
+            }
+            ui.shown.set(at);
+        }
         Action::Back => {
             if ui.overlay.get() != Overlay::None {
                 ui.overlay.set(Overlay::None);
+            } else if ui.level.get() > 0 {
+                ui.level.update(|l| *l -= 1);
             } else if ui.view.get() != Screen::Home {
                 ui.view.set(Screen::Home);
             }
@@ -533,6 +612,20 @@ pub fn run(ui: &Ui, action: Action) {
                 ui.overlay.set(Overlay::Drawer(tab.step(by)));
             }
         }
+        Action::ReviewMark(c) => {
+            if ui.overlay.get() == Overlay::Drawer(Tab::Review)
+                && let Some(i) = ui.review_cur.get()
+            {
+                ui.review.update(|r| {
+                    r[i] = match (c, r[i]) {
+                        ('s', Standing::Unseen) => Standing::Open,
+                        ('b', Standing::Open) => Standing::Unseen,
+                        ('d', _) => Standing::History,
+                        (_, now) => now,
+                    };
+                });
+            }
+        }
         Action::Show(i) => {
             home(ui);
             ui.shown.set(i);
@@ -547,6 +640,9 @@ fn home(ui: &Ui) {
 }
 
 fn open_screen(ui: &Ui, screen: Screen) {
+    if ui.view.get() != screen {
+        ui.level.set(0);
+    }
     ui.overlay.set(Overlay::None);
     ui.view.set(screen);
 }

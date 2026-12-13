@@ -105,7 +105,7 @@ pub fn entries(ui: &Ui) -> Vec<Entry> {
 
     b.group("Sessions");
     for (i, s) in demo.sessions.iter().enumerate() {
-        if s.status != Status::Ended {
+        if s.status != Status::Ended && ui.listed(i) {
             b.add(
                 format!("{} › {}", demo.projects[s.project].name, s.name),
                 demo.hubs[s.hub].name,

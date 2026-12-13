@@ -7,9 +7,11 @@
 
 mod data;
 mod keys;
+mod overlays;
 mod palette;
 mod shell;
 mod style;
+mod views;
 
 use tuidom_ui::App;
 
