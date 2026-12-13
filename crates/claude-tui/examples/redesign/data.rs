@@ -60,10 +60,11 @@ pub fn age(at_ms: u64) -> String {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Status {
     Running,
     Waiting,
+    #[default]
     Idle,
     Ended,
 }

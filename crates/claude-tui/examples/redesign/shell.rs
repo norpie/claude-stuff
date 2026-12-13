@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
+use claude_transcript::transcript::{Item, QuestionState};
 use claude_tui::transcript_pane::{Pane, Row};
 use jiff::tz::TimeZone;
 use tuidom::spans::Span;
@@ -16,13 +17,15 @@ use tuidom_components::{
     Tone, Tree, TreeMark, TreeNode, TreeProps, install_theme, use_toaster,
 };
 use tuidom_ui::{
-    Callback, View, component, derived, effect, fragment, node_ref, state, use_document, view,
+    Callback, View, component, derived, effect, fragment, node_ref, state, untracked, use_document,
+    view,
 };
 
 use crate::data::{Demo, FRESH, Session, Standing, Status};
-use crate::keys::{self, Action, Confirm, Overlay, Screen, Started, Tab, Ui};
+use crate::keys::{self, Action, Confirm, Overlay, Screen, Settled, Started, Tab, Ui};
 use crate::overlays::{DrawerBody, DrawerBodyProps, StartBody, StartBodyProps};
 use crate::palette;
+use crate::question::{Qn, QuestionCard, QuestionCardProps, qns};
 use crate::style::{self, LEFT, RIGHT, WIDE};
 use crate::views::{
     GitView, GitViewProps, HubsView, HubsViewProps, LocksView, LocksViewProps, ProjectsView,
@@ -95,6 +98,10 @@ fn Home() -> View {
         start_at: state(None),
         level: state(0),
         review_cur: state(None),
+        settled: state(Vec::new()),
+        card: state(false),
+        want_card: state(false),
+        note: state(String::new()),
     };
     keys::set_ui(ui);
 
@@ -345,7 +352,7 @@ fn left_column(ui: &Ui, cursor: tuidom_ui::Signal<usize>) -> View {
         hub_facts.push(Fact::new(format!("{offline} offline")).tone(LabelTone::Warning));
     }
 
-    let questions: usize = demo.sessions.iter().map(Session::open_questions).sum();
+    let questions: usize = (0..demo.sessions.len()).map(|i| ui.open_in(i)).sum();
     let to_review = demo
         .review
         .iter()
@@ -388,7 +395,7 @@ fn left_column(ui: &Ui, cursor: tuidom_ui::Signal<usize>) -> View {
     };
 
     let needs = state(needs);
-    let render = session_rows(demo, list, shown);
+    let render = session_rows(demo, list, shown, ui);
     let rows = list.len();
     let on_activate = {
         let list = Arc::clone(list);
@@ -477,6 +484,7 @@ fn session_rows(
     demo: &Arc<Demo>,
     list: &Arc<Vec<Entry>>,
     shown: tuidom_ui::Signal<usize>,
+    ui: Ui,
 ) -> Callback<usize, View> {
     let demo = Arc::clone(demo);
     let list = Arc::clone(list);
@@ -515,7 +523,8 @@ fn session_rows(
             Some(Entry::Session(s)) => {
                 let session = &demo.sessions[s];
                 let name = session.name;
-                let status = session.status;
+                let ended = session.status == Status::Ended;
+                let status = derived(move || ui.status(s));
                 let hub = &demo.hubs[session.hub];
                 let tag = if hub.online {
                     String::new()
@@ -524,7 +533,7 @@ fn session_rows(
                 };
                 let current = derived(move || shown.get() == s);
                 let label_style = derived(move || {
-                    let mut st = if status == Status::Ended {
+                    let mut st = if ended {
                         style::muted()
                     } else {
                         tuidom::style::Style::new()
@@ -536,7 +545,7 @@ fn session_rows(
                     box {
                         style: style::row(),
                         text("  "),
-                        { mark_view(status) },
+                        { mark_view(status.get()) },
                         text(format!(" {name}")) { style: label_style.get() },
                         text(tag.clone()) { style: style::warning() },
                     }
@@ -566,22 +575,69 @@ fn middle_column(ui: &Ui) -> View {
     let rows = derived({
         let demo = Arc::clone(demo);
         move || {
-            let session = &demo.sessions[shown.get()];
+            let at = shown.get();
+            let session = &demo.sessions[at];
+            let settled = ui.settled.get();
             let mut pane = Pane::new(TimeZone::UTC);
             pane.set_width(wide_enough.get());
             pane.set_at_start(true);
-            pane.set_items(session.transcript.clone(), true, 0);
-            let w = wide_enough.get();
-            pane.rows().into_iter().map(|r| (w, r)).collect::<Vec<_>>()
+            let items = session
+                .transcript
+                .iter()
+                .cloned()
+                .map(|item| settle_item(item, at, &settled))
+                .collect();
+            pane.set_items(items, true, 0);
+            let w = wide_enough.get() + 100_000 * settled.len();
+            pane.rows()
+                .into_iter()
+                .map(|r| (w, answering_below(r)))
+                .collect::<Vec<_>>()
         }
     });
     let box_facts = derived(move || {
         let session = &sessions.sessions[shown.get()];
         vec![
             Fact::new(session.model).tone(LabelTone::Accent),
-            Fact::new(session.status.word()).tone(status_tone(session.status)),
+            Fact::new(ui.status(shown.get()).word()).tone(status_tone(ui.status(shown.get()))),
             Fact::new(session.branch),
         ]
+    });
+    let card_demo = Arc::clone(demo);
+    let card = derived(move || {
+        let at = shown.get();
+        let settled = ui.settled.get();
+        let session = &card_demo.sessions[at];
+        session.transcript.iter().find_map(|item| match item {
+            Item::Question {
+                id,
+                questions,
+                agent_id,
+                state: QuestionState::Open,
+                ..
+            } if !settled.iter().any(|s| s.session == at && s.id == *id) => {
+                let asker = agent_id
+                    .as_deref()
+                    .and_then(|a| session.agents.iter().find(|x| x.id == a))
+                    .map(|a| a.kind.to_string())
+                    .unwrap_or_default();
+                Some((at, id.clone(), qns(questions), asker))
+            }
+            _ => None,
+        })
+    });
+    let doc = use_document().expect("the app has a document");
+    effect(move || {
+        let has = card.get().is_some();
+        let typing_in_box = untracked(|| {
+            let (Some(focus), Some(prompt)) = (doc.focused(), ui.prompt.node()) else {
+                return false;
+            };
+            claude_tui::nav::within(&doc, focus, prompt)
+        });
+        if has && typing_in_box {
+            ui.focus_card(true);
+        }
     });
     let place = derived({
         let demo = Arc::clone(demo);
@@ -603,32 +659,135 @@ fn middle_column(ui: &Ui) -> View {
                 focusable: true,
                 style: style::transcript(following.get()),
                 on_size_change: move |ev| wide_enough.set(usize::from(ev.width)),
-                each _, entry in rows.get() key = format!("{}:{}:{}:{}", shown.get(), entry.0, entry.1.id, entry.1.version) {
+                each _, entry in rows.get() key = format!("{}:{}:{}:{}:{}", shown.get(), ui.settled.get().len(), entry.0, entry.1.id, entry.1.version) {
                     { item_view(entry.1.clone()) }
                 },
             },
             box {
                 ref: ui.prompt,
                 style: style::panel(),
-                TextArea {
-                    value: draft,
-                    rows: 1,
-                    max_rows: 6,
-                    placeholder: placeholder.get(),
-                    disabled: ended.get(),
-                    submit_on_enter: true,
-                    on_submit: move |_| draft.set(String::new()),
-                    bar: BarShown::Always,
-                    footer: view! { FactLine { facts: box_facts.get() } },
+                if card.get().is_none() {
+                    TextArea {
+                        value: draft,
+                        rows: 1,
+                        max_rows: 6,
+                        placeholder: placeholder.get(),
+                        disabled: ended.get(),
+                        submit_on_enter: true,
+                        on_submit: move |_| draft.set(String::new()),
+                        bar: BarShown::Always,
+                        footer: view! { FactLine { facts: box_facts.get() } },
+                    },
+                },
+                each _, c in card.get().into_iter().collect::<Vec<_>>() key = (c.0, c.1.clone()) {
+                    { card_view(&ui, c.clone()) }
                 },
                 StatusBar {
-                    left: view! { FactLine { facts: place.get() } },
+                    left: view! {
+                        box {
+                            style: style::row(),
+                            FactLine { facts: place.get() },
+                            text(format!("  {}", ui.note.get())) { style: style::muted() },
+                        }
+                    },
                     right: hints(),
                     style: style::footer(),
                 },
             },
         }
     }
+}
+
+fn card_view(ui: &Ui, c: (usize, String, Vec<Qn>, String)) -> View {
+    let ui = *ui;
+    let (session, id, questions, asker) = c;
+    let on_send = Callback::new(move |answers: Vec<(String, String)>| {
+        settle(&ui, session, id.clone(), answers);
+    });
+    view! {
+        QuestionCard { questions: questions.clone(), asker: asker.clone(), on_send: on_send.clone(), main: true }
+    }
+}
+
+/// Records an answer: the question stops being open and the footer says so for a few seconds.
+pub fn settle(ui: &Ui, session: usize, id: String, answers: Vec<(String, String)>) {
+    let ui = *ui;
+    ui.settled.update(|s| {
+        s.push(Settled {
+            session,
+            id,
+            answers: answers.into_iter().collect(),
+        });
+    });
+    ui.note.set("answered".to_string());
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        ui.note.set(String::new());
+    });
+}
+
+/// The item as the transcript shows it once the card has answered its question.
+fn settle_item(item: Item, session: usize, settled: &[Settled]) -> Item {
+    match item {
+        Item::Question {
+            id,
+            at_ms,
+            agent_id,
+            questions,
+            state,
+            answers,
+            by,
+            result,
+            sent,
+        } => {
+            let done = settled.iter().find(|s| s.session == session && s.id == id);
+            Item::Question {
+                state: if done.is_some() {
+                    QuestionState::Answered
+                } else {
+                    state
+                },
+                answers: done.map(|d| d.answers.clone()).or(answers),
+                by: if done.is_some() {
+                    Some("you".to_string())
+                } else {
+                    by
+                },
+                id,
+                at_ms,
+                agent_id,
+                questions,
+                result,
+                sent,
+            }
+        }
+        other => other,
+    }
+}
+
+/// The open question's row points at the card instead of the key it takes today.
+fn answering_below(mut row: Row) -> Row {
+    let lines: Vec<Vec<Span>> = row
+        .lines
+        .iter()
+        .map(|line| {
+            line.iter()
+                .map(|span| {
+                    if span.text.contains("Open: Enter to answer") {
+                        Span::new(
+                            span.text
+                                .replace("Open: Enter to answer", "answering below"),
+                            span.style.clone(),
+                        )
+                    } else {
+                        span.clone()
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    row.lines = Arc::new(lines);
+    row
 }
 
 fn hints() -> View {
@@ -712,7 +871,7 @@ fn right_column(ui: &Ui) -> View {
             let s = &demo.sessions[shown.get()];
             let mut facts = vec![
                 Fact::new(demo.hubs[s.hub].name),
-                Fact::new(s.status.word()).tone(status_tone(s.status)),
+                Fact::new(ui.status(shown.get()).word()).tone(status_tone(ui.status(shown.get()))),
             ];
             if ui.watched.get().get(shown.get()).copied().unwrap_or(false) {
                 facts.push(Fact::new("watched").tone(LabelTone::Accent));
@@ -747,10 +906,7 @@ fn right_column(ui: &Ui) -> View {
                 .collect::<Vec<_>>()
         }
     });
-    let nodes = derived({
-        let demo = Arc::clone(demo);
-        move || agent_nodes(&demo.sessions[shown.get()])
-    });
+    let nodes = derived(move || agent_nodes(&ui, shown.get()));
     view! {
         box {
             style: style::side_column(RIGHT),
@@ -787,9 +943,11 @@ fn right_column(ui: &Ui) -> View {
     }
 }
 
-fn agent_nodes(session: &Session) -> Vec<TreeNode> {
+fn agent_nodes(ui: &Ui, i: usize) -> Vec<TreeNode> {
+    let demo = ui.demo();
+    let session = &demo.sessions[i];
     let mut main = TreeNode::new("main", session.name);
-    main.mark = match session.status {
+    main.mark = match ui.status(i) {
         Status::Running => TreeMark::Spinner,
         Status::Waiting => TreeMark::text("?", LabelTone::Warning),
         Status::Idle => TreeMark::text("●", LabelTone::Success),
@@ -798,7 +956,7 @@ fn agent_nodes(session: &Session) -> Vec<TreeNode> {
     for agent in &session.agents {
         let mut node = TreeNode::new(agent.id, agent.kind);
         node.detail = agent.description.to_string();
-        node.mark = if agent.asking {
+        node.mark = if agent.asking && ui.open_in(i) > 0 {
             TreeMark::text("?", LabelTone::Warning)
         } else if agent.running {
             TreeMark::Spinner

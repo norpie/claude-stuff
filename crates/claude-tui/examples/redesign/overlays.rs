@@ -14,6 +14,7 @@ use tuidom_ui::{Callback, View, component, effect, node_ref, on_mount, state, un
 
 use crate::data::{Demo, Folder, NoticeKind, Standing, age};
 use crate::keys::{self, Action, Overlay, Started, Tab, Ui};
+use crate::question::{Qn, QuestionCard, QuestionCardProps};
 use crate::style;
 
 /// One line of a list in the drawer: a title over its facts.
@@ -65,16 +66,20 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 /// The open questions, oldest first: the session, the question and when it was asked.
-fn open_questions(demo: &Demo) -> Vec<(usize, String, u64)> {
+fn open_questions(ui: &Ui) -> Vec<(usize, String, u64)> {
+    let demo = ui.demo();
     let mut out: Vec<(usize, String, u64)> = Vec::new();
     for (i, s) in demo.sessions.iter().enumerate() {
+        let open = ui.open_ids(i);
         for item in &s.transcript {
             if let Item::Question {
+                id,
                 questions,
                 state: QuestionState::Open,
                 at_ms,
                 ..
             } = item
+                && open.contains(id)
                 && let Some(q) = questions.first()
             {
                 out.push((i, q.question.clone(), *at_ms));
@@ -93,7 +98,7 @@ fn place(demo: &Demo, session: usize) -> String {
 fn counts(ui: &Ui) -> [usize; 3] {
     let demo = ui.demo();
     [
-        open_questions(&demo).len(),
+        open_questions(ui).len(),
         ui.review
             .get()
             .iter()
@@ -170,7 +175,7 @@ pub fn take_focus(wrap: tuidom_ui::NodeRef) {
 fn questions_pane(ui: &Ui) -> View {
     let ui = *ui;
     let demo = ui.demo();
-    let items = Arc::new(open_questions(&demo));
+    let items = Arc::new(open_questions(&ui));
     if items.is_empty() {
         return empty("No open questions", "A");
     }
@@ -295,16 +300,6 @@ fn review_rows(ui: &Ui) -> (Vec<Row>, Vec<Option<usize>>) {
                 for link in &r.links {
                     add(Row::Link(link.to_string()));
                 }
-                if !r.options.is_empty() {
-                    let mut options: Vec<String> = r
-                        .options
-                        .iter()
-                        .enumerate()
-                        .map(|(n, o)| format!("{} {o}", n + 1))
-                        .collect();
-                    options.push(format!("{} Other…", r.options.len() + 1));
-                    add(Row::Options(options));
-                }
                 add(Row::Keys);
             }
         }
@@ -396,11 +391,51 @@ fn review_pane(ui: &Ui, sel: tuidom_ui::Signal<usize>) -> View {
             }
         })
     };
+    let decision = ui.review_open.get().filter(|r| {
+        !demo.review[*r].options.is_empty() && standing_of(&ui, *r) != Standing::History
+    });
     view! {
         box {
             ref: wrap_ref,
             style: style::grow(),
             List { count: count, selected: sel, render: render, on_activate: open, style: style::grow() },
+            each _, r in decision.into_iter().collect::<Vec<_>>() key = r {
+                { decision_card(&ui, r) },
+            },
+        }
+    }
+}
+
+fn standing_of(ui: &Ui, r: usize) -> Standing {
+    ui.review.get().get(r).copied().unwrap_or(Standing::Open)
+}
+
+/// A review decision answers with the question card; sending moves the item to Earlier.
+fn decision_card(ui: &Ui, r: usize) -> View {
+    let ui = *ui;
+    let item = &ui.demo().review[r];
+    let question = Qn {
+        header: item.key.to_string(),
+        text: item.title.to_string(),
+        multi: false,
+        options: item
+            .options
+            .iter()
+            .map(|o| (o.to_string(), String::new()))
+            .collect(),
+    };
+    let on_send = Callback::new(move |_: Vec<(String, String)>| {
+        ui.review.update(|s| s[r] = Standing::History);
+        ui.review_open.set(None);
+    });
+    let on_escape = Callback::new(move |_: ()| ui.review_open.set(None));
+    view! {
+        QuestionCard {
+            questions: vec![question.clone()],
+            on_send: on_send.clone(),
+            on_escape: on_escape.clone(),
+            escapable: true,
+            grab: true,
         }
     }
 }

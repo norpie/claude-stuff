@@ -9,6 +9,7 @@ mod data;
 mod keys;
 mod overlays;
 mod palette;
+mod question;
 mod shell;
 mod style;
 mod views;

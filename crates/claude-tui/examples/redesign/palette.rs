@@ -46,15 +46,17 @@ fn head(text: &str, width: usize) -> String {
 /// The first question of the session's open call.
 fn open_question(ui: &Ui, session: usize) -> Option<String> {
     let demo = ui.demo();
+    let open = ui.open_ids(session);
     demo.sessions[session]
         .transcript
         .iter()
         .find_map(|i| match i {
             Item::Question {
+                id,
                 questions,
                 state: QuestionState::Open,
                 ..
-            } => questions.first().map(|q| q.question.clone()),
+            } if open.contains(id) => questions.first().map(|q| q.question.clone()),
             _ => None,
         })
 }
@@ -68,7 +70,7 @@ pub fn entries(ui: &Ui) -> Vec<Entry> {
         .iter()
         .filter(|r| r.standing == Standing::Unseen)
         .count();
-    let open = demo.sessions.iter().any(|s| s.open_questions() > 0);
+    let open = (0..demo.sessions.len()).any(|i| ui.open_in(i) > 0);
     let mut b = Builder {
         entries: Vec::new(),
         heading: None,

@@ -7,6 +7,8 @@ use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom_components::{Toast, ToasterHandle};
 use tuidom_ui::{NodeRef, Signal};
 
+use claude_transcript::transcript::{Item, QuestionState};
+
 use crate::data::{Demo, FRESH, Standing, Status};
 
 /// What covers the whole screen. `Home` is the session screen.
@@ -139,6 +141,22 @@ pub struct Ui {
     pub level: Signal<u8>,
     /// The review item under the drawer's cursor.
     pub review_cur: Signal<Option<usize>>,
+    /// Questions answered in the card, which no longer count as open.
+    pub settled: Signal<Vec<Settled>>,
+    /// The shown session's question card, while it is on screen.
+    pub card: Signal<bool>,
+    /// The card that mounts next takes the keys.
+    pub want_card: Signal<bool>,
+    /// The muted line in the footer after an answer.
+    pub note: Signal<String>,
+}
+
+/// A question answered here: the session, the call's id and the answers by question.
+#[derive(Clone)]
+pub struct Settled {
+    pub session: usize,
+    pub id: String,
+    pub answers: std::collections::BTreeMap<String, String>,
 }
 
 static UI: OnceLock<Ui> = OnceLock::new();
@@ -153,6 +171,49 @@ pub fn set_ui(ui: Ui) {
 }
 
 impl Ui {
+    /// The ids of session `i`'s open questions, those not answered here.
+    pub fn open_ids(&self, i: usize) -> Vec<String> {
+        let settled = self.settled.get();
+        self.demo().sessions[i]
+            .transcript
+            .iter()
+            .filter_map(|item| match item {
+                Item::Question {
+                    id,
+                    state: QuestionState::Open,
+                    ..
+                } if !settled.iter().any(|s| s.session == i && s.id == *id) => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn open_in(&self, i: usize) -> usize {
+        self.open_ids(i).len()
+    }
+
+    /// The status to show: a session whose questions were all answered here is no longer waiting.
+    pub fn status(&self, i: usize) -> Status {
+        let status = self.demo().sessions[i].status;
+        if status == Status::Waiting && self.open_in(i) == 0 {
+            Status::Idle
+        } else {
+            status
+        }
+    }
+
+    /// Gives the keys to the question card, now or when it mounts.
+    pub fn focus_card(&self, moved: bool) {
+        match crate::question::card_ref().filter(|_| !moved) {
+            Some(card) => {
+                if let (Some(doc), Some(node)) = (card.document(), card.node()) {
+                    claude_tui::nav::focus_in(&doc, node);
+                }
+            }
+            None => self.want_card.set(true),
+        }
+    }
+
     /// Whether session `i` is in the list.
     pub fn listed(&self, i: usize) -> bool {
         i != FRESH || matches!(self.started.get(), Started::Ready { .. })
@@ -520,16 +581,17 @@ pub fn run(ui: &Ui, action: Action) {
             ui.overlay.set(Overlay::Start);
         }
         Action::NextQuestion => {
-            let demo = ui.demo();
             let from = ui.shown.get();
             let next = (1..=count)
                 .map(|step| (from + step) % count)
-                .find(|i| ui.listed(*i) && demo.sessions[*i].open_questions() > 0);
+                .find(|i| ui.listed(*i) && ui.open_in(*i) > 0);
             match next {
                 Some(i) => {
                     ui.overlay.set(Overlay::None);
                     ui.view.set(Screen::Home);
+                    let moved = ui.shown.get() != i;
                     ui.shown.set(i);
+                    ui.focus_card(moved);
                 }
                 None => ui.toast("No open questions"),
             }
@@ -574,7 +636,9 @@ pub fn run(ui: &Ui, action: Action) {
         }
         Action::Write => {
             home(ui);
-            if let (Some(doc), Some(node)) = (ui.prompt.document(), ui.prompt.node()) {
+            if ui.card.get() {
+                ui.focus_card(false);
+            } else if let (Some(doc), Some(node)) = (ui.prompt.document(), ui.prompt.node()) {
                 claude_tui::nav::focus_in(&doc, node);
             }
         }
@@ -628,7 +692,11 @@ pub fn run(ui: &Ui, action: Action) {
         }
         Action::Show(i) => {
             home(ui);
+            let moved = ui.shown.get() != i;
             ui.shown.set(i);
+            if ui.open_in(i) > 0 {
+                ui.focus_card(moved);
+            }
         }
         Action::Info(text) => ui.toast(text),
     }
