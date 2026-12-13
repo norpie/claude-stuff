@@ -6,7 +6,6 @@
 
 - `parity` stage 2, board and agents in the TUI: worker, from 12:47 (`briefs/parity-board.md`).
 - `parity` stage 3, transcript in the TUI: worker, from 12:47 (`briefs/parity-transcript.md`).
-- `parity` stage 4, queue, start and git in the TUI: worker, from 12:15 (`briefs/parity-screens.md`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked; 40–42 landed, 41 and 42 not deployed (`plans/polish.md`).
 
@@ -21,7 +20,7 @@
 
 ## Milestones
 
-- `parity` the app and the TUI at parity: active; stage 1 landed, stages 2, 3 and 4 running (`plans/parity.md`)
+- `parity` the app and the TUI at parity: active; stages 1 and 4 landed, 2 and 3 running (`plans/parity.md`)
 - `locks` one lock for the whole machine: active; its exit is met, the week's count is left (`plans/locks.md`)
 - `land` the same landing steps in every repo: active; only ky-legal's `scripts/up` run is left, after 01:18 on 12-12 (`plans/land.md`)
 - `polish` the app, TUI, notifications and usage window from use: active; items 1–42 done, the list empty until your next ones (`plans/polish.md`)
