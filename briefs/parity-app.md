@@ -7,7 +7,7 @@ decision 4 is no protocol changes unless an item needs one.
 
 ## Where it stands
 
-Not started. The TUI's stages 1–4 landed (`briefs/done/parity-*.md`); the TUI side of each item below is what
+Spec written (14:26); steps 1–5 to a coder. The TUI's stages 1–4 landed (`briefs/done/parity-*.md`); the TUI side of each item below is what
 the app should match.
 
 ## The symptom
@@ -31,4 +31,106 @@ devices. Lint and tests pass; `workflow-land --check` before reporting.
 
 ## Steps
 
+Paths are under `crates/claude-app/`. Each step ends with its check passing and a commit (lint first when
+`src/` or `tests/*.rs` changed). JS tests: `node --test crates/claude-app/tests/` (all must pass).
+
+1. **Board: project headings and the waiting state** (items 39, 40). Files: `ui/app.js`, `ui/style.css`,
+   new `ui/board.js` + `tests/board.test.mjs`, `ui/index.html` (script tag before `app.js`).
+   - `board.js` (pattern of `running.js`: an IIFE `Board`, no DOM beyond `h`): `groups(sessions)` → the running
+     (not `gone`) sessions grouped by `s.project`, groups in order of their first session, sessions in board
+     order; `waiting(s, inbox)` → true when the session is live, connected, not ended and has an inbox entry
+     (`hub_id` and `session_id` match).
+   - `sessionState(s)` in `app.js`: after the ended/stale/away checks, `["waiting", "waiting"]` when
+     `Board.waiting(s, board.inbox)`, before busy. The transcript header picks it up through `sessionState`.
+     CSS `.state.waiting` in `--warn` (text and dot, no animation).
+   - `renderBoard`: each group gets a heading button `▾ <project>  <count>` (`▸` folded; class `b-head`,
+     full width, muted small caps like other card heads), its cards under it unless folded. Folded projects
+     persist in `localStorage["board.folded"]` (JSON array of names); a folded heading whose sessions include a
+     waiting one shows a `waiting` tag in the heading. Under a heading a card drops the project name: its top
+     line's title is the branch (or `no branch`), the branch span beside it is dropped; the rest of the card is
+     unchanged. Starts stay above the groups; "Ended or away (N)" stays flat with project names on its cards.
+   - Check: `tests/board.test.mjs` (grouping order, waiting true/false for ended, away, stale, other
+     session's question); node tests pass.
+2. **Transcript: folded tool runs, answered questions, /clear** (items 42, 43, 50). Files: `ui/transcript.js`,
+   `ui/index.html`, `ui/style.css`, new `ui/runs.js` + `tests/runs.test.mjs`.
+   - `runs.js`: `Runs.rows(items, open)` → the display list: each maximal run of 2+ consecutive `kind ===
+     "tool"` items becomes a synthetic row `{ kind: "run", id: "run:<first tool id>", tools: [...], open }`,
+     followed by its tools only when open. `open` is a `Map(runId → bool)`; a run not in it is open when it is
+     the last row of the transcript (as the TUI: `transcript_pane.rs` `at + 1 == count`), else folded.
+     `Runs.label(tools)` → `N tool calls · Read ×2 · Bash ×1` (names in first-seen order); `Runs.running(tools)`
+     → any tool's `state === "running"`.
+   - `transcript.js`: keep the hub's items in `raw` (all of `apply`'s splicing works on `raw`), and set the
+     virtual list's `items = Runs.rows(raw, runOpen)` after each apply and on a run toggle. Heights move to a
+     `Map(id → px)` (measured, else `estimate`), rebuilt into the `heights` array whenever `items` is rebuilt,
+     so folding doesn't lose measurements. Pins (`pin.id`), `seekTarget` and `nodes` already go by id; make
+     sure the pinned index is found again by id after the rebuild (fall back to no pin). A `run` row's node: a
+     button row `▸`/`▾`, a running dot (`.working i`) when folded and any tool runs, the label in the tool
+     colour; tap toggles `runOpen` and rebuilds; estimate 38. The node cache must rebuild a run row when its
+     tools or open state change (compare a signature, not object identity). Tools under an open run get
+     class `in-run` (indented 12 px).
+   - Answered/closed questions (`questionNode`, `!open`): each question shows its header (if any), the text,
+     then every option as a muted line `• label — description`; the chosen one(s) (in `it.answers[q]`, split on
+     `, ` for multi-select) marked `on` (ink colour, a ✓ in place of •). An answer matching no option stays as
+     the `→ answer` line. Keep `q-by`, result and sent lines.
+   - /clear: a header button `Clear` (`#t-clear-btn`, beside `#t-end-btn`, same look), shown under the same
+     conditions as End but needing no `stop` feature (main conversation, live, connected, not ended). It opens
+     a confirm like End's (`#t-clear-confirm`: "Clear the conversation?" Keep / Clear); Clear sends
+     `send({ type: "prompt", text: "/clear", images: [] })` (match the shape the composer's send uses).
+     Opening one confirm closes the other.
+   - Check: `tests/runs.test.mjs` (runs of 1 not grouped; 2+ grouped; last run open by default, others folded;
+     map overrides; label counts); node tests pass.
+3. **Machines and pairing** (items 45, 46). Files: `src/lib.rs`, `src/hubs.rs`, `tests/hubs.rs`, `ui/app.js`,
+   `ui/index.html`, `ui/style.css`.
+   - `reconnect` command takes `hub_id: Option<String>`: one hub's `kick`, or every hub's when None
+     (existing callers pass nothing). `Hubs::reconnect_one(&self, hub_id)`.
+   - Machines card: a `Reconnect` text button on each hub row whose state isn't `connected` (taps call
+     `reconnect` with its id; the row's status shows `connecting…` on its own once the hub reports it), and a
+     `Reconnect all` text button in the card head when any hub isn't connected.
+   - Pairing: a `device_name` command returning `hubs::device_name()`; `pair` takes `name: Option<String>`
+     (trimmed; empty or None uses the default) and passes it to `Hubs::pair(payload, name)`. The pair screen
+     gets a labelled input `#pair-name` ("This device's name") above Pair, filled from `device_name` when the
+     screen opens and empty; scanning pairs with it too.
+   - Check: a test in `tests/hubs.rs` that pairs with a given name and finds it in the hub's client list (if
+     the test hub's API exposes the list; else one that pairs with `Some("")` and still connects); lint and
+     `cargo nextest run -p claude-app` pass.
+4. **Queue default and git** (items 47, 48). Files: `ui/queue.js`, `ui/git.js`, `ui/index.html`, `ui/style.css`.
+   - Queue answer form: the option equal to `it.default` gets class `is-default` (accent border and a small
+     `default` tag inside the button) and is the first focus; when `it.default` matches no option and the
+     draft is empty, the textarea starts with the default text. The `Default: …` line stays.
+   - Git log: under the title, the folder (`folder` of the `git_log` reply) as a muted line (`#gl-folder`),
+     shown when known; the commit and diff screens show it too when the log has it.
+   - Diff: two number columns, old (`l.old`) and new (`l.new`), each blank when null and for hunk/note
+     rows; widths from the largest number (CSS `ch`); kept on wrap (the text wraps under its own column).
+   - Check: node tests pass; by eye on the phone in step 6.
+5. **Usage: spread, budget, could run out, sessions by share** (item 49). Files: `ui/usage.js`,
+   `ui/index.html`, `ui/style.css`.
+   - Pace card (`renderFacts`, weekly all): `Expected` reads `100% <when>` or `<pct> at reset` followed by
+     ` ± <spread>` when `f.spread` is a number (one decimal, as the TUI); a `Could run out <when>` fact when
+     there's no `crosses_at` but there is `upper_crosses_at`; `Daily budget` `<pct> a day` when
+     `f.daily_budget` is a number.
+   - Each limit row (`limitRow`): a muted line under it with the same words as the TUI's `forecast_line`
+     (`usage_text.rs`): `expected X at reset ± s · runs out <when> | could run out <when> · budget X a day`
+     (the `at this pace` part is already in Pace, leave it out), only for a projected forecast.
+   - A `Sessions by share of the week` card after Projects (`#u-sessions`): every board session with a
+     `spend`, largest `spend.total.all` first; each row project, name or branch, machine, and three figures
+     `own`, `total`, `Fable` (`fmtShare`; Fable from `spend.total.scoped` model `Fable`, blank when none);
+     a tap opens its transcript. Reads `board.sessions` (global in `app.js`), redrawn on `Usage.tick()`. The
+     sessions show for every account tab (the hub sends no account per session); "No sessions with a share
+     yet." when none.
+   - Check: node tests pass; by eye on the phone in step 6.
+6. **Checks on the Note20** (me): build the APK, install on the Note20 under `workflow-lock --need note20`,
+   a test hub with fixture sessions, screenshots of each item into `briefs/parity-app-shots/`, findings below.
+
+Items 41 and 44 are by design (Findings). Steps 1–5 go to one `coder`, resumed per step (they write code to a
+spec); step 6 stays with me (runs on the device and reading results).
+
 ## Findings
+
+- **41, the agent tree beside the transcript: by design.** A phone is 360–410 px wide; a tree column would
+  leave the transcript too narrow to read. The app has the tree one tap away (the header's agent button) and
+  a swipe back, the running agents on each board card, and from 720 px wide home stays beside every screen as
+  a side pane, which is where the tablet shows the board's agents next to the transcript.
+- **44, a notices list: by design.** The TUI's `N` screen stands in for a notification shade a terminal
+  lacks. On the phone the Android shade is that list, with answer buttons and grouping, and the app's
+  "Waiting on you" card and the review queue list what's still open. A second list in the app would show
+  the same posts with no actions the shade lacks.
