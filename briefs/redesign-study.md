@@ -8,7 +8,10 @@ same time.
 
 ## Where it stands
 
-Not started. Read `plans/redesign.md` first: the user's decisions 2–6 are the requirements.
+Design drafted in `docs/tui-design.md` (fccaeba); the survey (an explorer) and step 1 (a coder) running since
+16:54. tuidom at 1331f6e has everything the design needs (`Modal`, `Drawer` with `Edge::Right`,
+`CommandPalette` with headings and a live `commands` prop, `KeyHelp`, `Tabs`, `ConfirmDialog`); alt chords
+never edit an input there, which is what the alt forms of the global keys rely on.
 
 ## The task
 
