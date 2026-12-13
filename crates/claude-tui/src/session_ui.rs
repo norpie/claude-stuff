@@ -24,8 +24,8 @@ use tuidom_components::{
     TextArea, TextAreaProps, Tree, TreeNode, TreeProps, VimMode, accent_bar,
 };
 use tuidom_ui::{
-    Callback, NodeRef, Signal, View, derived, dyn_spans, effect, node_ref, on_cleanup, on_mount,
-    state, untracked, view,
+    Callback, NodeRef, Signal, View, component, derived, dyn_spans, effect, fragment, node_ref,
+    on_cleanup, on_mount, state, untracked, view,
 };
 
 use crate::agents_ui;
@@ -170,6 +170,8 @@ pub struct Session {
     card_focused: Signal<bool>,
     /// The next card to mount takes the keyboard.
     want_card: Arc<Mutex<bool>>,
+    /// The card went while it had the keyboard: the box takes it once it has mounted.
+    want_box: Arc<Mutex<bool>>,
     /// Why the answer wasn't sent, from this client's side.
     answer_error: Signal<String>,
     forms: Arc<Mutex<BTreeMap<FormKey, AnswerForm>>>,
@@ -238,6 +240,7 @@ impl Session {
             card_wrap: node_ref(),
             card_focused: state(false),
             want_card: Arc::new(Mutex::new(false)),
+            want_box: Arc::new(Mutex::new(false)),
             answer_error: state(String::new()),
             forms: Arc::new(Mutex::new(BTreeMap::new())),
             note: state(String::new()),
@@ -355,10 +358,11 @@ impl Session {
 
     /// Opens a session on `agent`'s conversation (the session's own when None).
     pub fn show(&self, hub_id: &str, session_id: &str, agent: Option<String>) {
-        self.open_on(hub_id, session_id, agent, None, false);
+        self.open_on(hub_id, session_id, agent, None);
     }
 
-    /// Opens a session on the conversation a question is in, with the question selected.
+    /// Opens a session on the conversation a question is in, with the question selected and its
+    /// card holding the keys.
     pub fn show_question(
         &self,
         hub_id: &str,
@@ -366,13 +370,7 @@ impl Session {
         agent: Option<String>,
         question_id: &str,
     ) {
-        self.open_on(
-            hub_id,
-            session_id,
-            agent,
-            Some(question_id.to_string()),
-            false,
-        );
+        self.open_on(hub_id, session_id, agent, Some(question_id.to_string()));
     }
 
     /// Opens a session on a question, with the keyboard on its card.
@@ -383,13 +381,7 @@ impl Session {
         agent: Option<String>,
         question_id: &str,
     ) {
-        self.open_on(
-            hub_id,
-            session_id,
-            agent,
-            Some(question_id.to_string()),
-            true,
-        );
+        self.show_question(hub_id, session_id, agent, question_id);
     }
 
     fn open_on(
@@ -398,15 +390,12 @@ impl Session {
         session_id: &str,
         agent: Option<String>,
         select: Option<String>,
-        answer: bool,
     ) {
+        let asks = select.is_some();
         *self
             .pending_select
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = select;
-        if answer {
-            self.want_card_keys();
-        }
         self.agent.set(agent);
         self.agent_node.set(None);
         self.agents_open.set(HashSet::new());
@@ -431,6 +420,9 @@ impl Session {
             session_id: session_id.to_string(),
         }));
         self.focus_pane(Pane::Transcript);
+        if asks {
+            self.want_card_keys();
+        }
     }
 
     /// Starts or stops this device's watch on the session: its turn ends then notify the device.
@@ -505,7 +497,17 @@ impl Session {
                     }
                     self.prompt.focused.set(false);
                 }
-                None => self.card_focused.set(false),
+                None => {
+                    let here = untracked(|| self.open.get()).is_some_and(|t| {
+                        before_key
+                            .as_ref()
+                            .is_some_and(|k| k.0 == t.hub_id && k.1 == t.session_id)
+                    });
+                    if here && self.card_focused.get() {
+                        *self.want_box.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                    }
+                    self.card_focused.set(false);
+                }
             }
             if let Some(key) = before_key {
                 self.note_settled(&key);
@@ -551,9 +553,21 @@ impl Session {
         });
     }
 
+    /// Once the box has mounted in the card's place, gives it the keyboard the card had.
+    fn take_box_focus(&self) {
+        let want = std::mem::take(&mut *self.want_box.lock().unwrap_or_else(|e| e.into_inner()));
+        if want {
+            self.prompt.focus();
+        }
+    }
+
     /// Gives the card the keyboard: now when it is on screen, else when it mounts.
     fn want_card_keys(&self) {
-        let mounted = self.card_wrap.node().is_some() && untracked(|| self.card.get()).is_some();
+        let here = untracked(|| self.open.get());
+        let mounted = self.card_wrap.node().is_some()
+            && untracked(|| self.card.get()).is_some_and(|c| {
+                here.is_some_and(|t| t.hub_id == c.key.0 && t.session_id == c.key.1)
+            });
         if mounted
             && let (Some(doc), Some(node)) = (self.card_wrap.document(), self.card_wrap.node())
             && nav::focus_in(&doc, node)
@@ -1132,11 +1146,11 @@ impl Session {
         if queued > 0 {
             facts.push(Fact::new(format!("{queued} queued")));
         }
-        facts.push(Fact::new(self.older_text()));
         let note = self.note.get();
         if !note.is_empty() {
             facts.push(Fact::new(note));
         }
+        facts.push(Fact::new(self.older_text()));
         facts
     }
 
@@ -1703,6 +1717,10 @@ impl Session {
         let following = self.following;
         let selected = self.selected;
         let card = self.card;
+        let box_mounted = state({
+            let this = this.clone();
+            Callback::new(move |_: ()| this.take_box_focus())
+        });
         let column_height = self.column_height;
         let answer_host = state({
             let this = this.clone();
@@ -2024,6 +2042,7 @@ impl Session {
                                 on_dismiss: move |()| dismissed.set(Some(text.get())),
                             },
                         },
+                        OnMount { run: box_mounted.get() },
                         },
                         StatusBar {
                             left: view! { FactLine { facts: place.get() } },
@@ -2071,6 +2090,13 @@ impl Session {
             }
         }
     }
+}
+
+/// Runs `run` once, when it mounts.
+#[component]
+fn OnMount(run: Callback<()>) -> View {
+    on_mount(move || run.call(()));
+    fragment(Vec::new())
 }
 
 /// The sidebar's facts under the title: the project unless it is the title, the branch when
