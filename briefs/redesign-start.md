@@ -9,8 +9,8 @@ there few and separate.
 
 ## Where it stands
 
-Steps 1 and 2 done (19:08); step 3 (tests of every way in and out) with the coder. Stage 2 landed the overlay state (`overlay.rs`), which opens
-today's start screen until now.
+Done (19:19): steps 1 to 3 built, whole claude-tui suite passing, screens checked in harness renders. Waits
+on `workflow-land --check` and the lead. Not seen in a real terminal (colours, the dimmed backdrop).
 
 Decision (mine, for the lead to overrule): the modal closes on a start, as the design says, so the progress steps
 and worded reasons that parity stage 4 put on the start screen stay in the modal's starts tail, seen by opening
@@ -103,3 +103,16 @@ run the checks and look at it by eye in tmux.
 - 19:08 Step 2 (a6193bf): `n` in projects opens the modal over the view (3 lines out of `projects_ui.rs`);
   a resume only sends the start. 71/71. Width stays 76: the only screen width is `ui.rs`'s `on_size_change`
   (shared with stage 5), so it waits for stage 6's style pass.
+
+- 19:19 Step 3 (c169a12, d2d3cec): six tests in `starts.rs` (home: Esc steps back then closes and Enter opens a
+  session; over Hubs and back to it; the palette; `n` on a project, Esc to folders, Esc to Projects; a start
+  from over Projects lands home with `starting`; two roots, Esc to the roots). `tests/common/mod.rs` got
+  `start_with_two_roots` (single-root hub unchanged). The coder's 500 ms sleep in the two-roots test hid a test
+  race, not a focus fault: the step line `pick a folder root` shows while the roots load, and Enter on the empty
+  list does nothing; the test now waits for the `/second` row (3/3 passes). Full suite 535/535.
+- 19:19 Looked at harness renders (a throwaway test, not committed) at 120x36 and 80x24: folders, new folder,
+  form, after the start (modal gone, `⠋ proj  starting` row), reopened after the failure (starts tail with the
+  four steps and the worded reason; the picker reloads), over Hubs. At 80 the 76-wide modal leaves 2 cells
+  each side and fits 24 rows. Text renders don't show the backdrop's dimming or colours.
+- Tests touched outside `starts.rs`: `tests/board.rs::a_start_that_failed_stays_on_the_board_with_its_word`
+  (waits for the modal to close instead of Esc twice) and `tests/common/mod.rs` (the two-roots helper).
