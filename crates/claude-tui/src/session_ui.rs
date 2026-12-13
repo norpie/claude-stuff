@@ -1754,7 +1754,7 @@ impl Session {
                 box {
                     style: right_column(),
                     box {
-                        style: group(),
+                        style: head_group(),
                         text(head.with(|h| h.0.clone())) { style: bold() },
                         FactLine { facts: head.with(|h| h.1.clone()), style: wrapping() },
                         if head.with(|h| !h.2.is_empty()) {
@@ -2312,6 +2312,14 @@ fn group() -> Style {
     let mut style = Style::new();
     style.flex_shrink(0.0);
     style.flex_direction(FlexDirection::Column);
+    style
+}
+
+/// The head group: the title and the two lines its facts fit to, so what is below stays put
+/// when the facts take one line or two.
+fn head_group() -> Style {
+    let mut style = group();
+    style.min_height(Length::Cells(3));
     style
 }
 
