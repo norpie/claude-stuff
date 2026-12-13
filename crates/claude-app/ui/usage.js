@@ -636,7 +636,7 @@ const Usage = (() => {
       top.append(el("span", { class: "u-sess-project" }, s.project), what ? el("span", { class: "u-sess-name" }, what) : "");
       const figs = el("div", { class: "u-figs" });
       figs.append(fig("own", s.spend.own.all), fig("total", s.spend.total.all));
-      figs.append(fig("Fable", fable ? fable.percent : null));
+      if (fable) figs.append(fig("Fable", fable.percent));
       row.append(top, el("div", { class: "u-sess-meta" }, s.machine || ""), figs);
       return row;
     }));

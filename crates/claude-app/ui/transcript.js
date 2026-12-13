@@ -735,7 +735,7 @@ const Transcript = (() => {
         const parts = given ? (q.multi_select ? given.split(", ") : [given]) : [];
         const labels = new Set(q.options.map((o) => o.label));
         const other = parts.filter((p) => !labels.has(p));
-        node.append(h("div", { class: "q-done" },
+        node.append(h("div", { class: "q-asked" },
           q.header ? h("span", { class: "q-header" }, q.header) : null,
           h("p", { class: "q-text" }, q.question),
           q.options.map((o) => {
