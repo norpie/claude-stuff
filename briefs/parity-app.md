@@ -157,3 +157,18 @@ spec); step 6 stays with me (runs on the device and reading results).
   (PID `/tmp/pa/tmux.pid`), windows 1 `alpha` (main), 2 `alpha` worktree `feat`, 3 `beta`; 1 and 3 left on an
   AskUserQuestion (colour, fruits) after four Bash calls. Note20 is `R5CN807MWEY` (USB); `192.168.1.97` on adb
   is the user's tablet, not touched.
+- **Phone pass 1 (14:51–14:53, APK at fc364e6)**, Note20 settings read: `screen_off_timeout` 600000, `zen_mode`
+  1 (neither changed). Seen working: pairing as "note20-test" (the hub's `/admin/clients` lists that name),
+  Reconnect and Reconnect all on the unreachable old hub `narr`, project headings and `waiting` on the board
+  and in the transcript header, "4 tool calls · Bash ×4" folded and opened, an answer from the phone, Clear
+  sending `/clear` (the session ended with `cleared` and the new one opened), the git folder line and the
+  diff's two number columns, the forecast line under each limit, Pace's spread and daily budget, the
+  sessions-by-share card, the queue's `default` option and a free-text default prefilled. Found:
+  1. the project heading `b-head` draws as a grey filled button with dim text (button defaults not reset);
+  2. answered questions draw on an orange fill with the unchosen options unreadable: the transcript's
+     `.q-done` block takes the queue's `.q-done` (Done button) style;
+  3. Clear has End's red outline, though it destroys nothing;
+  4. the run row's chevron is tiny;
+  5. `Reconnect all` floats mid-head between "Machines" and "Pair";
+  6. the sessions card prints a bare "Fable" label when there is no Fable share, and the figures don't line
+     up between rows.
