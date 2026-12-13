@@ -9,7 +9,7 @@ there few and separate.
 
 ## Where it stands
 
-Spec written (18:56); step 1 next, with a coder. Stage 2 landed the overlay state (`overlay.rs`), which opens
+Step 1 done (19:06); step 2 (projects) with the coder. Stage 2 landed the overlay state (`overlay.rs`), which opens
 today's start screen until now.
 
 Decision (mine, for the lead to overrule): the modal closes on a start, as the design says, so the progress steps
@@ -93,3 +93,10 @@ Who builds: a `coder` (steps 1 to 3 write code; the spec is fixed above), resume
 run the checks and look at it by eye in tmux.
 
 ## Findings
+
+- 19:06 Step 1 (0cd8f88): the modal, steps as five components with `if` arms (focus lands), New folder as a
+  step with the picker kept mounted at height 0 so open folders stay open (not `display: none`), starter
+  provided by context through the Modal's portal, `follow()` effect drops a start from `watched` once opened.
+  Width a fixed 76 (the card caps at 100% of the screen; no 4-cell margin on a narrow terminal). No tuidom fault.
+  `starts board keys queue`: 71/71. Shared lines: `overlay.rs` +9 (Start closes are back; `started` effect
+  closes views), `ui.rs` 3 (Start shares the None arm, the `3 =>` arm out, the modal mounted beside the palette).
