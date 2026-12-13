@@ -10,12 +10,12 @@
 
 
 
-       Pair a hub
-       Pairing code
-       ┃  not a code
-       not a claude-hub pairing code: not a claude-hub pairing payload
-       Device name
-          tui@jupiter:.tmpjwBaMQ
+    Pair a hub
+    Pairing code
+    ┃  not a code
+    not a claude-hub pairing code: not a claude-hub pairing payload
+    Device name
+       tui@jupiter:.tmpunHkQG
 
 
 

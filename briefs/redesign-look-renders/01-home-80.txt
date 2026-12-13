@@ -2,7 +2,7 @@
   claude-tui
   2 sessions · 0 ended
   testbox connected
-  127.0.0.1:42735
+  127.0.0.1:45597
 
   Needs you
   2 to review              R
@@ -10,7 +10,7 @@
 
    ▾ poster  1
   ┃  ● main
-   ▾ alphaWw8rs3  1
+   ▾ alphahdrSEM  1
      ● main
                                                 No session open
                                                   enter open

@@ -22,9 +22,9 @@
   C  E            clear, end the session (asks)                              ░
   w               watch or unwatch                                           ░
   o               open the session a /clear started                          ░
+  v               open the images of the selected item                       ░
   r               load earlier rows again                                    ░
   tab  shift+tab  next, previous pane                                        ░
   h  l            one pane left or right                                     ░
-                                                                             ░
 
   esc back                                                     ctrl+p commands

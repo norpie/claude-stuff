@@ -2,7 +2,7 @@
   claude-tui          Inbox
   2 sessions · 0 end    Questions 0    Review 2    Notifications 3
   testbox connected   ┃Heads up
-  127.0.0.1:42735     ┃  notify · poster · the build is red · testbox · now
+  127.0.0.1:45597     ┃  notify · poster · the build is red · testbox · now
                        Decision: Which way?
   Needs you              review · poster · first line · testbox · now
   2 to review          Problem: Build is red
@@ -10,7 +10,7 @@
 
    ▾ poster  1
      ● main
-   ▾ alphaWw8rs3  1
+   ▾ alphahdrSEM  1
   ┃  ● main
 
 
@@ -26,5 +26,5 @@
   Week
   Fable
 
-  Locks  not tracked  enter open  h l tabs  esc close
+  Locks  not tracked                           enter open  h l tabs  esc close
 

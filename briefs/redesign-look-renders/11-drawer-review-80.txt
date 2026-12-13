@@ -2,7 +2,7 @@
   claude-tui          Inbox
   2 sessions · 0 end    Questions 0    Review 2    Notifications 3
   testbox connected    Unseen
-  127.0.0.1:42735     ┃● Build is red
+  127.0.0.1:45597     ┃● Build is red
                          problem · poster · testbox · now
   Needs you            ● Which way?
   2 to review            decision · poster · testbox · now
@@ -10,7 +10,7 @@
 
    ▾ poster  1
      ● main
-   ▾ alphaWw8rs3  1
+   ▾ alphahdrSEM  1
   ┃  ● main
 
 
@@ -26,5 +26,5 @@
   Week
   Fable
 
-  Locks  not tracked  enter open  h l tabs  s seen  b back  d done  esc close
+  Locks  not tracked    enter open  h l tabs  s seen  b back  d done  esc close
 

@@ -1,14 +1,14 @@
 
-  claude-tui                                                                                                                    alphaUBbVma
+  claude-tui                                                                                                                    alphamnTD0S
   2 sessions · 0 ended             You  01:00                                                                                   main · testbox · idle
   testbox connected                pick something
-  127.0.0.1:33599
+  127.0.0.1:40829
                                                                                                                                 Context
   Needs you                        Here is a short answer.                                                                      3s
   2 to review              R                                                                                                    –
   3 notifications          N
                                    You  01:00
-   ▾ alphaUBbVma  1                and another thing                                                                            Plan
+   ▾ alphamnTD0S  1                and another thing                                                                            Plan
   ┃  ● main                                                                                                                     3.7%
    ▾ poster  1                                                                                                                  Fable 1.6%
      ● main                     ┃  Colour
@@ -22,7 +22,7 @@
                                                    Review queue (2 unseen)                                 R █
                                                                                                              ░
                                                    Sessions                                                  ░
-                                                   alphaUBbVma › main                                        ░
+                                                   alphamnTD0S › main                                        ░
                                                    poster › main                                             ░
                                                                                                              ░
                                                    This session                                              ░

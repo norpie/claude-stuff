@@ -7,10 +7,10 @@
   n          new session                                                 C  E            clear, end the session (asks)                                       █
   a          the next open question                                      w               watch or unwatch                                                    █
   A          drawer: questions                                           o               open the session a /clear started                                   █
-  R          drawer: review                                              r               load earlier rows again                                             █
-  N          drawer: notifications                                       tab  shift+tab  next, previous pane                                                 █
-  P  U  H    projects, usage, hubs                                       h  l            one pane left or right                                              █
-  K          locks and landings                                                                                                                              █
+  R          drawer: review                                              v               open the images of the selected item                                █
+  N          drawer: notifications                                       r               load earlier rows again                                             █
+  P  U  H    projects, usage, hubs                                       tab  shift+tab  next, previous pane                                                 █
+  K          locks and landings                                          h  l            one pane left or right                                              █
   L          git of the shown session                                                                                                                        █
   [  ]       previous, next session                                                                                                                          █
   esc        back one level: the overlay, the view's level, then home                                                                                        █
@@ -25,21 +25,21 @@
                                                                /                       the command menu: up down, enter completes, esc closes                █
                                                                ctrl+v                  paste an image                                                        █
                                                                                                                                                              █
-  Start                                                                              Questions                                                               █
-  j  k                     move                                                      j  k    next or previous question                                       ░
-  enter                    pick the folder, or choose a hub or root                  g  G    first or last                                                   ░
-  l  right                 open a folder                                             h  l    the drawer's other tabs                                         ░
-  h  left                  close a folder                                            enter   show its session                                                ░
-  backspace                show the folders above the root (the hub refuses them)    esc  q  close the drawer                                                ░
-  .                        show or hide hidden folders                                                                                                       ░
-  N                        make a folder in the root                                                                                                         ░
-  s                        start in the root                                                                                                                 ░
-  r                        reload the folders                                                                                                                ░
-  ctrl+s                   start, from any control of the form                                                                                               ░
-  (form) tab  j  k  enter  other control, move, press                                                                                                        ░
-  esc                      back                                                                                                                              ░
-                                                                                                                                                             ░
-  Review queue                                                                                                                                               ░
-  j  k    next or previous row                                                                                                                               ░
+  Start                                                                                      Questions                                                       ░
+  (hubs, roots) j  k  enter  l  move, choose                                                 j  k    next or previous question                               ░
+  (hubs, roots) r               reload the roots                                             g  G    first or last                                           ░
+  (folders) j  k                move                                                         h  l    the drawer's other tabs                                 ░
+  (folders) l  right  h  left   open, close a folder                                         enter   show its session                                        ░
+  (folders) enter               pick the folder: the form                                    esc  q  close the drawer                                        ░
+  (folders) s                   start in the selected folder, or the root                                                                                    ░
+  (folders) N                   name a new folder beside it; enter makes it, esc drops it                                                                    ░
+  (folders) .                   show or hide hidden folders                                                                                                  ░
+  (folders) backspace           show the folders above the root (the hub refuses them)                                                                       ░
+  (folders) r                   reload the folders                                                                                                           ░
+  (form) tab  shift+tab  j  k   move between the controls                                                                                                    ░
+  (form) enter                  press the control                                                                                                            ░
+  ctrl+s                        start, from any control of the form                                                                                          ░
+  esc  q                        back one step                                                                                                                ░
+  (hubs, roots) h  backspace    back one step                                                                                                                ░
 
   esc back                                                                                                                                     ctrl+p commands
