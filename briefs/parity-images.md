@@ -8,7 +8,7 @@ same time: stage 5 (`usage_ui.rs`, `usage_text.rs`) and stage 7 (`crates/claude-
 
 ## Where it stands
 
-Not started. Stages 1–4 landed (`briefs/done/parity-*.md`).
+14:30: tuidom already draws images (no tuidom change needed, see Findings). Steps 1–4 specced below; step 1 next.
 
 ## The symptom
 
@@ -40,4 +40,95 @@ seen by eye.
 
 ## Steps
 
+Design (decided here; the coder follows it):
+
+- **Mode**: `Inline` when the terminal info (`doc.terminal()`, updated through `doc.on_terminal_info`) resolves
+  the way tuidom's `ImageProtocol::Auto` does to anything but half-blocks: `graphics.placeholders`, or
+  `graphics.iterm2` with no multiplexer, or `graphics.sixel`. Otherwise `Chip` (also before the probe has
+  answered, and in headless tests that declare nothing). tuidom's own rule (`Document::image_drawing`) is
+  `pub(crate)`, so `images.rs` mirrors it in a pure function. `CLAUDE_TUI_IMAGES=chip` forces chips,
+  `=inline` forces inline (tuidom then still picks the protocol by `Auto`).
+- **Where images sit in an item**: a prompt's `[Image: <path>]` lines are taken out of its text and become
+  image slots under the text, on the card. A tool call's `images` become slots under its first line (before
+  the expanded input/output), whether expanded or not, as the app shows them; a closed run shows none.
+- **Rows**: the pure `Pane` reserves rows for each slot: 1 in `Chip` mode, `IMAGE_ROWS` (12) in `Inline`
+  mode, as blank placeholder lines (card-styled for a prompt), and lists the slots on the `Row`
+  (`images: Vec<RowImage { at, rows, source, label }>`, `at` the line index). Changing the mode relays out
+  like a width change (versions bump). The view swaps each block of placeholder lines for one image block.
+- **The image block** (view, `session_ui.rs`, built from helpers in `images.rs`): it asks the hub for the
+  image when it mounts (`Want::Image { path }` for a prompt, `Want::ToolImage(ToolImageRef { session_id,
+  agent_id, tool_use_id: item id, index })` for a tool, through `sessions.ask` / `links.send` as
+  `prompt_ui::ensure_commands` does), only when the hub lists the feature (`image`, `tool_image`); without
+  it, the chip shows the label alone. Inline and decoded: an `image` node, height `rows`, width following the
+  aspect ratio, `max_width` the content width, `ImageFit::Contain`. Otherwise one chip row:
+  `▣ <label> · PNG 1280×720 · 240 KB` once fetched, `· loading` while waiting, `· <reason>` when it failed
+  (the hub's `reason`, `no_answer`, `disconnected`, or `can't decode`). A click on the block opens it.
+- **Decoding** happens once per (hub, want), into a cache in `images.rs` holding the bytes, media type and
+  `Arc<ImageData>` (`ImageData::from_bytes`, tuidom's `decode` feature), so the same `Arc` is returned on
+  every render.
+- **Opening**: `v` in the transcript pane opens the selected item's images; a click opens one. The bytes are
+  written to `$XDG_RUNTIME_DIR/claude-tui-images/` (else the temp dir), named by a hash of the bytes with the
+  media type's extension, and opened with `queue_ui::open_url` (which honours `CLAUDE_TUI_OPENER`). An image
+  not fetched yet is asked for and the error line says `Image not loaded yet`.
+- **Attaching (item 17), both ways**: (a) a line of the prompt box that is a path to an existing image file
+  (absolute, `~/…`, `file://…`, or wrapped in single quotes, as terminals write a dropped file; extension
+  png/jpg/jpeg/gif/webp) is attached and taken out of the text at send, since a terminal drop or paste
+  arrives as typed text (tuidom has no paste event); (b) Ctrl-V while the box has the keyboard reads an image
+  from the clipboard: `CLAUDE_TUI_CLIPBOARD_IMAGE` (a command, for tests) if set, else `wl-paste --no-newline
+  --type image/png` under Wayland (`WAYLAND_DISPLAY`), else `xclip -selection clipboard -t image/png -o`.
+  Both show as chips in a strip under the box, live (`▣ shot.png · PNG 240 KB`, or `▣ x.png · too big`);
+  Backspace in an empty box drops the last clipboard image. Limits as the hub's (`PromptImage`): at most 4,
+  5 MB each, type sniffed from the bytes (png/jpeg/gif/webp), else refused with the reason. A note to an agent
+  takes no images: with any attached, it isn't sent (`Not sent · images go to the main conversation`). A prompt
+  of images alone may be sent. Clipboard images are kept with the draft and cleared on a send.
+
+1. **Core module** `crates/claude-tui/src/images.rs` (+ `lib.rs` mod line; `base64 = "0.22"` in the root
+   `Cargo.toml`'s `[workspace.dependencies]` and `base64.workspace = true` in `crates/claude-tui/Cargo.toml`;
+   0.22.1 is already in `Cargo.lock`). Pure parts with unit tests: `Mode` and `mode_for(info, env_setting)`;
+   `ImageSource { Prompt { path }, Tool { index } }` and `want(source, session_id, agent_id, item_id)`;
+   `sniff(bytes) -> Option<&'static str>` media type; `prompt_image_paths(text) -> (rest, Vec<PathBuf>)`
+   (the lines rule above; a path line that doesn't exist stays text); `attachment(bytes, label) ->
+   Result<PromptImage, String>` (limits, base64); `chip_line(label, state) -> Line`; `human_size`; the decode
+   cache over a `Reply`; `open(bytes, media_type)`; `clipboard_image()`. Check: lint, and
+   `cargo nextest run -p claude-tui images` passes.
+2. **Rows for images** in `render.rs` and `transcript_pane.rs`: `render::item_images(item) -> Vec<(ImageSource,
+   label)>` (prompt labels are the file's name), prompt text without its `[Image:]` lines, placeholder rows as
+   above, `Row.images`, `Pane::set_image_mode`. Unit tests: a prompt with two image lines shows its text
+   only and reserves 2 rows in chip mode and 24 in inline; a tool's images sit after its first line;
+   `total_lines` and selection moves count them; a mode change bumps versions. Check: lint, `cargo nextest
+   run -p claude-tui transcript_pane render`.
+3. **The view** in `session_ui.rs`: the mode signal from the document, the image block, fetching, click and
+   `v` to open, `v` in the transcript keys' help (the help list is in `ui.rs`: one line, noted here as the
+   only `ui.rs` edit). Tests in `crates/claude-tui/tests/images.rs` against a temp hub (see
+   `tests/common/mod.rs`, `tests/prompts.rs`, `tests/session.rs`): a prompt sent with an image comes back as
+   a chip with `PNG`, its pixel size and byte size in a headless run; with terminal info declaring sixel
+   (`h.runtime().set_terminal_info`), an `image` node is in the document where the chip was and the chip
+   text is gone; `v` and a click run the opener (`CLAUDE_TUI_OPENER` script writing its argument to a file,
+   as `tests/queue.rs` does) with a file holding the image's bytes. Check: lint, `cargo nextest run -p
+   claude-tui` all pass.
+4. **Attaching** in `prompt_ui.rs` (and the strip's view in `session_ui.rs`): path lines and Ctrl-V, the strip,
+   limits, the note refusal, images-only prompts. Tests (in `tests/images.rs`): typing a path line to a temp
+   PNG shows its chip under the box, and the send reaches the hub with one image of `image/png` (the
+   transcript's prompt then has an `[Image:]` line, shown as a chip, its path line gone from the text);
+   Ctrl-V with `CLAUDE_TUI_CLIPBOARD_IMAGE` set to a script printing a PNG attaches it; a 6 MB file and a fifth
+   image are refused with their reasons; a note to an agent with an image isn't sent. Check: lint and the
+   full `cargo nextest run --workspace`.
+
+Who builds: a `coder`, resumed for each step, since each step writes code; I review each diff and run the
+checks.
+
 ## Findings
+
+- **tuidom draws images already** (rev `1331f6e`, `tuidom/src/image/`, `docs/rendering.md` "Images"): an `image`
+  element in `view!` (`source: Arc<ImageData>`, `fit: ImageFit`), drawn with kitty Unicode placeholders, sixel,
+  iTerm2, or half-blocks, picked by `ImageProtocol::Auto` from the probed `TerminalInfo`. Clipping, scrolling and
+  redraw on move are handled by the engine. `ImageData::from_bytes` decodes PNG/JPEG/GIF/WebP. `doc.terminal()`
+  and `doc.on_terminal_info` give the probe's answer; headless tests set it with
+  `HeadlessRuntime::set_terminal_info`. No tuidom change is needed. The resolved protocol isn't public
+  (`image_drawing` is `pub(crate)`), so the TUI mirrors the rule. tuidom has no paste event, so a pasted path
+  arrives as typed text.
+- **The user's terminal** (14:25): `alacritty-graphics 0.17.0` (the nix store name; the graphics fork of
+  alacritty), inside tmux 3.8 with `allow-passthrough on`; tmux's `client_termfeatures` for it include `sixel`.
+  tuidom decides kitty graphics inside tmux by the attached terminal's name, and placeholders only for kitty or
+  Ghostty, so for this setup `Auto` should resolve to sixel (drawn by tmux, which reports it in its DA1). Not seen
+  by eye yet.
