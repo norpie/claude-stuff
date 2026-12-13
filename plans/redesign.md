@@ -40,7 +40,7 @@ Order and files from `docs/tui-design.md` § Stages 2–6: stage 2 alone, then 3
 3. **Answering in place** (done 20:04). Brief `briefs/done/redesign-answer.md`. The open question's options in the transcript take the keys; the modal goes.
 4. **Starting a session as an overlay** (done 19:20). Brief `briefs/done/redesign-start.md`.
 5. **Notices and the queue as overlays** (done 20:37). Brief `briefs/done/redesign-drawer.md`.
-6. **One look** (in progress). Brief `briefs/redesign-look.md`. The style sheet applied to every view. Also: the start modal's width as the screen less 4 (fixed 76 now), the Start rows of the Keys help (`keys.rs`).
+6. **One look** (done 22:18). Brief `briefs/done/redesign-look.md`. The style sheet applied to every view. Also: the start modal's width as the screen less 4 (fixed 76 now), the Start rows of the Keys help (`keys.rs`).
 
 ## Left open
 
@@ -81,3 +81,16 @@ Order and files from `docs/tui-design.md` § Stages 2–6: stage 2 alone, then 3
   1418/1418. Text renders only. Left for stage 6: two hint lines while a decision's card has the keys.
   `sending…` and `Refused:` covered by unit tests only (the test hub can't refuse). Two more orphaned
   `tmux-autoreload` processes, from earlier workers' deleted worktrees, stopped before landing. Stage 6 started.
+- 2026-12-13 22:18 Stage 6 landed (4f1abf3): `style.rs` holds every colour, padding and border; no literal left
+  in `ui.rs` or a `*_ui.rs`. One frame for the full views (bold title, muted facts; footer `esc back`, own
+  hints, `? keys`, `ctrl+p commands`). One empty-state line with its key; load failures where the data would
+  be; a failed session key in the session footer for 5 s instead of a toast. The leftovers: start and pairing
+  modals the screen less 4 (up to 76), Start rows from the handlers, Esc says `back`, palette images entry,
+  `ctrl+s` pairs, remove-hub `y`/`n`, one Esc to the list after an answer (the box in normal mode), one hint
+  line under a decision's card. `tests/look.rs` renders 21 views at 80 and 160 and checks the rules; renders in
+  `briefs/redesign-look-renders/`. 567/567 in claude-tui. Text renders only. Open for the user's day: the
+  drawer is titled "Inbox"; at 80 columns the home footer drops `ctrl+p commands`; after an answer plain
+  global keys need alt or one Esc (normal mode is vim's); the Review tab needed `j` twice to reach its second
+  item in the render flow (unchecked); the start modal's no-hub state is two dim lines. Ten orphaned
+  `tmux-autoreload`/`entr` processes in deleted worktrees stopped. All six stages built; the exit is the
+  user's day of use.
