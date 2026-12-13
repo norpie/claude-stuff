@@ -139,3 +139,30 @@ async fn a_short_terminal_clips_the_groups_and_keeps_the_agents_tree() {
     let (_, agents_row) = h.find_text("Agents").unwrap();
     assert!(agents_row < 18);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_lead_with_a_task_says_so_in_the_footer_below_the_wide_width() {
+    for (width, strip) in [(100u16, true), (120, false)] {
+        let hub = common::start("testbox").await;
+        hub.hello("s1", "/work/alpha", "main").await;
+        hub.events(
+            "s1",
+            json!([{"type": "tasks", "tasks": [task("b1", "wait for build", "sleep 600")]}]),
+        )
+        .await;
+        let (_dir, mut h) = mount(&hub, width, 40).await;
+        wait_for(&mut h, "alpha", true).await;
+        h.press(KeyCode::Enter);
+        wait_for(&mut h, "Message the session", true).await;
+        wait_for(&mut h, "tasks", true).await;
+        let screen = h.screen();
+        eprintln!("{width} columns:\n{screen}");
+        let footer = screen.lines().find(|l| l.contains("· normal")).unwrap();
+        assert!(
+            footer.contains("tasks") && footer.contains("running"),
+            "{screen}"
+        );
+        assert_eq!(footer.contains("wait for build"), strip, "{screen}");
+        hub.handle.stop().await;
+    }
+}

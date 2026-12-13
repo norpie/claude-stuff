@@ -895,3 +895,77 @@ async fn agents_working_stays_on_one_row_in_the_sidebar() {
         hub.handle.stop().await;
     }
 }
+
+/// The last 34 cells of each line: the right column at `width`.
+fn right_cells(screen: &str, width: usize) -> Vec<String> {
+    screen
+        .lines()
+        .map(|l| l.chars().skip(width.saturating_sub(34)).collect::<String>())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_agent_has_its_own_mark_and_the_ended_ones_say_how_they_ended() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    hub.events(
+        "s1",
+        json!([
+            {"type": "agent", "id": "w1", "agent_type": "Plan",
+             "description": "hold on", "status": "waiting"},
+            {"type": "agent", "id": "k1", "agent_type": "Kill",
+             "description": "k", "status": "killed"},
+            {"type": "agent", "id": "f1", "agent_type": "Fail",
+             "description": "f", "status": "failed"}
+        ]),
+    )
+    .await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "▸ 2 done", true).await;
+    let screen = h.screen();
+    eprintln!("closed:\n{screen}");
+    let row = screen
+        .lines()
+        .find(|l| l.contains("Plan  hold on"))
+        .unwrap();
+    assert!(row.contains('◐') && row.contains("waiting"), "{screen}");
+
+    h.type_text("l");
+    h.type_text("jj");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Kill  k", true).await;
+    let screen = h.screen();
+    eprintln!("open:\n{screen}");
+    let row = screen.lines().find(|l| l.contains("Kill  k")).unwrap();
+    assert!(row.contains("killed"), "{screen}");
+    let row = screen.lines().find(|l| l.contains("Fail  f")).unwrap();
+    assert!(row.contains("failed"), "{screen}");
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_agent_puts_its_word_in_the_head_in_place_of_the_sessions() {
+    let (hub, _dir, mut h) = session_with_agents().await;
+    h.type_text("l");
+    h.type_text("j");
+    wait_for(&mut h, "the board is fixed", false).await;
+    let screen = h.screen();
+    eprintln!("{screen}");
+    let head = right_cells(&screen, WIDTH as usize)
+        .into_iter()
+        .find(|l| l.contains("testbox"))
+        .unwrap();
+    assert!(
+        head.contains("working") && !head.contains("agents"),
+        "{screen}"
+    );
+    let main = screen.lines().find(|l| l.contains("● main")).unwrap();
+    assert!(main.contains("agents"), "{screen}");
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_left_columns_hub_line_says_where_it_is_connected() {
+    let (hub, _dir, mut h) = board_with_session().await;
+    wait_for(&mut h, "connected via", true).await;
+    hub.handle.stop().await;
+}
