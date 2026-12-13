@@ -28,18 +28,29 @@ pub fn answer_of(q: &Question, picked: &BTreeSet<String>, other: Option<&str>) -
     labels.first().map(|l| l.to_string()).unwrap_or_default()
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Pick {
     picked: BTreeSet<String>,
     other_on: bool,
     other: String,
 }
 
-/// The answers being given to one card.
-#[derive(Debug, Clone)]
+/// What the card does after a key: nothing more, open Other's text field, or send the answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Stay,
+    Typing,
+    Send,
+}
+
+/// The answers being given to one card, and where the user is in it.
+#[derive(Debug, Clone, PartialEq)]
 pub struct AnswerForm {
     questions: Vec<Question>,
     picks: Vec<Pick>,
+    page: usize,
+    highlights: Vec<usize>,
+    typing: bool,
 }
 
 impl AnswerForm {
@@ -47,7 +58,153 @@ impl AnswerForm {
         AnswerForm {
             questions: questions.to_vec(),
             picks: vec![Pick::default(); questions.len()],
+            page: 0,
+            highlights: vec![0; questions.len()],
+            typing: false,
         }
+    }
+
+    /// The number of pages: one per question, plus Submit when there are several questions.
+    pub fn pages(&self) -> usize {
+        let n = self.questions.len();
+        if n > 1 { n + 1 } else { n }
+    }
+
+    pub fn page(&self) -> usize {
+        self.page
+    }
+
+    pub fn set_page(&mut self, page: usize) {
+        self.page = page.min(self.pages().saturating_sub(1));
+    }
+
+    pub fn next_page(&mut self) -> bool {
+        let before = self.page;
+        self.set_page(before + 1);
+        self.page != before
+    }
+
+    pub fn prev_page(&mut self) -> bool {
+        let before = self.page;
+        self.page = before.saturating_sub(1);
+        self.page != before
+    }
+
+    pub fn on_submit_page(&self) -> bool {
+        self.questions.len() > 1 && self.page == self.questions.len()
+    }
+
+    pub fn typing(&self) -> bool {
+        self.typing
+    }
+
+    /// The highlighted row of a question; the last row, after its options, is Other.
+    pub fn highlight(&self, question: usize) -> usize {
+        self.highlights[question]
+    }
+
+    /// Moves the highlight on the current page, clamped to the rows.
+    pub fn move_highlight(&mut self, delta: isize) {
+        if self.on_submit_page() || self.questions.is_empty() {
+            return;
+        }
+        let last = self.questions[self.page].options.len();
+        let row = &mut self.highlights[self.page];
+        *row = row.saturating_add_signed(delta).min(last);
+    }
+
+    /// Picks or toggles row `idx` (the options, then Other) of the current page.
+    pub fn choose(&mut self, idx: usize) -> Step {
+        if self.on_submit_page() || self.questions.is_empty() {
+            return Step::Stay;
+        }
+        let q = self.page;
+        let other = self.questions[q].options.len();
+        if idx > other {
+            return Step::Stay;
+        }
+        self.highlights[q] = idx;
+        let multi = self.questions[q].multi_select;
+        if idx == other {
+            let on = !multi || !self.picks[q].other_on;
+            self.set_other_on(q, on);
+            if on {
+                self.typing = true;
+                return Step::Typing;
+            }
+            return Step::Stay;
+        }
+        if multi {
+            let on = !self.is_picked(q, idx);
+            self.set_picked(q, idx, on);
+            Step::Stay
+        } else {
+            self.pick_one(q, idx);
+            self.advance()
+        }
+    }
+
+    fn advance(&mut self) -> Step {
+        if self.questions.len() == 1 || self.on_submit_page() {
+            Step::Send
+        } else {
+            self.next_page();
+            Step::Stay
+        }
+    }
+
+    /// Enter outside the text field.
+    pub fn enter(&mut self) -> Step {
+        if self.questions.is_empty() {
+            return Step::Stay;
+        }
+        if self.on_submit_page() {
+            return Step::Send;
+        }
+        if self.questions[self.page].multi_select {
+            self.advance()
+        } else {
+            self.choose(self.highlights[self.page])
+        }
+    }
+
+    /// Enter in Other's text field: keeps the text and goes on; empty text turns Other off.
+    pub fn confirm_other(&mut self, text: &str) -> Step {
+        self.typing = false;
+        if self.page >= self.questions.len() {
+            return Step::Stay;
+        }
+        let q = self.page;
+        self.set_other_text(q, text);
+        if text.is_empty() {
+            self.picks[q].other_on = false;
+            Step::Stay
+        } else if self.questions[q].multi_select {
+            Step::Stay
+        } else {
+            self.advance()
+        }
+    }
+
+    /// Esc in Other's text field: Other goes off if it has no stored text.
+    pub fn cancel_other(&mut self) {
+        self.typing = false;
+        if let Some(pick) = self.picks.get_mut(self.page)
+            && pick.other.is_empty()
+        {
+            pick.other_on = false;
+        }
+    }
+
+    /// The first question without an answer.
+    pub fn first_unanswered(&self) -> Option<usize> {
+        self.questions
+            .iter()
+            .zip(&self.picks)
+            .position(|(q, pick)| {
+                let other = pick.other_on.then_some(pick.other.as_str());
+                answer_of(q, &pick.picked, other).is_empty()
+            })
     }
 
     pub fn questions(&self) -> &[Question] {
@@ -209,6 +366,130 @@ mod tests {
         let answers = form.answers().unwrap();
         assert_eq!(answers["One?"], "a");
         assert_eq!(answers["Two?"], "b");
+    }
+
+    fn multi_form() -> AnswerForm {
+        AnswerForm::new(&[
+            question("One?", false, &["a", "b"]),
+            question("Two?", true, &["c", "d"]),
+        ])
+    }
+
+    #[test]
+    fn one_question_sends_at_once_and_has_no_submit_page() {
+        let mut form = AnswerForm::new(&[question("One?", false, &["a", "b"])]);
+        assert_eq!(form.pages(), 1);
+        assert!(!form.on_submit_page());
+        assert!(!form.next_page());
+        assert_eq!(form.choose(1), Step::Send);
+        assert_eq!(form.answers().unwrap()["One?"], "b");
+    }
+
+    #[test]
+    fn several_questions_walk_to_submit() {
+        let mut form = multi_form();
+        assert_eq!(form.pages(), 3);
+        assert_eq!(form.choose(0), Step::Stay);
+        assert_eq!(form.page(), 1);
+        assert_eq!(form.choose(1), Step::Stay, "multi never advances");
+        assert_eq!(form.page(), 1);
+        assert_eq!(form.enter(), Step::Stay);
+        assert!(form.on_submit_page());
+        assert_eq!(form.choose(0), Step::Stay);
+        assert_eq!(form.enter(), Step::Send);
+        assert!(form.prev_page());
+        assert_eq!(form.page(), 1);
+        form.set_page(9);
+        assert_eq!(form.page(), 2);
+        assert!(!form.next_page());
+    }
+
+    #[test]
+    fn multi_toggles_and_enter_advances() {
+        let mut form = multi_form();
+        form.set_page(1);
+        form.choose(0);
+        form.choose(1);
+        form.choose(0);
+        assert!(!form.is_picked(1, 0));
+        assert!(form.is_picked(1, 1));
+        assert_eq!(form.highlight(1), 0);
+        form.move_highlight(1);
+        assert_eq!(form.enter(), Step::Stay, "enter on a multi page advances");
+        assert!(form.on_submit_page());
+        let mut one = AnswerForm::new(&[question("M?", true, &["x"])]);
+        assert_eq!(one.enter(), Step::Send);
+    }
+
+    #[test]
+    fn enter_on_a_single_page_picks_the_highlighted_row() {
+        let mut form = multi_form();
+        form.move_highlight(1);
+        assert_eq!(form.enter(), Step::Stay);
+        assert!(form.is_picked(0, 1));
+        assert_eq!(form.page(), 1);
+    }
+
+    #[test]
+    fn highlight_clamps_to_the_rows_with_other_last() {
+        let mut form = multi_form();
+        form.move_highlight(-3);
+        assert_eq!(form.highlight(0), 0);
+        form.move_highlight(10);
+        assert_eq!(form.highlight(0), 2);
+        assert_eq!(form.choose(3), Step::Stay, "out of range");
+        form.set_page(2);
+        form.move_highlight(1);
+        assert_eq!(form.highlight(1), 0);
+    }
+
+    #[test]
+    fn other_opens_the_text_field_and_confirm_advances() {
+        let mut form = multi_form();
+        assert_eq!(form.choose(2), Step::Typing);
+        assert!(form.typing());
+        assert!(form.other_on(0));
+        assert_eq!(form.confirm_other("mine"), Step::Stay);
+        assert!(!form.typing());
+        assert_eq!(form.page(), 1);
+        assert_eq!(form.answers().unwrap_err(), "Answer every question");
+        assert_eq!(form.other_text(0), "mine");
+    }
+
+    #[test]
+    fn confirming_empty_text_or_cancelling_turns_other_off() {
+        let mut form = AnswerForm::new(&[question("One?", false, &["a"])]);
+        form.choose(1);
+        assert_eq!(form.confirm_other(""), Step::Stay);
+        assert!(!form.other_on(0));
+        form.choose(1);
+        form.cancel_other();
+        assert!(!form.typing());
+        assert!(!form.other_on(0));
+        form.choose(1);
+        assert_eq!(form.confirm_other("x"), Step::Send);
+        form.choose(1);
+        form.cancel_other();
+        assert!(form.other_on(0), "stored text keeps Other on");
+    }
+
+    #[test]
+    fn multi_other_toggles_and_confirm_stays() {
+        let mut form = AnswerForm::new(&[question("M?", true, &["a"])]);
+        assert_eq!(form.choose(1), Step::Typing);
+        assert_eq!(form.confirm_other("z"), Step::Stay);
+        assert_eq!(form.choose(1), Step::Stay);
+        assert!(!form.other_on(0));
+    }
+
+    #[test]
+    fn first_unanswered_finds_the_gap() {
+        let mut form = multi_form();
+        assert_eq!(form.first_unanswered(), Some(0));
+        form.choose(0);
+        assert_eq!(form.first_unanswered(), Some(1));
+        form.choose(0);
+        assert_eq!(form.first_unanswered(), None);
     }
 
     #[test]
