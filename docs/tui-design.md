@@ -20,8 +20,11 @@ The survey is in `briefs/redesign-study.md` § Findings. What matters for the de
   list focused, since the prompt takes letters. Each screen has its own handler, so the same key means
   different things in different places, and the key help lists them per screen.
 - An open question is answered in a modal opened by Enter or `a` on its row in the transcript, or from the
-  inbox or notifications.
+  inbox or notifications, with every question of the ask stacked in it and one Send.
 - The palette has 16 fixed entries, the same whether a session is shown or not.
+- The same thing is done several ways: Esc hints, empty states, confirmations (`y`/`n` on some), where errors
+  show (toasts for failures of the action just taken, against the crate's own rule), modal widths, kind tones,
+  and style helpers copied between files.
 
 ## Layout
 
@@ -155,7 +158,14 @@ note) goes, since `i` writes to whatever conversation is shown.
 
 Clashes checked: `s` is stop at home and seen in Review, which holds focus while open, so the scopes never
 meet; capitals and lower case are different keys (`r`/`R`, `n`/`N`, `a`/`A`, `k`/`K`, `l`/`L`, `h`/`H`,
-`g`/`G`); digits are only the card's.
+`g`/`G`); digits are the card's (and git's merge parents, in its own view). Usage keeps `[`/`]` for its
+older and newer window: the view's scope is narrower than the global one, so it wins there. A review item's
+links, which take digits today, open by Enter or a click on the link's row, since the digits now pick a
+decision's options.
+
+Made the same everywhere: every confirmation takes `y` and `n` (today only the session's do; remove hub
+doesn't); `ctrl+s` sends every form (the start form, a card with Other text, pairing), as Enter does where it
+isn't a new line; Esc's hint says `back` (five screens say `board` today, and there is no board).
 
 ## Palette
 
@@ -236,6 +246,28 @@ One style sheet, `style.rs`, replacing the helpers spread over `ui.rs` and the s
   opens the view;
 - the full view **Locks and landings**, `K` and the palette. Until `lockview` lands it says what will be
   there, centered, as an empty state.
+
+## What changes, view by view
+
+| Today | After |
+| --- | --- |
+| Session screen, left column: title, counts line, hubs, list, usage bars, review teaser | the same, with counts and teaser merged into Needs you (one line per kind, with its key) and the Locks line added |
+| Session screen, middle: transcript, prompt, footer | the same; the question card takes the prompt's place while a question is open |
+| Session screen, right column | unchanged |
+| Session keys `s C E w o r i` only in the transcript or agents pane | from any pane of the home, the list included |
+| Answer modal (Enter or `a` on the row) | gone: the card in place (§ Answering) |
+| Inbox screen (`i` on the list) | the drawer's Questions tab (`A`), and `a` for the next question from anywhere |
+| Review queue screen (`R`), tabs and item modal | the drawer's Review tab: one list under three headings, items open in place, decisions answered with the card |
+| Notifications screen (`N`) | the drawer's Notifications tab |
+| Start screen (`n`), with the New folder modal | the New session modal, same steps; New folder replaces the step's content instead of a second modal (one modal at a time) |
+| Projects screen (`P`) | a full view in the shared frame; `n` opens the New session modal at the project |
+| Git (`L`), usage (`U`), hubs (`H`) | full views in the shared frame; their own keys stay |
+| Key help modal (`?`) | the Keys full view, from the same list as the key layer |
+| Palette: 16 fixed entries | built when opened: questions, every session by name, the shown session's actions, overlays, views, app |
+| Toasts for failures of the action just taken (watch, images, stop, end, a start not sent) | the failure next to the action (the footer's left for a session key); toasts only for what happened elsewhere |
+| Six empty-state forms, three wordings of zero | one: a muted line centered, the key under it |
+| Modal widths 50, 60, 70, 76 | two: 50 for confirmations, 76 for the rest |
+| — | the Locks and landings view (`K`) and the Locks line, for `lockview` |
 
 ## Stages 2–6, by files
 
