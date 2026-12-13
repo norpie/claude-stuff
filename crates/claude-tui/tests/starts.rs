@@ -462,7 +462,7 @@ async fn with_two_roots_esc_from_the_folders_goes_to_the_roots() {
     wait_for(&mut h, "testbox connected", true).await;
     h.type_text("n");
     wait_for(&mut h, "pick a folder root", true).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    wait_for(&mut h, "/second", true).await;
     h.press(KeyCode::Enter);
     wait_for(&mut h, "folders", true).await;
     h.press(KeyCode::Esc);
