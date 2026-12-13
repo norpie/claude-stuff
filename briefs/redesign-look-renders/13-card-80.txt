@@ -2,14 +2,14 @@
   claude-tui
   2 sessions · 0 ended             You  01:00
   testbox connected                pick something
-  127.0.0.1:36791
+  127.0.0.1:42735
 
   Needs you                        Here is a short answer.
   1 open question          a
   2 to review              R
   4 notifications          N       You  01:00
                                    and another thing
-   ▾ alphacbZi0p  1
+   ▾ alphaWw8rs3  1
   ┃  ● main
        1 question               ┃  Colour
    ▾ poster  1                  ┃  Which colour?

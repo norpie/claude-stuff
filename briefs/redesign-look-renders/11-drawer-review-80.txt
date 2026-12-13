@@ -2,7 +2,7 @@
   claude-tui          Inbox
   2 sessions · 0 end    Questions 0    Review 2    Notifications 3
   testbox connected    Unseen
-  127.0.0.1:36791     ┃● Build is red
+  127.0.0.1:42735     ┃● Build is red
                          problem · poster · testbox · now
   Needs you            ● Which way?
   2 to review            decision · poster · testbox · now
@@ -10,7 +10,7 @@
 
    ▾ poster  1
      ● main
-   ▾ alphacbZi0p  1
+   ▾ alphaWw8rs3  1
   ┃  ● main
 
 

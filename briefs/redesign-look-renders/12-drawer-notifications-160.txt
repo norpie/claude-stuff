@@ -2,16 +2,16 @@
   claude-tui                                                                                          Inbox
   2 sessions · 0 ended             You  01:00                                                           Questions 0    Review 2    Notifications 3
   testbox connected                pick something                                                     ┃Heads up
-  127.0.0.1:45069                                                                                     ┃  notify · poster · the build is red · testbox · now
+  127.0.0.1:33599                                                                                     ┃  notify · poster · the build is red · testbox · now
                                                                                                        Decision: Which way?
   Needs you                        Here is a short answer.                                               review · poster · first line · testbox · now
   2 to review              R                                                                           Problem: Build is red
   3 notifications          N                                                                             review · poster · first line · testbox · now
                                    You  01:00
-   ▾ poster  1                     and another thing
-     ● main
-   ▾ alpha07V4xR  1
-  ┃  ● main                     ┃  Colour
+   ▾ alphaUBbVma  1                and another thing
+  ┃  ● main
+   ▾ poster  1
+     ● main                     ┃  Colour
                                 ┃  Which colour?
                                 ┃  • Red — warm
                                 ┃  • Blue

@@ -1,5 +1,5 @@
 
-  Locks · not tracked yet
+  Locks and landings · not tracked yet
 
 
 
@@ -13,7 +13,7 @@
 
 
 
-                    No locks held — lockview fills this view
+                Locks and landings show here once lockview lands
 
 
 

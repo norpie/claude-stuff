@@ -2,15 +2,15 @@
   claude-tui
   2 sessions · 0 ended
   testbox connected
-  127.0.0.1:45069
+  127.0.0.1:33599
 
   Needs you
   2 to review              R
   3 notifications          N
 
-   ▾ poster  1
+   ▾ alphaUBbVma  1
   ┃  ● main
-   ▾ alpha07V4xR  1
+   ▾ poster  1
      ● main
 
 
@@ -20,7 +20,7 @@
 
 
                                                                                         No session open
-                                                                               enter on a session opens it here
+                                                                                          enter open
 
 
 
