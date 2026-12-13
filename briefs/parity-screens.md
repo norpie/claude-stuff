@@ -9,7 +9,7 @@ file (`sessions.rs`, `render.rs`, `claude-transcript`), message the lead first, 
 ## Where it stands
 
 12:13 Spec written (Steps below); building through a coder. Item 29 left open for stage 2 (see Findings). Asked
-the lead for one line in `ui.rs` (`queue.set_starter(starter.clone())`) for item 28.
+the lead for one line in `ui.rs` (`queue.set_starter(starter.clone())`) for item 28: allowed.
 
 ## The symptom
 
@@ -97,8 +97,8 @@ One commit per step, `feat(tui): ...`.
      reads as the app: "No session of <project> on <machine>".
    - Tests: unit for `ended_text`, `columns(2)`, the link numbering; integration: a seen item's history row
      shows `seen`; a link opened with `1` reaches the opener script; `n` opens the start screen's form for the
-     project (needs the `ui.rs` line; if the lead hasn't allowed it, mark that test `#[ignore = "needs
-     queue.set_starter in ui.rs"]` and say so in the brief).
+     project. The lead allowed (12:13) one added line in `src/ui.rs`: `queue.set_starter(starter.clone());`
+     right after `let starter = Starter::new(...)`; nothing else in `ui.rs`.
 4. **Git (items 33–36)**. Files: `src/git_ui.rs`, `tests/git.rs`. (`requests.rs` needs no change: `ask` with
    `fresh: None` already re-asks an answered want.)
    - 35, confirmed in code: `show` reloads only the log; `drive` `ensure`s status, commit and diff, so an
