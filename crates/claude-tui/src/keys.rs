@@ -8,6 +8,7 @@ use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom_ui::{Signal, untracked};
 
 use crate::board::group_rows;
+use crate::drawer_ui;
 use crate::hubs::{Links, SharedBoard, SharedSessions};
 use crate::overlay::{FullView, Layers, Overlay, Tab};
 use crate::toasts::Toasts;
@@ -271,22 +272,28 @@ pub const KEYS: &[KeyDef] = &[
     place("Start", "esc", "back"),
     place("Questions", "j  k", "next or previous question"),
     place("Questions", "g  G", "first or last"),
-    place("Questions", "enter", "open the question in its transcript"),
-    place("Questions", "esc  q", "back"),
+    place("Questions", "h  l", "the drawer's other tabs"),
+    place("Questions", "enter", "show its session"),
+    place("Questions", "esc  q", "close the drawer"),
     place("Review queue", "j  k", "next or previous item"),
-    place("Review queue", "h  l  1 2 3", "unseen, open or history"),
+    place(
+        "Review queue",
+        "h  l",
+        "the drawer's other tabs (1 2 3: unseen, open, history)",
+    ),
     place("Review queue", "enter", "open the item"),
     place("Review queue", "s  b", "mark seen, or send to the back"),
     place("Review queue", "d", "mark an open action done"),
     place("Review queue", "a", "answer a decision"),
-    place("Review queue", "esc  q", "back"),
+    place("Review queue", "esc  q", "close the drawer"),
     place("Notifications", "j  k", "next or previous (newest first)"),
+    place("Notifications", "h  l", "the drawer's other tabs"),
     place(
         "Notifications",
         "enter",
         "open what it is about: a question's answer, the session or the queue item",
     ),
-    place("Notifications", "esc  q", "back"),
+    place("Notifications", "esc  q", "close the drawer"),
     place("Projects", "j  k", "next or previous"),
     place(
         "Projects",
@@ -434,10 +441,6 @@ pub fn on_key(app: &App, key: &mut KeyEvent) {
     if overlay == Overlay::None && view == FullView::Hubs && layers.hubs.modal_open() {
         return;
     }
-    if overlay == Overlay::Drawer(Tab::Review) && layers.queue.modal_open() {
-        layers.queue.key(key);
-        return;
-    }
     let ctrl_p = key.modifiers.contains(KeyModifiers::CONTROL)
         && !key.modifiers.contains(KeyModifiers::ALT)
         && key.code == KeyCode::Char('p');
@@ -487,17 +490,14 @@ fn element_key(app: &App, key: &mut KeyEvent, overlay: Overlay, view: FullView) 
                 && matches!(
                     key.code,
                     KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace
-                );
+                )
+                && !(tab == Tab::Review && layers.queue.modal_open());
             if back {
                 key.prevent_default();
                 layers.close_overlay();
                 return true;
             }
-            match tab {
-                Tab::Questions => layers.inbox.key(key),
-                Tab::Review => layers.queue.key(key),
-                Tab::Notifications => layers.notices.key(key),
-            }
+            drawer_ui::key(layers, tab, key)
         }
         Overlay::Start => {
             let mut acted = false;

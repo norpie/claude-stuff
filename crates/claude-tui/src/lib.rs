@@ -1,6 +1,7 @@
 pub mod agents_ui;
 pub mod answer;
 pub mod board;
+pub mod drawer_ui;
 pub mod footer;
 pub mod git_ui;
 pub mod help_ui;

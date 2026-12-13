@@ -111,22 +111,43 @@ async fn a_drawer_opens_over_a_view_and_closing_it_returns_to_the_view() {
     h.type_text("U");
     wait_for(&mut h, "Weekly · all models", true).await;
     h.type_text("R");
-    wait_for(&mut h, "Review queue", true).await;
-    wait_for(&mut h, "Weekly · all models", false).await;
+    wait_for(&mut h, "Inbox", true).await;
+    assert!(h.screen().contains("Weekly · all models"), "{}", h.screen());
     h.press(KeyCode::Esc);
-    wait_for(&mut h, "Review queue", false).await;
+    wait_for(&mut h, "Inbox", false).await;
     wait_for(&mut h, "Weekly · all models", true).await;
     // `q` closes the overlay, then the view; a second `R` closes the queue again.
     h.type_text("R");
-    wait_for(&mut h, "Review queue", true).await;
+    wait_for(&mut h, "Inbox", true).await;
     h.type_text("q");
     wait_for(&mut h, "Weekly · all models", true).await;
     h.type_text("q");
     wait_for(&mut h, "Weekly · all models", false).await;
     h.type_text("R");
-    wait_for(&mut h, "Review queue", true).await;
+    wait_for(&mut h, "Inbox", true).await;
     h.type_text("R");
-    wait_for(&mut h, "Review queue", false).await;
+    wait_for(&mut h, "Inbox", false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn h_and_l_move_between_the_drawers_tabs_and_n_on_its_tab_closes_it() {
+    let (_hub, _dir, mut h) = two_sessions(120, 40).await;
+    h.type_text("A");
+    wait_for(&mut h, "No open questions", true).await;
+    h.type_text("l");
+    wait_for(&mut h, "Unseen 0", true).await;
+    wait_for(&mut h, "No open questions", false).await;
+    h.type_text("h");
+    wait_for(&mut h, "No open questions", true).await;
+    h.type_text("h");
+    wait_for(&mut h, "No open questions", true).await;
+    h.type_text("ll");
+    wait_for(&mut h, "No notifications", true).await;
+    h.type_text("l");
+    wait_for(&mut h, "No notifications", true).await;
+    h.type_text("N");
+    wait_for(&mut h, "Inbox", false).await;
+    wait_for(&mut h, "alpha", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -196,7 +217,7 @@ async fn in_the_prompt_plain_keys_type_and_alt_and_ctrl_p_reach_the_layer() {
     wait_for(&mut h, "esc normal", true).await;
     h.type_text("Rabbit");
     wait_for(&mut h, "Rabbit", true).await;
-    assert!(!h.screen().contains("Review queue"), "{}", h.screen());
+    assert!(!h.screen().contains("Inbox"), "{}", h.screen());
 
     h.press_with(KeyCode::Char('p'), KeyModifiers::CONTROL);
     wait_for(&mut h, "Type a command", true).await;
@@ -204,7 +225,7 @@ async fn in_the_prompt_plain_keys_type_and_alt_and_ctrl_p_reach_the_layer() {
     wait_for(&mut h, "Type a command", false).await;
 
     h.press_with(KeyCode::Char('R'), KeyModifiers::ALT);
-    wait_for(&mut h, "Review queue", true).await;
+    wait_for(&mut h, "Inbox", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

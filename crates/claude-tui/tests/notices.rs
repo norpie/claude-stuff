@@ -65,9 +65,10 @@ async fn a_notify_shows_and_enter_opens_its_session_which_withdraws_it() {
         !screen.contains("see the log"),
         "only the first line:\n{screen}"
     );
-    assert!(screen.contains("1 notification"), "{screen}");
+    assert!(screen.contains("Notifications 1"), "{screen}");
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Message the session", true).await;
+    wait_for(&mut h, "Inbox", false).await;
     // The session was looked at: the hub took the notification back.
     h.press(KeyCode::Esc);
     wait_for(&mut h, "enter open", true).await;
@@ -156,15 +157,7 @@ async fn the_notifications_fit_80_columns() {
     wait_for(&mut h, "Heads up", true).await;
     let screen = h.screen();
     eprintln!("{screen}");
-    let last = screen
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or("");
-    assert!(
-        last.contains("esc board") && last.contains("keys"),
-        "the footer is cut: {last:?}\n{screen}"
-    );
+    assert!(screen.contains("esc close"), "the hint is cut:\n{screen}");
     assert!(
         screen.lines().all(|l| l.chars().count() <= 80),
         "a line is wider than the screen:\n{screen}"

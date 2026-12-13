@@ -19,6 +19,7 @@ use tuidom_ui::{
 use unicode_width::UnicodeWidthChar;
 
 use crate::board::{HubStatus, State};
+use crate::drawer_ui;
 use crate::git_ui::{self, GitScreen};
 use crate::help_ui::{KeysView, KeysViewProps, LocksView, LocksViewProps};
 use crate::hubs::{self, Links};
@@ -26,7 +27,7 @@ use crate::hubs_ui::HubsScreen;
 use crate::inbox_ui::{Inbox, questions_text};
 use crate::keys::{self, App};
 use crate::notices_ui::NoticesScreen;
-use crate::overlay::{FullView, Layers, Overlay, Tab};
+use crate::overlay::{FullView, Layers};
 use crate::palette::{self, Entry};
 use crate::projects_ui::Projects;
 use crate::queue_ui::{Queue, review_text};
@@ -392,19 +393,15 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             palette::run(&palette_app, &entry.command);
         }
     });
-    let screen_kind = derived(move || match layers.overlay() {
-        Overlay::Drawer(Tab::Questions) => 1,
-        Overlay::Drawer(Tab::Review) => 5,
-        Overlay::Drawer(Tab::Notifications) => 6,
-        Overlay::None | Overlay::Start => match layers.view() {
-            FullView::Git => 7,
-            FullView::Projects => 4,
-            FullView::Usage => 8,
-            FullView::Hubs => 9,
-            FullView::Locks => 10,
-            FullView::Keys => 11,
-            FullView::Home => 2,
-        },
+    let drawer_layers = state(Some(layers.clone()));
+    let screen_kind = derived(move || match layers.view() {
+        FullView::Git => 7,
+        FullView::Projects => 4,
+        FullView::Usage => 8,
+        FullView::Hubs => 9,
+        FullView::Locks => 10,
+        FullView::Keys => 11,
+        FullView::Home => 2,
     });
     notices.alert(toasts);
     // `QueueOpened` while the session screen shows with the teaser on it and the terminal in focus.
@@ -419,9 +416,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             }
         });
     }
-    let inbox_screen = state(Some(inbox.clone()));
-    let queue_screen = state(Some(queue.clone()));
-    let notices_screen = state(Some(notices.clone()));
     let git_screen = state(Some(git.clone()));
     let usage_screen = state(Some(usage.clone()));
     let hubs_view = state(Some(hubs_screen.clone()));
@@ -434,6 +428,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         Some(session.clone())
     });
 
+    let screen_width = state(80u16);
     let toasts_slot = toasts.slot();
     // The toaster's children are rebuilt from an `Fn` closure, so the callback is reached through a `Copy` handle.
     let run_command = state(run_command);
@@ -441,11 +436,9 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         Toaster {
             box {
             style: column(),
+            on_size_change: move |ev| screen_width.set(ev.width),
             match screen_kind.get() {
-                1 => { inbox_screen.get().expect("the inbox handle is set").view() },
                 4 => { projects_screen.get().expect("the projects handle is set").view() },
-                5 => { queue_screen.get().expect("the queue handle is set").view() },
-                6 => { notices_screen.get().expect("the notifications handle is set").view() },
                 7 => { git_screen.get().expect("the git handle is set").view() },
                 8 => { usage_screen.get().expect("the usage handle is set").view() },
                 9 => { hubs_view.get().expect("the hubs handle is set").view() },
@@ -460,6 +453,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
                 placeholder: "Type a command".to_string(),
                 on_select: run_command.get(),
             },
+            { drawer_ui::view(&drawer_layers.get().expect("the drawer handle is set"), screen_width) },
             ToastsFill { into: toasts_slot },
             }
         }

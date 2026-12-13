@@ -560,7 +560,7 @@ async fn the_other_screens_open_from_the_transcript_and_esc_comes_back() {
         open_selected(&mut h).await;
         wait_for(&mut h, "hello there", true).await;
         for (key, title) in [
-            ("R", "Review queue"),
+            ("R", "Inbox"),
             ("N", "Notifications"),
             ("U", "Usage"),
             ("H", "Hubs"),

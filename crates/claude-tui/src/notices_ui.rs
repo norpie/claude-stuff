@@ -5,24 +5,21 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 
 use claude_hub::protocol::NotificationKind;
-use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
-use tuidom::style::{FlexDirection, Length, Style};
-use tuidom_components::{
-    Column, Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone,
-    StatusBar, StatusBarProps, Table, TableProps,
-};
+use tuidom::event::KeyEvent;
+use tuidom_components::{Fact, LabelTone, List, ListProps};
 use tuidom_ui::{
-    NodeRef, Signal, View, derived, effect, fragment, node_ref, on_mount, state, untracked, view,
+    Callback, NodeRef, Signal, View, batch, derived, effect, node_ref, on_mount, state, untracked,
+    view,
 };
 
+use crate::drawer_ui::{empty, row2};
 use crate::hubs::{self, SharedSessions};
-use crate::inbox_ui::age_text;
+use crate::inbox_ui::{age_text, area};
 use crate::nav;
 use crate::queue_ui::Queue;
 use crate::session_ui::Session;
 use crate::sessions::NoticeRow;
 use crate::toasts::Toasts;
-use crate::ui::{bold, centered, group, grow, main_column, no_padding};
 
 pub fn kind_word(kind: NotificationKind) -> &'static str {
     match kind {
@@ -36,42 +33,32 @@ pub fn kind_word(kind: NotificationKind) -> &'static str {
 
 pub fn kind_tone(kind: NotificationKind) -> LabelTone {
     match kind {
-        NotificationKind::Question => LabelTone::Warning,
-        _ => LabelTone::Default,
+        NotificationKind::Question | NotificationKind::Review => LabelTone::Warning,
+        _ => LabelTone::Muted,
     }
 }
 
-/// The count under the title.
-pub fn count_text(n: usize) -> String {
-    match n {
-        0 => "no notifications".to_string(),
-        1 => "1 notification".to_string(),
-        n => format!("{n} notifications"),
-    }
+/// Line 1 of a row: the title on one line.
+pub fn title_text(row: &NoticeRow) -> String {
+    row.notification.title.replace('\n', " ")
 }
 
-pub fn columns() -> Vec<Column> {
-    vec![
-        Column::new("Kind", 9),
-        Column::new("Project", 14),
-        Column::new("Title", 24),
-        Column::new("Text", 34),
-        Column::new("Machine", 10),
-        Column::new("Age", 7),
-    ]
-}
-
-/// The text of one cell: kind, project, title, the first line of the text, machine and age.
-pub fn cell_text(row: &NoticeRow, column: usize, now_ms: u64) -> String {
+/// The facts of line 2: kind (toned), project, the first line of the text, machine and age.
+/// Empty pieces are left out.
+pub fn facts_of(row: &NoticeRow, now_ms: u64) -> Vec<Fact> {
     let n = &row.notification;
-    match column {
-        0 => kind_word(n.kind).to_string(),
-        1 => row.project.clone(),
-        2 => n.title.replace('\n', " "),
-        3 => n.text.lines().next().unwrap_or("").to_string(),
-        4 => row.machine.clone(),
-        _ => age_text(n.at_ms, now_ms),
+    let mut facts = vec![Fact::new(kind_word(n.kind)).tone(kind_tone(n.kind))];
+    for text in [
+        row.project.clone(),
+        n.text.lines().next().unwrap_or("").to_string(),
+        row.machine.clone(),
+        age_text(n.at_ms, now_ms),
+    ] {
+        if !text.is_empty() {
+            facts.push(Fact::new(text));
+        }
     }
+    facts
 }
 
 /// The notices in `rows` not seen before and no older than `since_ms`. Every row is recorded as
@@ -166,7 +153,9 @@ impl NoticesScreen {
             return;
         };
         let n = &row.notification;
-        self.open.set(false);
+        if n.kind != NotificationKind::Review {
+            self.open.set(false);
+        }
         match n.kind {
             NotificationKind::Question => {
                 let question = n.question.as_ref().map(|q| q.question_id.clone());
@@ -182,118 +171,82 @@ impl NoticesScreen {
                     _ => self.session.show(&row.hub_id, &n.session_id, None),
                 }
             }
-            NotificationKind::Review => match &n.item_id {
-                Some(item) => self.queue.show_item(&row.hub_id, item),
-                None => self.queue.show(),
-            },
+            NotificationKind::Review => batch(|| {
+                self.open.set(false);
+                match &n.item_id {
+                    Some(item) => self.queue.show_item(&row.hub_id, item),
+                    None => self.queue.show(),
+                }
+            }),
             _ => self.session.show(&row.hub_id, &n.session_id, None),
         }
     }
 
-    pub fn key(&self, key: &KeyEvent) -> bool {
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
-            return false;
-        }
-        match key.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => self.open.set(false),
-            _ => return false,
-        }
-        true
+    /// Handles the keys the list leaves to the tab.
+    pub fn key(&self, _key: &KeyEvent) -> bool {
+        false
     }
 
-    pub fn view(&self) -> View {
-        let this = self.clone();
+    /// How many notifications stand (tracked).
+    pub fn count(&self) -> usize {
+        self.rows().len()
+    }
+
+    /// Gives the keyboard to the list.
+    pub fn focus(&self) {
+        nav::focus_wrapped(self.wrap);
+    }
+
+    /// The notification list, or the empty line.
+    pub fn pane(&self) -> View {
         let count = {
-            let this = this.clone();
+            let this = self.clone();
             derived(move || this.rows().len())
         };
-        let facts = derived(move || {
-            let n = count.get();
-            vec![Fact::new(count_text(n)).tone(if n == 0 {
-                LabelTone::Muted
-            } else {
-                LabelTone::Default
-            })]
-        });
-        let handle = state(Some(this.clone()));
+        let handle = state(Some(self.clone()));
         let selected = self.selected;
         let wrap = self.wrap;
-        let table = move || {
+        let list = move || {
             on_mount(move || nav::focus_wrapped(wrap));
+            let render = Callback::new(move |at: usize| -> View {
+                let this = handle.get().expect("the notifications handle is set");
+                match this.rows().get(at) {
+                    Some(row) => row2(title_text(row), facts_of(row, hubs::now_ms()), false),
+                    None => view! { box {} },
+                }
+            });
+            let activate = Callback::new(move |at: usize| {
+                handle
+                    .get()
+                    .expect("the notifications handle is set")
+                    .activate(at)
+            });
             view! {
                 box {
                     ref: wrap,
                     style: area(),
-                    Table {
-                        columns: columns(),
+                    List {
                         count: count.get(),
-                        cell: move |(row, column): (usize, usize)| {
-                            let this = handle.get().expect("the notifications handle is set");
-                            this.rows()
-                                .get(row)
-                                .map(|r| cell_text(r, column, hubs::now_ms()))
-                                .unwrap_or_default()
-                        },
-                        row_tone: move |row: usize| {
-                            handle
-                                .get()
-                                .expect("the notifications handle is set")
-                                .rows()
-                                .get(row)
-                                .map_or(LabelTone::Default, |r| kind_tone(r.notification.kind))
-                        },
                         selected: selected,
-                        on_activate: move |at: usize| {
-                            handle.get().expect("the notifications handle is set").activate(at)
-                        },
-                        style: grow(),
+                        render: render,
+                        on_activate: activate,
+                        row_height: 2,
+                        style: area(),
                     },
-                }
-            }
-        };
-        let empty = move || {
-            view! {
-                box {
-                    style: centered(),
-                    Label { text: "No notifications".to_string(), tone: LabelTone::Muted },
-                    Label { text: "esc back to the board".to_string(), tone: LabelTone::Muted },
                 }
             }
         };
         let has_rows = derived(move || count.get() > 0);
         view! {
             box {
-                style: main_column(),
-                box {
-                    style: group(),
-                    text("Notifications") { style: bold() },
-                    FactLine { facts: facts.get() },
-                },
+                style: area(),
                 match has_rows.get() {
-                    true => { table() },
-                    false => { empty() },
+                    true => { list() },
+                    false => { empty("No notifications", "N") },
                 },
-                StatusBar { right: hints(), style: no_padding() },
             }
         }
     }
-}
-
-fn hints() -> View {
-    fragment([
-        view! { KeyHint { key: "enter".to_string(), label: "open".to_string() } },
-        view! { KeyHint { key: "esc".to_string(), label: "board".to_string() } },
-        view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-    ])
-}
-
-fn area() -> Style {
-    let mut style = Style::new();
-    style.flex_grow(1.0);
-    style.flex_basis(Length::Cells(0));
-    style.min_height(Length::Cells(0));
-    style.flex_direction(FlexDirection::Column);
-    style
 }
 
 #[cfg(test)]
@@ -359,26 +312,20 @@ mod tests {
     }
 
     #[test]
-    fn kinds_have_a_word_and_only_a_question_is_toned() {
+    fn kinds_have_a_word_and_a_question_and_a_review_are_toned() {
         assert_eq!(kind_word(NotificationKind::Turn), "turn");
         assert_eq!(kind_tone(NotificationKind::Question), LabelTone::Warning);
-        assert_eq!(kind_tone(NotificationKind::Notify), LabelTone::Default);
+        assert_eq!(kind_tone(NotificationKind::Review), LabelTone::Warning);
+        assert_eq!(kind_tone(NotificationKind::Notify), LabelTone::Muted);
     }
 
     #[test]
-    fn cells_are_kind_project_title_first_line_machine_and_age() {
+    fn line_one_is_the_title_and_line_two_the_kind_project_text_machine_and_age() {
         let r = row(NotificationKind::Notify, "first\nsecond");
-        let cells: Vec<String> = (0..6).map(|c| cell_text(&r, c, 180_000)).collect();
-        assert_eq!(
-            cells,
-            ["notify", "claude", "Done", "first", "jupiter", "3m"]
-        );
-    }
-
-    #[test]
-    fn the_count_is_worded() {
-        assert_eq!(count_text(0), "no notifications");
-        assert_eq!(count_text(1), "1 notification");
-        assert_eq!(count_text(4), "4 notifications");
+        assert_eq!(title_text(&r), "Done");
+        let facts: Vec<String> = facts_of(&r, 180_000).into_iter().map(|f| f.text).collect();
+        assert_eq!(facts, ["notify", "claude", "first", "jupiter", "3m"]);
+        let bare = row(NotificationKind::Turn, "");
+        assert_eq!(facts_of(&bare, 0).len(), 4, "an empty text is left out");
     }
 }

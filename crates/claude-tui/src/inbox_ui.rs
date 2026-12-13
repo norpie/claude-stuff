@@ -1,18 +1,15 @@
-//! The inbox: every open question on every hub, oldest first.
+//! The inbox: every open question on every hub, oldest first. It is the drawer's Questions tab.
 
-use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
-use tuidom::style::{Length, Style};
-use tuidom_components::{
-    Column, Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps, LabelTone,
-    StatusBar, StatusBarProps, Table, TableProps,
-};
-use tuidom_ui::{NodeRef, Signal, View, derived, fragment, node_ref, on_mount, state, view};
+use tuidom::event::KeyEvent;
+use tuidom::style::{FlexDirection, Length, Style};
+use tuidom_components::{Fact, List, ListProps};
+use tuidom_ui::{Callback, NodeRef, Signal, View, derived, node_ref, on_mount, state, view};
 
+use crate::drawer_ui::{empty, row2};
 use crate::hubs::{self, SharedSessions};
 use crate::nav;
 use crate::session_ui::Session;
 use crate::sessions::InboxRow;
-use crate::ui::{bold, centered, group, grow, main_column, no_padding};
 
 /// How long ago `asked_ms` was at `now_ms`: `now`, `5m`, `3h` or `2d`.
 pub fn age_text(asked_ms: u64, now_ms: u64) -> String {
@@ -34,61 +31,49 @@ pub fn questions_text(count: usize) -> String {
     }
 }
 
-/// The inbox's columns, with `Question` the wide one.
-pub fn columns() -> Vec<Column> {
-    vec![
-        Column::new("Machine", 10),
-        Column::new("Project", 14),
-        Column::new("Branch", 12),
-        Column::new("Session", 16),
-        Column::new("Agent", 18),
-        Column::new("Question", 40).grow(),
-        Column::new("Age", 9),
-    ]
-}
-
-/// The text of one cell of a row: machine, project, branch, the session's name, the agent
-/// (`type description`), `header: question` with ` (+N more)` for a card of several, and the age
-/// (`sending…` while the answer is on its way).
-pub fn cell_text(row: &InboxRow, column: usize, now_ms: u64) -> String {
-    match column {
-        0 => row.machine.clone(),
-        1 => row.project.clone(),
-        2 => row.branch.clone().unwrap_or_default(),
-        3 => row.name.clone().unwrap_or_default(),
-        4 => if row.agent_description.is_empty() {
-            row.agent_type.clone()
-        } else {
-            format!("{} {}", row.agent_type, row.agent_description)
-        }
-        .replace('\n', " "),
-        5 => {
-            let question = if row.header.is_empty() {
-                row.text.clone()
-            } else {
-                format!("{}: {}", row.header, row.text)
-            };
-            let mut question = question.replace('\n', " ");
-            if row.questions > 1 {
-                question.push_str(&format!(" (+{} more)", row.questions - 1));
-            }
-            question
-        }
-        _ if row.sending => "sending…".to_string(),
-        _ => age_text(row.asked_ms, now_ms),
-    }
-}
-
-/// Stale rows read muted: their hub isn't connected.
-pub fn row_tone(row: &InboxRow) -> LabelTone {
-    if row.stale {
-        LabelTone::Muted
+/// Line 1 of a row: `header: question` on one line, with ` (+N more)` for a card of several.
+pub fn title_text(row: &InboxRow) -> String {
+    let question = if row.header.is_empty() {
+        row.text.clone()
     } else {
-        LabelTone::Default
+        format!("{}: {}", row.header, row.text)
+    };
+    let mut question = question.replace('\n', " ");
+    if row.questions > 1 {
+        question.push_str(&format!(" (+{} more)", row.questions - 1));
     }
+    question
 }
 
-/// The inbox screen.
+/// The pieces of line 2: `project › session name` (the branch when it has no name), the agent
+/// (`type description`) when it isn't the main conversation, the machine, and the age
+/// (`sending…` while the answer is on its way).
+pub fn fact_texts(row: &InboxRow, now_ms: u64) -> Vec<String> {
+    let place = match row.name.as_ref().or(row.branch.as_ref()) {
+        Some(name) => format!("{} › {name}", row.project),
+        None => row.project.clone(),
+    };
+    let mut facts = vec![place];
+    if row.agent_id.is_some() || row.agent_type != "main" {
+        facts.push(
+            if row.agent_description.is_empty() {
+                row.agent_type.clone()
+            } else {
+                format!("{} {}", row.agent_type, row.agent_description)
+            }
+            .replace('\n', " "),
+        );
+    }
+    facts.push(row.machine.clone());
+    facts.push(if row.sending {
+        "sending…".to_string()
+    } else {
+        age_text(row.asked_ms, now_ms)
+    });
+    facts
+}
+
+/// The inbox: the drawer's Questions tab.
 #[derive(Clone)]
 pub struct Inbox {
     sessions: SharedSessions,
@@ -118,6 +103,16 @@ impl Inbox {
         self.open.set(true);
     }
 
+    /// How many questions are open (tracked).
+    pub fn count(&self) -> usize {
+        self.rows().len()
+    }
+
+    /// Gives the keyboard to the list.
+    pub fn focus(&self) {
+        nav::focus_wrapped(self.wrap);
+    }
+
     fn rows(&self) -> Vec<InboxRow> {
         self.sessions.revision().get();
         self.sessions.read(|s| s.inbox())
@@ -136,117 +131,73 @@ impl Inbox {
         }
     }
 
-    /// Handles the keys the table leaves to the screen (it takes the arrows, Page keys and
-    /// Enter itself).
-    pub fn key(&self, key: &KeyEvent) -> bool {
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
-            return false;
-        }
-        match key.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => self.open.set(false),
-            _ => return false,
-        }
-        true
+    /// Handles the keys the list leaves to the tab (it takes the arrows, Page keys and Enter
+    /// itself).
+    pub fn key(&self, _key: &KeyEvent) -> bool {
+        false
     }
 
-    pub fn view(&self) -> View {
-        let this = self.clone();
-        let facts = {
-            let this = this.clone();
-            derived(move || {
-                let n = this.rows().len();
-                let text = if n == 0 {
-                    "0 open questions".to_string()
-                } else {
-                    questions_text(n)
-                };
-                let tone = if n == 0 {
-                    LabelTone::Muted
-                } else {
-                    LabelTone::Warning
-                };
-                vec![Fact::new(text).tone(tone)]
-            })
-        };
+    /// The question list, or the empty line.
+    pub fn pane(&self) -> View {
         let count = {
-            let this = this.clone();
+            let this = self.clone();
             derived(move || this.rows().len())
         };
-        // Reached through a `Copy` handle, since the table's callbacks are rebuilt from `Fn` closures.
-        let handle = state(Some(this.clone()));
+        let handle = state(Some(self.clone()));
         let selected = self.selected;
         let wrap = self.wrap;
-        let table = move || {
+        let list = move || {
             on_mount(move || nav::focus_wrapped(wrap));
+            let render = Callback::new(move |at: usize| -> View {
+                let this = handle.get().expect("the inbox handle is set");
+                match this.rows().get(at) {
+                    Some(row) => {
+                        let facts = fact_texts(row, hubs::now_ms())
+                            .into_iter()
+                            .map(Fact::new)
+                            .collect();
+                        row2(title_text(row), facts, row.stale)
+                    }
+                    None => view! { box {} },
+                }
+            });
+            let activate = Callback::new(move |at: usize| {
+                handle.get().expect("the inbox handle is set").activate(at)
+            });
             view! {
                 box {
                     ref: wrap,
                     style: area(),
-                    Table {
-                        columns: columns(),
+                    List {
                         count: count.get(),
-                        cell: move |(row, column): (usize, usize)| {
-                            let this = handle.get().expect("the inbox handle is set");
-                            this.rows()
-                                .get(row)
-                                .map(|r| cell_text(r, column, hubs::now_ms()))
-                                .unwrap_or_default()
-                        },
-                        row_tone: move |row: usize| {
-                            let this = handle.get().expect("the inbox handle is set");
-                            this.rows().get(row).map_or(LabelTone::Default, row_tone)
-                        },
                         selected: selected,
-                        on_activate: move |at: usize| {
-                            handle.get().expect("the inbox handle is set").activate(at)
-                        },
-                        style: grow(),
+                        render: render,
+                        on_activate: activate,
+                        row_height: 2,
+                        style: area(),
                     },
-                }
-            }
-        };
-        let empty = move || {
-            view! {
-                box {
-                    style: centered(),
-                    Label { text: "No open questions".to_string(), tone: LabelTone::Muted },
-                    Label { text: "esc back to the board".to_string(), tone: LabelTone::Muted },
                 }
             }
         };
         let has_rows = derived(move || count.get() > 0);
         view! {
             box {
-                style: main_column(),
-                box {
-                    style: group(),
-                    text("Inbox") { style: bold() },
-                    FactLine { facts: facts.get() },
-                },
+                style: area(),
                 match has_rows.get() {
-                    true => { table() },
-                    false => { empty() },
+                    true => { list() },
+                    false => { empty("No open questions", "A") },
                 },
-                StatusBar { right: hints(), style: no_padding() },
             }
         }
     }
 }
 
-fn hints() -> View {
-    fragment([
-        view! { KeyHint { key: "enter".to_string(), label: "open".to_string() } },
-        view! { KeyHint { key: "esc".to_string(), label: "board".to_string() } },
-        view! { KeyHint { key: "?".to_string(), label: "keys".to_string() } },
-    ])
-}
-
-fn area() -> Style {
+pub(crate) fn area() -> Style {
     let mut style = Style::new();
     style.flex_grow(1.0);
     style.flex_basis(Length::Cells(0));
     style.min_height(Length::Cells(0));
-    style.flex_direction(tuidom::style::FlexDirection::Column);
+    style.flex_direction(FlexDirection::Column);
     style
 }
 
@@ -292,59 +243,49 @@ mod tests {
     }
 
     #[test]
-    fn cells_are_machine_project_branch_session_agent_question_and_age() {
+    fn line_two_is_the_place_the_machine_and_the_age() {
         let mut r = row("Colour", "Which colour?", 0);
+        assert_eq!(fact_texts(&r, 180_000), ["claude", "jupiter", "3m"]);
         r.branch = Some("main".into());
+        assert_eq!(fact_texts(&r, 180_000)[0], "claude › main");
         r.name = Some("Fix it".into());
-        let cells: Vec<String> = (0..7).map(|c| cell_text(&r, c, 180_000)).collect();
-        assert_eq!(
-            cells,
-            [
-                "jupiter",
-                "claude",
-                "main",
-                "Fix it",
-                "main",
-                "Colour: Which colour?",
-                "3m"
-            ]
-        );
-        assert_eq!(cell_text(&row("", "plain", 0), 5, 0), "plain");
-        assert_eq!(cell_text(&row("", "a\nb", 0), 5, 0), "a b");
-        let bare = row("", "q", 0);
-        assert_eq!(
-            (cell_text(&bare, 2, 0), cell_text(&bare, 3, 0)),
-            (String::new(), String::new())
-        );
+        assert_eq!(fact_texts(&r, 180_000)[0], "claude › Fix it");
     }
 
     #[test]
-    fn an_agent_cell_says_its_type_and_description() {
+    fn line_one_is_the_header_and_the_question_on_one_line() {
+        assert_eq!(
+            title_text(&row("Colour", "Which colour?", 0)),
+            "Colour: Which colour?"
+        );
+        assert_eq!(title_text(&row("", "plain", 0)), "plain");
+        assert_eq!(title_text(&row("", "a\nb", 0)), "a b");
+    }
+
+    #[test]
+    fn an_agent_fact_says_its_type_and_description() {
         let mut r = row("", "q", 0);
         r.agent_type = "Explore".into();
-        assert_eq!(cell_text(&r, 4, 0), "Explore");
+        assert_eq!(fact_texts(&r, 0)[1], "Explore");
         r.agent_description = "read the logs".into();
-        assert_eq!(cell_text(&r, 4, 0), "Explore read the logs");
+        assert_eq!(fact_texts(&r, 0)[1], "Explore read the logs");
     }
 
     #[test]
     fn a_card_of_several_questions_says_how_many_more() {
         let mut r = row("Pick", "Which?", 0);
         r.questions = 3;
-        assert_eq!(cell_text(&r, 5, 0), "Pick: Which? (+2 more)");
+        assert_eq!(title_text(&r), "Pick: Which? (+2 more)");
         r.questions = 1;
-        assert_eq!(cell_text(&r, 5, 0), "Pick: Which?");
+        assert_eq!(title_text(&r), "Pick: Which?");
     }
 
     #[test]
-    fn the_age_reads_sending_while_the_answer_goes_and_stale_rows_are_muted() {
+    fn the_age_reads_sending_while_the_answer_goes() {
         let mut r = row("", "q", 0);
         r.sending = true;
-        assert_eq!(cell_text(&r, 6, 180_000), "sending…");
+        assert_eq!(fact_texts(&r, 180_000).last().unwrap(), "sending…");
         r.sending = false;
-        assert_eq!(cell_text(&r, 6, 180_000), "3m");
-        assert_eq!(row_tone(&r), LabelTone::Default);
-        r.stale = true;
-        assert_eq!(row_tone(&r), LabelTone::Muted);
+        assert_eq!(fact_texts(&r, 180_000).last().unwrap(), "3m");
     }
 }

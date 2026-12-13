@@ -305,6 +305,12 @@ impl Queue {
         *self.starter.lock().unwrap_or_else(|e| e.into_inner()) = Some(starter);
     }
 
+    /// Unseen and open items together (tracked).
+    pub fn review_count(&self) -> usize {
+        let [unseen, open, _] = self.lists();
+        unseen.len() + open.len()
+    }
+
     pub fn is_open(&self) -> bool {
         self.open.get()
     }
