@@ -547,6 +547,8 @@ async fn the_agents_list_marks_each_agent_and_folds_the_finished_into_one_row() 
     let screen = h.screen();
     eprintln!("closed:\n{screen}");
     assert!(!screen.contains("done fine"), "{screen}");
+    let main = screen.lines().find(|l| l.contains("● main")).unwrap();
+    assert!(main.contains("agents"), "{screen}");
     // A busy agent has a braille frame before its name; an idle one a muted dot.
     let (x, y) = h.find_text("Explore  busy one").unwrap();
     let mark = h.cell(x - 2, y).unwrap().text;
@@ -569,11 +571,13 @@ async fn the_agents_list_marks_each_agent_and_folds_the_finished_into_one_row() 
     h.type_text("jjj");
     h.press(KeyCode::Enter);
     wait_for(&mut h, "▾ 2 done", true).await;
-    wait_for(&mut h, "done badly", true).await;
+    wait_for(&mut h, "Bash  done b", true).await;
     let screen = h.screen();
     eprintln!("open:\n{screen}");
+    let row = screen.lines().find(|l| l.contains("Bash  done b")).unwrap();
+    assert!(row.contains("failed"), "{screen}");
     let (ox, oy) = h.find_text("Read  done fine").unwrap();
-    let (fx, fy) = h.find_text("Bash  done badly").unwrap();
+    let (fx, fy) = h.find_text("Bash  done b").unwrap();
     let ok = h.cell(ox - 2, oy).unwrap();
     let failed = h.cell(fx - 2, fy).unwrap();
     assert_eq!((ok.text.as_str(), failed.text.as_str()), ("●", "●"));
@@ -581,12 +585,12 @@ async fn the_agents_list_marks_each_agent_and_folds_the_finished_into_one_row() 
     // The selection stays on the done row, and the keyboard stays in the list.
     assert!(h.screen().contains("▾ 2 done"));
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "done badly", false).await;
+    wait_for(&mut h, "Bash  done b", false).await;
     // A click opens it too.
     h.click_text("▸ 2 done");
-    wait_for(&mut h, "done badly", true).await;
+    wait_for(&mut h, "Bash  done b", true).await;
     h.click_text("▾ 2 done");
-    wait_for(&mut h, "done badly", false).await;
+    wait_for(&mut h, "Bash  done b", false).await;
     hub.handle.stop().await;
 }
 
@@ -616,9 +620,11 @@ async fn the_agents_fit_at_120_columns_closed_and_open() {
     h.type_text("l");
     h.type_text("jjj");
     h.press(KeyCode::Enter);
-    wait_for(&mut h, "done badly", true).await;
+    wait_for(&mut h, "Bash  done b", true).await;
     let screen = h.screen();
     eprintln!("120 columns, done open:\n{screen}");
+    let row = screen.lines().find(|l| l.contains("Bash  done b")).unwrap();
+    assert!(row.contains("failed"), "{screen}");
     assert!(screen.lines().all(|l| l.chars().count() <= 120), "{screen}");
     hub.handle.stop().await;
 }
