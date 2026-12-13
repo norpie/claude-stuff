@@ -7,7 +7,7 @@ anything outside this list goes past the lead first.
 
 ## Where it stands
 
-Spec written (14:26). Step 1 done (03dbd5f); step 2 with the coder. Stages 1–4 landed (`briefs/done/parity-*.md`); stage 2 changed `usage_text.rs` (run and context
+Spec written (14:26). Steps 1 (03dbd5f) and 2 (a7e51a1) done; step 3 with the coder. Stages 1–4 landed (`briefs/done/parity-*.md`); stage 2 changed `usage_text.rs` (run and context
 figures in the right column), so start from `main` as it is.
 
 ## The symptom
@@ -92,3 +92,4 @@ leaves it no design decisions.
 ## Findings
 
 - 14:30 step 1 (03dbd5f): even pace, expected mark, excluded note, `pace_facts`, `project_rows`; 17 `usage_text` tests pass. Pace is measured against the view's `generated_at` (the app uses `NOW` there too); a blocked limit's `until` wins over its `resets_at`, as in the app's `evenPace`.
+- 14:50 step 2 (a7e51a1): `usage_chart.rs`, 13 tests at canvas widths 76 and 116. A cell is `Cell { ch, ink, bg }` (two layers in a block need a background), `paint` and `readout` also take the time zone and the plot width. Where three or more layers share a cell only the bottom and top show, and a stack top inside a cell takes the top layer's colour: a half-cell blur at layer joins, accepted. Readings and the y labels round to rows over `rows - 1`, the areas over `rows * 8` eighths: up to half a row apart, accepted.
