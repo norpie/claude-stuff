@@ -8,7 +8,11 @@ same time.
 
 ## Where it stands
 
-Design in `docs/tui-design.md`, survey below. Step 1 done (ee26fd9); step 2 with the coder. Step 1's
+Design in `docs/tui-design.md`, survey below. Steps 1 (ee26fd9) and 2 (9be6ed2) done; step 3 with the
+coder. Step 2: one key table (`keys.rs`) feeds dispatch, the palette and the Keys view; the alt forms work in
+the prompt (alt+shift+r arrives as `Char('R')` with ALT, with or without SHIFT). For the lead: tuidom
+panicked in taffy ("invalid SlotMap key used") when the home box was set `display: none` on a view switch, so
+the prototype hides it by sizing it 0×0; stage 2 may hit the same, a tuidom fault to report there. Step 1's
 placeholders: the right column hides below 114 cells (no `l` swap), the prompt has no vim mode (its normal
 mode would let `[ ] q` through as globals), the transcript has no selection bar or clicks. tuidom at 1331f6e has everything the design needs (`Modal`, `Drawer` with `Edge::Right`,
 `CommandPalette` with headings and a live `commands` prop, `KeyHelp`, `Tabs`, `ConfirmDialog`); alt chords
