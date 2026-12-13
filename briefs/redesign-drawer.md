@@ -10,7 +10,8 @@ there few and separate.
 
 ## Where it stands
 
-Steps 1–3 built (f1fae44); step 4, the decision card, waits for stage 3 to land on `main`. Stage 2 landed the overlay state, which opens today's queue,
+Steps 1–4 built and rebased on `main` (b64c51c); the review cursor's flake fixed (1381c85). Seen as text
+renders only, not by eye. Stage 2 landed the overlay state, which opens today's queue,
 notices and inbox screens until now. The lead approved (12-13) three `keys.rs` changes, each in its own hunk:
 the drawer arm of `element_key` calls `drawer_ui::key`, the `queue.modal_open()` branch of `on_key` goes, and
 the help rows for the three tabs are reworded; and the test changes in `tests/keys.rs` and `tests/board.rs`
@@ -170,3 +171,22 @@ code; I review each diff, run the renders and keep the notes.
   alone, and the `Overlay` import goes. How to embed the card: `briefs/done/redesign-answer.md` § Where it
   stands (`QuestionCard` in an `each … key = item id` block, `AnswerForm::new(&[question])`, `on_send`,
   `escapable`/`on_escape`, `grab`, `note_error`, `max_rows`; `Session::card_view` is the worked example).
+- 20:32 Step 4 (a820cb7): an open, answerable decision shows the card under the list (keyed by item id; the
+  default pre-picked; picks kept per item until sent). It grabs the keys only when opened with Enter, not from
+  a notification or Needs you. Esc closes the item. A send failure goes to the card's note. The old form and
+  `a` are gone. While the card has focus, `form_open()` is true and h/l and s/b/d don't act. The drawer's
+  hint line shows `1-9 pick  enter send  esc close` under the card's own hint row (two hint lines; left
+  as is). 1417/1418; the failure was `the_cursor_stays_on_an_item_when_a_mark_moves_it`, flaky since step 2.
+  - Cause (found 20:20): the cursor was kept by two effects, one on the rows and one on the selection that
+    read the rows untracked. After `s`, the selection ended on Item B's fact row, the index A's fact row had
+    held before the move. So the selection effect had bound the cursor to a row by an index into rows that
+    no longer matched. Fix 1381c85: one effect on the rows takes the key of the row under the selection in
+    the rows as last shown, finds it in the new rows, and keeps a row that went missing (with the index it
+    was lost at) until it comes back or the user moves. 5/5 alone afterwards (it had failed 2 in a row
+    before), queue.rs 24/24.
+  - e2d5e67: `selected_item` and `show_item` built the rows at a fixed width of 56. Under 80 columns the
+    drawer is narrower, so an open item's wrapped lines shifted the indexes and s/b/d could act on another
+    item. They now use the list's own width (a `Queue` signal).
+  - The coder changed the Needs you test to wait on "notifications" rather than a count. Its count differed
+    between the 80- and 120-column passes, which share one hub. Likely cause, not checked: the 80 pass
+    clicks the questions line, which shows the session, and showing a session withdraws its notifications.
