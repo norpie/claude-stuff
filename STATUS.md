@@ -1,10 +1,12 @@
-# Status (2026-12-13 18:16)
+# Status (2026-12-13 18:55)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- `redesign` stage 2, global keys and the palette: worker, from 18:16 (`briefs/redesign-keys.md`).
+- `redesign` stage 3, answering in place: worker, from 18:55 (`briefs/redesign-answer.md`).
+- `redesign` stage 4, start as an overlay: worker, from 18:55 (`briefs/redesign-start.md`).
+- `redesign` stage 5, notices and queue in a drawer: worker, from 18:55 (`briefs/redesign-drawer.md`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked; 40–42 landed, 41 and 42 not deployed (`plans/polish.md`).
 
@@ -18,7 +20,7 @@
 
 ## Milestones
 
-- `redesign` one integrated TUI: active; stage 2 running, then 3–5 in parallel, then 6 (`plans/redesign.md`)
+- `redesign` one integrated TUI: active; stages 1–2 landed, 3–5 running, then 6 (`plans/redesign.md`)
 - `locks` one lock for the whole machine: active; its exit is met, the week's count is left (`plans/locks.md`)
 - `land` the same landing steps in every repo: active; only ky-legal's `scripts/up` run is left, after 01:18 on 12-12 (`plans/land.md`)
 - `polish` the app, TUI, notifications and usage window from use: active; items 1–42 done, the list empty until your next ones (`plans/polish.md`)

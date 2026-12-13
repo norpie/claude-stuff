@@ -36,10 +36,10 @@ Order and files from `docs/tui-design.md` § Stages 2–6: stage 2 alone, then 3
      style sheet (colours, borders, spacing, headings), the `lockview` slot
    - [x] a prototype the user runs with one command on fake data, plus text renders at 80 and 160 columns
    - [x] the user's look (18:16, "looks good, go ahead")
-2. **Global keys and the palette** (in progress). Brief `briefs/redesign-keys.md`. A key layer with global, view and element scopes; the palette.
-3. **Answering in place.** The open question's options in the transcript take the keys; the modal goes.
-4. **Starting a session as an overlay.**
-5. **Notices and the queue as overlays.**
+2. **Global keys and the palette** (done 18:53). Brief `briefs/done/redesign-keys.md`. A key layer with global, view and element scopes; the palette.
+3. **Answering in place** (in progress). Brief `briefs/redesign-answer.md`. The open question's options in the transcript take the keys; the modal goes.
+4. **Starting a session as an overlay** (in progress). Brief `briefs/redesign-start.md`.
+5. **Notices and the queue as overlays** (in progress; its Review card after 3). Brief `briefs/redesign-drawer.md`.
 6. **One look.** The style sheet applied to every view.
 
 ## Left open
@@ -54,3 +54,10 @@ Order and files from `docs/tui-design.md` § Stages 2–6: stage 2 alone, then 3
   doesn't fire inside a reactive block. Proposed order: 2, then 3–5 in parallel (5's Review tab after 3), then 6.
   Waits on the user's look.
 - 2026-12-13 18:16 The user looked at the prototype: "looks good, go ahead". Stage 2 started.
+- 2026-12-13 18:53 Stage 2 landed (14a52d4): `keys.rs` (scopes: element or overlay, session at home, global; alt
+  forms in text fields), `overlay.rs`, a palette built per open, help as a Keys view from the key table, a Locks
+  placeholder (`K`). 1387/1387. Seen by eye without sessions; session keys by tests only. `i` on the list no
+  longer opens the inbox (`A` does); git's `q` goes back a level. Possible older bug: going back to a session
+  shown earlier leaves the other's transcript up about 30 s (repro in the brief; unchecked on main). The first
+  land was refused by an orphaned `tmux-autoreload` from the worker's tmux test (second time today); later briefs
+  say to run tmux with `-f /dev/null` on an own `-L` socket. Stages 3, 4 and 5 started.
