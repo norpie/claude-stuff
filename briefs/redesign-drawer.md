@@ -147,3 +147,10 @@ code; I review each diff, run the renders and keep the notes.
   expected), one git test timed out under load. Seen as text renders only. Left for step 2: titles are clipped
   at the drawer's edge without an ellipsis (cut them with `ui::cell` to the inner width); the old queue view
   shows a second footer.
+- 19:47 Step 2 (3d3d112): Review as one list (Unseen, Open, Earlier), items open in place, links by Enter,
+  s/b/d/a/n on the selected row's item, the answer form below the list (Esc leaves it and closes the item),
+  the cursor kept on its row by key, `fit`/`fit_facts` cut every pane's text with `…`. 537/538; the one
+  failure is `answers.rs`'s "0 open questions" (stage 3's). `sending…` and `Refused:` are unit-tested on
+  `build_rows` only (a refusal can't be provoked on the test hub). Seen as text renders only. Open: right
+  after a mark moves an item one frame can show an old row's content at a changed index, then it settles
+  (not looked into; the test waits 300 ms).
