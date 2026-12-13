@@ -463,6 +463,8 @@ pub struct Queue {
     forms: Arc<Mutex<HashMap<(String, String), AnswerForm>>>,
     /// What keeps the selection on its row when rows come and go.
     cursor: Arc<Mutex<Cursor>>,
+    /// The list's width, which the wrapping of an open item's lines, and so the rows, follow.
+    width: Signal<u16>,
     opened_sent: Arc<Mutex<Option<u64>>>,
     starter: Arc<Mutex<Option<Starter>>>,
 }
@@ -481,6 +483,7 @@ impl Queue {
             want_card: Arc::new(Mutex::new(false)),
             forms: Arc::new(Mutex::new(HashMap::new())),
             cursor: Arc::new(Mutex::new(Cursor::default())),
+            width: state(56),
             opened_sent: Arc::new(Mutex::new(None)),
             starter: Arc::new(Mutex::new(None)),
         }
@@ -527,7 +530,7 @@ impl Queue {
             return;
         };
         self.open_item(&it);
-        let rows = untracked(|| self.rows_now(56));
+        let rows = untracked(|| self.rows_now(usize::from(self.width.get())));
         let at = rows
             .iter()
             .position(|r| r.key.item.as_ref() == Some(&id) && r.key.part == Part::Title);
@@ -585,7 +588,7 @@ impl Queue {
     /// The item of the row the cursor is on.
     fn selected_item(&self) -> Option<ItemView> {
         untracked(|| {
-            let rows = self.rows_now(56);
+            let rows = self.rows_now(usize::from(self.width.get()));
             let id = rows.get(self.selected.get())?.key.item.clone()?;
             self.find(&id)
         })
@@ -738,7 +741,7 @@ impl Queue {
     /// The review list with a decision's answer card, or the empty line.
     pub fn pane(&self) -> View {
         let this = self.clone();
-        let width = state(56u16);
+        let width = self.width;
         let rows = derived({
             let this = this.clone();
             move || {
