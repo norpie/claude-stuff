@@ -776,6 +776,23 @@ async fn a_message_from_an_agent_is_a_card_closed_to_its_header() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_row_arriving_while_scrolled_up_says_new_below_until_the_end_is_joined() {
+    let (hub, _dir, mut h) = board_with_session_at(120).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "the board is fixed", true).await;
+    h.type_text("g");
+    wait_for(&mut h, "line 1/", true).await;
+    assert!(!h.screen().contains("new below"), "{}", h.screen());
+    hub.say("s1", "u9", None, "assistant", "a later reply")
+        .await;
+    wait_for(&mut h, "new below · G", true).await;
+    h.type_text("G");
+    wait_for(&mut h, "new below", false).await;
+    wait_for(&mut h, "a later reply", true).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn enter_on_an_agent_call_opens_that_agents_conversation() {
     let (hub, _dir, mut h) = board_with_session_at(120).await;
     hub.events(

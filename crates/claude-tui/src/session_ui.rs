@@ -146,6 +146,8 @@ pub struct Session {
     /// The pane's scroll offset, as its last scroll event said, and whether it is at the end.
     offset: Signal<usize>,
     following: Signal<bool>,
+    /// Items arrived at the end while the view was scrolled up.
+    new_below: Signal<bool>,
     /// What the pane was last fed with, to start a fresh one on another conversation.
     fed: Arc<Mutex<Option<Fed>>>,
     /// Bumped after each change to the pane, so the footer redraws.
@@ -184,6 +186,7 @@ impl Session {
             selected: state(None),
             offset: state(0),
             following: state(true),
+            new_below: state(false),
             prompt: PromptBox::new(sessions.clone(), links.clone(), doc),
             toasts,
             confirm: state(None),
@@ -218,6 +221,12 @@ impl Session {
         };
         let fed = session.clone();
         effect(move || fed.feed());
+        let caught_up = session.clone();
+        effect(move || {
+            if caught_up.following.get() {
+                caught_up.new_below.set(false);
+            }
+        });
         let drafts = session.clone();
         effect(move || {
             let open = drafts.open.get();
@@ -450,7 +459,7 @@ impl Session {
         });
         let height = usize::from(height).max(1);
         let (offset, following) = untracked(|| (self.offset.get(), self.following.get()));
-        let (rows, selected, place, fresh, leave) = {
+        let (rows, selected, place, fresh, leave, arrived) = {
             let mut pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
             let mut fed = self.fed.lock().unwrap_or_else(|e| e.into_inner());
             let now = (target.clone(), agent.clone());
@@ -466,7 +475,13 @@ impl Session {
             };
             let before = (!following).then(|| pane.anchor_at(offset)).flatten();
             pane.set_width(usize::from(width));
+            let last = pane.last_item_id().map(str::to_string);
+            let count = pane.item_count();
             pane.set_items(items.unwrap_or_default(), following, offset);
+            let arrived = !fresh
+                && !following
+                && pane.last_item_id() != last.as_deref()
+                && pane.item_count() > count;
             pane.set_at_start(older == Older::Start);
             let mut place = Place::Keep(before);
             let mut leave = false;
@@ -490,11 +505,15 @@ impl Session {
                 place,
                 fresh,
                 leave,
+                arrived,
             )
         };
         if fresh {
             self.offset.set(0);
             self.following.set(true);
+            self.new_below.set(false);
+        } else if arrived {
+            self.new_below.set(true);
         }
         if leave {
             self.following.set(false);
@@ -1161,6 +1180,9 @@ impl Session {
         let mut facts = vec![Fact::new(place)];
         if queued > 0 {
             facts.push(Fact::new(format!("{queued} queued")));
+        }
+        if self.new_below.get() {
+            facts.push(Fact::new("new below · G".to_string()).tone(LabelTone::Accent));
         }
         facts.push(Fact::new(self.older_text()));
         facts

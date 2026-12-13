@@ -170,6 +170,8 @@ pub struct Pane {
     /// Where the selected item was in the list, for when it disappears.
     selected_at: usize,
     at_start: bool,
+    last_item: Option<String>,
+    item_count: usize,
     versions: u64,
 }
 
@@ -188,6 +190,8 @@ impl Pane {
             selected: None,
             selected_at: 0,
             at_start: false,
+            last_item: None,
+            item_count: 0,
             versions: 0,
         }
     }
@@ -229,6 +233,8 @@ impl Pane {
             (None, _) => true,
             _ => false,
         };
+        self.last_item = items.last().map(|i| i.id().to_string());
+        self.item_count = items.len();
         let text_width = self.width - GUTTER;
         let mut old: HashMap<String, Entry> = std::mem::take(&mut self.entries)
             .into_iter()
@@ -399,6 +405,15 @@ impl Pane {
                 spin_at: spin_of(e),
             })
             .collect()
+    }
+
+    /// The id of the last item fed, which a run of tool calls hides in its entry.
+    pub fn last_item_id(&self) -> Option<&str> {
+        self.last_item.as_deref()
+    }
+
+    pub fn item_count(&self) -> usize {
+        self.item_count
     }
 
     pub fn selected_id(&self) -> Option<&str> {
@@ -651,6 +666,15 @@ mod tests {
             status: "completed".into(),
             text: None,
         }
+    }
+
+    #[test]
+    fn the_last_item_is_the_last_one_fed_even_inside_a_run() {
+        let mut p = Pane::new(TimeZone::UTC);
+        assert_eq!(p.last_item_id(), None);
+        p.set_items(vec![note("a", 1), tool("t1"), tool("t2")], true, 0);
+        assert_eq!(p.last_item_id(), Some("t2"));
+        assert_eq!(p.item_count(), 3);
     }
 
     #[test]
