@@ -8,7 +8,7 @@ same time: stage 5 (`usage_ui.rs`, `usage_text.rs`) and stage 7 (`crates/claude-
 
 ## Where it stands
 
-14:30: tuidom already draws images (no tuidom change needed, see Findings). Steps 1–4 specced below; step 1 next.
+tuidom already draws images (no tuidom change needed, see Findings). Step 1 done (`e5d68e4`, 14:40); step 2 next.
 
 ## The symptom
 
@@ -113,6 +113,11 @@ Design (decided here; the coder follows it):
    Ctrl-V with `CLAUDE_TUI_CLIPBOARD_IMAGE` set to a script printing a PNG attaches it; a 6 MB file and a fifth
    image are refused with their reasons; a note to an agent with an image isn't sent. Check: lint and the
    full `cargo nextest run --workspace`.
+
+Notes on step 1 (`e5d68e4`): 12 unit tests pass, lint clean. Departures accepted: `attachment(bytes)` has no
+label, `attachment_chip` builds the strip's chip, `marker_path` parses `[Image:]` lines, `State::Unavailable` for a
+hub without the feature, `sha2` used for the open file's name. Review: `percent_decode` slices the `str` at byte
+offsets, which panics on `%` followed by a multibyte char; fixed in step 2.
 
 Who builds: a `coder`, resumed for each step, since each step writes code; I review each diff and run the
 checks.
