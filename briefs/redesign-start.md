@@ -9,7 +9,14 @@ there few and separate.
 
 ## Where it stands
 
-Not started. Stage 2 landed the overlay state (`overlay.rs`), which opens today's start screen until now.
+Spec written (18:56); step 1 next, with a coder. Stage 2 landed the overlay state (`overlay.rs`), which opens
+today's start screen until now.
+
+Decision (mine, for the lead to overrule): the modal closes on a start, as the design says, so the progress steps
+and worded reasons that parity stage 4 put on the start screen stay in the modal's starts tail, seen by opening
+it again with `n`; the list row gives the state word and a failure still toasts its worded reason. Watched starts
+are now followed with the modal closed, which also opens the session End + new starts once it is ready (it
+didn't before, since the screen was closed).
 
 ## The task
 
@@ -30,5 +37,59 @@ tests: start tmux with `-f /dev/null` on your own `-L` socket and kill that serv
 is left with its directory in your worktree (it blocks the landing).
 
 ## Steps
+
+Paths are under `crates/claude-tui/`. Test command for a step: `workflow-lock --build nix develop -c cargo nextest
+run -p claude-tui --test <name>`; lint as in `AGENTS.md` before each commit.
+
+1. **The start screen becomes the New session modal** (`src/start_ui.rs`, `src/overlay.rs`, `src/ui.rs`,
+   `tests/starts.rs`, `tests/board.rs` only for the start test below).
+   - `Starter::view()` returns a tuidom `Modal` (`open: self.open`, `title: "New session"`, `dismissible: false`,
+     width `76.min(screen width - 4)`, `max_height` 24; the width can come from `use_document()`'s size or a fixed
+     76 if no width is to hand, say which). Inside: one box with an `on_key_press` that takes plain Esc
+     (`prevent_default` + `stop_propagation`; the Modal's card stops Esc itself, so keys.rs never sees it): with
+     the New folder step showing, back to the folders; otherwise `back()`. Under it: a muted step line (`pick a
+     machine`, `<machine> · pick a folder root`, `<machine> · folders`, `<machine> · start here`, `<machine> · new
+     folder in <place>`), the head lines, the step's content in a box of fixed height (about 12 rows), the starts
+     tail (cut to 6 lines), and a hint row (KeyHints in a row, no StatusBar) with `esc back`.
+   - Each step that takes focus is its own `#[component]` (on_mount doesn't fire inside a reactive `{ fn() }`
+     block), chosen with `if` arms as in `examples/redesign/overlays.rs` `StartBody`, or keep today's `match` if
+     the tests show focus lands; say which.
+   - New folder is a step inside the modal (the second `Modal` and `dialog_style` go): a `TextInput` (`Folder
+     name`), the wrapped error, the `Making the folder…` note; Enter makes it (the Modal's `on_submit`), Esc goes
+     back to the folders. Keep `naming` as the flag, so `modal_open()` and keys.rs's early return still hold.
+   - `back()`: Form → Browse; Browse → Root when the hub has more than one root, else Hub when more than one hub
+     is connected, else close; Root → Hub when more than one hub, else close; Hub → close. `q` in `key()` does
+     the same as Esc. Closing is `hide()`, which keeps the watched starts.
+   - Watched starts are followed while the modal is closed: move the ready/failed part of `drive` (today
+     `open_ready`, gated on `open`) into its own effect over every hub in `watched`, so a ready start opens its
+     session (`session.show`) and a failed one toasts once, with the modal open or not. A ready start no longer
+     closes the modal. `reset()` no longer clears `watched` (drop the keep-and-restore in `begin_at`/`begin_in`);
+     `close()` goes (use `hide()`).
+   - `start_from_form`: on a sent start, bump a new `pub started: Signal<u64>` and hide the modal. A start not
+     sent keeps the modal open (send_start's toast stays as today).
+   - `overlay.rs`: in `Layers::new`'s effect, a close of `Overlay::Start` is always a close back (views stay);
+     a second effect on `starter.started` closes the views (`untracked`), so a start goes home where its
+     `starting` row is. Keep these lines apart from the drawer's.
+   - `ui.rs`: `screen_kind` treats `Overlay::Start` as `Overlay::None` (the view beneath shows); the `3 =>` arm
+     goes; `{ start_screen.get().expect(..).view() },` is mounted once beside `CommandPalette`.
+   - Remove what only the full screen used (`start_bar`, the `main_column`/`no_padding` imports if unused).
+   - Tests: `tests/starts.rs` follows the new behaviour (after Start the modal is gone and the list shows
+     `starting`; the hello test reopens with `n` to see the steps and the worded reason, which stay in the tail);
+     `tests/board.rs::a_start_that_failed_stays_on_the_board_with_its_word` waits for the modal to close instead
+     of pressing Esc twice. Check: `--test starts --test board --test keys --test queue` pass, lint passes.
+2. **Projects** (`src/projects_ui.rs`, `tests/starts.rs`). `n` on a project, or in its past sessions, opens the
+   modal at that folder on the form over the projects view (projects stays open beneath; drop
+   `self.open.set(false)` there). A resume (Enter on a past session that isn't live) closes projects and sends
+   the start without opening the modal; its row shows `starting` and the session opens when ready. Check: the
+   resume and `m` tests in `starts.rs` pass with the row instead of the old screen.
+3. **Every way in and out** (`tests/starts.rs`). New tests: `n` at home opens it over the list, Esc steps back
+   then closes, and the home has the keys again (`j` moves the list); `n` over a full view (`U`) keeps the view
+   beneath and Esc returns to it; the palette's `New session` opens it; `n` on a project opens the form at its
+   folder, Esc to the folders, Esc again back to Projects; a start from over Projects lands home with the
+   `starting` row; with two roots, Esc from the folders goes to the roots (if the test hub can have two roots,
+   else say so). Check: the whole `claude-tui` suite passes.
+
+Who builds: a `coder` (steps 1 to 3 write code; the spec is fixed above), resumed per step; I review each diff,
+run the checks and look at it by eye in tmux.
 
 ## Findings
