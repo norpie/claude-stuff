@@ -7,7 +7,7 @@ where a changed word or hint breaks them (say which). Nothing runs at the same t
 
 ## Where it stands
 
-Steps 1–2 built (e0c6a5f, 850d1b8). Order changed: step 6's renders (without its rule asserts) come next, so steps 2–5 are
+Steps 1–3 built (e0c6a5f, 850d1b8, 8349ce2). Order changed: step 6's renders (without its rule asserts) come next, so steps 2–5 are
 judged on renders; the asserts follow step 5.
 
 ## The task
@@ -136,3 +136,11 @@ and look at them, and keep this brief. They write code across many files, so the
   Locks, Projects at 80: one header row, `esc back … ? keys  ctrl+p commands`. `tests/queue.rs` waits for
   `esc back` instead of the Locks title. The coder renamed Locks' title to `Locks`; the design says `Locks and
   landings` (palette too), so step 3 puts it back.
+- 21:20 Step 3 (8349ce2, renders f4dd888): `style::empty`, `empty_lines`, `failure`; session-key failures in
+  the session footer's left for 5 s (`Session::new` lost its toasts), hub removal failure in Hubs' header
+  facts, `No open questions` a footer note. Words changed in `board.rs`, `keys.rs`, `prompts.rs`, `images.rs`
+  (toast waits became screen waits) and side_ui's unit test. Untested: the hub removal failure and an image
+  open failure (no way to provoke either on the test hub). The start modal's `No hub is connected` / `H hubs`
+  stays two lines in its head, not centered. Git told refusals from messages by their first words; step 4
+  makes the callers say which. Still a toast: a start `Not sent` (machine offline), which the design lists as
+  an action's failure; left as is (the modal has closed by then? not checked).
