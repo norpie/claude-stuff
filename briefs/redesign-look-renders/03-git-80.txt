@@ -1,11 +1,11 @@
 
-  Git · main · /tmp/nix-shell.x5ezQM/alphahdrSEM
+  Git · main · /tmp/nix-shell.gMiBAT/alphaPSFgUy
 
     Log    Changes
    Graph  │ Commit    │ Subject                            │ Author     │ Age
   ────────────────────────────────────────────────────────────────────────────
-  ┃●      │ 352a5ea0  │ (main) second commit               │ Ann        │ now
-   ●      │ 93a0e492  │ first commit                       │ Ann        │ now
+  ┃●      │ 48ade4ba  │ (main) second commit               │ Ann        │ now
+   ●      │ c48d9d5c  │ first commit                       │ Ann        │ now
 
 
 

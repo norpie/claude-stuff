@@ -2,20 +2,20 @@
   claude-tui
   2 sessions · 0 ended             You  01:00
   testbox connected                pick something
-  127.0.0.1:45597
+  127.0.0.1:44861
 
   Needs you                        Here is a short answer.
   2 to review              R
   3 noti
            Type a command                                        esc
-   ▾ pos
-     ● m   Suggested                                                 █
-   ▾ alp  ┃New session                                             n █
-  ┃  ● m   Review queue (2 unseen)                                 R █
+   ▾ alp
+  ┃  ● m   Suggested                                                 █
+   ▾ pos  ┃New session                                             n █
+     ● m   Review queue (2 unseen)                                 R █
                                                                      ░
            Sessions                                                  ░
+           alphaPSFgUy › main                                        ░
            poster › main                                             ░
-           alphahdrSEM › main                                        ░
                                                                      ░
            This session                                              ░
            Write a message                                         i ░

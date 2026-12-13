@@ -2,14 +2,14 @@
   claude-tui          Inbox
   2 sessions · 0 end    Questions 1    Review 2    Notifications 4
   testbox connected   ┃Colour: Which colour?
-  127.0.0.1:45597     ┃  alphahdrSEM › main · testbox · now
+  127.0.0.1:44861     ┃  alphaPSFgUy › main · testbox · now
 
   Needs you
   1 open question
   2 to review
   4 notifications
 
-   ▾ alphahdrSEM  1
+   ▾ alphaPSFgUy  1
   ┃  ● main
        1 question
    ▾ poster  1

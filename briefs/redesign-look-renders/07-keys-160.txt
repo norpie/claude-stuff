@@ -20,8 +20,8 @@
   j  k  g  G      move in a list, table or tree                alt+key                 any global or session key while typing                                █
   ctrl+d  ctrl+u  half a page down, up                         ctrl+p                  the palette                                                           █
   enter  space    open, toggle                                 esc                     insert to normal mode, then out of the box                            █
-  v               the selected item's images                   enter                   send                                                                  █
-  esc  backspace  from the transcript or agents to the list    alt+enter  shift+enter  a new line                                                            █
+  esc  backspace  from the transcript or agents to the list    enter                   send                                                                  █
+                                                               alt+enter  shift+enter  a new line                                                            █
                                                                /                       the command menu: up down, enter completes, esc closes                █
                                                                ctrl+v                  paste an image                                                        █
                                                                                                                                                              █

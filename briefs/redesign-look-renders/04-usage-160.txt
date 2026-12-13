@@ -28,7 +28,7 @@
    25%                                                                    ●················░░░░░░░░░░░░░░░░
 
      0
-          Fri                   Sat                  Sun                   Mon                  Tue                   Wed                  Thu
+          Fri                  Sat                   Sun                   Mon                  Tue                   Wed                  Thu
      /h
 
   Projects
@@ -40,6 +40,6 @@
   Sessions by share of the week
    Project      │ Name           │ Machine  │ Own     │ Total   │ Fable
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ┃alphamnTD0S  │                │ testbox  │ 3.2%    │ 3.7%    │ 1.6%
+  ┃alphaGZ8HqD  │                │ testbox  │ 3.2%    │ 3.7%    │ 1.6%
 
   esc back                                                                                        j k scroll  [ ] window  h l readout  ? keys  ctrl+p commands

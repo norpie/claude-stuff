@@ -3,7 +3,7 @@
 
    Machine      │ Status                   │ Addresses              │ Device
   ────────────────────────────────────────────────────────────────────────────
-  ┃testbox      │ connected via 127.0.0.1… │ 127.0.0.1:45597        │ 9d82d0cf
+  ┃testbox      │ connected via 127.0.0.1… │ 127.0.0.1:44861        │ 38293a2a
 
 
 
