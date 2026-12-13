@@ -1,0 +1,49 @@
+# Plan: `redesign`, one integrated TUI (2026-12-13)
+
+PLAN.md's `redesign`: the TUI reworked so it feels like one tool rather than separate screens, with overlays
+over the board and session, keys that work from anywhere, and one look throughout.
+
+## Where it starts
+
+The TUI after `parity` (cb4371d): 31 modules, about 25,800 lines, drawn with tuidom (pinned rev 1331f6e, which
+has `modal`, `drawer`, `command_palette` and `confirm_dialog` components and a `docs/look-and-feel.md`). Starting
+a session, notices, the queue, git, usage, projects and hubs are full screens; most keys act only on the focused
+element; an open question is answered in a modal opened with Enter or `a` on its row.
+
+## Decisions
+
+1. **The exit (the user, 12-13, in PLAN.md).** The user has worked through the reworked TUI for a day and calls it
+   done.
+2. **Overlays (the user, 12-13).** Starting a session, the notices and the queue open over the board or session.
+   Git, usage, projects, hubs and help stay full views, reached the same way as everything else.
+3. **Answering (the user, 12-13).** An open question is answered in place, as in Claude Code and the phone app:
+   its options take the keys as soon as it is the open question, with no Enter or `a` and no modal.
+4. **Keys (the user, 12-13).** A command palette lists every action and view. Direct keys stay, and more of them
+   are global instead of working only on the focused element.
+5. **Look point (the user, 12-13).** Stage 1 ends with a live prototype the user runs in their own terminal on
+   fake data, with text renders of each view. Nothing after stage 1 is built until the user has looked.
+6. **`lockview` (the user, 12-13).** The design reserves a place for the locks and landings view; `lockview`
+   fills it later in both clients.
+7. **No protocol changes** (the lead's default): the redesign reads what the hub already sends.
+
+## Stages
+
+Stages 2–6 are drafted; their order, files and split are settled from stage 1's study and the user's look.
+
+1. **Design study and prototype** (look point). Brief `briefs/redesign-study.md`.
+   - [ ] survey: every view, flow and key today, with its scope (global, view, focused element)
+   - [ ] the design: layout, overlays, the global key map, the palette's contents, answering in place, the
+     style sheet (colours, borders, spacing, headings), the `lockview` slot
+   - [ ] a prototype the user runs with one command on fake data, plus text renders at 80 and 160 columns
+   - [ ] the user's look
+2. **Global keys and the palette.** A key layer with global, view and element scopes; the palette.
+3. **Answering in place.** The open question's options in the transcript take the keys; the modal goes.
+4. **Starting a session as an overlay.**
+5. **Notices and the queue as overlays.**
+6. **One look.** The style sheet applied to every view.
+
+## Left open
+
+## Log
+
+- 2026-12-13 16:43 Planned after `parity` closed; the user's decisions 2–6 from four questions. Stage 1 started.
