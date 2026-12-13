@@ -1,5 +1,5 @@
 
-  Keys
+  Keys · every key, by scope
 
   Global                                                                 The shown session (home)                                                            █
   ctrl+p  :  the palette (ctrl+p also while typing)                      i               write in the prompt                                                 █

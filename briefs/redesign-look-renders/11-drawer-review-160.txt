@@ -2,16 +2,16 @@
   claude-tui                                                                                          Inbox
   2 sessions · 0 ended             You  01:00                                                           Questions 0    Review 2    Notifications 3
   testbox connected                pick something                                                      Unseen
-  127.0.0.1:35537                                                                                     ┃● Build is red
+  127.0.0.1:45069                                                                                     ┃● Build is red
                                                                                                          problem · poster · testbox · now
   Needs you                        Here is a short answer.                                             ● Which way?
   2 to review              R                                                                             decision · poster · testbox · now
   3 notifications          N
                                    You  01:00
-   ▾ alphadhp3yR  1                and another thing
-  ┃  ● main
-   ▾ poster  1
-     ● main                     ┃  Colour
+   ▾ poster  1                     and another thing
+     ● main
+   ▾ alpha07V4xR  1
+  ┃  ● main                     ┃  Colour
                                 ┃  Which colour?
                                 ┃  • Red — warm
                                 ┃  • Blue

@@ -1,6 +1,6 @@
 
-  Hubs
-  no hubs paired
+  Hubs · no hubs paired
+
 
 
 
@@ -23,7 +23,7 @@
                                                ┃  not a code
                                                not a claude-hub pairing code: not a claude-hub pairing payload
                                                Device name
-                                                  tui@jupiter:.tmpWONg6a
+                                                  tui@jupiter:.tmpBTVUDT
 
 
 
@@ -42,4 +42,4 @@
 
 
 
-                                                                                                              p pair  x remove  r reconnect  esc board  ? keys
+  esc back                                                                                              p pair  x remove  r reconnect  ? keys  ctrl+p commands

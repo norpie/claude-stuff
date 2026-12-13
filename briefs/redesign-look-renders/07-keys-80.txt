@@ -1,5 +1,5 @@
 
-  Keys
+  Keys · every key, by scope
 
   Global                                                                     █
   ctrl+p  :  the palette (ctrl+p also while typing)                          █

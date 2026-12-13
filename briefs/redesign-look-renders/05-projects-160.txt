@@ -1,6 +1,5 @@
 
-  Projects
-  0 projects
+  Projects · 0 projects
 
 
 
@@ -42,4 +41,5 @@
 
 
 
-                                                                                                          enter past sessions  n new session  esc back  ? keys
+
+  esc back                                                                                         enter past sessions  n new session  ? keys  ctrl+p commands

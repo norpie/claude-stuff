@@ -1,12 +1,12 @@
 
-  Git
-  main · /tmp/nix-shell.wHPiVF/alphaxUvNkD
+  Git · main · /tmp/nix-shell.lByVIr/alphacbZi0p
 
     Log    Changes
    Graph  │ Commit    │ Subject                            │ Author     │ Age
   ────────────────────────────────────────────────────────────────────────────
-  ┃●      │ 5d5a1c1e  │ (main) second commit               │ Ann        │ now
-   ●      │ 59ce1739  │ first commit                       │ Ann        │ now
+  ┃●      │ 12536884  │ (main) second commit               │ Ann        │ now
+   ●      │ deccbcb2  │ first commit                       │ Ann        │ now
+
 
 
 
@@ -27,4 +27,4 @@
 
   ███████████████████████████████████████████████████████████████████████████░
 
-                            enter open  h l tab  r reload  esc session  ? keys
+  esc back              enter open  h l tab  r reload  ? keys  ctrl+p commands

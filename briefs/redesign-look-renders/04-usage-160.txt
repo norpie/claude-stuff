@@ -1,45 +1,45 @@
 
-  Usage
-  1 session with a share
+  Usage · 1 session with a share
 
-  testbox  Read just now                                                                                                                                     █
-  Weekly · all models                                                                                                                                        █
-                                   ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒┃▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒│                                                                   █
-  21.0% → 56.2%  resets in 3 d 21 h  even pace 44.6%                                                                                                         █
-  expected 56.2% at reset ± 17.6 · budget 15.3% a day                                                                                                        █
-  Weekly · Fable                                                                                                                                             █
-                                   ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒┃▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒│                                                                   █
-  21.0% → 56.2%  resets in 3 d 21 h  even pace 44.6%                                                                                                         █
-  expected 56.2% at reset ± 17.6 · budget 15.3% a day                                                                                                        █
-                                                                                                                                                             █
-  Forecast                                                                                                                                                   █
-  Now           0%/h                At this pace  stays under                                                                                                █
-  Expected      stays under         Headroom      43.8%                                                                                                      █
-  Elsewhere     20.8%               Method        profile, 4 wk                                                                                              █
-                                                                                                                                                             █
-  By model · Dec 10 – Dec 17                                                                                                                                 █
-  · Forecast                                                                                                                                                 █
-  100%                                                                                                                                                       █
-                                                                                                                                                             █
-   75%                                                                                                                                                      ░█
-                                                                                                                                          ░░░░░░░░░░░░░░░░░░░█
-                                                                                                                        ░░░░░░░░░░░░░░░░░░░░░░░··············█
-   50%                                                                                                 ░░░░░░░░░░░░░░··························░░░░░░░░░░░░░░█
-                                                                                     ░░░░░░··························░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░█
-   25%                                                                    ●················░░░░░░░░░░░░░░░░                                                  █
-                                                                                                                                                             █
-     0                                                                                                                                                       █
-           Fri                  Sat                   Sun                   Mon                  Tue                   Wed                  Thu              █
-     /h                                                                                                                                                      █
-                                                                                                                                                             █
-  Projects                                                                                                                                                   █
-  No usage in this window.                                                                                                                                   █
-                                                                                                                                                             █
-  Hubs                                                                                                                                                       █
-  testbox: shown, read just now                                                                                                                              █
-                                                                                                                                                             █
-  Sessions by share of the week                                                                                                                              █
-   Project      │ Name                                                                                                                                       █
-  ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────░
+  testbox  Read just now
+  Weekly · all models
+                                   ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒┃▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒│
+  21.0% → 56.2%  resets in 3 d 21 h  even pace 44.6%
+  expected 56.2% at reset ± 17.6 · budget 15.3% a day
+  Weekly · Fable
+                                   ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒┃▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒│
+  21.0% → 56.2%  resets in 3 d 21 h  even pace 44.6%
+  expected 56.2% at reset ± 17.6 · budget 15.3% a day
 
-                                                                                                        j k scroll  [ ] window  h l readout  esc board  ? keys
+  Forecast
+  Now           0%/h                At this pace  stays under
+  Expected      stays under         Headroom      43.8%
+  Elsewhere     20.8%               Method        profile, 4 wk
+
+  By model · Dec 10 – Dec 17
+  · Forecast
+  100%
+
+   75%                                                                                                                                                      ░░
+                                                                                                                                          ░░░░░░░░░░░░░░░░░░░░
+                                                                                                                        ░░░░░░░░░░░░░░░░░░░░░░░···············
+   50%                                                                                                 ░░░░░░░░░░░░░░··························░░░░░░░░░░░░░░░
+                                                                                     ░░░░░░··························░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+   25%                                                                    ●················░░░░░░░░░░░░░░░░
+
+     0
+           Fri                  Sat                   Sun                   Mon                  Tue                   Wed                  Thu
+     /h
+
+  Projects
+  No usage in this window.
+
+  Hubs
+  testbox: shown, read just now
+
+  Sessions by share of the week
+   Project      │ Name           │ Machine  │ Own     │ Total   │ Fable
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ┃alpha07V4xR  │                │ testbox  │ 3.2%    │ 3.7%    │ 1.6%
+
+  esc back                                                                                        j k scroll  [ ] window  h l readout  ? keys  ctrl+p commands

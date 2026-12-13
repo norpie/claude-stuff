@@ -1,6 +1,5 @@
 
-  Usage
-  1 session with a share
+  Usage · 1 session with a share
 
   testbox  Read just now                                                     █
   Weekly · all models                                                        █
@@ -16,8 +15,8 @@
   Now           0%/h                At this pace  stays under                █
   Expected      stays under         Headroom      43.8%                      █
   Elsewhere     20.8%               Method        profile, 4 wk              █
-                                                                             ░
-  By model · Dec 10 – Dec 17                                                 ░
+                                                                             █
+  By model · Dec 10 – Dec 17                                                 █
   · Forecast                                                                 ░
   100%                                                                       ░
                                                                              ░
@@ -26,5 +25,6 @@
                                                             ░░░░░░░░░░░······░
    50%                                              ░░░░░░░············░░░░░░░
                                             ░░·············░░░░░░░░░░░░░░░░░░░
+   25%                                ●·······░░░░░░░░                       ░
 
-                        j k scroll  [ ] window  h l readout  esc board  ? keys
+  esc back        j k scroll  [ ] window  h l readout  ? keys  ctrl+p commands

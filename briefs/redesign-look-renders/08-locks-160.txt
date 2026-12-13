@@ -1,5 +1,5 @@
 
-  Locks and landings
+  Locks · not tracked yet
 
 
 
@@ -42,4 +42,4 @@
 
 
 
-  esc back                                                                                                                                     ctrl+p commands
+  esc back                                                                                                                             ? keys  ctrl+p commands

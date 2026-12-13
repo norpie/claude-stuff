@@ -1,10 +1,9 @@
 
-  Hubs
-  1 hub
+  Hubs · 1 hub
 
    Machine      │ Status                                                                                                   │ Addresses              │ Device
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ┃testbox      │ connected via 127.0.0.1:35537                                                                            │ 127.0.0.1:35537        │ 2a39f64d
+  ┃testbox      │ connected via 127.0.0.1:45069                                                                            │ 127.0.0.1:45069        │ 00f95bf6
 
 
 
@@ -42,4 +41,5 @@
 
 
 
-                                                                                                              p pair  x remove  r reconnect  esc board  ? keys
+
+  esc back                                                                                              p pair  x remove  r reconnect  ? keys  ctrl+p commands
