@@ -16,6 +16,7 @@ pub mod overlay;
 pub mod palette;
 pub mod projects_ui;
 pub mod prompt_ui;
+pub mod question_ui;
 pub mod queue_ui;
 pub mod render;
 pub mod requests;

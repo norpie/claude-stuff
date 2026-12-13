@@ -44,7 +44,7 @@ pub enum Step {
 }
 
 /// The answers being given to one card, and where the user is in it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct AnswerForm {
     questions: Vec<Question>,
     picks: Vec<Pick>,
