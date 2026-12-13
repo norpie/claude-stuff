@@ -26,8 +26,8 @@ use tuidom_components::{
     TextInput, TextInputProps, Tree, TreeNode, TreeProps, VimMode, accent_bar,
 };
 use tuidom_ui::{
-    Callback, NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount,
-    state, untracked, view,
+    Callback, NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_cleanup,
+    on_mount, state, untracked, view,
 };
 
 use crate::agents_ui;
@@ -35,9 +35,10 @@ use crate::answer::AnswerForm;
 use crate::board::HubStatus;
 use crate::footer::{Hint, first_fact_width, fit_ranked, with_priority};
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
+use crate::images::{self, ImageSource, Mode, State as ImageState};
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
-use crate::render::sent_text;
+use crate::render::{RowImage, item_images, sent_text};
 use crate::requests::Reply;
 use crate::running_ui::{Line, heading as running_heading, running_lines, scheduled_lines, strip};
 use crate::sessions::{Head, TreeRow};
@@ -177,6 +178,9 @@ pub struct Session {
     /// What the confirmation dialog asks; it is shown while `confirm_open`.
     confirm: Signal<Option<Confirm>>,
     confirm_open: Signal<bool>,
+    /// Whether images show inline or as chips, from what the terminal supports.
+    mode: Signal<Mode>,
+    images: Arc<Mutex<images::Cache>>,
 }
 
 impl Session {
@@ -188,6 +192,7 @@ impl Session {
         doc: Option<Document>,
         toasts: Toasts,
     ) -> Session {
+        let initial_mode = image_mode(doc.as_ref().and_then(|d| d.terminal()).as_ref());
         let session = Session {
             pane: Arc::new(Mutex::new(PaneModel::new((*tz).clone()))),
             rows: state(Vec::new()),
@@ -196,10 +201,12 @@ impl Session {
             following: state(true),
             starter: Arc::new(OnceLock::new()),
             new_below: state(false),
-            prompt: PromptBox::new(sessions.clone(), links.clone(), doc),
+            prompt: PromptBox::new(sessions.clone(), links.clone(), doc.clone()),
             toasts,
             confirm: state(None),
             confirm_open: state(false),
+            mode: state(initial_mode),
+            images: Arc::new(Mutex::new(images::Cache::default())),
             sessions,
             board,
             links,
@@ -229,6 +236,18 @@ impl Session {
             pending_select: Arc::new(Mutex::new(None)),
             pending_answer: Arc::new(Mutex::new(false)),
         };
+        if let Some(doc) = doc {
+            let mode = session.mode;
+            let handle = doc.on_terminal_info(move |ev| mode.set(image_mode(Some(&ev.info))));
+            on_cleanup(move || {
+                doc.remove_listener(handle);
+            });
+        }
+        let moded = session.clone();
+        effect(move || {
+            let mode = moded.mode.get();
+            untracked(|| moded.apply_mode(mode));
+        });
         let fed = session.clone();
         effect(move || fed.feed());
         let caught_up = session.clone();
@@ -476,6 +495,7 @@ impl Session {
             let fresh = fed.as_ref() != Some(&now);
             if fresh {
                 *pane = PaneModel::new((*self.tz).clone());
+                pane.set_image_mode(untracked(|| self.mode.get()));
                 *fed = Some(now);
             }
             let (offset, following) = if fresh {
@@ -543,6 +563,54 @@ impl Session {
             );
         if answer {
             self.open_panel();
+        }
+    }
+
+    /// Lays the pane out for `mode`, keeping the place the view was at.
+    fn apply_mode(&self, mode: Mode) {
+        let (offset, following) = (self.offset.get(), self.following.get());
+        let (rows, place) = {
+            let mut pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
+            let anchor = (!following).then(|| pane.anchor_at(offset)).flatten();
+            pane.set_image_mode(mode);
+            (pane.rows(), Place::Keep(anchor))
+        };
+        self.rows.set(rows);
+        self.keep_place(place);
+        self.repaint();
+    }
+
+    /// What image slots need: the open conversation and a way to ask its hub.
+    fn image_ctx(&self) -> Option<ImageCtx> {
+        let target = untracked(|| self.open.get())?;
+        Some(ImageCtx {
+            sessions: self.sessions.clone(),
+            links: self.links.clone(),
+            toasts: self.toasts,
+            hub: target.hub_id,
+            session_id: target.session_id,
+            agent: untracked(|| self.agent.get()),
+            cache: self.images.clone(),
+        })
+    }
+
+    /// `v`: opens the images of the selected item, asking for those not fetched yet.
+    fn open_images(&self) {
+        let Some(ctx) = self.image_ctx() else {
+            return;
+        };
+        let item = {
+            let pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
+            pane.selected_item().cloned()
+        };
+        let slots = item.as_ref().map(item_images).unwrap_or_default();
+        if slots.is_empty() {
+            self.toasts.info("No images in this item");
+            return;
+        }
+        let id = item.map(|i| i.id().to_string()).unwrap_or_default();
+        for (source, _) in slots {
+            ctx.open(&source, &id);
         }
     }
 
@@ -1660,6 +1728,7 @@ impl Session {
             KeyCode::Enter | KeyCode::Char('a') if self.open_panel() => {}
             KeyCode::Enter if self.open_conversation() => {}
             KeyCode::Enter | KeyCode::Char(' ') => self.toggle_selected(),
+            KeyCode::Char('v') => self.open_images(),
             _ => {}
         }
     }
@@ -1781,6 +1850,7 @@ impl Session {
             let this = this.clone();
             derived(move || this.place_facts())
         };
+        let images_of = state(Some(self.clone()));
         let rows = self.rows;
         let following = self.following;
         let selected = self.selected;
@@ -2042,7 +2112,7 @@ impl Session {
                         on_size_change: move |ev| size.set((ev.width, ev.height)),
                         on_scroll: move |ev| answer_host.get().expect("the screen handle is set").on_scroll(ev.y),
                         each _, row in rows.get() key = format!("{}:{}", row.id, row.version) {
-                            { transcript_item(row.clone(), selected, focus, clicked) }
+                            { transcript_item(row.clone(), selected, focus, clicked, images_of.get().and_then(|s| s.image_ctx())) }
                         },
                     },
                     box {
@@ -2229,6 +2299,78 @@ fn transcript_item(
     selected: Signal<Option<String>>,
     focus: Signal<Pane>,
     clicked: Signal<Option<String>>,
+    ctx: Option<ImageCtx>,
+) -> View {
+    if row.images.is_empty() || ctx.is_none() {
+        return plain_item(row, selected, focus, clicked);
+    }
+    let id = row.id;
+    let click_id = id.clone();
+    let slots = row.images.as_slice();
+    let segs = segments(row.lines.len(), slots);
+    let blocks: Vec<Block> = slots
+        .iter()
+        .map(|slot| Block {
+            slot: slot.clone(),
+            item_id: id.clone(),
+            indent: block_indent(&row.lines[slot.at], slot),
+        })
+        .collect();
+    let blocks = state(blocks);
+    let ctx = state(ctx);
+    let spin = row.spin_at.is_some();
+    let (before, after) = match row.spin_at {
+        Some(at) => split_glyph(row.lines.first().map_or(&[][..], |l| l.as_slice()), at),
+        None => (Vec::new(), Vec::new()),
+    };
+    let before = state(before);
+    let after = state(after);
+    let lines = state(row.lines);
+    let style = derived(move || {
+        item_style(
+            selected.with(|s| s.as_deref() == Some(id.as_str())),
+            focus.get() == Pane::Transcript,
+        )
+    });
+    if spin {
+        let rest: Vec<Seg> = segs
+            .iter()
+            .filter(|s| **s != Seg::Line(0))
+            .cloned()
+            .collect();
+        return view! {
+            box {
+                style: style.get(),
+                on_click: move |_| clicked.set(Some(click_id.clone())),
+                box {
+                    style: spinner_line(),
+                    { dyn_spans(move || before.with(|b| b.clone())) },
+                    Spinner {},
+                    { dyn_spans(move || after.with(|a| a.clone())) },
+                },
+                each _, seg in rest.clone() key = seg.key() {
+                    { seg_view(seg.clone(), lines, blocks, ctx) }
+                },
+            }
+        };
+    }
+    view! {
+        box {
+            style: style.get(),
+            on_click: move |_| clicked.set(Some(click_id.clone())),
+            each _, seg in segs.clone() key = seg.key() {
+                { seg_view(seg.clone(), lines, blocks, ctx) }
+            },
+        }
+    }
+}
+
+/// An item with no images: a box per line.
+fn plain_item(
+    row: Row,
+    selected: Signal<Option<String>>,
+    focus: Signal<Pane>,
+    clicked: Signal<Option<String>>,
 ) -> View {
     let id = row.id;
     let click_id = id.clone();
@@ -2280,6 +2422,279 @@ fn transcript_item(
             },
         }
     }
+}
+
+/// A piece of an item: one line of text, or the `n`th image slot.
+#[derive(Clone, PartialEq)]
+enum Seg {
+    Line(usize),
+    Image(usize),
+}
+
+impl Seg {
+    fn key(&self) -> usize {
+        match self {
+            Seg::Line(i) => *i,
+            Seg::Image(n) => 100_000 + n,
+        }
+    }
+}
+
+/// An item's `count` lines with each slot's rows taken as one image block.
+fn segments(count: usize, slots: &[RowImage]) -> Vec<Seg> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < count {
+        match slots.iter().position(|s| s.at == i) {
+            Some(n) => {
+                out.push(Seg::Image(n));
+                i += slots[n].rows.max(1);
+            }
+            None => {
+                out.push(Seg::Line(i));
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+#[derive(Clone)]
+struct Block {
+    slot: RowImage,
+    item_id: String,
+    indent: usize,
+}
+
+/// The cells before an image: a prompt's card is inset by the item's indent; a call's row starts
+/// with its own indent, which is all the spaces before the (empty) text.
+fn block_indent(line: &[Span], slot: &RowImage) -> usize {
+    match slot.source {
+        ImageSource::Prompt { .. } => crate::render::INDENT,
+        ImageSource::Tool { .. } => line
+            .iter()
+            .take_while(|s| s.text.chars().all(|c| c == ' '))
+            .map(|s| s.text.chars().count())
+            .sum(),
+    }
+}
+
+fn seg_view(
+    seg: Seg,
+    lines: Signal<Arc<Vec<crate::render::Line>>>,
+    blocks: Signal<Vec<Block>>,
+    ctx: Signal<Option<ImageCtx>>,
+) -> View {
+    match seg {
+        Seg::Image(n) => {
+            let block = blocks.try_with(|b| b.get(n).cloned()).flatten();
+            let ctx = ctx.try_with(|c| c.clone()).flatten();
+            match (block, ctx) {
+                (Some(block), Some(ctx)) => image_block(ctx, block),
+                _ => view! { box { style: one_line() } },
+            }
+        }
+        Seg::Line(i) => view! {
+            box {
+                style: one_line(),
+                { dyn_spans(move || lines.with(|l| l[i].clone())) },
+            }
+        },
+    }
+}
+
+/// `Inline` unless the terminal draws images itself, or `CLAUDE_TUI_IMAGES` says otherwise.
+fn image_mode(info: Option<&tuidom::terminal::TerminalInfo>) -> Mode {
+    images::mode_for(info, std::env::var("CLAUDE_TUI_IMAGES").ok().as_deref())
+}
+
+/// What an image block needs to ask the hub for its image and to open it.
+#[derive(Clone)]
+struct ImageCtx {
+    sessions: SharedSessions,
+    links: Links,
+    toasts: Toasts,
+    hub: String,
+    session_id: String,
+    agent: Option<String>,
+    cache: Arc<Mutex<images::Cache>>,
+}
+
+impl ImageCtx {
+    fn want(&self, source: &ImageSource, item_id: &str) -> Want {
+        images::want(source, &self.session_id, self.agent.as_deref(), item_id)
+    }
+
+    /// Whether the hub can send this kind of image.
+    fn offered(&self, source: &ImageSource) -> bool {
+        let feature = match source {
+            ImageSource::Prompt { .. } => "image",
+            ImageSource::Tool { .. } => "tool_image",
+        };
+        self.sessions
+            .read(|s| s.features(&self.hub).iter().any(|f| f == feature))
+    }
+
+    fn state(&self, source: &ImageSource, want: &Want) -> ImageState {
+        if !self.offered(source) {
+            return ImageState::Unavailable;
+        }
+        let reply = self.sessions.read(|s| s.request(&self.hub, want).cloned());
+        let key = format!("{}\n{want:?}", self.hub);
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .state(&key, reply.as_ref())
+    }
+
+    /// Asks the hub for the image unless it was asked for and hasn't failed.
+    fn fetch(&self, source: &ImageSource, want: &Want, retry: bool) {
+        if !self.offered(source) {
+            return;
+        }
+        let asked = self.sessions.read(|s| s.request(&self.hub, want).cloned());
+        let due = match asked {
+            None => true,
+            Some(Reply::Failed(_)) => retry,
+            _ => false,
+        };
+        if !due {
+            return;
+        }
+        let msg = self
+            .sessions
+            .change(|s| (false, s.ask(&self.hub, want.clone(), hubs::now_ms(), None)));
+        if let Some(msg) = msg {
+            self.links.send(&self.hub, msg);
+        }
+    }
+
+    /// Opens the image in the viewer, or says why it can't.
+    fn open(&self, source: &ImageSource, item_id: &str) {
+        let want = self.want(source, item_id);
+        match self.state(source, &want) {
+            ImageState::Ready(d) => {
+                if let Err(e) = images::open(&d.bytes, &d.media_type) {
+                    self.toasts.info(&format!("Couldn't open the image: {e}"));
+                }
+            }
+            ImageState::Unavailable => self.toasts.info("This hub can't send images"),
+            ImageState::Failed(_) => {
+                self.fetch(source, &want, true);
+                self.toasts.info("Image not loaded yet");
+            }
+            ImageState::Loading => {
+                self.fetch(source, &want, true);
+                self.toasts.info("Image not loaded yet");
+            }
+        }
+    }
+}
+
+/// One image slot: the image where the terminal draws one and it has arrived, else a chip row
+/// (padded with blank rows to the slot's height). A click opens it in the viewer.
+fn image_block(ctx: ImageCtx, block: Block) -> View {
+    let Block {
+        slot,
+        item_id,
+        indent,
+    } = block;
+    let want = ctx.want(&slot.source, &item_id);
+    let card = matches!(slot.source, ImageSource::Prompt { .. });
+    let inline = slot.rows > 1;
+    let rows = slot.rows;
+    let sessions = ctx.sessions.clone();
+    let shown = {
+        let (ctx, source, want) = (ctx.clone(), slot.source.clone(), want.clone());
+        derived(move || {
+            sessions.revision().get();
+            ctx.state(&source, &want)
+        })
+    };
+    {
+        let (ctx, source, want) = (ctx.clone(), slot.source.clone(), want.clone());
+        effect(move || {
+            let _ = shown.get();
+            untracked(|| ctx.fetch(&source, &want, false));
+        });
+    }
+    let open = {
+        let (source, item_id) = (slot.source.clone(), item_id.clone());
+        move |ev: &mut tuidom::event::MouseEvent| {
+            ev.stop_propagation();
+            ctx.open(&source, &item_id);
+        }
+    };
+    let label = slot.label.clone();
+    let picture = derived(move || match shown.get() {
+        ImageState::Ready(d) if inline => Some(d.data.clone()),
+        _ => None,
+    });
+    let chip = derived(move || {
+        let mut line = vec![Span::plain(" ".repeat(indent))];
+        line.extend(images::chip_line(&label, &shown.get()));
+        line
+    });
+    view! {
+        box {
+            style: image_wrap(rows, card),
+            on_click: open,
+            match picture.get() {
+                Some(data) => { picture_view(data.clone(), rows, indent) },
+                None => { chip_view(chip) },
+            },
+        }
+    }
+}
+
+fn picture_view(data: Arc<tuidom::image::ImageData>, rows: usize, indent: usize) -> View {
+    view! {
+        box {
+            style: image_inset(indent),
+            image {
+                style: image_style(rows),
+                fit: tuidom::image::ImageFit::Contain,
+                source: data.clone(),
+            },
+        }
+    }
+}
+
+fn chip_view(chip: tuidom_ui::Derived<Vec<Span>>) -> View {
+    view! {
+        box {
+            style: one_line(),
+            { dyn_spans(move || chip.get()) },
+        }
+    }
+}
+
+fn image_wrap(rows: usize, card: bool) -> Style {
+    let mut style = Style::new();
+    style.flex_direction(FlexDirection::Column);
+    style.height(Length::Cells(rows as u16));
+    style.flex_shrink(0.0);
+    style.overflow(Overflow::Clip);
+    if card {
+        style.background(Color::var("--card"));
+    }
+    style
+}
+
+fn image_inset(indent: usize) -> Style {
+    let mut style = Style::new();
+    style.padding(EdgeInsets::new(0, 0, 0, indent as u16));
+    style.flex_grow(1.0);
+    style.min_height(Length::Cells(0));
+    style
+}
+
+fn image_style(rows: usize) -> Style {
+    let mut style = Style::new();
+    style.height(Length::Cells(rows as u16));
+    style.max_width(Length::Percent(100.0));
+    style.align_self(tuidom::style::AlignItems::FlexStart);
+    style
 }
 
 /// A line's spans around the one-cell glyph at `at`, which a `Spinner` takes the place of.

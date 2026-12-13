@@ -405,6 +405,7 @@ fn key_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("ctrl+d  ctrl+u", "half a page down or up"),
                 ("enter", "open the agent a row is from"),
                 ("space", "open or close a run, call or card"),
+                ("v", "open the selected item's images"),
                 ("enter  a", "answer an open question"),
                 (
                     "(answer) tab  j  k  space",

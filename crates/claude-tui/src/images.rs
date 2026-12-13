@@ -29,9 +29,10 @@ pub const MAX_IMAGES: usize = 4;
 pub const MAX_BYTES: usize = 5 * 1024 * 1024;
 
 /// How images are shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
     Inline,
+    #[default]
     Chip,
 }
 
@@ -223,14 +224,27 @@ pub struct Decoded {
 }
 
 /// How far an image has got.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub enum State {
+    #[default]
     Loading,
     /// The hub's `reason`, `no_answer`, `disconnected` or `can't decode`.
     Failed(String),
     Ready(Decoded),
     /// The hub can't serve images: the chip shows its label alone.
     Unavailable,
+}
+
+/// Two ready states are equal when they hold the same decoded image.
+impl PartialEq for State {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (State::Loading, State::Loading) | (State::Unavailable, State::Unavailable) => true,
+            (State::Failed(a), State::Failed(b)) => a == b,
+            (State::Ready(a), State::Ready(b)) => Arc::ptr_eq(&a.data, &b.data),
+            _ => false,
+        }
+    }
 }
 
 fn dim() -> SpanStyle {
