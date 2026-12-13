@@ -42,10 +42,9 @@ use crate::side_ui::Side;
 use crate::slash_menu::{items_for, query_of};
 use crate::start_ui::{self, Starter};
 use crate::style::{
-    self, RIGHT, WIDE, bold, card_fill, centered, faint, group, grow, item, lines, main_column,
-    no_padding, one_line, row, shell, side_column, transcript, wrapping,
+    self, RIGHT, WIDE, bold, card_fill, faint, group, grow, item, lines, main_column, no_padding,
+    one_line, row, shell, side_column, transcript, wrapping,
 };
-use crate::toasts::Toasts;
 use crate::transcript_pane::{Anchor, Pane as PaneModel, Row, opens};
 use crate::ui::{since, state_word};
 
@@ -178,7 +177,8 @@ pub struct Session {
     /// An item to select once the open conversation has it (from the inbox).
     pending_select: Arc<Mutex<Option<String>>>,
     pub prompt: PromptBox,
-    toasts: Toasts,
+    /// What the last key that failed (or found nothing) says in the footer, for a few seconds.
+    flash: Flash,
     /// What the confirmation dialog asks; it is shown while `confirm_open`.
     confirm: Signal<Option<Confirm>>,
     confirm_open: Signal<bool>,
@@ -194,7 +194,6 @@ impl Session {
         links: Links,
         tz: Arc<TimeZone>,
         doc: Option<Document>,
-        toasts: Toasts,
     ) -> Session {
         let initial_mode = image_mode(doc.as_ref().and_then(|d| d.terminal()).as_ref());
         let session = Session {
@@ -206,7 +205,7 @@ impl Session {
             starter: Arc::new(OnceLock::new()),
             new_below: state(false),
             prompt: PromptBox::new(sessions.clone(), links.clone(), doc.clone()),
-            toasts,
+            flash: state(None),
             confirm: state(None),
             confirm_open: state(false),
             mode: state(initial_mode),
@@ -433,7 +432,7 @@ impl Session {
             )
         });
         if !offered {
-            self.toasts.info("This hub is too old to watch sessions");
+            self.fail("This hub is too old to watch sessions");
             return;
         }
         let sent = self.links.send(
@@ -444,7 +443,7 @@ impl Session {
             },
         );
         if !sent {
-            self.toasts.info("The hub isn't connected");
+            self.fail("The hub isn't connected");
         }
     }
 
@@ -682,7 +681,7 @@ impl Session {
         Some(ImageCtx {
             sessions: self.sessions.clone(),
             links: self.links.clone(),
-            toasts: self.toasts,
+            flash: self.flash,
             hub: target.hub_id,
             session_id: target.session_id,
             agent: untracked(|| self.agent.get()),
@@ -701,7 +700,7 @@ impl Session {
         };
         let slots = item.as_ref().map(item_images).unwrap_or_default();
         if slots.is_empty() {
-            self.toasts.info("No images in this item");
+            self.fail("No images in this item");
             return;
         }
         let id = item.map(|i| i.id().to_string()).unwrap_or_default();
@@ -1115,9 +1114,22 @@ impl Session {
         self.repaint();
     }
 
+    /// Says `text` in the footer for a few seconds, in `--destructive`.
+    pub fn fail(&self, text: &str) {
+        flash_on(self.flash, text, LabelTone::Destructive);
+    }
+
+    /// Says `text` in the footer for a few seconds, in `tone`.
+    pub fn say(&self, text: &str, tone: LabelTone) {
+        flash_on(self.flash, text, tone);
+    }
+
     /// The footer's left: where the view is, what is queued and what the older rows are doing.
     fn place_facts(&self) -> Vec<Fact> {
         self.paint.get();
+        if let Some((text, tone)) = self.flash.get() {
+            return vec![Fact::new(text).tone(tone)];
+        }
         let total = self
             .pane
             .lock()
@@ -1410,7 +1422,7 @@ impl Session {
             .sessions
             .read(|s| s.main_busy(&t.hub_id, &t.session_id))
         {
-            self.toasts.info("Nothing running");
+            self.fail("Nothing running");
             return;
         }
         self.ask_confirm(Confirm::Stop);
@@ -1441,7 +1453,7 @@ impl Session {
             )
         });
         match refusal {
-            Some(why) => self.toasts.info(why),
+            Some(why) => self.fail(why),
             None => {
                 self.ask_confirm(Confirm::End);
                 let ask = self
@@ -1864,21 +1876,22 @@ impl Session {
             let (hints, ranks) = EMPTY_HINTS;
             with_priority(hints, ranks)
         });
+        let flash = self.flash;
+        let flash_facts = derived(move || match flash.get() {
+            Some((text, tone)) => vec![Fact::new(text).tone(tone)],
+            None => vec![Fact::new(" ")],
+        });
         let empty_pane = move || -> View {
             view! {
                 box {
                     style: session_column(),
-                    box {
-                        style: centered(),
-                        Label { text: empty.get().0.to_string(), tone: LabelTone::Muted },
-                        Label { text: empty.get().1.to_string(), tone: LabelTone::Muted },
-                    },
+                    { style::empty_lines(empty.get().0.iter().map(|l| l.to_string()).collect(), empty.get().1) },
                     box {
                         style: panel_wrap(),
                         StatusBar {
                             // A bar with nothing on the left never hides a hint, since it asks the
                             // left for no room; one blank cell makes the hints give way to fit.
-                            left: view! { text(" ") },
+                            left: view! { FactLine { facts: flash_facts.get() } },
                             left_min: 1,
                             right: view! {
                                 each _, h in empty_hints.get() key = format!("{}{}", h.0, h.1) {
@@ -2362,12 +2375,25 @@ fn image_mode(info: Option<&tuidom::terminal::TerminalInfo>) -> Mode {
     images::mode_for(info, std::env::var("CLAUDE_TUI_IMAGES").ok().as_deref())
 }
 
+type Flash = Signal<Option<(String, LabelTone)>>;
+
+fn flash_on(flash: Flash, text: &str, tone: LabelTone) {
+    let text = text.to_string();
+    flash.set(Some((text.clone(), tone)));
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        if untracked(|| flash.get()).is_some_and(|(shown, _)| shown == text) {
+            flash.set(None);
+        }
+    });
+}
+
 /// What an image block needs to ask the hub for its image and to open it.
 #[derive(Clone)]
 struct ImageCtx {
     sessions: SharedSessions,
     links: Links,
-    toasts: Toasts,
+    flash: Flash,
     hub: String,
     session_id: String,
     agent: Option<String>,
@@ -2429,17 +2455,25 @@ impl ImageCtx {
         match self.state(source, &want) {
             ImageState::Ready(d) => {
                 if let Err(e) = images::open(&d.bytes, &d.media_type) {
-                    self.toasts.info(&format!("Couldn't open the image: {e}"));
+                    flash_on(
+                        self.flash,
+                        &format!("Couldn't open the image: {e}"),
+                        LabelTone::Destructive,
+                    );
                 }
             }
-            ImageState::Unavailable => self.toasts.info("This hub can't send images"),
+            ImageState::Unavailable => flash_on(
+                self.flash,
+                "This hub can't send images",
+                LabelTone::Destructive,
+            ),
             ImageState::Failed(_) => {
                 self.fetch(source, &want, true);
-                self.toasts.info("Image not loaded yet");
+                flash_on(self.flash, "Image not loaded yet", LabelTone::Destructive);
             }
             ImageState::Loading => {
                 self.fetch(source, &want, true);
-                self.toasts.info("Image not loaded yet");
+                flash_on(self.flash, "Image not loaded yet", LabelTone::Destructive);
             }
         }
     }

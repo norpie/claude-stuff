@@ -8,15 +8,15 @@ use jiff::tz::TimeZone;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::style::{Length, Style};
 use tuidom_components::{
-    Column, ConfirmDialog, ConfirmDialogProps, Label, LabelProps, LabelTone, Modal, ModalProps,
-    Table, TableProps, TextInput, TextInputProps,
+    Column, ConfirmDialog, ConfirmDialogProps, LabelTone, Modal, ModalProps, Table, TableProps,
+    TextInput, TextInputProps,
 };
 use tuidom_ui::{NodeRef, Signal, View, derived, node_ref, on_mount, state, untracked, view};
 
 use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
 use crate::nav;
-use crate::style::{centered, full_footer, full_header, grow, main_column};
+use crate::style::{empty, full_footer, full_header, grow, main_column};
 use crate::toasts::Toasts;
 use crate::ui::{hub_text, hub_tone};
 
@@ -95,6 +95,8 @@ pub struct HubsScreen {
     confirm_text: Signal<String>,
     /// The hub the confirm dialog is about.
     removing: Signal<Option<String>>,
+    /// Why the last removal failed, in the header until the next one.
+    failed: Signal<String>,
     wrap: NodeRef,
 }
 
@@ -123,6 +125,7 @@ impl HubsScreen {
             confirm: state(false),
             confirm_text: state(String::new()),
             removing: state(None),
+            failed: state(String::new()),
             wrap: node_ref(),
         }
     }
@@ -228,17 +231,18 @@ impl HubsScreen {
         let Some(hub_id) = untracked(|| self.removing.get()) else {
             return;
         };
+        self.failed.set(String::new());
         self.links.remove(&hub_id);
         match hubs::path_of(&self.dir, &hub_id) {
             Ok(path) => {
                 if let Err(e) = std::fs::remove_file(&path)
                     && e.kind() != std::io::ErrorKind::NotFound
                 {
-                    self.toasts
-                        .fail("Couldn't delete the credentials", &e.to_string());
+                    self.failed
+                        .set(format!("Couldn't delete the credentials: {e}"));
                 }
             }
-            Err(e) => self.toasts.fail("Couldn't remove the hub", &e.to_string()),
+            Err(e) => self.failed.set(format!("Couldn't remove the hub: {e}")),
         }
         self.board.change(|b| b.remove_hub(&hub_id));
         self.sessions.change(|s| {
@@ -281,13 +285,19 @@ impl HubsScreen {
             })
         };
         let count = derived(move || rows.with(|r| r.len()));
+        let failed = self.failed;
         let facts = derived(move || {
             let n = count.get();
-            vec![tuidom_components::Fact::new(count_text(n)).tone(if n == 0 {
+            let mut facts = vec![tuidom_components::Fact::new(count_text(n)).tone(if n == 0 {
                 LabelTone::Muted
             } else {
                 LabelTone::Default
-            })]
+            })];
+            let why = failed.get();
+            if !why.is_empty() {
+                facts.push(tuidom_components::Fact::new(why).tone(LabelTone::Destructive));
+            }
+            facts
         });
         let handle = state(Some(this.clone()));
         let selected = self.selected;
@@ -315,15 +325,7 @@ impl HubsScreen {
                 }
             }
         };
-        let empty = move || {
-            view! {
-                box {
-                    style: centered(),
-                    Label { text: "No hub paired".to_string(), tone: LabelTone::Muted },
-                    Label { text: "p pair one from its pairing code".to_string(), tone: LabelTone::Muted },
-                }
-            }
-        };
+        let empty = move || empty("No hub paired", Some(("p", "pair")));
         let pairing = self.pairing;
         let payload = self.payload;
         let name = self.name;

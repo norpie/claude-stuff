@@ -296,7 +296,7 @@ fn busy() -> Value {
 async fn s_stops_a_running_turn_and_says_when_none_runs() {
     let (hub, _dir, mut h) = open_session(Value::Null).await;
     h.type_text("s");
-    common::wait_toast(&mut h, "Nothing running").await;
+    wait_for(&mut h, "Nothing running", true).await;
     hub.poll_empty("s1").await;
 
     hub.events("s1", busy()).await;

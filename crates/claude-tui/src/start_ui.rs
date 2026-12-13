@@ -1144,6 +1144,7 @@ impl Starter {
             Stage::Hub => {
                 if self.pick_items().is_empty() {
                     out.push(("No hub is connected".to_string(), Head::Dim));
+                    out.push(("H hubs".to_string(), Head::Dim));
                 }
             }
             Stage::Root => match hub.as_deref().map(|h| self.roots(h)) {

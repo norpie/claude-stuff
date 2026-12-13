@@ -236,7 +236,7 @@ async fn the_palette_and_help_open_and_the_empty_screen_says_so() {
     assert!(at("No hub paired").is_some(), "{screen}");
     assert!(
         at("claude-tui pair '<payload>'") > at("No hub paired"),
-        "the hint is under the line: {screen}"
+        "the second line is under the first: {screen}"
     );
 
     h.type_text("?");
@@ -395,10 +395,7 @@ async fn the_empty_middle_has_its_hints_at_80_columns() {
         let mut h = mount_at(dir.path(), width, 24);
         wait_for(&mut h, "No session open", true).await;
         let screen = h.screen();
-        assert!(
-            screen.contains("enter on a session opens it here"),
-            "{screen}"
-        );
+        assert!(screen.contains("enter open"), "{screen}");
         let row = screen
             .lines()
             .rfind(|l| l.contains("enter open"))

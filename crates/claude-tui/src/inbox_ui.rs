@@ -5,12 +5,12 @@ use tuidom::event::KeyEvent;
 use tuidom_components::{Fact, List, ListProps};
 use tuidom_ui::{Callback, NodeRef, Signal, View, derived, node_ref, on_mount, state, view};
 
-use crate::drawer_ui::{empty, fit, fit_facts, row2};
+use crate::drawer_ui::{fit, fit_facts, row2};
 use crate::hubs::{self, SharedSessions};
 use crate::nav;
 use crate::session_ui::Session;
 use crate::sessions::InboxRow;
-use crate::style::grow;
+use crate::style::{empty, grow};
 
 /// How long ago `asked_ms` was at `now_ms`: `now`, `5m`, `3h` or `2d`.
 pub fn age_text(asked_ms: u64, now_ms: u64) -> String {
@@ -193,7 +193,7 @@ impl Inbox {
                 style: grow(),
                 match has_rows.get() {
                     true => { list() },
-                    false => { empty("No open questions", "A") },
+                    false => { empty("No open questions", None) },
                 },
             }
         }

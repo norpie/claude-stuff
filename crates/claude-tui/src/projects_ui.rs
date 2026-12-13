@@ -5,7 +5,7 @@ use claude_hub::protocol::{KnownProject, PastSession, ServerMsg};
 use claude_transcript::starts::Want;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use tuidom_components::{Column, Fact, Label, LabelProps, LabelTone, Table, TableProps};
+use tuidom_components::{Column, Fact, LabelTone, Table, TableProps};
 use tuidom_ui::{NodeRef, Signal, View, derived, effect, node_ref, on_mount, state, view};
 
 use crate::board::HubStatus;
@@ -15,7 +15,7 @@ use crate::nav;
 use crate::requests::Reply;
 use crate::session_ui::Session;
 use crate::start_ui::{Stage, Starter};
-use crate::style::{centered, full_footer, full_header, group, grow, main_column, muted};
+use crate::style::{empty, failure, full_footer, full_header, group, grow, main_column, muted};
 
 /// A known project with the hub it is on.
 #[derive(Debug, Clone, PartialEq)]
@@ -593,17 +593,16 @@ impl Projects {
     /// The pane when there is nothing to list: what is loading, what failed, or that it is empty.
     fn empty_area(&self) -> View {
         let headline = self.notes().into_iter().next().unwrap_or_default();
-        let hint = if self.past.get().is_none() {
-            "n new session on the board"
+        if headline.starts_with("Couldn't load") {
+            let words = headline
+                .trim_end_matches("r asks again")
+                .trim_end()
+                .to_string();
+            failure(&words, Some(("r", "ask again")))
+        } else if headline.starts_with("Loading") {
+            empty(&headline, None)
         } else {
-            "esc back to the projects"
-        };
-        view! {
-            box {
-                style: centered(),
-                Label { text: headline.clone(), tone: LabelTone::Muted },
-                Label { text: hint.to_string(), tone: LabelTone::Muted },
-            }
+            empty(&headline, Some(("n", "new session")))
         }
     }
 

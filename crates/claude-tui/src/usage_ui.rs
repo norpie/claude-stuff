@@ -108,7 +108,7 @@ pub fn blocks(view: &UsageView, now_ms: i64, tz: &TimeZone, offset: usize) -> Ve
         out.push(Block::Gap);
     }
     if view.shown.is_empty() {
-        out.push(Block::Muted("No usage to show".to_string()));
+        out.push(Block::Muted(NOTHING.to_string()));
         out.push(Block::Gap);
     }
     let machines: Vec<String> = view.shown.iter().map(|s| s.machine.clone()).collect();
@@ -296,6 +296,18 @@ impl UsageScreen {
         let tz = state(Some(self.tz.clone()));
         on_mount(move || nav::focus_wrapped(wrap));
         let has_rows = derived(move || count.get() > 0);
+        let nothing =
+            derived(move || blocks.with(|b| b.contains(&Block::Muted(NOTHING.to_string()))));
+        let said = derived(move || {
+            blocks.with(|b| {
+                b.iter()
+                    .filter_map(|b| match b {
+                        Block::Muted(text) => Some(text.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        });
         view! {
             box {
                 style: main_column(),
@@ -303,6 +315,9 @@ impl UsageScreen {
                 box {
                     ref: wrap,
                     style: grow(),
+                    match nothing.get() {
+                        true => { style::empty_lines(said.get(), None) },
+                        false => { view! {
                     Scrollable {
                         style: grow(),
                         box {
@@ -333,6 +348,8 @@ impl UsageScreen {
                                 },
                             },
                         },
+                    }
+                        } },
                     },
                 },
                 { full_footer(HINTS, true) },
@@ -653,6 +670,8 @@ fn chart_view(
         }
     }
 }
+
+const NOTHING: &str = "No usage to show";
 
 const HINTS: &[(&str, &str)] = &[("j k", "scroll"), ("[ ]", "window"), ("h l", "readout")];
 

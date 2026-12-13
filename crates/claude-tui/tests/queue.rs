@@ -526,7 +526,7 @@ async fn needs_you_is_left_out_when_nothing_waits_and_the_locks_line_opens_the_l
         assert!(!screen.contains("Needs you"), "{screen}");
         assert!(screen.contains("not tracked yet"), "{screen}");
         h.click_text("not tracked yet");
-        wait_for(&mut h, "esc back", true).await;
+        wait_for(&mut h, "Locks and landings", true).await;
     }
 }
 

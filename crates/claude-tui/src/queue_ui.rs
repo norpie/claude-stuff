@@ -19,13 +19,13 @@ use tuidom_ui::{
 use unicode_width::UnicodeWidthStr;
 
 use crate::answer::AnswerForm;
-use crate::drawer_ui::{empty, fit, fit_facts};
+use crate::drawer_ui::{fit, fit_facts};
 use crate::hubs::{self, Links, SharedSessions};
 use crate::inbox_ui::age_text;
 use crate::nav;
 use crate::question_ui::{QuestionCard, QuestionCardProps};
 use crate::start_ui::Starter;
-use crate::style::{destructive, faint, group, grow, indented, muted, row, warning};
+use crate::style::{destructive, empty, faint, group, grow, indented, muted, row, warning};
 
 /// `QueueOpened` goes out at most this often (the app's rule).
 const OPENED_EVERY_MS: u64 = 60_000;
@@ -836,7 +836,7 @@ impl Queue {
                 style: grow(),
                 match has_rows.get() {
                     true => { list() },
-                    false => { empty("Nothing to review", "R") },
+                    false => { empty("Nothing to review", None) },
                 },
                 each _, id in card_id.get().into_iter().collect::<Vec<_>>() key = id.clone() {
                     { host.get().expect("the queue handle is set").card_view(&id) }

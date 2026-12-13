@@ -10,7 +10,7 @@ use tuidom_ui::{Signal, View, component, derived, effect, state, untracked, view
 use crate::overlay::{Layers, Overlay, Tab};
 use unicode_width::UnicodeWidthStr;
 
-use crate::style::{self, centered, faint, group, grow, indented, muted, row};
+use crate::style::{self, faint, group, grow, indented, muted, row};
 use crate::ui::cell;
 
 const TABS: [Tab; 3] = [Tab::Questions, Tab::Review, Tab::Notifications];
@@ -192,18 +192,6 @@ pub(crate) fn row2(title: String, facts: Vec<Fact>, stale: bool) -> View {
                 style: indented(),
                 FactLine { facts: facts.clone() },
             },
-        }
-    }
-}
-
-/// A pane with nothing in it: a muted line and the key that opens the tab, faint.
-pub(crate) fn empty(what: &str, key: &str) -> View {
-    let (what, key) = (what.to_string(), key.to_string());
-    view! {
-        box {
-            style: centered(),
-            text(what.clone()) { style: muted() },
-            text(key.clone()) { style: faint() },
         }
     }
 }

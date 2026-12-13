@@ -12,6 +12,7 @@ use crate::drawer_ui;
 use crate::hubs::{Links, SharedBoard, SharedSessions};
 use crate::overlay::{FullView, Layers, Overlay, Tab};
 use crate::toasts::Toasts;
+use tuidom_components::LabelTone;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
@@ -604,7 +605,9 @@ fn go_home(app: &App) {
 fn next_question(app: &App) {
     let rows = app.sessions.read(|s| s.inbox());
     if rows.is_empty() {
-        app.toasts.info("No open questions");
+        app.layers
+            .session
+            .say("No open questions", LabelTone::Muted);
         return;
     }
     let mut last = app.last_question.lock().unwrap_or_else(|e| e.into_inner());

@@ -238,7 +238,7 @@ async fn v_on_an_image_that_did_not_load_says_so() {
     h.type_text("k");
     h.type_text("k");
     h.type_text("v");
-    common::wait_toast(&mut h, "Image not loaded yet").await;
+    wait_for(&mut h, "Image not loaded yet", true).await;
 }
 
 #[allow(unsafe_code)]

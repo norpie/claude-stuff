@@ -415,14 +415,16 @@ pub fn heading_text(project: &str, count: usize, folded: bool) -> String {
     format!("{} {project}  {count}", if folded { '▸' } else { '▾' })
 }
 
-/// What an empty middle says and the hint under it.
-pub fn empty_text(hubs: usize, sessions: usize) -> (&'static str, &'static str) {
+/// What an empty middle says (its lines) and the key under them that fills it, if one does.
+pub type EmptyText = (Vec<&'static str>, Option<(&'static str, &'static str)>);
+
+pub fn empty_text(hubs: usize, sessions: usize) -> EmptyText {
     if hubs == 0 {
-        ("No hub paired", "claude-tui pair '<payload>'")
+        (vec!["No hub paired", "claude-tui pair '<payload>'"], None)
     } else if sessions == 0 {
-        ("Nothing running", "n new session")
+        (vec!["Nothing running"], Some(("n", "new session")))
     } else {
-        ("No session open", "enter on a session opens it here")
+        (vec!["No session open"], Some(("enter", "open")))
     }
 }
 
@@ -685,7 +687,7 @@ impl Side {
     }
 
     /// The paired hubs and the sessions listed, for the empty middle.
-    pub fn empty(&self) -> Derived<(&'static str, &'static str)> {
+    pub fn empty(&self) -> Derived<EmptyText> {
         let board = self.board.clone();
         derived(move || board.read(|b| empty_text(b.hub_count(), b.rows().len())))
     }
@@ -1542,11 +1544,14 @@ mod tests {
     fn headings_and_empty_texts() {
         assert_eq!(heading_text("claude", 3, false), "▾ claude  3");
         assert_eq!(heading_text("claude", 3, true), "▸ claude  3");
-        assert_eq!(empty_text(0, 0).0, "No hub paired");
-        assert_eq!(empty_text(1, 0), ("Nothing running", "n new session"));
+        assert_eq!(empty_text(0, 0).0[0], "No hub paired");
+        assert_eq!(
+            empty_text(1, 0),
+            (vec!["Nothing running"], Some(("n", "new session")))
+        );
         assert_eq!(
             empty_text(1, 2),
-            ("No session open", "enter on a session opens it here")
+            (vec!["No session open"], Some(("enter", "open")))
         );
     }
 

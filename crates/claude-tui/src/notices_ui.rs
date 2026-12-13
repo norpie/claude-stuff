@@ -12,14 +12,14 @@ use tuidom_ui::{
     view,
 };
 
-use crate::drawer_ui::{empty, fit, fit_facts, row2};
+use crate::drawer_ui::{fit, fit_facts, row2};
 use crate::hubs::{self, SharedSessions};
 use crate::inbox_ui::age_text;
 use crate::nav;
 use crate::queue_ui::Queue;
 use crate::session_ui::Session;
 use crate::sessions::NoticeRow;
-use crate::style::grow;
+use crate::style::{empty, grow};
 use crate::toasts::Toasts;
 
 pub fn kind_word(kind: NotificationKind) -> &'static str {
@@ -250,7 +250,7 @@ impl NoticesScreen {
                 style: grow(),
                 match has_rows.get() {
                     true => { list() },
-                    false => { empty("No notifications", "N") },
+                    false => { empty("No notifications", None) },
                 },
             }
         }

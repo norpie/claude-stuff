@@ -412,3 +412,43 @@ pub fn full_footer(own: &[(&str, &str)], keys: bool) -> View {
         }
     }
 }
+
+/// A pane with nothing in it: `lines` muted in the middle, and under them the key that fills it.
+pub fn empty_lines(lines: Vec<String>, key: Option<(&str, &str)>) -> View {
+    let key = key.map(|(k, l)| (k.to_string(), l.to_string()));
+    let keys: Vec<(String, String)> = key.into_iter().collect();
+    view! {
+        box {
+            style: centered(),
+            each i, line in lines.clone() key = format!("{i}{line}") {
+                text(line.clone()) { style: muted() }
+            },
+            each _, k in keys.clone() key = k.0.clone() {
+                KeyHint { key: k.0.clone(), label: k.1.clone() }
+            },
+        }
+    }
+}
+
+pub fn empty(line: &str, key: Option<(&str, &str)>) -> View {
+    empty_lines(vec![line.to_string()], key)
+}
+
+/// A load that failed, in the place of what it would have shown: its words in `--destructive`,
+/// and under them the key that asks again.
+pub fn failure(line: &str, key: Option<(&str, &str)>) -> View {
+    let line = line.to_string();
+    let keys: Vec<(String, String)> = key
+        .map(|(k, l)| (k.to_string(), l.to_string()))
+        .into_iter()
+        .collect();
+    view! {
+        box {
+            style: centered(),
+            text(line.clone()) { style: destructive() },
+            each _, k in keys.clone() key = k.0.clone() {
+                KeyHint { key: k.0.clone(), label: k.1.clone() }
+            },
+        }
+    }
+}

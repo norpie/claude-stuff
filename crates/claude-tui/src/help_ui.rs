@@ -2,15 +2,13 @@
 
 use tuidom::event::KeyCode;
 use tuidom::style::{FlexDirection, Length, Overflow, Style};
-use tuidom_components::{Fact, Label, LabelProps, LabelTone};
+use tuidom_components::Fact;
 use tuidom_ui::{View, component, node_ref, on_mount, view};
 use unicode_width::UnicodeWidthStr;
 
 use crate::keys;
 use crate::nav;
-use crate::style::{
-    self, bold, centered, columns, full_footer, full_header, group, main_column, muted,
-};
+use crate::style::{self, bold, columns, full_footer, full_header, group, main_column, muted};
 
 fn key_cell(width: u16) -> Style {
     let mut style = Style::new();
@@ -102,14 +100,8 @@ pub fn LocksView() -> View {
     view! {
         box {
             style: main_column(),
-            { full_header("Locks", vec![Fact::new("not tracked yet")]) },
-            box {
-                style: centered(),
-                Label {
-                    text: "No locks held — lockview fills this view".to_string(),
-                    tone: LabelTone::Muted,
-                },
-            },
+            { full_header("Locks and landings", vec![Fact::new("not tracked yet")]) },
+            { style::empty("Locks and landings show here once lockview lands", None) },
             { full_footer(&[], true) },
         }
     }

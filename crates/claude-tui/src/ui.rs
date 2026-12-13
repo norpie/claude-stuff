@@ -236,7 +236,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         links_for_session.clone(),
         Arc::clone(&tz),
         use_document(),
-        toasts,
     );
     let inbox = Inbox::new(sessions.clone(), session.clone());
     let queue = Queue::new(sessions.clone(), links_for_session.clone());

@@ -168,7 +168,7 @@ async fn a_from_a_view_opens_the_next_questions_answer_and_goes_home() {
 async fn a_with_no_open_question_says_so() {
     let (_hub, _dir, mut h) = two_sessions(120, 40).await;
     h.type_text("a");
-    common::wait_toast(&mut h, "No open questions").await;
+    wait_for(&mut h, "No open questions", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -249,7 +249,7 @@ async fn s_from_the_list_pane_reaches_the_stop_check() {
     open_first(&mut h).await;
     h.press(KeyCode::Esc);
     h.type_text("s");
-    common::wait_toast(&mut h, "Nothing running").await;
+    wait_for(&mut h, "Nothing running", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

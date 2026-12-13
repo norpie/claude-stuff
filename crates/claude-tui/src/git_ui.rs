@@ -28,9 +28,7 @@ use crate::hubs::{self, Links, SharedSessions};
 use crate::inbox_ui::age_text;
 use crate::nav;
 use crate::requests::Reply;
-use crate::style::{
-    self, bold, centered, full_footer, full_header, group, grow, main_column, wrapping,
-};
+use crate::style::{self, bold, full_footer, full_header, group, grow, main_column, wrapping};
 
 /// How many commits a page of the log holds.
 pub const PAGE: u32 = 200;
@@ -900,11 +898,20 @@ impl GitScreen {
     }
 
     fn message_view(text: String) -> View {
-        view! {
-            box {
-                style: centered(),
-                Label { text: text.clone(), tone: LabelTone::Muted },
-            }
+        let said = text.is_empty()
+            || [
+                "Loading",
+                "No commits yet",
+                "Nothing changed",
+                "No changes",
+                "A binary file",
+            ]
+            .iter()
+            .any(|w| text.starts_with(w));
+        if said {
+            style::empty(&text, None)
+        } else {
+            style::failure(&text, Some(("r", "reload")))
         }
     }
 
