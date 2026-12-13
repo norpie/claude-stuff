@@ -10,8 +10,20 @@ an `AnswerForm` in, answers out) and say in the report how to embed it.
 
 ## Where it stands
 
-18:56: spec written (Steps below); building with a coder. Stage 2 (keys and palette) landed; until now `a`
-opens the answer modal as a stand-in. The lead approved (18:57) this stage's touches outside its list: render.rs's
+19:52: steps 1–5 built; `workflow-land --check` is the last thing. The modal is gone; the card
+(`src/question_ui.rs`) takes the box's place for the shown session's oldest open question. 1403/1403 at step 4.
+Renders in `briefs/redesign-answer-renders/` (from a throwaway harness test, not committed).
+
+Embedding the card (stage 5's Review tab): mount `QuestionCard` in an `each … key = <item id>` block (not a
+`{ fn() }` block, where `on_mount` doesn't fire) with `form: AnswerForm::new(&[question])`, the decision made
+into one `claude_hub::protocol::Question` (`header`, `question`, options as `QuestionOption { label,
+description: None, preview: None }`, `multi_select: false`); `on_change` to keep the picks if the item can
+close and reopen; `on_send: Callback<Answers>` (the one answer is `answers[question]`); `escapable: true` with
+`on_escape` closing the item; `grab: true` to take the keys on mount; `note`/`note_error` for a send's error;
+`max_rows` to cap it (its parent needs no definite height then). Its digits, j/k, Space, Enter and Tab are
+stopped; everything else bubbles. `Session::card_view` in session_ui.rs is a worked example.
+
+Earlier: the lead approved (18:57) this stage's touches outside its list: render.rs's
 open-question word, and the assertion lines on the modal's strings in tests/inbox.rs, notices.rs, keys.rs and
 session.rs. The lead, for stage 5: keep keys.rs edits to `a`, `i` and the modal check (stage 5 edits
 element_key's Drawer arm, the queue modal branch and the drawer's help rows); after `A` the drawer still says
@@ -172,3 +184,16 @@ run, and do step 5 myself.
   from a new read-only `Sessions::settled`). `sync_panel` went whole: it only kept the modal's question on
   screen. 526/544 then; the 18 failures all waited for modal strings. Found in review: nothing took the keys
   when the card went; step 4 gives them back to the box when the card had them.
+- Step 4 (a45aa8d, 5b5870b): the keys go back to the box when the card goes while it had them (an `OnMount`
+  after the TextArea; placed before it, the TextArea mounted in vim normal mode and ate the letter).
+  `show_question` gives the card the keys too and `answer_question` is now the same call. The settled note sits
+  before the "earlier messages" fact, which the footer's truncation cut it after. tests/answers.rs: 14 tests,
+  one per case; the modal's, tall-form and header-once tests went. Other files: only modal strings and the
+  Enter that opened it (keys.rs 2, notices.rs 1, inbox.rs 1, session.rs 1). After a send the box has the keys,
+  so reaching the list takes Esc three times (insert → normal → out); tests do that. 1403/1403.
+- Step 5 (19:50, me): text renders at 80 and 160 (single, multi, two questions page 2 and Submit, Other
+  typing). Seen in them: the footer still showed the transcript's hints (`enter open`, `s stop`) while the card
+  had the keys; fixed in be1c65f (footer: `esc list  tab pane  ? keys  ctrl+p commands`). At 80 columns the
+  card's `tab page` hint is dropped for width, as designed.
+- Not seen by eye in a real terminal: colours (the `--primary` highlight, the warning/destructive note), the
+  4 s settled note's timing, and focus moving by mouse. Seen only in harness text renders and tests.

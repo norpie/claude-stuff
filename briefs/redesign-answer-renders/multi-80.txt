@@ -1,0 +1,30 @@
+
+  claude-tui
+  1 session · 0 ended              You  01:00
+  1 open question                  pick something
+  1 notification
+  testbox connected
+  127.0.0.1:41641               ┃  Letters
+                                ┃  Which letters?
+   ▾ alpha  1                   ┃  • A
+  ┃  ● main                     ┃  • B
+       1 question               ┃  • C
+                                ┃  answering below
+
+
+
+
+
+
+
+
+
+
+
+                                ┃ Which letters?
+                                ┃   [x] 1 A
+                                ┃ ▸ [ ] 2 B
+                                ┃   [ ] 3 C
+                                ┃   [ ] 4 Other…
+                                ┃ 1-4 toggle  enter next  j k move
+                                line 1/11 · Earli…  esc list  tab pane  ? keys

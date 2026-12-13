@@ -1,0 +1,30 @@
+
+  claude-tui                                                                                                                    alpha
+  1 session · 0 ended              You  01:00                                                                                   main · testbox · waiting
+  1 open question                  pick something
+  1 notification
+  testbox connected                                                                                                             Agents
+  127.0.0.1:36957               ┃  Model                                                                                           ● main  waiting
+                                ┃  Which model should the new worker run on?
+   ▾ alpha  1                   ┃  • Opus — slower, better at design
+  ┃  ● main                     ┃  • Sonnet — fast
+       1 question               ┃  Scope
+                                ┃  Which crates may it touch?
+                                ┃  • claude-tui
+                                ┃  • claude-hub
+                                ┃  • claude-usage
+                                ┃  answering below
+
+
+
+
+
+
+                                ┃ Model ✓ · [Scope] · Submit
+                                ┃ Which crates may it touch?
+                                ┃ ▸ [ ] 1 claude-tui
+                                ┃   [ ] 2 claude-hub
+                                ┃   [ ] 3 claude-usage
+                                ┃   [ ] 4 Other…
+                                ┃ 1-4 toggle  enter next  j k move  tab page
+                                line 1/15 · Earlier messages can't be loaded: …  esc list  tab pane  ? keys  ctrl+p commands

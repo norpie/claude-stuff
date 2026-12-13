@@ -1,0 +1,30 @@
+
+  claude-tui                                                                                                                    alpha
+  1 session · 0 ended              You  01:00                                                                                   main · testbox · waiting
+  1 open question                  pick something
+  1 notification
+  testbox connected                                                                                                             Agents
+  127.0.0.1:37561               ┃  Letters                                                                                         ● main  waiting
+                                ┃  Which letters?
+   ▾ alpha  1                   ┃  • A
+  ┃  ● main                     ┃  • B
+       1 question               ┃  • C
+                                ┃  answering below
+
+
+
+
+
+
+
+
+
+
+
+                                ┃ Which letters?
+                                ┃   [x] 1 A
+                                ┃ ▸ [ ] 2 B
+                                ┃   [ ] 3 C
+                                ┃   [ ] 4 Other…
+                                ┃ 1-4 toggle  enter next  j k move
+                                line 1/11 · Earlier messages can't be loaded: …  esc list  tab pane  ? keys  ctrl+p commands
