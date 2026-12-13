@@ -809,6 +809,10 @@ mod tests {
             state,
             stale: false,
             agents: Vec::new(),
+            questions: 0,
+            last_ms: 0,
+            ended: false,
+            away: false,
         }
     }
 

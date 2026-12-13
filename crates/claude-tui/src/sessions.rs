@@ -120,6 +120,15 @@ pub struct InboxRow {
     /// How many questions the card holds.
     pub questions: usize,
     pub asked_ms: u64,
+    pub branch: Option<String>,
+    /// The session's name.
+    pub name: Option<String>,
+    /// The asking agent's description; empty for `main`.
+    pub agent_description: String,
+    /// This client's answer is on its way.
+    pub sending: bool,
+    /// Its hub isn't connected.
+    pub stale: bool,
 }
 
 /// One line of a session's agent tree.
@@ -169,6 +178,11 @@ pub struct Figures {
     pub spend: Option<SpendInfo>,
     /// Agents run under it, so its spend has a part of their own.
     pub has_agents: bool,
+    pub model: Option<String>,
+    pub started_ms: Option<u64>,
+    pub ended_ms: Option<u64>,
+    /// Output tokens; an agent's own only.
+    pub output: Option<u64>,
 }
 
 /// A session's spend, as the usage screen lists it.
@@ -469,11 +483,19 @@ impl Sessions {
                     .agents
                     .values()
                     .any(|c| c.info.parent_id.as_deref() == Some(a.info.id.as_str())),
+                model: a.info.model.clone(),
+                started_ms: Some(a.info.started_ms.unwrap_or(a.first_seen_ms)),
+                ended_ms: a.ended_ms,
+                output: a.info.usage.as_ref().map(|u| u.output),
             },
             None => Figures {
                 context: s.info.context.clone(),
                 spend: s.info.spend.clone(),
                 has_agents: !s.agents.is_empty(),
+                model: s.info.model.clone(),
+                started_ms: Some(s.info.first_seen_ms),
+                ended_ms: s.info.ended.as_ref().map(|e| e.at_ms),
+                output: None,
             },
         }
     }
@@ -730,6 +752,16 @@ impl Sessions {
                         text: first.map(|f| f.question.clone()).unwrap_or_default(),
                         questions: q.questions.len(),
                         asked_ms: q.asked_ms,
+                        branch: s.info.branch.clone(),
+                        name: s.info.name.clone(),
+                        agent_description: q
+                            .agent_id
+                            .as_ref()
+                            .and_then(|id| s.agents.get(id))
+                            .map(|a| a.info.description.clone())
+                            .unwrap_or_default(),
+                        sending: s.sent.get(&q.question_id) == Some(&Sent::Sending),
+                        stale: !hub.connected,
                     });
                 }
             }
@@ -1864,6 +1896,74 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["qb", "qc"]
         );
+    }
+
+    #[test]
+    fn an_inbox_row_carries_the_session_and_the_agent() {
+        let mut s = connected();
+        let mut ag = agent("ag", None, 1, None);
+        ag.info.description = "read the logs".into();
+        s.apply(HUB, &snapshot(vec![ag], vec![]));
+        s.apply(
+            HUB,
+            &event(Event::QuestionOpened(open_question("qa", Some("ag"), 5))),
+        );
+        s.apply(
+            HUB,
+            &event(Event::QuestionOpened(open_question("qb", None, 6))),
+        );
+        s.answering(HUB, SESSION, "qb");
+        let rows = s.inbox();
+        assert_eq!(rows[0].branch.as_deref(), Some("main"));
+        assert_eq!(rows[0].name.as_deref(), Some("Fix the board"));
+        assert_eq!(rows[0].agent_description, "read the logs");
+        assert!(!rows[0].sending);
+        assert!(!rows[0].stale);
+        assert_eq!(rows[1].agent_description, "");
+        assert!(rows[1].sending);
+        s.apply(
+            HUB,
+            &Update::Disconnected {
+                error: "x".into(),
+                retry_in: Duration::from_secs(1),
+            },
+        );
+        assert!(s.inbox().iter().all(|r| r.stale));
+    }
+
+    #[test]
+    fn figures_carry_the_run_of_an_agent_and_of_the_session() {
+        let mut s = connected();
+        let mut ag = agent("ag", None, 100, Some(160));
+        ag.info.model = Some("claude-opus-4".into());
+        ag.info.usage = Some(claude_hub::protocol::TokenUsage {
+            input: 1,
+            output: 12_000,
+            cache_read: 0,
+            cache_write: 0,
+        });
+        let mut quiet = agent("quiet", None, 100, None);
+        quiet.info.started_ms = None;
+        quiet.first_seen_ms = 77;
+        s.apply(HUB, &snapshot(vec![ag, quiet], vec![]));
+        let f = s.figures(HUB, SESSION, Some("ag"));
+        assert_eq!(f.model.as_deref(), Some("claude-opus-4"));
+        assert_eq!((f.started_ms, f.ended_ms), (Some(100), Some(160)));
+        assert_eq!(f.output, Some(12_000));
+        let f = s.figures(HUB, SESSION, Some("quiet"));
+        assert_eq!((f.started_ms, f.ended_ms, f.output), (Some(77), None, None));
+        let f = s.figures(HUB, SESSION, None);
+        assert_eq!((f.started_ms, f.ended_ms, f.output), (Some(10), None, None));
+        let mut ended = info(SESSION);
+        ended.model = Some("claude-sonnet-4".into());
+        ended.ended = Some(Ended {
+            reason: None,
+            at_ms: 500,
+        });
+        s.apply(HUB, &event(Event::SessionUpdated(ended)));
+        let f = s.figures(HUB, SESSION, None);
+        assert_eq!(f.model.as_deref(), Some("claude-sonnet-4"));
+        assert_eq!(f.ended_ms, Some(500));
     }
 
     #[test]

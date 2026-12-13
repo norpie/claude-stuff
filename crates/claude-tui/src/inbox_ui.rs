@@ -242,6 +242,11 @@ mod tests {
             text: text.into(),
             questions: 1,
             asked_ms,
+            branch: None,
+            name: None,
+            agent_description: String::new(),
+            sending: false,
+            stale: false,
         }
     }
 

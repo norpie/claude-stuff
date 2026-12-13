@@ -74,6 +74,8 @@ pub struct AgentRow {
     pub agent_type: String,
     pub description: String,
     pub busy: bool,
+    /// Ended but for being resumed.
+    pub waiting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,6 +89,13 @@ pub struct SessionRow {
     pub state: State,
     pub stale: bool,
     pub agents: Vec<AgentRow>,
+    /// Open questions.
+    pub questions: usize,
+    /// When it ended, else its last hello.
+    pub last_ms: u64,
+    pub ended: bool,
+    /// Not ended, but its own connection to the hub is gone.
+    pub away: bool,
 }
 
 impl SessionRow {
@@ -108,13 +117,14 @@ pub struct Group {
     pub rows: Vec<SessionRow>,
 }
 
-/// `rows` (sorted by project, as `Board::rows` has them) in one group per project.
+/// `rows` in one group per project, each at its project's first appearance, with the project's
+/// later rows gathered into it even when they aren't adjacent.
 pub fn group_rows(rows: Vec<SessionRow>) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
     for row in rows {
-        match groups.last_mut() {
-            Some(g) if g.project == row.project => g.rows.push(row),
-            _ => groups.push(Group {
+        match groups.iter_mut().find(|g| g.project == row.project) {
+            Some(g) => g.rows.push(row),
+            None => groups.push(Group {
                 project: row.project.clone(),
                 rows: vec![row],
             }),
@@ -179,62 +189,59 @@ impl Board {
         }
     }
 
-    /// Sessions that haven't ended: those with a turn running (or waiting on a question, or with a
-    /// running agent) first, then the rest by last activity, newest first. A project's sessions
-    /// follow its first one. Ties keep the hub and session id order.
+    /// Sessions that are neither ended nor away, in two tiers: those of connected hubs, then
+    /// those of the others. Within a tier, those with a turn running (or waiting on a question,
+    /// or with a running agent) come first, then the rest by last activity, newest first; a
+    /// project's sessions follow its first one. Ties keep the hub and session id order.
     pub fn rows(&self) -> Vec<SessionRow> {
-        let mut rows: Vec<(u64, SessionRow)> = Vec::new();
+        let mut live: Vec<(u64, SessionRow)> = Vec::new();
+        let mut stale: Vec<(u64, SessionRow)> = Vec::new();
         for (hub_id, hub) in &self.hubs {
             let connected = matches!(hub.status, HubStatus::Connected { .. });
             for (session_id, s) in &hub.sessions {
-                if s.info.ended.is_some() {
+                let row = session_row(hub_id, session_id, s, connected);
+                if row.ended || row.away {
                     continue;
                 }
-                let mut agents: Vec<&Agent> = s.agents.values().filter(|a| !finished(a)).collect();
-                agents.sort_by_key(|a| (a.info.started_ms.unwrap_or(a.first_seen_ms), &a.info.id));
-                rows.push((
-                    s.info.active_ms.unwrap_or(s.info.last_hello_ms),
-                    SessionRow {
-                        hub_id: hub_id.clone(),
-                        session_id: session_id.clone(),
-                        project: project_name(s.info.repo_root.as_deref(), &s.info.cwd),
-                        branch: s.info.branch.clone(),
-                        machine: s.info.machine.clone(),
-                        name: s.info.name.clone(),
-                        state: state_of(
-                            &s.info,
-                            !s.open_questions.is_empty(),
-                            !s.agent_busy.is_empty(),
-                            connected,
-                        ),
-                        stale: !connected,
-                        agents: agents
-                            .into_iter()
-                            .map(|a| AgentRow {
-                                agent_id: a.info.id.clone(),
-                                agent_type: a.info.agent_type.clone(),
-                                description: a.info.description.clone(),
-                                busy: s.agent_busy.contains(&a.info.id),
-                            })
-                            .collect(),
-                    },
-                ));
+                let tier = if connected { &mut live } else { &mut stale };
+                tier.push((s.info.active_ms.unwrap_or(s.info.last_hello_ms), row));
             }
         }
-        by_activity(
-            rows,
-            |(_, row)| row.project.as_str(),
-            |(_, row)| {
-                matches!(
-                    row.state,
-                    State::Busy | State::Waiting | State::Agents | State::Tasks
+        let mut rows = Vec::new();
+        for tier in [live, stale] {
+            rows.extend(
+                by_activity(
+                    tier,
+                    |(_, row)| row.project.as_str(),
+                    |(_, row)| {
+                        matches!(
+                            row.state,
+                            State::Busy | State::Waiting | State::Agents | State::Tasks
+                        )
+                    },
+                    |(active, _)| *active,
                 )
-            },
-            |(active, _)| *active,
-        )
-        .into_iter()
-        .map(|(_, row)| row)
-        .collect()
+                .into_iter()
+                .map(|(_, row)| row),
+            );
+        }
+        rows
+    }
+
+    /// The ended and away sessions, the most recent first.
+    pub fn gone(&self) -> Vec<SessionRow> {
+        let mut rows: Vec<SessionRow> = Vec::new();
+        for (hub_id, hub) in &self.hubs {
+            let connected = matches!(hub.status, HubStatus::Connected { .. });
+            for (session_id, s) in &hub.sessions {
+                let row = session_row(hub_id, session_id, s, connected);
+                if row.ended || row.away {
+                    rows.push(row);
+                }
+            }
+        }
+        rows.sort_by_key(|r| std::cmp::Reverse(r.last_ms));
+        rows
     }
 
     /// Sessions that haven't ended, grouped by project.
@@ -353,6 +360,44 @@ impl Hub {
             }
             _ => {}
         }
+    }
+}
+
+fn session_row(hub_id: &str, session_id: &str, s: &Session, connected: bool) -> SessionRow {
+    let mut agents: Vec<&Agent> = s.agents.values().filter(|a| !finished(a)).collect();
+    agents.sort_by_key(|a| (a.info.started_ms.unwrap_or(a.first_seen_ms), &a.info.id));
+    SessionRow {
+        hub_id: hub_id.to_string(),
+        session_id: session_id.to_string(),
+        project: project_name(s.info.repo_root.as_deref(), &s.info.cwd),
+        branch: s.info.branch.clone(),
+        machine: s.info.machine.clone(),
+        name: s.info.name.clone(),
+        state: state_of(
+            &s.info,
+            !s.open_questions.is_empty(),
+            !s.agent_busy.is_empty(),
+            connected,
+        ),
+        stale: !connected,
+        agents: agents
+            .into_iter()
+            .map(|a| AgentRow {
+                agent_id: a.info.id.clone(),
+                agent_type: a.info.agent_type.clone(),
+                description: a.info.description.clone(),
+                busy: s.agent_busy.contains(&a.info.id),
+                waiting: a.info.status == "waiting",
+            })
+            .collect(),
+        questions: s.open_questions.len(),
+        last_ms: s
+            .info
+            .ended
+            .as_ref()
+            .map_or(s.info.last_hello_ms, |e| e.at_ms),
+        ended: s.info.ended.is_some(),
+        away: s.info.ended.is_none() && !s.info.connected,
     }
 }
 
@@ -823,7 +868,8 @@ mod tests {
         let mut st = state(s);
         st.questions = vec![question("s1", "q1")];
         let mut board = live(vec![st]);
-        assert_eq!(states(&board), [State::Away]);
+        assert!(board.rows().is_empty());
+        assert_eq!(board.gone()[0].state, State::Away);
         let mut back = info("s1");
         back.busy = true;
         board.apply(HUB, &event(Event::SessionUpdated(back)), 1);
@@ -976,7 +1022,7 @@ mod tests {
         board.apply(HUB, &down("x"), 5);
         let rows = board.rows();
         let by_hub: Vec<_> = rows.iter().map(|r| (&*r.hub_id, r.stale)).collect();
-        assert_eq!(by_hub, [("hub1", true), ("hub2", false)]);
+        assert_eq!(by_hub, [("hub2", false), ("hub1", true)]);
     }
 
     #[test]
@@ -995,6 +1041,130 @@ mod tests {
         branch_only.name = None;
         assert_eq!(branch_only.label(), "main");
         assert_eq!(board.hub_count(), 1);
+    }
+
+    fn ended_at(id: &str, project: &str, at_ms: u64) -> SessionState {
+        let mut s = active(id, project, false, 1);
+        s.info.ended = Some(Ended {
+            reason: None,
+            at_ms,
+        });
+        s
+    }
+
+    fn away(id: &str, project: &str, last_hello_ms: u64) -> SessionState {
+        let mut s = active(id, project, false, 1);
+        s.info.connected = false;
+        s.info.last_hello_ms = last_hello_ms;
+        s
+    }
+
+    #[test]
+    fn rows_leave_out_ended_and_away_sessions() {
+        let board = live(vec![
+            active("a", "alpha", false, 5),
+            ended_at("e", "alpha", 90),
+            away("w", "alpha", 80),
+        ]);
+        assert_eq!(ids(&board), ["a"]);
+        assert_eq!(board.ended_count(), 1);
+    }
+
+    #[test]
+    fn gone_lists_ended_and_away_newest_first() {
+        let board = live(vec![
+            active("a", "alpha", false, 5),
+            ended_at("e1", "alpha", 50),
+            away("w", "beta", 80),
+            ended_at("e2", "gamma", 90),
+        ]);
+        let gone = board.gone();
+        let shape: Vec<_> = gone
+            .iter()
+            .map(|r| (&*r.session_id, r.last_ms, r.ended, r.away))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("e2", 90, true, false),
+                ("w", 80, false, true),
+                ("e1", 50, true, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn sessions_of_unconnected_hubs_follow_those_of_connected_ones() {
+        let mut board = live(vec![active("old", "alpha", true, 99)]);
+        board.apply("hub2", &connected(), 0);
+        board.apply("hub2", &snapshot(vec![active("new", "beta", false, 1)]), 0);
+        board.apply(HUB, &down("x"), 5);
+        assert_eq!(ids(&board), ["new", "old"]);
+        let rows = board.rows();
+        assert!(!rows[0].stale && rows[1].stale);
+    }
+
+    #[test]
+    fn a_projects_stale_sessions_stay_under_its_heading() {
+        let mut board = live(vec![
+            active("stale-a", "alpha", false, 90),
+            active("stale-b", "beta", false, 80),
+        ]);
+        board.apply("hub2", &connected(), 0);
+        board.apply(
+            "hub2",
+            &snapshot(vec![
+                active("live-b", "beta", false, 1),
+                active("live-a", "alpha", false, 2),
+            ]),
+            0,
+        );
+        board.apply(HUB, &down("x"), 5);
+        assert_eq!(ids(&board), ["live-a", "live-b", "stale-a", "stale-b"]);
+        let groups = board.groups();
+        let shape: Vec<_> = groups
+            .iter()
+            .map(|g| {
+                (
+                    &*g.project,
+                    g.rows.iter().map(|r| &*r.session_id).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("alpha", vec!["live-a", "stale-a"]),
+                ("beta", vec!["live-b", "stale-b"])
+            ]
+        );
+    }
+
+    #[test]
+    fn rows_carry_questions_waiting_agents_and_times() {
+        let mut st = state(info("s1"));
+        let mut waiting = agent("w", 5, Some(9));
+        waiting.info.status = "waiting".into();
+        st.agents = vec![waiting, agent("r", 6, None)];
+        st.questions = vec![question("s1", "q1"), question("s1", "q2")];
+        let board = live(vec![st]);
+        let row = &board.rows()[0];
+        assert_eq!(row.questions, 2);
+        assert_eq!(row.last_ms, 20);
+        assert!(!row.ended && !row.away);
+        let flags: Vec<_> = row
+            .agents
+            .iter()
+            .map(|a| (&*a.agent_id, a.waiting))
+            .collect();
+        assert_eq!(flags, [("w", true), ("r", false)]);
+    }
+
+    #[test]
+    fn an_ended_row_is_dated_by_its_end() {
+        let board = live(vec![ended_at("e", "alpha", 70)]);
+        let row = &board.gone()[0];
+        assert_eq!((row.last_ms, row.ended, row.away), (70, true, false));
     }
 
     #[test]
