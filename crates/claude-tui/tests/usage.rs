@@ -221,3 +221,138 @@ async fn the_context_and_plan_stay_for_an_agent_with_dashes_and_the_agents_do_no
     assert!(!h.screen().contains("142k of 317k"), "{}", h.screen());
     assert_eq!(rows(&mut h), before, "{}", h.screen());
 }
+
+/// A hub with usage history (the fixture transcripts' usage and a few readings); the usage
+/// screen is up.
+async fn usage_history_screen(
+    width: u16,
+    height: u16,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> (common::TempHub, tempfile::TempDir, Harness) {
+    let (hub, transcript) = common::start_with_usage_history("testbox", edit).await;
+    hub.hello_with_transcript("session", "/work/alpha", &transcript)
+        .await;
+    let (dir, mut h) = mount(&hub, width, height).await;
+    wait_for(&mut h, "alpha", true).await;
+    h.type_text("U");
+    wait_for(&mut h, "By model", true).await;
+    (hub, dir, h)
+}
+
+fn line_after<'a>(screen: &'a str, needle: &str) -> &'a str {
+    let lines: Vec<&str> = screen.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("no {needle:?} in\n{screen}"));
+    lines[at + 1]
+}
+
+fn excluding_fable(state: &mut serde_json::Value) {
+    state["forecasts"]["weekly_all"]["excluded"] = serde_json::json!(["fable"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_screen_shows_the_pace_card_the_chart_and_the_projects_at_both_widths() {
+    for width in [80u16, 120] {
+        let (_hub, _dir, mut h) = usage_history_screen(width, 90, excluding_fable).await;
+        wait_for(&mut h, "spend-x", true).await;
+        let screen = h.screen();
+        eprintln!("{width} columns:\n{screen}");
+        for line in screen.lines() {
+            assert!(line.chars().count() <= usize::from(width), "{line:?}");
+        }
+        for needle in [
+            "At this pace",
+            "Headroom",
+            "Method",
+            "even pace 44.6%",
+            "100%",
+            "75%",
+            "By model · ",
+            "Opus 5.5",
+            "Measured",
+            "Projects",
+            "Weekly · Fable · left out of the forecast above",
+        ] {
+            assert!(screen.contains(needle), "{needle:?} missing:\n{screen}");
+        }
+        assert!(
+            screen.lines().any(|l| l.starts_with("     0")),
+            "no 0 on the axis:\n{screen}"
+        );
+        assert!(
+            line_after(&screen, "Weekly · all models").contains('┃'),
+            "no even-pace mark:\n{screen}"
+        );
+        assert!(line_after(&screen, "Weekly · all models").contains('│'));
+        assert!(line_after(&screen, "By model · ").contains("Forecast"));
+        let project = screen.lines().find(|l| l.contains("spend-x")).unwrap();
+        assert!(
+            project.contains('%') && project.contains('█'),
+            "{project:?}"
+        );
+        assert!(!screen.contains("Weekly · all models · left out"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_window_keys_go_to_an_earlier_week_and_back() {
+    for width in [80u16, 120] {
+        let (_hub, _dir, mut h) = usage_history_screen(width, 90, |_| {}).await;
+        h.type_text("[");
+        wait_for(&mut h, "Earlier · ", true).await;
+        let screen = h.screen();
+        assert!(!screen.contains("By model"), "{screen}");
+        assert!(
+            !line_after(&screen, "Earlier · ").contains("Forecast"),
+            "{screen}"
+        );
+        for line in screen.lines() {
+            assert!(line.chars().count() <= usize::from(width), "{line:?}");
+        }
+        h.type_text("]");
+        wait_for(&mut h, "By model · ", true).await;
+        let screen = h.screen();
+        assert!(line_after(&screen, "By model · ").contains("Forecast"));
+        assert!(!screen.contains("Earlier"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn h_shows_a_readout_and_l_moves_it() {
+    for width in [80u16, 120] {
+        let (_hub, _dir, mut h) = usage_history_screen(width, 90, |_| {}).await;
+        assert!(!h.screen().contains("Claude Code here"));
+        h.type_text("h");
+        wait_for(&mut h, "Claude Code here", true).await;
+        let screen = h.screen();
+        eprintln!("{width} columns:\n{screen}");
+        assert!(screen.contains("With elsewhere") || screen.contains("Opus 5.5 "));
+        assert!(
+            screen
+                .lines()
+                .any(|l| l.contains('│') && !l.contains("Weekly"))
+        );
+        for line in screen.lines() {
+            assert!(line.chars().count() <= usize::from(width), "{line:?}");
+        }
+        let cursor_column = |s: &str| {
+            s.lines()
+                .filter(|l| l.contains(" 75%"))
+                .find_map(|l| l.chars().position(|c| c == '│'))
+        };
+        let before = cursor_column(&screen);
+        h.type_text("h");
+        h.type_text("h");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let after = loop {
+            let after = cursor_column(&h.screen());
+            if after < before || Instant::now() > deadline {
+                break after;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        assert!(before.is_some() && after < before, "{before:?} {after:?}");
+    }
+}

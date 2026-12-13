@@ -537,17 +537,40 @@ fn copy_shifted(from: &Path, to: &Path, shift: jiff::SignedDuration) {
 /// the transcript of the fixture session `session` to work its spend out from. Returns the
 /// transcript's path for the session's hello.
 pub async fn start_with_usage(machine: &str) -> (TempHub, PathBuf) {
+    start_usage(machine, false, |_| {}).await
+}
+
+/// Like [`start_with_usage`], with a store that holds the fixture transcripts' usage and three
+/// readings (two days, one day and an hour ago), and `edit` applied to `state.json` first.
+pub async fn start_with_usage_history(
+    machine: &str,
+    edit: impl FnOnce(&mut Value),
+) -> (TempHub, PathBuf) {
+    start_usage(machine, true, edit).await
+}
+
+async fn start_usage(
+    machine: &str,
+    history: bool,
+    edit: impl FnOnce(&mut Value),
+) -> (TempHub, PathBuf) {
     use claude_hub::server::usage::UsageConfig;
     use claude_hub::server::{Options, serve_with};
 
     let dir = tempfile::tempdir().unwrap();
     let usage = dir.path().join("usage");
     std::fs::create_dir_all(&usage).unwrap();
-    claude_usage::store::Store::open(&usage.join("usage.db")).unwrap();
+    let mut store = claude_usage::store::Store::open(&usage.join("usage.db")).unwrap();
     let now = jiff::Timestamp::now();
-    std::fs::write(usage.join("state.json"), fixture_state(now).to_string()).unwrap();
+    let mut state = fixture_state(now);
+    edit(&mut state);
+    std::fs::write(usage.join("state.json"), state.to_string()).unwrap();
     let reset = now
         .checked_add(jiff::SignedDuration::from_hours(RESET_IN_HOURS))
+        .unwrap()
+        // The view rounds the reset to the minute to place its windows; the rows keep their place
+        // against that edge whatever second the test runs in.
+        .round(jiff::Unit::Minute)
         .unwrap();
     let shift = reset.duration_since(FIXTURE_RESET.parse().unwrap());
     let project = dir.path().join("projects/p");
@@ -558,6 +581,27 @@ pub async fn start_with_usage(machine: &str) -> (TempHub, PathBuf) {
     ] {
         copy_shifted(&spend_fixtures().join(file), &project.join(file), shift);
     }
+    if history {
+        let mut ingester = store.load_ingester().unwrap();
+        store
+            .ingest(&mut ingester, &dir.path().join("projects"))
+            .unwrap();
+        for (hours, percent) in [(48, 10.0), (24, 16.0), (1, 21.0)] {
+            let mut snapshot = state["snapshot"].clone();
+            snapshot["fetched_at"] = Value::String(
+                now.checked_sub(jiff::SignedDuration::from_hours(hours))
+                    .unwrap()
+                    .to_string(),
+            );
+            for limit in snapshot["limits"].as_array_mut().unwrap() {
+                limit["percent"] = percent.into();
+            }
+            store
+                .insert(&serde_json::from_value(snapshot).unwrap())
+                .unwrap();
+        }
+    }
+    drop(store);
 
     let socket = dir.path().join("mod.sock");
     let config = Config {
