@@ -393,15 +393,73 @@ pub fn clipboard_image() -> Result<Vec<u8>, String> {
         c.args(["-selection", "clipboard", "-t", "image/png", "-o"]);
         c
     };
-    let out = cmd
+    let mut child = cmd
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .spawn()
         .map_err(|e| e.to_string())?;
-    if !out.status.success() || out.stdout.is_empty() {
+    let mut stdout = child.stdout.take().ok_or("no output")?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut stdout, &mut bytes).map(|_| bytes)
+    });
+    let deadline = std::time::Instant::now() + CLIPBOARD_WAIT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("the clipboard didn't answer".into());
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    let bytes = reader
+        .join()
+        .map_err(|_| "no output".to_string())?
+        .map_err(|e| e.to_string())?;
+    if !status.success() || bytes.is_empty() {
         return Err("no image on the clipboard".into());
     }
-    Ok(out.stdout)
+    Ok(bytes)
+}
+
+/// How long the clipboard command may take.
+const CLIPBOARD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether the first line of `text` is the path of an existing image file.
+pub fn first_line_is_image_path(text: &str) -> bool {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    text.lines()
+        .next()
+        .is_some_and(|line| image_file(line, home.as_deref()).is_some())
+}
+
+/// A command's text without its `[Image:]` lines, then ` · N image(s)` when it had any.
+pub fn command_text(text: &str) -> String {
+    let mut n = 0;
+    let kept: Vec<&str> = text
+        .split('\n')
+        .filter(|l| {
+            let marker = marker_path(l).is_some();
+            n += usize::from(marker);
+            !marker
+        })
+        .collect();
+    let kept = kept.join("\n");
+    let kept = kept.trim_end();
+    match n {
+        0 => text.to_string(),
+        1 if kept.is_empty() => "1 image".to_string(),
+        n if kept.is_empty() => format!("{n} images"),
+        1 => format!("{kept} · 1 image"),
+        n => format!("{kept} · {n} images"),
+    }
 }
 
 #[cfg(test)]
@@ -526,6 +584,36 @@ mod tests {
         assert_eq!(percent_decode("/a%2"), "/a%2");
         assert_eq!(percent_decode("/a%20b%C3%A9"), "/a bé");
         assert_eq!(prompt_image_paths_in("file:///tmp/%é.png", None).1.len(), 0);
+    }
+
+    #[test]
+    fn command_text_counts_its_image_lines() {
+        assert_eq!(command_text("go"), "go");
+        assert_eq!(command_text("go\n[Image: /a.png]"), "go · 1 image");
+        assert_eq!(
+            command_text("go\n[Image: /a.png]\n[Image: /b.png]"),
+            "go · 2 images"
+        );
+        assert_eq!(command_text("[Image: /a.png]"), "1 image");
+    }
+
+    #[test]
+    fn a_clipboard_that_does_not_answer_fails_in_about_two_seconds() {
+        #[allow(unsafe_code)]
+        // Each test runs in its own process under nextest.
+        unsafe {
+            std::env::set_var("CLAUDE_TUI_CLIPBOARD_IMAGE", "sleep 5");
+        }
+        let began = std::time::Instant::now();
+        assert_eq!(
+            clipboard_image().unwrap_err(),
+            "the clipboard didn't answer"
+        );
+        let took = began.elapsed();
+        assert!(
+            took >= CLIPBOARD_WAIT && took < std::time::Duration::from_secs(4),
+            "{took:?}"
+        );
     }
 
     #[test]

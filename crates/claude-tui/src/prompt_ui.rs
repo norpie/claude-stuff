@@ -20,7 +20,7 @@ use crate::nav;
 use crate::render::Line;
 use crate::requests::Reply;
 use crate::session_ui::Target;
-use crate::slash_menu::query_of;
+use crate::slash_menu::query_of as slash_query_of;
 
 /// How long to wait before asking again for a session's commands that failed or weren't there.
 const RETRY_MS: u64 = 30_000;
@@ -426,6 +426,11 @@ impl PromptBox {
         }
         true
     }
+}
+
+/// The `/` menu's query, none while the box starts with the path of an image.
+fn query_of(text: &str) -> Option<&str> {
+    slash_query_of(text).filter(|_| !images::first_line_is_image_path(text))
 }
 
 /// An image pasted from the clipboard.

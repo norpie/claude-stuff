@@ -377,6 +377,37 @@ async fn a_big_file_and_a_fifth_image_are_refused_with_their_reasons() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_path_typed_first_gets_no_menu_and_is_sent_as_an_image() {
+    let (hub, _dir, mut h) = open_prompt_session(false).await;
+    let files = tempfile::tempdir().unwrap();
+    let shot = png_file(files.path(), "first.png");
+    h.type_text("i");
+    h.type_text(&shot.display().to_string());
+    wait_for(&mut h, "▣ first.png · PNG 75 B", true).await;
+    let screen = h.screen();
+    assert!(!screen.contains("Loading commands"), "{screen}");
+    h.press(KeyCode::Enter);
+    let commands = hub.poll_commands("s1").await;
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert_eq!(commands[0]["images"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_row_shows_a_count_not_the_image_lines() {
+    let (hub, _dir, mut h) = open_prompt_session(false).await;
+    let files = tempfile::tempdir().unwrap();
+    let shot = png_file(files.path(), "shot.png");
+    h.type_text("i");
+    h.type_text("describe this");
+    type_line(&mut h, &shot.display().to_string());
+    h.press(KeyCode::Enter);
+    let commands = hub.poll_commands("s1").await;
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    wait_for(&mut h, "describe this · 1 image", true).await;
+    assert!(!h.screen().contains("[Image:"), "{}", h.screen());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_note_to_an_agent_with_an_image_is_not_sent() {
     let (hub, _dir, mut h) = open_prompt_session(true).await;
     wait_for(&mut h, "look around", true).await;

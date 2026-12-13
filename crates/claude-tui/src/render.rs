@@ -901,7 +901,12 @@ fn body_lines(
                     };
                     out.push(on_card(header(label, plain().bold(), *at_ms, tz)));
                     if let Some(text) = text {
-                        out.extend(wrapped(text, &plain(), card_width).into_iter().map(on_card));
+                        let text = images::command_text(text);
+                        out.extend(
+                            wrapped(&text, &plain(), card_width)
+                                .into_iter()
+                                .map(on_card),
+                        );
                     }
                 }
             }
@@ -1340,6 +1345,25 @@ mod tests {
             }),
             "Refused · unknown_question"
         );
+    }
+
+    #[test]
+    fn a_command_with_images_shows_their_count_not_their_lines() {
+        let item = Item::Command {
+            id: "c".into(),
+            at_ms: 0,
+            action: "prompt",
+            text: Some("go\n[Image: /run/a-1.png]\n[Image: /run/a-2.png]".into()),
+            slash: None,
+            state: CommandState::Done,
+            reason: None,
+            by: None,
+            mine: true,
+            updated_ms: 0,
+        };
+        let text = text_of(&item_lines(&item, 60, false, &utc())).join("\n");
+        assert!(text.contains("go · 2 images"), "{text}");
+        assert!(!text.contains("[Image:"), "{text}");
     }
 
     #[test]
