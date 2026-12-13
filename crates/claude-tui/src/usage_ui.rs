@@ -487,6 +487,16 @@ pub fn meter_cells(width: usize, l: &LimitText) -> Vec<MeterCell> {
 }
 
 /// The theme colour variable a chart ink is drawn in.
+/// The legend's mark for a series: the glyph the chart draws it with.
+fn swatch(ink: Ink) -> &'static str {
+    match ink {
+        Ink::Elsewhere => "▒ ",
+        Ink::Measured => "• ",
+        Ink::Forecast => "· ",
+        _ => "■ ",
+    }
+}
+
 fn ink_var(ink: Ink) -> String {
     match ink {
         Ink::Model(slot) if slot < 5 => format!("--chart-{}", slot + 1),
@@ -596,7 +606,7 @@ fn chart_view(
                 each i, entry in legend.clone() key = format!("{i}:{}", entry.0) {
                     box {
                         style: line(),
-                        text("■ ") { style: colored(ink_var(entry.1)) },
+                        text(swatch(entry.1)) { style: colored(ink_var(entry.1)) },
                         text(entry.0.clone()),
                     },
                 },

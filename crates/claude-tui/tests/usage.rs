@@ -320,7 +320,7 @@ async fn the_window_keys_go_to_an_earlier_week_and_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn h_shows_a_readout_and_l_moves_it() {
+async fn h_shows_a_readout_and_moves_it() {
     for width in [80u16, 120] {
         let (_hub, _dir, mut h) = usage_history_screen(width, 90, |_| {}).await;
         assert!(!h.screen().contains("Claude Code here"));
