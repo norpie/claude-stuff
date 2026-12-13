@@ -8,8 +8,9 @@ the same time: stages 3–5 start after this lands, on the places it adds.
 
 ## Where it stands
 
-18:20 spec written (Steps below, dfd5609); 18:22 a coder started on step 1 (coder id a939a8550d069acff). The user looked at the prototype on
-12-13 and said "looks good, go ahead".
+Done at 18:48: steps 1–4 built (41b9f59, ab63659, e50e1f9, 3c91094), lint clean, nextest 1387/1387, looked at
+by eye without sessions (Findings, 18:42). Open: `q` quitting has no automated test; a stale transcript when
+going back to a session (Findings, not from this stage); see the report's list of what stage 2 left to others.
 
 ## The task
 
@@ -186,3 +187,14 @@ spec; I review each diff, run the TUI by eye in a terminal after step 3, and fix
   "locks" and Enter opens Locks and landings; `q` `q` goes home and quits. Not seen by eye: anything that needs
   a session (the prompt's alt forms, `a`, `[ ]`, session keys from the list, the palette's session groups);
   step 4's tests cover those.
+- **18:48 step 4 landed on the branch (3c91094)**: lint clean, nextest 1387/1387 (4 new unit tests in
+  `keys.rs`, 13 in `tests/keys.rs`); no fault found in the key layer. `bind_of` now wraps a pure
+  `fold(code, modifiers)` so the folding can be unit-tested. `q` quitting at home has no test: the Harness
+  can't observe `doc.quit()` (the document's shutdown flag has no public reader); it was seen by eye (18:42).
+- **Open, not from this stage (the coder saw it while writing the bracket tests, not diagnosed)**: going back
+  to a session shown earlier leaves the other session's transcript on screen for about 30 s. Repro through the
+  list alone, on the test hub: sessions s1 `/work/alpha` and s2 `/work/beta` (hello and one `say` each),
+  Enter on alpha, Esc, `j j` Enter (beta shows), Esc, `k k` Enter: the list and header say alpha, the
+  transcript still shows beta's text. `]` then `]` does the same. Maybe a fixture artefact (the hub logs
+  `history s1 before u1: unknown_session`, as these sessions have no transcript file); not checked on `main`.
+  The bracket tests move once each way to stay clear of it.
