@@ -171,7 +171,7 @@ async fn the_left_column_shows_a_bar_per_limit_at_both_widths() {
         let (_dir, mut h) = mount(&hub, width, 36).await;
         wait_for(&mut h, "Week", true).await;
         wait_for(&mut h, "Fable", true).await;
-        wait_for(&mut h, "Ship it?", true).await;
+        wait_for(&mut h, "1 to review", true).await;
         let screen = h.screen();
         eprintln!("{width} columns:\n{screen}");
         let week = screen

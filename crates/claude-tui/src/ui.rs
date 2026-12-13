@@ -311,7 +311,6 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     );
     let side = Side::new(
         sessions.clone(),
-        queue.clone(),
         shared.clone(),
         session.clone(),
         Arc::clone(&tz),
@@ -366,6 +365,8 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         palette,
         doc.clone(),
     );
+    let action_app = app.clone();
+    side.set_actions(Callback::new(move |action| keys::run(&action_app, action)));
     let key_app = app.clone();
     doc.on_key_press(doc.root(), move |key| keys::on_key(&key_app, key))
         .expect("registering the key handler");
@@ -404,7 +405,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         FullView::Home => 2,
     });
     notices.alert(toasts);
-    // `QueueOpened` while the session screen shows with the teaser on it and the terminal in focus.
+    // `QueueOpened` while the session screen shows with the queue line on it and the terminal in focus.
     let focus_tick = state(0u64);
     let _ = doc.on_window_focus(move |_| focus_tick.update(|n| *n += 1));
     {

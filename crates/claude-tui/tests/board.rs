@@ -345,7 +345,7 @@ async fn a_waiting_dot_an_agent_row_and_the_footer_show() {
     let dir = tempfile::tempdir().unwrap();
     pair_with(dir.path(), &hub).await;
 
-    let mut h = mount(dir.path());
+    let mut h = mount_at(dir.path(), WIDTH, 24);
     wait_for(&mut h, "dev", true).await;
     let questions = json!([{"question": "Which?", "header": "Pick",
         "options": [{"label": "a", "description": ""}, {"label": "b", "description": ""}],

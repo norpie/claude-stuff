@@ -71,7 +71,7 @@ async fn a_posted_item_shows_under_unseen_and_the_board_counts_it() {
     hub.review_post("poster", "p1", "problem", "Build is red", json!({}))
         .await;
     let mut h = mount(dir.path(), WIDTH);
-    wait_for(&mut h, "To review", true).await;
+    wait_for(&mut h, "1 to review", true).await;
     open_queue(&mut h).await;
     wait_for(&mut h, "Build is red", true).await;
     let screen = h.screen();
@@ -455,53 +455,93 @@ async fn a_worktrees_item_is_named_by_its_repository_as_the_board_names_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_teaser_shows_the_first_unseen_item_and_a_click_opens_it() {
+async fn needs_you_has_a_line_for_each_kind_and_a_click_opens_its_tab() {
     let (hub, dir) = hub_with_poster().await;
+    let held = hub.ask(
+        "poster",
+        "q1",
+        json!([{"question": "Which colour?", "header": "Colour", "multi_select": false,
+                "options": [{"label": "Red"}, {"label": "Blue"}]}]),
+    );
     hub.review_post("poster", "p1", "problem", "Build is red", json!({}))
         .await;
-    let mut h = mount(dir.path(), WIDTH);
-    wait_for(&mut h, "To review", true).await;
-    wait_for(&mut h, "Build is red", true).await;
-    let screen = h.screen();
-    eprintln!("{screen}");
-    assert!(screen.contains("problem · alpha"), "{screen}");
-    assert!(!screen.contains("more"), "{screen}");
-    assert!(!screen.contains("1 to review"), "{screen}");
-    h.click_text("Build is red");
-    wait_for(&mut h, "second line", true).await;
-    wait_for(&mut h, "Inbox", true).await;
-    assert!(h.screen().contains("s seen"), "{}", h.screen());
+    hub.notify("poster", "Heads up", "the build is red").await;
+    for width in [80u16, 120] {
+        let mut h = mount(dir.path(), width);
+        wait_for(&mut h, "1 open question", true).await;
+        wait_for(&mut h, "1 to review", true).await;
+        wait_for(&mut h, "3 notifications", true).await;
+        let screen = h.screen();
+        eprintln!("--- {width} columns, Needs you with all three lines");
+        eprintln!("{screen}");
+        assert!(screen.contains("Needs you"), "{screen}");
+        let counts = screen.lines().find(|l| l.contains("1 session")).unwrap();
+        assert!(
+            !counts.contains("question") && !counts.contains("notification"),
+            "{counts:?}"
+        );
+        let row = screen.lines().find(|l| l.contains("1 to review")).unwrap();
+        assert!(row.contains('R'), "{row:?}");
+        h.click_text("1 to review");
+        wait_for(&mut h, "Inbox", true).await;
+        wait_for(&mut h, "Build is red", true).await;
+        h.press(KeyCode::Esc);
+        wait_for(&mut h, "Inbox", false).await;
+        h.click_text("3 notifications");
+        wait_for(&mut h, "Heads up", true).await;
+        h.press(KeyCode::Esc);
+        wait_for(&mut h, "Inbox", false).await;
+        h.click_text("1 open question");
+        wait_for(&mut h, "Colour: Which colour?", true).await;
+        h.press(KeyCode::Esc);
+        wait_for(&mut h, "Inbox", false).await;
+    }
+    hub.answered_in_terminal("poster", "q1", json!({})).await;
+    held.await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_teaser_counts_the_rest_and_more_opens_the_queue() {
+async fn needs_you_is_left_out_when_nothing_waits_and_the_locks_line_opens_the_locks_view() {
+    let (_hub, dir) = hub_with_poster().await;
+    for width in [80u16, 120] {
+        let mut h = mount(dir.path(), width);
+        wait_for(&mut h, "alpha", true).await;
+        let screen = h.screen();
+        eprintln!("--- {width} columns, nothing waiting");
+        eprintln!("{screen}");
+        assert!(!screen.contains("Needs you"), "{screen}");
+        assert!(screen.contains("not tracked yet"), "{screen}");
+        h.click_text("not tracked yet");
+        wait_for(&mut h, "Locks and landings", true).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_review_line_counts_the_unseen_and_a_click_shows_them_all() {
     let (hub, dir) = hub_with_poster().await;
-    let titles = [
+    for (i, title) in [
         "First one",
         "Second one",
         "Third one",
         "Fourth one",
         "Fifth one",
-    ];
-    for (i, title) in titles.iter().enumerate() {
+    ]
+    .iter()
+    .enumerate()
+    {
         hub.review_post("poster", &format!("k{i}"), "problem", title, json!({}))
             .await;
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     let mut h = mount(dir.path(), WIDTH);
-    wait_for(&mut h, "+2 more", true).await;
-    let screen = h.screen();
-    eprintln!("{screen}");
-    assert!(screen.contains("First one"), "{screen}");
-    assert!(screen.contains("Third one"), "{screen}");
-    assert!(!screen.contains("Fourth one"), "{screen}");
-    h.click_text("+2 more");
+    wait_for(&mut h, "5 to review", true).await;
+    h.click_text("5 to review");
     wait_for(&mut h, "Review 5", true).await;
     wait_for(&mut h, "Fifth one", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn with_only_open_actions_the_teaser_says_nothing_waits() {
+async fn with_only_open_actions_the_review_line_says_how_many_are_open() {
     let (hub, dir) = hub_with_poster().await;
     hub.review_post("poster", "a1", "action", "Deploy it", json!({}))
         .await;
@@ -512,8 +552,9 @@ async fn with_only_open_actions_the_teaser_says_nothing_waits() {
     wait_for(&mut h, "Unseen", false).await;
     h.press(KeyCode::Esc);
     wait_for(&mut h, "Inbox", false).await;
-    wait_for(&mut h, "nothing waiting · 1 open", true).await;
-    assert!(!h.screen().contains("To review"), "{}", h.screen());
+    wait_for(&mut h, "Needs you", true).await;
+    wait_for(&mut h, "1 open", true).await;
+    assert!(!h.screen().contains("to review"), "{}", h.screen());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -626,31 +667,14 @@ async fn n_starts_a_session_in_the_project_of_a_decision_nobody_can_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_teaser_lists_each_item_with_its_first_line() {
-    let (hub, dir) = hub_with_poster().await;
-    hub.review_post("poster", "k1", "problem", "First one", json!({}))
-        .await;
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    hub.review_post("poster", "k2", "done", "Second one", json!({}))
-        .await;
-    let mut h = mount(dir.path(), WIDTH);
-    wait_for(&mut h, "Second one", true).await;
-    let screen = h.screen();
-    assert!(screen.contains("First one"), "{screen}");
-    assert!(screen.contains("problem · alpha"), "{screen}");
-    assert!(screen.contains("done · alpha"), "{screen}");
-    assert!(screen.matches("first line").count() >= 2, "{screen}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_hub_hears_queue_opened_once_the_teaser_shows_and_the_window_has_focus() {
+async fn the_hub_hears_queue_opened_once_needs_you_shows_the_review_and_the_window_has_focus() {
     let (hub, dir) = hub_with_poster().await;
     let mut h = mount(dir.path(), WIDTH);
     wait_for(&mut h, "alpha", true).await;
     h.runtime().simulate_window_blur();
     hub.review_post("poster", "k1", "done", "Merged", json!({}))
         .await;
-    wait_for(&mut h, "Merged", true).await;
+    wait_for(&mut h, "1 to review", true).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     let list = hub.review("poster", json!({"action": "list"})).await;
     assert!(

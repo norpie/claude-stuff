@@ -2,12 +2,14 @@
 //! by project.
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use jiff::tz::TimeZone;
-use tuidom::style::{Color, EdgeInsets, FlexDirection, FlexGap, Length, Overflow, Style, TextWrap};
+use tuidom::style::{
+    Color, EdgeInsets, FlexDirection, FlexGap, JustifyContent, Length, Overflow, Style, TextWrap,
+};
 use tuidom_components::{
-    Fact, FactLine, FactLineProps, Label, LabelProps, LabelTone, List, ListProps, ProgressBar,
+    FactLine, FactLineProps, Label, LabelProps, LabelTone, List, ListProps, ProgressBar,
     ProgressBarProps, Spinner, SpinnerProps, Tone,
 };
 use tuidom_ui::{
@@ -18,8 +20,10 @@ use claude_transcript::starts::{StartState, StartView};
 
 use crate::board::{AgentRow, Board, SessionRow, State, group_rows};
 use crate::hubs::{self, SharedBoard, SharedSessions};
-use crate::inbox_ui::age_text;
-use crate::queue_ui::{Queue, kind_tone, kind_word};
+use crate::inbox_ui::{age_text, questions_text};
+use crate::keys::Action;
+use crate::overlay::{FullView, Tab};
+use crate::queue_ui::review_text;
 use crate::session_ui::{Pane, Session, Target};
 use crate::ui::{bold, cell, grow, hub_text, hub_tone, muted, session_facts};
 use crate::usage_text::{self, Level};
@@ -453,101 +457,6 @@ pub fn bars_of(accounts: &[usage_text::AccountText]) -> Vec<Bar> {
     out
 }
 
-/// What the queue teaser says.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Teaser {
-    /// `To review` with the unseen count, or `nothing waiting · N open`.
-    pub head: String,
-    pub quiet: bool,
-    /// The first unseen items.
-    pub items: Vec<TeaserItem>,
-    pub more: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct TeaserItem {
-    pub kind: String,
-    pub tone: LabelTone,
-    /// ` · project · age`, with `sending…` for the age while the hub hasn't answered, and
-    /// ` · updated` when the item has lines the user hasn't seen.
-    pub meta: String,
-    pub title: String,
-    /// The item's first body line.
-    pub body: Option<String>,
-    pub hub_id: String,
-    pub item_id: String,
-}
-
-/// How many unseen items the teaser shows.
-const TEASER_ITEMS: usize = 3;
-
-pub fn teaser_of(queue: &claude_transcript::queue::QueueView, now_ms: u64) -> Teaser {
-    let unseen = queue.unseen.len();
-    let open = queue.open.len();
-    if unseen == 0 {
-        if open == 0 {
-            return Teaser::default();
-        }
-        return Teaser {
-            head: format!("nothing waiting · {open} open"),
-            quiet: true,
-            ..Teaser::default()
-        };
-    }
-    let items = queue
-        .unseen
-        .iter()
-        .take(TEASER_ITEMS)
-        .map(|it| {
-            let kind = kind_word(it.item.kind).to_string();
-            let age = if it.pending.is_some() {
-                "sending…".to_string()
-            } else {
-                age_text(it.item.updated_ms, now_ms)
-            };
-            let updated = if it.item.new_lines.is_empty() {
-                ""
-            } else {
-                " · updated"
-            };
-            let tail = format!(" · {age}{updated}");
-            let room = INNER.saturating_sub(kind.chars().count());
-            // The project gives way first: ` · ` and the tail stay whole.
-            let project_room = room.saturating_sub(3 + tail.chars().count());
-            let project = if project_room == 0 {
-                String::new()
-            } else {
-                cell(&it.project_name, project_room).trim_end().to_string()
-            };
-            let meta = if project.is_empty() {
-                cell(&tail, room).trim_end().to_string()
-            } else {
-                format!(" · {project}{tail}")
-            };
-            TeaserItem {
-                meta,
-                kind,
-                tone: kind_tone(it.item.kind),
-                title: cell(&it.item.title, INNER).trim_end().to_string(),
-                body: it
-                    .item
-                    .lines
-                    .first()
-                    .filter(|l| !l.trim().is_empty())
-                    .map(|l| cell(l.trim(), INNER).trim_end().to_string()),
-                hub_id: it.hub_id.clone(),
-                item_id: it.item.id.clone(),
-            }
-        })
-        .collect();
-    Teaser {
-        head: unseen.to_string(),
-        quiet: false,
-        items,
-        more: (unseen > TEASER_ITEMS).then(|| format!("+{} more", unseen - TEASER_ITEMS)),
-    }
-}
-
 /// A hub's text in two lines: split at the first ` via ` (dropped) or at the space before ` since `
 /// (kept, so the time stays whole in the second line). A text with neither is one line and an
 /// empty second.
@@ -651,18 +560,67 @@ pub fn notices_text(count: usize) -> String {
     )
 }
 
-/// A click on the teaser: an item by its place, or the queue.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Click {
-    Item(usize),
-    Queue,
+/// What waits on the user, by kind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Waiting {
+    pub questions: usize,
+    pub unseen: usize,
+    /// Actions seen and not done.
+    pub open: usize,
+    pub notices: usize,
+}
+
+/// One line of the Needs you block: its text and tone, the key that opens it and what a click runs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NeedLine {
+    pub text: String,
+    pub tone: LabelTone,
+    pub key: &'static str,
+    pub action: Action,
+}
+
+/// The Needs you lines, one per kind that has something; empty when nothing waits.
+pub fn needs_you(w: Waiting) -> Vec<NeedLine> {
+    let mut lines = Vec::new();
+    if w.questions > 0 {
+        lines.push(NeedLine {
+            text: questions_text(w.questions),
+            tone: LabelTone::Warning,
+            key: "A",
+            action: Action::Drawer(Tab::Questions),
+        });
+    }
+    if w.unseen > 0 {
+        lines.push(NeedLine {
+            text: review_text(w.unseen),
+            tone: LabelTone::Warning,
+            key: "R",
+            action: Action::Drawer(Tab::Review),
+        });
+    } else if w.open > 0 {
+        lines.push(NeedLine {
+            text: format!("{} open", w.open),
+            tone: LabelTone::Muted,
+            key: "R",
+            action: Action::Drawer(Tab::Review),
+        });
+    }
+    if w.notices > 0 {
+        lines.push(NeedLine {
+            text: notices_text(w.notices),
+            tone: LabelTone::Default,
+            key: "N",
+            action: Action::Drawer(Tab::Notifications),
+        });
+    }
+    lines
 }
 
 /// The session list and what stands over it.
 #[derive(Clone)]
 pub struct Side {
     sessions: SharedSessions,
-    queue: Queue,
+    actions: Arc<Mutex<Option<Callback<Action>>>>,
     board: SharedBoard,
     session: Session,
     tz: Arc<TimeZone>,
@@ -676,7 +634,6 @@ pub struct Side {
 impl Side {
     pub fn new(
         sessions: SharedSessions,
-        queue: Queue,
         board: SharedBoard,
         session: Session,
         tz: Arc<TimeZone>,
@@ -684,7 +641,7 @@ impl Side {
     ) -> Side {
         Side {
             sessions,
-            queue,
+            actions: Arc::new(Mutex::new(None)),
             board,
             session,
             tz,
@@ -715,7 +672,12 @@ impl Side {
         })
     }
 
-    /// The teaser has unseen items or open ones to show.
+    /// What a click on a Needs you line or the Locks line runs.
+    pub fn set_actions(&self, actions: Callback<Action>) {
+        *self.actions.lock().unwrap_or_else(|e| e.into_inner()) = Some(actions);
+    }
+
+    /// The queue has unseen items or open ones.
     pub fn teaser_shown(&self) -> bool {
         self.sessions.revision().get();
         let now = hubs::now_ms();
@@ -858,24 +820,43 @@ impl Side {
         });
         let counts = {
             let board = self.board.clone();
-            let questions = self.questions;
-            let sessions = self.sessions.clone();
             derived(move || {
                 let ended = board.read(Board::ended_count);
                 let live = board.read(|b| b.rows().len());
-                let mut facts = session_facts(live, ended, questions.get(), 0);
-                sessions.revision().get();
-                let notices = sessions.read(|s| s.notices().len());
-                if notices > 0 {
-                    facts.push(Fact::new(notices_text(notices)).tone(LabelTone::Accent));
-                }
-                // The counts on one line, each thing needing the user on a line of its own.
-                let rest = facts.split_off(2);
-                let mut lines = vec![facts];
-                lines.extend(rest.into_iter().map(|f| vec![f]));
-                lines
+                session_facts(live, ended, 0, 0)
             })
         };
+        let waiting = {
+            let sessions = self.sessions.clone();
+            let questions = self.questions;
+            derived(move || {
+                sessions.revision().get();
+                let now = hubs::now_ms();
+                let (unseen, open, notices) = sessions.read(|s| {
+                    let view = s.queue_view(now);
+                    (view.unseen.len(), view.open.len(), s.notices().len())
+                });
+                needs_you(Waiting {
+                    questions: questions.get(),
+                    unseen,
+                    open,
+                    notices,
+                })
+            })
+        };
+        let has_needs = derived(move || waiting.with(|w| !w.is_empty()));
+        let clicked = state(None::<Action>);
+        {
+            let actions = Arc::clone(&self.actions);
+            effect(move || {
+                let Some(action) = clicked.get() else { return };
+                clicked.set(None);
+                let callback = actions.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if let Some(callback) = callback {
+                    callback.call(action);
+                }
+            });
+        }
 
         let wrap = self.session.list_wrap();
         let host = self.session.clone();
@@ -1029,44 +1010,6 @@ impl Side {
             })
         };
         let has_bars = derived(move || bars.with(|b| !b.is_empty()));
-        let teaser = {
-            let sessions = self.sessions.clone();
-            derived(move || {
-                sessions.revision().get();
-                let now = hubs::now_ms();
-                sessions.read(|s| teaser_of(&s.queue_view(now), now))
-            })
-        };
-        let has_teaser = derived(move || teaser.with(|t| !t.head.is_empty()));
-        let has_more = derived(move || teaser.with(|t| t.more.is_some()));
-        let is_quiet = derived(move || teaser.with(|t| t.quiet));
-        let head = derived(move || teaser.with(|t| t.head.clone()));
-        let items = derived(move || teaser.with(|t| t.items.clone()));
-        let more = derived(move || teaser.with(|t| t.more.clone().unwrap_or_default()));
-        let clicked = state(None::<Click>);
-        {
-            let queue = self.queue.clone();
-            effect(move || {
-                let Some(click) = clicked.get() else { return };
-                clicked.set(None);
-                match click {
-                    Click::Queue => queue.show(),
-                    Click::Item(at) => {
-                        let item = untracked(|| {
-                            teaser.with(|t| {
-                                t.items
-                                    .get(at)
-                                    .map(|i| (i.hub_id.clone(), i.item_id.clone()))
-                            })
-                        });
-                        match item {
-                            Some((hub, id)) => queue.show_item(&hub, &id),
-                            None => queue.show(),
-                        }
-                    }
-                }
-            });
-        }
 
         view! {
             box {
@@ -1074,9 +1017,7 @@ impl Side {
                 box {
                     style: group_style(),
                     text("claude-tui") { style: bold() },
-                    each _, line in counts.get() key = line.iter().map(|f| f.text.clone()).collect::<Vec<_>>().join("|") {
-                        FactLine { facts: line.clone(), style: wrapping() }
-                    },
+                    FactLine { facts: counts.get(), style: wrapping() },
                     each i, hub in hub_facts.get() key = format!("{i}:{}:{:?}", hub.first, hub.under) {
                         box {
                             style: group_style(),
@@ -1095,6 +1036,20 @@ impl Side {
                                 },
                             },
                         }
+                    },
+                },
+                if has_needs.get() {
+                    box {
+                        style: group_style(),
+                        text("Needs you") { style: bold() },
+                        each _, line in waiting.get() key = format!("{}|{}", line.text, line.key) {
+                            box {
+                                style: spread_row(),
+                                on_click: move |_| clicked.set(Some(line.action)),
+                                Label { text: line.text.clone(), tone: line.tone },
+                                text(line.key) { style: muted() },
+                            }
+                        },
                     },
                 },
                 box {
@@ -1126,47 +1081,15 @@ impl Side {
                         },
                     },
                 },
-                if has_teaser.get() {
+                box {
+                    style: spread_row(),
+                    on_click: move |_| clicked.set(Some(Action::Open(FullView::Locks))),
                     box {
-                        style: group_style(),
-                        if is_quiet.get() {
-                            box {
-                                style: hub_row(),
-                                on_click: move |_| clicked.set(Some(Click::Queue)),
-                                text(head.get()) { style: muted() },
-                            }
-                        },
-                        if !is_quiet.get() {
-                            box {
-                                style: hub_row(),
-                                on_click: move |_| clicked.set(Some(Click::Queue)),
-                                text("To review") { style: bold() },
-                                text(format!("  {}", head.get())) { style: muted() },
-                            }
-                        },
-                        each at, item in items.get() key = format!("{at}|{}|{}|{}|{}", item.hub_id, item.item_id, item.meta, item.body.is_some()) {
-                            box {
-                                style: group_style(),
-                                on_click: move |_| clicked.set(Some(Click::Item(at))),
-                                box {
-                                    style: hub_row(),
-                                    Label { text: item.kind.clone(), tone: item.tone },
-                                    text(item.meta.clone()) { style: muted() },
-                                },
-                                text(item.title.clone()),
-                                if let Some(body) = item.body.clone() {
-                                    text(body) { style: muted() },
-                                },
-                            },
-                        },
-                        if has_more.get() {
-                            box {
-                                style: hub_row(),
-                                on_click: move |_| clicked.set(Some(Click::Queue)),
-                                text(more.get()) { style: muted() },
-                            }
-                        },
+                        style: hub_row(),
+                        text("Locks") { style: bold() },
+                        text("  not tracked yet") { style: muted() },
                     },
+                    text("K") { style: muted() },
                 },
             }
         }
@@ -1238,6 +1161,16 @@ fn name_room(tag_width: usize) -> usize {
 fn hub_row() -> Style {
     let mut style = Style::new();
     style.flex_direction(FlexDirection::Row);
+    style
+}
+
+/// A row with its text at the left and a key at the right.
+fn spread_row() -> Style {
+    let mut style = Style::new();
+    style.flex_direction(FlexDirection::Row);
+    style.justify_content(JustifyContent::SpaceBetween);
+    style.width(Length::Percent(100.0));
+    style.flex_shrink(0.0);
     style
 }
 
@@ -1604,94 +1537,38 @@ mod tests {
         assert!(text.ends_with('…'));
     }
 
-    fn queue_item(
-        id: &str,
-        pending: bool,
-        lines: &[&str],
-        new: bool,
-    ) -> claude_transcript::queue::ItemView {
-        use claude_hub::protocol::{QueueItem, QueueKind, QueueProject};
-        claude_transcript::queue::ItemView {
-            item: QueueItem {
-                id: id.into(),
-                project: QueueProject {
-                    id: "p".into(),
-                    name: "claude".into(),
-                    path: "/w".into(),
-                },
-                key: "k".into(),
-                kind: QueueKind::Done,
-                title: format!("title {id}"),
-                lines: lines.iter().map(|l| l.to_string()).collect(),
-                new_lines: if new { vec![0] } else { Vec::new() },
-                links: Vec::new(),
-                default: None,
-                options: Vec::new(),
-                session_id: "s".into(),
-                machine: "jupiter".into(),
-                posted_ms: 0,
-                updated_ms: 0,
-                updates: 0,
-                order_ms: 0,
-                seen_ms: None,
-                done_ms: None,
-                done_by: None,
-                answer: None,
-                cleared_ms: None,
-            },
-            hub_id: "h".into(),
-            hub_machine: "jupiter".into(),
-            project_name: "claude".into(),
-            can_answer: false,
-            pending: pending.then_some("seen"),
-            refused: None,
-        }
+    #[test]
+    fn needs_you_has_a_line_for_each_kind_that_waits() {
+        assert!(needs_you(Waiting::default()).is_empty());
+        let all = needs_you(Waiting {
+            questions: 2,
+            unseen: 3,
+            open: 1,
+            notices: 1,
+        });
+        let shown: Vec<(&str, &str)> = all.iter().map(|l| (l.text.as_str(), l.key)).collect();
+        assert_eq!(
+            shown,
+            [
+                ("2 open questions", "A"),
+                ("3 to review", "R"),
+                ("1 notification", "N")
+            ]
+        );
+        assert_eq!(all[0].tone, LabelTone::Warning);
+        assert_eq!(all[1].action, Action::Drawer(Tab::Review));
     }
 
     #[test]
-    fn a_long_project_name_is_cut_before_the_age_and_updated() {
-        let mut long = queue_item("1", false, &[], true);
-        long.project_name = "a-very-long-project-name".into();
-        let view = claude_transcript::queue::QueueView {
-            unseen: vec![long],
-            ..Default::default()
-        };
-        let meta = &teaser_of(&view, 3 * 60_000).items[0].meta;
-        assert!(meta.ends_with(" · 3m · updated"), "{meta}");
-        assert!(meta.contains('…'), "{meta}");
-        assert!(meta.chars().count() + "done".len() <= INNER, "{meta}");
-    }
-
-    #[test]
-    fn the_teaser_shows_three_items_and_counts_the_rest() {
-        let view = claude_transcript::queue::QueueView {
-            unseen: vec![
-                queue_item("1", false, &["first line", "second"], false),
-                queue_item("2", true, &[], false),
-                queue_item("3", false, &[], true),
-                queue_item("4", false, &[], false),
-                queue_item("5", false, &[], false),
-            ],
-            ..Default::default()
-        };
-        let teaser = teaser_of(&view, 3 * 60_000);
-        assert_eq!(teaser.head, "5");
-        assert_eq!(teaser.items.len(), 3);
-        assert_eq!(teaser.more.as_deref(), Some("+2 more"));
-        assert_eq!(teaser.items[0].meta, " · claude · 3m");
-        assert_eq!(teaser.items[0].body.as_deref(), Some("first line"));
-        assert_eq!(teaser.items[1].meta, " · claude · sending…");
-        assert_eq!(teaser.items[1].body, None);
-        assert_eq!(teaser.items[2].meta, " · cla… · 3m · updated");
-        assert_eq!(teaser.items[2].title, "title 3");
-        let none = teaser_of(&claude_transcript::queue::QueueView::default(), 0);
-        assert!(none.head.is_empty() && none.items.is_empty());
-        let open = claude_transcript::queue::QueueView {
-            open: vec![queue_item("1", false, &[], false)],
-            ..Default::default()
-        };
-        let quiet = teaser_of(&open, 0);
-        assert!(quiet.quiet && quiet.head == "nothing waiting · 1 open");
+    fn with_only_open_actions_the_review_line_says_how_many_are_open_in_muted() {
+        let lines = needs_you(Waiting {
+            open: 2,
+            ..Waiting::default()
+        });
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "2 open");
+        assert_eq!(lines[0].tone, LabelTone::Muted);
+        assert_eq!(lines[0].key, "R");
     }
 
     #[test]
