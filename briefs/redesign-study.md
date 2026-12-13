@@ -8,8 +8,11 @@ same time.
 
 ## Where it stands
 
-Design in `docs/tui-design.md`, survey below. Steps 1 (ee26fd9) and 2 (9be6ed2) done; step 3 with the
-coder. Step 2: one key table (`keys.rs`) feeds dispatch, the palette and the Keys view; the alt forms work in
+Design in `docs/tui-design.md`, survey below. Steps 1 (ee26fd9), 2 (9be6ed2) and 3 (0de7a07) done;
+step 4 with the coder. Step 3's placeholders: fake git log, diff, usage and locks sketch; a started session is
+always `new-session`; in git, Right inside the table doesn't switch tabs. Its start steps and git/projects levels
+are components sharing statics (tuidom's `on_mount` doesn't fire for content re-rendered in a `{ fn() }`
+block), so one process holds one prototype: the renders run one per process. Step 2: one key table (`keys.rs`) feeds dispatch, the palette and the Keys view; the alt forms work in
 the prompt (alt+shift+r arrives as `Char('R')` with ALT, with or without SHIFT). For the lead: tuidom
 panicked in taffy ("invalid SlotMap key used") when the home box was set `display: none` on a view switch, so
 the prototype hides it by sizing it 0×0; stage 2 may hit the same, a tuidom fault to report there. Step 1's
