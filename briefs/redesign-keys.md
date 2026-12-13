@@ -8,7 +8,7 @@ the same time: stages 3–5 start after this lands, on the places it adds.
 
 ## Where it stands
 
-18:20 spec written (Steps below), building starts with a coder on step 1. The user looked at the prototype on
+18:20 spec written (Steps below, dfd5609); 18:22 a coder started on step 1 (coder id a939a8550d069acff). The user looked at the prototype on
 12-13 and said "looks good, go ahead".
 
 ## The task
@@ -160,3 +160,13 @@ Who builds: a `coder` builds steps 1–4 in one worktree, resumed per step, sinc
 spec; I review each diff, run the TUI by eye in a terminal after step 3, and fix what the review finds.
 
 ## Findings
+
+- **18:34 step 1 landed on the branch (41b9f59)**: lint clean, nextest 1362/1362. Tests whose keys moved:
+  `tests/answers.rs` (`open_panel`, `open_panel_short` and three more places) and `tests/inbox.rs` (three
+  places): `i` on the list for the inbox → `A`; `tests/board.rs`
+  `the_palette_and_help_open_and_the_empty_screen_says_so` checks "the next open question" instead of "half a
+  page down" (the new groups push that below the help modal's fold). No test needed `p` or `q` changed.
+  Decisions: with an overlay open only its own keys run, not the view's beneath; the palette's session
+  actions go home first; `App` has no `Side` (Prev/Next use `group_rows`); the `j k Esc` prevent-default rule
+  is skipped in git, as before. Review: git's `q` still leaves the whole view (the spec says `q` is Esc in a
+  full view): fixed in step 2.
