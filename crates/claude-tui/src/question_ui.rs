@@ -214,9 +214,6 @@ pub fn QuestionCard(
     let escapes = escapable.get();
     let key_card = card.clone();
     let body_card = card.clone();
-    let asker = asker.get();
-    let note = note.get();
-    let note_error = note_error.get();
     view! {
         box {
             ref: root,
@@ -226,7 +223,7 @@ pub fn QuestionCard(
             on_key_press: move |ev| {
                 key_press(ev, &key_card, escapes, &on_escape, focus_card);
             },
-            { card_body(&body_card, width.get(), &asker, &note, note_error, confirm.clone()) },
+            { card_body(&body_card, width.get(), &asker.get(), &note.get(), note_error.get(), confirm.clone()) },
         }
     }
 }
@@ -621,6 +618,35 @@ mod tests {
         let answers = sent.lock().unwrap().clone().unwrap();
         assert_eq!(answers["One?"], "a");
         assert_eq!(answers["Two?"], "d");
+    }
+
+    #[test]
+    fn the_note_and_asker_follow_the_owner_after_mount() {
+        let questions = vec![question("Colour?", "Colour", false, &["Red"])];
+        let form = AnswerForm::new(&questions);
+        let note: Arc<Mutex<Option<Signal<String>>>> = Arc::default();
+        let slot = Arc::clone(&note);
+        let mut h = Harness::new(60, 20, move || {
+            let text = state(String::new());
+            *slot.lock().unwrap() = Some(text);
+            let who = state(String::new());
+            view! {
+                QuestionCard {
+                    form: form.clone(),
+                    on_change: Callback::default(),
+                    on_send: Callback::default(),
+                    note: text.get(),
+                    asker: who.get(),
+                }
+            }
+        });
+        assert!(!h.screen().contains("Sending"), "{}", h.screen());
+        let text = note.lock().unwrap().unwrap();
+        text.set("Sending…".to_string());
+        assert!(h.screen().contains("Sending…"), "{}", h.screen());
+        text.set("Machine offline".to_string());
+        assert!(h.screen().contains("Machine offline"), "{}", h.screen());
+        assert!(!h.screen().contains("Sending"), "{}", h.screen());
     }
 
     #[test]
