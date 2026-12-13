@@ -10,7 +10,7 @@ there few and separate.
 
 ## Where it stands
 
-Spec written (Steps below); building with a coder. Stage 2 landed the overlay state, which opens today's queue,
+Steps 1–3 built (f1fae44); step 4, the decision card, waits for stage 3 to land on `main`. Stage 2 landed the overlay state, which opens today's queue,
 notices and inbox screens until now. The lead approved (12-13) three `keys.rs` changes, each in its own hunk:
 the drawer arm of `element_key` calls `drawer_ui::key`, the `queue.modal_open()` branch of `on_key` goes, and
 the help rows for the three tabs are reworded; and the test changes in `tests/keys.rs` and `tests/board.rs`
@@ -154,3 +154,14 @@ code; I review each diff, run the renders and keep the notes.
   `build_rows` only (a refusal can't be provoked on the test hub). Seen as text renders only. Open: right
   after a mark moves an item one frame can show an old row's content at a changed index, then it settles
   (not looked into; the test waits 300 ms).
+- 19:57 Step 3 (ebf9f8f): Needs you under the hubs (`N open question(s)`, `N to review` or a muted `N open`,
+  `N notification(s)`, each clickable with its key), the counts line down to sessions and ended, the teaser
+  gone (`teaser_shown()` kept for `QueueOpened`), `Locks  not tracked yet  K` under the usage bars,
+  `Side::set_actions` (3 lines in `ui.rs`: `Side::new` lost its `queue` argument). Tests outside the list:
+  `tests/usage.rs` waited on the teaser's title, now "1 to review"; `tests/board.rs`
+  `a_waiting_dot_an_agent_row_and_the_footer_show` runs 24 rows high instead of 16 (the block pushed a row
+  off). An open question also makes a "question" notification, so both lines count it. The coder showed `A`
+  on the questions line; the design says `a` (next question), sent back to fix.
+- 20:03 f1fae44: the questions line shows `a` and runs `NextQuestion`. The suite ran 981 of 1396 before it
+  stopped on the one known failure (`answers.rs:183`, "0 open questions", stage 3's); 980 passed. Steps 1–3
+  are done; step 4 waits for stage 3 on `main` (the lead was told 20:03).
