@@ -643,3 +643,199 @@ fn assert_first_fact_whole(row: &str) {
         "the first fact is cut: {row:?}"
     );
 }
+
+/// The renders of every view, written to `$LOOK_RENDERS/<nn-name>-<width>.txt` when it is set.
+struct Shots {
+    dir: Option<std::path::PathBuf>,
+    width: u16,
+    taken: usize,
+}
+
+impl Shots {
+    fn new(width: u16) -> Shots {
+        let dir = std::env::var_os("LOOK_RENDERS").map(std::path::PathBuf::from);
+        if let Some(dir) = &dir {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        Shots {
+            dir,
+            width,
+            taken: 0,
+        }
+    }
+
+    /// Waits for `needle`, lets the screen settle, and saves it as the next numbered render.
+    async fn take(&mut self, h: &mut Harness, name: &str, needle: &str) {
+        wait_for(h, needle, true).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let screen = h.screen();
+        assert!(screen.contains(needle), "{name}:\n{screen}");
+        self.taken += 1;
+        eprintln!("{name} at {} columns:\n{screen}", self.width);
+        if let Some(dir) = &self.dir {
+            let file = format!("{:02}-{name}-{}.txt", self.taken, self.width);
+            std::fs::write(dir.join(file), format!("{screen}\n")).unwrap();
+        }
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Ann")
+        .env("GIT_AUTHOR_EMAIL", "ann@x")
+        .env("GIT_COMMITTER_NAME", "Ann")
+        .env("GIT_COMMITTER_EMAIL", "ann@x")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A repo named `alpha...` with two commits and an uncommitted change.
+fn temp_repo() -> tempfile::TempDir {
+    let dir = tempfile::Builder::new().prefix("alpha").tempdir().unwrap();
+    let p = dir.path();
+    git(p, &["init", "-q", "-b", "main"]);
+    std::fs::write(p.join("a.txt"), "one\n").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "first commit"]);
+    std::fs::write(p.join("a.txt"), "one\ntwo\n").unwrap();
+    git(p, &["commit", "-q", "-am", "second commit"]);
+    std::fs::write(p.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    dir
+}
+
+fn colour_question() -> Value {
+    json!([{"question": "Which colour?", "header": "Colour", "multi_select": false,
+            "multiSelect": false,
+            "options": [{"label": "Red", "description": "warm"}, {"label": "Blue"}]}])
+}
+
+async fn renders_at(width: u16, height: u16) {
+    let repo = temp_repo();
+    let name = repo
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    let (hub, transcript) = common::start_with_usage("testbox").await;
+    hub.hello_runs_commands("poster", "/work/poster", "main")
+        .await;
+    hub.hello_with_transcript("s1", repo.path().to_str().unwrap(), &transcript)
+        .await;
+    hub.say("s1", "u1", None, "user", "pick something").await;
+    hub.say("s1", "a1", None, "assistant", "Here is a short answer.")
+        .await;
+    hub.say("s1", "u2", None, "user", "and another thing").await;
+    hub.events(
+        "s1",
+        json!([{"type": "row", "uuid": "r-ask", "agent_id": null, "at_ms": 2,
+                "role": "assistant", "door": "response",
+                "blocks": [{"type": "tool_use", "id": "q1", "name": "AskUserQuestion",
+                            "input": {"questions": colour_question()}}]}]),
+    )
+    .await;
+    hub.review_post("poster", "p1", "problem", "Build is red", json!({}))
+        .await;
+    hub.review_post(
+        "poster",
+        "d1",
+        "decision",
+        "Which way?",
+        json!({"options": ["left", "right"], "default": "right"}),
+    )
+    .await;
+    hub.notify("poster", "Heads up", "the build is red\nsee the log")
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let path = dir.path().to_path_buf();
+    let mut h = Harness::new(width, height, move || ui::root(path));
+    let mut shots = Shots::new(width);
+
+    shots.take(&mut h, "home", &name).await;
+    for _ in 0..4 {
+        let screen = h.screen();
+        let lines: Vec<&str> = screen.lines().collect();
+        let on_ours = lines
+            .iter()
+            .position(|l| l.starts_with("  ┃"))
+            .is_some_and(|i| lines[i - 1].contains(&name));
+        if on_ours {
+            break;
+        }
+        h.type_text("j");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    h.press(KeyCode::Enter);
+    shots.take(&mut h, "session", "Message the session").await;
+    h.type_text("L");
+    shots.take(&mut h, "git", "second commit").await;
+    h.press(KeyCode::Esc);
+    h.type_text("U");
+    shots.take(&mut h, "usage", "Weekly · all models").await;
+    h.press(KeyCode::Esc);
+    h.type_text("P");
+    shots.take(&mut h, "projects", "Projects").await;
+    h.press(KeyCode::Esc);
+    h.type_text("H");
+    shots.take(&mut h, "hubs", "Hubs").await;
+    h.press(KeyCode::Esc);
+    h.type_text("?");
+    shots.take(&mut h, "keys", "Global").await;
+    h.press(KeyCode::Esc);
+    h.type_text("K");
+    shots.take(&mut h, "locks", "Locks").await;
+    h.press(KeyCode::Esc);
+
+    h.press_with(KeyCode::Char('p'), tuidom::event::KeyModifiers::CONTROL);
+    shots.take(&mut h, "palette", "Type a command").await;
+    h.type_text("New session");
+    h.press(KeyCode::Enter);
+    shots.take(&mut h, "start", "New session").await;
+    h.press(KeyCode::Esc);
+
+    h.type_text("R");
+    shots.take(&mut h, "drawer-review", "Build is red").await;
+    h.type_text("l");
+    shots.take(&mut h, "drawer-notifications", "Heads up").await;
+    h.type_text("h");
+    h.press(KeyCode::Esc);
+
+    let held = hub.ask("s1", "q1", colour_question());
+    shots.take(&mut h, "card", "1-3 pick").await;
+    h.type_text("A");
+    shots
+        .take(&mut h, "drawer-questions", "Which colour?")
+        .await;
+    h.press(KeyCode::Esc);
+    h.type_text("1");
+    drop(held);
+
+    let empty = tempfile::tempdir().unwrap();
+    let path = empty.path().to_path_buf();
+    let mut h = Harness::new(width, height, move || ui::root(path));
+    shots.take(&mut h, "empty", "No hub paired").await;
+    h.type_text("H");
+    h.type_text("p");
+    wait_for(&mut h, "Pair a hub", true).await;
+    h.type_text("not a code");
+    h.press(KeyCode::Enter);
+    shots
+        .take(&mut h, "pair-refused", "not a claude-hub pairing code")
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn renders_every_view() {
+    renders_at(80, 30).await;
+    renders_at(160, 45).await;
+}
