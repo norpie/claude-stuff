@@ -9,6 +9,9 @@ const android = /Android/.test(navigator.userAgent);
 
 let board = { hubs: [], sessions: [], inbox: [], starts: [], queue: { unseen: [], open: [], history: [] } };
 let earlierOpen = false;
+let foldedProjects = (() => {
+  try { return new Set(JSON.parse(localStorage.getItem("board.folded")) || []); } catch { return new Set(); }
+})();
 let scanning = false;
 // A link waiting for its session to show up on the board: { session_id, question, until }.
 let pendingLink = null;
@@ -34,6 +37,7 @@ function sessionState(s) {
   if (s.ended) return ["ended", "ended"];
   if (!s.live) return ["stale", "stale"];
   if (!s.connected) return ["away", "away"];
+  if (Board.waiting(s, board.inbox)) return ["waiting", "waiting"];
   if (s.busy) return ["busy", "working"];
   return Running.state(s) || ["idle", "idle"];
 }
@@ -66,7 +70,8 @@ function questionsOf(s) {
   return board.inbox.filter((q) => q.hub_id === s.hub_id && q.session_id === s.session_id).length;
 }
 
-function sessionCard(s) {
+// `grouped`: the card sits under its project's heading, so its title is the branch.
+function sessionCard(s, grouped) {
   const [cls, label] = sessionState(s);
   const meta = [s.machine];
   if (gone(s)) meta.push(`${s.ended ? "ended" : "last heard"} ${ago(s.last_ms)}`);
@@ -77,13 +82,33 @@ function sessionCard(s) {
     onclick: () => { location.hash = Transcript.route(s); },
   },
     h("div", { class: "s-top" },
-      h("span", { class: "s-project" }, s.project),
-      s.branch ? h("span", { class: "s-branch" }, s.branch) : null,
+      grouped
+        ? h("span", { class: "s-project" }, s.branch || "no branch")
+        : [h("span", { class: "s-project" }, s.project), s.branch ? h("span", { class: "s-branch" }, s.branch) : null],
       h("span", { class: `state ${cls}` }, h("i"), label)),
     s.name ? h("div", { class: "s-name" }, s.name) : null,
     h("div", { class: "s-meta" }, meta.join(" · "),
       asks ? h("span", { class: "s-asks" }, asks === 1 ? "1 question" : `${asks} questions`) : null),
     agentList(s.agents));
+}
+
+function projectGroup(g) {
+  const folded = foldedProjects.has(g.project);
+  const waiting = folded && g.sessions.some((s) => Board.waiting(s, board.inbox));
+  const head = h("button", {
+    class: "b-head",
+    onclick: () => {
+      if (!foldedProjects.delete(g.project)) foldedProjects.add(g.project);
+      try { localStorage.setItem("board.folded", JSON.stringify([...foldedProjects])); } catch {}
+      renderBoard();
+    },
+  },
+    h("span", { class: "b-chev" }, folded ? "▸" : "▾"),
+    h("span", { class: "b-name" }, g.project),
+    h("span", { class: "b-count" }, String(g.sessions.length)),
+    waiting ? h("span", { class: "b-waiting" }, "waiting") : null);
+  return h("div", { class: "b-group" }, head,
+    folded ? null : h("div", { class: "sessions" }, g.sessions.map((s) => sessionCard(s, true))));
 }
 
 function renderInbox() {
@@ -155,12 +180,12 @@ function renderBoard() {
       h("button", { class: "primary", onclick: () => NewSession.push("#new") }, "Start a session")));
   } else {
     if (starting.length) parts.push(h("div", { class: "sessions" }, starting.map(startCard)));
-    parts.push(h("div", { class: "sessions" }, running.map(sessionCard)));
+    parts.push(...Board.groups(running).map(projectGroup));
   }
   if (earlier.length) {
     const details = h("details", { class: "earlier", open: earlierOpen },
       h("summary", {}, `Ended or away (${earlier.length})`),
-      h("div", { class: "sessions" }, earlier.map(sessionCard)));
+      h("div", { class: "sessions" }, earlier.map((s) => sessionCard(s))));
     details.addEventListener("toggle", () => { earlierOpen = details.open; });
     parts.push(details);
   }
