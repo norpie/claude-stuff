@@ -266,6 +266,17 @@ One `workflow-land` command that rebases, checks, fast-forwards and cleans up in
 - Exit: every active repo lands through `workflow-land`, and leads no longer write their own rebase and merge
   commands.
 
+## `parity`: the app and the TUI at parity
+
+What one client shows or does, the other does too, unless it is phone- or terminal-specific: from a survey of
+50 gaps (`briefs/parity.md`), most of them the TUI not drawing data it already gets. Stages in `parity.md`.
+
+- State: active
+- Needs: `tui`, `app`
+- Optional: none
+- Exit: every gap in `briefs/parity.md` is closed or listed as by design, parked or moved, and the user calls it
+  done after using the TUI.
+
 ## Later: to look into
 
 Ideas raised but not yet milestones. Each becomes one when it is taken up.
