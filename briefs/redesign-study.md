@@ -39,4 +39,35 @@ reporting. Report the command to run it, and what is placeholder.
 
 ## Steps
 
+The prototype is a cargo example of `claude-tui`, `crates/claude-tui/examples/redesign/` (`main.rs` and its
+modules), on canned data built in code: no hub, no socket, no `~/.claude` or `~/.local/share/claude-tui` read.
+It uses the crate's pure helpers (`render`, `transcript_pane`, `footer`, `agents_ui`, `usage_text`) where they
+fit and nothing that connects. Removing it is deleting that directory. Run from the main checkout:
+`nix develop -c cargo run -p claude-tui --example redesign`. `--render <dir>` writes the text renders through
+`tuidom_ui::testing::Harness` (a dev-dependency, so examples have it) and exits.
+
+1. **Scaffold, fake data, the shell.** Files: `crates/claude-tui/examples/redesign/{main.rs,data.rs,shell.rs,
+   style.rs}`. `data.rs`: three projects, five sessions (one running with two agents, one waiting on a question
+   with two questions, one a multi-select, one idle, one ended), a transcript of `claude_transcript` `Item`s each,
+   six queue items of the four kinds, five notifications, usage figures. `style.rs`: the style sheet of
+   `docs/tui-design.md` § Style. `shell.rs`: the home layout of § Layout (left column, middle, right column from
+   114 cells, folding below) with the transcript drawn through `transcript_pane::Pane` and `render`. Check: it
+   runs, `[`/`]` and the list switch sessions, lint passes.
+2. **The key layer and the palette.** Files: the example's `keys.rs`, `palette.rs`, `shell.rs`. The global key
+   map of § Keys (plain keys outside text fields, alt+key inside them, `ctrl+p` everywhere), the palette's
+   groups of § Palette, help as a full view. Check: every key in § Keys does what the table says in the running
+   prototype; lint.
+3. **Overlays and full views.** Files: the example's `overlays.rs`, `views.rs`, `shell.rs`. The start modal, the
+   right drawer with its three tabs, the full views (git, usage, projects, hubs, locks) as placeholders with the
+   shared frame of § Full views. Check: each opens by key and palette and closes by Esc, focus returns; lint.
+4. **Answering in place.** Files: the example's `question.rs`, `shell.rs`. § Answering: the question card in
+   place of the prompt, single, multi, Other and several questions; a sent answer settles the fake item. Check:
+   all four cases by keys alone; lint.
+5. **Renders.** Files: the example's `main.rs` (`--render`), `briefs/redesign-study-renders/`. Each view and
+   overlay at 80 and 160 columns, one file each. Check: the files exist and read right; lint;
+   `workflow-land --check`.
+
+The design doc (`docs/tui-design.md`) and the survey are mine. Steps 1–5 go to one `coder`, resumed per step:
+they are code to a written spec, and the prototype is about 1,500 lines.
+
 ## Findings
