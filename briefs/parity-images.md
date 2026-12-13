@@ -8,7 +8,7 @@ same time: stage 5 (`usage_ui.rs`, `usage_text.rs`) and stage 7 (`crates/claude-
 
 ## Where it stands
 
-tuidom already draws images (no tuidom change needed, see Findings). Steps 1–3 done (`e5d68e4`, `90c275f`, `3210491`, `7683692`); step 4 next, with a timing check of two slow tests.
+tuidom already draws images (no tuidom change needed, see Findings). Steps 1–4 done (`e5d68e4`, `90c275f`, `3210491`, `7683692`, `afe793d`); step 5 (fixes from the step 4 review) next.
 
 ## The symptom
 
@@ -131,6 +131,23 @@ one help line for `v`. Crate run 469/470: one test timed out at 120 s in each of
 time (`look::the_place_stays_whole_with_the_box_focused`, `git::the_selection_stays_in_view_while_pages_come_in`),
 load average 67; both pass alone (77 s, 38 s). Not yet compared with the parent commit: asked of the coder
 before step 4. The test hub keeps prompt images in `<dir>/state/images`.
+
+Timing check (before step 4): `look::the_place_stays_whole_with_the_box_focused` 87.6 s at `d448529` (load 32.5)
+vs 54.2 s at the tip (load 47); `git::the_selection_stays_in_view_while_pages_come_in` 7.0 s vs 4.6 s. The
+step 3 timeouts were machine load.
+
+Notes on step 4 (`afe793d`): workspace tests 1332/1332, lint clean. Path lines and Ctrl-V attach; chips in a strip
+under the box; refusals `too big`, `not an image`, `too many`, `can't read`; clips kept per draft; an images-only
+prompt card has no blank text row. Found in review: a dropped path into an empty box starts with `/` and opens the
+slash menu (Enter would pick a command); a queued/delivered command's row (`Item::Command` in `render.rs`) prints
+the raw `[Image: …]` lines; `clipboard_image` blocks the UI thread with no time limit.
+
+5. **Fixes from review** (`prompt_ui.rs`, `render.rs`, `images.rs`, tests): no `/` menu (and no commands fetch)
+   while the box's first line is an image path (`images` exposes the line test); `Item::Command` text without its
+   `[Image:]` lines, with ` · N image(s)` after it; `clipboard_image` gives up after 2 s (kill the child, `the
+   clipboard didn't answer`). Tests: a path typed into an empty box shows its chip and no menu, and Enter sends
+   it; a command row shows no `[Image:` text; a clipboard script that sleeps 5 s fails within ~2 s. Check: lint,
+   full workspace tests.
 
 Who builds: a `coder`, resumed for each step, since each step writes code; I review each diff and run the
 checks.
