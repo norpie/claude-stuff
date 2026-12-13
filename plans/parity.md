@@ -32,9 +32,14 @@ Files are the stage's own so that stages running at once don't share one; stages
 2. **Board and agents in the TUI** (in progress). Brief `briefs/parity-board.md`. Also item 29 (from stage 4). Items 5–14, 25, 38: agents on session rows, ended and away sessions,
    row content, order tiers, starts on the board, inbox rows, per-agent figures, context colouring, the done
    group's nesting, full running entries, the queue teaser, an alert on a new notification. After stage 1.
-3. **Transcript in the TUI** (in progress). Brief `briefs/parity-transcript.md`. Items 15, 18–24: open an agent from its row, option previews, question result
-   text, "new below", worded history errors, the "from" label, Stop confirm and End gated on `stop`, End + new.
-   After stage 1 (shares `session_ui.rs`).
+3. **Transcript in the TUI** (done 14:03). Brief `briefs/done/parity-transcript.md`. Items 15, 18–24.
+   - [x] Enter opens an agent from its rows (on a card too; Space folds)
+   - [x] option previews, an unanswered question's result
+   - [x] "new below" in the footer's first fact
+   - [x] worded history errors, `r` retries
+   - [x] "from this terminal" (`Via.by` held `tui@<host>`, a real gap)
+   - [x] Stop asks y/n; End refused without `stop`
+   - [x] End + new (`+` in the End dialog; needs the folder under a hub root)
 4. **Queue, start and git in the TUI** (done 12:47; item 29 moved to stage 2). Items 26–36. Files: `tui/queue_ui.rs`, `tui/start_ui.rs`,
    `tui/projects_ui.rs`, `tui/git_ui.rs`, `tui/requests.rs`, tests. Brief `briefs/done/parity-screens.md`.
    - [x] queue: history endings, links (`1`–`9`, `xdg-open`), start a session there (`n`)
@@ -56,3 +61,7 @@ Files are the stage's own so that stages running at once don't share one; stages
 - 2026-12-13 12:53 Stage 4 landed (de0605b). Reopening git showed stale status/commit/diff (item 35, a real bug):
   now asked again on entry. Untested: the no-`git` message, `begin_in`'s not-under-roots error. Two git paging
   tests take over 60 s under load (known, `timing-tests` follow-up).
+- 2026-12-13 14:03 Stage 3 landed (807aa73), after a rebase over stage 4 (both added a `set_starter` line in
+  `ui.rs`). Not seen by eye. End refused without `stop` is unit tested only (the test hub always has it).
+  `board::a_stopped_hub_shows_unreachable_while_the_other_stays_live` failed under load twice (likely the
+  16-row test screen clipping a row when an error wraps); passed to stage 2.
