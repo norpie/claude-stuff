@@ -8,7 +8,8 @@ need a shared file outside your list (`sessions.rs`, `render.rs`, `claude-transc
 
 ## Where it stands
 
-Not started.
+Spec written (see Steps); building with a coder. The lead approved adding `status` to `TreeRow` in
+`sessions.rs` (12-13), the only change outside the file list.
 
 ## The symptom
 
@@ -32,5 +33,47 @@ session, look) cover each new state. Lint and tests pass; `workflow-land --check
 rendering you couldn't check without a live hub.
 
 ## Steps
+
+Words used everywhere below (one helper, `agents_ui::word`, so tree, footer and header agree):
+- agent: busy `working`; live with status `waiting` `waiting` (turn over, a shell still running); live otherwise
+  `idle`; ended `done` (completed, as `board::failed` decides), `killed` (status `killed`), else `failed`.
+- main: ended `ended`; busy `working`; waiting on the user `waiting`; else `ui::state_word` of the head's state
+  (`agents working`, `tasks running`, `idle`, `stale`, `away`).
+
+1. **Tree state words and the waiting agent.** Files: `crates/claude-tui/src/sessions.rs` (only: `TreeRow.status:
+   String`, the agent's `AgentInfo.status`, empty for main, set in `tree` and `walk`), `agents_ui.rs`,
+   `session_ui.rs` (`agent_nodes` call only). `nodes(rows, main: State, width)` takes the head's `board::State`
+   instead of `waiting: bool` (the caller passes `head.state`, `Idle` when there is none). Each node gets its
+   word as `TreeNode::detail` (main too); `cut_labels` leaves room for `2 + width(detail)` cells. Marks: a
+   waiting agent gets `◐` in `Accent` (other live idle agents keep their muted/accent `●`); main's dot is
+   `Accent` for `State::Agents` and `State::Tasks` (now muted when only tasks run). `pub fn word(row, main)`
+   as above. Unit tests in `agents_ui.rs`: each word, the waiting mark, killed vs failed words, main accent with
+   tasks only, labels cut with the detail. Check: `cargo nextest run -p claude-tui agents_ui` and lint pass.
+2. **Prompt footer and narrow widths.** Files: `session_ui.rs` (`box_facts`), `running_ui.rs` (a new
+   `pub fn strip(tasks, crons) -> Option<String>`). The footer's state fact is `word` of the shown row (not
+   `idle`/`ended`); the spinner still replaces it while busy. When the screen is narrower than `WIDE` and the
+   session has tasks or crons, a fact after the state: the newest task's title (description, else command,
+   else kind, else id; newest by `started_ms`, else last) cut to 24 cells, ` +N` for the others, ` · N
+   scheduled` for crons (app `running.js` `strip`). Unit tests for `strip` in `running_ui.rs`. Check: unit
+   tests and lint pass.
+3. **Header shows the open agent's state; stale session says since when.** Files: `session_ui.rs`, `ui.rs`
+   (pass the `SharedBoard` to `Session::new`). `head_facts_of(h, agent_word: Option<(&str, LabelTone)>,
+   down: Option<String>)`: with an agent open, its word replaces the session's state (`agent` when the agent
+   isn't in the tree), toned `Destructive` for failed/killed, `Success` for done, else as now. For a session
+   whose hub is down (`State::Stale`), add `unreachable since <when>` (step 4's helper) toned `Warning`, rank
+   1. Update the existing `head_facts_of` tests and add ones for both. Check: unit tests and lint pass.
+4. **Hub status words.** Files: `ui.rs`. `hub_text` keeps its signature and calls a pure
+   `hub_text_at(machine, status, tz, now_ms)`: `connected via <address>`; `unreachable since <since> ·
+   <error>` where `since` is `HH:MM` today and `D Mon HH:MM` otherwise (`pub fn since(ms, tz, now_ms)` in
+   `ui.rs`; `running_ui::when` then calls it) and the error has every `http(s)://…` run removed with a `:` or
+   space before it (app.js `hubStatus`), trimmed. Unit tests in `ui.rs`. Check: unit tests and lint pass.
+5. **Integration tests.** Files: `crates/claude-tui/tests/` (`board.rs`, `session.rs`, `look.rs`, `common/`).
+   With the temp hub: an agent with status `waiting` shows `waiting` in the tree; an idle lead with a task
+   shows `tasks running` in the footer at a width under 114, and the strip; with an agent open the header
+   shows its word; a killed agent reads `killed`; the left column's hub line reads `connected via`. Check:
+   `workflow-lock --build nix develop -c cargo nextest run --workspace` passes, lint passes.
+
+Builder: a `coder` builds steps 1-5 (they write code across several files); I review each diff and run the
+checks.
 
 ## Findings
