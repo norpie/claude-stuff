@@ -325,7 +325,7 @@ pub fn span(ms: u64) -> String {
     let secs = ms / 1000;
     match secs {
         0..=59 => format!("{secs}s"),
-        60..=3599 => format!("{}m {:02}s", secs / 60, secs % 60),
+        60..=3599 => format!("{}m {}s", secs / 60, secs % 60),
         _ => format!("{}h {:02}m", secs / 3600, secs % 3600 / 60),
     }
 }
@@ -346,7 +346,7 @@ pub fn run_line(
     if let Some(start) = started_ms {
         parts.push(span(ended_ms.unwrap_or(now_ms).saturating_sub(start)));
     }
-    if let Some(out) = output {
+    if let Some(out) = output.filter(|o| *o > 0) {
         parts.push(format!("{} out", kilo(out)));
     }
     parts.join(" · ")
@@ -570,6 +570,7 @@ mod tests {
         assert_eq!(span(12_000), "12s");
         assert_eq!(span(59_999), "59s");
         assert_eq!(span(192_000), "3m 12s");
+        assert_eq!(span(185_000), "3m 5s");
         assert_eq!(span(3_600_000 + 4 * 60_000 + 30_000), "1h 04m");
         assert_eq!(span(26 * 3_600_000), "26h 00m");
     }
@@ -600,6 +601,7 @@ mod tests {
         assert_eq!(run_line(Some("claude-opus-4"), None, None, None, 5), "opus");
         assert_eq!(run_line(None, None, None, None, 5), "");
         assert_eq!(run_line(Some(""), None, None, Some(800), 5), "800 out");
+        assert_eq!(run_line(Some("claude-opus-4"), None, None, Some(0), 5), "opus");
     }
 
     #[test]
