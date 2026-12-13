@@ -138,12 +138,10 @@ impl NoticesScreen {
                     .as_ref()
                     .is_some_and(|t| t.hub_id == r.hub_id && t.session_id == n.session_id);
                 if !here {
-                    toasts.info(&format!(
-                        "{} · {}: {}",
-                        kind_word(n.kind),
-                        r.project,
-                        n.title.replace('\n', " ")
-                    ));
+                    toasts.notice(
+                        &format!("{} · {}", kind_word(n.kind), r.project),
+                        &n.title.replace('\n', " "),
+                    );
                 }
             }
         });

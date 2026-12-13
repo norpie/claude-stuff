@@ -29,6 +29,11 @@ impl Toasts {
         self.show(title, "", Tone::default());
     }
 
+    /// News with a title and a line under it, in the default tone.
+    pub fn notice(&self, title: &str, description: &str) {
+        self.show(title, description, Tone::default());
+    }
+
     fn show(&self, title: &str, description: &str, tone: Tone) {
         let toast = Toast {
             title: title.to_string(),
