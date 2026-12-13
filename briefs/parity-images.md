@@ -180,3 +180,9 @@ checks.
 - **Path attach and the clipboard, both**: a path line covers a file dropped or pasted into the terminal (it
   arrives as typed text, since tuidom has no paste event); Ctrl-V covers a screenshot on the clipboard, which no
   terminal can paste as text.
+- **A flaky app test** (15:56): the first `workflow-land --check` (log
+  `~/.local/state/workflow-land/claude-0e01cf3f/logs/20261213-155059-worktree-parity-images-7edcf25ef.log`) failed
+  on `claude-app::hubs a_hub_restart_neither_reposts_nor_cancels_a_standing_review`: after the test hub's restart
+  it logged `can't write …/state/clients.json: No such file or directory` and refused the client with
+  `server_error` until the 60 s wait ran out (load average 53–66). This branch changes nothing in `crates/claude-app`
+  or `crates/claude-hub`; the test passed alone in 0.6 s. Not followed up here.
