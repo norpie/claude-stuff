@@ -1,0 +1,29 @@
+
+  claude              Inbox
+  2 hubs · 1 offline    Questions 2    Review 4    Notifications 5
+                      ┃● Where should the locks view read its data from?
+  Needs you           ┃  question · claude › lockview · 2 min
+  2 questions          ● Turn ended
+  4 to review            turn ended · claude › usage-backtest · 9 min
+  5 notifications        The build finished in 41 s
+                         notify · claude › redesign-study · 12 min
+   ▾ claude  3           Which look point first?
+  ┃  ⠴ redesign-stud     review · claude › redesign-study · 14 min
+     ? lockview          Should the list keep its rows when the data changes?
+     ● usage-backtes     question · tuidom › list-virtual · 20 min
+   ▾ tuidom  1
+     ? list-virtual
+   ▾ dotfiles  1
+     ○ nix-cleanup
+
+
+
+
+
+
+
+  5h
+  Week
+  Opus
+
+  Locks  none held

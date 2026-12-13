@@ -1,0 +1,40 @@
+
+  claude                                                                                                                        redesign-study
+  2 hubs · 1 offline               You  09:00                                                                                   jupiter · running
+                                   Build the redesign prototype as a cargo example. Fake data only, no hub.                     worktree-redesign-study
+  Needs you
+  2 questions              a                                                                                                    Context
+  4 to review              R       I'll start from the design in docs/tui-design.md.                                            118k of 200k tokens
+  5 notifications          N                                                                                                    59% of the window
+                                   The plan is three parts:
+   ▾ claude  3                                                                                                                  Plan
+  ┃  ⠴ redesign-study              • the canned data (sessions, queue, notifications)                                           [ ] Scaffold and the shell
+     ? lockview                    • the style sheet from the design's Style section                                            [ ] Keys and the palette
+     ● usage-backtest              • the shell: left column, middle, right column                                               [ ] Overlays and full views
+   ▾ tuidom  1                                                                                                                  [ ] Answering in place
+     ? list-virtual                The transcrip   Type a command                                                today.       esc ] Renders
+   ▾ dotfiles  1
+     ○ nix-cleanup  mars           ▸ ⠴ 5 tool ca   Suggested                                                                    Ag█nts
+                                                  ┃Answer: claude › lockview — Where should the locks view read its…              █⠴ redesign-study
+                                   explorer  Sur   Answer: tuidom › list-virtual — Should the list keep its rows when t…          █  ● explorer  Survey the sess
+                                   Sessions are    New session                                                                  n ░  ⠴ reader  List the keys scr
+                                                   Review queue (2 unseen)                                                      R ░
+                                   reader  List                                                                                   ░
+                                                   Sessions                                                                       ░
+                                   Read the desi   claude › redesign-study                                                jupiter ░
+                                   · summary       claude › lockview                                                      jupiter ░
+                                                   claude › usage-backtest                                                jupiter ░
+                                   The build is                                                                 0 and 160
+                                   cells.
+
+
+
+
+
+
+  5h                     62%    ┃
+  Week                   21%    ┃  Write to redesign-study
+  Opus                   34%    ┃
+                                ┃  opus · running · worktree-redesign-study
+  Locks  none held          K   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                claude › redesign-study                tab pane  [ ] session  n new  ? keys  ctrl+p commands

@@ -1,0 +1,40 @@
+
+  Keys  ·  every key, by scope
+
+  Global                                 The shown session (home)                             The focused element
+  ctrl+p  :  the palette                 i               write in the prompt                  j  k  g  G      move in a list, table or tree
+  ?          keys                        s               stop the turn                        ctrl+d  ctrl+u  half a page down, up
+  n          new session                 C  E            clear, end the session               enter  space    open, toggle
+  a          the next open question      w               watch or unwatch
+  A          drawer: questions           o               open the session a /clear started
+  R          drawer: review              r               load earlier rows
+  N          drawer: notifications       tab  shift+tab  next, previous pane
+  P  U  H    projects, usage, hubs       h  l            one pane left or right
+  K          locks and landings
+  L          git of the shown session
+  [  ]       previous, next session
+  esc        back one level
+  q          quit at home, else back
+
+
+
+
+
+
+
+
+  Overlays and views
+  h  l     the drawer's previous, next tab
+  s  b  d  review: seen, back, done
+  enter    open the row in place or show its session
+  n  p  x  projects: new here; hubs: pair, remove
+  y  n     confirm, cancel a confirmation
+  esc  q   close the overlay
+
+
+
+
+
+
+
+  esc back                                                                                                                                     ctrl+p commands

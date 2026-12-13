@@ -1,0 +1,30 @@
+
+  claude                           ▸ 2 tool calls · Bash ×2
+  2 hubs · 1 offline
+                                   The forecast is off by 3.1 points on
+  Needs you                        average over the two weeks.
+  2 questions              a
+  4 to review              R       Window  Mean error  Worst
+  5 notifications          N       ─────────────────────────
+                                   5h      2.4         7.8
+   ▾ claude  3                     week    3.8         9.4
+     ⠴ redesign-study
+     ? lockview                    The worst case is the week window on
+  ┃  ● usage-backtest              Mondays, when the history is shortest.
+   ▾ tuidom  1
+     ? list-virtual
+   ▾ dotfiles  1                   You  09:06
+     ○ nix-cleanup  mars           Good. Write that into the plan's log.
+
+
+                                   ✓ Edit  plans/usage.md
+
+                                   Logged under the stage 3 entry, with the
+                                   table.
+
+  5h                     62%    ┃
+  Week                   21%    ┃  Write to usage-backtest
+  Opus                   34%    ┃
+                                ┃  sonnet · idle · usage-backtest
+  Locks  none held          K   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                claude › usage-backt…  ? keys  ctrl+p commands

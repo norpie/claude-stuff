@@ -1,0 +1,30 @@
+
+  claude                           Make the virtual list reuse its rows when
+  2 hubs · 1 offline               `count` changes.
+
+  Needs you
+  2 questions              a       I'll look at how virtual_list keys its rows
+  4 to review              R       first.
+  5 notifications          N
+                                   ▸ 2 tool calls · Read ×1 · Grep ×1
+   ▾ claude  3
+     ⠴ redesign-study              explorer  How do other lists d…  background
+     ? lockview
+     ● usage-backtest              Rows
+   ▾ tuidom  1                     Should the list keep its rows when the data
+  ┃  ? list-virtual                changes?
+   ▾ dotfiles  1                   • Keep — rows stay mounted, keyed by id
+     ○ nix-cleanup  mars           • Rebuild — drop every row and build them
+                                   again
+                                   • Only the visible — rebuild what is on
+                                   screen
+                                   answering below
+
+                                ┃ explorer asks
+                                ┃ Should the list keep its rows when the data
+  5h                     62%    ┃ ▸ 1 Keep  rows stay mounted, keyed by id
+  Week                   21%    ┃   2 Rebuild  drop every row and build them
+  Opus                   34%    ┃   3 Only the visible  rebuild what is on sc
+                                ┃   4 Other…
+  Locks  none held          K   ┃ 1-4 pick  j k move  enter choose
+                                tuidom › list-virtua…  ? keys  ctrl+p commands

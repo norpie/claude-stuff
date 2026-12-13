@@ -1,0 +1,40 @@
+
+  Git  ·  claude › redesign-study · worktree-redesign-study
+
+  --- a/crates/claude-tui/examples/redesign/data.rs
+  +++ b/crates/claude-tui/examples/redesign/data.rs
+  @@ -10,6 +10,9 @@ fn root() -> View {
+       install_theme(Theme::default());
+  -    let list = entries(&demo);
+  +    let list = Arc::new(entries(&demo));
+  +    let started = state(Started::No);
+  +    let level = state(0u8);
+       let shown = state(0usize);
+       let cursor = state(0usize);
+       let width = state(0u16);
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  esc back                                                                                                       enter open  r reload  ? keys  ctrl+p commands

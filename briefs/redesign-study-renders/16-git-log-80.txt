@@ -1,0 +1,30 @@
+
+  Git  ·  claude › redesign-study · worktree-redesign-study
+
+    Log    Changes
+        │ hash      │ subject                         │ author     │ age
+  ────────────────────────────────────────────────────────────────────────────
+  ┃●    │ ee26fd9   │ feat(tui): scaffold the redesi… │ norpie     │ 12 min
+   ●    │ 52f3f8f   │ docs(redesign): say what chang… │ norpie     │ 1 h
+   │●   │ 65b5df5   │ docs(redesign): write the surv… │ claude     │ 2 h
+   ●╯   │ ae8e029   │ docs(parity): close the milest… │ norpie     │ 5 h
+   ●    │ cb4371d   │ docs(parity): land stage 6      │ norpie     │ 6 h
+   ●    │ cce632c   │ test(tui): wait for both image… │ claude     │ 1 d
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  esc back                       enter open  r reload  ? keys  ctrl+p commands

@@ -1,0 +1,40 @@
+
+  claude                                                                                                                        lockview
+  2 hubs · 1 offline               You  09:00                                                                                   jupiter · waiting on you
+                                   Plan the `lockview` slot: a view of the locks and landings, and a line in the left           lockview
+  Needs you                        column.
+  2 questions              a                                                                                                    Context
+  4 to review              R                                                                                                    46k of 200k tokens
+  5 notifications          N       The left column gets one line, Locks  none held, and K opens the full view.                  23% of the window
+
+   ▾ claude  3                     Before I write the table I need two choices from you.                                        Plan
+     ⠴ redesign-study                                                                                                           [ ] Scaffold and the shell
+  ┃  ? lockview                    ▸ 3 tool calls · Read ×2 · Bash ×1                                                           [ ] Keys and the palette
+     ● usage-backtest                                                                                                           [ ] Overlays and full views
+   ▾ tuidom  1                     Read the lock script and its resources; nothing is held right now. · summary
+     ? list-virtual                                                                                                             Agents
+   ▾ dotfiles  1                   Source                                                                                          ? lockview
+     ○ nix-cleanup  mars           Where should the locks view read its data from?
+                                   • Lock files — read the `workflow-lock` state directory
+                                   • The daemon — ask `workflow-lock status` over its socket
+                                   • Both — files first, the socket for the queue
+                                   Columns
+                                   Which columns should the table show?
+                                   • Resource — the lock's name
+                                   • Holder — the agent or session holding it
+                                   • Waiting — who is queued behind it
+                                   • Since — how long it has been held
+                                   answering below
+
+
+
+
+
+
+
+  5h                     62%    ┃ Source ✓ · Columns ✓ · [Submit]
+  Week                   21%    ┃ Submit
+  Opus                   34%    ┃ Source  Lock files
+                                ┃ Columns  Resource, Waiting
+  Locks  none held          K   ┃ enter send  shift+tab back
+                                claude › lockview                      tab pane  [ ] session  n new  ? keys  ctrl+p commands

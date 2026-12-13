@@ -1,0 +1,30 @@
+
+  claude                           • the shell: left column, middle, right
+  2 hubs · 1 offline                 column
+
+  Needs you                        The transcript is drawn through
+  2 questions              a       transcript_pane::Pane, so it looks as it
+  4 to review              R       does today.
+  5 notifications          N
+                                                                        · Wri…
+   ▾ cla   lo
+  ┃  ⠴ r                                                                  done
+     ? l  ┃Load earlier rows
+     ● u   Locks and landings
+   ▾ tui   Answer: claude › lockview — Where should the locks view read its…
+     ? l   claude › lockview
+   ▾ dot   Answer: tuidom › list-virtual — Should the list keep its rows when t…
+     ○ n   Clear the conversation
+
+
+
+                                                                        ut the
+                                                                        d 160
+                                   cells.
+
+  5h                     62%    ┃
+  Week                   21%    ┃  Write to redesign-study
+  Opus                   34%    ┃
+                                ┃  opus · running · worktree-redesign-study
+  Locks  none held          K   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                claude › redesign-st…  ? keys  ctrl+p commands

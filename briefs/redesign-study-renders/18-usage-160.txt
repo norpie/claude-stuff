@@ -1,0 +1,40 @@
+
+  Usage  ·  5h 62% · week 21%
+
+  5 hours                                               62%
+  resets in 1 h 48 min · at this rate 78% by then
+
+  Week                                                  21%
+  resets Thursday 09:00 · at this rate 64% by then
+
+  Opus week                                             34%
+  resets Thursday 09:00 · at this rate 91% by then, runs out Wednesday
+  Sessions by share of this window
+   session                                                                                                                            │ tokens     │ share
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ┃redesign-study                                                                                                                     │ 118k       │ 40%
+   lockview                                                                                                                           │ 46k        │ 15%
+   usage-backtest                                                                                                                     │ 71k        │ 24%
+   list-virtual                                                                                                                       │ 38k        │ 12%
+   nix-cleanup                                                                                                                        │ 22k        │ 7%
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  esc back                                                                                                                 [ ] window  ? keys  ctrl+p commands

@@ -1,0 +1,40 @@
+
+  claude                                                                                                                        redesign-study
+  2 hubs · 1 offline               You  09:00                                                                                   jupiter · running
+                                   Build the redesign prototype as a cargo example. Fake data only, no hub.                     worktree-redesign-study
+  Needs you
+  2 questions              a                                                                                                    Context
+  4 to review              R       I'll start from the design in docs/tui-design.md.                                            118k of 200k tokens
+  5 notifications          N                                                                                                    59% of the window
+                                   The plan is three parts:
+   ▾ claude  3                                                                                                                  Plan
+  ┃  ⠴ redesign-study              • the canned data (sessions, queue, notifications)                                           [ ] Scaffold and the shell
+     ? lockview                    • the style sheet from the design's Style section                                            [ ] Keys and the palette
+     ● usage-backtest              • the shell: left column, middle, right column                                               [ ] Overlays and full views
+   ▾ tuidom  1                                                                                                                  [ ] Answering in place
+     ? list-virtual                The tra                                                                            .         [ ] Renders
+   ▾ dotfiles  1                            New session
+     ○ nix-cleanup  mars           ▸ ⠴ 5 t  3 of 3 · session                                                                    Agents
+                                            ~/repos/claude  main                                                                 ▾ ⠴ redesign-study
+                                   explore                                                                                           ● explorer  Survey the sess
+                                   Session  Model                                                                                    ⠴ reader  List the keys scr
+                                              opus    sonnet    haiku
+                                   reader
+                                            Agent
+                                   Read th     none     ▾                                                             ld.
+                                   · summa
+                                               Start    ctrl+s
+                                   The bui                                                                            160
+                                   cells.
+
+
+
+
+
+
+  5h                     62%    ┃
+  Week                   21%    ┃  Write to redesign-study
+  Opus                   34%    ┃
+                                ┃  opus · running · worktree-redesign-study
+  Locks  none held          K   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                claude › redesign-study                tab pane  [ ] session  n new  ? keys  ctrl+p commands

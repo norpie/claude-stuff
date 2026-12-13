@@ -1,0 +1,40 @@
+
+  claude                                                                                                                        redesign-study
+  2 hubs · 1 offline               You  09:00                                                                                   jupiter · running
+                                   Build the redesign prototype as a cargo example. Fake data only, no hub.                     worktree-redesign-study
+  Needs you
+  2 questions              a                                                                                                    Context
+  4 to review              R       I'll start from the design in docs/tui-design.md.                                            118k of 200k tokens
+  5 notifications          N                                                                                                    59% of the window
+                                   The plan is three parts:
+   ▾ claude  3                                                                                                                  Plan
+  ┃  ⠴ redesign-study              • the canned data (sessions, queue, notifications)                                           [ ] Scaffold and the shell
+     ? lockview                    • the style sheet from the design's Style section                                            [ ] Keys and the palette
+     ● usage-backtest              • the shell: left column, middle, right column                                               [ ] Overlays and full views
+   ▾ tuidom  1                                                                                                                  [ ] Answering in place
+     ? list-virtual                The transcript is drawn through transcript_pane::Pane, so it looks as it does today.         [ ] Renders
+   ▾ dotfiles  1
+     ○ nix-cleanup  mars           ▸ ⠴ 5 tool calls · Read ×2 · Grep ×1 · Write ×1 · Bash ×1                                    Agents
+                                                                                                                                 ▾ ⠴ redesign-study
+                                   explorer  Survey how the sessio  End the session?                                                 ● explorer  Survey the sess
+                                   Sessions are marked by a spinne                              see side_ui.rs.                      ⠴ reader  List the keys scr
+                                                                    y to confirm, n to cancel
+                                   reader  List every key the scre
+                                                                    ┃  Cancel       Confirm
+                                   Read the design and the UI help                             d started the first build.
+                                   · summary
+
+                                   The build is running. Next I'll lay out the three columns and check them at 80 and 160
+                                   cells.
+
+
+
+
+
+
+  5h                     62%    ┃
+  Week                   21%    ┃  Write to redesign-study
+  Opus                   34%    ┃
+                                ┃  opus · running · worktree-redesign-study
+  Locks  none held          K   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                claude › redesign-study                tab pane  [ ] session  n new  ? keys  ctrl+p commands

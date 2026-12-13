@@ -1,0 +1,30 @@
+
+  Locks and landings  ·  none held
+
+
+
+
+
+
+
+
+
+                    No locks held — lockview fills this view
+                                      Locks
+                      resource    holder              since
+                      build       redesign-study      4 min
+                       note20      usage-backtest      1 h
+                                    Landings
+                         branch                    state
+                   worktree-redesign-study   waiting for main
+                        worktree-lockview         landed
+
+
+
+
+
+
+
+
+
+  esc back                                             ? keys  ctrl+p commands

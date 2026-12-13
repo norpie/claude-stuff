@@ -1,0 +1,30 @@
+
+  claude                           • the shell: left column, middle, right
+  2 hubs · 1 offline                 column
+
+  Needs you                        The transcript is drawn through
+  2 questions              a       transcript_pane::Pane, so it looks as it
+  4 to review              R       does today.
+  5 notifications          N
+                                   ▸ ⠴ 5 tool calls · Read ×2 · Grep ×1 · Wri…
+   ▾ claude  3
+  ┃  ⠴ redesign-study              explorer  Survey how the session lis…  done
+     ? lockview                    Sessions are marked by a spinner, a dot in
+     ● usage-backtest              a tone or a ring; see side_ui.rs.
+   ▾ tuidom  1
+     ? list-virtual                reader  List every key the scr…  background
+   ▾ dotfiles  1
+     ○ nix-cleanup  mars           Read the design and the UI helpers, wrote
+                                   the style sheet and started the first
+                                   build. · summary
+
+                                   The build is running. Next I'll lay out the
+                                   three columns and check them at 80 and 160
+                                   cells.
+
+  5h                     62%    ┃
+  Week                   21%    ┃  Write to redesign-study
+  Opus                   34%    ┃
+                                ┃  opus · running · worktree-redesign-study
+  Locks  none held          K   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                claude › redesign-st…  ? keys  ctrl+p commands
