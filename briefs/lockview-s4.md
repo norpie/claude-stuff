@@ -6,7 +6,7 @@ tests), `docs/code.md`'s app entry, this brief. Not `crates/claude-hub` or `crat
 
 ## Where it stands
 
-Spec written (20:01), step 1 next. Branch `worktree-lockview-s4`.
+Step 1 done (fd413c2, c763e25; 91 app tests pass, lint clean); step 2 (the page) with the coder. Branch `worktree-lockview-s4`.
 
 ## The symptom
 
@@ -104,3 +104,8 @@ Who builds: steps 1 and 2 go to one `coder`, resumed for step 2 (they write code
 of each step stay with me.
 
 ## Findings
+
+- **Step 1 (coder, reviewed).** `src/locks.rs` the view (`long_at_ms` on holders only), `Hub.locks` kept while
+  away, `touch_locks` on status changes, `Welcome`/`Snapshot`, pair and remove; `locks` command and event.
+  `tests/hubs.rs` `locks_from_two_hubs_reach_the_view`. A disconnect sets the dirty flag itself, so the test
+  checks the flag after waiting for `reachable == false` (clearing it first raced once).
