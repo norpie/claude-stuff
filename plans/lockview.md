@@ -55,9 +55,10 @@ waits behind them, and which landings are running.
 1. **Records** (`workflow/tools/lock.sh`, `land.sh`, their tests). Exit: the tests cover the new records and their
    removal on exit and on a kill; used once for real from the branch with two builds and a `--need` waiting; the user's
    deploy. Can run beside stage 2.
-   - [ ] waiter records and the 7th line
-   - [ ] landing records with their step
-   - [ ] `show_holders` and `workflow-checkin` still right; deployed
+   - [x] waiter records and the 7th line
+   - [x] landing records with their step
+   - [x] `show_holders` and `workflow-checkin` still right
+   - [ ] deployed
 2. **Hub** (`crates/claude-hub`: `server/locks.rs`, `protocol.rs`). Exit: a test hub with records written into a temp
    directory sends each change within a second; stale records dropped; a record linked to a live session.
    - [ ] the watcher and the stale check
@@ -76,3 +77,7 @@ waits behind them, and which landings are running.
 ## Log
 
 - 2026-12-14 19:39 Plan written with the user's answers (decisions 2–6); state active.
+- 2026-12-14 19:47 Stage 1 landed (ac95806, `briefs/done/lockview-s1.md`): waiter records, the 7th line, `land.<pid>.run`
+  with its step; tests and a live run from the branch with two builds, a `--quiet` and a `--need note20` waiting, and two
+  landings in a scratch repo. Older running copies still write 6-line holders and no waiters, which the hub accepts. A
+  `--need`-only run's command no longer starts with `''`. Not deployed: held for one deploy with stage 2's hub.
