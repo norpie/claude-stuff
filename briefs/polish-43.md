@@ -7,7 +7,9 @@ TUI (`crates/claude-tui/src/`, wherever the board's and the session's agent tree
 
 ## Where it stands
 
-20:36 Steps written (spec below); step 1 to a coder.
+Built and checked (20:47): app and TUI fold finished agents at every level and order each level working,
+waiting, done. Seen on the Note20 (shots in `briefs/polish-43-shots/`) and in the TUI against a temp hub with a
+replayed nested tree. Left: `workflow-land --check`.
 
 ## The symptom
 
@@ -108,3 +110,35 @@ in `briefs/polish-43-shots/`:
 After: the temp hub removed in the app (the `Remove?` confirm needs a second tap), `adb reverse` removed, the
 hub lists the phone as not connected. The branch's APK stays installed, as in earlier runs. Another worker's
 `narr` hub entry in the app was there before and left alone.
+
+### Step 2, the TUI (20:46 to 20:47)
+
+Coder's `8dc9c7d`, reviewed and taken as `940c309`: `Rows::rank` and `Rows::level` in `agents_ui.rs` (fold ids
+`done` under main, `done/<agent id>` under an agent; `is_done`), `session_ui.rs` uses `is_done`, `board.rs`'s side
+list puts busy agents first. `claude-tui` 598 of 598, lint clean. It also changed `tests/session.rs` (not in the
+step's files): the done-subtree test now opens the nested `1 done` node before looking for the child. A finished
+agent that has children still opens on its own (`opening`); only the fold nodes under it stay closed.
+
+The coder's debug `claude-tui` (built 20:44, after its last source edit) against the same temp hub, in a private
+tmux server, 160x45. The side board lists the two working coders, then the waiting worker, `+2 agents`. The
+session's tree, then the worker's `3 done` opened with Enter:
+
+```
+ ▾ ● main  agents working
+   ▾ ◐ worker  Engin…  waiting
+       ⠹ coder  Build step 2:…
+     ▾ ◐ explorer  P…  waiting
+       ▸ 1 done
+     ▾ 3 done
+         ● explorer  Find the…
+         ● explorer  Read the…
+         ● explorer  Check th…
+   ▾ ● worker  Polish item 40…
+       ⠹ coder  Build step 3:…
+     ▸ 1 done
+     ◐ explorer  Rea…  waiting
+   ▸ 3 done
+```
+
+All stopped at 20:47: the TUI and its tmux server, the keepalive loop, the hub (by their saved PIDs);
+`ps` shows nothing from `/tmp/p43`.
