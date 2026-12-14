@@ -148,10 +148,14 @@ async fn the_screen_fits_80_columns_and_scrolls_past_a_short_terminal() {
         !screen.contains("Hubs"),
         "the lower part is below the fold:\n{screen}"
     );
-    for _ in 0..4 {
+    // Pressed until it shows: the sessions' shares arrive after the limits, and a page down sent
+    // before they do stops at the shorter page's end.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !h.screen().contains("Hubs") {
+        assert!(Instant::now() < deadline, "no Hubs:\n{}", h.screen());
         h.press(KeyCode::PageDown);
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    wait_for(&mut h, "Hubs", true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
