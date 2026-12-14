@@ -7,7 +7,8 @@ unless a client needs a change it can't get through `crates/claude-hub/src/clien
 
 ## Where it stands
 
-Steps written 20:52; building them (worker on branch `worktree-agent-a2248c932dc91bc0f`).
+Done 20:55, on branch `worktree-agent-a2248c932dc91bc0f`: steps 1 to 6 built; the hub caps a snapshot's rows at
+2 MiB, the client takes 64 MiB, the hub logs each snapshot's size. Deploying the hub is the lead's.
 
 ## The symptom
 
@@ -61,3 +62,30 @@ Who builds: I do, not a coder. The code is about 60 lines in three files plus tw
 (no client can connect until it is deployed), and a coder's worktree would start with a full first build.
 
 ## Findings
+
+- **What the 17 MB was (20:52, estimated).** The hub had restarted at 20:47:49 (not by me) before I could measure,
+  so the 17 MB snapshot was gone. A probe built from this branch (64 MiB client, logged in with `watch.json`,
+  which rotated and saved its token at 20:52) got a 276,568-byte snapshot: 3 live sessions, 5 agents, 238 rows;
+  rows are 1.1 kB on average (median 600 B, largest 8.8 kB), and rows are 96% of the bytes. The run before had
+  been up since 12-13 16:39 (28 h). Its three sessions still live wrote 89 subagent transcripts in that time (claude
+  11, media 28, inference 50). A subagent's ring is never dropped while its session lives, so 89 rings at up to
+  200 rows of about 1 kB comes to about 18 MB, which matches the 17.2 MB. Ended sessions are removed after an hour
+  and notifications are capped (32 per session, 32 reviews), so the growth is in live sessions' subagent rings.
+- **The cap.** `State::snapshot_of` sends rows within `SNAPSHOT_ROW_BYTES` (2 MiB of JSON), taken newest first
+  across every conversation of every session: rows at or before the cut-off time stay out, and each ring keeps a
+  suffix, so a client pages back from its oldest row with no gap. The hub still holds every ring (200 rows each)
+  for live events and its own use; only the snapshot is cut. A rough 2 MiB is about 1,900 rows at the measured mean.
+- **What a user sees.** In the app, an idle conversation whose rows are all older than the cut-off shows its rows
+  through the existing `History` paging (`claude-app/src/board.rs` `ask_older`) rather than from the snapshot.
+  The TUI sends no `History` requests, so after a login on a busy hub it shows only the newest rows of old
+  conversations until new ones arrive. With today's figures (276 kB) nothing is cut.
+- **Client limit.** `client.rs` `connect_one` sets `max_frame_size` and `max_message_size` to 64 MiB
+  (`MAX_MESSAGE`); the app and TUI get it through the library.
+- **Log.** `send` in `server/clients.rs` prints `snapshot of N bytes` for each snapshot, at login and after a lag.
+- **Tests.** `state::tests::a_snapshot_keeps_the_newest_rows_of_each_conversation_within_the_budget` (4 MB of rows
+  in two interleaved conversations: under budget, each a newest suffix). `serve`
+  `a_snapshot_stays_under_the_old_frame_limit_however_many_rows_the_hub_holds`: 18 MB of rows, a login with
+  tungstenite's default limits (as old clients) gets a snapshot under 4 MiB; with the budget set to 2 TiB it fails
+  on the frame limit, as the old code did.
+- **Open.** Subagent rings of a live session are never freed, so the hub's memory still grows with a long session's
+  subagents (18 MB here, harmless); a later item could drop a finished subagent's ring after some time.

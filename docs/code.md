@@ -112,7 +112,8 @@
     raised on a question opened and on a main turn end for devices that `prompted` or `watch`; withdrawn on the
     question's close, `opened`, a replacing turn, a cap of 32), `watch`/`watching` per device (saved by the server in `watches.json`; restored as pending until the
     session's hello, dropped if unconfirmed: `restore_watches`, `take_watches_to_save`),
-    `snapshot_for(device)`. Also each session's open questions and
+    `snapshot_for(device)` (rows within `SNAPSHOT_ROW_BYTES`, 2 MiB, newest first across every conversation, each
+    keeping a suffix of its ring; older ones by `History`). Also each session's open questions and
     the last settled ones (`ask`, `ask_status`, `ask_ended`, `answer`, `AnswerError`); a question is abandoned
     on a dropped ask, a new mod copy's hello, the session's end, or 10 s with no ask. A detached question
     (`question`, the mod's `ask`) is kept through idleness and a new mod copy, closed only by the session's end;
@@ -130,7 +131,8 @@
   - The library's `server` feature (default) gates the daemon, `watch` and the binary; without it the library
     is `protocol`, `pairing` and `client`, and builds for Android.
   - `src/pairing.rs`: the pairing payload (`claude-hub://pair?...`), `Pairing::parse`/`to_uri`, `Fingerprint`.
-  - `src/client.rs`: the client library: pinned-fingerprint TLS, `race` over addresses, `connect_one`, `pair`,
+  - `src/client.rs`: the client library: pinned-fingerprint TLS, `race` over addresses, `connect_one` (frames and
+    messages up to `MAX_MESSAGE`, 64 MiB), `pair`,
     `Credentials`, and `Client` (token rotation, reconnect, resume; `outbox()` for messages to the hub); `updated_addresses` (the hub's list from
     `Welcome` replaces the saved one); keepalive in `next` (ping after 10 s of silence, dropped after 15 s more).
   - `src/server/mod.rs`: `serve(Config)`: the mod's HTTP router on a Unix socket (`/mod/hello`, `/mod/events`,
@@ -191,7 +193,7 @@
     0700 `images` folder beside the mod socket, removed after 24 h. `load` reads a stored image for `ClientMsg::Image`,
     refusing any path outside the session's image folder (`bad_path`).
   - `src/server/clients.rs`: the TLS listener and the per-connection protocol (pair/auth, `Welcome`, resume or
-    snapshot, revocation, `answer`, `command` and `history` messages after the login (history read on a blocking
+    snapshot (its size logged), revocation, `answer`, `command` and `history` messages after the login (history read on a blocking
     thread, two at a time per connection), recent commands after the catch-up; `Watch`, `Opened`, prompts mark the device,
     notifications filtered per device, `Watching` after the catch-up; `conversation_file` (a session's or agent's transcript, for history and
     tool images), `ToolImage` on a blocking thread); `roots`, `folder`, `create_folder` (blocking threads)
