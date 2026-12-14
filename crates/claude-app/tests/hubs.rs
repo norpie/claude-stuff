@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use claude_app_lib::hubs::{
     BoardView, Choice, Hubs, ItemOut, Status, TranscriptDelta, TranscriptKey,
 };
+use claude_app_lib::locks::{LocksView, MachineLocks, ResourceView};
 use claude_app_lib::notifications::{Change, Post};
 use claude_app_lib::usage::{Role, UsageView};
 use claude_hub::server::{Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, Handle, serve_with_projects};
@@ -1869,4 +1870,220 @@ async fn the_repo_log_commits_status_and_diffs_go_through_the_app() {
     assert!(refused.rows.is_empty());
     let refused = hubs.git_status(&hub_id, "nope", None).await.unwrap();
     assert_eq!(refused.reason.as_deref(), Some("unknown_session"));
+}
+
+struct Sleepers(Vec<std::process::Child>);
+
+impl Sleepers {
+    fn spawn(&mut self) -> u32 {
+        let child = std::process::Command::new("sleep")
+            .arg("60")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        self.0.push(child);
+        pid
+    }
+}
+
+impl Drop for Sleepers {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// A `workflow-lock` record for a live pid, written by a rename as the script does; `extra` are
+/// the lines after the command.
+fn write_lock_record(
+    dir: &Path,
+    name: &str,
+    pid: u32,
+    session: &str,
+    command: &str,
+    extra: &[&str],
+) {
+    let ticks = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let ticks = ticks
+        .rsplit_once(") ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .nth(19)
+        .unwrap();
+    let mut text = format!("{pid}\n{ticks}\nclaude\n{session}\n2026-12-14 10:00:00\n{command}\n");
+    for line in extra {
+        text.push_str(line);
+        text.push('\n');
+    }
+    let tmp = dir.join(format!(".{name}.tmp"));
+    std::fs::write(&tmp, text).unwrap();
+    std::fs::rename(&tmp, dir.join(name)).unwrap();
+}
+
+async fn wait_locks(hubs: &Hubs, what: &str, test: impl Fn(&LocksView) -> bool) -> LocksView {
+    let start = Instant::now();
+    loop {
+        let view = hubs.locks();
+        if test(&view) {
+            return view;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "timed out waiting for {what}: {view:#?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn resource<'a>(m: &'a MachineLocks, name: &str) -> Option<&'a ResourceView> {
+    m.resources.iter().find(|r| r.name == name)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn locks_from_two_hubs_reach_the_view() {
+    use claude_hub::server::locks::LocksConfig;
+    use claude_hub::server::{Options, serve_with};
+
+    let dir = tempfile::tempdir().unwrap();
+    let off_dir = dir.path().join("off");
+    let with_dir = dir.path().join("with");
+    let locks = dir.path().join("locks");
+    let sessions = dir.path().join("sessions");
+    std::fs::create_dir_all(&locks).unwrap();
+    std::fs::create_dir_all(&sessions).unwrap();
+    let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let off = serve_with_projects(hub_config(&off_dir, any, "alpha"), None)
+        .await
+        .unwrap();
+    let with = serve_with(
+        hub_config(&with_dir, any, "beta"),
+        Options {
+            projects_dir: None,
+            start: Default::default(),
+            images_dir: None,
+            usage: Default::default(),
+            locks: LocksConfig {
+                dir: Some(locks.clone()),
+                sessions_dir: Some(sessions),
+                tick: Duration::from_millis(200),
+                quiet: Duration::from_millis(50),
+                max_wait: Duration::from_millis(300),
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let hubs = Hubs::new(dir.path().join("app"), "test".into());
+    assert!(hubs.take_locks_change());
+    let beta_socket = with_dir.join("mod.sock");
+    for socket in [off_dir.join("mod.sock"), beta_socket.clone()] {
+        let reply = post(&socket, "/admin/pair", json!({})).await;
+        hubs.pair(reply["payload"].as_str().unwrap(), None)
+            .await
+            .unwrap();
+    }
+
+    let view = wait_locks(&hubs, "beta's first reading", |v| {
+        v.machines.first().is_some_and(|m| m.updated_ms.is_some())
+    })
+    .await;
+    assert!(hubs.take_locks_change());
+    assert_eq!(view.machines.len(), 1);
+    let m = &view.machines[0];
+    assert_eq!(m.machine, "beta");
+    assert!(m.reachable);
+    let machine = resource(m, "machine").unwrap();
+    assert!(machine.holders.is_empty() && machine.waiters.is_empty());
+
+    let mut kids = Sleepers(vec![]);
+    let (a, b, c) = (kids.spawn(), kids.spawn(), kids.spawn());
+
+    write_lock_record(
+        &locks,
+        &format!("machine.lock.{a}.holder"),
+        a,
+        "w1",
+        "--build cargo test",
+        &[],
+    );
+    let view = wait_locks(&hubs, "the build holder", |v| {
+        resource(&v.machines[0], "machine").is_some_and(|r| !r.holders.is_empty())
+    })
+    .await;
+    assert!(hubs.take_locks_change());
+    let holder = &resource(&view.machines[0], "machine").unwrap().holders[0];
+    assert_eq!((holder.pid, holder.mode.as_deref()), (a, Some("build")));
+    assert_eq!(holder.long_at_ms, Some(holder.since_ms + 30 * 60 * 1000));
+
+    write_lock_record(
+        &locks,
+        &format!("need-note20.lock.{b}.waiter"),
+        b,
+        "w2",
+        "adb install",
+        &["2026-12-14 10:00:05"],
+    );
+    let view = wait_locks(&hubs, "the waiter", |v| {
+        resource(&v.machines[0], "need-note20").is_some_and(|r| !r.waiters.is_empty())
+    })
+    .await;
+    assert!(hubs.take_locks_change());
+    let note20 = resource(&view.machines[0], "need-note20").unwrap();
+    assert_eq!(note20.label, "note20");
+    assert_eq!(note20.waiters[0].pid, b);
+    assert_eq!(note20.waiters[0].long_at_ms, None);
+
+    let own = std::process::id();
+    write_lock_record(
+        &locks,
+        &format!("land.{own}.run"),
+        own,
+        "lead",
+        "workflow-land worktree-x",
+        &["2026-12-14 10:01:00", "worktree-x", "checking"],
+    );
+    let view = wait_locks(&hubs, "the landing", |v| !v.machines[0].landings.is_empty()).await;
+    assert!(hubs.take_locks_change());
+    let landing = &view.machines[0].landings[0];
+    assert_eq!(landing.branch.as_deref(), Some("worktree-x"));
+    assert_eq!(landing.step.as_deref(), Some("checking"));
+
+    let reply = post(&beta_socket, "/mod/hello", hello("s-link")).await;
+    assert_eq!(reply["known"], json!(true));
+    write_lock_record(
+        &locks,
+        &format!("machine.lock.{c}.holder"),
+        c,
+        "s-link",
+        "--quiet sleep 3",
+        &[],
+    );
+    wait_locks(&hubs, "the holder linked to a session", |v| {
+        resource(&v.machines[0], "machine").is_some_and(|r| {
+            r.holders
+                .iter()
+                .any(|h| h.pid == c && h.session_id.as_deref() == Some("s-link"))
+        })
+    })
+    .await;
+    assert!(hubs.take_locks_change());
+
+    // The reading stays while its hub is away, and goes with the hub.
+    with.stop().await;
+    hubs.reconnect();
+    let view = wait_locks(&hubs, "beta unreachable", |v| {
+        v.machines.first().is_some_and(|m| !m.reachable)
+    })
+    .await;
+    assert!(hubs.take_locks_change());
+    assert!(resource(&view.machines[0], "machine").is_some_and(|r| r.holders.len() == 2));
+    let beta = view.machines[0].hub_id.clone();
+    hubs.remove(&beta).unwrap();
+    assert!(hubs.take_locks_change());
+    assert!(hubs.locks().machines.is_empty());
+    off.stop().await;
 }

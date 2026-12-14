@@ -12,7 +12,7 @@ use claude_hub::client::{self, Client, Credentials, Update};
 use claude_hub::pairing::Pairing;
 use claude_hub::protocol::{
     Action, Answers, ClientMsg, FolderCreated, FolderListing, GitCommitInfo, GitDiffRef, GitHead,
-    GitStatusInfo, ProjectList, ProjectSessions, QueueMark, ServerMsg, SlashCommandList,
+    GitStatusInfo, LocksInfo, ProjectList, ProjectSessions, QueueMark, ServerMsg, SlashCommandList,
     StartOptions, ToolImageRef,
 };
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,7 @@ use tokio::task::JoinHandle;
 
 use crate::board::{self, HubBoard, HubKey, InboxItem, OlderAsk, SessionView, TranscriptHead};
 use crate::git::{GitDiffView, GitLogView, Graph, parse_diff};
+use crate::locks::{self, HubLocks, LocksView};
 use crate::notifications::{Change, QUIET_TAG, Shown, tag_of};
 use crate::queue::{self, HubQueue, QueueSource, QueueView};
 use crate::settings::{Held, Quiet, Settings};
@@ -64,6 +65,8 @@ struct Hub {
     waiting: Waiting,
     /// The last usage the hub sent; kept while it is offline.
     usage: Option<Reading>,
+    /// The last locks the hub sent; kept while it is offline.
+    locks: Option<LocksInfo>,
     kick: Arc<Notify>,
     outbox: UnboundedSender<ClientMsg>,
     task: Option<JoinHandle<()>>,
@@ -204,6 +207,7 @@ pub struct Hubs {
     board_dirty: AtomicBool,
     transcript_dirty: AtomicBool,
     usage_dirty: AtomicBool,
+    locks_dirty: AtomicBool,
     watched: Mutex<Option<Watched>>,
     shown: Mutex<Shown>,
     notification_changes: Mutex<Vec<Change>>,
@@ -245,6 +249,7 @@ impl Hubs {
             board_dirty: AtomicBool::new(true),
             transcript_dirty: AtomicBool::new(false),
             usage_dirty: AtomicBool::new(true),
+            locks_dirty: AtomicBool::new(true),
             watched: Mutex::new(None),
             shown: Mutex::new(shown),
             notification_changes: Mutex::new(Vec::new()),
@@ -298,6 +303,32 @@ impl Hubs {
             .collect();
         list.sort_by(|a, b| a.machine.cmp(b.machine).then(a.hub_id.cmp(b.hub_id)));
         usage::choose(&list, now_ms() as i64)
+    }
+
+    fn touch_locks(&self) {
+        self.locks_dirty.store(true, Ordering::Relaxed);
+        self.changed.notify_one();
+    }
+
+    /// Whether the locks changed since the last call.
+    pub fn take_locks_change(&self) -> bool {
+        self.locks_dirty.swap(false, Ordering::Relaxed)
+    }
+
+    /// What the page shows of the hubs' locks.
+    pub fn locks(&self) -> LocksView {
+        let hubs = self.lock();
+        let list: Vec<HubLocks<'_>> = hubs
+            .iter()
+            .map(|(id, hub)| HubLocks {
+                hub_id: id,
+                machine: &hub.machine,
+                reachable: matches!(hub.status, Status::Connected { .. }),
+                features: hub.board.features(),
+                info: hub.locks.as_ref(),
+            })
+            .collect();
+        locks::view(&list)
     }
 
     /// Whether the board changed since the last call.
@@ -1374,6 +1405,7 @@ impl Hubs {
                 starts,
                 waiting: Waiting::default(),
                 usage: None,
+                locks: None,
                 kick,
                 outbox,
                 task: Some(task),
@@ -1386,6 +1418,7 @@ impl Hubs {
         drop(hubs);
         self.touch(board::Changed::BOTH);
         self.touch_usage();
+        self.touch_locks();
     }
 
     /// Forgets a hub: stops its connection and deletes its credentials. The hub still lists the
@@ -1405,6 +1438,7 @@ impl Hubs {
         }
         self.touch(board::Changed::BOTH);
         self.touch_usage();
+        self.touch_locks();
         Ok(removed.is_some())
     }
 
@@ -1485,6 +1519,11 @@ impl Hubs {
         let mut hubs = self.lock();
         let Some(hub) = hubs.get_mut(hub_id).filter(|h| h.generation == generation) else {
             return;
+        };
+        let hub_info_or_status = match &update {
+            Update::Message(ServerMsg::Welcome { .. } | ServerMsg::Snapshot { .. }) => true,
+            Update::Message(_) => false,
+            _ => true,
         };
         let changed = match update {
             Update::Connected { address } => {
@@ -1572,6 +1611,20 @@ impl Hubs {
                     }
                     return;
                 }
+                if let ServerMsg::Locks(info) = msg {
+                    let same = hub.locks.as_ref().is_some_and(|old| {
+                        LocksInfo {
+                            updated_ms: info.updated_ms,
+                            ..old.clone()
+                        } == info
+                    });
+                    if !same {
+                        hub.locks = Some(info);
+                        drop(hubs);
+                        self.touch_locks();
+                    }
+                    return;
+                }
                 let started = match &msg {
                     ServerMsg::Start(info) => hub.starts.apply(info),
                     _ => false,
@@ -1604,6 +1657,9 @@ impl Hubs {
             }
         };
         drop(hubs);
+        if hub_info_or_status {
+            self.touch_locks();
+        }
         self.touch(changed);
     }
 }

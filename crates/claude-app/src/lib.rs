@@ -6,6 +6,7 @@ pub use claude_transcript::{commands, git, queue, usage};
 pub mod dictation;
 pub mod hubs;
 pub mod keepalive;
+pub mod locks;
 pub mod notifications;
 pub mod notifier;
 pub mod settings;
@@ -331,6 +332,12 @@ fn usage(hubs: State<'_, Arc<Hubs>>) -> usage::UsageView {
     hubs.usage()
 }
 
+/// The locks and landings of each machine; later ones come as `locks` events.
+#[tauri::command]
+fn locks(hubs: State<'_, Arc<Hubs>>) -> locks::LocksView {
+    hubs.locks()
+}
+
 /// Marks a review item `seen`, `back` or `done`.
 #[tauri::command]
 fn queue_mark(
@@ -456,6 +463,9 @@ pub fn run() {
                     if hubs.take_usage_change() {
                         let _ = handle.emit("usage", hubs.usage());
                     }
+                    if hubs.take_locks_change() {
+                        let _ = handle.emit("locks", hubs.locks());
+                    }
                     if let Some(delta) = hubs.transcript_delta() {
                         let _ = handle.emit("transcript", delta);
                     }
@@ -507,6 +517,7 @@ pub fn run() {
             git_diff,
             hub_of_session,
             usage,
+            locks,
             queue_mark,
             queue_answer,
             queue_opened,
