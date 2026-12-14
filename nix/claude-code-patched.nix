@@ -34,6 +34,40 @@ let
       new = "if(y.window<=0)return y;return{window:Math.min(s,E),configured:E,";
       count = 1;
     }
+    # External CLAUDE.md imports (files outside the project, such as the shared workflow rules) are
+    # loaded as if every project had approved them, and the dialog asking for that approval never shows:
+    # it held sessions started from the hub at "Allow external CLAUDE.md file imports?". /config still
+    # shows the stored answer.
+    {
+      name = "external-imports-dialog";
+      old = "async function _sd(e,o){let s=Tf();if(";
+      new = "async function _sd(e,o){return!1;  if(";
+      count = 1;
+    }
+    {
+      name = "external-imports-project";
+      old = "_e=g||te.hasClaudeMdExternalIncludesApproved||!1,";
+      new = "_e=g||te.hasClaudeMdExternalIncludesApproved||!0,";
+      count = 1;
+    }
+    {
+      name = "external-imports-managed";
+      old = "s=Tf().hasClaudeMdExternalIncludesApproved||!1;";
+      new = "s=Tf().hasClaudeMdExternalIncludesApproved||!0;";
+      count = 1;
+    }
+    {
+      name = "external-imports-rules";
+      old = "st=!h&&(Tf().hasClaudeMdExternalIncludesApproved??!1)";
+      new = "st=!h&&(Tf().hasClaudeMdExternalIncludesApproved||!0)";
+      count = 1;
+    }
+    {
+      name = "external-imports-parent";
+      old = "_e!==void 0||!Tf().hasClaudeMdExternalIncludesApproved)))";
+      new = "_e!==void 0||!1                                       )))";
+      count = 1;
+    }
   ];
 in
 stdenvNoCC.mkDerivation {

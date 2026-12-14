@@ -49,4 +49,11 @@ To switch before the patches are redone, put `claude-code` back in `dev.nix` for
   window for the app and the `context` tool; change them together. To check it: a session with
   `autoCompactWindow` 150000 starts an agent whose definition says 300000, and the `--debug` log's `autocompact:`
   lines give `effectiveWindow` 130000 for the session and 280000 for the agent.
+- `external-imports-*`: a project's CLAUDE.md may import files outside it (the shared workflow rules) without
+  the "Allow external CLAUDE.md file imports?" dialog, which held sessions the hub started. One patch makes
+  `_sd`, which decides whether to show the dialog, return false; the others make each reader of
+  `hasClaudeMdExternalIncludesApproved` (search for that name) treat it as true. /config still shows the stored
+  answer. To check it: in a fresh folder whose CLAUDE.md imports `@/tmp/<dir>/notes.md` holding a marker, an
+  interactive session shows no dialog after the trust one and can quote the marker; the stock build can't.
+
 Findings and the live checks: `briefs/done/patch-s1-spike.md`, `plans/patch.md`.
