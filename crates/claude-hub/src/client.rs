@@ -24,6 +24,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::pairing::{Fingerprint, Pairing};
 use crate::protocol::{ClientMsg, HubInfo, Resume, ServerMsg};
@@ -38,6 +39,9 @@ const BACKOFF_MAX: Duration = Duration::from_secs(30);
 pub const PING_AFTER: Duration = Duration::from_secs(10);
 /// ...and counts the connection dead when nothing at all arrives this long after the ping.
 pub const PONG_WAIT: Duration = Duration::from_secs(15);
+
+/// Above tungstenite's 16 MiB frame default, so a hub's large snapshot is slow rather than refused.
+pub const MAX_MESSAGE: usize = 64 << 20;
 
 pub type Ws = WebSocketStream<TlsStream<TcpStream>>;
 
@@ -204,9 +208,16 @@ pub async fn connect_one(address: &str, fingerprint: Fingerprint) -> anyhow::Res
             .connect(name, tcp)
             .await
             .context("TLS handshake")?;
-        let (ws, _) = tokio_tungstenite::client_async(format!("wss://{address}/ws"), tls)
-            .await
-            .context("WebSocket upgrade")?;
+        let config = WebSocketConfig::default()
+            .max_frame_size(Some(MAX_MESSAGE))
+            .max_message_size(Some(MAX_MESSAGE));
+        let (ws, _) = tokio_tungstenite::client_async_with_config(
+            format!("wss://{address}/ws"),
+            tls,
+            Some(config),
+        )
+        .await
+        .context("WebSocket upgrade")?;
         anyhow::Ok(ws)
     };
     tokio::time::timeout(ATTEMPT_TIMEOUT, attempt)
