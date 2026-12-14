@@ -3851,3 +3851,80 @@ async fn locks_reach_clients_on_login_and_on_each_change_of_the_records() {
     }
     hub.handle.stop().await;
 }
+
+/// Logs in with tungstenite's default limits, as clients built before 12-14 do.
+async fn login_with_default_limits(
+    hub: &Hub,
+    device: &Device,
+) -> tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>> {
+    let tcp = TcpStream::connect(hub.addr()).await.unwrap();
+    let name = rustls::pki_types::ServerName::try_from("127.0.0.1").unwrap();
+    let tls = tokio_rustls::TlsConnector::from(client::client_config(hub.fingerprint()).unwrap())
+        .connect(name, tcp)
+        .await
+        .unwrap();
+    let (mut ws, _) = tokio_tungstenite::client_async(format!("wss://{}/ws", hub.addr()), tls)
+        .await
+        .unwrap();
+    let auth = ClientMsg::Auth {
+        token: device.token.clone(),
+        resume: None,
+    };
+    ws.send(Message::text(serde_json::to_string(&auth).unwrap()))
+        .await
+        .unwrap();
+    ws
+}
+
+#[tokio::test]
+async fn a_snapshot_stays_under_the_old_frame_limit_however_many_rows_the_hub_holds() {
+    let hub = start(Duration::from_secs(1)).await;
+    let device = Device::new(&hub).await;
+    post(&hub.socket, "/mod/hello", hello("big"), true).await;
+    // 20 conversations of 100 rows of 9 kB: 18 MB, past the old clients' 16 MiB frame limit.
+    let text = "x".repeat(9000);
+    let mut at = 0;
+    for agent in 0..20 {
+        let id = format!("a{agent}");
+        let mut events = vec![json!({"type": "agent", "id": id, "agent_type": "worker",
+                                     "description": "d", "status": "completed"})];
+        for n in 0..100 {
+            at += 1;
+            events.push(
+                json!({"type": "row", "uuid": format!("{id}-{n}"), "agent_id": id,
+                               "at_ms": at, "role": "assistant", "door": "transcript",
+                               "blocks": [{"type": "text", "text": text}]}),
+            );
+        }
+        let (status, reply) = post(
+            &hub.socket,
+            "/mod/events",
+            json!({"session_id": "big", "events": events}),
+            true,
+        )
+        .await;
+        assert_eq!(status, 200, "{reply}");
+    }
+
+    let mut ws = login_with_default_limits(&hub, &device).await;
+    let text = loop {
+        let frame = tokio::time::timeout(Duration::from_secs(10), ws.next())
+            .await
+            .expect("no message in 10 s")
+            .expect("socket closed")
+            .expect("a frame within the default limits");
+        if let Message::Text(text) = frame
+            && text.contains("\"type\":\"snapshot\"")
+        {
+            break text;
+        }
+    };
+    assert!(text.len() < 4 << 20, "snapshot of {} bytes", text.len());
+    let ServerMsg::Snapshot { sessions, .. } = serde_json::from_str(text.as_str()).unwrap() else {
+        unreachable!();
+    };
+    let rows = &sessions[0].rows;
+    assert!(rows.len() > 100 && rows.len() < 2000, "{} rows", rows.len());
+    assert_eq!(rows.last().unwrap().uuid, "a19-99");
+    hub.handle.stop().await;
+}

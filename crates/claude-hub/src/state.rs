@@ -14,6 +14,10 @@ use crate::protocol::{
 };
 
 pub const ROWS_PER_CONVERSATION: usize = 200;
+/// Bytes of rows a snapshot carries, newest first across every conversation. Clients before 12-14
+/// refuse a message over 16 MiB, and a long session's subagents' rings reached 17 MB; older rows
+/// are a `ClientMsg::History` away.
+pub const SNAPSHOT_ROW_BYTES: usize = 2 << 20;
 /// Settled questions remembered per session.
 pub const SETTLED_KEPT: usize = 64;
 /// An open question with no ask held or made for this long is taken as abandoned.
@@ -41,6 +45,21 @@ pub const REVIEW_NOTIFICATIONS: usize = 32;
 pub const TURN_TEXT_MAX: usize = 300;
 pub const NOTIFY_TITLE_MAX: usize = 200;
 pub const NOTIFY_TEXT_MAX: usize = 4000;
+
+fn json_len(value: &impl serde::Serialize) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, value).map_or(0, |()| count.0)
+}
 
 /// The batch or request named a session the hub doesn't hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1685,7 +1704,24 @@ impl State {
         self.snapshot_of(Some(device_id))
     }
 
+    /// Rows at or before this time stay out of the snapshot; `None` when every row fits in
+    /// [`SNAPSHOT_ROW_BYTES`].
+    fn snapshot_cutoff(&self) -> Option<u64> {
+        let mut rows: Vec<&Row> = self
+            .sessions
+            .values()
+            .flat_map(|s| s.rings.values().flatten())
+            .collect();
+        rows.sort_unstable_by_key(|r| std::cmp::Reverse(r.at_ms));
+        let mut total = 0;
+        rows.into_iter().find_map(|r| {
+            total += json_len(r);
+            (total > SNAPSHOT_ROW_BYTES).then_some(r.at_ms)
+        })
+    }
+
     fn snapshot_of(&self, device_id: Option<&str>) -> ServerMsg {
+        let cutoff = self.snapshot_cutoff();
         let sessions = self
             .sessions
             .values()
@@ -1694,7 +1730,17 @@ impl State {
                 keys.sort();
                 let mut rows: Vec<Row> = keys
                     .into_iter()
-                    .flat_map(|k| s.rings[k].iter().cloned())
+                    .flat_map(|k| {
+                        let ring = &s.rings[k];
+                        // A suffix of each ring, so a client pages back from its oldest row
+                        // with no gap.
+                        let kept = ring
+                            .iter()
+                            .rev()
+                            .take_while(|r| cutoff.is_none_or(|t| r.at_ms > t))
+                            .count();
+                        ring.iter().skip(ring.len() - kept).cloned()
+                    })
                     .collect();
                 rows.sort_by_key(|r| r.at_ms);
                 let mut questions: Vec<OpenQuestion> =
@@ -2134,6 +2180,44 @@ mod tests {
         let s = &snap(&st)[0];
         assert_eq!(s.agents.len(), 1);
         assert_eq!(s.rows.len(), 2);
+    }
+
+    #[test]
+    fn a_snapshot_keeps_the_newest_rows_of_each_conversation_within_the_budget() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        let big = |uuid: String, agent: Option<&str>, at: u64| {
+            ModEvent::Row(Row {
+                blocks: vec![Block::Text {
+                    text: "x".repeat(10_000),
+                    truncated: false,
+                }],
+                ..match row(&uuid, agent, at) {
+                    ModEvent::Row(r) => r,
+                    _ => unreachable!(),
+                }
+            })
+        };
+        let mut evs = vec![ModEvent::Agent(agent("a1", "running"))];
+        // Interleaved, 400 rows of 10 kB: twice the budget.
+        for n in 0..200 {
+            evs.push(big(format!("m{n}"), None, 2 * n));
+            evs.push(big(format!("a{n}"), Some("a1"), 2 * n + 1));
+        }
+        st.apply(batch("s1", evs), 1).unwrap();
+        let rows = &snap(&st)[0].rows;
+        let bytes: usize = rows.iter().map(json_len).sum();
+        assert!(bytes <= SNAPSHOT_ROW_BYTES, "{bytes}");
+        assert!(rows.len() > 150, "{}", rows.len());
+        let main: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.agent_id.is_none())
+            .map(|r| r.uuid.as_str())
+            .collect();
+        let kept = main.len();
+        let newest: Vec<String> = (200 - kept..200).map(|n| format!("m{n}")).collect();
+        assert_eq!(main, newest);
+        assert_eq!(rows.last().unwrap().uuid, "a199");
     }
 
     #[test]
