@@ -6,7 +6,8 @@ Role: worker. Branch: `worktree-lockview-s1` from `main`. Files it may touch: `w
 
 ## Where it stands
 
-Step 1 (waiter records, 7th line) done 19:42, tests pass; step 2 (landing records) with the coder.
+Done 19:47: waiter records and the 7th line (lock.sh), landing records (land.sh), both tested and used once for real
+(Findings). Left: the user's deploy. Stage 2 must accept 6-line holders from older copies (told to the lead).
 
 ## The symptom
 
@@ -122,3 +123,10 @@ step 3 is runs and stays with me.
   - `workflow-checkin`: no lock lines at these ages; with a 7-line `--build` record aged 35 min in a temp runtime dir
     it printed `lock: held 35 min by repo (worktree w), session "a session", pid …: --build cargo build`. No change
     needed in checkin.sh.
+- 19:46 Step 2 reviewed and taken (landing records, land mode only; nothing written without a runtime dir).
+  land-test.sh passes. `land.sh` and `land-test.sh` are mode 100644 in git (before this work too), so the test runs
+  against an executable copy; the nix package doesn't care. shfmt flags one older line in land.sh (not ours).
+- 19:46 Live landing from the worktree's `land.sh` in a scratch repo with the real runtime dir (script
+  `/tmp/claude-1000/lockview-s1-live/land/run.sh`): two landings, `one` and `two`. While `one` checked,
+  `land.<one>.run` said `one`/`checking` and `land.<two>.run` said `two`/`waiting`; then `two` said `checking`; after
+  both landed no `land.*.run` was left. Line 3 is the main checkout's name, line 6 `workflow-land one `.
