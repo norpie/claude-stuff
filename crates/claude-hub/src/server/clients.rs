@@ -94,7 +94,12 @@ fn only_ws(request: &Request, response: Response) -> Result<Response, ErrorRespo
 
 async fn send(ws: &mut Ws, msg: &ServerMsg) -> bool {
     match serde_json::to_string(msg) {
-        Ok(text) => ws.send(Message::text(text)).await.is_ok(),
+        Ok(text) => {
+            if matches!(msg, ServerMsg::Snapshot { .. }) {
+                eprintln!("snapshot of {} bytes", text.len());
+            }
+            ws.send(Message::text(text)).await.is_ok()
+        }
         Err(_) => false,
     }
 }
