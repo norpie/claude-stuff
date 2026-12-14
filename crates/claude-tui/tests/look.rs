@@ -905,7 +905,7 @@ async fn renders_at(width: u16, height: u16) {
     check_centered(
         "locks",
         &screen,
-        &["Locks and landings show here once lockview lands"],
+        &["No paired hub reports its locks"],
         0,
         usize::from(width),
     );

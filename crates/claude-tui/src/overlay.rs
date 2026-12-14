@@ -8,6 +8,7 @@ use tuidom_ui::{Signal, batch, effect, state, untracked};
 use crate::git_ui::GitScreen;
 use crate::hubs_ui::HubsScreen;
 use crate::inbox_ui::Inbox;
+use crate::locks_ui::LocksScreen;
 use crate::notices_ui::NoticesScreen;
 use crate::projects_ui::Projects;
 use crate::queue_ui::Queue;
@@ -55,7 +56,7 @@ pub struct Layers {
     pub hubs: HubsScreen,
     pub projects: Projects,
     pub session: Session,
-    pub locks: Signal<bool>,
+    pub locks: LocksScreen,
     pub keys: Signal<bool>,
     /// Set around a close that goes back to the view beneath; any other close of an overlay
     /// (it acted: showed a session, started one) takes the views with it.
@@ -73,6 +74,7 @@ impl Layers {
         usage: UsageScreen,
         hubs: HubsScreen,
         projects: Projects,
+        locks: LocksScreen,
         session: Session,
     ) -> Layers {
         let layers = Layers {
@@ -85,7 +87,7 @@ impl Layers {
             hubs,
             projects,
             session,
-            locks: state(false),
+            locks,
             keys: state(false),
             back: Arc::new(AtomicBool::new(false)),
         };
@@ -134,7 +136,7 @@ impl Layers {
             FullView::Usage
         } else if self.hubs.is_open() {
             FullView::Hubs
-        } else if self.locks.get() {
+        } else if self.locks.is_open() {
             FullView::Locks
         } else if self.keys.get() {
             FullView::Keys
@@ -174,7 +176,7 @@ impl Layers {
         self.usage.open.set(false);
         self.hubs.open.set(false);
         self.projects.open.set(false);
-        self.locks.set(false);
+        self.locks.open.set(false);
         self.keys.set(false);
     }
 
@@ -225,7 +227,7 @@ impl Layers {
                 FullView::Usage => self.usage.show(),
                 FullView::Projects => self.projects.show(),
                 FullView::Hubs => self.hubs.show(),
-                FullView::Locks => self.locks.set(true),
+                FullView::Locks => self.locks.show(),
                 FullView::Keys => self.keys.set(true),
             }
         });

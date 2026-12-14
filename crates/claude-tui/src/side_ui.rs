@@ -20,6 +20,7 @@ use crate::board::{AgentRow, Board, SessionRow, State, group_rows};
 use crate::hubs::{self, SharedBoard, SharedSessions};
 use crate::inbox_ui::{age_text, questions_text};
 use crate::keys::Action;
+use crate::locks_ui;
 use crate::overlay::{FullView, Tab};
 use crate::queue_ui::review_text;
 use crate::session_ui::{Pane, Session, Target};
@@ -624,6 +625,7 @@ pub struct Side {
     session: Session,
     tz: Arc<TimeZone>,
     questions: Derived<usize>,
+    clock: Signal<u64>,
     folded: Signal<HashSet<String>>,
     /// The `Ended or away` section; folded until opened.
     gone_folded: Signal<bool>,
@@ -637,6 +639,7 @@ impl Side {
         session: Session,
         tz: Arc<TimeZone>,
         questions: Derived<usize>,
+        clock: Signal<u64>,
     ) -> Side {
         Side {
             sessions,
@@ -645,6 +648,7 @@ impl Side {
             session,
             tz,
             questions,
+            clock,
             folded: state(HashSet::new()),
             gone_folded: state(true),
             selected: state(usize::MAX),
@@ -1009,6 +1013,17 @@ impl Side {
             })
         };
         let has_bars = derived(move || bars.with(|b| !b.is_empty()));
+        let locks = {
+            let sessions = self.sessions.clone();
+            let clock = self.clock;
+            derived(move || {
+                sessions.revision().get();
+                let now = clock.get();
+                let machines = sessions.read(|s| s.locks_view());
+                // "Locks" and its two spaces, the gap and the `K`.
+                locks_ui::summary(&machines, now, INNER.saturating_sub(9))
+            })
+        };
 
         view! {
             box {
@@ -1086,7 +1101,7 @@ impl Side {
                     box {
                         style: row(),
                         text("Locks") { style: bold() },
-                        text("  not tracked yet") { style: muted() },
+                        text(format!("  {}", locks.get().0)) { style: locks_ui::side_style(locks.get().1) },
                     },
                     text("K") { style: muted() },
                 },

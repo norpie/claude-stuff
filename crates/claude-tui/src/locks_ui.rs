@@ -2,10 +2,20 @@
 //! line show. The pure part: no screen state.
 
 use claude_hub::protocol::LockRun;
-use tuidom_components::{Fact, LabelTone};
+use tuidom::style::Style;
+use tuidom_components::{Fact, LabelTone, List, ListProps};
+use tuidom_ui::{
+    Callback, NodeRef, Signal, View, derived, node_ref, on_mount, state, untracked, view,
+};
 use unicode_width::UnicodeWidthStr;
 
+use crate::hubs::SharedSessions;
+use crate::nav;
+use crate::session_ui::Session;
 use crate::sessions::MachineLocks;
+use crate::style::{
+    accent, bold, empty, full_footer, full_header, grow, main_column, muted, row, warning,
+};
 use crate::ui::cell;
 
 const MINUTE_MS: u64 = 60_000;
@@ -375,6 +385,239 @@ pub fn landing_cells(line: &Line, width: usize) -> Vec<String> {
         cell(session, session_cells),
         right(held, HELD_CELLS),
     ]
+}
+
+/// The locks view: what every machine holds, who waits and which landings run.
+#[derive(Clone)]
+pub struct LocksScreen {
+    sessions: SharedSessions,
+    session: Session,
+    pub open: Signal<bool>,
+    /// Now in ms, set once a second.
+    clock: Signal<u64>,
+    selected: Signal<usize>,
+    width: Signal<u16>,
+    wrap: NodeRef,
+}
+
+impl LocksScreen {
+    pub fn new(sessions: SharedSessions, session: Session, clock: Signal<u64>) -> LocksScreen {
+        LocksScreen {
+            sessions,
+            session,
+            open: state(false),
+            clock,
+            selected: state(0),
+            width: state(80),
+            wrap: node_ref(),
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.get()
+    }
+
+    pub fn show(&self) {
+        self.selected.set(0);
+        self.open.set(true);
+    }
+
+    fn machines(&self) -> Vec<MachineLocks> {
+        self.sessions.revision().get();
+        self.sessions.read(|s| s.locks_view())
+    }
+
+    /// Opens the session of the row at `at`, when it has one.
+    fn activate(&self, lines: &[Line], at: usize) {
+        if let Some((hub, session)) = lines.get(at).and_then(Line::link) {
+            self.open.set(false);
+            self.session.show(hub, session, None);
+        }
+    }
+
+    pub fn view(&self) -> View {
+        let this = self.clone();
+        let machines = {
+            let this = this.clone();
+            derived(move || this.machines())
+        };
+        let clock = self.clock;
+        let lines = derived(move || {
+            let now = clock.get();
+            machines.with(|m| lines(m, now))
+        });
+        let facts = derived(move || {
+            let now = clock.get();
+            machines.with(|m| {
+                if m.iter().any(|m| m.tracked) {
+                    facts(m, now)
+                } else {
+                    vec![Fact::new("not tracked")]
+                }
+            })
+        });
+        let tracked = derived(move || machines.with(|m| m.iter().any(|m| m.tracked)));
+        let busy = derived(move || {
+            lines.with(|l| {
+                l.iter()
+                    .any(|l| matches!(l, Line::Run { .. } | Line::Landing { .. }))
+            })
+        });
+        let count = derived(move || lines.with(|l| l.len()));
+        let selected = self.selected;
+        let wrap = self.wrap;
+        let width = self.width;
+        let handle = state(Some(self.clone()));
+        let list = move || {
+            on_mount(move || nav::focus_wrapped(wrap));
+            let render = Callback::new(move |at: usize| -> View {
+                let line = lines.with(|l| l.get(at).cloned());
+                let room = usize::from(width.get()).saturating_sub(2);
+                match line {
+                    Some(line) => segments_row(segments(&line, room)),
+                    None => view! { box {} },
+                }
+            });
+            let activate = Callback::new(move |at: usize| {
+                let all = untracked(|| lines.get());
+                handle
+                    .get()
+                    .expect("the locks handle is set")
+                    .activate(&all, at);
+            });
+            view! {
+                box {
+                    ref: wrap,
+                    style: grow(),
+                    on_size_change: move |ev| width.set(ev.width),
+                    List {
+                        count: count.get(),
+                        selected: selected,
+                        render: render,
+                        on_activate: activate,
+                        style: grow(),
+                    },
+                }
+            }
+        };
+        // 0: no hub reports locks; 1: nothing held, queued or landing; 2: the list.
+        let shown = derived(move || {
+            if !tracked.get() {
+                0
+            } else if !busy.get() {
+                1
+            } else {
+                2
+            }
+        });
+        view! {
+            box {
+                style: main_column(),
+                { full_header("Locks and landings", facts.get()) },
+                box {
+                    style: grow(),
+                    match shown.get() {
+                        0 => { empty("No paired hub reports its locks", None) },
+                        1 => { empty("No locks held and no landings running", None) },
+                        _ => { list() },
+                    },
+                },
+                { full_footer(&[("enter", "open session")], true) },
+            }
+        }
+    }
+}
+
+fn plain_cell(text: String) -> (String, Style) {
+    (text, Style::new())
+}
+
+/// A line's text with the style of each part, `room` cells wide.
+fn segments(line: &Line, room: usize) -> Vec<(String, Style)> {
+    let gap = || plain_cell(" ".into());
+    match line {
+        Line::Blank => Vec::new(),
+        Line::Machine { name, note } => {
+            let mut parts = vec![(name.clone(), bold())];
+            if !note.is_empty() {
+                parts.push(("  ".into(), Style::new()));
+                parts.push((note.clone(), muted()));
+            }
+            parts
+        }
+        Line::Resource { label } => vec![("  ".into(), Style::new()), (label.clone(), bold())],
+        Line::Free { labels } => vec![
+            ("  ".into(), Style::new()),
+            (format!("free  {}", labels.join(", ")), muted()),
+        ],
+        Line::Landings => vec![("  ".into(), Style::new()), ("Landings".into(), bold())],
+        Line::Run {
+            state, link, long, ..
+        } => {
+            let cells = run_cells(line, room.saturating_sub(4));
+            let state_style = if *long {
+                warning()
+            } else if state == "queued" {
+                muted()
+            } else {
+                Style::new()
+            };
+            let held_style = if *long { warning() } else { Style::new() };
+            let session_style = if link.is_some() {
+                accent()
+            } else {
+                Style::new()
+            };
+            vec![
+                plain_cell("    ".into()),
+                (cells[0].clone(), state_style),
+                gap(),
+                plain_cell(cells[1].clone()),
+                gap(),
+                (cells[2].clone(), session_style),
+                gap(),
+                plain_cell(cells[3].clone()),
+                gap(),
+                (cells[4].clone(), held_style),
+            ]
+        }
+        Line::Landing { link, .. } => {
+            let cells = landing_cells(line, room.saturating_sub(4));
+            let session_style = if link.is_some() {
+                accent()
+            } else {
+                Style::new()
+            };
+            vec![
+                plain_cell("    ".into()),
+                plain_cell(cells[0].clone()),
+                gap(),
+                plain_cell(cells[1].clone()),
+                gap(),
+                plain_cell(cells[2].clone()),
+                gap(),
+                (cells[3].clone(), session_style),
+                gap(),
+                plain_cell(cells[4].clone()),
+            ]
+        }
+    }
+}
+
+fn segments_row(parts: Vec<(String, Style)>) -> View {
+    view! {
+        box {
+            style: row(),
+            each i, part in parts.clone() key = format!("{i}") {
+                text(part.0.clone()) { style: part.1.clone() }
+            },
+        }
+    }
+}
+
+/// The side pane's Locks line text and the style it takes.
+pub fn side_style(long: bool) -> Style {
+    if long { warning() } else { muted() }
 }
 
 #[cfg(test)]

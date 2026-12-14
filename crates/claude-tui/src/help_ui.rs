@@ -93,16 +93,3 @@ fn column((title, lines): (String, Vec<(String, String)>)) -> View {
         }
     }
 }
-
-/// Locks and landings, until `lockview` fills it.
-#[component]
-pub fn LocksView() -> View {
-    view! {
-        box {
-            style: main_column(),
-            { full_header("Locks and landings", vec![Fact::new("not tracked yet")]) },
-            { style::empty("Locks and landings show here once lockview lands", None) },
-            { full_footer(&[], true) },
-        }
-    }
-}

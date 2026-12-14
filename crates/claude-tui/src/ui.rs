@@ -18,11 +18,12 @@ use unicode_width::UnicodeWidthChar;
 use crate::board::{HubStatus, State};
 use crate::drawer_ui;
 use crate::git_ui::{self, GitScreen};
-use crate::help_ui::{KeysView, KeysViewProps, LocksView, LocksViewProps};
+use crate::help_ui::{KeysView, KeysViewProps};
 use crate::hubs::{self, Links};
 use crate::hubs_ui::HubsScreen;
 use crate::inbox_ui::{Inbox, questions_text};
 use crate::keys::{self, App};
+use crate::locks_ui::LocksScreen;
 use crate::notices_ui::NoticesScreen;
 use crate::overlay::{FullView, Layers};
 use crate::palette::{self, Entry};
@@ -208,12 +209,14 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         move || links.abort_all()
     });
 
+    let clock = state(hubs::now_ms());
     let ticker = tokio::spawn({
         let sessions = sessions.clone();
         async move {
             let mut every = tokio::time::interval(std::time::Duration::from_secs(1));
             loop {
                 every.tick().await;
+                clock.set(hubs::now_ms());
                 sessions.change(|s| (s.expire(hubs::now_ms()), ()));
             }
         }
@@ -242,6 +245,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     let notices = NoticesScreen::new(sessions.clone(), session.clone(), queue.clone());
     let git = GitScreen::new(sessions.clone(), links_for_session.clone(), git_page);
     let usage = UsageScreen::new(sessions.clone());
+    let locks = LocksScreen::new(sessions.clone(), session.clone(), clock);
     let hubs_screen = HubsScreen::new(
         dir.clone(),
         shared.clone(),
@@ -255,6 +259,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         session.clone(),
         Arc::clone(&tz),
         question_count,
+        clock,
     );
     let starter = Starter::new(
         sessions.clone(),
@@ -294,6 +299,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
         usage.clone(),
         hubs_screen.clone(),
         projects.clone(),
+        locks.clone(),
         session.clone(),
     );
     let app = App::new(
@@ -359,6 +365,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
     }
     let git_screen = state(Some(git.clone()));
     let usage_screen = state(Some(usage.clone()));
+    let locks_screen = state(Some(locks.clone()));
     let hubs_view = state(Some(hubs_screen.clone()));
     let start_screen = state(Some(starter.clone()));
     let projects_screen = state(Some(projects.clone()));
@@ -389,7 +396,7 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
                 7 => { git_screen.get().expect("the git handle is set").view() },
                 8 => { usage_screen.get().expect("the usage handle is set").view() },
                 9 => { hubs_view.get().expect("the hubs handle is set").view() },
-                10 => LocksView {},
+                10 => { locks_screen.get().expect("the locks handle is set").view() },
                 11 => KeysView {},
                 _ => { screen.get().expect("the screen handle is set").view(side_view.get().expect("the side handle is set")) },
             },
