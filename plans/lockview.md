@@ -61,8 +61,8 @@ waits behind them, and which landings are running.
    - [ ] deployed
 2. **Hub** (`crates/claude-hub`: `server/locks.rs`, `protocol.rs`). Exit: a test hub with records written into a temp
    directory sends each change within a second; stale records dropped; a record linked to a live session.
-   - [ ] the watcher and the stale check
-   - [ ] `ServerMsg::Locks` and the session link
+   - [x] the watcher and the stale check
+   - [x] `ServerMsg::Locks` and the session link
 3. **TUI** (`crates/claude-tui`). After stage 2. The `K` view and the side line filled; long holds marked; renders at
    80 and 160 columns.
    - [ ] the view and the side line
@@ -81,3 +81,8 @@ waits behind them, and which landings are running.
   with its step; tests and a live run from the branch with two builds, a `--quiet` and a `--need note20` waiting, and two
   landings in a scratch repo. Older running copies still write 6-line holders and no waiters, which the hub accepts. A
   `--need`-only run's command no longer starts with `''`. Not deployed: held for one deploy with stage 2's hub.
+- 2026-12-14 19:59 Stage 2 landed (aee16d0, `briefs/done/lockview-s2.md`): `server/locks.rs` reads the records
+  (6- or 7-line, gate holders as waiters, stale pids dropped on a 2 s re-read), `ServerMsg::Locks` after the login and
+  on change (0.1–0.5 s), feature `locks`, the session found up the record's process tree. Older clients drop the
+  message. 1434 tests. Seen once in a full run: `claude-tui::starts the_start_modal_is_the_screen_less_four...` failed
+  after 30 s under load, passing alone and in two other runs (to `timing-tests`). Stages 3 and 4 to workers.
