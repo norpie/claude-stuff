@@ -110,7 +110,7 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - [x] 43. **Finished agents fold at every level of the tree**, as the top level's "45 done" does, and each level
   lists working agents first, then waiting, then done, so a working one isn't lost among finished ones (12-14: on
   the tablet a worker's working coder sat between three done explorers). App and TUI. After `lockview`.
-- [ ] 44. **No client can connect once the hub's snapshot passes 16 MiB** (12-14 20:45: 17.2 MB on jupiter; tungstenite's
+- [x] 44. **No client can connect once the hub's snapshot passes 16 MiB** (12-14 20:45: 17.2 MB on jupiter; tungstenite's
   default frame limit, so the app, TUI and `watch`, old and new, reconnect every second). The hub keeps its snapshot
   bounded, and the clients accept larger frames. Hub, and the client the app and TUI share.
 
