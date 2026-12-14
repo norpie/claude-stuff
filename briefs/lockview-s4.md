@@ -6,7 +6,7 @@ tests), `docs/code.md`'s app entry, this brief. Not `crates/claude-hub` or `crat
 
 ## Where it stands
 
-Step 1 done (fd413c2, c763e25; 91 app tests pass, lint clean); step 2 (the page) with the coder. Branch `worktree-lockview-s4`.
+Done (20:19): steps 1-4 built, checked on the Note20 and noted; see Findings. Open: the home line's ages move only on the 30 s tick ("0 s" right after a change). Branch `worktree-lockview-s4`.
 
 ## The symptom
 
@@ -109,3 +109,25 @@ of each step stay with me.
   away, `touch_locks` on status changes, `Welcome`/`Snapshot`, pair and remove; `locks` command and event.
   `tests/hubs.rs` `locks_from_two_hubs_reach_the_view`. A disconnect sets the dirty flag itself, so the test
   checks the flag after waiting for `reachable == false` (clearing it first raced once).
+- **Step 2 (coder, reviewed).** 3782817: `ui/locks.js`, the home line and the `#locks` sheet, `tests/locks.test.mjs`
+  (8 tests). Node 22 refuses `node --test <dir>`; the glob `crates/claude-app/tests/*.test.mjs` works (60 pass).
+- **Step 3, the Note20 (20:14-20:19, APK of 3782817).** On USB as `R5CN807MWEY` (the Wi-Fi address
+  `192.168.1.19:5555` refused). Settings read and left alone: `screen_off_timeout` 600000, `zen_mode` 1, night mode
+  yes. Temp hub `lkbox` (`/tmp/lockview-s4`, `127.0.0.1:47991` through `adb reverse`, `locks_dir` and `usage_dir`
+  temp), paired by typing the payload (the part after `?` first, then a tap at the field's start and the prefix).
+  Records written by hand for `sleep` children. Shots in `briefs/lockview-s4-shots/`:
+  - `04-home`: `lkbox  machine: claude build 35 min · long · note20: tandem 0 s · 1 waiting · 1 landing`, the
+    long hold (a 7th line 35 min back) in amber.
+  - `05-sheet`: machine's holder with its `build` tag and `35 min · long`, the waiter under "Waiting (no set
+    order)", note20's holder, the landing with branch and step; session `lk-session-1` (a hello posted on the mod
+    socket, record line 4 that id) as a link.
+  - `07-after`: the waiter took the lock (its holder written, waiter and old holder removed) and the sheet showed
+    it within 1.5 s; ages ticked (7 s to 20 s).
+  - `08-link`, `09-session`, `10-back`: a linked waiter on note20; the tap opened the `proj` transcript, back
+    returned to the sheet, back again to home.
+  - `12-dead-dropped`: note20's holder killed; gone from the home line within 3 s (its file left).
+  - `13-offline`: hub stopped: `lkbox  offline`. `15-unpaired`: removed in the app; the line is hidden.
+  Clean-up: `lkbox` removed in the app, `adb reverse` removed, hub and sleepers stopped by PID. An unreachable
+  hub `narr` was already paired on the phone and was left alone.
+- **Open, small:** the home line re-renders on the app's 30 s tick, so right after a change a new hold reads `0 s`
+  until then; the sheet ticks every second. Offline machines show only `offline`, not their last holds.

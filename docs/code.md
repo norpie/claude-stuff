@@ -270,6 +270,14 @@
     from the hub's `project_name`, `SessionView.agents` the card's list (running agents under their finished ancestors, `agent_tree(true)`); `SessionView.cleared_to` (via `view_of`), `HubView.features`; `SessionView.tree` with every agent, the model and context; an agent
     that reported but waits on a shell counts as running; `SessionView.spend`, `AgentView.spend`); routes `ServerMsg::History` to its conversation, `unknown_row`
     retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes. `SessionView.cwd`. `HubBoard::live_projects` (project ids with a live session).
+  - `src/locks.rs`: the locks view (milestone `lockview`): `view` keeps the hubs with feature `locks`, by machine,
+    each with `reachable`, its resources (`label`: `need-` dropped) and landings; `RunView.long_at_ms` on holders
+    only (`LONG_BUILD_MS` 30 min for `build`, else `LONG_MS` 10). `hubs.rs` keeps each hub's last
+    `ServerMsg::Locks` (`Hub.locks`, kept while away), `Hubs::locks`, `take_locks_change`; the `locks` command and
+    event in `lib.rs`. `ui/locks.js`: the home line (`#locks-line` under the usage line: per machine what holds
+    each resource, waiting and landing counts, `long`, `offline`) and the sheet `#locks` (holders, waiters as
+    unordered, landings; a session with `session_id` links to its transcript; ages re-rendered every second
+    while open); `tests/locks.test.mjs`.
   - `src/starts.rs`: `Waiting` (requests the hub answers to this app alone, handed their replies over tokio
     `oneshot`s); re-exports `claude_transcript::starts` (`Want`, `Starts`, `StartView`).
   - `src/hubs.rs` also has `markdown_html` (Markdown to HTML for the page; raw HTML shown as text, links and images reduced to their text).
