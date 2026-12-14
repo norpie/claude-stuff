@@ -121,3 +121,7 @@ review of each step stay with me.
   -E 'binary(locks)'`. At 160 the repo and session columns take more room than they need; left as is.
 - **Open**: no long-hold mark on landings (decision 5 names holds only); waiters are never marked long. Not checked by
   eye in a real terminal, only in the harness's text.
+- **Check (20:22)**: `workflow-land --check` run 1: 1462/1463, the failure the same as stage 2's
+  (`claude-tui::starts the_start_modal_is_the_screen_less_four_when_that_is_narrower_than_76`, 31.2 s under the full
+  run, 0.5 s alone); log `~/.local/state/workflow-land/claude-0e01cf3f/logs/20261214-202005-worktree-lockview-s3-18e02c2ce.log`.
+  Twice now in a full run, with no change near the start modal.
