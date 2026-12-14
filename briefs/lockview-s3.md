@@ -7,7 +7,7 @@ keeps the hubs' messages, `src/style.rs` for any new colour, tests), `docs/code.
 
 ## Where it stands
 
-20:02 spec written (Steps); building with a coder from step 1. 20:09 step 1 in (c0825ff), step 2 sent.
+20:02 spec written (Steps); building with a coder from step 1. 20:09 step 1 in (c0825ff). 20:15 step 2 in (edfcfe1), step 3 sent.
 
 ## The symptom
 
@@ -106,3 +106,7 @@ review of each step stay with me.
   yet (no Welcome) is skipped; an untracked machine gets its heading only; a tracked offline one keeps its last info
   with the note `offline`; `summary` and `facts` count tracked machines only; cells are separated by one space and
   fill the width exactly (landing: repo 30%, branch 35%, step 16, session the rest, held 7).
+- **Step 2 (20:15, edfcfe1)**: `LocksScreen` in `locks_ui.rs` (as `UsageScreen`), `Layers.locks` is now it; a
+  `clock: Signal<u64>` set by `ui::root_paged`'s 1 s ticker, read by the side line's and the view's derived values only.
+  Every row is selectable; Enter on one without a link does nothing. Header `not tracked` with no tracked hub.
+  587/587 TUI tests, lint clean; `tests/queue.rs` and `tests/look.rs` updated for the placeholder's new text.
