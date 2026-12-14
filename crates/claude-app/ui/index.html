@@ -15,6 +15,7 @@
 <script src="start.js" defer></script>
 <script src="forecast.js" defer></script>
 <script src="usage.js" defer></script>
+<script src="locks.js" defer></script>
 <script src="queue.js" defer></script>
 <script src="settings.js" defer></script>
 <script src="running.js" defer></script>
@@ -33,6 +34,7 @@
   </header>
 
   <button class="card usage-line" id="usage-line" hidden></button>
+  <button class="card locks-line" id="locks-line" hidden></button>
 
   <section class="card inbox-card" id="inbox-card">
     <div class="card-head">
@@ -91,6 +93,14 @@
       <button class="text-btn" id="dict-cancel" hidden>Cancel</button>
     </div>
   </section>
+</main>
+
+<main class="screen sheet" id="locks" hidden>
+  <header class="titlebar">
+    <button class="back" data-back aria-label="Back">&#8249;</button>
+    <h1>Locks</h1>
+  </header>
+  <div id="lk-body"></div>
 </main>
 
 <main class="screen sheet" id="queue" hidden>

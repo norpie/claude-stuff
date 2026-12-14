@@ -339,6 +339,7 @@ function render() {
   Queue.onBoard(board.queue, board.hubs);
   NewSession.onBoard();
   Usage.tick();
+  Locks.tick();
   Agents.render();
   Git.onBoard();
   followLink();
@@ -404,6 +405,7 @@ function route() {
   const transcript = Transcript.parse(hash);
   NewSession.routed(hash);
   Usage.routed(hash);
+  Locks.routed(hash);
   Agents.routed(hash);
   Queue.routed(hash);
   Settings.routed(hash);
@@ -601,6 +603,7 @@ setInterval(() => {
   if (location.hash === "" || location.hash === "#") { renderInbox(); renderBoard(); }
   Queue.tick();
   Usage.tick();
+  Locks.tick();
   Agents.tick();
 }, 30000);
 
@@ -618,6 +621,9 @@ Dictation.refresh();
 let usageHeard = false;
 listen("usage", (e) => { usageHeard = true; Usage.receive(e.payload); });
 invoke("usage").then((u) => { if (!usageHeard) Usage.receive(u); });
+let locksHeard = false;
+listen("locks", (e) => { locksHeard = true; Locks.receive(e.payload); });
+invoke("locks").then((l) => { if (!locksHeard) Locks.receive(l); });
 invoke("board").then((b) => { board = b; render(); });
 if (location.hash) history.replaceState(null, "", location.pathname);
 route();
