@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::client::Update;
 use claude_hub::protocol::{
-    Action, Agent, BackgroundTask, ClientMsg, ContextInfo, CronJob, Event, HistoryPage,
+    Action, Agent, BackgroundTask, ClientMsg, ContextInfo, CronJob, Event, HistoryPage, LocksInfo,
     Notification, NotificationKind, OpenQuestion, QueueMark, QueueProject, Row, ServerMsg,
     SessionInfo, SpendInfo,
 };
@@ -78,6 +78,8 @@ struct HubSessions {
     queue: HubQueue,
     notices: Notices,
     usage: Option<Reading>,
+    /// The last locks and landings the hub sent.
+    locks: Option<LocksInfo>,
     /// The sessions this device watches.
     watching: BTreeSet<String>,
 }
@@ -194,6 +196,17 @@ pub struct SpendRow {
     pub project: String,
     pub name: Option<String>,
     pub spend: SpendInfo,
+}
+
+/// One machine's locks and landings, the hubs naming it merged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MachineLocks {
+    pub hub_id: String,
+    pub machine: String,
+    /// The hub's features have `locks`.
+    pub tracked: bool,
+    pub connected: bool,
+    pub info: Option<LocksInfo>,
 }
 
 #[derive(Debug, Default)]
@@ -357,6 +370,37 @@ impl Sessions {
             ))
         });
         rows
+    }
+
+    /// Each machine's locks, by machine name. Two hubs naming one machine merge: tracked or
+    /// connected if either is, with the newer info and the hub id it came from.
+    pub fn locks_view(&self) -> Vec<MachineLocks> {
+        let mut machines: BTreeMap<&str, MachineLocks> = BTreeMap::new();
+        for (hub_id, h) in &self.hubs {
+            if h.machine.is_empty() {
+                continue;
+            }
+            let tracked = h.features.iter().any(|f| f == "locks");
+            let entry = machines.entry(&h.machine).or_insert_with(|| MachineLocks {
+                hub_id: hub_id.clone(),
+                machine: h.machine.clone(),
+                tracked: false,
+                connected: false,
+                info: None,
+            });
+            entry.tracked |= tracked;
+            entry.connected |= h.connected;
+            if let Some(info) = &h.locks
+                && entry
+                    .info
+                    .as_ref()
+                    .is_none_or(|have| info.updated_ms > have.updated_ms)
+            {
+                entry.hub_id = hub_id.clone();
+                entry.info = Some(info.clone());
+            }
+        }
+        machines.into_values().collect()
     }
 
     /// The readings the usage screen shows at `now_ms`.
@@ -987,6 +1031,10 @@ impl HubSessions {
             | ServerMsg::QueueResult { .. } => self.queue.apply(msg),
             ServerMsg::Usage(info) => {
                 self.usage = Some(Reading::new(info.clone()));
+                true
+            }
+            ServerMsg::Locks(info) => {
+                self.locks = Some(info.clone());
                 true
             }
             ServerMsg::Watching { session_ids } => {
@@ -2488,5 +2536,91 @@ mod tests {
         }
         let ids: Vec<String> = s.spend_rows().into_iter().map(|r| r.session_id).collect();
         assert_eq!(ids, ["b", "a"]);
+    }
+
+    fn locks_info(machine: &str, updated_ms: u64) -> LocksInfo {
+        LocksInfo {
+            machine: machine.into(),
+            resources: Vec::new(),
+            landings: Vec::new(),
+            updated_ms,
+        }
+    }
+
+    fn welcome_on(hub_id: &str, machine: &str, features: &[&str]) -> Update {
+        Update::Message(ServerMsg::Welcome {
+            device_id: "d".into(),
+            token: "t".into(),
+            hub: HubInfo {
+                machine: machine.into(),
+                hub_id: hub_id.into(),
+                run_id: "r".into(),
+                started_ms: 0,
+                version: "0".into(),
+                features: features.iter().map(|f| f.to_string()).collect(),
+            },
+            addresses: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn locks_view_keeps_a_hub_message() {
+        let mut s = Sessions::default();
+        s.apply("h1", &welcome_on("h1", "jupiter", &["locks"]));
+        s.apply(
+            "h1",
+            &Update::Connected {
+                address: "a".into(),
+            },
+        );
+        assert!(s.apply("h1", &msg(ServerMsg::Locks(locks_info("jupiter", 5)))));
+        let view = s.locks_view();
+        assert_eq!(view.len(), 1);
+        assert_eq!(view[0].machine, "jupiter");
+        assert!(view[0].tracked && view[0].connected);
+        assert_eq!(view[0].info.as_ref().map(|i| i.updated_ms), Some(5));
+    }
+
+    #[test]
+    fn locks_view_marks_a_hub_without_the_feature() {
+        let mut s = Sessions::default();
+        s.apply("h1", &welcome_on("h1", "mars", &[]));
+        let view = s.locks_view();
+        assert!(!view[0].tracked);
+        assert!(!view[0].connected);
+        assert!(view[0].info.is_none());
+    }
+
+    #[test]
+    fn locks_view_merges_hubs_of_one_machine() {
+        let mut s = Sessions::default();
+        s.apply("h1", &welcome_on("h1", "jupiter", &[]));
+        s.apply("h2", &welcome_on("h2", "jupiter", &["locks"]));
+        s.apply(
+            "h2",
+            &Update::Connected {
+                address: "a".into(),
+            },
+        );
+        s.apply("h1", &msg(ServerMsg::Locks(locks_info("jupiter", 9))));
+        s.apply("h2", &msg(ServerMsg::Locks(locks_info("jupiter", 4))));
+        let view = s.locks_view();
+        assert_eq!(view.len(), 1);
+        assert!(view[0].tracked && view[0].connected);
+        assert_eq!(view[0].hub_id, "h1");
+        assert_eq!(view[0].info.as_ref().map(|i| i.updated_ms), Some(9));
+        s.apply("h2", &msg(ServerMsg::Locks(locks_info("jupiter", 12))));
+        let view = s.locks_view();
+        assert_eq!(view[0].hub_id, "h2");
+        assert_eq!(view[0].info.as_ref().map(|i| i.updated_ms), Some(12));
+    }
+
+    #[test]
+    fn locks_view_lists_machines_by_name() {
+        let mut s = Sessions::default();
+        s.apply("h1", &welcome_on("h1", "venus", &["locks"]));
+        s.apply("h2", &welcome_on("h2", "earth", &["locks"]));
+        let names: Vec<String> = s.locks_view().into_iter().map(|m| m.machine).collect();
+        assert_eq!(names, ["earth", "venus"]);
     }
 }

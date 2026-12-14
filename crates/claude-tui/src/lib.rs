@@ -10,6 +10,7 @@ pub mod hubs_ui;
 pub mod images;
 pub mod inbox_ui;
 pub mod keys;
+pub mod locks_ui;
 pub mod nav;
 pub mod notices;
 pub mod notices_ui;
