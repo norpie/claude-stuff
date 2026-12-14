@@ -1,0 +1,78 @@
+# Plan: `lockview`, the machine's work queue in the app and the TUI (2026-12-14)
+
+PLAN.md's `lockview`: see from the phone or the TUI what `workflow-lock` and `workflow-land` are doing on each
+machine: who holds the machine and each named resource, since when, for which repo, session and command, who
+waits behind them, and which landings are running.
+
+## Where it starts
+
+- `workflow-lock` (`workflow/tools/lock.sh`) writes `$XDG_RUNTIME_DIR/workflow-locks/<lock>.<pid>.holder`: pid,
+  start ticks, repo (with worktree), session name or id, start time, command (6 lines). The start time is the
+  process's, not the moment it took the lock. `machine.lock` and `need-<name>.lock` holders have one; so does the
+  holder of each gate (`machine.gate`, `need-<name>.gate`, `need-<name>.first`), which is the run next in line. Runs
+  blocked on a gate write nothing. `show_holders` and `workflow-checkin` read the records and drop those whose pid's
+  start ticks don't match.
+- `flock` doesn't wake waiters in order, so any order among waiters is the order they started waiting, not a promise.
+- `workflow-land` (`workflow/tools/land.sh`) writes `branch, pid` to `landing` in the repo's own state directory,
+  which the hub can't find without knowing every repo.
+- The hub's `server/usage.rs` watches a directory with `notify` and sends `ServerMsg::Usage` on change: the shape to
+  follow. Each hub sees only its own machine.
+- The TUI has a placeholder: the side pane's `Locks  not tracked yet  K` line and a "Locks and landings" view on `K`
+  (`side_ui.rs`, `help_ui.rs`); the study's sketch is `briefs/redesign-study-renders/21-locks-80.txt`. The app has
+  nothing.
+
+## Decisions
+
+1. **The exit (user, 2026-12-13).** With builds and a `--need` run queued on a machine, both clients show the holder
+   and the waiters within a few seconds of each change, and the user finds it useful in a day's work.
+2. **Every waiter is listed (user, 2026-12-14)**, in the order they started waiting, shown as unordered since
+   `flock` doesn't keep it.
+3. **Landings are in (user, 2026-12-14)**: each `workflow-land` run with its repo, branch, step and start.
+4. **Read-only (user, 2026-12-14).** No killing, reordering or `--first` from the clients.
+5. **Long holds stand out (user, 2026-12-14)**, at `workflow-checkin`'s thresholds: 10 minutes, 30 for a build. They
+   are marked in the views only, not posted to the review queue.
+6. **In the app, on the home screen (user, 2026-12-14)**: a section that opens the full view, like the TUI's side line.
+7. **Records stay compatible (lead's default).** `show_holders`, `workflow-checkin` and older running copies of
+   `workflow-lock` keep working on the new records: new lines go after the six existing ones, and new files get
+   names the old globs (`*.holder`) don't match.
+
+## Design
+
+- **Waiters**: a run writes `<lock>.<pid>.waiter` (the lock it wants: `machine.lock` or `need-<name>.lock`) before it
+  queues on that lock's gate, and removes it once it holds the lock. A holder record gains a 7th line, the time it
+  took the lock; a waiter's 7th line is when it started waiting.
+- **Landings**: `workflow-land` writes `land.<pid>.run` in the same directory: the six common lines, then the branch
+  and the current step (waiting for another landing, rebasing, checking, fast-forwarding, cleaning up), rewritten by
+  rename at each step and removed at exit.
+- **Hub**: `server/locks.rs` watches the directory, drops records whose pid's start ticks don't match, and sends
+  `ServerMsg::Locks` (the machine, each resource with its holders and waiters, the landings) to every client on change
+  and after the login. A record's session is matched to the hub's sessions where it can be, so a client links to it.
+- **Clients**: a per-machine list across hubs. Each resource shows its holders, then its waiters, with repo,
+  session, command and how long; a hold past the threshold is marked. Landings below.
+
+## Stages
+
+1. **Records** (`workflow/tools/lock.sh`, `land.sh`, their tests). Exit: the tests cover the new records and their
+   removal on exit and on a kill; used once for real from the branch with two builds and a `--need` waiting; the user's
+   deploy. Can run beside stage 2.
+   - [ ] waiter records and the 7th line
+   - [ ] landing records with their step
+   - [ ] `show_holders` and `workflow-checkin` still right; deployed
+2. **Hub** (`crates/claude-hub`: `server/locks.rs`, `protocol.rs`). Exit: a test hub with records written into a temp
+   directory sends each change within a second; stale records dropped; a record linked to a live session.
+   - [ ] the watcher and the stale check
+   - [ ] `ServerMsg::Locks` and the session link
+3. **TUI** (`crates/claude-tui`). After stage 2. The `K` view and the side line filled; long holds marked; renders at
+   80 and 160 columns.
+   - [ ] the view and the side line
+4. **App** (`crates/claude-app`). After stage 2, beside stage 3. The home section and the full view, checked on the
+   Note20 against a test hub.
+   - [ ] the home section and the view
+5. **Live** (the lead). After the deploy: builds and a `--need` run queued on jupiter, both clients watched; then the
+   user's day of use.
+
+## Left open
+
+## Log
+
+- 2026-12-14 19:39 Plan written with the user's answers (decisions 2–6); state active.

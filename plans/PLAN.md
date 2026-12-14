@@ -288,9 +288,9 @@ quiet timing run, a load run) and each resource (the test phone, ...), since whe
 command, and who waits behind them; and the `workflow-land` runs in progress. The lock already writes a
 record per holder (`$XDG_RUNTIME_DIR/workflow-locks/<lock>.<pid>.holder`: pid, repo, session, start, options,
 command; the gate's holder is the next in line), read by `workflow-checkin` since 0c3c2c7; the rest of the waiters
-and the `workflow-land` runs have none yet. The hub reads these and sends them to both clients.
+and the `workflow-land` runs have none yet. The hub reads these and sends them to both clients. Stages in `lockview.md`.
 
-- State: draft (12-13)
+- State: active (12-14)
 - Needs: `locks`
 - Optional: `parity` (built once in both clients rather than twice)
 - Exit: with builds and a `--need` run queued on a machine, both clients show the holder and the waiters within a
