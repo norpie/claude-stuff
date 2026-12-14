@@ -7,7 +7,7 @@ keeps the hubs' messages, `src/style.rs` for any new colour, tests), `docs/code.
 
 ## Where it stands
 
-20:02 spec written (Steps); building with a coder from step 1.
+20:02 spec written (Steps); building with a coder from step 1. 20:09 step 1 in (c0825ff), step 2 sent.
 
 ## The symptom
 
@@ -101,3 +101,8 @@ Who builds: steps 1-3 go to one `coder`, resumed step by step (they write code a
 review of each step stay with me.
 
 ## Findings
+
+- **Step 1 (20:09, c0825ff)**: 22 `locks` tests pass, lint clean. Choices the spec left open: a hub with no machine name
+  yet (no Welcome) is skipped; an untracked machine gets its heading only; a tracked offline one keeps its last info
+  with the note `offline`; `summary` and `facts` count tracked machines only; cells are separated by one space and
+  fill the width exactly (landing: repo 30%, branch 35%, step 16, session the rest, held 7).
