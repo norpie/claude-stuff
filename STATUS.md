@@ -14,7 +14,7 @@
 - `locks`: on 12-17, count the timing runs a build spoiled since 12-10 and the repo each came from, then close it (`plans/locks.md`, stage 3).
 - `usage` stage 4: the spread, too narrow in both windows; the 12 h prior is tested on window C after 12-16 23:00Z (`briefs/usage-backtest.md`).
 - `timing-tests` follow-up: `claude-app::hubs a_hub_restart_neither_reposts_nor_cancels_a_standing_review` failed once under load (`plans/parity.md` 16:03), the 300–500 ms login timeout in the other test hubs, and the dropped-login race that may force a client to pair again, and two `claude-tui::git` paging tests that take about a minute and time out at 120 s under load (`briefs/done/timing-tests.md`).
-- `polish` 43: done agents folded and working ones first at every level of the tree, after `lockview` (`plans/polish.md`).
+- `polish` 43 to a worker, 20:36: done agents folded, working ones first at every level of the tree (`briefs/polish-43.md`).
 - `polish`: focus jumping to Back when a keyboard connects, and the small desktop usage window (`plans/polish.md`, Left open).
 
 ## Milestones
@@ -23,6 +23,6 @@
 - `lockview` locks and landings in the app and TUI: active; stages 1–4 landed, waits on your deploy for the live run (`plans/lockview.md`)
 - `locks` one lock for the whole machine: active; its exit is met, the week's count is left (`plans/locks.md`)
 - `land` the same landing steps in every repo: active; only ky-legal's `scripts/up` run is left, after 01:18 on 12-12 (`plans/land.md`)
-- `polish` the app, TUI, notifications and usage window from use: active; items 1–42 done, 43 waits for `lockview` (`plans/polish.md`)
+- `polish` the app, TUI, notifications and usage window from use: active; items 1–42 done, 43 running (`plans/polish.md`)
 - `usage` usage monitor: active; stages 4 and 9; stage 4: beats linear at +6 h and +24 h, not at reset (`plans/usage.md`)
 - `parity` closed 12-13; `dictation` closed 12-10; `tui`, `notify2`, `global`, `desktop` closed 12-09; `patch`, `queue` closed 12-08; `git`, `spend` closed 12-06; `hub`, `app` closed 12-03; `notify` closed 11-30; `setup` closed 11-29
