@@ -481,7 +481,7 @@ async fn the_start_modal_is_the_screen_less_four_when_that_is_narrower_than_76()
         let mut h = Harness::new(columns, HEIGHT, move || ui::root(path));
         wait_for(&mut h, "testbox connected", true).await;
         h.type_text("n");
-        wait_for(&mut h, "pick a folder", true).await;
+        wait_for(&mut h, "testbox · folders", true).await;
         let (x, y) = h.find_text("New session").unwrap();
         let panel = h.cell(x, y).unwrap().bg;
         assert!(panel.is_some());
