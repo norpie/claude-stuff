@@ -193,6 +193,7 @@ start n2 --need alpha
 waits n2
 eventually "n2's waiter is written" exists "$(waiter_of need-alpha.lock n2)"
 record_ok "$(waiter_of need-alpha.lock n2)" "${pid[n2]}" || fail "n2's waiter isn't a 7-line record"
+[[ $(sed -n 6p "$(waiter_of need-alpha.lock n2)") == "--need=alpha $tmp/hold n2 " ]] || fail "the command line of a --need run starts with an empty word"
 ! matches "$tmp/run/workflow-locks/*.gate.*.waiter" || fail "a waiter was written for a gate"
 go n1
 running n2

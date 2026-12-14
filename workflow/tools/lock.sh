@@ -146,7 +146,7 @@ describe_self() {
     session=${session:-${CLAUDE_CODE_SESSION_ID:-none}}
     printf '%s\n' "$$" "$ticks" "$repo" "$session" "$(date '+%F %T')" "$(printf '%q ' "$@")"
 }
-description=$(describe_self "${mode:+--$mode}" "${wanted[@]/#/--need=}" "$@")
+description=$(describe_self ${mode:+"--$mode"} "${wanted[@]/#/--need=}" "$@")
 
 holder_files=()
 record() {
