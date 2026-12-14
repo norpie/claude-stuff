@@ -151,8 +151,25 @@ description=$(describe_self "${mode:+--$mode}" "${wanted[@]/#/--need=}" "$@")
 holder_files=()
 record() {
     holder_files+=("$dir/$1.$$.holder")
-    printf '%s\n' "$description" >"$dir/.$1.$$"
+    printf '%s\n' "$description" "$(printf '%(%F %T)T' -1)" >"$dir/.$1.$$"
     mv -f -- "$dir/.$1.$$" "$dir/$1.$$.holder"
+}
+want='' waiter_file=''
+# The record of a run that waits for $want, which the reader lists as queued. Only a run that has to wait writes one.
+write_waiter() {
+    local file fields
+    for file in "$dir/$want".*.waiter; do
+        { mapfile -t fields <"$file"; } 2>/dev/null || continue
+        [[ ${#fields[@]} -ge 6 && $(start_ticks "${fields[0]}") != "${fields[1]}" ]] || continue
+        rm -f -- "$file"
+    done
+    waiter_file=$dir/$want.$$.waiter
+    printf '%s\n' "$description" "$(printf '%(%F %T)T' -1)" >"$dir/.$want.$$.waiter"
+    mv -f -- "$dir/.$want.$$.waiter" "$waiter_file"
+}
+drop_waiter() {
+    [[ -z $waiter_file ]] || rm -f -- "$waiter_file"
+    waiter_file=''
 }
 forget() {
     rm -f -- "$dir/$1.$$.holder"
@@ -198,6 +215,7 @@ on_signal() {
 # shellcheck disable=SC2329
 cleanup() {
     [[ ${#holder_files[@]} -eq 0 ]] || rm -f -- "${holder_files[@]}"
+    [[ -z $waiter_file ]] || rm -f -- "$waiter_file"
 }
 trap cleanup EXIT
 for signal in HUP INT TERM QUIT; do
@@ -218,6 +236,7 @@ take() { # <lock> <fd> <what to call it> [flock options]
     local lock=$1 fd=$2 label=$3
     shift 3
     flock -n "$@" "$fd" && return
+    [[ -n $waiter_file ]] || write_waiter
     if [[ -z $waiting_since ]]; then waiting_since=$SECONDS; fi
     echo "workflow-lock: waiting for $label" >&2
     if [[ $lock == *.gate ]]; then
@@ -232,6 +251,7 @@ take() { # <lock> <fd> <what to call it> [flock options]
 fds=() entries=$held_entries waiting_since=''
 take_name() {
     local name=$1 gate_fd lock_fd first_fd
+    want=need-$name.lock
     exec {lock_fd}>>"$dir/need-$name.lock" {first_fd}>>"$dir/need-$name.first"
     if [[ -n $first ]]; then
         take "need-$name.first" "$first_fd" "$name, behind another --first run"
@@ -254,6 +274,7 @@ take_name() {
     fi
     exec {first_fd}>&-
     record "need-$name.lock"
+    drop_waiter
     fds+=("$lock_fd")
     entries+="$$:$ticks:$name "
 }
@@ -261,12 +282,14 @@ take_name() {
 for name in "${wanted[@]}"; do take_name "$name"; done
 if [[ -n $mode ]]; then
     exec {gate_fd}>>"$dir/machine.gate" {machine_fd}>>"$dir/machine.lock"
+    want=machine.lock
     take machine.gate "$gate_fd" "the machine"
     record machine.gate
     share=-x
     [[ $mode != build ]] || share=-s
     take machine.lock "$machine_fd" "the machine" "$share"
     record machine.lock
+    drop_waiter
     forget machine.gate
     exec {gate_fd}>&-
     fds+=("$machine_fd")

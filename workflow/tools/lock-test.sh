@@ -92,7 +92,19 @@ new_case() {
     rm -f -- "$tmp"/go.* "$tmp"/*.err "$tmp"/*.pid
     : >"$tmp/order"
     ! matches "$tmp/run/workflow-locks/*.holder" || fail "holder files left behind"
+    ! matches "$tmp/run/workflow-locks/*.waiter" || fail "waiter files left behind"
 }
+time_format='^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$'
+# Each record is the pid on line 1 and, on line 7, the time it took the lock or began waiting.
+record_ok() { # <file> <pid>
+    local fields
+    mapfile -t fields <"$1"
+    [[ ${#fields[@]} -eq 7 && ${fields[0]} == "$2" && ${fields[6]} =~ $time_format ]]
+}
+waiter_of() { echo "$tmp/run/workflow-locks/$1.${pid[$2]}.waiter"; }
+holder_of() { echo "$tmp/run/workflow-locks/$1.${pid[$2]}.holder"; }
+exists() { [[ -e $1 ]]; }
+not_exists() { [[ ! -e $1 ]]; }
 order() {
     local got
     got=$(paste -sd ' ' "$tmp/order")
@@ -155,15 +167,47 @@ waits q
 grep -q 'held by.*--build.*hold b1' "$tmp/q.err" || fail "the waiting run doesn't show who holds the machine"
 start b3 --build
 waits b3
+grep -q 'next:.*--quiet' "$tmp/b3.err" || fail "the waiting run doesn't show who is next"
+eventually "q's waiter is written" exists "$(waiter_of machine.lock q)"
+record_ok "$(waiter_of machine.lock q)" "${pid[q]}" || fail "q's waiter isn't a 7-line record"
+record_ok "$(holder_of machine.lock b1)" "${pid[b1]}" || fail "b1's holder isn't a 7-line record"
+record_ok "$(holder_of machine.lock b2)" "${pid[b2]}" || fail "b2's holder isn't a 7-line record"
 go b1
 go b2
 running q
+eventually "q's waiter is gone" not_exists "$(waiter_of machine.lock q)"
+record_ok "$(holder_of machine.lock q)" "${pid[q]}" || fail "q's holder isn't a 7-line record"
 waits b3
 go q
 running b3
 go b3
 order b1 b2 q b3
 ok "a waiting quiet run goes before a build that came later, and runs alone"
+
+new_case
+start n1 --need alpha
+running n1
+record_ok "$(holder_of need-alpha.lock n1)" "${pid[n1]}" || fail "n1's holder isn't a 7-line record"
+! matches "$tmp/run/workflow-locks/*.waiter" || fail "a run that didn't wait wrote a waiter"
+start n2 --need alpha
+waits n2
+eventually "n2's waiter is written" exists "$(waiter_of need-alpha.lock n2)"
+record_ok "$(waiter_of need-alpha.lock n2)" "${pid[n2]}" || fail "n2's waiter isn't a 7-line record"
+! matches "$tmp/run/workflow-locks/*.gate.*.waiter" || fail "a waiter was written for a gate"
+go n1
+running n2
+eventually "n2's waiter is gone" not_exists "$(waiter_of need-alpha.lock n2)"
+exists "$(holder_of need-alpha.lock n2)" || fail "n2's holder is missing"
+go n2
+ok "a waiting run has a waiter for its lock until it holds it, and records have 7 lines"
+
+new_case
+start q --quiet
+running q
+! matches "$tmp/run/workflow-locks/*.waiter" || fail "a run that didn't wait wrote a waiter"
+go q
+wait "${pid[q]}"
+ok "a run that doesn't wait leaves no waiter"
 
 new_case
 exits 0 "$lock" --build "$lock" --build true
@@ -310,8 +354,22 @@ for signal in TERM INT KILL; do
     running b1
     start q --need alpha --quiet
     waits q
+    eventually "q's waiter is written" exists "$(waiter_of machine.lock q)"
     kill -s "$signal" "${pid[q]}"
     wait "${pid[q]}" 2>/dev/null || true
+    if [[ $signal == KILL ]]; then
+        # Nothing could remove it. A reader drops it because the pid's start ticks no longer match, and the next
+        # run that waits for the same lock sweeps it away.
+        exists "$(waiter_of machine.lock q)" || fail "a killed run's waiter was removed by someone"
+        start q2 --quiet
+        waits q2
+        eventually "the sweep removes the killed run's waiter" not_exists "$(waiter_of machine.lock q)"
+        go b1
+        running q2
+        go q2
+    else
+        not_exists "$(waiter_of machine.lock q)" || fail "$signal left the waiter behind"
+    fi
     start b2 --need alpha --build
     running b2
     go b1
