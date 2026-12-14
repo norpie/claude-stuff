@@ -342,6 +342,7 @@ async fn starts_hub(machine: &str, hello_timeout: Duration, two_roots: bool) -> 
             start,
             usage: Default::default(),
             images_dir: None,
+            locks: Default::default(),
         },
     )
     .await
@@ -641,6 +642,7 @@ async fn start_usage(
                 ..UsageConfig::default()
             },
             images_dir: None,
+            locks: Default::default(),
         },
     )
     .await

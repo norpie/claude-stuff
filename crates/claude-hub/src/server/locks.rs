@@ -10,8 +10,13 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use tokio::sync::mpsc;
 
-use super::now_ms;
+use std::sync::Arc;
+
+use super::usage::settle;
+use super::{Shared, now_ms};
 use crate::protocol::{LandingRun, LockResource, LockRun, LocksInfo};
 
 #[derive(Debug, Clone)]
@@ -352,6 +357,99 @@ pub fn load(dir: &Path, machine: &str, sessions_dir: Option<&Path>, known: &Know
 /// Whether two readings say the same, leaving out when they were read.
 pub fn same(a: &LocksInfo, b: &LocksInfo) -> bool {
     a.machine == b.machine && a.resources == b.resources && a.landings == b.landings
+}
+
+/// The first reading, before the hub takes clients, with no sessions known; `None` when off.
+pub async fn first(cfg: &LocksConfig, machine: &str) -> Option<LocksInfo> {
+    let dir = cfg.dir.clone()?;
+    let sessions_dir = cfg.sessions_dir.clone();
+    let machine = machine.to_string();
+    let read = tokio::task::spawn_blocking(move || {
+        load(&dir, &machine, sessions_dir.as_deref(), &Known::default())
+    })
+    .await;
+    read.ok()
+}
+
+fn known(shared: &Shared) -> Known {
+    let state = shared.state();
+    let mut known = Known::default();
+    for (id, _) in state.live_sessions() {
+        known.ids.insert(id.to_string());
+        if let Some(name) = state.session_info(id).and_then(|i| i.name.clone()) {
+            known.names.entry(name).or_default().push(id.to_string());
+        }
+    }
+    known
+}
+
+/// Reads again after each change in the directory (debounced) and every tick, and puts a reading
+/// that differs from the last into `shared.locks`.
+pub(super) async fn run(cfg: LocksConfig, shared: Arc<Shared>) {
+    let Some(dir) = cfg.dir.clone() else {
+        return;
+    };
+    let (events, mut changed) = mpsc::unbounded_channel();
+    let mut watcher: Option<(RecommendedWatcher, bool)> = None;
+    loop {
+        // While the directory is missing the watch is on its parent; move it once it exists.
+        if watcher.as_ref().is_none_or(|(_, on_dir)| !on_dir) {
+            watcher = watch_dir(&dir, events.clone()).ok();
+        }
+        let (d, sessions_dir, machine) = (
+            dir.clone(),
+            cfg.sessions_dir.clone(),
+            shared.hub.machine.clone(),
+        );
+        let known = known(&shared);
+        let fresh = tokio::task::spawn_blocking(move || {
+            load(&d, &machine, sessions_dir.as_deref(), &known)
+        })
+        .await;
+        if let Ok(fresh) = fresh {
+            shared.locks.send_if_modified(|last| {
+                if last.as_ref().is_some_and(|last| same(last, &fresh)) {
+                    return false;
+                }
+                *last = Some(fresh);
+                true
+            });
+        }
+        tokio::select! {
+            got = changed.recv() => {
+                if got.is_none() {
+                    return;
+                }
+                settle(&mut changed, cfg.quiet, cfg.max_wait).await;
+            }
+            () = tokio::time::sleep(cfg.tick) => {}
+        }
+    }
+}
+
+/// Watches `dir` for any change; while it doesn't exist, its parent for it being made. The flag
+/// says the watch is on `dir` itself.
+fn watch_dir(
+    dir: &Path,
+    tx: mpsc::UnboundedSender<()>,
+) -> notify::Result<(RecommendedWatcher, bool)> {
+    let under = dir.to_path_buf();
+    let mut w = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
+        if let Ok(ev) = ev
+            && !ev.kind.is_access()
+            && ev.paths.iter().any(|p| p.starts_with(&under))
+        {
+            let _ = tx.send(());
+        }
+    })?;
+    match w.watch(dir, RecursiveMode::NonRecursive) {
+        Ok(()) => Ok((w, true)),
+        Err(e) => {
+            let parent = dir.parent().ok_or(e)?;
+            w.watch(parent, RecursiveMode::NonRecursive)?;
+            Ok((w, false))
+        }
+    }
 }
 
 #[cfg(test)]

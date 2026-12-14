@@ -1636,6 +1636,7 @@ async fn start_hub_with(auto_trust: bool, hello_timeout: Duration) -> StartHub {
             projects_dir: Some(dir.path().join("projects")),
             start,
             usage: Default::default(),
+            locks: Default::default(),
             images_dir: None,
         },
     )
@@ -2111,6 +2112,7 @@ async fn usage_reaches_clients_on_login_and_on_each_change_of_state_json() {
             projects_dir: None,
             start: Default::default(),
             images_dir: None,
+            locks: Default::default(),
             usage: UsageConfig {
                 dir: Some(usage.clone()),
                 quiet: Duration::from_millis(50),

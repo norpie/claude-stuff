@@ -747,6 +747,7 @@ async fn start_hub_with_root(dir: &Path) -> (Hub, PathBuf, PathBuf) {
             projects_dir: Some(dir.join("projects")),
             start,
             usage: Default::default(),
+            locks: Default::default(),
             images_dir: None,
         },
     )
@@ -1053,6 +1054,7 @@ async fn usage_is_kept_per_hub_and_the_reading_is_shown_once() {
             projects_dir: None,
             start: Default::default(),
             images_dir: None,
+            locks: Default::default(),
             usage: UsageConfig {
                 dir: Some(usage_dir.clone()),
                 quiet: Duration::from_millis(50),

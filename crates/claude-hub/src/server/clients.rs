@@ -1174,6 +1174,14 @@ async fn session(
         return;
     }
 
+    let mut locks = sh.locks.subscribe();
+    let first_locks = locks.borrow_and_update().clone();
+    if let Some(info) = first_locks
+        && !send(&mut ws, &ServerMsg::Locks(info)).await
+    {
+        return;
+    }
+
     let mut starts = sh.starts_tx.subscribe();
     let (replies, mut later_replies) = mpsc::channel(16);
     let later = Later {
@@ -1268,6 +1276,14 @@ async fn session(
             Ok(()) = usage.changed() => {
                 let msg = ServerMsg::Usage(usage.borrow_and_update().clone());
                 if !send(&mut ws, &msg).await {
+                    break;
+                }
+            }
+            Ok(()) = locks.changed() => {
+                let current = locks.borrow_and_update().clone();
+                if let Some(info) = current
+                    && !send(&mut ws, &ServerMsg::Locks(info)).await
+                {
                     break;
                 }
             }

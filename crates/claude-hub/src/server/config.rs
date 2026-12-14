@@ -10,6 +10,7 @@ use anyhow::Context;
 use serde::Deserialize;
 
 use super::folders::expand_home;
+use super::locks::LocksConfig;
 use super::start::StartConfig;
 use super::usage::UsageConfig;
 
@@ -45,6 +46,8 @@ pub struct FileConfig {
     pub usage_dir: Option<String>,
     /// Weekly windows of usage history sent to clients, counting the current one (default 4).
     pub usage_windows: Option<usize>,
+    /// Where `workflow-lock`'s records are read (default `$XDG_RUNTIME_DIR/workflow-locks`).
+    pub locks_dir: Option<String>,
 }
 
 impl FileConfig {
@@ -181,6 +184,26 @@ impl FileConfig {
             ..defaults
         })
     }
+
+    /// Where lock records are read, `~/` expanded under `home`; `default_dir` when the file names
+    /// none.
+    pub fn locks_config(
+        &self,
+        home: Option<&Path>,
+        default_dir: PathBuf,
+        sessions_dir: Option<PathBuf>,
+    ) -> anyhow::Result<LocksConfig> {
+        let dir = match &self.locks_dir {
+            Some(d) => expand_home(d, home)
+                .with_context(|| format!("{d} in the config is not an absolute or `~/` path"))?,
+            None => default_dir,
+        };
+        Ok(LocksConfig {
+            dir: Some(dir),
+            sessions_dir,
+            ..LocksConfig::default()
+        })
+    }
 }
 
 #[cfg(test)]
@@ -289,6 +312,21 @@ mod tests {
         );
         let relative = FileConfig::parse("usage_dir = \"u\"").unwrap();
         assert!(relative.usage_config(home, daemon).is_err());
+    }
+
+    #[test]
+    fn the_locks_dir_defaults_and_expands_home() {
+        let home = Some(Path::new("/home/u"));
+        let default = PathBuf::from("/run/user/1/workflow-locks");
+        let none = FileConfig::default()
+            .locks_config(home, default.clone(), None)
+            .unwrap();
+        assert_eq!(none.dir, Some(default.clone()));
+        let cfg = FileConfig::parse("locks_dir = \"~/l\"").unwrap();
+        let locks = cfg.locks_config(home, default.clone(), None).unwrap();
+        assert_eq!(locks.dir, Some(PathBuf::from("/home/u/l")));
+        let relative = FileConfig::parse("locks_dir = \"l\"").unwrap();
+        assert!(relative.locks_config(home, default, None).is_err());
     }
 
     #[test]

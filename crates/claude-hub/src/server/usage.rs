@@ -177,7 +177,11 @@ fn watch_dir(dir: &Path, tx: mpsc::UnboundedSender<()>) -> notify::Result<Recomm
 }
 
 /// Returns once `rx` has been quiet for `quiet`, or `max_wait` after the call.
-async fn settle(rx: &mut mpsc::UnboundedReceiver<()>, quiet: Duration, max_wait: Duration) {
+pub(super) async fn settle(
+    rx: &mut mpsc::UnboundedReceiver<()>,
+    quiet: Duration,
+    max_wait: Duration,
+) {
     let end = tokio::time::Instant::now() + max_wait;
     loop {
         let left = end.saturating_duration_since(tokio::time::Instant::now());

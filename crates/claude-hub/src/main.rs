@@ -168,6 +168,11 @@ async fn main() -> anyhow::Result<()> {
             start.server_scope = under_systemd();
             let usage =
                 file.usage_config(home.as_deref(), claude_usage::store::default_state_dir())?;
+            let locks = file.locks_config(
+                home.as_deref(),
+                claude_hub::server::locks::default_dir(),
+                claude_hub::server::locks::default_sessions_dir(),
+            )?;
             let state_dir = state_dir
                 .or(file.state_dir)
                 .or_else(default_state_dir)
@@ -198,6 +203,7 @@ async fn main() -> anyhow::Result<()> {
                     projects_dir: default_projects_dir(),
                     start,
                     usage,
+                    locks,
                     images_dir: None,
                 },
             )

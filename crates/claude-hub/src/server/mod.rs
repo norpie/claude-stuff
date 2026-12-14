@@ -41,6 +41,7 @@ pub mod start;
 pub mod tls;
 pub mod usage;
 
+use self::locks::LocksConfig;
 use self::queue::{Post, Queue};
 use self::start::{StartConfig, Starts};
 use self::usage::UsageConfig;
@@ -48,9 +49,9 @@ use crate::history::{self, Anchors};
 use crate::pairing::Fingerprint;
 use crate::protocol::{
     Action, AskReply, AskRequest, AskStatus, Block, CommandInfo, CommandStatus, Event, EventBatch,
-    Hello, HubInfo, ModEvent, ModReply, NotifyReply, NotifyRequest, QuestionReply, QuestionRequest,
-    QueueItem, QueueKind, QueueProject, ReviewAction, ReviewReply, ReviewRequest, Role, ServerMsg,
-    StartInfo, UsageInfo,
+    Hello, HubInfo, LocksInfo, ModEvent, ModReply, NotifyReply, NotifyRequest, QuestionReply,
+    QuestionRequest, QueueItem, QueueKind, QueueProject, ReviewAction, ReviewReply, ReviewRequest,
+    Role, ServerMsg, StartInfo, UsageInfo,
 };
 use crate::state::{Numbered, State};
 use crate::title::TitleReader;
@@ -180,6 +181,8 @@ struct Shared {
     launching: tokio::sync::Mutex<()>,
     /// The latest usage reading, to every client.
     usage: watch::Sender<UsageInfo>,
+    /// The latest locks reading, to every client; `None` when the hub reads no locks.
+    locks: watch::Sender<Option<LocksInfo>>,
     /// The review queue. Lock order: `state`, then `queue`.
     queue: Mutex<Queue>,
     queue_path: PathBuf,
@@ -375,6 +378,7 @@ pub async fn serve_with_projects(
             projects_dir,
             start: StartConfig::default(),
             usage: UsageConfig::default(),
+            locks: LocksConfig::default(),
             images_dir,
         },
     )
@@ -389,6 +393,8 @@ pub struct Options {
     pub start: StartConfig,
     /// Where the `claude-usage` daemon's figures are read; no directory: usage is off.
     pub usage: UsageConfig,
+    /// Where `workflow-lock`'s records are read; no directory: locks are off.
+    pub locks: LocksConfig,
     /// Where a prompt's images are written; none: [`images::default_dir`], beside the mod socket.
     pub images_dir: Option<PathBuf>,
 }
@@ -399,6 +405,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         projects_dir,
         start,
         usage,
+        locks,
         images_dir,
     } = options;
     let images_dir =
@@ -424,21 +431,28 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         run_id: devices::random_hex(8)?,
         started_ms: now_ms(),
         version: env!("CARGO_PKG_VERSION").to_string(),
-        features: [
-            "busy",
-            "image",
-            "stop",
-            "clear",
-            "notifications",
-            "tool_image",
-            "queue",
-            "git",
-        ]
-        .map(String::from)
-        .to_vec(),
+        features: {
+            let mut features: Vec<String> = [
+                "busy",
+                "image",
+                "stop",
+                "clear",
+                "notifications",
+                "tool_image",
+                "queue",
+                "git",
+            ]
+            .map(String::from)
+            .to_vec();
+            if locks.dir.is_some() {
+                features.push("locks".to_string());
+            }
+            features
+        },
     };
     let found = addresses::detect(&config.addresses, addr.port()).await;
     let first_usage = usage::first(&usage).await;
+    let first_locks = locks::first(&locks, &hub.machine).await;
     let mut state = State::new(hub.clone());
     state.restore_watches(load_watches(&watches_path));
     for item in queue.items() {
@@ -479,6 +493,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         starts_tx: broadcast::channel(BROADCAST_CAPACITY).0,
         launching: tokio::sync::Mutex::new(()),
         usage: watch::channel(first_usage).0,
+        locks: watch::channel(first_locks).0,
         queue: Mutex::new(queue),
         queue_path,
         watches_path,
@@ -524,6 +539,9 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         usage.spend_every,
     )));
     tasks.push(tokio::spawn(usage::run(usage, shared.usage.clone())));
+    if locks.dir.is_some() {
+        tasks.push(tokio::spawn(locks::run(locks, shared.clone())));
+    }
     tasks.push(tokio::spawn(titles_loop(shared)));
 
     Ok(Handle {
