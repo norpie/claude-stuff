@@ -1,5 +1,5 @@
 //! The right column's agents tree: `main` the root, the live agents nested under their nearest
-//! live parent, and one `N done` node holding the finished ones.
+//! live parent, and under each level one `N done` node holding the finished ones.
 
 use tuidom_components::{LabelTone, TreeMark, TreeNode};
 
@@ -11,8 +11,13 @@ use crate::ui::{cell, state_word};
 
 /// The id of the session's own conversation in the tree.
 pub const MAIN: &str = "main";
-/// The id of the node that holds the finished agents.
+/// The id of the node that holds main's finished agents; under an agent it is `done/<agent id>`.
 pub const DONE: &str = "done";
+
+/// Whether a node is an `N done` node, which shows no conversation.
+pub fn is_done(node: &str) -> bool {
+    node == DONE || node.starts_with("done/")
+}
 
 /// The node an agent's conversation is shown by: `main` for the session's own.
 pub fn node_id(agent: Option<&str>) -> String {
@@ -20,11 +25,11 @@ pub fn node_id(agent: Option<&str>) -> String {
 }
 
 /// The conversation a node shows: `Some(None)` for `main`, `Some(Some(id))` for an agent and
-/// `None` for the `N done` node, which shows none.
+/// `None` for an `N done` node, which shows none.
 pub fn agent_of(node: &str) -> Option<Option<String>> {
     match node {
+        _ if is_done(node) => None,
         MAIN => Some(None),
-        DONE => None,
         id => Some(Some(id.to_string())),
     }
 }
@@ -125,8 +130,48 @@ impl Rows<'_> {
         out
     }
 
-    fn finished(&self, at: usize) -> bool {
-        self.subtree(at).iter().all(|&i| self.rows[i].ended)
+    /// 0 when the row or a descendant has a turn running, 1 when one is still running, 2 when all
+    /// have finished.
+    fn rank(&self, at: usize) -> u8 {
+        let sub = self.subtree(at);
+        if sub.iter().any(|&i| self.rows[i].busy) {
+            0
+        } else if sub.iter().any(|&i| !self.rows[i].ended) {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// The nodes for `kids` of the node `owner`: working ones, then waiting ones, each in their
+    /// order, then one `N done` node (`N` counting them and their descendants) for the finished.
+    fn level(&self, kids: &[usize], owner: &str) -> Vec<TreeNode> {
+        let mut ranked: Vec<(u8, usize)> = kids.iter().map(|&k| (self.rank(k), k)).collect();
+        ranked.sort_by_key(|&(rank, _)| rank);
+        let mut out = Vec::new();
+        let mut done = Vec::new();
+        let mut count = 0;
+        for (rank, k) in ranked {
+            if rank == 2 {
+                count += self.subtree(k).len();
+                done.push(self.node(k));
+            } else {
+                out.push(self.node(k));
+            }
+        }
+        if !done.is_empty() {
+            let id = if owner == MAIN {
+                DONE.to_string()
+            } else {
+                format!("{DONE}/{owner}")
+            };
+            out.push(
+                TreeNode::new(id, format!("{count} done"))
+                    .tone(LabelTone::Muted)
+                    .with_children(done),
+            );
+        }
+        out
     }
 
     /// The node for `at` with its subtree. A finished agent keeps its place, with a muted label
@@ -134,7 +179,7 @@ impl Rows<'_> {
     fn node(&self, at: usize) -> TreeNode {
         let row = &self.rows[at];
         let id = node_id(row.agent_id.as_deref());
-        let kids: Vec<TreeNode> = self.kids[at].iter().map(|&k| self.node(k)).collect();
+        let kids = self.level(&self.kids[at], &id);
         if row.ended && row.agent_id.is_some() {
             let tone = if row.failed {
                 LabelTone::Destructive
@@ -186,8 +231,7 @@ impl Rows<'_> {
     }
 }
 
-/// `main` with its agents nested under their parents. The top-level agents whose whole subtree has
-/// finished go into one `N done` node (`N` counting them and their descendants), after the rest.
+/// `main` with its agents nested under their parents, each level ordered and folded by `Rows::level`.
 fn shape(rows: &[TreeRow], main: State) -> Vec<TreeNode> {
     if rows.is_empty() {
         return Vec::new();
@@ -209,37 +253,17 @@ fn shape(rows: &[TreeRow], main: State) -> Vec<TreeNode> {
         main,
         any_live: rows.iter().skip(1).any(|r| !r.ended),
     };
-    let mut root = tree.node(0);
-    // Main's own children were built with the rest; take the finished top-level ones out.
-    let mut live = Vec::new();
-    let mut done = Vec::new();
-    let mut count = 0;
-    for (&k, node) in tree.kids[0].iter().zip(std::mem::take(&mut root.children)) {
-        if tree.finished(k) {
-            count += tree.subtree(k).len();
-            done.push(node);
-        } else {
-            live.push(node);
-        }
-    }
-    if !done.is_empty() {
-        live.push(
-            TreeNode::new(DONE, format!("{count} done"))
-                .tone(LabelTone::Muted)
-                .with_children(done),
-        );
-    }
-    root.children = live;
+    let root = tree.node(0);
     vec![root]
 }
 
 /// The ids of the nodes that have children and open on their own when they first appear: all but
-/// the `N done` node, so what is nested in it shows once it is opened.
+/// the `N done` nodes, so what is nested in them shows once they are opened.
 pub fn opening(nodes: &[TreeNode]) -> Vec<String> {
     let mut out = Vec::new();
     let mut todo: Vec<&TreeNode> = nodes.iter().collect();
     while let Some(node) = todo.pop() {
-        if !node.children.is_empty() && node.id != DONE {
+        if !node.children.is_empty() && !is_done(&node.id) {
             out.push(node.id.clone());
         }
         todo.extend(node.children.iter());
@@ -290,11 +314,58 @@ mod tests {
         let c = &done.children[0];
         assert_eq!(c.mark, TreeMark::text("●", LabelTone::Success));
         assert_eq!(c.tone, LabelTone::Muted);
-        assert_eq!(ids(&c.children), ["d"]);
+        assert_eq!(ids(&c.children), ["done/c"]);
+        assert_eq!(c.children[0].label, "1 done");
+        assert_eq!(ids(&c.children[0].children), ["d"]);
         assert_eq!(
-            c.children[0].mark,
+            c.children[0].children[0].mark,
             TreeMark::text("●", LabelTone::Destructive)
         );
+    }
+
+    #[test]
+    fn a_nested_level_folds_with_its_own_id_and_count() {
+        let rows = vec![
+            row(None, 0, false, false, false),
+            row(Some("w"), 1, false, false, false),
+            row(Some("x"), 2, false, true, false),
+            row(Some("y"), 3, false, true, false),
+            row(Some("z"), 2, false, true, true),
+            row(Some("l"), 2, false, false, false),
+        ];
+        let tree = nodes(&rows, State::Agents, 40);
+        let w = &tree[0].children[0];
+        assert_eq!(ids(&w.children), ["l", "done/w"]);
+        let done = &w.children[1];
+        assert_eq!(done.label, "3 done");
+        assert_eq!(ids(&done.children), ["x", "z"]);
+        assert_eq!(ids(&done.children[0].children), ["done/x"]);
+        assert!(is_done("done") && is_done("done/w") && !is_done("w") && !is_done("main"));
+        assert_eq!(agent_of("done/w"), None);
+        let mut open = opening(&tree);
+        open.sort();
+        assert_eq!(open, ["main", "w", "x"]);
+    }
+
+    #[test]
+    fn each_level_lists_working_then_waiting_then_done() {
+        let rows = vec![
+            row(None, 0, false, false, false),
+            row(Some("idle"), 1, false, false, false),
+            row(Some("gone"), 1, false, true, false),
+            row(Some("work"), 1, true, false, false),
+            row(Some("p"), 1, false, true, false),
+            row(Some("pc"), 2, true, false, false),
+            row(Some("idle2"), 1, false, false, false),
+        ];
+        let tree = nodes(&rows, State::Agents, 40);
+        assert_eq!(
+            ids(&tree[0].children),
+            ["work", "p", "idle", "idle2", "done"]
+        );
+        let p = &tree[0].children[1];
+        assert_eq!(ids(&p.children), ["pc"]);
+        assert_eq!(tree[0].children[4].label, "1 done");
     }
 
     #[test]
@@ -317,11 +388,13 @@ mod tests {
         assert_eq!(a.tone, LabelTone::Muted);
         assert_eq!(a.mark, TreeMark::text("●", LabelTone::Success));
         assert_eq!(ids(&a.children), ["b"]);
-        assert_eq!(ids(&top[1].children), ["d"]);
+        assert_eq!(ids(&top[1].children), ["done/c"]);
         let done = &top[2];
         assert_eq!(done.label, "4 done");
         assert_eq!(ids(&done.children), ["e", "h"]);
-        assert_eq!(ids(&done.children[0].children), ["f"]);
+        assert_eq!(ids(&done.children[0].children), ["done/e"]);
+        assert_eq!(done.children[0].children[0].label, "2 done");
+        assert_eq!(ids(&done.children[0].children[0].children), ["f"]);
     }
 
     #[test]

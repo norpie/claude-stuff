@@ -424,8 +424,9 @@
     `Click` signal an effect acts on), then the `Locks` line (`locks_ui::summary` over `Sessions::locks_view`, in
     `--warning` when a hold is long; a click opens the locks view). `empty_text`: the middle's words with no session open.
   - `src/agents_ui.rs`: pure; the right column's agents tree: `nodes` turns the session's `TreeRow`s into `TreeNode`s
-    (`main` the root, the live agents nested under their nearest live parent, one `N done` node, id `done`, last
-    under main and holding the finished ones; ids are `main`, the agent id and `done`) with each node's `TreeMark`
+    (`main` the root, the live agents nested under their nearest live parent; each level lists working agents, then
+    waiting ones, by the best state over an agent and its descendants, then one `N done` node holding the finished
+    ones: id `done` under main, `done/<agent id>` under an agent, `is_done` tells them) with each node's `TreeMark`
     (a `Spinner` for a running turn, else a `●`: warning for a session waiting on the user, accent for main with
     live agents and for an agent with a live child, green or red for a done or failed agent, muted otherwise;
     ended agents' labels muted). `opening` lists the nodes that open on their own the first time they show.
@@ -583,7 +584,7 @@
     wraps (two rows before it cuts, and the `cleared: o opens the new session` warning in full), Context and Plan
     (two rows each, `–` where the shown conversation has none, so the agents never move), and `Agents`, a `Tree` of
     `agents_ui::nodes` (the selected node id and `agent` follow each other; Enter on an agent shows its
-    conversation and takes the keyboard to the transcript, on `N done` opens or closes it, as Right does). The
+    conversation and takes the keyboard to the transcript, on an `N done` node opens or closes it, as Right does). The
     state word `agents working` has a joiner after its space, because tuidom breaks a line after any whitespace
     grapheme, a no-break space too. The right column shows from
     `WIDE` (114) cells; below that it folds, and `l` or any agents focus puts it in the list's place (`agents_left`,

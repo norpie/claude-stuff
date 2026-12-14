@@ -1067,10 +1067,14 @@ async fn only_agents_with_a_finished_subtree_fold_into_done_and_the_rest_keep_th
     h.type_text("jjj");
     h.press(KeyCode::Enter);
     wait_for(&mut h, "▾ 2 done", true).await;
-    wait_for(&mut h, "Explore  done child", true).await;
+    wait_for(&mut h, "▸ 1 done", true).await;
+    assert!(!h.screen().contains("done ch"), "{}", h.screen());
+    h.type_text("jj");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Explore  done ch", true).await;
     let (px, py) = h.find_text("Explore  done parent").unwrap();
-    let (dx, dy) = h.find_text("Explore  done child").unwrap();
-    assert_eq!(dy, py + 1, "{}", h.screen());
+    let (dx, dy) = h.find_text("Explore  done ch").unwrap();
+    assert_eq!(dy, py + 2, "{}", h.screen());
     assert!(dx > px, "{}", h.screen());
     hub.handle.stop().await;
 }

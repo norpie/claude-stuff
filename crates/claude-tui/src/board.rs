@@ -366,6 +366,7 @@ impl Hub {
 fn session_row(hub_id: &str, session_id: &str, s: &Session, connected: bool) -> SessionRow {
     let mut agents: Vec<&Agent> = s.agents.values().filter(|a| !finished(a)).collect();
     agents.sort_by_key(|a| (a.info.started_ms.unwrap_or(a.first_seen_ms), &a.info.id));
+    agents.sort_by_key(|a| !s.agent_busy.contains(&a.info.id));
     SessionRow {
         hub_id: hub_id.to_string(),
         session_id: session_id.to_string(),
@@ -622,7 +623,7 @@ mod tests {
         assert_eq!(row.state, State::Waiting);
         assert!(!row.stale);
         let agents: Vec<_> = row.agents.iter().map(|a| (&*a.agent_id, a.busy)).collect();
-        assert_eq!(agents, [("a2", false), ("a1", true)]);
+        assert_eq!(agents, [("a1", true), ("a2", false)]);
     }
 
     #[test]

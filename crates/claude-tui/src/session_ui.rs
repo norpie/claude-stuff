@@ -289,7 +289,9 @@ impl Session {
             let want = agents_ui::node_id(to_sel.agent.get().as_deref());
             let cur = untracked(|| to_sel.agent_node.get());
             // The `N done` node keeps the selection it was given, whatever is opened under it.
-            if cur.as_deref() == Some(agents_ui::DONE) || cur.as_deref() == Some(want.as_str()) {
+            if cur.as_deref().is_some_and(agents_ui::is_done)
+                || cur.as_deref() == Some(want.as_str())
+            {
                 return;
             }
             to_sel.agent_node.set(Some(want));
@@ -921,7 +923,7 @@ impl Session {
     /// Enter on a node: `N done` opens or closes; an agent's conversation is shown already, so
     /// the keyboard goes to it.
     fn activate_agent(&self, id: &str) {
-        if id == agents_ui::DONE {
+        if agents_ui::is_done(id) {
             self.agents_open.update(|open| {
                 if !open.remove(id) {
                     open.insert(id.to_string());
