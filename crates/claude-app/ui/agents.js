@@ -121,6 +121,11 @@ const Agents = (() => {
   const opened = new Set();
 
   const running = (a) => a.running || a.children.some(running);
+  const busy = (a) => a.busy || a.children.some(busy);
+
+  // 0 when it or a descendant has a turn running, 1 when one is still running, 2 when all have finished.
+  const rank = (a) => (busy(a) ? 0 : running(a) ? 1 : 2);
+  const order = (list) => list.map((a, i) => [rank(a), i, a]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).map((x) => x[2]);
   const count = (a) => a.children.reduce((n, c) => n + 1 + count(c), 0);
 
   // An agent's share of the week: its own, and with its agents when it has any.
@@ -153,12 +158,18 @@ const Agents = (() => {
           out ? h("span", { class: "ag-out" }, out) : null,
           meter(a.context),
           share(a))),
-      a.children.length ? h("ul", { class: "agents" }, a.children.map((c) => agentRow(s, c))) : null);
+      a.children.length ? h("ul", { class: "agents" }, level(s, a.children, `${s.hub_id}/${s.session_id}/${a.id}`)) : null);
   }
 
-  // The first-level agents whose whole subtree has finished, under one row closed by default.
-  function doneGroup(s, done) {
-    const id = `${s.hub_id}/${s.session_id}`;
+  // The live agents by rank, then the finished ones under one row; `id` keys the row's open state.
+  function level(s, list, id) {
+    const sorted = order(list);
+    const done = sorted.filter((a) => rank(a) === 2);
+    return [...sorted.filter((a) => rank(a) < 2).map((a) => agentRow(s, a)), done.length ? doneGroup(s, done, id) : null];
+  }
+
+  // The agents of one level whose whole subtree has finished, under one row closed by default.
+  function doneGroup(s, done, id) {
     const open = opened.has(id);
     const n = done.reduce((n, a) => n + 1 + count(a), 0);
     return h("li", { class: `ag-done ${open ? "open" : ""}` },
@@ -174,11 +185,7 @@ const Agents = (() => {
   }
 
   function tree(s) {
-    const live = s.tree.filter(running);
-    const done = s.tree.filter((a) => !running(a));
-    return h("ul", { class: "agents ag-tree" },
-      ...live.map((a) => agentRow(s, a)),
-      done.length ? doneGroup(s, done) : null);
+    return h("ul", { class: "agents ag-tree" }, ...level(s, s.tree, `${s.hub_id}/${s.session_id}`));
   }
 
   function render() {
@@ -227,5 +234,5 @@ const Agents = (() => {
   document.addEventListener("pointerup", lifted);
   document.addEventListener("pointercancel", lifted);
 
-  return { route, routed, render, tick, meter, find, plan, halves };
+  return { route, routed, render, tick, meter, find, plan, halves, order, rank };
 })();

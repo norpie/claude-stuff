@@ -86,7 +86,7 @@ test("finished agents go under one closed row at the end", () => {
     ["busy", "idle", "parent-of-running"],
     "running and idle agents stay in their order, finished ones nested under them stay put",
   );
-  assert.equal(all(list, (n) => text(n) === "busy-child-done" && cls("a-desc")(n)).length, 1);
+  assert.equal(all(list, (n) => text(n) === "busy-child-done" && cls("a-desc")(n)).length, 0, "nested finished ones are folded too");
 
   const group = rows.at(-1);
   assert.ok(cls("ag-done")(group));
@@ -99,7 +99,7 @@ test("finished agents go under one closed row at the end", () => {
   const opened = tree(body).kids.at(-1);
   assert.equal(opened.kids[0].attrs["aria-expanded"], "true");
   const descs = all(opened.kids[1], cls("a-desc")).map(text);
-  assert.deepEqual(descs, ["done-1", "done-1a", "done-2"]);
+  assert.deepEqual(descs, ["done-1", "done-2"]);
 
   opened.kids[0].attrs.onclick();
   assert.equal(tree(body).kids.at(-1).kids.length, 1, "a second tap closes it");
@@ -130,6 +130,80 @@ test("the open state is per session", () => {
   assert.equal(tree(body).kids[0].kids.length, 1);
   Agents.routed("#agents/hub1/s1");
   assert.equal(tree(body).kids[0].kids.length, 2);
+});
+
+const descs = (node) => all(node, cls("a-desc")).map(text);
+const rowsOf = (li) => li.kids[1].kids;
+const nameOf = (li) => text(li.kids[0].kids[0].kids[1]);
+
+test("a nested level folds its finished agents on its own key", () => {
+  const worker = agent("worker", true, [
+    agent("d1", false, [agent("d1a", false)]),
+    agent("w", true, [], { busy: true }),
+    agent("d2", false),
+  ], { busy: true });
+  const { Agents, body } = load({ sessions: [session([worker, agent("top-done", false)])] });
+  Agents.routed("#agents/hub1/s1");
+
+  const [live, group] = rowsOf(tree(body).kids[0]);
+  assert.equal(nameOf(live), "w");
+  assert.ok(cls("ag-done")(group));
+  assert.equal(text(group.kids[0]), "›3 done", "counts the grandchild too");
+  assert.equal(group.kids.length, 1, "closed by default");
+
+  group.kids[0].attrs.onclick();
+  const nested = () => rowsOf(tree(body).kids[0])[1];
+  assert.equal(nested().kids[0].attrs["aria-expanded"], "true");
+  assert.deepEqual(descs(nested().kids[1]), ["d1", "d2"]);
+  assert.equal(tree(body).kids[1].kids.length, 1, "the top level's row stays closed");
+
+  tree(body).kids[1].kids[0].attrs.onclick();
+  assert.equal(tree(body).kids[1].kids.length, 2);
+  assert.equal(nested().kids.length, 2, "the nested row stays open");
+  nested().kids[0].attrs.onclick();
+  assert.equal(nested().kids.length, 1, "and closes on its own");
+  assert.equal(tree(body).kids[1].kids.length, 2, "without closing the top level's");
+});
+
+test("each level lists working, then waiting, then the done row", () => {
+  const worker = agent("worker", true, [
+    agent("idle1", true),
+    agent("done", false),
+    agent("work", true, [], { busy: true }),
+    agent("idle2", true),
+  ]);
+  const { Agents, body } = load({
+    sessions: [session([agent("i", true), agent("d", false), agent("b", true, [], { busy: true }), worker])],
+  });
+  Agents.routed("#agents/hub1/s1");
+  const rows = tree(body).kids;
+  assert.deepEqual(rows.slice(0, -1).map(nameOf), ["b", "worker", "i"]);
+  assert.ok(cls("ag-done")(rows.at(-1)));
+  const kids = rowsOf(rows[1]);
+  assert.deepEqual(kids.slice(0, -1).map(nameOf), ["work", "idle1", "idle2"]);
+  assert.ok(cls("ag-done")(kids.at(-1)));
+});
+
+test("a done parent with a working child ranks with the working ones and is not folded", () => {
+  const parent = agent("parent", false, [agent("child", true, [], { busy: true })]);
+  const { Agents, body } = load({ sessions: [session([agent("idle", true), parent, agent("gone", false)])] });
+  Agents.routed("#agents/hub1/s1");
+  const rows = tree(body).kids;
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.slice(0, 2).map(nameOf), ["parent", "idle"]);
+  assert.equal(nameOf(rowsOf(rows[0])[0]), "child");
+  assert.equal(text(rows[2].kids[0]), "›1 done");
+});
+
+test("Agents.order sorts by rank and keeps the order within one", () => {
+  const { Agents } = load({ sessions: [] });
+  const list = [
+    agent("d1", false), agent("i1", true), agent("b1", true, [], { busy: true }),
+    agent("d2", false, [agent("c", true, [], { busy: true })]), agent("i2", true), agent("b2", true, [], { busy: true }),
+  ];
+  assert.deepEqual(Agents.order(list).map((a) => a.id), ["b1", "d2", "b2", "i1", "i2", "d1"]);
+  assert.deepEqual(list.slice(0, 4).map((a) => Agents.rank(a)), [2, 1, 0, 0]);
+  assert.equal(list[0].id, "d1", "the input is left alone");
 });
 
 test("what the lead has running sits between its row and the agents", () => {

@@ -51,7 +51,7 @@ function agentState(a) {
 function agentList(agents, open) {
   if (!agents.length) return null;
   return h("ul", { class: "agents" },
-    agents.map((a) => {
+    Agents.order(agents).map((a) => {
       const failed = !a.running && a.status !== "completed";
       const line = h(open ? "button" : "div", {
         class: "a-line",

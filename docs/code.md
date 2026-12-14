@@ -330,8 +330,9 @@
     none when the hub sends none), its legend total, strip segment and readout rows; one tab per account, what each machine sent; `evenPace` and the
     `.meter-pace` mark on the weekly bars and the home line; `Usage.week(hub_id)`, `Usage.onChange`); `agents.js` the agent
     tree (`#agents/<hub>/<session>`: the lead's context against its compaction point, every agent nested with
-    state, run time, model, tokens and context), opened from the transcript header; first-level agents whose subtree has finished go under one `N done`
-    row at the end, closed by default (`opened` holds the sessions opened; `tests/agents.test.mjs`); `fmtShare`, `plan(s)` (the week's bar with the session's part and the pace tick),
+    state, run time, model, tokens and context), opened from the transcript header; at every level agents list working first, then waiting (`Agents.order`, `rank`: the best state over an agent and
+    its descendants), and those whose subtree has finished go under one `N done`
+    row at the end, closed by default (`opened` holds the rows opened, keyed `<hub>/<session>` and `<hub>/<session>/<agent id>`; `tests/agents.test.mjs`); `fmtShare`, `plan(s)` (the week's bar with the session's part and the pace tick),
     `halves(s)` (Context and Plan side by side) for the transcript header (`.t-treebtn.spend` in `app.js`)
     and the lead card, each agent row's share (own, with its agents, Fable). `go(hash)` in `app.js` keeps one chain, session → tree → agent (push
     deeper, back to one below, replace across); `transcript.js` speaker tags, and thumbnails (chips on a hub without
