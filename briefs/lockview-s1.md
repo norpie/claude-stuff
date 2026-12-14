@@ -6,7 +6,7 @@ Role: worker. Branch: `worktree-lockview-s1` from `main`. Files it may touch: `w
 
 ## Where it stands
 
-Steps written 19:41; step 1 with a coder.
+Step 1 (waiter records, 7th line) done 19:42, tests pass; step 2 (landing records) with the coder.
 
 ## The symptom
 
@@ -100,3 +100,7 @@ Who builds: steps 1 and 2 go to one `coder`, resumed for step 2, since they writ
 step 3 is runs and stays with me.
 
 ## Findings
+
+- 19:42 Step 1 reviewed: waiters are written only when a `flock -n` fails, with a sweep of stale `<want>.*.waiter`
+  files first; the holder is written before the waiter is dropped. The kill -9 case needed a second `--quiet`
+  waiter (q2) to exercise the sweep, since the old case's `--build` b2 never waits. lock-test.sh passes (4 s).
