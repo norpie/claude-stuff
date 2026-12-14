@@ -7,7 +7,7 @@ keeps the hubs' messages, `src/style.rs` for any new colour, tests), `docs/code.
 
 ## Where it stands
 
-Done (20:19): steps 1-4 built and committed; renders in `briefs/lockview-s3-renders/`. See Findings.
+Done (20:19): steps 1-4 built and committed; renders in `briefs/done/lockview-s3-renders/`. See Findings.
 
 ## The symptom
 
@@ -30,7 +30,7 @@ What has to exist: the TUI shows each machine's locks and landings from the hub'
 - Durations tick without a new message.
 - Tests with the test hub (tests/common): a holder, a waiter that becomes the holder, a long hold marked, a landing's
   step, the session link, the empty state; text renders at 80 and 160 columns committed under
-  `briefs/lockview-s3-renders/`. Lint and tests pass (`AGENTS.md`'s commands).
+  `briefs/done/lockview-s3-renders/`. Lint and tests pass (`AGENTS.md`'s commands).
 
 ## Steps
 
@@ -95,7 +95,7 @@ LockResource, LockRun, LandingRun}`.
    test with a holder, two waiters, a long hold, a free resource and a landing writes the view's screen at 80x30 and
    160x45 to `$LOCKS_RENDERS/locks-<width>.txt` when set (as `tests/look.rs` 742 does). Check: `cargo nextest run -p
    claude-tui locks`, lint.
-4. **Renders and notes** (`briefs/lockview-s3-renders/`, `docs/code.md`'s TUI entry, this brief): by me.
+4. **Renders and notes** (`briefs/done/lockview-s3-renders/`, `docs/code.md`'s TUI entry, this brief): by me.
 
 Who builds: steps 1-3 go to one `coder`, resumed step by step (they write code across several files); step 4 and the
 review of each step stay with me.
@@ -117,7 +117,7 @@ review of each step stay with me.
   renders. The spec's check `nextest ... locks` filters by name; the file runs with `-E 'binary(locks)'`.
 - **Mine (8466e59)**: a resource with two or more waiters says `N queued, served in no fixed order` (decision 2), which
   nothing showed before.
-- **Renders**: `briefs/lockview-s3-renders/locks-{80,160}.txt` from `LOCKS_RENDERS=... cargo nextest run -p claude-tui
+- **Renders**: `briefs/done/lockview-s3-renders/locks-{80,160}.txt` from `LOCKS_RENDERS=... cargo nextest run -p claude-tui
   -E 'binary(locks)'`. At 160 the repo and session columns take more room than they need; left as is.
 - **Open**: no long-hold mark on landings (decision 5 names holds only); waiters are never marked long. Not checked by
   eye in a real terminal, only in the harness's text.

@@ -29,7 +29,7 @@ a section that opens the full view, like the `usage-line` button that opens the 
   (`AGENTS.md`'s commands).
 - Checked on the Note20 through `workflow-lock --need note20` (`AGENTS.md`, Shared resources) against a test hub
   with records in a temp locks directory: home line, full view, a change arriving, a long hold, a session link;
-  screenshots under `briefs/lockview-s4-shots/`. Give the phone back between runs. Never the user's S24 or tablet.
+  screenshots under `briefs/done/lockview-s4-shots/`. Give the phone back between runs. Never the user's S24 or tablet.
 
 ## Steps
 
@@ -97,7 +97,7 @@ Spec (20:01). Paths under `crates/claude-app/`.
    `adb reverse`, app paired by typed payload, through `workflow-lock --need note20` per check. Records written
    by hand for `sleep` children: home line, the sheet, a change arriving while open, a long hold (a 7th line 31
    min back), a session link (hello posted for a session, record line 4 its id). Screenshots in
-   `briefs/lockview-s4-shots/`. Clean up: unpair, `adb reverse` removed, hub and sleepers stopped by PID.
+   `briefs/done/lockview-s4-shots/`. Clean up: unpair, `adb reverse` removed, hub and sleepers stopped by PID.
 4. **Notes (me)**: `docs/code.md`'s app entry, Findings.
 
 Who builds: steps 1 and 2 go to one `coder`, resumed for step 2 (they write code); steps 3 and 4 and the review
@@ -115,7 +115,7 @@ of each step stay with me.
   `192.168.1.19:5555` refused). Settings read and left alone: `screen_off_timeout` 600000, `zen_mode` 1, night mode
   yes. Temp hub `lkbox` (`/tmp/lockview-s4`, `127.0.0.1:47991` through `adb reverse`, `locks_dir` and `usage_dir`
   temp), paired by typing the payload (the part after `?` first, then a tap at the field's start and the prefix).
-  Records written by hand for `sleep` children. Shots in `briefs/lockview-s4-shots/`:
+  Records written by hand for `sleep` children. Shots in `briefs/done/lockview-s4-shots/`:
   - `04-home`: `lkbox  machine: claude build 35 min · long · note20: tandem 0 s · 1 waiting · 1 landing`, the
     long hold (a 7th line 35 min back) in amber.
   - `05-sheet`: machine's holder with its `build` tag and `35 min · long`, the waiter under "Waiting (no set

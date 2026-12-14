@@ -65,10 +65,10 @@ waits behind them, and which landings are running.
    - [x] `ServerMsg::Locks` and the session link
 3. **TUI** (`crates/claude-tui`). After stage 2. The `K` view and the side line filled; long holds marked; renders at
    80 and 160 columns.
-   - [ ] the view and the side line
+   - [x] the view and the side line
 4. **App** (`crates/claude-app`). After stage 2, beside stage 3. The home section and the full view, checked on the
    Note20 against a test hub.
-   - [ ] the home section and the view
+   - [x] the home section and the view
 5. **Live** (the lead). After the deploy: builds and a `--need` run queued on jupiter, both clients watched; then the
    user's day of use.
 
@@ -90,3 +90,10 @@ waits behind them, and which landings are running.
   modal skips "pick a folder root" and opens on the folders, so the test passed only when it caught that step in
   passing. It waits for the folders now (ae6602c). The hub, workflow and tui packages build from `main`; the deploy
   is posted.
+- 2026-12-14 20:33 Stages 3 and 4 landed. TUI (cebafe2, `briefs/done/lockview-s3.md`): the `K` view per machine,
+  holders, then waiters (`N queued, served in no fixed order`), free resources folded, landings; `!` on long holds;
+  Enter opens a linked session; the side line `build 4m · 2 wait · 1 landing`. Seen as text renders only. App
+  (1d88a68, `briefs/done/lockview-s4.md`): a home line per machine, amber `long`; the Locks sheet with live
+  ages; checked on the Note20 against a test hub (a handover in 1.5 s, a killed holder gone in 3 s). Open: the
+  home line's ages move on the 30 s tick; an offline machine shows `offline` without its last holds; the TUI's
+  160-column columns are wider than needed; landings are never marked long. Stage 5 waits on the deploy.
