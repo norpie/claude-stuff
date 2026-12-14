@@ -412,7 +412,8 @@
     the usage bars (`bars_of`: the label in 5 cells, a `ProgressBar` toned by level, the percent; one row per
     limit) and the review teaser (`teaser_of`: `To review` with the unseen count, the first unseen item, `+N
     more`, or `nothing waiting · N open`; a click opens the item (`Queue::show_item`) or the queue, through a
-    `Click` signal an effect acts on). `empty_text`: the middle's words with no session open.
+    `Click` signal an effect acts on), then the `Locks` line (`locks_ui::summary` over `Sessions::locks_view`, in
+    `--warning` when a hold is long; a click opens the locks view). `empty_text`: the middle's words with no session open.
   - `src/agents_ui.rs`: pure; the right column's agents tree: `nodes` turns the session's `TreeRow`s into `TreeNode`s
     (`main` the root, the live agents nested under their nearest live parent, one `N done` node, id `done`, last
     under main and holding the finished ones; ids are `main`, the agent id and `done`) with each node's `TreeMark`
@@ -439,10 +440,11 @@
     `inbox` (`InboxRow`, oldest first), `question_count`, `open_question`, `sent`, `cleared_to`, `ask`/`request`
     (id-less requests through `Requests`), `start`/`starts`. Per hub also its machine, features and device id
     (from `Welcome`/`Snapshot`), the review queue (`claude_transcript::queue::HubQueue`), the standing
-    notifications (`notices::Notices`), the last usage `Reading` and the watched sessions: `queue_view` (each
+    notifications (`notices::Notices`), the last usage `Reading`, the last `LocksInfo` and the watched sessions: `queue_view` (each
     item's project named by `board::project_name` over its path, as the board and notifications name it),
     `queue_mark`/`queue_answer` (mark pending, return the message to send), `notices` (`NoticeRow`, only those for
-    this device), `usage_view`, `spend_rows` (`SpendRow`, by total share), `figures` (a conversation's context and
+    this device), `usage_view`, `locks_view` (`MachineLocks` per machine, hubs naming one machine merged, the newer
+    info kept), `spend_rows` (`SpendRow`, by total share), `figures` (a conversation's context and
     spend for the sidebar), `watched`, `features`, `forget_hub`. `look` names the session on screen: a non-question
     notification for it sends `Opened`, as the app does.
   - `src/requests.rs`: pure; `Requests` per hub over `claude_transcript::starts::Want`: `ask` (deduped while
@@ -522,6 +524,12 @@
     with agents), `LimitText::short` (`5h`, `Week`, the model's name) for the left column's bars.
   - `src/usage_ui.rs`: the usage screen (`UsageScreen`; `U`, palette `Usage`) in a `Scrollable`: per account each
     limit's `ProgressBar` and words, the hubs' roles, a `Table` of sessions by share.
+  - `src/locks_ui.rs`: the locks and landings view (`LocksScreen`; `K`, palette `Locks and landings`): a `List` of
+    `Line`s from `lines` (per machine its resources with holders then waiters `queued`, free ones folded into one
+    line, then its landings); Enter or a click on a row with a session link opens it. Pure helpers: `limit_ms`/`long`
+    (10 min, 30 for `--build`, as `workflow-checkin`), `command_text` (lock options dropped), `held_text`, `summary`
+    (the side line), `facts` (the header), `run_cells`/`landing_cells`. Durations follow the root's `clock` signal,
+    set each second by `ui::root_paged`'s ticker, which only its readers (this view and the side line) follow.
   - `src/hubs_ui.rs`: the hubs screen (`HubsScreen`; `H`, palette `Hubs`): a `Table` (machine, status, addresses,
     device id; `columns(width)`, the status taking the room left); `p` pairs (default name
     `hubs::default_device_name(dir)`: `tui@<host>`, or `tui@<host>:<folder>` outside the default dir) from a code in a `Modal` (`hubs::pair`, `connect`, `Links::add`), `x` removes behind a
@@ -601,7 +609,9 @@
     placed under it, `ask` holding a question open the way the mod does); `tests/hubs.rs`, `tests/board.rs`
     (headless `Harness` against one and two temp hubs: the three columns at 120 and two at 80, the list's folds,
     marks and clicks, the empty middle), `tests/session.rs` (opening a session, the agents list and its dots, live
-    rows, tool lines and runs, agent cards, spinners, thinking, history paging), `tests/lock.rs` (the credentials-dir guard, with the binary),
+    rows, tool lines and runs, agent cards, spinners, thinking, history paging), `tests/locks.rs` (the locks view
+    and side line on a hub reading records from a temp dir, `common::start_with_locks` and `write_lock_record`;
+    renders to `$LOCKS_RENDERS`), `tests/lock.rs` (the credentials-dir guard, with the binary),
     `tests/answers.rs` (the inbox and answering single, multi and `Other`, and a question settled elsewhere),
     `tests/starts.rs` (folders, a made folder, a start reaching ready and opening, a failed start, resume and a live
     past session; a hub with the fake tmux from `claude-hub`'s tests, `start_with_starts`), `tests/prompts.rs` (prompts, notes, the `/` menu, stop, clear, end, `o` after a clear, against a mod that runs

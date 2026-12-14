@@ -7,7 +7,7 @@ keeps the hubs' messages, `src/style.rs` for any new colour, tests), `docs/code.
 
 ## Where it stands
 
-20:02 spec written (Steps); building with a coder from step 1. 20:09 step 1 in (c0825ff). 20:15 step 2 in (edfcfe1), step 3 sent.
+Done (20:19): steps 1-4 built and committed; renders in `briefs/lockview-s3-renders/`. See Findings.
 
 ## The symptom
 
@@ -110,3 +110,14 @@ review of each step stay with me.
   `clock: Signal<u64>` set by `ui::root_paged`'s 1 s ticker, read by the side line's and the view's derived values only.
   Every row is selectable; Enter on one without a link does nothing. Header `not tracked` with no tracked hub.
   587/587 TUI tests, lint clean; `tests/queue.rs` and `tests/look.rs` updated for the placeholder's new text.
+- **Step 3 (20:19, dc3e39c)**: `tests/locks.rs`, 9 tests on a test hub (`common::start_with_locks`,
+  `write_lock_record`, `Sleepers`, `local_ago`): holder in view and side line, waiter `queued` then holder, `!12m`
+  on a 12 min `--need` hold and none on a 12 min `--build`, landing `rebasing` -> `checking`, Enter on a linked row
+  opens the session, the empty state, a plain hub `not tracked`, the held time ticking with no new record, and the
+  renders. The spec's check `nextest ... locks` filters by name; the file runs with `-E 'binary(locks)'`.
+- **Mine (8466e59)**: a resource with two or more waiters says `N queued, served in no fixed order` (decision 2), which
+  nothing showed before.
+- **Renders**: `briefs/lockview-s3-renders/locks-{80,160}.txt` from `LOCKS_RENDERS=... cargo nextest run -p claude-tui
+  -E 'binary(locks)'`. At 160 the repo and session columns take more room than they need; left as is.
+- **Open**: no long-hold mark on landings (decision 5 names holds only); waiters are never marked long. Not checked by
+  eye in a real terminal, only in the harness's text.
