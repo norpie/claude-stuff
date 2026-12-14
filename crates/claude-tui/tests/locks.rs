@@ -330,6 +330,7 @@ async fn the_view_renders_at_two_widths() {
         eprintln!("{width} columns:\n{screen}");
         assert!(screen.contains("!12m"), "{screen}");
         assert!(screen.contains("2 queued"), "{screen}");
+        assert!(screen.contains("in no fixed order"), "{screen}");
         assert!(screen.contains("db"), "{screen}");
         if let Some(dir) = &dir {
             std::fs::write(

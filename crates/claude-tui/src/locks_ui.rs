@@ -38,6 +38,8 @@ pub enum Line {
     },
     Resource {
         label: String,
+        /// How many wait for it; `flock` serves them in no fixed order.
+        queued: usize,
     },
     Run {
         state: String,
@@ -175,7 +177,10 @@ pub fn lines(machines: &[MachineLocks], now_ms: u64) -> Vec<Line> {
                 free.push(label);
                 continue;
             }
-            out.push(Line::Resource { label });
+            out.push(Line::Resource {
+                label,
+                queued: resource.waiters.len(),
+            });
             for run in &resource.holders {
                 let state = if resource.name == "machine" {
                     run.mode.clone()
@@ -545,7 +550,16 @@ fn segments(line: &Line, room: usize) -> Vec<(String, Style)> {
             }
             parts
         }
-        Line::Resource { label } => vec![("  ".into(), Style::new()), (label.clone(), bold())],
+        Line::Resource { label, queued } => {
+            let mut parts = vec![("  ".into(), Style::new()), (label.clone(), bold())];
+            if *queued > 1 {
+                parts.push((
+                    format!("  {queued} queued, served in no fixed order"),
+                    muted(),
+                ));
+            }
+            parts
+        }
         Line::Free { labels } => vec![
             ("  ".into(), Style::new()),
             (format!("free  {}", labels.join(", ")), muted()),
@@ -752,7 +766,8 @@ mod tests {
         assert_eq!(
             out[1],
             Line::Resource {
-                label: "machine".into()
+                label: "machine".into(),
+                queued: 1,
             }
         );
         assert_eq!(
