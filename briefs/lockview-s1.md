@@ -104,3 +104,21 @@ step 3 is runs and stays with me.
 - 19:42 Step 1 reviewed: waiters are written only when a `flock -n` fails, with a sweep of stale `<want>.*.waiter`
   files first; the holder is written before the waiter is dropped. The kill -9 case needed a second `--quiet`
   waiter (q2) to exercise the sweep, since the old case's `--build` b2 never waits. lock-test.sh passes (4 s).
+- 19:43 Live run from the worktree's `lock.sh` (script and full output in `/tmp/claude-1000/lockview-s1-live/`,
+  `run.sh`, `run.out`): b1 and b2 `--build sleep 25`, n1 `--need note20 sleep 20` (phone untouched), then q
+  `--quiet sleep 3` and n2 `--need note20 sleep 3`.
+  - Held: `machine.lock.{b1,b2}.holder`, `need-note20.lock.n1.holder`, each 7 lines, line 7 `2026-12-14 19:43:10`.
+  - Waiting: added `machine.gate.q.holder`, `machine.lock.q.waiter`, `need-note20.gate.n2.holder`,
+    `need-note20.lock.n2.waiter` (7 lines, line 7 the time the wait began). So a run next in line has both a gate
+    holder and a waiter; stage 2 should show it once, as a waiter (or "next").
+  - n1 ended: n2's waiter and gate gone, n2 held note20 ("started after waiting 19 s"); q still waiting. After the
+    builds ended q ran (waited 24 s); at the end none of my records were left.
+  - Other sessions' builds (media and this repo, from `main`'s `lock.sh`) appeared meanwhile with 6-line holders,
+    and their runs that queued wrote no waiters: **stage 2 must accept 6-line holders** until every copy is
+    redeployed (told to the lead).
+  - `show_holders`' "held by" (q, n2) and "next:" (b2 briefly behind b1's gate) lines printed as before.
+  - Found: a `--need`-only run's command line began with `''` (`'' --need=note20 sleep 20`), from quoting an empty
+    `${mode:+--$mode}`; fixed in lock.sh with a test, since the hub shows this line.
+  - `workflow-checkin`: no lock lines at these ages; with a 7-line `--build` record aged 35 min in a temp runtime dir
+    it printed `lock: held 35 min by repo (worktree w), session "a session", pid …: --build cargo build`. No change
+    needed in checkin.sh.
