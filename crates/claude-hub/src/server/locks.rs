@@ -1,0 +1,651 @@
+//! `workflow-lock`'s and `workflow-land`'s records on this machine, read for clients: who holds and
+//! waits for the machine and the `need-<name>` locks, and which landings run. The files are in a
+//! runtime directory, each written by rename; a record whose process is gone is ignored, never
+//! deleted.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
+
+use super::now_ms;
+use crate::protocol::{LandingRun, LockResource, LockRun, LocksInfo};
+
+#[derive(Debug, Clone)]
+pub struct LocksConfig {
+    /// The records' directory; none: locks are off.
+    pub dir: Option<PathBuf>,
+    /// Claude's `sessions` directory, whose `<pid>.json` files name a process's session.
+    pub sessions_dir: Option<PathBuf>,
+    /// Read again at least this often: a process dying changes nothing in the directory.
+    pub tick: Duration,
+    /// After a change, wait until the directory has been quiet this long...
+    pub quiet: Duration,
+    /// ...but no longer than this after the first change.
+    pub max_wait: Duration,
+}
+
+impl Default for LocksConfig {
+    fn default() -> LocksConfig {
+        LocksConfig {
+            dir: None,
+            sessions_dir: None,
+            tick: Duration::from_secs(2),
+            quiet: Duration::from_millis(100),
+            max_wait: Duration::from_millis(500),
+        }
+    }
+}
+
+/// `$XDG_RUNTIME_DIR/workflow-locks`, else `/run/user/<uid>/workflow-locks`.
+pub fn default_dir() -> PathBuf {
+    match std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        Some(runtime) => PathBuf::from(runtime).join("workflow-locks"),
+        None => {
+            let uid = std::fs::metadata("/proc/self").map_or(0, |m| m.uid());
+            PathBuf::from(format!("/run/user/{uid}/workflow-locks"))
+        }
+    }
+}
+
+/// `$CLAUDE_CONFIG_DIR/sessions`, else `$HOME/.claude/sessions`.
+pub fn default_sessions_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir).join("sessions"));
+    }
+    let home = std::env::var_os("HOME").filter(|v| !v.is_empty())?;
+    Some(PathBuf::from(home).join(".claude/sessions"))
+}
+
+/// The hub's live sessions, to link a record to one.
+#[derive(Debug, Clone, Default)]
+pub struct Known {
+    pub ids: HashSet<String>,
+    /// A live session's `info.name` to the ids that carry it.
+    pub names: HashMap<String, Vec<String>>,
+}
+
+/// The fields of `/proc/<pid>/stat` after the command name, starting with the state (field 0).
+fn stat_fields(pid: u32) -> Option<Vec<String>> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, rest) = stat.rsplit_once(") ")?;
+    Some(rest.split_whitespace().map(str::to_string).collect())
+}
+
+/// The process's start time in clock ticks since boot, as `lock.sh` records it.
+pub fn start_ticks(pid: u32) -> Option<String> {
+    stat_fields(pid)?.get(19).cloned()
+}
+
+pub fn parent(pid: u32) -> Option<u32> {
+    stat_fields(pid)?.get(1)?.parse().ok()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Holder,
+    Waiter,
+    GateWaiter,
+    Landing,
+}
+
+struct Record {
+    resource: Option<String>,
+    kind: Kind,
+    run: LockRun,
+    branch: String,
+    step: String,
+}
+
+fn parse_local_ms(text: &str) -> Option<u64> {
+    let civil = DateTime::strptime("%Y-%m-%d %H:%M:%S", text.trim()).ok()?;
+    let zoned = civil.to_zoned(TimeZone::system()).ok()?;
+    u64::try_from(zoned.timestamp().as_millisecond()).ok()
+}
+
+fn mtime_ms(path: &Path) -> u64 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or_else(now_ms, |d| d.as_millis() as u64)
+}
+
+/// The resource and kind a record's file name stands for, with its pid.
+fn classify(name: &str) -> Option<(Option<String>, Kind, u32)> {
+    if name.starts_with('.') {
+        return None;
+    }
+    if let Some(rest) = name.strip_prefix("land.") {
+        let pid = rest.strip_suffix(".run")?.parse().ok()?;
+        return Some((None, Kind::Landing, pid));
+    }
+    let (is_holder, stem) = match name.strip_suffix(".holder") {
+        Some(s) => (true, s),
+        None => (false, name.strip_suffix(".waiter")?),
+    };
+    let (base, pid) = stem.rsplit_once('.')?;
+    let pid: u32 = pid.parse().ok()?;
+    let need = |x: &str| format!("need-{x}");
+    if let Some(x) = base.strip_suffix(".lock") {
+        let resource = if x == "machine" {
+            x.to_string()
+        } else {
+            need(x.strip_prefix("need-")?)
+        };
+        let kind = if is_holder {
+            Kind::Holder
+        } else {
+            Kind::Waiter
+        };
+        return Some((Some(resource), kind, pid));
+    }
+    if !is_holder {
+        return None;
+    }
+    let resource = if base == "machine.gate" {
+        "machine".to_string()
+    } else {
+        let x = base
+            .strip_suffix(".gate")
+            .or_else(|| base.strip_suffix(".first"))?;
+        need(x.strip_prefix("need-")?)
+    };
+    Some((Some(resource), Kind::GateWaiter, pid))
+}
+
+fn command_of(line: &str) -> String {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    // An old `--need`-only run writes an empty first word (`''`).
+    let skip = words.iter().take_while(|w| **w == "''").count();
+    words[skip..].join(" ")
+}
+
+fn mode_of(command: &str) -> Option<String> {
+    command
+        .split_whitespace()
+        .take_while(|w| w.starts_with("--"))
+        .find_map(|w| match w {
+            "--build" => Some("build".to_string()),
+            "--quiet" => Some("quiet".to_string()),
+            "--load" => Some("load".to_string()),
+            _ => None,
+        })
+}
+
+fn read_record(path: &Path, name: &str) -> Option<Record> {
+    let (resource, kind, file_pid) = classify(name)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() < 6 {
+        return None;
+    }
+    let pid: u32 = lines[0].trim().parse().ok()?;
+    if pid != file_pid || start_ticks(pid)? != lines[1].trim() {
+        return None;
+    }
+    let since_ms = match lines.get(6).and_then(|l| parse_local_ms(l)) {
+        Some(ms) => ms,
+        None if kind == Kind::Waiter => parse_local_ms(lines[4]).unwrap_or_else(|| mtime_ms(path)),
+        None => mtime_ms(path),
+    };
+    let command = command_of(lines[5]);
+    let mode = resource
+        .as_deref()
+        .filter(|r| *r == "machine")
+        .and_then(|_| mode_of(&command));
+    Some(Record {
+        resource,
+        kind,
+        run: LockRun {
+            pid,
+            repo: lines[2].trim().to_string(),
+            session: lines[3].trim().to_string(),
+            session_id: None,
+            command,
+            since_ms,
+            mode,
+        },
+        branch: lines.get(7).map_or("", |l| l.trim()).to_string(),
+        step: lines.get(8).map_or("", |l| l.trim()).to_string(),
+    })
+}
+
+/// A claude session's file for the process: `Some(None)` when it has no readable id.
+fn session_id_of(sessions_dir: &Path, pid: u32) -> Option<Option<String>> {
+    let text = std::fs::read_to_string(sessions_dir.join(format!("{pid}.json"))).ok()?;
+    let id = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|v| v["sessionId"].as_str().map(str::to_string));
+    Some(id)
+}
+
+/// The hub session a record belongs to: by the nearest process above it that is a claude
+/// session, else by the record's session text as an id, else as a name only one session has.
+fn link(pid: u32, session: &str, sessions_dir: Option<&Path>, known: &Known) -> Option<String> {
+    if let Some(dir) = sessions_dir {
+        let mut at = pid;
+        for _ in 0..64 {
+            if at <= 1 {
+                break;
+            }
+            if let Some(id) = session_id_of(dir, at) {
+                if let Some(id) = id.filter(|id| known.ids.contains(id)) {
+                    return Some(id);
+                }
+                break;
+            }
+            match parent(at) {
+                Some(p) => at = p,
+                None => break,
+            }
+        }
+    }
+    if known.ids.contains(session) {
+        return Some(session.to_string());
+    }
+    match known.names.get(session).map(Vec::as_slice) {
+        Some([only]) => Some(only.clone()),
+        _ => None,
+    }
+}
+
+type Waiting = BTreeMap<u32, (Kind, LockRun)>;
+
+/// Reads the directory; blocks.
+pub fn load(dir: &Path, machine: &str, sessions_dir: Option<&Path>, known: &Known) -> LocksInfo {
+    let mut records = Vec::new();
+    let mut found: BTreeSet<String> = BTreeSet::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let file = entry.file_name();
+            let Some(name) = file.to_str() else { continue };
+            if name.starts_with('.') {
+                continue;
+            }
+            if let Some(x) = name
+                .strip_suffix(".lock")
+                .and_then(|n| n.strip_prefix("need-"))
+            {
+                found.insert(format!("need-{x}"));
+            }
+            if let Some(mut record) = read_record(&entry.path(), name) {
+                record.run.session_id =
+                    link(record.run.pid, &record.run.session, sessions_dir, known);
+                if let Some(r) = &record.resource {
+                    found.insert(r.clone());
+                }
+                records.push(record);
+            }
+        }
+    }
+    found.remove("machine");
+    let mut names = vec!["machine".to_string()];
+    names.extend(found);
+
+    let mut holding: HashMap<String, Vec<LockRun>> = HashMap::new();
+    let mut waiting: HashMap<String, Waiting> = HashMap::new();
+    let mut landings = Vec::new();
+    for record in records {
+        let Record {
+            resource,
+            kind,
+            run,
+            branch,
+            step,
+        } = record;
+        match (kind, resource) {
+            (Kind::Landing, _) => landings.push(LandingRun {
+                pid: run.pid,
+                repo: run.repo,
+                session: run.session,
+                session_id: run.session_id,
+                command: run.command,
+                since_ms: run.since_ms,
+                branch,
+                step,
+            }),
+            (Kind::Holder, Some(r)) => holding.entry(r).or_default().push(run),
+            (kind, Some(r)) => {
+                let waiters = waiting.entry(r).or_default();
+                // A `.waiter` wins over a gate's record of the same pid.
+                if kind == Kind::Waiter || !waiters.contains_key(&run.pid) {
+                    waiters.insert(run.pid, (kind, run));
+                }
+            }
+            (_, None) => {}
+        }
+    }
+    landings.sort_by_key(|l| (l.since_ms, l.pid));
+    let resources = names
+        .into_iter()
+        .map(|name| {
+            let mut holders = holding.remove(&name).unwrap_or_default();
+            let held: HashSet<u32> = holders.iter().map(|h| h.pid).collect();
+            let mut waiters: Vec<LockRun> = waiting
+                .remove(&name)
+                .unwrap_or_default()
+                .into_values()
+                .map(|(_, run)| run)
+                .filter(|run| !held.contains(&run.pid))
+                .collect();
+            holders.sort_by_key(|r| (r.since_ms, r.pid));
+            waiters.sort_by_key(|r| (r.since_ms, r.pid));
+            LockResource {
+                name,
+                holders,
+                waiters,
+            }
+        })
+        .collect();
+    LocksInfo {
+        machine: machine.to_string(),
+        resources,
+        landings,
+        updated_ms: now_ms(),
+    }
+}
+
+/// Whether two readings say the same, leaving out when they were read.
+pub fn same(a: &LocksInfo, b: &LocksInfo) -> bool {
+    a.machine == b.machine && a.resources == b.resources && a.landings == b.landings
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::{Child, Command, Stdio};
+
+    use super::*;
+
+    /// Live pids for records; killed when it drops, even after a failed assertion.
+    struct Children(Vec<Child>);
+
+    impl Children {
+        fn spawn(&mut self) -> u32 {
+            let child = Command::new("sleep")
+                .arg("60")
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            let pid = child.id();
+            self.0.push(child);
+            pid
+        }
+
+        fn kill(&mut self, pid: u32) {
+            let child = self.0.iter_mut().find(|c| c.id() == pid).unwrap();
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+    }
+
+    impl Drop for Children {
+        fn drop(&mut self) {
+            for child in &mut self.0 {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    fn write(dir: &Path, name: &str, lines: &[&str]) {
+        let tmp = dir.join(format!(".{name}.tmp"));
+        std::fs::write(&tmp, lines.join("\n") + "\n").unwrap();
+        std::fs::rename(&tmp, dir.join(name)).unwrap();
+    }
+
+    fn record(dir: &Path, name: &str, pid: u32, session: &str, command: &str, since: Option<&str>) {
+        let ticks = start_ticks(pid).unwrap();
+        let pid = pid.to_string();
+        let mut lines = vec![
+            pid.as_str(),
+            ticks.as_str(),
+            "claude",
+            session,
+            "2026-12-14 10:00:00",
+            command,
+        ];
+        lines.extend(since);
+        write(dir, name, &lines);
+    }
+
+    fn read(dir: &Path) -> LocksInfo {
+        load(dir, "m", None, &Known::default())
+    }
+
+    fn resource<'a>(info: &'a LocksInfo, name: &str) -> &'a LockResource {
+        info.resources.iter().find(|r| r.name == name).unwrap()
+    }
+
+    fn pids(runs: &[LockRun]) -> Vec<u32> {
+        runs.iter().map(|r| r.pid).collect()
+    }
+
+    #[test]
+    fn holders_with_six_and_seven_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut kids = Children(vec![]);
+        let (a, b) = (kids.spawn(), kids.spawn());
+        let d = dir.path();
+        record(
+            d,
+            &format!("machine.lock.{a}.holder"),
+            a,
+            "w1",
+            "--build cargo test",
+            None,
+        );
+        record(
+            d,
+            &format!("machine.lock.{b}.holder"),
+            b,
+            "w2",
+            "--quiet sleep 3",
+            Some("2026-12-14 11:30:00"),
+        );
+        let info = read(d);
+        assert_eq!(info.machine, "m");
+        let machine = resource(&info, "machine");
+        assert_eq!(machine.holders.len(), 2);
+        let six = machine.holders.iter().find(|h| h.pid == a).unwrap();
+        assert_eq!(six.mode.as_deref(), Some("build"));
+        assert_eq!(six.command, "--build cargo test");
+        assert_eq!(six.session, "w1");
+        assert!(
+            six.since_ms.abs_diff(now_ms()) < 60_000,
+            "six lines: the mtime"
+        );
+        let seven = machine.holders.iter().find(|h| h.pid == b).unwrap();
+        assert_eq!(seven.mode.as_deref(), Some("quiet"));
+        assert_eq!(
+            seven.since_ms,
+            parse_local_ms("2026-12-14 11:30:00").unwrap()
+        );
+    }
+
+    #[test]
+    fn a_need_lock_has_no_mode_and_old_empty_words_are_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut kids = Children(vec![]);
+        let a = kids.spawn();
+        std::fs::write(dir.path().join("need-note20.lock"), "").unwrap();
+        record(
+            dir.path(),
+            &format!("need-note20.lock.{a}.holder"),
+            a,
+            "w1",
+            "'' '' --need note20 adb",
+            None,
+        );
+        let info = read(dir.path());
+        assert_eq!(info.resources[0].name, "machine");
+        let need = resource(&info, "need-note20");
+        assert_eq!(need.holders[0].command, "--need note20 adb");
+        assert_eq!(need.holders[0].mode, None);
+    }
+
+    #[test]
+    fn gates_and_waiters() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut kids = Children(vec![]);
+        let (a, b, c) = (kids.spawn(), kids.spawn(), kids.spawn());
+        let d = dir.path();
+        let t = |name: String, pid, time| record(d, &name, pid, "s", "--build x", Some(time));
+        t(format!("machine.lock.{a}.holder"), a, "2026-12-14 10:00:00");
+        // a holds the lock, so its gate record doesn't make it a waiter.
+        t(format!("machine.gate.{a}.holder"), a, "2026-12-14 10:00:00");
+        // b holds the gate and has a .waiter too: listed once, with the .waiter's time.
+        t(format!("machine.gate.{b}.holder"), b, "2026-12-14 10:05:00");
+        t(format!("machine.lock.{b}.waiter"), b, "2026-12-14 10:02:00");
+        t(format!("need-x.first.{c}.holder"), c, "2026-12-14 09:00:00");
+        t(format!("need-x.gate.{b}.holder"), b, "2026-12-14 08:00:00");
+        let info = read(d);
+        let machine = resource(&info, "machine");
+        assert_eq!(pids(&machine.holders), [a]);
+        assert_eq!(pids(&machine.waiters), [b]);
+        assert_eq!(
+            machine.waiters[0].since_ms,
+            parse_local_ms("2026-12-14 10:02:00").unwrap()
+        );
+        let need = resource(&info, "need-x");
+        assert!(need.holders.is_empty());
+        assert_eq!(pids(&need.waiters), [b, c], "sorted by when they started");
+    }
+
+    #[test]
+    fn stale_records_dotfiles_and_missing_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut kids = Children(vec![]);
+        let (a, b) = (kids.spawn(), kids.spawn());
+        let d = dir.path();
+        record(
+            d,
+            &format!("machine.lock.{a}.holder"),
+            a,
+            "a",
+            "--build x",
+            None,
+        );
+        record(
+            d,
+            &format!("machine.lock.{b}.holder"),
+            b,
+            "b",
+            "--build x",
+            None,
+        );
+        let own = std::process::id();
+        write(
+            d,
+            &format!("machine.lock.{own}.holder"),
+            &[&own.to_string(), "1", "r", "s", "2026-12-14 10:00:00", "x"],
+        );
+        record(
+            d,
+            &format!(".machine.lock.{own}.holder"),
+            own,
+            "s",
+            "x",
+            None,
+        );
+        record(d, "unrelated.txt", own, "s", "x", None);
+        kids.kill(b);
+        let info = read(d);
+        assert_eq!(pids(&resource(&info, "machine").holders), [a]);
+        assert!(
+            d.join(format!("machine.lock.{b}.holder")).exists(),
+            "never deleted"
+        );
+
+        let gone = read(&d.join("missing"));
+        assert_eq!(gone.resources.len(), 1);
+        assert!(gone.resources[0].holders.is_empty() && gone.landings.is_empty());
+    }
+
+    #[test]
+    fn landings() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = std::process::id();
+        let pid = own.to_string();
+        let ticks = start_ticks(own).unwrap();
+        write(
+            dir.path(),
+            &format!("land.{own}.run"),
+            &[
+                &pid,
+                &ticks,
+                "claude",
+                "w",
+                "2026-12-14 10:00:00",
+                "workflow-land b",
+                "2026-12-14 10:01:00",
+                "b",
+                "checking",
+            ],
+        );
+        let info = read(dir.path());
+        let l = &info.landings[0];
+        assert_eq!((l.branch.as_str(), l.step.as_str()), ("b", "checking"));
+        assert_eq!(l.since_ms, parse_local_ms("2026-12-14 10:01:00").unwrap());
+        assert_eq!(l.repo, "claude");
+    }
+
+    #[test]
+    fn sessions_link_by_ancestry_id_and_unique_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = tempfile::tempdir().unwrap();
+        let mut kids = Children(vec![]);
+        let a = kids.spawn();
+        let own = std::process::id();
+        std::fs::write(
+            sessions.path().join(format!("{own}.json")),
+            r#"{"sessionId":"sid-1"}"#,
+        )
+        .unwrap();
+        let d = dir.path();
+        let known = Known {
+            ids: HashSet::from(["sid-1".to_string(), "sid-2".to_string()]),
+            names: HashMap::from([
+                ("alone".to_string(), vec!["sid-3".to_string()]),
+                (
+                    "twin".to_string(),
+                    vec!["sid-4".to_string(), "sid-5".to_string()],
+                ),
+            ]),
+        };
+        let linked = |session: &str, sessions_dir: Option<&Path>| {
+            record(
+                d,
+                &format!("machine.lock.{a}.holder"),
+                a,
+                session,
+                "--build x",
+                None,
+            );
+            load(d, "m", sessions_dir, &known).resources[0].holders[0]
+                .session_id
+                .clone()
+        };
+        let by_ancestry = Some("sid-1".to_string());
+        assert_eq!(linked("none", Some(sessions.path())), by_ancestry);
+        assert_eq!(linked("none", None), None);
+        assert_eq!(linked("sid-2", None), Some("sid-2".to_string()));
+        assert_eq!(linked("sid-2", Some(sessions.path())), by_ancestry);
+        assert_eq!(linked("alone", None), Some("sid-3".to_string()));
+        assert_eq!(linked("twin", None), None);
+    }
+
+    #[test]
+    fn same_ignores_when_it_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = read(dir.path());
+        let mut b = a.clone();
+        b.updated_ms += 5;
+        assert!(same(&a, &b));
+        b.machine = "other".into();
+        assert!(!same(&a, &b));
+    }
+}

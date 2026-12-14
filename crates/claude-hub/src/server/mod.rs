@@ -33,6 +33,7 @@ mod exit;
 pub mod folders;
 pub mod git;
 pub mod images;
+pub mod locks;
 pub mod projects;
 pub mod queue;
 mod spend;
