@@ -49,9 +49,8 @@ Run `/install-workflow` in the repo; it does the steps below and asks for what i
 4. Keep `workflow-lock` and the run-queue section of `AGENTS.md` only if the repo has a resource two sessions
    can't use at once. `tools/seed-build.sh` only pays when a full build is slow or large and the file system
    supports reflinks (Btrfs, XFS).
-5. Set `BASH_MAX_TIMEOUT_MS=2700000` and `BASH_DEFAULT_TIMEOUT_MS=120000` in the `env` block of user or project
-   `settings.json`: the template has agents wait for runs in one call of up to 45 minutes. Also set
-   `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` in the user's `settings.json` (a project file may not be read for it), so
+5. Set `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` in the `env` block of the user's `settings.json` (a project file
+   may not be read for it), so
    the coders, readers and explorers that workers start can't start agents of their own.
 6. Add `.claude/worktrees/` to `.gitignore`.
 7. Write `scripts/check` from the commands in the table, shaped like this repo's (and ky-legal's), and `scripts/up` where a

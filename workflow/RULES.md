@@ -172,9 +172,8 @@ reports. It doesn't start an investigator or another worker; the lead decides wh
 
 ## Settings the workflow assumes
 
-The Bash tool's limits are raised: `BASH_MAX_TIMEOUT_MS=2700000` (45 minutes) and
-`BASH_DEFAULT_TIMEOUT_MS=120000`, in the `env` block of the user's `~/.claude/settings.json`. In a subagent a
-command still goes to the background after 3 minutes, whatever its timeout; in the lead's session it runs in
-the foreground up to its timeout (both checked 2026-12-07, Claude Code 2.1.332). The waiting rule above is
-written for that. `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` (same block) keeps agents that workers start from
-starting more.
+The Bash tool keeps Claude Code's default limits (2 minutes by default, 10 at most). In a subagent a command
+goes to the background after 3 minutes, whatever its timeout; in the lead's session it runs in the foreground
+up to its timeout (both checked 2026-12-07, Claude Code 2.1.332). The waiting rule above is written for that.
+`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2`, in the `env` block of the user's `~/.claude/settings.json`, keeps
+agents that workers start from starting more.
