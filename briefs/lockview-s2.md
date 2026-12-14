@@ -71,12 +71,13 @@ Spec (19:42). Paths under `crates/claude-hub/` unless said otherwise.
      `.` (temp files) and any other name. Times: parse local with jiff (`civil::DateTime::strptime` then
      `TimeZone::system()`), to ms; unparsable: the file's mtime.
    - Names: `<lock>.<pid>.holder` with `<lock>` `machine.lock` or `need-<x>.lock`: holder of `machine` /
-     `need-<x>`, since line 7 else line 5. `machine.gate`, `need-<x>.gate`, `need-<x>.first` `.holder`: a waiter of
-     that resource, since line 7 else 5. `<lock>.<pid>.waiter` (`<lock>` as for holders): a waiter, since line 7
+     `need-<x>`, since line 7 else the file's mtime. `machine.gate`, `need-<x>.gate`, `need-<x>.first` `.holder`: a waiter of
+     that resource, since line 7 else the file's mtime. `<lock>.<pid>.waiter` (`<lock>` as for holders): a waiter, since line 7
      else 5; wins over a gate record of the same pid. A pid that holds a resource isn't also its waiter (lock.sh
-     writes the lock's record before removing the gate's). `land.<pid>.run`: a landing, since line 7 else 5, branch
+     writes the lock's record before removing the gate's). `land.<pid>.run`: a landing, since line 7 else the file's mtime, branch
      line 8, step line 9 (missing: empty).
-   - `command`: line 6 with trailing whitespace trimmed. `mode` for machine entries: the first of `--build`,
+   - `command`: line 6 with trailing whitespace trimmed and leading `''` words dropped (an old `--need`-only run
+     writes an empty first word). `mode` for machine entries: the first of `--build`,
      `--quiet`, `--load` among the command's leading `--` words.
    - Resources: `machine` always first, then every `need-<x>` with a `.lock` file in the dir or a record, by name.
      Holders and waiters sorted by `(since_ms, pid)`; landings likewise. A missing dir: `machine` with no entries.
@@ -86,6 +87,8 @@ Spec (19:42). Paths under `crates/claude-hub/` unless said otherwise.
      way. (b) else line 4 itself in `ids`. (c) else line 4 equals the name of exactly one live session.
    - `pub fn load(dir: &Path, machine: &str, sessions_dir: Option<&Path>, known: &Known) -> LocksInfo` (blocking)
      and `pub fn same(a, b) -> bool` ignoring `updated_ms`.
+   (19:50, from stage 1: running copies of the old `lock.sh` write 6-line records, whose line 5 is the process
+   start, so the mtime is nearer the take; the next in line has both the gate's `.holder` and a `.waiter`.)
    Unit tests with a temp dir, live pids from spawned `sleep 60` children (killed at the end) and the test's own
    pid, records written by rename: 6- and 7-line holders and their `since`; mode; a gate holder as waiter, with a
    `.waiter` for the same pid listed once, and a pid holding the lock not listed as its waiter; waiters sorted; a
