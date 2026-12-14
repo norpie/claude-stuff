@@ -7,7 +7,8 @@ variant, add the minimal no-op arm there and say so.
 
 ## Where it stands
 
-19:42 Spec written (Steps); a coder builds steps 1-4.
+Done (19:55): steps 1-5 built and committed on `worktree-lockview-s2`; see Findings. Open: one flaky TUI test seen
+once in the workspace run (Findings).
 
 ## The symptom
 
@@ -121,3 +122,29 @@ Who builds: steps 1-4 go to one `coder`, resumed step by step (they write code);
 stay with me.
 
 ## Findings
+
+- **Sent like `Usage`**, not in the snapshot: after the login's `Usage` and on every change, through a
+  `watch::Sender<Option<LocksInfo>>` (`None`: off, nothing sent). Feature `locks` in `HubInfo.features` when on.
+  `claude-hub serve` reads `$XDG_RUNTIME_DIR/workflow-locks` by default (`locks_dir` in `config.toml` overrides);
+  test hubs (`serve_with_projects`, `Options.locks` default) read none, so existing tests see no `Locks`.
+- **Older clients**: `claude_hub::client` parses each frame with `if let Ok(..)` (`client.rs` 311, 607), so an
+  app or TUI built before this drops `{"type":"locks"}` silently. No client crate needed a new arm (the TUI's match
+  falls to `other =>`, the app's uses `if let`).
+- **Records, as stage 1's worker asked (19:50)**: `since` is line 7, else the file's mtime (an old `lock.sh`'s line 5
+  is the process start); `.waiter` wins over the gate's `.holder` for the same pid; a pid holding the lock isn't
+  also its waiter (lock.sh writes the lock's record before removing the gate's); leading `''` words dropped from the
+  command. `machine.first` doesn't exist and is ignored. A record whose line 1 differs from the file name's pid is
+  dropped. Files are never deleted by the hub.
+- **Session link**: the nearest ancestor of the record's pid (itself first) with `~/.claude/sessions/<pid>.json`
+  gives `sessionId`, linked when the hub knows it; else line 4 as an id; else line 4 as the name of exactly one
+  live session. Links follow new sessions within the 2 s tick.
+- **Timing**: debounce 100 ms quiet / 500 ms max, so a record change reaches clients in about 0.1-0.5 s; a killed
+  pid (no change in the dir) is dropped at the next 2 s tick.
+- **Tests**: 7 unit tests in `server/locks.rs`, `the_locks_dir_defaults_and_expands_home` in `config.rs`, and
+  `locks_reach_clients_on_login_and_on_each_change_of_the_records` in `tests/serve.rs` (login, holder under 1 s,
+  waiter then holder, killed holder dropped with its file left, landing `rebasing` -> `checking`, a session link,
+  1 s with no `Locks` when nothing changed). Lint clean. Workspace tests: run 1, 1433 passed, 1 failed:
+  `claude-tui::starts the_start_modal_is_the_screen_less_four_when_that_is_narrower_than_76` took 30.3 s (alone:
+  0.5 s); run 2, all 1434 passed, with the TUI look tests slow (over 30 s). The only TUI change here is
+  `locks: Default::default()` in `tests/common/mod.rs`, so it looks like load, but nobody has looked into it.
+

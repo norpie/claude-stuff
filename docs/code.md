@@ -169,6 +169,14 @@
   - `src/server/usage.rs`: the `claude-usage` daemon's figures for clients: `UsageConfig`, `load`
     (`claude_usage::view::load` into JSON, or `no_daemon`/`read_failed`), `run` (watches the dir for
     `state.json`, and its parent while it's missing; debounced, plus a 60 s tick; sends only a changed reading).
+  - `src/server/locks.rs`: `workflow-lock`'s and `workflow-land`'s records in `$XDG_RUNTIME_DIR/workflow-locks`
+    (`LocksConfig`, `default_dir`; key `locks_dir`) as `ServerMsg::Locks(LocksInfo)`: `LockResource`s (`machine` first,
+    then each `need-<x>`) with holders and waiters (`LockRun`; a gate's or `.first`'s holder and a `.waiter` are
+    waiters, listed once per pid, not while the pid holds the lock), and `LandingRun`s (`land.<pid>.run`). A record
+    whose pid's start ticks don't match is ignored, never deleted; `since_ms` is line 7, else the file's mtime.
+    `session_id` from the nearest ancestor with a `~/.claude/sessions/<pid>.json` whose `sessionId` the hub knows,
+    else line 4 as an id or a unique live name. `run`: watched dir (its parent while missing), debounced, 2 s tick,
+    sends only a change; after the login's `Usage`. Feature `locks`; off in test hubs unless `Options.locks` is set.
   - `src/server/spend.rs`: every 10 s (`UsageConfig.spend_every`) each session's and agent's spend from its
     transcripts (`Spender`), sent through `State::set_spend` (`spend_targets` lists the files);
     `protocol.rs` `Spend`, `ScopedSpend`, `SpendInfo` (`own`, `total` with everything under it),
@@ -197,7 +205,7 @@
   - `src/server/devices.rs`: devices, pairing codes and token rotation; `clients.json`.
   - `src/server/tls.rs`: the hub's certificate, key and id in the state dir.
   - `src/server/addresses.rs`: configured or detected addresses (LAN, then Tailscale).
-  - `src/server/config.rs`: `config.toml` (also the start keys, `FileConfig::start_config`, and `auto_trust`, `usage_dir`, `usage_windows`), state dir
+  - `src/server/config.rs`: `config.toml` (also the start keys, `FileConfig::start_config`, and `auto_trust`, `usage_dir`, `usage_windows`, `locks_dir`), state dir
     defaults, atomic writes. `serve_with(Config, Options)` in `server/mod.rs` takes the start options.
   - `src/history.rs`: `result_images` (a result's images counted, not carried); `tool_image` (a call's image
     from the transcript, read backwards: the result's, or a `SendUserFile` file from disk, sniffed, 10 MB cap).
