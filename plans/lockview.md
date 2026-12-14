@@ -86,3 +86,7 @@ waits behind them, and which landings are running.
   on change (0.1–0.5 s), feature `locks`, the session found up the record's process tree. Older clients drop the
   message. 1434 tests. Seen once in a full run: `claude-tui::starts the_start_modal_is_the_screen_less_four...` failed
   after 30 s under load, passing alone and in two other runs (to `timing-tests`). Stages 3 and 4 to workers.
+- 2026-12-14 20:14 The tui package build failed on `the_start_modal_is_the_screen_less_four...`: with one root the
+  modal skips "pick a folder root" and opens on the folders, so the test passed only when it caught that step in
+  passing. It waits for the folders now (ae6602c). The hub, workflow and tui packages build from `main`; the deploy
+  is posted.
