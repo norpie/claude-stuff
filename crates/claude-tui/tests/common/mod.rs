@@ -673,3 +673,126 @@ impl TempHub {
         assert_eq!(reply["known"], json!(true));
     }
 }
+
+/// A hub that reads `workflow-lock` records from a temp folder and claude's session files from
+/// another. Returns the hub, the records' folder and the session files' folder.
+pub async fn start_with_locks(machine: &str) -> (TempHub, PathBuf, PathBuf) {
+    use claude_hub::server::locks::LocksConfig;
+    use claude_hub::server::{Options, serve_with};
+
+    let dir = tempfile::tempdir().unwrap();
+    let locks = dir.path().join("locks");
+    let sessions = dir.path().join("sessions");
+    std::fs::create_dir(&locks).unwrap();
+    std::fs::create_dir(&sessions).unwrap();
+    let socket = dir.path().join("mod.sock");
+    let config = Config {
+        socket: socket.clone(),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        machine: machine.into(),
+        poll_hold: Duration::from_millis(200),
+        state_dir: dir.path().join("state"),
+        addresses: vec!["127.0.0.1".into()],
+        pair_ttl: Duration::from_secs(300),
+        refuse_delay: Duration::from_millis(20),
+        first_message_timeout: Duration::from_millis(300),
+    };
+    let handle = serve_with(
+        config,
+        Options {
+            projects_dir: Some(dir.path().join("projects")),
+            start: Default::default(),
+            usage: Default::default(),
+            images_dir: None,
+            locks: LocksConfig {
+                dir: Some(locks.clone()),
+                sessions_dir: Some(sessions.clone()),
+                tick: Duration::from_millis(200),
+                quiet: Duration::from_millis(50),
+                max_wait: Duration::from_millis(300),
+            },
+        },
+    )
+    .await
+    .unwrap();
+    (
+        TempHub {
+            handle,
+            socket,
+            dir: dir.path().to_path_buf(),
+            root: PathBuf::new(),
+            tools: PathBuf::new(),
+            _dir: dir,
+        },
+        locks,
+        sessions,
+    )
+}
+
+/// Child processes that stay alive for a minute, so lock records can name live pids.
+pub struct Sleepers(Vec<std::process::Child>);
+
+impl Sleepers {
+    pub fn new() -> Sleepers {
+        Sleepers(Vec::new())
+    }
+
+    pub fn spawn(&mut self) -> u32 {
+        let child = std::process::Command::new("sleep")
+            .arg("60")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        self.0.push(child);
+        pid
+    }
+}
+
+impl Drop for Sleepers {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// `age_secs` ago, as the records write their start: local time, `%Y-%m-%d %H:%M:%S`.
+pub fn local_ago(age_secs: i64) -> String {
+    jiff::Zoned::now()
+        .checked_sub(jiff::SignedDuration::from_secs(age_secs))
+        .unwrap()
+        .strftime("%Y-%m-%d %H:%M:%S")
+        .to_string()
+}
+
+/// A `workflow-lock` record for a live pid, written by a rename as the script does: its pid, the
+/// process's start ticks, `claude`, `session`, the start time `started`, `command`, then `extra`
+/// lines.
+pub fn write_lock_record(
+    dir: &Path,
+    name: &str,
+    pid: u32,
+    session: &str,
+    started: &str,
+    command: &str,
+    extra: &[&str],
+) {
+    let ticks = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let ticks = ticks
+        .rsplit_once(") ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .nth(19)
+        .unwrap();
+    let mut text = format!("{pid}\n{ticks}\nclaude\n{session}\n{started}\n{command}\n");
+    for line in extra {
+        text.push_str(line);
+        text.push('\n');
+    }
+    let tmp = dir.join(format!(".{name}.tmp"));
+    std::fs::write(&tmp, text).unwrap();
+    std::fs::rename(&tmp, dir.join(name)).unwrap();
+}
