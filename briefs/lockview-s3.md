@@ -7,7 +7,7 @@ keeps the hubs' messages, `src/style.rs` for any new colour, tests), `docs/code.
 
 ## Where it stands
 
-Not started.
+20:02 spec written (Steps); building with a coder from step 1.
 
 ## The symptom
 
@@ -34,6 +34,70 @@ What has to exist: the TUI shows each machine's locks and landings from the hub'
 
 ## Steps
 
-<Written by the worker before any code.>
+Spec (20:02). Paths under `crates/claude-tui/` unless said otherwise. Protocol types are `claude_hub::protocol::{LocksInfo,
+LockResource, LockRun, LandingRun}`.
+
+1. **State and pure text** (`src/sessions.rs`, new `src/locks_ui.rs`, `src/lib.rs`).
+   - `HubSessions.locks: Option<LocksInfo>`; `ServerMsg::Locks(info)` sets it (returns true). `Sessions::locks_view()
+     -> Vec<MachineLocks>`: one per machine, by machine name. `MachineLocks { hub_id, machine, tracked: bool /* the hub's
+     features have "locks" */, connected: bool, info: Option<LocksInfo> }`. Two hubs naming the same machine merge into
+     one: tracked/connected if either is, the `info` with the larger `updated_ms`, the hub id of that one (else the first).
+   - `locks_ui.rs`, pure part, with unit tests:
+     - `limit_ms(run) -> u64`: 30 min when the command's first word is `--build`, else 10 min (`workflow-checkin`'s rule).
+       `long(run, now_ms)`: holders only, `now - since > limit`.
+     - `command_text(cmd)`: the command without its leading lock options (`--build`, `--quiet`, `--load`, `--first`,
+       `--need <x>`, `--`). `resource_label(name)`: `machine` stays, `need-x` -> `x`.
+     - `held_text(since_ms, now_ms)`: `12s`, `12m`, `1h 05m`, past 48 h `3d`.
+     - `Line` enum, what the view lists, from `lines(machines, now_ms) -> Vec<Line>`: per machine, a `Machine { name,
+       note }` heading (note: `not tracked` for an untracked hub, `offline` when not connected, `waiting for the hub`
+       tracked with no info yet, else empty); for each resource with holders or waiters a `Resource { label }` line,
+       then a `Run { state, repo, session, link: Option<(hub_id, session_id)>, command, held, long }` per holder
+       (`state` its mode on `machine`, else `held`), then per waiter (`state` `queued`; never `long`); one
+       `Free { labels }` line for the resources with neither (omitted when none); then, when the machine has landings,
+       a `Landings` heading and a `Landing { repo, branch, step, session, link, held }` each; a `Blank` between
+       machines. `Line::link()` gives the link of a Run or Landing.
+     - `summary(machines, now_ms, room) -> (String, bool /* a long hold */)` for the side line: no tracked machine:
+       `not tracked`; else parts joined by ` · `, dropped from the end until it fits `room` cells: the holder of
+       `machine` (its mode or `held`, then `held_text`; with holders on several machines, `N machines`; none: `N held`
+       counting every resource's holders, or `none held` when there are none), `N wait` when waiters, `N landing(s)`
+       when landings. The flag: any holder is long.
+     - `facts(machines, now_ms) -> Vec<Fact>` for the header: `N held`, `N queued` (when any), `N landing(s)` (when
+       any), `N long` (warning tone, when any); `none held` alone when nothing.
+     - Column cells for a width: `run_cells(line, width) -> Vec<String>` and `landing_cells` cut and padded
+       (`footer.rs`/`ui::cell` measure in cells): run: state 7, repo ~30% of the rest, session ~25%, command the rest,
+       held right-aligned 7 with `!` before it when long; landing: repo, branch, step 16, session, held 7.
+   Check: `cargo nextest run -p claude-tui locks` (unit tests for each function above, incl. the merge in
+   `sessions.rs`), lint.
+2. **The view, the side line, the clock** (`src/locks_ui.rs`, `src/help_ui.rs` (drop `LocksView`), `src/ui.rs`,
+   `src/overlay.rs`, `src/side_ui.rs`, `src/keys.rs` only if needed, `src/style.rs` only for a needed helper).
+   - A `clock: Signal<u64>` (now in ms) made in `ui::root_paged`, set by the existing 1 s ticker; given to `Side` and
+     to the locks screen; only what reads it re-renders each second.
+   - `LocksScreen` (Clone; sessions, the `Session` handle, the `Layers.locks` signal or a way to close the view, the
+     clock), `view()`: `full_header("Locks and landings", facts)`; a tuidom `List` of `lines` (each line a row:
+     machine bold with its note muted; resource label bold indented 2; run/landing rows indented 4 with the cells; the
+     session cell in accent when linked; `long` rows' state and held in `--warning`; `Free` muted `free  a, b`;
+     `Landings` bold indented 2), focused on mount; Enter or a click on a linked row: `session.show(hub, sid, None)`
+     and the locks view closes (home). Empty states (`style::empty`): no tracked hub: `No paired hub reports its
+     locks`; nothing held, queued or landing anywhere: `No locks held and no landings running`. Footer
+     `full_footer(&[("enter", "open session")], true)`. Width from the view's size (as `ui.rs`'s `screen_width`).
+   - The side line: `Locks` bold, then `summary(.., room)` muted, or in `--warning` with the long flag, `K` at the
+     right; room from `INNER`.
+   Check: build, lint, `cargo nextest run -p claude-tui` (existing look/keys tests still pass or are updated where they
+   assert the placeholder).
+3. **Tests on a test hub** (`tests/common/mod.rs`, new `tests/locks.rs`). `common::start_with_locks(machine) ->
+   (TempHub, locks_dir, sessions_dir)` with `LocksConfig` (tick 200 ms, quiet 50 ms, max_wait 300 ms); a record writer
+   and `Sleepers` as in `crates/claude-hub/tests/serve.rs` (3605-3660), the 7th line a local time the test picks
+   (`%Y-%m-%d %H:%M:%S`). Tests: a holder shows in the view and on the side line; a waiter shows as `queued`, then
+   becomes the holder; a hold 12 min old without `--build` is marked (`!`) and one with `--build` isn't; a landing's
+   step changes `rebasing` -> `checking`; a linked session (sessions-dir file for the test's pid, record for a child,
+   hello for that session id) opens with Enter on its row; the empty state; a hub without locks shows `not tracked`
+   on the side line; the held time ticks with no new record (a held `0s`..`2s` changes within 3 s). Renders: one
+   test with a holder, two waiters, a long hold, a free resource and a landing writes the view's screen at 80x30 and
+   160x45 to `$LOCKS_RENDERS/locks-<width>.txt` when set (as `tests/look.rs` 742 does). Check: `cargo nextest run -p
+   claude-tui locks`, lint.
+4. **Renders and notes** (`briefs/lockview-s3-renders/`, `docs/code.md`'s TUI entry, this brief): by me.
+
+Who builds: steps 1-3 go to one `coder`, resumed step by step (they write code across several files); step 4 and the
+review of each step stay with me.
 
 ## Findings
