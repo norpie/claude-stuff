@@ -3600,3 +3600,254 @@ async fn git_requests_read_the_sessions_and_the_agents_own_repo() {
     assert!(refused.commits.is_empty());
     hub.handle.stop().await;
 }
+
+struct Sleepers(Vec<std::process::Child>);
+
+impl Sleepers {
+    fn spawn(&mut self) -> u32 {
+        let child = std::process::Command::new("sleep")
+            .arg("60")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        self.0.push(child);
+        pid
+    }
+
+    fn kill(&mut self, pid: u32) {
+        let child = self.0.iter_mut().find(|c| c.id() == pid).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+}
+
+impl Drop for Sleepers {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// A `workflow-lock` record for a live pid, written by a rename as the script does; `extra` are
+/// the lines after the command.
+fn write_lock_record(
+    dir: &Path,
+    name: &str,
+    pid: u32,
+    session: &str,
+    command: &str,
+    extra: &[&str],
+) {
+    let ticks = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let ticks = ticks
+        .rsplit_once(") ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .nth(19)
+        .unwrap();
+    let mut text = format!("{pid}\n{ticks}\nclaude\n{session}\n2026-12-14 10:00:00\n{command}\n");
+    for line in extra {
+        text.push_str(line);
+        text.push('\n');
+    }
+    let tmp = dir.join(format!(".{name}.tmp"));
+    std::fs::write(&tmp, text).unwrap();
+    std::fs::rename(&tmp, dir.join(name)).unwrap();
+}
+
+/// The first `Locks` that `ok` accepts within `within`; other messages are skipped.
+async fn locks_where(
+    ws: &mut Ws,
+    within: Duration,
+    what: &str,
+    ok: impl Fn(&claude_hub::protocol::LocksInfo) -> bool,
+) -> claude_hub::protocol::LocksInfo {
+    let end = Instant::now() + within;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        let Ok(msg) = tokio::time::timeout(left, next_any(ws)).await else {
+            panic!("no Locks with {what} within {within:?}");
+        };
+        if let ServerMsg::Locks(info) = msg
+            && ok(&info)
+        {
+            return info;
+        }
+    }
+}
+
+fn machine_of(info: &claude_hub::protocol::LocksInfo) -> &claude_hub::protocol::LockResource {
+    info.resources.iter().find(|r| r.name == "machine").unwrap()
+}
+
+#[tokio::test]
+async fn locks_reach_clients_on_login_and_on_each_change_of_the_records() {
+    use claude_hub::server::locks::LocksConfig;
+    use claude_hub::server::{Options, serve_with};
+
+    let dir = tempfile::tempdir().unwrap();
+    let locks = dir.path().join("locks");
+    let sessions = dir.path().join("sessions");
+    std::fs::create_dir(&locks).unwrap();
+    std::fs::create_dir(&sessions).unwrap();
+    let socket = dir.path().join("mod.sock");
+    let state_dir = dir.path().join("state");
+    let handle = serve_with(
+        config(&socket, &state_dir, Duration::from_secs(1)),
+        Options {
+            projects_dir: None,
+            start: Default::default(),
+            images_dir: None,
+            usage: Default::default(),
+            locks: LocksConfig {
+                dir: Some(locks.clone()),
+                sessions_dir: Some(sessions.clone()),
+                tick: Duration::from_millis(200),
+                quiet: Duration::from_millis(50),
+                max_wait: Duration::from_millis(300),
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let hub = Hub {
+        handle,
+        socket,
+        state_dir,
+        _dir: dir,
+    };
+    let mut kids = Sleepers(vec![]);
+    let (a, b, c) = (kids.spawn(), kids.spawn(), kids.spawn());
+    let second = Duration::from_secs(1);
+
+    let mut ws = connect(&hub).await;
+    let first = locks_where(
+        &mut ws,
+        Duration::from_secs(5),
+        "the login's reading",
+        |_| true,
+    )
+    .await;
+    assert_eq!(first.machine, "testbox");
+    assert!(machine_of(&first).holders.is_empty() && first.landings.is_empty());
+
+    // A holder.
+    let started = Instant::now();
+    write_lock_record(
+        &locks,
+        &format!("machine.lock.{a}.holder"),
+        a,
+        "w1",
+        "--build cargo test",
+        &[],
+    );
+    let info = locks_where(&mut ws, second, "the holder", |i| {
+        !machine_of(i).holders.is_empty()
+    })
+    .await;
+    assert!(started.elapsed() < second);
+    let holder = &machine_of(&info).holders[0];
+    assert_eq!((holder.pid, holder.mode.as_deref()), (a, Some("build")));
+    assert_eq!(holder.session, "w1");
+
+    // A waiter, which then takes the lock: its waiter record goes, then the old holder's.
+    write_lock_record(
+        &locks,
+        &format!("machine.lock.{b}.waiter"),
+        b,
+        "w2",
+        "--build y",
+        &["2026-12-14 10:00:05"],
+    );
+    let info = locks_where(&mut ws, second, "the waiter", |i| {
+        !machine_of(i).waiters.is_empty()
+    })
+    .await;
+    assert_eq!(machine_of(&info).waiters[0].pid, b);
+    assert_eq!(machine_of(&info).holders[0].pid, a);
+    write_lock_record(
+        &locks,
+        &format!("machine.lock.{b}.holder"),
+        b,
+        "w2",
+        "--build y",
+        &[],
+    );
+    std::fs::remove_file(locks.join(format!("machine.lock.{b}.waiter"))).unwrap();
+    std::fs::remove_file(locks.join(format!("machine.lock.{a}.holder"))).unwrap();
+    let info = locks_where(&mut ws, second, "the waiter as holder", |i| {
+        let m = machine_of(i);
+        m.waiters.is_empty() && m.holders.len() == 1 && m.holders[0].pid == b
+    })
+    .await;
+    assert!(info.landings.is_empty());
+
+    // A holder whose process is gone is dropped though its file stays.
+    kids.kill(b);
+    locks_where(&mut ws, second * 2, "the dead holder dropped", |i| {
+        machine_of(i).holders.is_empty()
+    })
+    .await;
+    assert!(locks.join(format!("machine.lock.{b}.holder")).exists());
+
+    // A landing changes step.
+    let own = std::process::id();
+    let land = |step: &str| {
+        write_lock_record(
+            &locks,
+            &format!("land.{own}.run"),
+            own,
+            "lead",
+            "workflow-land worktree-x",
+            &["2026-12-14 10:01:00", "worktree-x", step],
+        );
+    };
+    land("rebasing");
+    let info = locks_where(&mut ws, second, "the landing", |i| !i.landings.is_empty()).await;
+    assert_eq!(info.landings[0].step, "rebasing");
+    land("checking");
+    let info = locks_where(&mut ws, second, "the landing's next step", |i| {
+        i.landings.first().is_some_and(|l| l.step == "checking")
+    })
+    .await;
+    assert_eq!(info.landings[0].branch, "worktree-x");
+
+    // A record from a child of the process whose session file names a session the hub knows.
+    let (status, _) = post(&hub.socket, "/mod/hello", hello("sess-link"), true).await;
+    assert_eq!(status, 200);
+    std::fs::write(
+        sessions.join(format!("{own}.json")),
+        r#"{"sessionId":"sess-link"}"#,
+    )
+    .unwrap();
+    write_lock_record(
+        &locks,
+        &format!("machine.lock.{c}.holder"),
+        c,
+        "unrelated",
+        "--quiet sleep 3",
+        &[],
+    );
+    let info = locks_where(&mut ws, second * 2, "the holder linked to a session", |i| {
+        machine_of(i)
+            .holders
+            .first()
+            .is_some_and(|h| h.session_id.as_deref() == Some("sess-link"))
+    })
+    .await;
+    assert_eq!(machine_of(&info).holders[0].mode.as_deref(), Some("quiet"));
+
+    // Nothing changes, so nothing is sent.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    while let Ok(msg) = tokio::time::timeout(Duration::from_millis(1000), next_any(&mut ws)).await {
+        assert!(
+            !matches!(msg, ServerMsg::Locks(_)),
+            "an unchanged reading was sent: {msg:?}"
+        );
+    }
+    hub.handle.stop().await;
+}
