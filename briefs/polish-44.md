@@ -7,7 +7,7 @@ unless a client needs a change it can't get through `crates/claude-hub/src/clien
 
 ## Where it stands
 
-Not started.
+Steps written 20:52; building them (worker on branch `worktree-agent-a2248c932dc91bc0f`).
 
 ## The symptom
 
@@ -42,6 +42,22 @@ After a day of many workers and subagents it reached 17.2 MB, so no client of an
 
 ## Steps
 
-<Written by the worker before any code.>
+1. `crates/claude-hub/src/client.rs`: `connect_one` upgrades with `client_async_with_config`, a
+   `WebSocketConfig` with `max_frame_size` and `max_message_size` of 64 MiB. Check: builds; existing client tests pass.
+2. Probe (not committed; a scratch example under `/tmp`-free `crates/claude-hub/examples/`, deleted after): log in
+   with a copy of `watch.json`, save the snapshot's JSON, and break its size down (sessions live/ended, agents,
+   rows per ring, row bytes, notifications). Check: figures written under Findings.
+3. `crates/claude-hub/src/state.rs`: `snapshot_of` sends each conversation's newest rows only, within a byte
+   budget for the whole snapshot's rows (taken newest first across every conversation, so each keeps a suffix;
+   older rows stay reachable through `ClientMsg::History`). Exact budget picked from step 2's figures. Check: unit
+   test with rows past 16 MiB: the serialized snapshot stays under the cap, each conversation keeps its newest rows.
+4. `crates/claude-hub/src/server/clients.rs`: log the snapshot's size in bytes where it is sent (login and after
+   a lag). Check: builds; seen in the integration test's output or by reading.
+5. `crates/claude-hub/tests/serve.rs`: a hub fed more than 16 MiB of rows still lets a client log in and the
+   snapshot is under the cap. Check: the test passes, and fails with step 3 reverted.
+6. `docs/code.md`, lint, tests, `workflow-land --check`.
+
+Who builds: I do, not a coder. The code is about 60 lines in three files plus two tests, the lead marked it urgent
+(no client can connect until it is deployed), and a coder's worktree would start with a full first build.
 
 ## Findings
