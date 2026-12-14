@@ -6,7 +6,7 @@ tests), `docs/code.md`'s app entry, this brief. Not `crates/claude-hub` or `crat
 
 ## Where it stands
 
-Not started.
+Spec written (20:01), step 1 next. Branch `worktree-lockview-s4`.
 
 ## The symptom
 
@@ -33,6 +33,74 @@ a section that opens the full view, like the `usage-line` button that opens the 
 
 ## Steps
 
-<Written by the worker before any code.>
+Spec (20:01). Paths under `crates/claude-app/`.
+
+1. **Rust side** (new `src/locks.rs`, `src/hubs.rs`, `src/lib.rs` (`pub mod locks;`, the `locks` command and
+   event), `tests/hubs.rs`).
+   - `Hub.locks: Option<LocksInfo>`: the last `ServerMsg::Locks`, set in `apply` next to the `Usage` arm (touch
+     only when it differs, ignoring `updated_ms`), kept while the hub is away.
+   - `locks.rs`, pure: `pub const LONG_MS: u64 = 10 min; pub const LONG_BUILD_MS: u64 = 30 min` (decision 5,
+     `workflow-checkin`'s thresholds). View types, `Serialize`:
+     `LocksView { machines: Vec<MachineLocks> }`;
+     `MachineLocks { hub_id, machine, reachable: bool, updated_ms: Option<u64>, resources: Vec<ResourceView>,
+     landings: Vec<RunView> }` (`updated_ms` None and no resources until the hub's first `Locks`);
+     `ResourceView { name /* as sent */, label /* "machine" stays, "need-note20" -> "note20" */, holders:
+     Vec<RunView>, waiters: Vec<RunView> }`;
+     `RunView { pid, repo, session, session_id: Option<String>, command, since_ms, mode: Option<String>,
+     branch: Option<String>, step: Option<String>, long_at_ms: Option<u64> }`: `long_at_ms` only on holders,
+     `since_ms + LONG_BUILD_MS` when `mode == Some("build")`, else `since_ms + LONG_MS`; `branch`/`step` only on
+     landings. `pub struct HubLocks<'a> { hub_id, machine, reachable, features: &[String], info: Option<&LocksInfo> }`
+     and `pub fn view(list: &[HubLocks]) -> LocksView`: only hubs whose features include `locks` (a hub not yet
+     connected has none, so it isn't listed until its hello); sorted by machine then hub id; resources in the
+     hub's order. Unit tests: the thresholds (build 30, quiet/load/none and a `need-` holder 10, waiters and
+     landings none), the label, the feature filter and the order, a hub with the feature and no reading yet.
+   - `hubs.rs`: `locks_dirty` like `usage_dirty` (`touch_locks`, `take_locks_change`), touched where
+     `touch_usage` is and on every status change (connected, disconnected, refused) and on a new `HubInfo`
+     (features); `pub fn locks(&self) -> LocksView` (reachable: `Status::Connected`).
+   - `lib.rs`: `#[tauri::command] fn locks` and `handle.emit("locks", hubs.locks())` in the loop after usage.
+   - `tests/hubs.rs`: `locks_from_two_hubs_reach_the_view`: hub `alpha` without locks, hub `beta` with
+     `LocksConfig` on a temp dir and a temp sessions dir (tick 200 ms, quiet 50 ms, max_wait 300 ms); both paired.
+     The view lists only `beta`, reachable, `machine` with no holders. A `--build` holder (a `sleep 60` child,
+     records as `crates/claude-hub/tests/serve.rs`'s `write_lock_record`) shows with `long_at_ms = since + 30
+     min`; a `need-note20.lock.<pid>.waiter` shows as `note20`'s waiter; a `land.<pid>.run` (the test's own pid,
+     lines 7-9) with branch and step; a hello posted on `beta`'s mod socket for session `s-link` and a record whose
+     line 4 is `s-link` gets `session_id` `s-link`; `take_locks_change` true after each. `beta` stopped: kept,
+     `reachable` false; removed: `machines` empty. Wait loops with a 10 s limit, as `wait_usage`.
+   Check: lint; `cargo nextest run -p claude-app`.
+2. **The page** (new `ui/locks.js`, `ui/index.html`, `ui/app.js`, `ui/style.css`, new `tests/locks.test.mjs`).
+   - `index.html`: `<button class="card locks-line" id="locks-line" hidden>` right after `#usage-line`; a sheet
+     `<main class="screen sheet" id="locks" hidden>` (titlebar with back, `<h1>Locks</h1>`, `<div id="lk-body">`);
+     `<script src="locks.js" defer>` before `app.js`.
+   - `locks.js`, module `Locks` like `Usage`: `receive(view)`, `routed(hash)` (`#locks` shows the sheet), `tick()`,
+     and for tests the pure `dur(ms)` (`45 s`, `12 min`, `1 h 05 min`), `isLong(run, now)` (`long_at_ms != null
+     && now >= long_at_ms`), `summary(m, now)`. Home: hidden when `machines` is empty; one row per machine:
+     the machine's name (only with more than one machine, or always: your call, consistent), then what holds
+     each resource with a holder (`machine: claude build 12 min`, `note20: tandem 3 min`), `idle` when nothing
+     is held, then `N waiting` (all resources' waiters) and `N landing(s)` when nonzero; a long hold has class
+     `long` (the warn colour) and a `!`-free word `long`; an unreachable machine's row says `offline`. A tap on
+     the line opens `#locks`.
+   - The sheet: one card per machine (name, `offline` when unreachable); per resource its label, holders (repo,
+     session, command, mode tag, duration, `long` mark), then `Waiting (no set order)` and its waiters, or
+     `free` when neither; then `Landings` with repo, branch, step, duration. A session with `session_id` is a
+     button to `Transcript.route({hub_id, session_id})` (pushed, so back returns to the sheet). Durations from
+     `Date.now() - since_ms`; while `#locks` is visible a 1 s interval re-renders the durations, stopped when it
+     isn't; the home line re-renders on the app's 30 s tick. Live: `receive` re-renders whichever is shown.
+   - `app.js`: `Locks.routed(hash)` in `route()`; `listen("locks", ...)` and the first `invoke("locks")` like
+     usage's (`locksHeard`); `Locks.tick()` in the 30 s interval.
+   - `style.css`: the line like `.usage-line`'s card, rows compact; `.long` in the palette's warn/amber.
+   - `tests/locks.test.mjs` (like `agents.test.mjs`): `dur`, `isLong` at the edge, the home row for idle,
+     held with waiters and a landing, a long build, two machines, offline; the sheet lists a waiter under its
+     resource and a link button only with `session_id`.
+   Check: lint; `cargo nextest run -p claude-app`; `node --test crates/claude-app/tests/`; `node --check` on the
+   changed scripts; the APK builds (`nix develop .#android -c claude-app-apk`).
+3. **On the Note20 (me)**: temp hub (own socket, port, state dir, config with `locks_dir` a temp dir),
+   `adb reverse`, app paired by typed payload, through `workflow-lock --need note20` per check. Records written
+   by hand for `sleep` children: home line, the sheet, a change arriving while open, a long hold (a 7th line 31
+   min back), a session link (hello posted for a session, record line 4 its id). Screenshots in
+   `briefs/lockview-s4-shots/`. Clean up: unpair, `adb reverse` removed, hub and sleepers stopped by PID.
+4. **Notes (me)**: `docs/code.md`'s app entry, Findings.
+
+Who builds: steps 1 and 2 go to one `coder`, resumed for step 2 (they write code); steps 3 and 4 and the review
+of each step stay with me.
 
 ## Findings
