@@ -516,7 +516,8 @@ impl Client {
             | ServerMsg::GitCommit(_)
             | ServerMsg::GitStatus(_)
             | ServerMsg::GitDiff(_)
-            | ServerMsg::Usage(_) => {}
+            | ServerMsg::Usage(_)
+            | ServerMsg::Locks(_) => {}
         }
     }
 

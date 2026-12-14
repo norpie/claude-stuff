@@ -172,7 +172,10 @@ async fn connect(hub: &Hub) -> Ws {
 async fn next_msg(ws: &mut Ws) -> ServerMsg {
     loop {
         match next_any(ws).await {
-            ServerMsg::Usage(_) | ServerMsg::Watching { .. } | ServerMsg::Queue(_) => {}
+            ServerMsg::Usage(_)
+            | ServerMsg::Locks(_)
+            | ServerMsg::Watching { .. }
+            | ServerMsg::Queue(_) => {}
             msg => return msg,
         }
     }

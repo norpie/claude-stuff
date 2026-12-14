@@ -977,6 +977,9 @@ pub enum ServerMsg {
     /// The machine's plan usage: after the login's catch-up, to every client when it changes, and
     /// to the sender alone in answer to `ClientMsg::Usage`.
     Usage(UsageInfo),
+    /// The machine's locks and landings: after the login's catch-up and to every client when it
+    /// changes. Only from a hub with feature `locks`.
+    Locks(LocksInfo),
     /// Answers `ClientMsg::Projects`, to the sender alone.
     Projects(ProjectList),
     /// Answers `ClientMsg::ProjectSessions`, to the sender alone.
@@ -1108,6 +1111,55 @@ pub struct UsageInfo {
     pub reason: Option<String>,
     /// When the hub read it.
     pub updated_ms: u64,
+}
+
+/// Who holds and waits for the machine's locks, and the landings running, as the hub read them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LocksInfo {
+    pub machine: String,
+    pub resources: Vec<LockResource>,
+    pub landings: Vec<LandingRun>,
+    /// When the hub read them.
+    pub updated_ms: u64,
+}
+
+/// One lock: `machine` or `need-<name>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LockResource {
+    pub name: String,
+    pub holders: Vec<LockRun>,
+    /// In the order they started waiting, which isn't the order `flock` serves them.
+    pub waiters: Vec<LockRun>,
+}
+
+/// A process holding or waiting for a lock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LockRun {
+    pub pid: u32,
+    pub repo: String,
+    pub session: String,
+    /// The hub's own session this one is, when it can tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub command: String,
+    pub since_ms: u64,
+    /// `build`, `quiet` or `load`; only on the machine's entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+}
+
+/// A `workflow-land` run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LandingRun {
+    pub pid: u32,
+    pub repo: String,
+    pub session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub command: String,
+    pub since_ms: u64,
+    pub branch: String,
+    pub step: String,
 }
 
 /// Where sessions can be started and with what.
@@ -2161,6 +2213,33 @@ mod tests {
                 accepted: false,
                 reason: Some("stale".into()),
             },
+            ServerMsg::Locks(LocksInfo {
+                machine: "m".into(),
+                resources: vec![LockResource {
+                    name: "machine".into(),
+                    holders: vec![LockRun {
+                        pid: 7,
+                        repo: "claude".into(),
+                        session: "w".into(),
+                        session_id: Some("s1".into()),
+                        command: "--build cargo test".into(),
+                        since_ms: 5,
+                        mode: Some("build".into()),
+                    }],
+                    waiters: vec![],
+                }],
+                landings: vec![LandingRun {
+                    pid: 8,
+                    repo: "claude".into(),
+                    session: "w".into(),
+                    session_id: None,
+                    command: "workflow-land b".into(),
+                    since_ms: 6,
+                    branch: "b".into(),
+                    step: "checking".into(),
+                }],
+                updated_ms: 9,
+            }),
         ];
         for msg in msgs {
             let text = serde_json::to_string(&msg).unwrap();

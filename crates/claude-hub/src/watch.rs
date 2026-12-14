@@ -15,10 +15,11 @@ use crate::pairing::Pairing;
 use crate::protocol::{
     Action, Agent, Answers, BackgroundTask, Block, ClientMsg, CommandInfo, CommandStatus, CronJob,
     Event, FolderCreated, FolderListing, GitCommitInfo, GitDiffRef, GitDiffSource, GitDiffText,
-    GitFile, GitLogPage, GitRefKind, GitStatusInfo, HistoryPage, HubInfo, Notification,
-    OpenQuestion, ProjectList, ProjectSessions, PromptImage, Question, QuestionOutcome, QueueItem,
-    QueueKind, QueueMark, ServerMsg, SessionInfo, SessionState, SlashCommandList, SpendInfo,
-    StartInfo, StartOptions, StartStatus, ToolImageRef, UsageInfo, pct, share_pct,
+    GitFile, GitLogPage, GitRefKind, GitStatusInfo, HistoryPage, HubInfo, LockRun, LocksInfo,
+    Notification, OpenQuestion, ProjectList, ProjectSessions, PromptImage, Question,
+    QuestionOutcome, QueueItem, QueueKind, QueueMark, ServerMsg, SessionInfo, SessionState,
+    SlashCommandList, SpendInfo, StartInfo, StartOptions, StartStatus, ToolImageRef, UsageInfo,
+    pct, share_pct,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -668,6 +669,36 @@ fn start_lines(start: &StartInfo, tz: &TimeZone) -> Vec<String> {
     out
 }
 
+/// One line per lock with its holders and waiters, one per landing.
+fn locks_lines(locks: &LocksInfo, tz: &TimeZone) -> Vec<String> {
+    let at = clock(locks.updated_ms, tz, "%H:%M:%S");
+    let runs = |runs: &[LockRun]| {
+        runs.iter()
+            .map(|r| format!("{} {} {}", r.pid, r.session, r.command))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let mut out: Vec<String> = locks
+        .resources
+        .iter()
+        .map(|r| {
+            format!(
+                "{at} lock {}: holders [{}], waiters [{}]",
+                r.name,
+                runs(&r.holders),
+                runs(&r.waiters)
+            )
+        })
+        .collect();
+    out.extend(locks.landings.iter().map(|l| {
+        format!(
+            "{at} landing {} {} {}: {}",
+            l.repo, l.branch, l.step, l.session
+        )
+    }));
+    out
+}
+
 /// Each limit's reading and its forecast at the reset, from the view's JSON.
 fn usage_lines(usage: &UsageInfo, tz: &TimeZone) -> Vec<String> {
     let at = clock(usage.updated_ms, tz, "%H:%M:%S");
@@ -1080,6 +1111,7 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
         ServerMsg::FolderCreated(created) => vec![created_line(created)],
         ServerMsg::Start(start) => start_lines(start, tz),
         ServerMsg::Usage(usage) => usage_lines(usage, tz),
+        ServerMsg::Locks(locks) => locks_lines(locks, tz),
         ServerMsg::SlashCommands(list) => slash_lines(list),
         ServerMsg::Image(image) => vec![match (&image.tool, &image.reason) {
             (Some(t), Some(reason)) => {
