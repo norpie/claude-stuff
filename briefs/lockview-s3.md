@@ -125,3 +125,8 @@ review of each step stay with me.
   (`claude-tui::starts the_start_modal_is_the_screen_less_four_when_that_is_narrower_than_76`, 31.2 s under the full
   run, 0.5 s alone); log `~/.local/state/workflow-land/claude-0e01cf3f/logs/20261214-202005-worktree-lockview-s3-18e02c2ce.log`.
   Twice now in a full run, with no change near the start modal.
+- **Check run 2 (20:25)**: 1462/1463 again, now `claude-tui::queue a_seen_action_waits_under_open_until_it_is_done`
+  (30.5 s waiting for `Earlier`; log `.../20261214-202441-worktree-lockview-s3-21e02a77d.log`). Load average was 62 at
+  the time. Alone, `queue` and `starts` pass (48/48, 1.6 s), and `cargo nextest run -p claude-tui` passes 596/596 in
+  40 s (20:26). Each failure is a TUI harness test hitting its 30 s wait in the full workspace run, a different one
+  each time; the start-modal one happened before this branch (stage 2). Not rerun a third time: to the lead.
