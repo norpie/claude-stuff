@@ -6,7 +6,7 @@ Role: worker. Branch: `worktree-lockview-s1` from `main`. Files it may touch: `w
 
 ## Where it stands
 
-Not started.
+Steps written 19:41; step 1 with a coder.
 
 ## The symptom
 
@@ -44,6 +44,59 @@ reads it.
 
 ## Steps
 
-<Written by the worker before any code.>
+Written 19:41. Times in records are `printf '%(%F %T)T' -1` (same format as line 5, no fork).
+
+1. **Waiter records and the 7th line** (`workflow/tools/lock.sh`, `workflow/tools/lock-test.sh`).
+   - `record()` writes the six description lines, then the current time as line 7 (holders of locks and gates).
+   - A global `want` names the lock being worked towards: `take_name` sets `want=need-$name.lock` before its first
+     `take`, the machine block sets `want=machine.lock` before `take machine.gate`.
+   - In `take()`, after `flock -n` fails and before printing: if no waiter record is current, write
+     `$dir/$want.$$.waiter` (description + the time now as line 7) by the same `.tmp` + `mv -f` rename as `record`,
+     remember its path in `waiter_file`, and first remove stale `$dir/$want.*.waiter` files whose pid's start ticks
+     don't match (as `show_holders` does for holders). A run that never has to wait writes no waiter.
+   - Right after `record "need-$name.lock"` and after `record machine.lock` (holder written first, so a reader never
+     sees neither), remove `waiter_file` and clear it. `cleanup` (EXIT trap) also removes `waiter_file` if set.
+   - Tests in `lock-test.sh`: `new_case` also fails on leftover `*.waiter`. New cases: (a) b1 `--build` holds,
+     q `--quiet` waits: `machine.lock.<q pid>.waiter` exists with 7 lines, line 1 = q's pid, line 7 matches
+     `^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$`; b1's `machine.lock.*.holder` has 7 lines with the same
+     line-7 format; after `go b1`, once q runs, q's waiter is gone and q's holder exists. (b) `--need alpha` waiter:
+     n1 holds alpha, n2 waits: `need-alpha.lock.<n2>.waiter` exists, no `*.gate.*.waiter`; gone once n2 runs. (c) a
+     run that doesn't wait leaves no waiter at any point (check none exists while it holds). (d) extend the existing
+     `for signal in TERM INT KILL` case: while q waits, its `need-alpha.lock` or `machine.lock` waiter exists; after
+     TERM and INT it is gone; after KILL it stays, its pid no longer runs (comment: the reader's start-ticks check
+     drops it), and the next run that waits on that lock removes it (the stale sweep), so remove the `rm -f *.holder`
+     only for files the sweep covers if needed. (e) `show_holders`' "held by" and "next:" lines with 7-line records:
+     the existing `grep 'held by.*--build.*hold b1'` stays; add a "next:" check (b1 holds `--build`, q `--quiet`
+     waits holding the gate, b3 waits: b3's err shows `next:.*--quiet`).
+   - Check: `bash workflow/tools/lock-test.sh workflow/tools/lock.sh` passes; `shellcheck` on both files clean.
+2. **Landing records** (`workflow/tools/land.sh`, `workflow/tools/land-test.sh`).
+   - Land mode only (not `--check`, which has no steps and no branch to land). Directory
+     `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/workflow-locks`; if the runtime directory doesn't exist, write nothing
+     and carry on (the nix sandbox has none). `mkdir -p` the subdirectory.
+   - Record `land.$$.run`: pid, start ticks, repo (`basename` of the main checkout; land runs there), session (same
+     lookup as lock.sh's `describe_self`: `.name` of `~/.claude/sessions/$CLAUDE_PID.json`, else
+     `$CLAUDE_CODE_SESSION_ID`, else `none`), the process start time (taken once at startup), the command
+     `printf '%q ' workflow-land "$@"` of the original args, the run's start time (= line 5), the branch, the step.
+     A function `step <name>` rewrites it via `.land.$$` + `mv -f`.
+   - Steps: `waiting` in `take_landing_lock` only when `flock -n` fails (before `flock 9 &`); `rebasing` right after
+     the landing lock is taken (covers the preflight checks) and at the top of each attempt; `checking` before
+     `run_check` in `land`; `fast-forwarding` before the `merge --ff-only`; `cleaning up` at the top of `clean_up`.
+   - `on_exit` removes the record (any exit, including the signal paths, which go through `finish`).
+   - Tests in `land-test.sh`: export `XDG_RUNTIME_DIR=$tmp/run` (mkdir it). (a) while the held check runs:
+     `land.<pid>.run` has 9 lines, line 1 the pid, line 8 `one`, line 9 `checking`, line 7 the time format; after
+     the landing, no `land.*.run`. (b) the second landing in the "waits for the first" case: its record says
+     `waiting` with branch `two`; the third, stopped by TERM while waiting, leaves no record. (c) the SIGTERM/SIGINT
+     case: no record after it ends. (d) kill -9 of a landing during its held check: the record stays, its pid is gone
+     (comment: the reader's start-ticks check drops it); remove it and the stranded check, then the next landing
+     lands. (e) `--check` writes no record. (f) no runtime dir (`XDG_RUNTIME_DIR=$tmp/none`): lands, writes nothing.
+   - Check: `bash workflow/tools/land-test.sh workflow/tools/land.sh` passes; shellcheck clean.
+3. **Used for real** (no files but this brief). From this worktree's `lock.sh` (`bash workflow/tools/lock.sh`): two
+   `--build sleep 40` runs, then a `--quiet sleep 5` and a `--need note20 sleep 5` started behind them (the `--need`
+   one waits only if note20 is held; else hold note20 first with a third short `--need note20 sleep 30`). List
+   `$XDG_RUNTIME_DIR/workflow-locks/` and `cat` the records at each point; run `workflow-checkin`'s lock loop against
+   them; record in Findings. Then `workflow-land --check`.
+
+Who builds: steps 1 and 2 go to one `coder`, resumed for step 2, since they write code and tests to this spec;
+step 3 is runs and stays with me.
 
 ## Findings
