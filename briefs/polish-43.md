@@ -73,3 +73,20 @@ Who builds: steps 1 and 2 write code across several files with tests, so one `co
 worktree and build); step 3 is runs and stays with me.
 
 ## Findings
+
+### Step 1 (20:37)
+
+Coder's `c9417d4`, reviewed and fast-forwarded: `rank`/`order`/`level` in `agents.js`, `agentList` ordered in
+`app.js`, 64 Node tests pass (`node --test 'crates/claude-app/tests/*.test.mjs'`; the bare directory form fails
+under Node 22 with `MODULE_NOT_FOUND`). Folding applies inside an opened fold as well: a finished agent's finished
+children sit under a closed `N done` row of their own; two old assertions changed for that.
+
+### The rig for step 3 (20:40)
+
+Installed `claude-hub` (hub code unchanged by this branch): `serve --mod-socket /tmp/p43/mod.sock --state-dir
+/tmp/p43/state --config /tmp/p43/config.toml --listen 127.0.0.1:47943 --address 127.0.0.1:47943 --machine p43box`,
+PID in `/tmp/p43/hub.pid`. `/tmp/p43/scripts/replay.py` posts a hello and one batch: 14 agents (worker `a02` with
+done, done, busy coder, done, waiting-with-a-done-child children; done worker `a10` with a done and a busy coder;
+waiting `a13`; done `a01`, `a09`, `a14`). `/tmp/p43/scripts/keepalive.sh` holds a `/mod/poll` open so the session
+stays connected (PID in `/tmp/p43/keepalive.pid`). `claude-hub watch` (credentials `/tmp/p43/watch.json`) shows
+the tree as posted. Expected top level: `a02`, `a10`, `a13`, `3 done`; under `a02`: `a05`, `a07`, `3 done`.
