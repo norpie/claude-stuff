@@ -19,19 +19,19 @@ let
     {
       # A subagent's "waiting on its own background work" notice (`an`) is queued for its recipient as a
       # quiet notice (shown at the next turn, starting none), like Claude Code's own handback pointers.
-      # `!ln&&fr(ys)` gives false where the old code gave undefined, which `vit` treats the same; the
-      # space keeps the length.
+      # `!W&&Ee(T)` gives false where the old code gave undefined, which `ae` treats the same; the
+      # spaces keep the length.
       name = "quiet-waiting-notice";
-      old = "Or??(ln?void 0:fr(ys)),routedAgentId:ys})||qo)&&";
-      new = "Or??(!ln&&fr(ys) ),routedAgentId:ys})||qo||an)&&";
+      old = "ie??(W?void 0:Ee(T)),routedAgentId:T})||Re)&&";
+      new = "ie??(!W&&Ee(T)  ),routedAgentId:T})||Re||F)&&";
       count = 1;
     }
     {
       # An agent definition's `autoCompactWindow` replaces the window the agent would inherit, where the
       # old code only let it lower that one, so agents can have a larger window than the lead.
       name = "agent-window";
-      old = "if(y.window<=k)return y;return{window:Math.min(o,k),configured:k,";
-      new = "if(y.window<=0)return y;return{window:Math.min(o,k),configured:k,";
+      old = "if(y.window<=E)return y;return{window:Math.min(s,E),configured:E,";
+      new = "if(y.window<=0)return y;return{window:Math.min(s,E),configured:E,";
       count = 1;
     }
   ];

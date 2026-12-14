@@ -6,7 +6,7 @@ in it, and `apply.py` applies them. `~/repos/nix` installs it in place of `claud
 ## How a patch works
 
 Claude Code is a Bun single-file executable, `bin/.claude-wrapped`. Each JS module is stored twice: as
-precompiled bytecode (string constants readable around 168–178 MB in 2.1.332) and as source (around 328 MB and
+precompiled bytecode (string constants readable around 174–190 MB in 2.1.337) and as source (around 340 MB and
 up). Bun runs the bytecode without checking it against the source, so `apply.py` edits the source and then zeroes
 the bytecode pointer of every module it touched; Bun parses that module's source instead, which costs about
 90 ms at startup for the 6.3 MB module the notice patch is in.
@@ -37,16 +37,16 @@ To switch before the patches are redone, put `claude-code` back in `dev.nix` for
 
 - `version`: `(Claude Code)` → `(CC, patched)`, so `claude --version` shows which build runs.
 - `quiet-waiting-notice`: a subagent's "waiting on its own background work" notice is queued with
-  `shouldQuery:false`, so it reaches the parent at its next turn without starting one. The code is in `zUn`
-  (log line `[enqueueAgentNotification]`): `an` is the waiting case, and the patch adds it to the condition
+  `shouldQuery:false`, so it reaches the parent at its next turn without starting one. The code is in the
+  function with log line `[enqueueAgentNotification]`: `F` (`u==="completed"&&Awe(w)` in 2.1.337) is the
+  waiting case, and the patch adds it to the condition
   that marks a notification quiet. A worker that writes its final report while its own background work still
   runs is quiet too; the rules have workers stop their background work before reporting.
 - `agent-window`: an agent definition's `autoCompactWindow` sets the agent's window outright (up to the model's
-  own), where Claude Code takes the lower of it and the inherited one. The code is in `XS`, in the branch for an
-  object with a `ceiling`, which `aos` builds from the parent's window and the definition's. An agent without one
+  own), where Claude Code takes the lower of it and the inherited one. The code is in `Ag` (2.1.337), in the
+  branch for an object with a `ceiling`, built from the parent's window and the definition's. An agent without one
   still inherits its parent's. `agentWindow` in `plugins/hub` and `plugins/self-compact` works out the same
   window for the app and the `context` tool; change them together. To check it: a session with
   `autoCompactWindow` 150000 starts an agent whose definition says 300000, and the `--debug` log's `autocompact:`
   lines give `effectiveWindow` 130000 for the session and 280000 for the agent.
-
 Findings and the live checks: `briefs/done/patch-s1-spike.md`, `plans/patch.md`.
