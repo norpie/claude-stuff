@@ -7,7 +7,7 @@ variant, add the minimal no-op arm there and say so.
 
 ## Where it stands
 
-Not started.
+19:42 Spec written (Steps); a coder builds steps 1-4.
 
 ## The symptom
 
@@ -42,6 +42,79 @@ into a temp directory.
 
 ## Steps
 
-<Written by the worker before any code.>
+Spec (19:42). Paths under `crates/claude-hub/` unless said otherwise.
+
+1. **Protocol** (`src/protocol.rs`; arms in `src/client.rs`, `src/watch.rs`, `tests/serve.rs`; any client crate only if
+   it fails to compile, with a no-op arm). Add `ServerMsg::Locks(LocksInfo)` (doc: after the login's catch-up and
+   to every client when it changes; only from a hub with feature `locks`) and:
+   - `LocksInfo { machine: String, resources: Vec<LockResource>, landings: Vec<LandingRun>, updated_ms: u64 }`
+   - `LockResource { name: String /* "machine" or "need-<name>" */, holders: Vec<LockRun>, waiters: Vec<LockRun> }`
+     (waiters in the order they started waiting, which isn't the order `flock` serves them)
+   - `LockRun { pid: u32, repo: String, session: String, session_id: Option<String>, command: String, since_ms: u64,
+     mode: Option<String> }` (`mode`: `build`, `quiet` or `load`, only on the machine's entries; `session_id`,
+     `mode` `#[serde(default, skip_serializing_if = "Option::is_none")]`)
+   - `LandingRun { pid, repo, session, session_id, command, since_ms, branch: String, step: String }`
+   `client.rs` `note`: no-op arm. `watch.rs`: `locks_lines` (one line per resource with holders and waiters, one per
+   landing). `tests/serve.rs` `next_msg`: skip `Locks` like `Usage`. Add `Locks` to the protocol's round-trip test
+   (around line 2167). Check: `cargo build --workspace` and the protocol tests pass.
+2. **Reading the records** (new `src/server/locks.rs`, `pub mod locks;` in `src/server/mod.rs`). Pure reading, no
+   wiring yet:
+   - `LocksConfig { dir: Option<PathBuf> /* none: off */, sessions_dir: Option<PathBuf>, tick: Duration /* 2 s */,
+     quiet: Duration /* 100 ms */, max_wait: Duration /* 500 ms */ }`, `Default` off.
+   - `default_dir()`: `$XDG_RUNTIME_DIR/workflow-locks`, else `/run/user/<uid>/workflow-locks` (uid from
+     `std::fs::metadata("/proc/self")`'s `uid()`). `default_sessions_dir()`: `$CLAUDE_CONFIG_DIR/sessions`, else
+     `$HOME/.claude/sessions`.
+   - `start_ticks(pid)` and `parent(pid)` from `/proc/<pid>/stat`: split after the last `") "`, whitespace fields;
+     ticks is field index 19, ppid index 1 (as `lock.sh`'s `start_ticks`: `${20}` with the state as `$1`).
+   - A record: file of at least 6 lines (pid, ticks, repo, session, start `YYYY-MM-DD HH:MM:SS` local, command);
+     dropped when the pid's ticks don't match line 2 (or it's gone). Never delete files. Skip names starting with
+     `.` (temp files) and any other name. Times: parse local with jiff (`civil::DateTime::strptime` then
+     `TimeZone::system()`), to ms; unparsable: the file's mtime.
+   - Names: `<lock>.<pid>.holder` with `<lock>` `machine.lock` or `need-<x>.lock`: holder of `machine` /
+     `need-<x>`, since line 7 else line 5. `machine.gate`, `need-<x>.gate`, `need-<x>.first` `.holder`: a waiter of
+     that resource, since line 7 else 5. `<lock>.<pid>.waiter` (`<lock>` as for holders): a waiter, since line 7
+     else 5; wins over a gate record of the same pid. A pid that holds a resource isn't also its waiter (lock.sh
+     writes the lock's record before removing the gate's). `land.<pid>.run`: a landing, since line 7 else 5, branch
+     line 8, step line 9 (missing: empty).
+   - `command`: line 6 with trailing whitespace trimmed. `mode` for machine entries: the first of `--build`,
+     `--quiet`, `--load` among the command's leading `--` words.
+   - Resources: `machine` always first, then every `need-<x>` with a `.lock` file in the dir or a record, by name.
+     Holders and waiters sorted by `(since_ms, pid)`; landings likewise. A missing dir: `machine` with no entries.
+   - Session link, given `Known { ids: HashSet<String>, names: HashMap<String, Vec<String>> /* live sessions' info.name -> ids */ }`:
+     (a) walk the record pid's ancestors (at most 64 steps, stop at pid <= 1): the first with
+     `<sessions_dir>/<pid>.json` gives `sessionId`; linked if in `ids`; the walk stops at the first such file either
+     way. (b) else line 4 itself in `ids`. (c) else line 4 equals the name of exactly one live session.
+   - `pub fn load(dir: &Path, machine: &str, sessions_dir: Option<&Path>, known: &Known) -> LocksInfo` (blocking)
+     and `pub fn same(a, b) -> bool` ignoring `updated_ms`.
+   Unit tests with a temp dir, live pids from spawned `sleep 60` children (killed at the end) and the test's own
+   pid, records written by rename: 6- and 7-line holders and their `since`; mode; a gate holder as waiter, with a
+   `.waiter` for the same pid listed once, and a pid holding the lock not listed as its waiter; waiters sorted; a
+   stale record (wrong ticks; a killed child) dropped; a dotfile ignored; a missing dir; a landing; links by
+   ancestry, by id, by a unique name and none for a shared name. Check: `cargo nextest run -p claude-hub locks`.
+3. **Wiring** (`src/server/locks.rs`, `src/server/mod.rs`, `src/server/clients.rs`, `src/server/config.rs`,
+   `src/main.rs`, `tests/serve.rs` and `crates/claude-app/tests/hubs.rs` only for the new `Options` field).
+   - `pub(super) async fn run(cfg, shared: Arc<Shared>)`: like `usage::run`: watch the dir non-recursively (any
+     non-access event under it); while it's missing, its parent for the dir being made, and switch to the dir once
+     it exists; debounce with `usage::settle` (make it `pub(super)`); read again every `tick` too (dead pids and
+     new sessions change nothing in the dir). Each read: `Known` from `shared.state()` (`live_sessions`,
+     `session_info`), then `load` in `spawn_blocking`, then `send_if_modified` with `same`.
+   - `Shared.locks: watch::Sender<Option<LocksInfo>>` (`None` when off); a first reading before clients are taken
+     (empty `Known`). `Options.locks: LocksConfig`; `serve_with_projects` leaves it off. Feature `locks` in
+     `HubInfo.features` when on. Spawn `run` when on.
+   - `clients.rs`: after the login's `Usage`, send `Locks` when `Some`; in the loop, on `changed()`, send it.
+   - `config.rs`: `locks_dir` (absolute or `~/`, as `usage_dir`) and `locks_config(home, default_dir)`, with a test;
+     `main.rs` passes `locks::default_dir()` and `default_sessions_dir()`.
+   Check: `cargo build --workspace`; the config test.
+4. **Test on a test hub** (`tests/serve.rs`): a hub with `LocksConfig` on temp dirs (quiet 50 ms, max_wait 300 ms,
+   tick 200 ms). Login gets `Locks` with an empty `machine`; a holder record appears within 1 s of its rename
+   (assert with a 1 s timeout); a waiter appears, then becomes the holder (waiter removed, holder written, the old
+   holder removed); a record whose child is killed is dropped; a landing's step changes `rebasing` -> `checking`; a
+   record linked to a session the test said hello for (sessions dir file for the test's own pid with that
+   `sessionId`, record for a child); and no `Locks` within 1 s when nothing changed. Check: the lint and the
+   workspace tests (`AGENTS.md`).
+5. **Notes** (`docs/code.md`'s hub entry, this brief's Findings): by me.
+
+Who builds: steps 1-4 go to one `coder`, resumed step by step (they write code); step 5 and the review of each step
+stay with me.
 
 ## Findings
