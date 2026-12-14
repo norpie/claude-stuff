@@ -90,3 +90,21 @@ done, done, busy coder, done, waiting-with-a-done-child children; done worker `a
 waiting `a13`; done `a01`, `a09`, `a14`). `/tmp/p43/scripts/keepalive.sh` holds a `/mod/poll` open so the session
 stays connected (PID in `/tmp/p43/keepalive.pid`). `claude-hub watch` (credentials `/tmp/p43/watch.json`) shows
 the tree as posted. Expected top level: `a02`, `a10`, `a13`, `3 done`; under `a02`: `a05`, `a07`, `3 done`.
+
+### The app on the Note20 (20:40 to 20:42)
+
+APK from `c9417d4` (`claude-app-apk`), installed on the Note20 (serial `R5CN807MWEY`) through `workflow-lock --need
+note20`, hub reached by `adb reverse tcp:47943`, paired by typing the payload. Settings read before and after,
+none changed: screen timeout 600000, `accelerometer_rotation` 1, `user_rotation` 0, size override 1080x2316. Shots
+in `briefs/polish-43-shots/`:
+
+- `agents-closed.png`: top level worker `a02`, done worker `a10` (kept for its working coder), waiting `a13`, then
+  `3 done`. Under `a02`: working coder, waiting explorer (with its own `1 done`), then `3 done`. Under `a10`: the
+  working coder, then `1 done`. As expected.
+- `agents-nested-open.png`: the worker's `3 done` opened shows its three explorers; the top `3 done` stays closed.
+- `agents-top-open.png`: the nested row closed again, the top one opened: `a01`, `a09`, `a14`.
+- `board-card.png`: the home card (running agents and their finished ancestors only) in the same order.
+
+After: the temp hub removed in the app (the `Remove?` confirm needs a second tap), `adb reverse` removed, the
+hub lists the phone as not connected. The branch's APK stays installed, as in earlier runs. Another worker's
+`narr` hub entry in the app was there before and left alone.
