@@ -7,8 +7,9 @@ set -euo pipefail
 land=$(realpath "$1")
 tmp=$(realpath "$(mktemp -d)")
 export HOME=$tmp/home XDG_STATE_HOME=$tmp/state T=$tmp GIT_CONFIG_NOSYSTEM=1
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME
-mkdir "$HOME"
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME CLAUDE_PID CLAUDE_CODE_SESSION_ID
+export XDG_RUNTIME_DIR=$tmp/run
+mkdir "$HOME" "$XDG_RUNTIME_DIR"
 git config --global user.name test
 git config --global user.email test@example.invalid
 git config --global init.defaultBranch main
@@ -145,6 +146,17 @@ ends() { # <name> <status>
     local got=0
     wait "${pid[$1]}" || got=$?
     [[ $got == "$2" ]] || fail "$1 exited $got, not $2"
+}
+runs_dir=$tmp/run/workflow-locks
+no_record() { [[ -z $(find "$runs_dir" -name 'land.*.run' 2>/dev/null) ]]; }
+# A record is the pid, start ticks, repo, session, start time, command, start time again, the branch and the step.
+record_says() { # <name> <branch> <step>
+    local fields time='^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$' ticks
+    mapfile -t fields <"$runs_dir/land.${pid[$1]}.run"
+    ticks=$(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/${pid[$1]}/stat")
+    [[ ${#fields[@]} -eq 9 && ${fields[0]} == "${pid[$1]}" && ${fields[1]} == "$ticks" ]] || return 1
+    [[ ${fields[5]} == workflow-land* && ${fields[4]} == "${fields[6]}" && ${fields[4]} =~ $time ]] || return 1
+    [[ ${fields[7]} == "$2" && ${fields[8]} == "$3" ]]
 }
 nth_check() { [[ $(checks) -ge $1 && -s $tmp/check.pid ]]; }
 gone() { ! kill -0 "$1" 2>/dev/null; }
@@ -308,10 +320,12 @@ new_repo
 touch "$tmp/hold"
 start land one
 eventually "the check runs" nth_check 1
+record_says land one checking || fail "the record of a landing that is checking is wrong"
 change "$repo" notes
 rm "$tmp/hold"
 ends land 0
 landed one
+no_record || fail "a landing left its record"
 [[ $(checks) == 2 ]] || fail "the check ran $(checks) times"
 # The second check starts from the commit the first one passed.
 [[ $(sed -n '2s/ .*//p' "$tmp/checks") == "$(sed -n '1s/.* //p' "$tmp/checks")" ]] ||
@@ -357,14 +371,17 @@ start first one
 eventually "the first check runs" nth_check 1
 start second two
 eventually "the second waits" grep -q 'waiting for another landing in this repo (one, pid' "$tmp/second.err"
+record_says second two waiting || fail "the record of a waiting landing is wrong"
 start third one
 eventually "the third waits" grep -q 'waiting for another landing' "$tmp/third.err"
 kill -TERM "${pid[third]}"
 ends third 143
+[[ ! -e $runs_dir/land.${pid[third]}.run ]] || fail "a landing stopped while it waited left its record"
 [[ $(checks) == 1 ]] || fail "two landings ran at once"
 rm "$tmp/hold"
 ends first 0
 ends second 0
+no_record || fail "a landing left its record"
 landed one
 landed two
 [[ $(checks) == 2 ]] || fail "the check ran $(checks) times"
@@ -429,6 +446,7 @@ cd "$wt"
 start check --check
 cd "$repo"
 eventually "the check runs" nth_check 1
+no_record || fail "--check wrote a landing record"
 touch "$wt/new"
 rm "$tmp/hold"
 ends check 3
@@ -449,6 +467,7 @@ for signal in TERM:143 INT:130; do
     ends land "${signal#*:}"
     says 'main is untouched'
     gone "$check_pid" || fail "the check still runs"
+    no_record || fail "a stopped landing left its record"
     [[ $(at main) == "$main" && $(at one) == "$one" ]] || fail "a branch moved"
     [[ -z $(git -C "$wt" status --porcelain) ]] || fail "the worktree isn't clean"
     rm "$tmp/hold"
@@ -456,6 +475,30 @@ for signal in TERM:143 INT:130; do
     landed one
 done
 ok "SIGTERM and SIGINT stop the check, undo the rebase and leave main, and the next try lands"
+
+new_repo
+touch "$tmp/hold"
+start land one
+eventually "the check runs" nth_check 1
+check_pid=$(<"$tmp/check.pid")
+kill -KILL "${pid[land]}"
+wait "${pid[land]}" 2>/dev/null || true
+# Nothing could remove it. A reader drops it because the pid's start ticks no longer match.
+[[ -e $runs_dir/land.${pid[land]}.run ]] || fail "a killed landing's record is gone"
+gone "${pid[land]}" || fail "the killed landing still runs"
+rm "$tmp/hold" "$runs_dir/land.${pid[land]}.run"
+eventually "the stranded check ends" gone "$check_pid"
+exits 0 one
+landed one
+no_record || fail "a landing left its record"
+ok "a landing has a record per step until it ends; a killed one leaves it, and the next landing lands"
+
+new_repo
+XDG_RUNTIME_DIR=$tmp/none exits 0 one
+landed one
+[[ ! -e $tmp/none ]] || fail "it made the runtime directory"
+no_record || fail "a landing left its record"
+ok "without a runtime directory a landing writes nothing"
 
 new_repo
 cat >scripts/check <<'EOF'

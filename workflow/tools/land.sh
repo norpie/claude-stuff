@@ -35,7 +35,8 @@ EOF
 
 say() { echo "workflow-land: $*" >&2; }
 
-log='' finished=''
+command_line=$(printf '%q ' workflow-land "$@")
+log='' finished='' record='' record_head=''
 finish() { # <status> <result>
     finished=1
     say "$2"
@@ -57,6 +58,7 @@ on_signal() {
 # shellcheck disable=SC2329
 on_exit() {
     local status=$?
+    [[ -z $record ]] || rm -f -- "$record"
     [[ -n $finished ]] || say "stopped by an unexpected error (exit $status)"
 }
 trap on_exit EXIT
@@ -81,6 +83,25 @@ start_ticks() {
     # shellcheck disable=SC2086
     set -- $stat
     echo "${20}"
+}
+
+# The record of this landing for the hub's locks view; a reader tells a stale one by the start ticks. It is written
+# only when the runtime directory exists, which the nix sandbox has not.
+init_record() {
+    local runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} session
+    [[ -d $runtime ]] || return 0
+    mkdir -p -- "$runtime/workflow-locks" || return 0
+    session=$(jq -r '.name // empty' "$HOME/.claude/sessions/${CLAUDE_PID:-none}.json" 2>/dev/null) || session=''
+    session=${session:-${CLAUDE_CODE_SESSION_ID:-none}}
+    printf -v record_head '%s\n' "$$" "$(start_ticks $$)" "$(basename -- "$main")" "$session" \
+        "$(printf '%(%F %T)T' -1)" "$command_line"
+    record_head+=$(printf '%(%F %T)T' -1)$'\n'$branch$'\n'
+    record=$runtime/workflow-locks/land.$$.run
+}
+step() { # <name>
+    [[ -n $record ]] || return 0
+    { printf '%s%s\n' "$record_head" "$1" >"${record%/*}/.land.$$" &&
+        mv -f -- "${record%/*}/.land.$$" "$record"; } 2>/dev/null || true
 }
 
 short() { echo "${1:0:9}"; }
@@ -281,6 +302,7 @@ take_landing_lock() {
     exec 9>>"$state/landing.lock"
     if ! flock -n 9; then
         holder=$(cat -- "$state/landing" 2>/dev/null) || holder='?'
+        step waiting
         say "waiting for another landing in this repo ($holder)"
         flock 9 &
         waiter=$!
@@ -292,11 +314,13 @@ take_landing_lock() {
         [[ $status == 0 ]] || finish 1 "couldn't take the landing lock"
     fi
     echo "$branch, pid $$" >"$state/landing"
+    step rebasing
 }
 
 # The branch is in main by now, so what goes wrong here is reported and nothing more.
 clean_up() { # <commit in main>
     local kept='' reason
+    step 'cleaning up'
     if reason=$(occupant); then
         kept=$reason
     elif [[ $(git -C "$main" rev-parse "refs/heads/$branch") != "$1" ]]; then
@@ -339,6 +363,7 @@ land() {
     fi
 
     for attempt in 1 2; do
+        step rebasing
         before=$(git -C "$worktree" rev-parse HEAD)
         good=$(known_good "$before")
         base=$(git -C "$main" rev-parse main)
@@ -365,6 +390,7 @@ land() {
             finish 2 "scripts/check isn't an executable file on $branch"
         fi
 
+        step checking
         if ! run_check "$worktree" "$tested" "$good" "$branch"; then
             undo_rebase "$before" "$tested"
             stop_if_signalled
@@ -379,6 +405,7 @@ land() {
         old_main=$(git -C "$main" rev-parse main)
         if [[ $old_main == "$base" ]]; then
             if reason=$(main_not_ready); then finish 3 "$reason; $branch is rebased and passed"; fi
+            step fast-forwarding
             if reason=$(git -C "$main" merge --ff-only --quiet --no-stat "$tested" 2>&1); then break; fi
             old_main=$(git -C "$main" rev-parse main)
             if [[ $old_main == "$base" ]]; then
@@ -419,6 +446,7 @@ if [[ $mode == check ]]; then
 else
     [[ $branch != main ]] || finish 2 "main is what branches land on"
     cd "$main"
+    init_record
     take_landing_lock
     land
 fi
