@@ -107,7 +107,7 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - [x] 41. **Session and agent shares at 0.001% again**: item 33 was meant for the headline usage. App, TUI, `watch`.
 - [x] 42. **The headline's tenth estimated** from the local usage since the API's last whole-percent step, instead
   of always `.0`. The daemon, and what shows it.
-- [ ] 43. **Finished agents fold at every level of the tree**, as the top level's "45 done" does, and each level
+- [x] 43. **Finished agents fold at every level of the tree**, as the top level's "45 done" does, and each level
   lists working agents first, then waiting, then done, so a working one isn't lost among finished ones (12-14: on
   the tablet a worker's working coder sat between three done explorers). App and TUI. After `lockview`.
 - [ ] 44. **No client can connect once the hub's snapshot passes 16 MiB** (12-14 20:45: 17.2 MB on jupiter; tungstenite's
