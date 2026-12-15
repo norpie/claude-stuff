@@ -71,9 +71,9 @@ that `AGENTS.md` and wins where the two differ. **The lead** (the session that t
 - **Commits**: commit finished work without being asked, with explicit paths (`git commit -- <paths>`), no
   attribution lines, never pushed.
 - **Before a delete, kill or stop, know what it reaches**: delete literal paths or `"${DIR:?}"`, never a
-  possibly empty variable, and give a test copy of something the user runs (tmux, a server, a hub) its own
-  socket and an environment without the live one's variables (`env -u TMUX`). (nix, 12-12 19:40: a tmux test
-  with `$TMUX` still set killed the user's tmux server and the six sessions in it.)
+  possibly empty variable; a test copy of what the user runs (a server, a hub) gets its own socket and no live
+  variables. Test tmux is `workflow-tmux -L <name>` (no `$TMUX` or user config), ended by its `kill-server`.
+  (nix, 12-12: `$TMUX` left set killed the user's tmux; claude, 12-13/14: a user plugin kept blocking landings.)
 - **Matching processes**: `pgrep -f` and `pkill -f` match their own shell's command line when the pattern is in
   it, and `pkill -f` can kill the agent's own shell that way. Stop a process by its PID, and a waiting loop of
   your own by its task (TaskStop) or its PID; never wait on one with `pgrep -f`: the loop finds itself and never
