@@ -29,6 +29,9 @@ rustPlatform.buildRustPackage {
     "-p"
     "claude-tui"
   ];
+  # The image and queue tests set process environment variables, which is only safe with one test per
+  # process.
+  useNextest = true;
   cargoTestFlags = [
     "-p"
     "claude-tui"
