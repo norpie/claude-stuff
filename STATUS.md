@@ -1,4 +1,4 @@
-# Status (2026-12-14 19:39)
+# Status (2026-12-15 21:55)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
@@ -15,6 +15,7 @@
 - `usage` stage 4: the spread, too narrow in both windows; the 12 h prior is tested on window C after 12-16 23:00Z (`briefs/usage-backtest.md`).
 - `timing-tests` follow-up: `claude-app::hubs a_hub_restart_neither_reposts_nor_cancels_a_standing_review` failed once under load (`plans/parity.md` 16:03), the 300–500 ms login timeout in the other test hubs, and the dropped-login race that may force a client to pair again, and two `claude-tui::git` paging tests that take about a minute and time out at 120 s under load (`briefs/done/timing-tests.md`).
 - `polish` 43 and 44 landed (8a01bd8): 44 caps the hub's login snapshot at 2 MiB of rows; needs your switch (`briefs/done/polish-44.md`).
+- Reflection 12-12 to 12-15 landed (86b9067): new rules, `workflow-tmux`, the checkin wait fix and the hub's shared-session end fix; `workflow-tmux` and the hub fix need your switch. Left open: naming the process on each batch, a mod change (`briefs/done/hub-shared-session-end.md`).
 - `polish`: focus jumping to Back when a keyboard connects, and the small desktop usage window (`plans/polish.md`, Left open).
 
 ## Milestones
