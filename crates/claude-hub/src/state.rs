@@ -1273,6 +1273,17 @@ impl State {
 
     pub fn apply(&mut self, batch: EventBatch, now: u64) -> Result<Vec<Numbered>, Unknown> {
         let s = self.sessions.get_mut(&batch.session_id).ok_or(Unknown)?;
+        // Rows for an ended session mean another process on the same id is still running;
+        // unknown makes its mod say hello.
+        if s.info.ended.is_some()
+            && batch.events.iter().any(|e| matches!(e, ModEvent::Row(_)))
+            && !batch
+                .events
+                .iter()
+                .any(|e| matches!(e, ModEvent::End { .. }))
+        {
+            return Err(Unknown);
+        }
         let watchers: Vec<String> = self
             .watches
             .iter()
@@ -2555,6 +2566,38 @@ mod tests {
         assert!(i.ended.is_none() && i.connected);
         assert_eq!(i.hellos, 2);
         assert_eq!(snap(&st)[0].rows.len(), 1);
+    }
+
+    #[test]
+    fn rows_for_an_ended_session_ask_for_a_hello() {
+        let mut st = state();
+        st.hello(hello("s1"), 0);
+        st.apply(batch("s1", vec![row("u1", None, 1)]), 1).unwrap();
+        let end = ModEvent::End {
+            reason: Some("exit".into()),
+            at_ms: 9,
+        };
+        st.apply(batch("s1", vec![end]), 9).unwrap();
+
+        let rows = || batch("s1", vec![row("u2", None, 11)]);
+        assert_eq!(st.apply(rows(), 11), Err(Unknown));
+        assert!(st.sessions["s1"].info.ended.is_some());
+
+        let turn_end = ModEvent::TurnEnd {
+            agent_id: None,
+            reason: Some("stop".into()),
+            at_ms: 12,
+        };
+        st.apply(batch("s1", vec![turn_end]), 12).unwrap();
+        assert!(st.sessions["s1"].info.ended.is_some());
+
+        let mut other = hello("s1");
+        other.started_ms = 15;
+        st.hello(other, 15);
+        st.apply(rows(), 16).unwrap();
+        let info = &st.sessions["s1"].info;
+        assert!(info.connected && info.ended.is_none());
+        assert_eq!(snap(&st)[0].rows.len(), 2);
     }
 
     #[test]
