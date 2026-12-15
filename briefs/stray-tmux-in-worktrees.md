@@ -5,9 +5,10 @@ Role: worker. Branch: `worktree-agent-a6b3fec78e4676578` from `main`. Files it m
 
 ## Where it stands
 
-Source found and reproduced (Findings, 11:15): the user's tmux-autoreload plugin, loaded by a private test
-server that was given its own socket but not `-f /dev/null`, outlives `kill-server` with the worktree as cwd.
-Steps written; step 1 to a coder.
+Done, 11:20, not landed. Source (Findings, 11:15): the user's tmux-autoreload plugin, loaded by a private test
+server that had its own socket but not `-f /dev/null`, outlives `kill-server` with the worktree as cwd. Fix:
+`workflow-tmux` (b9548cc, 93e9c0b) and the rule in `workflow/RULES.md`. The lead deploys the package (a
+home-manager switch) so `workflow-tmux` is on PATH; until then the rule names a command that isn't installed.
 
 ## The symptom
 
@@ -80,3 +81,13 @@ run and notes, mine.
   disowned itself) and `entr`, all with cwd `repro-tmux/`. After `kill-server`: the `bash` and `entr` still
   there, cwd `repro-tmux/`. Stopped by PID (3708841, 3708902). The same with `-f /dev/null` (`b.sock`): server and
   `sleep` before, nothing after `kill-server`.
+- 11:20 Step 1 by a coder: b9548cc (`workflow-tmux`, its test in the package's `postBuild`), 93e9c0b (also
+  refuses `-L default` and a `-S` path equal to the default socket, after `realpath -m`). `nix build
+  .#claude-workflow` passes with all test lines ok.
+- 11:20 Step 2, the built `/nix/store/a2grx1jp...-claude-workflow/bin/workflow-tmux` with the user's full config
+  in place: no socket and `-L default` refused (exit 2); `-S repro-tmux/c.sock new-session -d 'sleep 600'`
+  started, `show -gv @plugin` says invalid option (no config read); before `kill-server` the server and `sleep`
+  in `repro-tmux/`, after it nothing in the worktree but my own shell. `repro-tmux/` removed.
+- Step 3: RULES.md's delete/kill line rewritten in place (still 180 lines); code map entry for `workflow-tmux`.
+- Not changed: the hub's real `tmux` calls. A server the user's hub starts loads the user's config on purpose; for
+  a temp hub in a live run, set its `tmux` setting to `workflow-tmux` and give it a `tmux_socket`.
