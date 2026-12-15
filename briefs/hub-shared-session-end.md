@@ -5,7 +5,8 @@ Role: worker. Branch: `worktree-agent-aa59c43af5d5a4770` from `main`. Files it m
 
 ## Where it stands
 
-11:14: spec written, code not started.
+11:18: step 1 built (86edce6) and reviewed; lint clean, 1471 of 1471 tests pass. Not landed. Open: naming
+the process on each batch (a mod change), see Decision.
 
 ## The symptom
 
@@ -57,3 +58,9 @@ needs the process named on each batch (`started_ms` on `EventBatch`), a mod chan
 Built by a `coder`, as the lead asked; it is one step with a test.
 
 ## Findings
+
+- Step 1, 86edce6 (coder): `State::apply` returns `Err(Unknown)` for a batch with a row and no end on an ended
+  session. Test `rows_for_an_ended_session_ask_for_a_hello`: rows after an end are refused and the session
+  stays ended; a `TurnEnd`-only batch is taken and leaves it ended; after a second hello (other
+  `started_ms`) the rows are taken and the session is connected, not ended, with both rows. Lint clean;
+  nextest 1471 passed, 0 skipped.
