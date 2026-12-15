@@ -1,4 +1,4 @@
-# The lead-and-workers workflow's shared commands: `workflow-checkin`, `workflow-lock` and `workflow-land`.
+# The lead-and-workers workflow's shared commands: `workflow-checkin`, `workflow-lock`, `workflow-land` and `workflow-tmux`.
 {
   lib,
   stdenv,
@@ -12,6 +12,7 @@
   gnugrep,
   gnused,
   jq,
+  tmux,
   util-linux,
 }:
 let
@@ -23,6 +24,7 @@ let
     gnugrep
     gnused
     jq
+    tmux
     util-linux
   ];
   # `tools` lets the script give the commands it runs the caller's PATH.
@@ -47,6 +49,11 @@ symlinkJoin {
     })
     (withTools "workflow-lock" ../workflow/tools/lock.sh)
     (withTools "workflow-land" ../workflow/tools/land.sh)
+    (writeShellApplication {
+      name = "workflow-tmux";
+      runtimeInputs = inputs;
+      text = builtins.readFile ../workflow/tools/tmux.sh;
+    })
   ];
   # `--load` isn't checked here: the sandbox has no systemd.
   postBuild = lib.optionalString stdenv.hostPlatform.isLinux ''
@@ -54,5 +61,6 @@ symlinkJoin {
     ${lib.getExe bash} ${../workflow/tools/lock-test.sh} $out/bin/workflow-lock
     ${lib.getExe bash} ${../workflow/tools/land-test.sh} $out/bin/workflow-land
     ${lib.getExe bash} ${../workflow/tools/checkin-test.sh} $out/bin/workflow-checkin
+    ${lib.getExe bash} ${../workflow/tools/tmux-test.sh} $out/bin/workflow-tmux
   '';
 }
