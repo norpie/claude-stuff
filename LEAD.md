@@ -14,3 +14,7 @@ is specific to this repo and wins where the two differ.
 - **Changes to the shared workflow** (`workflow/RULES.md`, `workflow/LEAD.md`, `claude-config/`) reach every
   repo's sessions at their next start. Running sessions keep what they loaded, so after a change to an agent's
   hook, say which sessions to restart.
+- **Before posting or updating `deploy`**, build the user's system with this checkout in place:
+  `workflow-lock --build nix build ~/repos/nix#nixosConfigurations.jupiter.config.system.build.toplevel
+  --override-input claude-stuff path:/home/norpie/repos/claude`. The repo's own pin doesn't show what their
+  switch builds. (12-14 20:44: the switch failed on a patch for 2.1.332 after `deploy` went out at 20:14.)

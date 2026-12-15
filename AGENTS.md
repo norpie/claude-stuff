@@ -22,6 +22,7 @@ Briefs and the findings written into them are in `briefs/`: open ones there, fin
 | Check a branch before reporting it (runs the steps of `scripts/check` that its changes need) | `workflow-land --check` |
 | Land a branch (the lead, from the main checkout) | `workflow-land <branch>` |
 | Run (build first, as this one holds no lock) | `nix develop -c cargo run -p <crate>` |
+| Build the APK (in the android shell, not the default one) | `workflow-lock --build nix develop .#android -c claude-app-apk` |
 
 The toolchain comes from `flake.nix` and `rust-toolchain.toml`. Run cargo through `nix develop -c` (or a shell
 with `.envrc` loaded by direnv), since the system cargo may be a different version.
