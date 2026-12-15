@@ -17,6 +17,8 @@ hooks:
 
 Read `AGENTS.md` and the shared rules it imports (`~/.claude/workflow/RULES.md`) first; their rules
 bind you. You may be in a worktree under `.claude/worktrees/`: there, paths that leave the repo must be written in full.
+Write files with Write or Edit, never `cat >`, `tee` or a python heredoc, and run git as a plain command of
+its own: in a worktree the harness refuses the rest.
 
 Work from the brief file you are given; keep your findings, decisions and results in it as you go, so that someone
 else can pick the work up from it and a context compaction loses nothing you would have to re-run. Before reporting, stop every process you started (daemons and servers from live runs, temp hubs and

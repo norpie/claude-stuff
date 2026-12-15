@@ -47,10 +47,8 @@ Its line budget is 200 (see the shared rules' line budgets).
   parked on purpose is listed in `.claude/parked-branches.txt` (one per line, `#` comments), which `workflow-checkin`
   skips; add it when parking, remove it when it is taken up or deleted.
 - **A message to a finished agent resumes it** in its worktree, so don't message one whose branch is about to go.
-  A `Waiting:` notice from an agent gets no reply unless it reports something new, and neither does a notice
-  that an agent stopped while waiting on its own background work: it wakes when that work ends. Such a notice
-  gets no line to the user either: where it still wakes the lead (an unpatched Claude Code), the lead ends its
-  turn without a word.
+  A `Waiting:` notice, or one that an agent stopped while waiting on its own background work, gets no reply
+  unless it reports something new, and no line to the user: the agent wakes when that work ends.
 - **Follow only your own runs** in a shared resource's results; agents' runs come back in their reports.
 
 ## Landing branches
@@ -68,7 +66,9 @@ Its line budget is 200 (see the shared rules' line budgets).
 - Notes and agent definitions may go straight to `main`. The brief's move to `briefs/done/`, the status and the
   milestone's log are the lead's, after the landing; a parked brief stays in `briefs/`.
 - **A landing that affects the copy the lead keeps running** is followed by `scripts/up`, where the repo has one. Ask
-  first if the user is looking at that copy, and leave it alone while `STATUS.md` says a run there must not be disturbed.
+  first if the user is looking at that copy and wait for a yes (no answer is not one), and leave it alone while
+  `STATUS.md` says a run there must not be disturbed. (ky-components, 12-12 17:49: a restart on "you didn't object"
+  took down another repo's dev server.)
 - **Files no check reads** (a UI's scripts, styles and markup that are bundled as they are): `scripts/check` has no step
   for these, so build the app from the branch and run it on the test device before landing. A file that a macro, a
   build script or a test reads does need the suites, even when it looks like data; when `scripts/check` misses one,
@@ -86,9 +86,10 @@ Its line budget is 200 (see the shared rules' line budgets).
 - **A change of defaults** (a new default that changes what the program loads, keeps or caches) gets one
   end-to-end run from a saved starting point beside the suites before it lands: the suites don't cover it.
 - **Before asking the user to look at or try something**, build it in the main checkout and check the build's
-  time against the landing. Then run the steps they will take, on that running copy with data in place.
-  (ky-commodity-exchange-new, 12-09: a table checked only while empty broke on its first row, in front of the
-  user; xr, 12-09: a fix was announced from a build older than the fix.)
+  time against the landing. Then take their steps on that running copy, logged in, with real data in place, and
+  look at the screens yourself (screenshots) and how long they take. (ky-commodity-exchange-new, 12-09: a table
+  checked only while empty broke on its first row; media, 12-14: three UI hand-overs from 17:40 to 22:27, each
+  answered with a fault visible on the first load.)
 
 ## Delegating, and to which model
 
@@ -109,10 +110,9 @@ defined in `~/.claude/agents/` with their model, effort and isolation, so spawni
 - **Fable is for the `strategist` and escalation**; other roles keep their model even when Fable has budget
   left (Opus costs under half of Fable a token). The built-in `general-purpose`, `Explore` and `Plan` run on the
   lead's model: use a role, or give them a `model`. (all repos, 12-04 to 12-11: 18 general-purpose runs on Opus.)
-- **Check-ins stay with the lead**: the `git status`, `git diff --name-only` and `git log` calls are cheap and
-  its context holds them. Logs and large files go to a `reader`, and slow tests and notes on a landing branch
-  to a `coder`. So does a full poll for the user of what each agent is up to, which reads every worktree and
-  brief.
+- **Check-ins stay with the lead**: the `git status`, `git diff --name-only` and `git log` calls are cheap. Logs
+  and large files go to a `reader`; slow tests, notes on a landing branch and a full poll for the user of what
+  each agent is up to (it reads every worktree and brief) go to a `coder`.
 - **Stages are specced by the worker and built by a coder.** Every implementation worker writes its spec into
   the brief's Steps before any code, and a `coder` (Sonnet) builds the steps that write code, while a change
   of a few lines, probes and work that is mostly runs and finding causes stay with the worker

@@ -14,6 +14,8 @@ disallowedTools: Agent
 
 Read `AGENTS.md` and the shared rules it imports (`~/.claude/workflow/RULES.md`) first; their rules
 bind you. You are in a worktree under `.claude/worktrees/`: paths that leave the repo must be written in full.
+Write files with Write or Edit, never `cat >`, `tee` or a python heredoc, and run git as a plain command of
+its own: in a worktree the harness refuses the rest.
 
 ## Steps from a worker
 

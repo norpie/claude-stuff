@@ -70,7 +70,10 @@ that `AGENTS.md` and wins where the two differ. **The lead** (the session that t
 
 - **Commits**: commit finished work without being asked, with explicit paths (`git commit -- <paths>`), no
   attribution lines, never pushed.
-- **Never let a deletion depend on a possibly empty variable**: delete literal paths, or write `"${DIR:?}"`.
+- **Before a delete, kill or stop, know what it reaches**: delete literal paths or `"${DIR:?}"`, never a
+  possibly empty variable, and give a test copy of something the user runs (tmux, a server, a hub) its own
+  socket and an environment without the live one's variables (`env -u TMUX`). (nix, 12-12 19:40: a tmux test
+  with `$TMUX` still set killed the user's tmux server and the six sessions in it.)
 - **Matching processes**: `pgrep -f` and `pkill -f` match their own shell's command line when the pattern is in
   it, and `pkill -f` can kill the agent's own shell that way. Stop a process by its PID, and a waiting loop of
   your own by its task (TaskStop) or its PID; never wait on one with `pgrep -f`: the loop finds itself and never
@@ -83,7 +86,7 @@ that `AGENTS.md` and wins where the two differ. **The lead** (the session that t
   read; a download or build that failed once fails the same way the next hundred times.
 - **In a worktree, write files with Write or Edit, and run git in a plain command of its own**; read another
   agent's work by its branch name, without `cd` or `-C`. The harness refuses what it can't check. (all repos,
-  12-08 to 12-10: 824 commands were refused, among them 27% of those using a heredoc.)
+  12-12 to 12-15: 556 refused, half of all `cat > file <<EOF`, most of them by coders.)
 - **Writing**: plain language, sparse comments (only constraints and reasons the code can't show), times in
   notes and logs from `date +%H:%M` run when writing them, never from memory. (claude, 12-08: a stage logged
   at 00:41 whose commit says 00:36.)
@@ -172,8 +175,6 @@ reports. It doesn't start an investigator or another worker; the lead decides wh
 
 ## Settings the workflow assumes
 
-The Bash tool keeps Claude Code's default limits (2 minutes by default, 10 at most). In a subagent a command
-goes to the background after 3 minutes, whatever its timeout; in the lead's session it runs in the foreground
-up to its timeout (both checked 2026-12-07, Claude Code 2.1.332). The waiting rule above is written for that.
-`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2`, in the `env` block of the user's `~/.claude/settings.json`, keeps
-agents that workers start from starting more.
+The Bash tool keeps Claude Code's default limits (2 minutes by default, 10 at most; checked 2026-12-07, Claude
+Code 2.1.332), which the waiting rule above is written for. `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2`, in the
+`env` block of `~/.claude/settings.json`, keeps agents that workers start from starting more.
