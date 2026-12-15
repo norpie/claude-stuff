@@ -115,6 +115,7 @@ rm -f "$locks"/*.holder
 hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 5 "--quiet --need=gpu python bench.py "
 [[ -z $(lock_report) ]] || fail "a quiet hold of 5 minutes isn't reported, got: $(lock_report)"
 ok "a quiet hold of 5 minutes isn't reported"
+rm -f "$locks"/*.holder
 hold "machine.lock.$holder.holder" "$holder" "$ticks" 20 "--build cargo build "
 [[ -z $(lock_report) ]] || fail "a build hold of 20 minutes isn't reported, got: $(lock_report)"
 ok "a build hold of 20 minutes isn't reported"
@@ -130,3 +131,12 @@ rm -f "$locks"/*.holder
 hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 3 "--need=gpu python test.py " 13
 [[ -z $(lock_report) ]] || fail "time spent waiting for the lock isn't counted as held, got: $(lock_report)"
 ok "time spent waiting for the lock isn't counted as held"
+rm -f "$locks"/*.holder
+hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 25 "--quiet --need=gpu python bench.py "
+printf '%s\n' "$holder" "$ticks" "repo (worktree w)" "a session" "$(date '+%F %T')" "--quiet --need=gpu python bench.py " >"$locks/machine.lock.$holder.waiter"
+[[ -z $(lock_report) ]] || fail "a run holding one lock while waiting for another isn't reported, got: $(lock_report)"
+ok "a run holding one lock while waiting for another isn't reported"
+rm -f "$locks"/*.waiter
+hold "machine.lock.$holder.holder" "$holder" "$ticks" 3 "--quiet --need=gpu python bench.py "
+[[ -z $(lock_report) ]] || fail "a hold counts from the newest record once the wait is over, got: $(lock_report)"
+ok "a hold counts from the newest record once the wait is over"

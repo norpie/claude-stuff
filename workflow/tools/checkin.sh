@@ -76,17 +76,29 @@ start_ticks() {
     set -- $stat
     echo "${20}"
 }
-declare -A seen_hold=()
-for file in "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/workflow-locks/*.lock.*.holder; do
+# A run that holds one lock while it waits for another has a waiter record and isn't flagged. Once it stops
+# waiting, the hold counts from its newest holder record, written when its last lock was taken.
+locks=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/workflow-locks
+declare -A hold_mtime=() hold_line=() hold_limit=() hold_waits=()
+for file in "$locks"/*.waiter; do
     { mapfile -t f <"$file"; } 2>/dev/null || continue
-    ((${#f[@]} >= 6)) && [[ -z ${seen_hold[${f[0]}]-} ]] || continue
+    ((${#f[@]} >= 6)) && [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] && hold_waits[${f[0]}]=1
+done
+for file in "$locks"/*.lock.*.holder; do
+    { mapfile -t f <"$file"; } 2>/dev/null || continue
+    ((${#f[@]} >= 6)) || continue
     [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] || continue
-    seen_hold[${f[0]}]=1
     mtime=$(stat -c %Y "$file" 2>/dev/null) || continue
-    held=$(((now - mtime) / 60))
+    if [[ -z ${hold_mtime[${f[0]}]-} ]] || ((mtime > hold_mtime[${f[0]}])); then hold_mtime[${f[0]}]=$mtime; fi
     limit=10
     [[ ${f[5]} != --build\ * ]] || limit=30
-    ((held < limit)) || say "lock: held ${held} min by ${f[2]}, session \"${f[3]}\", pid ${f[0]}: ${f[5]:0:160}"
+    hold_limit[${f[0]}]=$limit
+    hold_line[${f[0]}]="by ${f[2]}, session \"${f[3]}\", pid ${f[0]}: ${f[5]:0:160}"
+done
+for pid in "${!hold_mtime[@]}"; do
+    [[ -z ${hold_waits[$pid]-} ]] || continue
+    held=$(((now - hold_mtime[$pid]) / 60))
+    ((held < hold_limit[$pid])) || say "lock: held ${held} min ${hold_line[$pid]}"
 done
 
 free_gb=$(df -BG --output=avail "$main" | tail -1 | tr -dc '0-9')
