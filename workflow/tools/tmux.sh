@@ -40,8 +40,15 @@ while ((i < ${#args[@]})); do
                     i=$((i + 1))
                 fi
                 case $c in
-                    L | S)
-                        [[ -n $value ]] || die "-$c needs a value"
+                    L)
+                        [[ -n $value ]] || die "-L needs a value"
+                        [[ $value != default ]] || die "-L default is the user's own server"
+                        socket=1
+                        ;;
+                    S)
+                        [[ -n $value ]] || die "-S needs a value"
+                        [[ $(realpath -m -- "$value") != "$(realpath -m -- "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/default")" ]] ||
+                            die "-S $value is the user's own server"
                         socket=1
                         ;;
                     f) die "-f is refused: the test server reads no config" ;;

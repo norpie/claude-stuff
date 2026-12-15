@@ -40,6 +40,10 @@ refused "no socket" new-session -d
 refused "no socket, list" list-sessions
 refused "-f of its own" -S "$sock" -f x new-session -d
 refused "-L without a name" -L
+refused "-L default" -L default list-sessions
+refused "-Ldefault" -Ldefault list-sessions
+refused "-S of the default socket" -S "/tmp//tmux-$(id -u)/./default" list-sessions
+TMUX_TMPDIR=$tmp/run refused "-S of the default socket in TMUX_TMPDIR" -S "$tmp/run/tmux-$(id -u)/default" list-sessions
 [[ ! -e $sock ]] || fail "a refused call started a server"
 
 "$wt" -S "$sock" new-session -d 'sleep 600'
