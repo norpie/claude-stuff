@@ -42,6 +42,14 @@ To switch before the patches are redone, put `claude-code` back in `dev.nix` for
   waiting case, and the patch adds it to the condition
   that marks a notification quiet. A worker that writes its final report while its own background work still
   runs is quiet too; the rules have workers stop their background work before reporting.
+- `waiting-child-keepalive`: a child agent waiting on its own background work keeps its parent's `agent:`
+  keepalive. `Fe` (2.1.337; the function that takes a keepalive reason and starts with
+  `n.startsWith("agent:")`) dropped it once the child had notified, and the waiting notice counts, so a worker
+  whose coder backgrounded its tests ended its next turn with no live children and reported "finished" to the
+  lead; the coder's final report then went to the lead too. The patch adds `&&!Awe(o)` to the notified test and
+  shortens the prefix parsing to keep the length. To check it: a session starts a background subagent W that
+  starts a background subagent C running `sleep 60` in background Bash; the session must get one turn, for W's
+  final report. On the old build it gets "W finished" within seconds and C's report after.
 - `agent-window`: an agent definition's `autoCompactWindow` sets the agent's window outright (up to the model's
   own), where Claude Code takes the lower of it and the inherited one. The code is in `Ag` (2.1.337), in the
   branch for an object with a `ceiling`, built from the parent's window and the definition's. An agent without one

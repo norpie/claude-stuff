@@ -27,6 +27,16 @@ let
       count = 1;
     }
     {
+      # A child agent waiting on its own background work stays a live child of the agent that started it.
+      # `Fe` drops a parent's `agent:` keepalive once the child has notified, and the waiting notice counts,
+      # so a worker that ended its turn after its coder's waiting notice reported "finished" to the lead.
+      # The prefix parsing is shortened to make room for the `Awe` check.
+      name = "waiting-child-keepalive";
+      old = "let u;if(n.startsWith(\"agent:\"))u=n.slice(6);else if(n.startsWith(\"workflow:\"))u=n.slice(9);else if(n.startsWith(\"bash:\"))u=n.slice(5);else return!1;if(Rco(e,u))return!1;let o=s.get(u);return!o||In(o)&&(o.notified||!nCe(o).includes(e))||";
+      new = "if(!/^(agent|workflow|bash):/.test(n))return!1;let u=n.slice(n.indexOf(\":\")+1);                                                             if(Rco(e,u))return!1;let o=s.get(u);return!o||In(o)&&(o.notified&&!Awe(o)||!nCe(o).includes(e))||";
+      count = 1;
+    }
+    {
       # An agent definition's `autoCompactWindow` replaces the window the agent would inherit, where the
       # old code only let it lower that one, so agents can have a larger window than the lead.
       name = "agent-window";

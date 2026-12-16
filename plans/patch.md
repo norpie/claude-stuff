@@ -83,3 +83,9 @@ stop "waiting on its own background work" notices from starting a lead turn.
 - 2026-12-10 16:08 Switched on jupiter (the installed build has the patch). The Opus window is 250k again, so leads
   compact at 217k and our agent types, at 350k in their definitions, at 317k. Built-in agents on Opus follow the lead.
   Mars needs its own switch before it gets this setting, or its Opus agents drop to 217k too.
+- 2026-12-16 15:46 A fifth patch, `waiting-child-keepalive`: a worker waiting on a coder still woke the lead. When
+  the coder backgrounded its tests, its waiting notice marked it notified, `Fe` then dropped the worker's
+  `agent:` keepalive, and the worker's next turn end reported "finished" (media, 12-16: four such lead turns for
+  one worker in 40 minutes). Live check, two scratch sessions with W starting C on `sleep 60`: old build, a
+  "W finished" turn at 6 s and C's report sent to the parent, W never reporting; new build, one turn, W's DONE.
+  Evidence in `/tmp/claude-wakes/evidence/`.
