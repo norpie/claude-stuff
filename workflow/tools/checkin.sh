@@ -5,7 +5,7 @@
 #
 # Checks: files two worktrees both changed; low free disk; agents started from this repo's sessions in the last
 # day that may be stuck (working with no transcript write for 20 minutes) or waiting on their own background work
-# past 45 minutes; `workflow-lock` holds, in any repo, past 10 minutes (30 for `--build`); and, only when something
+# past 45 minutes; `workflow-lock` holds, in any repo, past 10 minutes (15 for `--build`); and, only when something
 # can be cleared, which worktrees and `worktree-*` branches are already in main. Branches named in
 # .claude/parked-branches.txt (one per line, `#` comments) are skipped there. It only reports.
 set -euo pipefail
@@ -91,7 +91,7 @@ for file in "$locks"/*.lock.*.holder; do
     mtime=$(stat -c %Y "$file" 2>/dev/null) || continue
     if [[ -z ${hold_mtime[${f[0]}]-} ]] || ((mtime > hold_mtime[${f[0]}])); then hold_mtime[${f[0]}]=$mtime; fi
     limit=10
-    [[ ${f[5]} != --build\ * ]] || limit=30
+    [[ ${f[5]} != --build\ * ]] || limit=15
     hold_limit[${f[0]}]=$limit
     hold_line[${f[0]}]="by ${f[2]}, session \"${f[3]}\", pid ${f[0]}: ${f[5]:0:160}"
 done

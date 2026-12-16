@@ -116,12 +116,12 @@ hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 5 "--quiet --need=gpu pyt
 [[ -z $(lock_report) ]] || fail "a quiet hold of 5 minutes isn't reported, got: $(lock_report)"
 ok "a quiet hold of 5 minutes isn't reported"
 rm -f "$locks"/*.holder
-hold "machine.lock.$holder.holder" "$holder" "$ticks" 20 "--build cargo build "
-[[ -z $(lock_report) ]] || fail "a build hold of 20 minutes isn't reported, got: $(lock_report)"
-ok "a build hold of 20 minutes isn't reported"
-hold "machine.lock.$holder.holder" "$holder" "$ticks" 40 "--build cargo build "
-lock_report | grep -q "held 40 min.*--build" || fail "a build hold past 30 minutes is reported, got: $(lock_report)"
-ok "a build hold past 30 minutes is reported"
+hold "machine.lock.$holder.holder" "$holder" "$ticks" 10 "--build cargo build "
+[[ -z $(lock_report) ]] || fail "a build hold of 10 minutes isn't reported, got: $(lock_report)"
+ok "a build hold of 10 minutes isn't reported"
+hold "machine.lock.$holder.holder" "$holder" "$ticks" 16 "--build cargo build "
+lock_report | grep -q "held 16 min.*--build" || fail "a build hold past 15 minutes is reported, got: $(lock_report)"
+ok "a build hold past 15 minutes is reported"
 rm -f "$locks"/*.holder
 hold "machine.lock.$holder.holder" "$holder" "$((ticks + 1))" 60 "--quiet python bench.py "
 hold "machine.gate.$holder.holder" "$holder" "$ticks" 60 "--quiet python bench.py "
