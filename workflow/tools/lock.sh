@@ -12,7 +12,9 @@ Usage: workflow-lock [options] <command> [args]
   --load         hold the machine alone, in a systemd scope stopped after 3 minutes
   --need <name>  hold a resource from ~/.claude/workflow/resources.toml; may be repeated and combined
   --first        go before everyone else waiting for the --need resources; for runs the user starts by hand
+  --limit <min>  stop the command and its children after this many minutes of holding the lock (1 to 240)
 
+A run is stopped at its limit, 20 minutes for --build and 60 otherwise; a --first run has none unless given one.
 The lock ends with the command, and background processes the command leaves don't keep it.
 Without options the command holds its repo's own lock, kept for repos that still use it.
 EOF
@@ -59,9 +61,14 @@ if [[ $# -gt 0 && $1 != -* ]]; then
     exec "$@"
 fi
 
-mode='' first='' names=()
+mode='' first='' limit='' names=()
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --limit)
+            [[ $# -gt 1 && $2 =~ ^[1-9][0-9]{0,2}$ && $2 -le 240 ]] || die "--limit takes 1 to 240 minutes"
+            limit=$2
+            shift
+            ;;
         --build | --quiet | --load)
             [[ -z $mode || $mode == "${1#--}" ]] || die "--$mode and $1 can't be combined"
             mode=${1#--}
@@ -131,6 +138,19 @@ if [[ $mode == load ]]; then
     load_seconds=${WORKFLOW_LOCK_LOAD_SECONDS:-180}
     [[ $load_seconds =~ ^[1-9][0-9]{0,2}$ && $load_seconds -le 180 ]] || die "a load runs for 1 to 180 seconds"
     systemd_run=$(command -v systemd-run) || die "--load needs systemd-run"
+fi
+# A hung build or test holds every repo's builds behind it, and a check-in sees it only after a quarter of an hour.
+# (constellation, 12-16: a deadlocked test held the machine 31 minutes while inference and hearth waited.)
+# WORKFLOW_LOCK_LIMIT_SECONDS is for the tests.
+limit_seconds=0
+if [[ $mode != load ]]; then
+    if [[ -n $limit ]]; then
+        limit_seconds=$((limit * 60))
+    elif [[ -z $first ]]; then
+        limit_seconds=3600
+        [[ $mode != build ]] || limit_seconds=1200
+    fi
+    ((limit_seconds == 0)) || limit_seconds=${WORKFLOW_LOCK_LIMIT_SECONDS:-$limit_seconds}
 fi
 
 describe_self() {
@@ -304,6 +324,36 @@ if [[ $mode == load ]]; then
         -p "RuntimeMaxSec=$load_seconds" -p TimeoutStopSec=5 --)
 fi
 
+tree_of() { # <pid>: it and every process under it
+    local root=$1 file line pid queue out=()
+    local -A kids=()
+    for file in /proc/[0-9]*/stat; do
+        { read -r line <"$file"; } 2>/dev/null || continue
+        pid=${file#/proc/}
+        line=${line##*) }
+        # shellcheck disable=SC2086
+        set -- $line
+        kids[$2]+=" ${pid%/stat}"
+    done
+    queue=("$root")
+    while ((${#queue[@]} > 0)); do
+        pid=${queue[0]}
+        queue=("${queue[@]:1}")
+        out+=("$pid")
+        # shellcheck disable=SC2206
+        queue+=(${kids[$pid]-})
+    done
+    echo "${out[*]}"
+}
+timer=''
+start_timer() { # <seconds>
+    (
+        for fd in "${fds[@]}"; do exec {fd}>&-; done
+        exec "$setpriv_bin" --pdeathsig KILL sleep "$1"
+    ) &
+    timer=$!
+}
+
 started=$SECONDS
 # Bash starts background jobs with SIGINT and SIGQUIT ignored and stdin on /dev/null, hence env and <&0.
 (
@@ -312,12 +362,41 @@ started=$SECONDS
     exec "$env_bin" --default-signal=INT,QUIT "$setpriv_bin" --pdeathsig TERM -- "${prefix[@]}" "$@"
 ) <&0 &
 child=$! phase=running
+((limit_seconds == 0)) || start_timer "$limit_seconds"
+timed_out='' stop_pids=''
 while :; do
-    signalled=''
+    signalled='' ended=''
     status=0
-    wait "$child" || status=$?
+    if [[ -n $timer ]]; then
+        wait -n -p ended "$child" "$timer" || status=$?
+    else
+        wait "$child" || status=$?
+    fi
+    if [[ -z $signalled && -n $timer && $ended == "$timer" ]]; then
+        timer=''
+        if [[ -z $timed_out ]]; then
+            timed_out=1
+            stop_pids=$(tree_of "$child")
+            if ((limit_seconds % 60 == 0)); then shown="$((limit_seconds / 60)) min"; else shown="$limit_seconds s"; fi
+            echo "workflow-lock: stopped at its limit of $shown, a hang or a run too long to share the lock;" \
+                "one that needs longer takes --limit <minutes>" >&2
+            # shellcheck disable=SC2086
+            kill -TERM $stop_pids 2>/dev/null || true
+            start_timer 5
+        else
+            # shellcheck disable=SC2086
+            kill -KILL $stop_pids 2>/dev/null || true
+        fi
+        continue
+    fi
     [[ -n $signalled ]] || break
 done
+[[ -z $timer ]] || kill "$timer" 2>/dev/null || true
+if [[ -n $timed_out ]]; then
+    # shellcheck disable=SC2086
+    kill -KILL $stop_pids 2>/dev/null || true
+    status=124
+fi
 
 if [[ -n $scope ]]; then
     systemctl --user stop "$scope" 2>/dev/null || true

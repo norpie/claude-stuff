@@ -654,6 +654,7 @@
   scripts packaged as `workflow-checkin`, `workflow-lock`, `workflow-land` and `workflow-tmux`
   (`nix/claude-workflow.nix`, enabled by `programs.claude-workflow` in `nix/home-manager-workflow.nix`).
   `workflow-lock` (`lock.sh`) keeps its locks and holder files in `$XDG_RUNTIME_DIR/workflow-locks/` and takes resource names from `workflow/resources.toml`;
+  it stops a run and its child processes at a time limit (20 min for `--build`, 60 otherwise, `--limit` to change);
   `lock-test.sh` checks it and runs in the nix build, except for `--load`, which needs systemd.
   `workflow-land` (`land.sh`, checked by `land-test.sh` in the same build) lands a branch; its logs and the commits
   that passed are in `$XDG_STATE_HOME/workflow-land/<repo>-<hash of its path>/`.

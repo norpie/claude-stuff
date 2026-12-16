@@ -9,7 +9,8 @@ lock=$(realpath "$1")
 tmp=$(mktemp -d)
 real_runtime=${XDG_RUNTIME_DIR-}
 export XDG_RUNTIME_DIR=$tmp/run WORKFLOW_RESOURCES=$tmp/resources.toml HOME=$tmp/home T=$tmp
-unset WORKFLOW_LOCKS RESOURCE_LOCKED CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_LOCK_LOAD_SECONDS
+unset WORKFLOW_LOCKS RESOURCE_LOCKED CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_LOCK_LOAD_SECONDS \
+    WORKFLOW_LOCK_LIMIT_SECONDS
 mkdir "$tmp/run" "$tmp/home"
 printf '[%s]\ndescription = "x"\n' alpha beta >"$WORKFLOW_RESOURCES"
 cd "$tmp"
@@ -385,6 +386,28 @@ new_case
 exits 0 timeout 10 "$lock" --quiet true
 kill "$(<"$tmp/daemon.pid")"
 ok "a background process the command leaves doesn't keep the lock"
+
+new_case
+# The test binary under cargo is the case: a child that ignores SIGTERM, under a parent that waits for it.
+began=$SECONDS got=0
+WORKFLOW_LOCK_LIMIT_SECONDS=1 "$lock" --build sh -c \
+    'sh -c "trap \"\" TERM; echo \$\$ >\"$T/hung.pid\"; while :; do sleep 0.05; done" & wait' \
+    2>"$tmp/limit.err" || got=$?
+[[ $got == 124 ]] || fail "a run stopped at its limit exits $got, not 124"
+grep -q 'stopped at its limit of 1 s' "$tmp/limit.err" || fail "the limit isn't reported"
+gone "$(<"$tmp/hung.pid")" || fail "a child that ignores SIGTERM outlives the limit"
+((SECONDS - began < 15)) || fail "the stop took $((SECONDS - began)) s"
+exits 0 timeout 10 "$lock" --quiet true
+ok "a run is stopped at its limit with its children, and the lock is free"
+
+new_case
+WORKFLOW_LOCK_LIMIT_SECONDS=3 exits 0 "$lock" --build sleep 1
+WORKFLOW_LOCK_LIMIT_SECONDS=1 exits 0 "$lock" --need alpha --first sleep 2
+[[ $(WORKFLOW_LOCK_LIMIT_SECONDS=1 "$lock" --build sh -c 'sleep 2; echo done' 2>/dev/null) == '' ]] ||
+    fail "a run past its limit went on"
+for bad in 0 241 x; do exits 2 "$lock" --build --limit "$bad" true; done
+exits 0 "$lock" --build --limit 1 true
+ok "--first has no limit by default, and --limit takes 1 to 240"
 
 if command -v git >/dev/null; then
     new_case
