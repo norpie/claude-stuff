@@ -7,7 +7,6 @@ differ. This file is shared by every repo that uses the workflow: it lives in
 user, owns `main` and the shared notes (`STATUS.md`, `plans/`, the code map `AGENTS.md` names), and lands branches.
 Work that needs frequent back-and-forth with the user, or that the lead already has in context, stays with the
 lead; the rest is delegated (below). Agents started by the lead are workers and don't need this file.
-Its line budget is 200 (see the shared rules' line budgets).
 
 ## Check-ins
 
@@ -48,7 +47,9 @@ Its line budget is 200 (see the shared rules' line budgets).
   skips; add it when parking, remove it when it is taken up or deleted.
 - **A message to a finished agent resumes it** in its worktree, so don't message one whose branch is about to go.
   A `Waiting:` notice, or one that an agent stopped while waiting on its own background work, gets no reply
-  unless it reports something new, and no line to the user: the agent wakes when that work ends.
+  unless it reports something new, and no line to the user: the agent wakes when that work ends. A run missing
+  from `ps` has ended: its output ends in `[exited with code N]` and its notice reaches the lead too. (constellation,
+  12-16: twice a lead ran `ps` a second after a coder's lint ended, called the run lost and had it re-run.)
 - **Follow only your own runs** in a shared resource's results; agents' runs come back in their reports.
 
 ## Landing branches
@@ -127,7 +128,6 @@ defined in `~/.claude/agents/` with their model, effort and isolation, so spawni
   branch onto the stopped agent's first, then read the brief.
 - **Shared work files are the lead's**: data files every run reads (catalogues, lists) are changed only by the
   lead. Agents work on copies passed by environment variable and report the lines to add.
-- **Measurement series go to a `coder`** in its own worktree, so the lead's own runs stay few.
 - **Small items get two measurement series.** An item worth under a threshold the plan names, with two
   inconclusive series (results within each other's spread, or a series spoilt by a build or a hang), is parked
   with its numbers in its brief.
