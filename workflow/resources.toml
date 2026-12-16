@@ -15,3 +15,6 @@ description = "The dc-utils checkout in dc/mods, which its own, dc-utils-extende
 
 [glasses]
 description = "The VITURE glasses: one USB device and one DRM lease, for any run that drives them"
+
+[hearth-engine]
+description = "The user's LLM engine on localhost:5005 (one slot, also used by the user): hearth runs that call it"
