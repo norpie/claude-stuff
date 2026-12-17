@@ -87,7 +87,7 @@ last_call() {
 stuck() {
     echo "coder agent-$id looks stuck: $1"
     echo "its last tool call: $(last_call)"
-    echo "stop it with TaskStop, clean up what that call started, then take the step over or start a new coder on it"
+    echo "ask the lead to stop it (your own TaskStop on it is refused), clean up what that call started, and take the step over"
     exit 1
 }
 
