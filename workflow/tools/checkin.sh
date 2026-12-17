@@ -14,21 +14,29 @@ main=$(dirname -- "$(git rev-parse --path-format=absolute --git-common-dir)")
 out=()
 say() { out+=("$*"); }
 
+projects="$HOME/.claude/projects/${main//[^a-zA-Z0-9]/-}"
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 wts=()
+# A coder builds its worker's steps on a branch the worker fast-forwards to, so the two share files by design. Both
+# count as the worker's: a file is flagged when worktrees of two different families changed it.
 for wt in "$main"/.claude/worktrees/*/; do
     [[ -d $wt ]] || continue
     wt=${wt%/}
     wts+=("$wt")
     name=$(basename -- "$wt")
+    family=$name
+    for meta in "$projects"/*/subagents/"$name".meta.json; do
+        parent=$(jq -r '.parentAgentId // empty' "$meta" 2>/dev/null || true)
+        [[ -z $parent ]] || family=agent-$parent
+    done
     {
         git -C "$wt" diff --name-only main...HEAD 2>/dev/null || true
         git -C "$wt" diff --name-only HEAD 2>/dev/null || true
         git -C "$wt" ls-files -o --exclude-standard 2>/dev/null || true
-    } | sort -u | sed "s|\$|\t$name|" >>"$tmp"
+    } | sort -u | sed "s|\$|\t$name\t$family|" >>"$tmp"
 done
-shared=$(awk -F'\t' '{ w[$1] = w[$1] " " $2; n[$1]++ } END { for (f in n) if (n[f] > 1) print f ":" w[f] }' "$tmp" | sort)
+shared=$(awk -F'\t' '{ w[$1] = w[$1] " " $2; if (!seen[$1, $3]++) n[$1]++ } END { for (f in n) if (n[f] > 1) print f ":" w[f] }' "$tmp" | sort)
 if [[ -n $shared ]]; then
     while IFS= read -r l; do say "shared file: $l"; done <<<"$shared"
 fi
@@ -49,7 +57,6 @@ done < <(cat -- "$main/.claude/parked-branches.txt" 2>/dev/null || true)
 # an agent) has no task notification with a final status yet. The tasks are read from the fields Claude Code records,
 # as `agent_busy` in land.sh does, since a transcript can quote another one's text. A task stopped with TaskStop and a
 # Monitor past its timeout get no final status, so they count as ended.
-projects="$HOME/.claude/projects/${main//[^a-zA-Z0-9]/-}"
 now=$(date +%s)
 while IFS= read -r log; do
     idle=$(((now - $(stat -c %Y "$log")) / 60))

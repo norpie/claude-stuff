@@ -114,6 +114,20 @@ git -C "$repo" merge -q --ff-only worktree-agent-idle
 aged idle 15
 silent idle "a worker whose branch is in main isn't"
 
+shared_report() { (cd "$repo" && "$checkin" 2>&1 | grep '^shared file:' || true); }
+for id in w1 c1 w2; do
+    git -C "$repo" worktree add -q -b "worktree-agent-$id" "$repo/.claude/worktrees/agent-$id"
+done
+echo '{"agentType":"coder","parentAgentId":"w1"}' >"$projects/agent-c1.meta.json"
+echo worker >"$repo/.claude/worktrees/agent-w1/f"
+echo coder >"$repo/.claude/worktrees/agent-c1/f"
+[[ -z $(shared_report) ]] || fail "a file a worker and its coder both changed isn't reported, got: $(shared_report)"
+ok "a file a worker and its coder both changed isn't reported"
+echo other >"$repo/.claude/worktrees/agent-w2/f"
+shared_report | grep -q '^shared file: f: agent-c1 agent-w1 agent-w2$' ||
+    fail "a file another worker also changed is reported with all three, got: $(shared_report)"
+ok "a file another worker also changed is reported with all three"
+
 export XDG_RUNTIME_DIR=$tmp/run
 locks=$XDG_RUNTIME_DIR/workflow-locks
 mkdir -p "$locks"
