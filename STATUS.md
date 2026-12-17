@@ -4,6 +4,7 @@
 
 ## In progress
 
+- Worker `midturn` (12:25): the hub mod sends prompts with `wait: false` so they reach a running turn (`briefs/midturn-prompts.md`).
 - `lockview` stages 1–4 landed (1d88a68); stage 5's live run waits on your deploy (review item `deploy`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `workflow-watch` (a worker's watch on its coder) landed (4f86cda) after a true alarm on a hearth worker; needs your switch (review item `deploy`).
