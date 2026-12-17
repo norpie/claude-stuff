@@ -21,23 +21,23 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   1. `workflow-checkin`, acting on each line. It prints nothing when all is well; it flags files two worktrees
      both changed, low disk, what can be cleared, an agent working with no transcript write for 20 minutes
      (read its last lines, then message it or stop it), one that has waited on its own background work past
-     45 minutes, which should have sent `Waiting:` (ask what it waits on), and a `workflow-lock` hold past 10 min
-     (15 for a build; the lock stops runs at 20, other locks at 60): stop a hung run of this repo's by its PID.
-  2. The notices that arrived since the lead's last turn. A final report is handled as usual. A waiting notice
-     needs nothing, but one carrying a final report (an agent that reported with its own background work still
-     running) is handled now and the agent asked to stop that work. A coder's finish notice belongs to its
-     worker: unless the worker's branch already has the coder's commits, send it on to the worker. (seer,
-     12-11 21:46: the lead saw a coder finish and waited for its worker, which never heard and sat idle 84 min.)
+     45 minutes, which should have sent `Waiting:` (ask what it waits on), a worker stopped 10 minutes with its
+     branch not in `main` (land its report, or message it), and a `workflow-lock` hold past 10 min (15 for a
+     build; the lock stops runs at 20, other locks at 60): stop a hung run of this repo's by its PID.
+  2. The notices since the lead's last turn. A final report is handled as usual. A waiting notice needs nothing,
+     but one carrying a final report (its own background work still running) is handled now and the agent asked
+     to stop that work. A coder's finish notice belongs to its worker: unless the worker's branch has the coder's
+     commits, send it on. (seer, 12-11: a worker never heard and sat idle 84 min.) An agent's notice means it has
+     no live children, so one saying it waits on its coder is stalled: message it. (hearth, 12-17: idle 18 min.)
   3. `review list`, for answers that haven't come in as prompts.
   4. With nothing to act on, the turn ends without a word to the user.
 - **One timer, and it goes when the work does.** List existing ones before making another, and delete it as the
-  last step once no agents run and nothing of the lead's is queued, before any compaction. The timer's prompt
-  says to check the running agents and names none: a prompt naming agents keeps firing after they finish.
-  Timers survive a compaction but not a restart: a lead that starts with agents running (`--continue` after an
-  update, for one) lists its timers and makes the check-in again. The turn that starts an agent runs
-  `CronList` and makes the check-in if none runs. (seer, 12-11: the timer went at 17:35 with the import work;
-  three workers started from 20:39 without one, and a test hung 80 minutes on the build lock until the user
-  asked why there were no check-ins.)
+  last step once no agents run and nothing of the lead's is queued, before any compaction. Its prompt names no
+  agents (`Check-in: check on the running agents per ~/.claude/workflow/LEAD.md.`), so it stays as agents come
+  and go. Timers survive a compaction but not a restart: a lead that starts with agents running (`--continue`
+  after an update) lists its timers and makes the check-in again. The turn that starts an agent runs `CronList`
+  and makes the check-in if none runs. (seer, 12-11: three workers started without a timer, and a test hung
+  80 minutes on the build lock until the user asked why there were no check-ins.)
 - **Dated events get a one-shot timer** (`recurring: false`): a run to repeat after a reset, the time a long run
   should end, a decision whose default takes effect at a set time. The event also goes in `STATUS.md`'s Next
   with its time, so a restart can set the timer again.
