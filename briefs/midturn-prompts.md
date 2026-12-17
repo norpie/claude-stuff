@@ -3,11 +3,17 @@
 Role: worker. Branch: `worktree-agent-a558a4a916b10b68a` from `main`. Files it may touch: `plugins/hub/**`,
 `docs/code.md` (the mod's entry only), this brief. A change needed in `crates/` goes to the lead instead.
 
-## Where it stands (12:26)
+## Where it stands (12:36)
 
-Worker started 12:26: Steps written; the change and the live check are next.
+Done, pending `workflow-land --check`. Mod 0.15.0 submits hub prompts with `wait: false` and reports `done`
+when the submit resolves; it also sends a folded plugin prompt as a user row. Checked live (see "Live check"):
+a mid-turn hub prompt reached the model after the next tool result and was reported `queued` then `done`; a
+prompt the host kept out (a turn whose prompt named a skill) ran after the turn and was reported once.
+Open: a typed mid-turn prompt shows twice in the hub (before this change too); the hub's history pages
+(`row_from_line` in `crates/`) skip attachment lines, so a folded hub prompt's row is missing from pages read
+back from the transcript.
 
-Investigation's summary (12:23): 
+Investigation's summary (12:23):
 Answered; no binary patch needed. `$.prompt.submit({ text, asUser: true, wait: false })` already sends a
 plugin's prompt into the main session's running turn: the host folds it in after the next tool batch, as a
 `queued_command` attachment, just as it does for a prompt typed in the terminal. The hub mod omits `wait`, so its prompts
@@ -90,3 +96,50 @@ Offsets are in `/nix/store/x631mw787z4gfqdfrvb12c1lizc63zq6-claude-code-patched-
 3. **Land.** Commit, `workflow-land --check`, report.
 
 The worker builds these itself: step 1 is a few lines, and steps 2 and 3 are runs.
+
+## Live check, 12:26 to 12:36
+
+Temp hub: the installed `claude-hub` (`/nix/store/29jscfcc…-claude-hub-0.1.0`, no hub change on this branch)
+with `--mod-socket /tmp/midturn/mod.sock --state-dir /tmp/midturn/state --listen 127.0.0.1:47933`; `watch`
+paired as `w1`, commands through a fifo (`/tmp/midturn/watch.log`), a second `watch --json` for whole rows.
+Session: Claude Code 2.1.337 (patched), haiku, in `workflow-tmux -L midturn`, `/tmp/midturn/scratch`,
+`--plugin-dir` this worktree's `plugins/hub`, `hub@claude-stuff` off, `CLAUDE_HUB_SOCKET` set,
+bypassPermissions, `--debug-file /tmp/midturn/debug.log`. Each turn ran `sh ./work.sh N` (a line a second)
+several times in a row.
+
+- **(a) Folded.** BANANA sent at 12:28:22, 4 s into the first 15 s Bash call: `pending`, `delivered`,
+  `queued` at 12:28:22, `done` at 12:28:25 with the call's result. The model's next text quoted it ("New
+  message from you, quoted as sent: …"), and the turn went on to its five runs; one `done`, no extra turn.
+  The terminal showed it as "› Prompt from the hub plugin". Transcript: `queue-operation remove`, reason
+  `absorbed_mid_turn`, then a `queued_command` attachment with `origin {kind: plugin, name: hub, asUser:
+  true}`.
+- **A skill run by `/slowwork` didn't keep it out.** CHERRY, sent during the skill's turn, folded the same way
+  (`absorbed_mid_turn`). `lm` in the binary (~370117230) looks for a user message in the turn with a word
+  `/<name>` naming a prompt command; the skill's own record apparently doesn't match (not traced).
+- **(b) Kept out.** A typed prompt containing the word `/slowwork` (so `lm`'s check matches,
+  `persons_grant`): DATE sent at 12:31:27 stayed `queued` through three more tool calls; at the turn's end
+  (12:32:21) `done`, then its own turn (`row user`, `turn busy`, reply DATE). Transcript: `dequeue`, not
+  `absorbed_mid_turn`. Reported once.
+- **Idle.** ELDER sent with no turn running: `done` and its turn at once, as before.
+- **The folded prompt had no row in the hub.** The mod drops attachments in `convertAppended`. The
+  `session.append` event for it (probed in the mod at 12:33): `message {type: attachment, name:
+  queued_command, role: user, content: [{text: "<system-reminder>\nThe user sent a new message while you were
+  working:\n<prompt>\n\nThis is how Claude Code surfaces …"}]}`, `door: delivery`, `origin {kind: plugin,
+  …}`, `uuid`. Now `foldedPromptText` takes the prompt out of that wording for a plugin's `queued_command`
+  and sends a user row: KIWI (12:36:05) came as one `row user The secret word is KIWI.` beside the
+  `done`. A prompt typed mid-turn already comes through the `queue` door as rows (twice: at enqueue and at
+  its removal, LIME at 12:36:07 and 12:36:15), so typed ones are left out of the new row.
+
+Teardown: the session `/exit`ed, the tmux server gone, the hub, both watches and the fifo writer stopped by
+PID, nothing with `/tmp/midturn` as cwd or in its command line, `~/.claude/projects/-tmp-midturn-scratch`
+removed. `/tmp/midturn` holds the logs.
+
+### Open
+
+- A typed mid-turn prompt shows twice in the hub (two `queue`-door rows). Not from this change (those rows
+  aren't attachments); not looked into.
+- The hub's history pages (`row_from_line` in `crates/claude-hub/src/history.rs`) skip `attachment` lines, so a
+  folded hub prompt's row is missing from pages read back from the transcript (after a hub restart, or
+  paging back). That is a `crates/` change, for the lead.
+- The prompt's text is cut from the host's reminder wording; if a later version rewords it, the row goes
+  missing (the prompt is still delivered and reported).
