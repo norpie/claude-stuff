@@ -90,6 +90,16 @@ reports stuck 'working, no transcript write for 30 min' "an agent working with n
 aged stuck 5
 silent stuck "an agent working with a recent write isn't"
 
+new_agent killed
+calls_tool
+aged killed 30
+transcript=$projects/agent-parent.jsonl
+tool_result '{"message":"stopped","task_id":"killed","task_type":"local_agent"}' '29 minutes ago'
+silent killed "an agent stopped with TaskStop mid-call isn't reported"
+aged killed 20
+reports killed 'working, no transcript write for 20 min' "an agent resumed after a TaskStop is reported again"
+rm "$projects/agent-killed.jsonl" "$projects/agent-parent.jsonl"
+
 wt=$repo/.claude/worktrees/agent-idle
 git -C "$repo" worktree add -q -b worktree-agent-idle "$wt"
 git -C "$wt" commit -q --allow-empty -m "step 1"

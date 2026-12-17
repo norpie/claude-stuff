@@ -58,7 +58,18 @@ done < <(cat -- "$main/.claude/parked-branches.txt" 2>/dev/null || true)
 # as `agent_busy` in land.sh does, since a transcript can quote another one's text. A task stopped with TaskStop and a
 # Monitor past its timeout get no final status, so they count as ended.
 now=$(date +%s)
+# An agent stopped with TaskStop mid-tool-call leaves no end_turn line and no `finished` in its meta; the stop shows
+# only as a TaskStop result in the transcript of whoever stopped it. A message resumes a stopped agent, so the stop
+# counts only when it came after the agent's last write.
+declare -A stopped_at=()
+while read -r id at; do
+    ((at <= ${stopped_at[$id]:-0})) || stopped_at[$id]=$at
+done < <(find "$projects" -name '*.jsonl' -mmin -1440 -exec grep -h '"task_type":"local_agent"' {} + 2>/dev/null |
+    jq -r 'select(.type == "user") | (.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) as $at
+        | .toolUseResult | objects | .task_id | strings | "\(.) \($at)"' 2>/dev/null || true)
 while IFS= read -r log; do
+    id=$(basename -- "$log" .jsonl)
+    (($(stat -c %Y "$log") > ${stopped_at[${id#agent-}]:-0} + 5)) || continue
     idle=$(((now - $(stat -c %Y "$log")) / 60))
     meta=${log%.jsonl}.meta.json
     what="$(jq -r '"\(.agentType // "agent") \"\(.description // "")\""' "$meta" 2>/dev/null || echo agent) ($(basename -- "$log" .jsonl))"
