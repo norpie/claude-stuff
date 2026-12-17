@@ -190,9 +190,34 @@ function commandRecordBlocks(role: unknown, content: Any[]): Any[] | undefined {
   return line ? [{ type: 'text', ...cut(line, TEXT_MAX) }] : undefined
 }
 
+// A plugin's prompt folded into the running turn (`wait: false`) comes only as a `queued_command`
+// attachment, its text inside the reminder's wording (2.1.337). A typed one also comes as rows through the
+// `queue` door, so it is left out here.
+function foldedPromptText(e: Any): string | undefined {
+  const m = e.message
+  if (m.name !== 'queued_command' || e.origin?.kind !== 'plugin' || !Array.isArray(m.content)) return undefined
+  const text = String(m.content[0]?.text ?? '')
+  return /while you were working:\n([\s\S]*?)\n\nThis is how Claude Code surfaces/.exec(text)?.[1]
+}
+
 function convertAppended(e: Any): Any | undefined {
   const m = e.message
-  if (!e.uuid || !m || m.type === 'attachment') return undefined
+  if (!e.uuid || !m) return undefined
+  if (m.type === 'attachment') {
+    const text = foldedPromptText(e)
+    if (text === undefined) return undefined
+    return {
+      type: 'row',
+      uuid: String(e.uuid),
+      agent_id: e.agentId ?? null,
+      at_ms: Date.now(),
+      role: 'user',
+      door: String(e.door),
+      is_meta: false,
+      name: null,
+      blocks: [{ type: 'text', ...cut(text, TEXT_MAX) }],
+    }
+  }
   const content = m.content
   const blocks =
     typeof content === 'string'
