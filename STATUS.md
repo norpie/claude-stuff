@@ -6,7 +6,7 @@
 
 - `lockview` stages 1–4 landed (1d88a68); stage 5's live run waits on your deploy (review item `deploy`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
-- `workflow-watch` (a worker's watch on its coder, after hearth's 12-17 coder stall): on `worktree-coder-watch` (b4a5c01, 19afff8), in trial on a hearth worker since 11:21; lands once the hearth lead reports back.
+- `workflow-watch` (a worker's watch on its coder) landed (4f86cda) after a true alarm on a hearth worker; needs your switch (review item `deploy`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked; 40–42 landed, 41 and 42 not deployed (`plans/polish.md`).
 
 ## Next
