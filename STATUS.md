@@ -4,7 +4,6 @@
 
 ## In progress
 
-- Worker `midturn` (12:25): the hub mod sends prompts with `wait: false` so they reach a running turn (`briefs/midturn-prompts.md`).
 - `lockview` stages 1–4 landed (1d88a68); stage 5's live run waits on your deploy (review item `deploy`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `workflow-watch` (a worker's watch on its coder) landed (4f86cda) after a true alarm on a hearth worker; needs your switch (review item `deploy`).
@@ -12,6 +11,7 @@
 
 ## Next
 
+- `midturn` landed (31b1de5, mod 0.15.0): hub prompts reach a running turn. Left open: `history.rs` `row_from_line` skips the folded prompt's attachment row, and a typed prompt shows twice in the hub (`briefs/done/midturn-prompts.md`).
 - `land` stage 2's last step: run ky-legal's `scripts/up` after 01:18 on 12-12, when its 48 unattended hours end.
 - `locks`: on 12-17, count the timing runs a build spoiled since 12-10 and the repo each came from, then close it (`plans/locks.md`, stage 3).
 - `usage` stage 4: the spread, too narrow in both windows; the 12 h prior is tested on window C after 12-16 23:00Z (`briefs/usage-backtest.md`).
