@@ -1,9 +1,13 @@
 # Brief: deliver hub prompts into the running turn
 
-Role: investigator (read-only). Files it may touch: this brief.
+Role: worker. Branch: `worktree-agent-a558a4a916b10b68a` from `main`. Files it may touch: `plugins/hub/**`,
+`docs/code.md` (the mod's entry only), this brief. A change needed in `crates/` goes to the lead instead.
 
-## Where it stands (12:23)
+## Where it stands (12:26)
 
+Worker started 12:26: Steps written; the change and the live check are next.
+
+Investigation's summary (12:23): 
 Answered; no binary patch needed. `$.prompt.submit({ text, asUser: true, wait: false })` already sends a
 plugin's prompt into the main session's running turn: the host folds it in after the next tool batch, as a
 `queued_command` attachment, just as it does for a prompt typed in the terminal. The hub mod omits `wait`, so its prompts
@@ -68,3 +72,21 @@ Offsets are in `/nix/store/x631mw787z4gfqdfrvb12c1lizc63zq6-claude-code-patched-
   pair; `Sk` passes the origin through) and the review/TUI showing it as done rather than queued.
 - Risk: with a skill run in the turn, or CLI `--allowedTools`-type rules (`persons_grant`), prompts still
   wait. That's the host's choice, and it's visible in the `plugin_function_hooks_prompt_enters_turn` event.
+
+## Steps
+
+1. **The change.** `plugins/hub/hooks/register.ts`: `runPrompt` submits with `wait: false`; on a resolution
+   without `drop`, `if (forget()) commandResult(done)`, replacing the `S.mainTurn !== turnAtCall` check, so a
+   folded prompt (no `turn.start`) is reported at its dequeue and a kept-out one by whichever of `turn.start`
+   (`promptStarted`) or the resolution comes first, once (both go through `S.waiting`). The 2.1.332 comment
+   rewritten. `MOD_VERSION` 0.15.0; a "Mod 0.15.0" line in `docs/code.md`'s mod entry. Check: lint (no Rust
+   change, so `workflow-land --check` decides) and a read of the diff.
+2. **Live check.** Temp hub (debug build of this worktree, own `--mod-socket`, `--state-dir`, `--listen`),
+   `watch` paired, a haiku session in `workflow-tmux -L midturn` with `--plugin-dir` this worktree's
+   `plugins/hub`, `hub@claude-stuff` off, `CLAUDE_HUB_SOCKET` set, `--debug-file`. (a) A turn of slow Bash
+   calls, a hub prompt mid-turn: the model mentions it before the turn ends; the hub shows `queued` then
+   `done`. (b) A kept-out case (a skill run earlier in the turn, `persons_grant`): the prompt runs after the
+   turn and is `done`, reported once. Check: what the watch log and the debug log show, written below.
+3. **Land.** Commit, `workflow-land --check`, report.
+
+The worker builds these itself: step 1 is a few lines, and steps 2 and 3 are runs.
