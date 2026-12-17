@@ -57,6 +57,14 @@ step's review, end your turn only after a `SendMessage` with the next step in th
 is done and reported. (hearth, 12-17: a worker read the repeated report, said step 2 was already
 sent when it wasn't, and it and its coder sat idle 18 minutes.)
 
+Watching the coder is your job, not the lead's. In the turn you send it a step (its start or a `SendMessage`), start
+`workflow-watch <coder id>` with `run_in_background`; it exits when the coder ends its turn or looks stuck (a tool
+call with no result for 4 minutes, or 6 minutes with no transcript write). When it says stuck, stop the coder with
+TaskStop, clean up what its last call started (the watch prints that call), then take the step over or resume
+the coder with it. Stop the watch before you stop the coder for any other reason. (hearth, 12-17: the harness
+dropped a coder's call that would have stopped its test server; its worker waited on that server's PID and sat
+idle 21 minutes, until the lead's check-in.)
+
 Commit the brief's findings and notes before `workflow-land --check`: any commit after it, notes included, makes
 the landing run the whole check again. (seer, 12-11: five checks were rerun for a notes commit, about 15 minutes
 of build-lock time.)
