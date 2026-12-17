@@ -4,10 +4,11 @@
 #   workflow-checkin    (from anywhere in the repo or one of its worktrees)
 #
 # Checks: files two worktrees both changed; low free disk; agents started from this repo's sessions in the last
-# day that may be stuck (working with no transcript write for 20 minutes) or waiting on their own background work
-# past 45 minutes; `workflow-lock` holds, in any repo, past 10 minutes (15 for `--build`); and, only when something
-# can be cleared, which worktrees and `worktree-*` branches are already in main. Branches named in
-# .claude/parked-branches.txt (one per line, `#` comments) are skipped there. It only reports.
+# day that may be stuck (working with no transcript write for 20 minutes), waiting on their own background work
+# past 45 minutes, or stopped 10 minutes with their branch not in main; `workflow-lock` holds, in any repo, past
+# 10 minutes (15 for `--build`); and, only when something can be cleared, which worktrees and `worktree-*` branches
+# are already in main. Branches named in .claude/parked-branches.txt (one per line, `#` comments) are skipped. It
+# only reports.
 set -euo pipefail
 main=$(dirname -- "$(git rev-parse --path-format=absolute --git-common-dir)")
 out=()
@@ -31,6 +32,17 @@ shared=$(awk -F'\t' '{ w[$1] = w[$1] " " $2; n[$1]++ } END { for (f in n) if (n[
 if [[ -n $shared ]]; then
     while IFS= read -r l; do say "shared file: $l"; done <<<"$shared"
 fi
+
+in_main() {
+    git -C "$main" merge-base --is-ancestor "$1" main 2>/dev/null && return 0
+    [[ -z $(git -C "$main" cherry main "$1" 2>/dev/null | grep '^+' || true) ]]
+}
+declare -A parked=()
+while IFS= read -r br; do
+    br=${br%%#*}
+    br=${br//[[:space:]]/}
+    [[ -n $br ]] && parked[$br]=1
+done < <(cat -- "$main/.claude/parked-branches.txt" 2>/dev/null || true)
 
 # Claude Code keeps a session's subagents in ~/.claude/projects/<path, non-alphanumerics as ->/<session>/subagents/
 # agent-<id>.jsonl. An agent that has ended its turn is waiting when a task it started (a background run, a Monitor or
@@ -57,8 +69,19 @@ while IFS= read -r log; do
             | .[0]] as $ended
         | $started - $stopped - $ended | unique | join(" ")' "$log" 2>/dev/null || true)
     if tail -n 1 "$log" | jq -e 'select(.type == "assistant" and .message.stop_reason == "end_turn")' >/dev/null 2>&1; then
-        [[ -n $pending ]] || continue
-        ((idle < 45)) || say "agent: $what has waited on its own background work ($pending) for ${idle} min"
+        if [[ -n $pending ]]; then
+            ((idle < 45)) || say "agent: $what has waited on its own background work ($pending) for ${idle} min"
+            continue
+        fi
+        # A stopped agent the lead started is either a report to land or a worker that ended its turn believing a
+        # coder still runs.
+        ((idle >= 10)) || continue
+        wt=$(jq -r 'select(.spawnDepth == 1) | .worktreePath // empty' "$meta" 2>/dev/null || true)
+        [[ -n $wt && -d $wt ]] || continue
+        br=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null || true)
+        [[ -n $br && -z ${parked[$br]-} ]] || continue
+        in_main "$br" && continue
+        say "agent: $what stopped ${idle} min ago with $br not in main: land its report, or message it if it waits"
     elif ! jq -e '.finished == true' "$meta" >/dev/null 2>&1; then
         ((idle < 20)) || say "agent: $what working, no transcript write for ${idle} min"
     fi
@@ -104,18 +127,8 @@ done
 free_gb=$(df -BG --output=avail "$main" | tail -1 | tr -dc '0-9')
 ((free_gb >= 30)) || say "disk: ${free_gb} GB free"
 
-in_main() {
-    git -C "$main" merge-base --is-ancestor "$1" main 2>/dev/null && return 0
-    [[ -z $(git -C "$main" cherry main "$1" 2>/dev/null | grep '^+' || true) ]]
-}
 house=()
 flagged=0
-declare -A parked=()
-while IFS= read -r br; do
-    br=${br%%#*}
-    br=${br//[[:space:]]/}
-    [[ -n $br ]] && parked[$br]=1
-done < <(cat -- "$main/.claude/parked-branches.txt" 2>/dev/null || true)
 declare -A has_wt=()
 for wt in "${wts[@]}"; do
     br=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null || true)

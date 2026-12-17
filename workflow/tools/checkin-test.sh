@@ -90,6 +90,30 @@ reports stuck 'working, no transcript write for 30 min' "an agent working with n
 aged stuck 5
 silent stuck "an agent working with a recent write isn't"
 
+wt=$repo/.claude/worktrees/agent-idle
+git -C "$repo" worktree add -q -b worktree-agent-idle "$wt"
+git -C "$wt" commit -q --allow-empty -m "step 1"
+new_agent idle
+jq -n --arg wt "$wt" '{agentType: "worker", spawnDepth: 1, worktreePath: $wt}' >"$projects/agent-idle.meta.json"
+says_text
+aged idle 15
+reports idle 'stopped 15 min ago with worktree-agent-idle not in main' \
+    "a worker stopped past 10 minutes with its branch not in main is reported"
+aged idle 5
+silent idle "a worker stopped for less than 10 minutes isn't"
+jq '.spawnDepth = 2' "$projects/agent-idle.meta.json" >"$tmp/meta" && mv "$tmp/meta" "$projects/agent-idle.meta.json"
+aged idle 15
+silent idle "a coder, whose branch goes to its worker, isn't"
+jq '.spawnDepth = 1' "$projects/agent-idle.meta.json" >"$tmp/meta" && mv "$tmp/meta" "$projects/agent-idle.meta.json"
+mkdir -p "$repo/.claude"
+echo worktree-agent-idle >"$repo/.claude/parked-branches.txt"
+aged idle 15
+silent idle "a worker whose branch is parked isn't"
+rm "$repo/.claude/parked-branches.txt"
+git -C "$repo" merge -q --ff-only worktree-agent-idle
+aged idle 15
+silent idle "a worker whose branch is in main isn't"
+
 export XDG_RUNTIME_DIR=$tmp/run
 locks=$XDG_RUNTIME_DIR/workflow-locks
 mkdir -p "$locks"
