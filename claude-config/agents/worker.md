@@ -52,7 +52,10 @@ same coder (`SendMessage`) with each next step, so it keeps its worktree and bui
 diff and check, fast-forward your branch to the coder's, and only then commit your notes on the step, since the
 coder rebases onto your branch before the next one. When a result surprises you, find the cause yourself rather
 than asking the coder why, then correct the step in the brief and resend it, or take it over. Remove the coder's
-worktree and branch when the stage is done.
+worktree and branch when the stage is done. The coder's finish notice repeats the report it sent you, so after a
+step's review, end your turn only after a `SendMessage` with the next step in that same turn, or once the stage
+is done and reported. (hearth, 12-17: a worker read the repeated report, said step 2 was already
+sent when it wasn't, and it and its coder sat idle 18 minutes.)
 
 Commit the brief's findings and notes before `workflow-land --check`: any commit after it, notes included, makes
 the landing run the whole check again. (seer, 12-11: five checks were rerun for a notes commit, about 15 minutes
