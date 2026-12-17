@@ -651,13 +651,15 @@
   additions for this repo), `STATUS.md`, `plans/`, `briefs/`: the working notes.
 - `workflow/`, linked as `~/.claude/workflow`: `RULES.md` (the shared rules every adopting repo's `AGENTS.md`
   imports), `LEAD.md` (the lead's shared notes), and templates for a new repo; `workflow/tools/` holds the
-  scripts packaged as `workflow-checkin`, `workflow-lock`, `workflow-land` and `workflow-tmux`
+  scripts packaged as `workflow-checkin`, `workflow-watch`, `workflow-lock`, `workflow-land` and `workflow-tmux`
   (`nix/claude-workflow.nix`, enabled by `programs.claude-workflow` in `nix/home-manager-workflow.nix`).
   `workflow-lock` (`lock.sh`) keeps its locks and holder files in `$XDG_RUNTIME_DIR/workflow-locks/` and takes resource names from `workflow/resources.toml`;
   it stops a run and its child processes at a time limit (20 min for `--build`, 60 otherwise, `--limit` to change);
   `lock-test.sh` checks it and runs in the nix build, except for `--load`, which needs systemd.
   `workflow-land` (`land.sh`, checked by `land-test.sh` in the same build) lands a branch; its logs and the commits
   that passed are in `$XDG_STATE_HOME/workflow-land/<repo>-<hash of its path>/`.
+  `workflow-watch` (`watch.sh`, checked by `watch-test.sh`) is a worker's watch on its coder: it exits when the coder
+  ends its turn or looks stuck, reading the transcript as `workflow-checkin` does.
   `workflow-tmux` (`tmux.sh`, checked by `tmux-test.sh`) is tmux for test servers: `-f /dev/null`, no `TMUX`,
   and refused without an own `-L` or `-S` socket.
 - `scripts/check`: what `workflow-land` runs here: the lint and the tests, and the nix builds and flake checks, each

@@ -1,4 +1,5 @@
-# The lead-and-workers workflow's shared commands: `workflow-checkin`, `workflow-lock`, `workflow-land` and `workflow-tmux`.
+# The lead-and-workers workflow's shared commands: `workflow-checkin`, `workflow-watch`, `workflow-lock`, `workflow-land`
+# and `workflow-tmux`.
 {
   lib,
   stdenv,
@@ -47,6 +48,11 @@ symlinkJoin {
       runtimeInputs = inputs;
       text = builtins.readFile ../workflow/tools/checkin.sh;
     })
+    (writeShellApplication {
+      name = "workflow-watch";
+      runtimeInputs = inputs;
+      text = builtins.readFile ../workflow/tools/watch.sh;
+    })
     (withTools "workflow-lock" ../workflow/tools/lock.sh)
     (withTools "workflow-land" ../workflow/tools/land.sh)
     (writeShellApplication {
@@ -61,6 +67,7 @@ symlinkJoin {
     ${lib.getExe bash} ${../workflow/tools/lock-test.sh} $out/bin/workflow-lock
     ${lib.getExe bash} ${../workflow/tools/land-test.sh} $out/bin/workflow-land
     ${lib.getExe bash} ${../workflow/tools/checkin-test.sh} $out/bin/workflow-checkin
+    ${lib.getExe bash} ${../workflow/tools/watch-test.sh} $out/bin/workflow-watch
     ${lib.getExe bash} ${../workflow/tools/tmux-test.sh} $out/bin/workflow-tmux
   '';
 }
