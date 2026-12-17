@@ -79,6 +79,9 @@
   each hello and dropped on their `answer-<id>` command or a settled reply.
   Mod 0.14.0: a thinking block's `summary` (Claude Code's "· summary" line between tool calls), kept only when
   `isNarration` finds "narration" in its signature; other thinking goes without its text.
+  Mod 0.15.0: a hub prompt is submitted with `wait: false`, so the host folds it into the running turn after
+  the next tool batch (or, when it keeps it out, runs it after the turn); `done` is reported when the submit
+  resolves.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`: the `compact` tool, the `context` tool (the caller's tokens, window and compaction point; a subagent's from `$.agent.list()`, its point worked out by `agentWindow` from the windows set at the session's start, kept in `$.state`), the `rename` tool (`/rename` at the turn's end, kept over an interruption), and the main session's nudge to compact past `NUDGE_AT` (150k, then every 50k), appended at `turn.complete`. A hooks module must not pass `$` to a nested function or call `$.env.get` with a non-literal name, or Claude Code silently skips it.
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.

@@ -7,7 +7,7 @@ import type { Running, Task, Windows } from '../types'
 
 type Any = any
 
-const MOD_VERSION = '0.14.0'
+const MOD_VERSION = '0.15.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -998,7 +998,6 @@ async function runSlash($: EngineInterface, commandId: string, name: string, arg
 async function runPrompt($: EngineInterface, commandId: string, text: string) {
   const slash = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim())
   if (slash) return runSlash($, commandId, slash[1], (slash[2] ?? '').trim())
-  const turnAtCall = S.mainTurn
   const entry = { commandId, text }
   S.waiting.push(entry)
   const forget = () => {
@@ -1006,12 +1005,14 @@ async function runPrompt($: EngineInterface, commandId: string, text: string) {
     if (i >= 0) S.waiting.splice(i, 1)
     return i >= 0
   }
-  // In 2.1.332 the submit resolves only once its turn starts, so a prompt behind a running turn is
-  // reported queued before waiting on it.
-  if (turnAtCall !== undefined) commandResult($, commandId, 'queued')
+  // The submit resolves when the host takes the prompt off its queue: with `wait: false`, after the
+  // running turn's next tool batch, folded into that turn (no turn.start follows), or at the turn's end
+  // when the host keeps it out (a skill ran in the turn, held input). So a prompt behind a running turn
+  // is reported queued before waiting on it.
+  if (S.mainTurn !== undefined) commandResult($, commandId, 'queued')
   let result: Any
   try {
-    result = await $.prompt.submit({ text, asUser: true })
+    result = await $.prompt.submit({ text, asUser: true, wait: false })
   } catch (err) {
     if (forget()) commandResult($, commandId, 'refused', errorText(err))
     return
@@ -1020,12 +1021,9 @@ async function runPrompt($: EngineInterface, commandId: string, text: string) {
     if (forget()) commandResult($, commandId, 'refused', `dropped: ${result.drop}`)
     return
   }
-  // Still waiting once the turn it waited behind is over: a hook changed the text, so no
-  // turn.start matched, but its turn started.
-  if (S.waiting.includes(entry) && S.mainTurn !== turnAtCall) {
-    forget()
-    commandResult($, commandId, 'done')
-  }
+  // Delivered: folded into the running turn, or its own turn started (a hook may have changed the
+  // text so that no turn.start matched it).
+  if (forget()) commandResult($, commandId, 'done')
 }
 
 // A Bash running when the turn is aborted moves to the background and keeps going.
