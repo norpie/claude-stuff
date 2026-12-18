@@ -91,6 +91,17 @@ aged 7
 expect 1 'ended its turn 7 min ago with no background work running' \
     "a coder that ended its turn unfinished with nothing running is stuck" -- --once waits
 
+new_coder cut
+tool_result '{"backgroundTaskId":"b1"}'
+tool_result '{"backgroundTaskId":"b2"}'
+entry '{"type":"api-request-blob","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n</task-notification>"}}'
+printf '%s' '{"type":"user","message":{"content":"<task-notification>\n<task-id>b2</task-id>\n<status>failed</status>' >>"$transcript"
+tool_result
+ends_turn
+aged 7
+expect 1 'with no background work running' "a notice cut short on a full disk, or only in the request sent, still counts" \
+    -- --once cut
+
 new_coder truncated
 calls_bash
 printf '%s\n' '{"type":"user","message":{"content":"cut sh' >>"$transcript"

@@ -64,6 +64,16 @@ says_text
 aged ended 120
 silent ended "an agent whose work has ended isn't reported"
 
+new_agent cut
+tool_result '{"backgroundTaskId":"b1"}'
+tool_result '{"backgroundTaskId":"b2"}'
+entry '{"type":"api-request-blob","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n</task-notification>"}}'
+printf '%s' '{"type":"user","message":{"content":"<task-notification>\n<task-id>b2</task-id>\n<status>failed</status>' >>"$transcript"
+tool_result '{}'
+says_text
+aged cut 120
+silent cut "a notice cut short on a full disk, or only in the request sent, still ends its task"
+
 new_agent stopped
 tool_result '{"backgroundTaskId":"b1"}'
 tool_result '{"message":"stopped","task_id":"b1","task_type":"local_bash"}'

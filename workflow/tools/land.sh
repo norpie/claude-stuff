@@ -227,17 +227,25 @@ agent_busy() { # <agent id>
         echo "agent $1 counts as running: it has no transcript under ~/.claude/projects"
         return
     fi
+    # A notice written while the disk was full can lose its origin to a line cut short; the copy of it the agent was sent
+    # (an api-request-blob) or the raw text of the damaged line still shows the task ended. A damaged line can run on
+    # into the next entry, so only its text before any tool call or result counts.
     state=$(jq -nRr '
-        [inputs] | (.[-1] | fromjson? // null) as $last | map(fromjson?) as $entries
+        [inputs] | (.[-1] | fromjson? // null) as $last
+        | map(fromjson?) as $entries | map(select([fromjson?] == [])) as $damaged
         | [$entries[] | select(.type == "user") | (.timestamp // "") as $at | .toolUseResult | objects
             | .backgroundTaskId, (select(.isAsync == true) | .agentId),
                 (select(.persistent == true or (.timeoutMs | type) != "number"
                     or ($at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) + .timeoutMs / 1000 > now) | .taskId)
             | strings] as $started
         | [$entries[] | select(.type == "user") | .toolUseResult | objects | .task_id | strings] as $stopped
-        | [$entries[] | ., (.attachment | objects) | select(.origin.kind? == "task-notification")
-            | (.message.content?, .prompt?) | if type == "array" then .[] | .text? else . end | strings
-            | scan("<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)")
+        | [($entries[] | ., (.attachment | objects) | select(.origin.kind? == "task-notification")
+                | (.message.content?, .prompt?) | if type == "array" then .[] | .text? else . end | strings
+                | scan("<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)")),
+            (($entries[] | select(.type == "api-request-blob" and .message.role? == "user")
+                    | .message.content | if type == "array" then .[] | .text? else . end | strings),
+                ($damaged[] | split("\"type\":\"tool_(?:use|result)\""; null)[0])
+                | scan("<task-notification>(?:\\s|\\\\n)*<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)"))
             | .[0]] as $ended
         | if $last.type != "assistant" or $last.message.stop_reason != "end_turn" then "working"
           else "waiting " + ($started - $stopped - $ended | unique | join(", ")) end' "$transcript" 2>/dev/null) || state=''

@@ -271,6 +271,19 @@ says_text
 agent_ended "a task the agent stopped itself has ended"
 
 new_agent
+tool_result '{"backgroundTaskId":"b1"}'
+tool_result '{"backgroundTaskId":"b2"}'
+tool_result '{"backgroundTaskId":"b3"}'
+entry '{"type":"api-request-blob","message":{"role":"user","content":"<system-reminder>\n<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n</task-notification>\n</system-reminder>"}}'
+printf '%s' '{"type":"user","message":{"content":"<task-notification>\n<task-id>b2</task-id>\n<status>failed</status>\n</task-notification>"},"isMeta":true,"rowSo' >>"$transcript"
+entry '{"type":"user","message":{"content":[{"type":"tool_result","content":"<task-notification>\n<task-id>b3</task-id>\n<status>completed</status>"}]}}'
+says_text
+refused 4 'agent x1 is waiting on its own background work \(b3\)' one
+notice b3 '<status>completed</status>'
+says_text
+agent_ended "a notice cut short on a full disk, or left only in the request sent, still ends its task"
+
+new_agent
 tool_result '{"taskId":"m1","timeoutMs":600000,"persistent":false}' '20 minutes ago'
 tool_result '{"taskId":"m2","timeoutMs":600000,"persistent":false}' '5 minutes ago'
 tool_result '{"taskId":"m3","timeoutMs":600000,"persistent":true}' '20 minutes ago'

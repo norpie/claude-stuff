@@ -63,18 +63,25 @@ meta=${log%.jsonl}.meta.json
 
 # The same test for background work still running as workflow-checkin's: tasks the agent started, less those it
 # stopped and those with a final status in a task notification.
+# A notice written while the disk was full can lose its origin to a line cut short; the copy of it the agent was sent
+# (an api-request-blob) or the raw text of the damaged line still shows the task ended. A damaged line can run on
+# into the next entry, so only its text before any tool call or result counts.
 pending() {
     jq -nRr '
-        [inputs | fromjson?] as $entries
+        [inputs] | map(fromjson?) as $entries | map(select([fromjson?] == [])) as $damaged
         | [$entries[] | select(.type == "user") | (.timestamp // "") as $at | .toolUseResult | objects
             | .backgroundTaskId, (select(.isAsync == true) | .agentId),
                 (select(.persistent == true or (.timeoutMs | type) != "number"
                     or ($at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) + .timeoutMs / 1000 > now) | .taskId)
             | strings] as $started
         | [$entries[] | select(.type == "user") | .toolUseResult | objects | .task_id | strings] as $stopped
-        | [$entries[] | ., (.attachment | objects) | select(.origin.kind? == "task-notification")
-            | (.message.content?, .prompt?) | if type == "array" then .[] | .text? else . end | strings
-            | scan("<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)")
+        | [($entries[] | ., (.attachment | objects) | select(.origin.kind? == "task-notification")
+                | (.message.content?, .prompt?) | if type == "array" then .[] | .text? else . end | strings
+                | scan("<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)")),
+            (($entries[] | select(.type == "api-request-blob" and .message.role? == "user")
+                    | .message.content | if type == "array" then .[] | .text? else . end | strings),
+                ($damaged[] | split("\"type\":\"tool_(?:use|result)\""; null)[0])
+                | scan("<task-notification>(?:\\s|\\\\n)*<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)"))
             | .[0]] as $ended
         | $started - $stopped - $ended | unique | join(" ")' "$log" 2>/dev/null || true
 }
