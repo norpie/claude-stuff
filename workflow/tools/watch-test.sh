@@ -91,6 +91,16 @@ aged 7
 expect 1 'ended its turn 7 min ago with no background work running' \
     "a coder that ended its turn unfinished with nothing running is stuck" -- --once waits
 
+new_coder truncated
+calls_bash
+printf '%s\n' '{"type":"user","message":{"content":"cut sh' >>"$transcript"
+tool_result
+calls_bash
+printf '%s\n' '{"type":"assistant","message":{"stop_re' >>"$transcript"
+aged 5
+expect 1 'its last tool call: Bash: node e2e/audit/panel.mjs' \
+    "lines cut short when the disk filled are skipped" -- --once truncated
+
 expect 0 '' "agent- before the id is accepted" -- --once --started '1 hour ago' agent-done
 expect 2 'no transcript for agent-missing' "an unknown id is an error" -- --once missing
 expect 2 'Usage' "no id is a usage error" -- --once

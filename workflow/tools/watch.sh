@@ -80,8 +80,8 @@ pending() {
 }
 
 last_call() {
-    jq -r 'select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
-        | "\(.name): \(.input.command // .input | tostring | .[:600])"' "$log" 2>/dev/null | tail -n 1
+    jq -nRr 'inputs | fromjson? | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
+        | "\(.name): \(.input.command // .input | tostring | .[:600])"' "$log" 2>/dev/null | tail -n 1 || true
 }
 
 stuck() {
@@ -96,8 +96,9 @@ check() {
     now=$(date +%s)
     mtime=$(stat -c %Y "$log")
     idle=$(((now - mtime) / 60))
-    last=$(jq -c 'select(.type == "user" or .type == "assistant") | {type, stop: .message.stop_reason?}' "$log" 2>/dev/null |
-        tail -n 1)
+    # A line cut short when the disk filled must not stop the watch, so lines that don't parse are skipped.
+    last=$(jq -nRc 'inputs | fromjson? | select(.type == "user" or .type == "assistant")
+        | {type, stop: .message.stop_reason?}' "$log" 2>/dev/null | tail -n 1 || true)
     case $last in
     *'"assistant"'*'"end_turn"'*)
         if jq -e '.finished == true' "$meta" >/dev/null 2>&1; then
