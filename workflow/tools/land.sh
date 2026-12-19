@@ -218,7 +218,8 @@ find_worktree() { # <branch>; sets worktree, lock_reason and locked
 
 # Says what an agent is doing, or returns 1 when its transcript shows that it has ended. The tasks it started and
 # stopped are read from the fields Claude Code records, since a transcript can quote another one's text. A task
-# stopped with TaskStop and a Monitor that reached its timeout get no notification with a final status.
+# stopped with TaskStop and a Monitor that reached its timeout get no notification with a final status. An agent
+# the lead stopped ends on the harness's "[Request interrupted by user...]" row instead of an end_turn.
 agent_busy() { # <agent id>
     local transcript state
     transcript=$(find "$HOME/.claude/projects" -path "*/subagents/agent-$1.jsonl" -printf '%T@ %p\n' 2>/dev/null |
@@ -247,7 +248,10 @@ agent_busy() { # <agent id>
                 ($damaged[] | split("\"type\":\"tool_(?:use|result)\""; null)[0])
                 | scan("<task-notification>(?:\\s|\\\\n)*<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)"))
             | .[0]] as $ended
-        | if $last.type != "assistant" or $last.message.stop_reason != "end_turn" then "working"
+        | ($last.type == "user" and ([$last.message.content | if type == "array" then .[] | .text? else . end
+                | strings | select(startswith("[Request interrupted by user"))] != [])) as $interrupted
+        | if ($last.type != "assistant" or $last.message.stop_reason != "end_turn") and ($interrupted | not)
+          then "working"
           else "waiting " + ($started - $stopped - $ended | unique | join(", ")) end' "$transcript" 2>/dev/null) || state=''
     case $state in
         "waiting ") return 1 ;;

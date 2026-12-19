@@ -253,6 +253,13 @@ says_text
 agent_ended "an agent resumed after it ended counts as working until it ends again"
 
 new_agent
+calls_tool
+entry '{"type":"user","message":{"content":[{"type":"tool_result","content":"The user doesn'"'"'t want to proceed"}]}}'
+refused 4 'agent x1 is still working' one
+entry '{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}'
+agent_ended "an agent stopped by the lead has ended"
+
+new_agent
 tool_result '{"backgroundTaskId":"b1"}'
 tool_result '{"isAsync":true,"agentId":"a1"}'
 says_text
