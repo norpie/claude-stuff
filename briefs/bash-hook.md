@@ -4,7 +4,7 @@ Role: worker. Branch: `worktree-bash-hook` from `main`. Files it may touch: new 
 
 ## Where it stands
 
-Not started (2026-12-21 22:45).
+Steps written (22:44); building step 1 next. Branch `worktree-bash-hook`.
 
 ## The symptom
 
@@ -36,8 +36,113 @@ Registering the hook in `settings.json`, editing the rule files, the spawn gate,
 
 ## Steps
 
-<The worker writes these before any code.>
+The output form (checked in the installed 2.1.337 binary, see Findings): a warning is
+`{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"<text>"}}` with no `permissionDecision`,
+so the normal permission flow goes on; a deny is the `permissionDecision: "deny"` form of `spawn-helpers-only.sh`.
+
+1. **The hook**, `workflow/tools/bash-hook.sh` (run as `workflow-bash-hook`), and its test
+   `workflow/tools/bash-hook-test.sh`. Bash, shellcheck-clean, written for `writeShellApplication` (which adds
+   `set -euo pipefail`), so every failure path must still exit 0 with no deny.
+   - Input: the hook JSON on stdin. Fields read with one `jq` call: `.tool_input.command`, `.session_id`,
+     `.agent_id`, `.agent_type`, `.cwd`. Missing `jq`, unparsable JSON or no command string: print nothing,
+     exit 0, and append one log line with rule `hook-error` and the reason (written with `printf` and minimal
+     escaping when `jq` is missing). Only the first 64 KiB of the command is scanned.
+   - **The scanner**, a gawk program run with `LC_ALL=C` (byte-wise, so long commands stay linear), turns the
+     command into a "code view": one output line per top-level simple command (split on unquoted `;`, `&`,
+     `&&`, `|`, `||`, newline). In it, the contents of `'…'` and of `"…"` are dropped (the quote characters
+     stay, as `''` / `""`), except that inside `"…"` a `$NAME`, `${…}`, `$(…)` (paren-counted) or backtick
+     expansion is kept verbatim; `\x` escapes are dropped; heredoc bodies (`<<WORD`, `<<-WORD`, `<<'WORD'`,
+     `<<"WORD"`, up to the line that is WORD) are dropped; `# comment` at a word start is dropped; and the
+     quoted argument right after `sh -c`, `bash -c` (also `-ec`, `-xc`, `-euc` style bundles ending in `c`)
+     is scanned recursively and inlined into the same line, its own separators kept as text (so it does not
+     split the outer line). A second output, the "whole view", is all lines joined with ` ; `.
+   - **The rules**, ERE tests on the code view lines (each rule fires at most once per command). "Command
+     position" (CP) means: line start, or after `(`, `{`, `;`, `&`, `|`, `!`, or after one of the words `sudo`,
+     `command`, `exec`, `nice`, `time`, `env`, `do`, `then`, `else`, `xargs` (with any `-x` options), or
+     `timeout <dur>`, all followed by spaces.
+     - `pgrep-f`: `pgrep` or `pkill` at CP, then any options, one of which is a short bundle containing `f`
+       (`-f`, `-af`, `-fx`) or `--full`.
+     - `rm-subst`: `rm` at CP (so `git rm` does not count), and its arguments up to the line end contain
+       `$(`, a backtick, or any `$` expansion other than `${NAME:?…}` (so `"$DIR"`, `$DIR`, `${DIR}` and
+       `${DIR:-x}` all fire; `"${DIR:?}"`, `"${tmp:?}/x"` don't).
+     - `commit-paths`: `git` (with any `-C <dir>` / `-c <k=v>`) then `commit` at CP, and either a short
+       option bundle containing `a` (`-a`, `-am`), or `--all`, or no ` -- ` token after `commit`.
+     - `build-no-lock`: a build word: `cargo [+toolchain] (build|test|nextest|clippy|check)` or
+       `nix (build|flake check)`, preceded by start, space or `(`, followed by space, `)` or end; fires when
+       the part of the same line before it holds no `workflow-lock`.
+     - `timeout-outside-lock`: `timeout` at CP with any options and a duration (`[0-9.]+[smhd]?`), and the
+       rest of the line holds a build word or `workflow-lock`.
+     - `loop-no-limit`: on the whole view, `while` or `until` at CP, other than `while [IFS=… ]read`, and the
+       whole view holds none of `timeout`, `break`, `exit`, `return`, `seq`, `((`, `-lt`, `-le`, `-gt`,
+       `-ge`, `SECONDS`.
+   - **Messages** (one line each, prefixed `workflow-bash-hook [<id>]:`): pgrep-f "pgrep -f and pkill -f match
+     their own shell's command line; stop or wait on a process by the PID you saved."; rm-subst "rm with a
+     command substitution or an unchecked variable can delete the wrong thing or hang; use literal paths or
+     \"${DIR:?}\"."; commit-paths "commit with explicit paths: git commit -m '…' -- <paths>, never -a.";
+     build-no-lock "builds and tests run through workflow-lock --build <command>."; timeout-outside-lock "use
+     workflow-lock --build --limit <minutes> <command> rather than timeout around a build or test.";
+     loop-no-limit "this loop has no timeout, counter or break; bound it (timeout N, a counter, a break).".
+     A warning adds " (warning only; logged)".
+   - **Modes**: `${WORKFLOW_HOOK_MODES:-$HOME/.claude/workflow/hook-modes.toml}`, lines `<id> = "warn"|"deny"`,
+     `#` comments; a missing file, unknown id or other value means `warn`. If any matched rule is `deny`, the
+     output is the deny form with all matched messages joined by a space as the reason; otherwise the
+     additionalContext form with the messages joined by newlines. Nothing is printed when no rule matches.
+   - **Log**: `${XDG_STATE_HOME:-$HOME/.local/state}/workflow-hooks/warnings.jsonl` (directory created), one
+     line per matched rule: `{"time": UTC "%Y-%m-%dT%H:%M:%SZ", "rule", "mode", "session", "agent_id",
+     "agent_type", "cwd", "repo", "command"}`; absent input fields are `null`; `command` is the first 300
+     characters; `repo` is the basename of the parent of `git -C <cwd> rev-parse --path-format=absolute
+     --git-common-dir` (so a worktree gives the main repo's name), else the basename of cwd. A failed log
+     write never changes the output or the exit status.
+   - **Test** (style of `land-test.sh`: own `HOME`, `XDG_STATE_HOME`, a temp dir removed on exit, `ok:` /
+     `FAILED:` lines). Usage `bash-hook-test.sh <workflow-bash-hook> [<bash-hook.sh>]`. For each rule at least
+     three commands that must match and three that must not, including: `git commit -m "fix pgrep -f use" --
+     a.sh` (no rule), `rm -rf "${DIR:?}"`, `rm -rf "${tmp:?}/x"` (no rule), `rm -rf "$(cat dir)"`, `rm $f`,
+     `git rm $f` (no rule), `workflow-lock --build nix develop -c cargo build` and `workflow-lock --build nix
+     develop -c sh -c 'cargo fmt --all --check && cargo clippy'` (no rule), `cd x && cargo build` (fires),
+     `nix develop -c sh -c 'cargo test'` (fires), `workflow-tmux -L t new -d` (no rule), `while read -r l; do
+     echo "$l"; done < f` and `while IFS= read -r l; do :; done` (no rule), `until [ -e f ]; do sleep 1;
+     done` (fires), `timeout 600 bash -c 'until [ -e f ]; do sleep 1; done'` (loop rule silent), `timeout 60
+     cargo test` (timeout-outside-lock and build-no-lock both), a heredoc commit `git commit -F - -- a <<'EOF'`
+     with `pkill -f` in its body (no pgrep-f), `git commit -am x` and `git commit -m x` (fire), `git commit -m
+     x -- a b` (no rule). Also: the log line's fields (with and without agent fields; repo name from a scratch
+     repo's worktree), the 300-character cut, `deny` mode output for one rule while another stays warn, empty
+     stdin, `not json`, and JSON without a command all exit 0 with no output and a `hook-error` line; and,
+     when the source path is given, running it with a PATH that has no `jq` exits 0, prints nothing and logs.
+   - Check: `bash workflow/tools/bash-hook-test.sh workflow/tools/bash-hook.sh workflow/tools/bash-hook.sh`
+     passes and `shellcheck` on both files is clean (from `nix develop -c`, or `nix shell nixpkgs#shellcheck`).
+2. **The stats command**, `workflow/tools/hook-stats.sh` (run as `workflow-hook-stats`), tests added to
+   `bash-hook-test.sh` (usage becomes `<workflow-bash-hook> <workflow-hook-stats> [<bash-hook.sh>]`).
+   `workflow-hook-stats [--since <time>] [--by rule|repo|agent] [--log <file>]`: reads the log (default as in
+   step 1), keeps lines with `time` >= `--since` (any `date -d` input, turned into the same UTC form), and
+   prints, per rule (sorted by count, highest first): the count, the count of "repeats" (warnings whose same
+   `agent_id`, else same `session`, logged the same rule again later; the "ignored" figure), the mode of its
+   last line, and the last example (time, repo, command cut to 120 characters); then a table of counts by the
+   `--by` key (default `repo`; `agent` uses `agent_type`, `-` when null) per rule. `hook-error` lines are
+   counted on their own line at the end. Unparsable lines are skipped and counted. Exit 2 with usage on bad
+   arguments; an absent or empty log prints "no warnings logged" and exits 0.
+   - Check: the test feeds a fixed log (with times, two sessions, a repeat, a bad line) and compares exact
+     output for the default, `--by agent`, `--by rule` and a `--since` that drops the first lines; passes as
+     in step 1.
+3. **Packaging**: `nix/claude-workflow.nix` gets `workflow-bash-hook` and `workflow-hook-stats`
+   (`writeShellApplication`, same inputs) and runs `bash-hook-test.sh` in `postBuild` with both outputs and
+   the source file; the header comment and `nix/home-manager-workflow.nix`'s description list the new
+   commands. Check: `workflow-lock --build nix build --no-link -L .#claude-workflow` succeeds and its log shows
+   the hook test's `ok:` lines.
+4. **Real run** (mine): a scratch settings file registering the built `workflow-bash-hook` as a `PreToolUse`
+   `Bash` hook, a throwaway `claude -p --settings <file>` in a scratch dir with its own `XDG_STATE_HOME`,
+   asked to run a command that fires a rule (e.g. `git commit -am x` in a scratch repo, and one `pgrep -f`);
+   show from the transcript / output that the warning reached the model and that the log line was written.
+   Then the deny form once with a scratch modes file. Findings get the run and the exact `hooks` block for
+   the lead. Check: both seen; then `workflow-land --check` passes.
+
+Who builds: steps 1 to 3 go to one `coder`, resumed per step (they are code with a written spec); step 4 is
+runs and finding causes, so it stays with me.
 
 ## Findings
 
-<The worker fills this in.>
+- **The warning form** (22:40): the installed Claude Code 2.1.337 (patched) normalises a `PreToolUse`
+  `hookSpecificOutput` to `hookEventName`, `permissionDecision` (only when `deny` or `ask`),
+  `permissionDecisionReason` (only then) and `additionalContext` (always passed through); found in
+  `.claude-wrapped` of `/nix/store/x631mw787z4gfqdfrvb12c1lizc63zq6-claude-code-patched-2.1.337` near byte
+  351734500. So a warning is `additionalContext` with no decision, which leaves the permission flow alone.
+  Step 4 confirms it reaches the model.
