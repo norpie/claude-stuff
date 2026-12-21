@@ -361,3 +361,23 @@ fn a_missing_file_is_an_error_and_forget_drops_a_file() {
     tally.forget(&path);
     assert!(tally.buckets(&path).is_none());
 }
+
+#[test]
+fn buckets_inside_a_promotion_count_at_its_factor() {
+    let rates = Rates::from_state(&state()).unwrap();
+    let counts = Counts {
+        input: 1_000_000,
+        ..Counts::default()
+    };
+    let model = "claude-opus-5-5".to_string();
+    let bucket = |minute: &str| Buckets::from([((at(minute), model.clone()), counts)]);
+    let before = rates.spend([&bucket("2026-12-21T18:59:00Z")]);
+    let after = rates.spend([&bucket("2026-12-21T19:00:00Z")]);
+    assert!(before.all > 0.0);
+    assert!(
+        (after.all - before.all / 2.0).abs() < 1e-12,
+        "{before:?} {after:?}"
+    );
+    let ended = rates.spend([&bucket("2027-01-04T00:00:00Z")]);
+    assert!((ended.all - before.all).abs() < 1e-12);
+}
