@@ -240,3 +240,48 @@ hold "machine.lock.$holder.holder" "$holder" "$ticks" 5 "--build cargo build "
 wait_for "machine.lock.$waiter.waiter" 5 "--build cargo test "
 [[ -z $(lock_report) ]] || fail "a wait of 5 minutes isn't reported, got: $(lock_report)"
 ok "a wait of 5 minutes isn't reported"
+
+state=$XDG_RUNTIME_DIR/workflow-checkin
+sfile=$state/cpu.$holder.$ticks
+hung_report() { lock_report | grep '^lock: hung?' || true; }
+idle_since() { # <minutes ago>: the state as the check-in would have written it on first seeing the current CPU time
+    local cpu
+    read -r cpu _ <"$sfile"
+    echo "$cpu $(($(date +%s) - $1 * 60))" >"$sfile"
+}
+rm -rf "$state" "$locks"/*.holder "$locks"/*.waiter
+hold "machine.lock.$holder.holder" "$holder" "$ticks" 5 "--build cargo build "
+[[ -z $(lock_report) && -f $sfile ]] || fail "a first sighting only writes the state, got: $(lock_report)"
+ok "a first sighting only writes the state"
+idle_since 11
+hung_report | grep -q "^lock: hung? pid $holder holds the machine and its processes have used no CPU for 11 min: repo (worktree w), session \"a session\": --build cargo build ; stop it with kill $holder\$" ||
+    fail "an idle build hold is flagged, got: $(lock_report)"
+ok "an idle build hold is flagged"
+hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 5 "--build cargo build "
+[[ $(hung_report | wc -l) == 1 ]] || fail "a pid with two records gets one line, got: $(lock_report)"
+ok "a pid with two records gets one line"
+rm -f "$locks/need-gpu.lock.$holder.holder"
+idle_since 9
+[[ -z $(hung_report) ]] || fail "9 idle minutes aren't flagged, got: $(hung_report)"
+ok "9 idle minutes aren't flagged"
+idle_since 11
+read -r cpu _ <"$sfile"
+echo "$((cpu + 1)) $(($(date +%s) - 660))" >"$sfile"
+[[ -z $(hung_report) ]] || fail "a tree that used CPU isn't flagged, got: $(hung_report)"
+read -r cpu2 at2 <"$sfile"
+((cpu2 == cpu && $(date +%s) - at2 < 5)) || fail "the state is reset to the current value and time, got: $cpu2 $at2"
+ok "a tree that used CPU isn't flagged and its state is reset"
+rm -f "$locks"/*.holder
+hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 5 "--need=gpu python bench.py "
+echo "$cpu $(($(date +%s) - 660))" >"$sfile"
+[[ -z $(hung_report) ]] || fail "an idle --need hold isn't flagged, got: $(hung_report)"
+ok "an idle --need hold isn't flagged"
+rm -f "$locks"/*.holder
+hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 5 "--first --need=gpu python bench.py "
+echo "$cpu $(($(date +%s) - 660))" >"$sfile"
+hung_report | grep -q "pid $holder holds gpu and .* for 11 min: .*; stop it with kill $holder\$" || fail "an idle --first hold is flagged, got: $(lock_report)"
+ok "an idle --first hold is flagged"
+touch "$state/cpu.999999.1"
+lock_report >/dev/null
+[[ ! -e $state/cpu.999999.1 && -e $sfile ]] || fail "state of a process that ended is removed"
+ok "state of a process that ended is removed"

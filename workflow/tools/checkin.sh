@@ -6,7 +6,8 @@
 # Checks: files two worktrees both changed; low free disk; agents started from this repo's sessions in the last
 # day that may be stuck (working with no transcript write for 20 minutes), waiting on their own background work
 # past 45 minutes, or stopped 10 minutes with their branch not in main; `workflow-lock` holds, in any repo, past
-# 10 minutes (15 for `--build`); and, only when something can be cleared, which worktrees and `worktree-*` branches
+# 10 minutes (15 for `--build`), runs waiting for a lock 10 minutes or more, and machine or `--first` holds whose
+# processes have used no CPU for 10 minutes (its CPU readings are kept in $XDG_RUNTIME_DIR/workflow-checkin); and, only when something can be cleared, which worktrees and `worktree-*` branches
 # are already in main. Branches named in .claude/parked-branches.txt (one per line, `#` comments) are skipped. It
 # only reports.
 set -euo pipefail
@@ -150,6 +151,7 @@ hold_limit_of() {
 # waiting, the hold counts from its newest holder record, written when its last lock was taken.
 locks=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/workflow-locks
 declare -A hold_mtime=() hold_line=() hold_limit=() hold_waits=() waiter_pid=() waiter_desc=()
+declare -A hold_who=() hold_what=() hold_machine=() hold_first=()
 for file in "$locks"/*.waiter; do
     { mapfile -t f <"$file"; } 2>/dev/null || continue
     ((${#f[@]} >= 6)) && [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] || continue
@@ -167,11 +169,67 @@ for file in "$locks"/*.lock.*.holder; do
     [[ ${f[5]} != --build\ * ]] || limit=15
     hold_limit[${f[0]}]=$limit
     hold_line[${f[0]}]="by ${f[2]}, session \"${f[3]}\", pid ${f[0]}: ${f[5]:0:160}"
+    hold_who[${f[0]}]="${f[2]}, session \"${f[3]}\": ${f[5]:0:160}"
+    base=${file##*/}
+    base=${base%.lock.*}
+    if [[ $base == machine ]]; then
+        hold_machine[${f[0]}]=1
+        [[ ${hold_what[${f[0]}]-} == *"the machine"* ]] || hold_what[${f[0]}]="the machine${hold_what[${f[0]}]:+, ${hold_what[${f[0]}]}}"
+    elif [[ ${hold_what[${f[0]}]-} != *"${base#need-}"* ]]; then
+        hold_what[${f[0]}]="${hold_what[${f[0]}]:+${hold_what[${f[0]}]}, }${base#need-}"
+    fi
+    [[ $(leading_options "${f[5]}") != *--first* ]] || hold_first[${f[0]}]=1
 done
 for pid in "${!hold_mtime[@]}"; do
     [[ -z ${hold_waits[$pid]-} ]] || continue
     held=$(((now - hold_mtime[$pid]) / 60))
     ((held < hold_limit[$pid])) || say "lock: held ${held} min ${hold_line[$pid]}"
+done
+
+# A hold of the machine or with `--first` whose processes have used no CPU for 10 minutes is flagged; a plain `--need`
+# hold is left alone, since a device can sit idle while a person uses it. The CPU time of the pid's process tree is
+# kept in $XDG_RUNTIME_DIR/workflow-checkin/cpu.<pid>.<start ticks> with the time it was first seen at that value.
+state=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/workflow-checkin
+checked=()
+for pid in "${!hold_mtime[@]}"; do
+    [[ -z ${hold_waits[$pid]-} && ( -n ${hold_machine[$pid]-} || -n ${hold_first[$pid]-} ) ]] && checked+=("$pid")
+done
+if ((${#checked[@]} > 0)); then
+    declare -A cpu_of=() kids=()
+    for stat_file in /proc/[0-9]*/stat; do
+        { stat=$(<"$stat_file"); } 2>/dev/null || continue
+        p=${stat_file#/proc/}
+        p=${p%/stat}
+        stat=${stat##*) }
+        # shellcheck disable=SC2086
+        set -- $stat
+        cpu_of[$p]=$((${12} + ${13} + ${14} + ${15}))
+        kids[$2]+="$p "
+    done
+    mkdir -p "$state"
+    for pid in "${checked[@]}"; do
+        total=0
+        queue=("$pid")
+        while ((${#queue[@]} > 0)); do
+            p=${queue[0]}
+            queue=("${queue[@]:1}")
+            total=$((total + ${cpu_of[$p]-0}))
+            # shellcheck disable=SC2206
+            queue+=(${kids[$p]-})
+        done
+        sfile=$state/cpu.$pid.$(start_ticks "$pid")
+        read -r seen_cpu seen_at <"$sfile" 2>/dev/null || { seen_cpu=''; seen_at=''; }
+        if [[ $seen_cpu != "$total" ]]; then
+            echo "$total $now" >"$sfile"
+        elif ((now - seen_at >= 600)); then
+            say "lock: hung? pid $pid holds ${hold_what[$pid]} and its processes have used no CPU for $(((now - seen_at) / 60)) min: ${hold_who[$pid]}; stop it with kill $pid"
+        fi
+    done
+fi
+for sfile in "$state"/cpu.*; do
+    [[ -e $sfile ]] || continue
+    name=${sfile##*/cpu.}
+    [[ $(start_ticks "${name%%.*}") == "${name#*.}" ]] || rm -f -- "$sfile"
 done
 
 # A run that has waited 10 minutes or more for a lock is reported with the live holders of that lock. The limit shown
