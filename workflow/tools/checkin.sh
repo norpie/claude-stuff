@@ -127,10 +127,13 @@ start_ticks() {
 # A run that holds one lock while it waits for another has a waiter record and isn't flagged. Once it stops
 # waiting, the hold counts from its newest holder record, written when its last lock was taken.
 locks=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/workflow-locks
-declare -A hold_mtime=() hold_line=() hold_limit=() hold_waits=()
+declare -A hold_mtime=() hold_line=() hold_limit=() hold_waits=() waiter_pid=() waiter_desc=()
 for file in "$locks"/*.waiter; do
     { mapfile -t f <"$file"; } 2>/dev/null || continue
-    ((${#f[@]} >= 6)) && [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] && hold_waits[${f[0]}]=1
+    ((${#f[@]} >= 6)) && [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] || continue
+    hold_waits[${f[0]}]=1
+    waiter_pid[$file]=${f[0]}
+    waiter_desc[$file]="${f[2]}, session \"${f[3]}\", pid ${f[0]}: ${f[5]:0:160}"
 done
 for file in "$locks"/*.lock.*.holder; do
     { mapfile -t f <"$file"; } 2>/dev/null || continue
@@ -147,6 +150,39 @@ for pid in "${!hold_mtime[@]}"; do
     [[ -z ${hold_waits[$pid]-} ]] || continue
     held=$(((now - hold_mtime[$pid]) / 60))
     ((held < hold_limit[$pid])) || say "lock: held ${held} min ${hold_line[$pid]}"
+done
+
+# A run that has waited 10 minutes or more for a lock is reported with the live holders of that lock. The limit shown
+# is the one lock.sh sets from the holder's options.
+for file in "${!waiter_pid[@]}"; do
+    waited=$(((now - $(stat -c %Y "$file" 2>/dev/null || echo "$now")) / 60))
+    ((waited >= 10)) || continue
+    want=${file##*/}
+    want=${want%."${waiter_pid[$file]}".waiter}
+    what=${want%.lock}
+    if [[ $what == machine ]]; then what="the machine"; else what=${what#need-}; fi
+    line="lock: waited ${waited} min for ${what}: ${waiter_desc[$file]}"
+    found=0
+    for hfile in "$locks/$want".*.holder; do
+        { mapfile -t f <"$hfile"; } 2>/dev/null || continue
+        ((${#f[@]} >= 6)) && [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] || continue
+        found=1
+        held=$(((now - $(stat -c %Y "$hfile" 2>/dev/null || echo "$now")) / 60))
+        if [[ ${f[5]} =~ (^|[[:space:]])--limit=([0-9]+) ]]; then
+            lim="${BASH_REMATCH[2]} min limit"
+        elif [[ ${f[5]} =~ (^|[[:space:]])--first($|[[:space:]]) ]]; then
+            lim="no limit"
+        elif [[ ${f[5]} == --build\ * ]]; then
+            lim="20 min limit"
+        else
+            lim="60 min limit"
+        fi
+        itself=""
+        [[ -z ${hold_waits[${f[0]}]-} ]] || itself=", itself waiting"
+        line+="; held by ${f[2]}, session \"${f[3]}\", pid ${f[0]}${itself}, ${held} min of its ${lim}: ${f[5]:0:160}"
+    done
+    ((found)) || line+="; holder not recorded"
+    say "$line"
 done
 
 free_gb=$(df -BG --output=avail "$main" | tail -1 | tr -dc '0-9')

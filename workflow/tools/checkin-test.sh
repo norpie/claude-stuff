@@ -198,3 +198,42 @@ rm -f "$locks"/*.waiter
 hold "machine.lock.$holder.holder" "$holder" "$ticks" 3 "--quiet --need=gpu python bench.py "
 [[ -z $(lock_report) ]] || fail "a hold counts from the newest record once the wait is over, got: $(lock_report)"
 ok "a hold counts from the newest record once the wait is over"
+
+sleep 600 &
+waiter=$!
+trap 'kill "$holder" "$waiter" 2>/dev/null || true; rm -rf "${tmp:?}"' EXIT
+stat=$(<"/proc/$waiter/stat")
+stat=${stat##*) }
+# shellcheck disable=SC2086
+set -- $stat
+waiter_ticks=${20}
+wait_for() { # <file> <minutes waited> <options and command>
+    printf '%s\n' "$waiter" "$waiter_ticks" "repo (worktree v)" "other session" "$(date '+%F %T')" "$3" >"$locks/$1"
+    touch -d "$2 minutes ago" "$locks/$1"
+}
+rm -f "$locks"/*.holder "$locks"/*.waiter
+hold "machine.lock.$holder.holder" "$holder" "$ticks" 5 "--build cargo build "
+wait_for "machine.lock.$waiter.waiter" 12 "--build cargo test "
+lock_report | grep -q "^lock: waited 12 min for the machine: repo (worktree v), session \"other session\", pid $waiter: --build cargo test ; held by repo (worktree w), session \"a session\", pid $holder, 5 min of its 20 min limit: --build cargo build " ||
+    fail "a 12 minute wait is reported with its holder, got: $(lock_report)"
+ok "a 12 minute wait is reported with its holder"
+hold "machine.lock.$holder.holder" "$holder" "$ticks" 5 "--build --limit=30 cargo build "
+lock_report | grep -q "pid $holder, 5 min of its 30 min limit" || fail "a holder's --limit is shown, got: $(lock_report)"
+ok "a holder's --limit is shown"
+rm -f "$locks"/*.holder "$locks"/*.waiter
+hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 5 "--first --need=gpu python bench.py "
+wait_for "need-gpu.lock.$waiter.waiter" 12 "--need=gpu python test.py "
+lock_report | grep -q "waited 12 min for gpu: .*; held by .*pid $holder, 5 min of its no limit: --first" ||
+    fail "a --first holder has no limit, got: $(lock_report)"
+ok "a --first holder has no limit"
+printf '%s\n' "$holder" "$ticks" "repo (worktree w)" "a session" "$(date '+%F %T')" "--first --need=gpu python bench.py " >"$locks/machine.lock.$holder.waiter"
+lock_report | grep -q "pid $holder, itself waiting, 5 min" || fail "a holder that waits itself is marked, got: $(lock_report)"
+ok "a holder that waits itself is marked"
+rm -f "$locks"/*.holder "$locks"/*.waiter
+wait_for "machine.lock.$waiter.waiter" 12 "--build cargo test "
+lock_report | grep -q "waited 12 min for the machine: .*; holder not recorded$" || fail "a wait with no holder says so, got: $(lock_report)"
+ok "a wait with no holder says so"
+hold "machine.lock.$holder.holder" "$holder" "$ticks" 5 "--build cargo build "
+wait_for "machine.lock.$waiter.waiter" 5 "--build cargo test "
+[[ -z $(lock_report) ]] || fail "a wait of 5 minutes isn't reported, got: $(lock_report)"
+ok "a wait of 5 minutes isn't reported"
