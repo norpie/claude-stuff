@@ -56,6 +56,11 @@ so the normal permission flow goes on; a deny is the `permissionDecision: "deny"
      quoted argument right after `sh -c`, `bash -c` (also `-ec`, `-xc`, `-euc` style bundles ending in `c`)
      is scanned recursively and inlined into the same line, its own separators kept as text (so it does not
      split the outer line). A second output, the "whole view", is all lines joined with ` ; `.
+     **Correction 1a** (after review): a `$(…)` inside `"…"` is not kept verbatim but scanned recursively as
+     inline code and kept as `$(` + its code view + `)`, and heredocs are recognised in inline code too (at an
+     inline newline the pending bodies are skipped). Otherwise the usual commit form `git commit -m "$(cat
+     <<'EOF' … EOF)" -- a` is read with its message as code: with `fix; pkill -f x` in the message it fired
+     both `pgrep-f` and `commit-paths` (the `;` cut the args before `--`).
    - **The rules**, ERE tests on the code view lines (each rule fires at most once per command). "Command
      position" (CP) means: line start, or after `(`, `{`, `;`, `&`, `|`, `!`, or after one of the words `sudo`,
      `command`, `exec`, `nice`, `time`, `env`, `do`, `then`, `else`, `xargs` (with any `-x` options), or
