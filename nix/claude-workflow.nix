@@ -1,5 +1,5 @@
-# The lead-and-workers workflow's shared commands: `workflow-checkin`, `workflow-watch`, `workflow-lock`, `workflow-land`
-# and `workflow-tmux`.
+# The lead-and-workers workflow's shared commands: `workflow-checkin`, `workflow-watch`, `workflow-lock`, `workflow-land`,
+# `workflow-tmux`, `workflow-bash-hook` and `workflow-hook-stats`.
 {
   lib,
   stdenv,
@@ -60,6 +60,16 @@ symlinkJoin {
       runtimeInputs = inputs;
       text = builtins.readFile ../workflow/tools/tmux.sh;
     })
+    (writeShellApplication {
+      name = "workflow-bash-hook";
+      runtimeInputs = inputs;
+      text = builtins.readFile ../workflow/tools/bash-hook.sh;
+    })
+    (writeShellApplication {
+      name = "workflow-hook-stats";
+      runtimeInputs = inputs;
+      text = builtins.readFile ../workflow/tools/hook-stats.sh;
+    })
   ];
   # `--load` isn't checked here: the sandbox has no systemd.
   postBuild = lib.optionalString stdenv.hostPlatform.isLinux ''
@@ -69,5 +79,6 @@ symlinkJoin {
     ${lib.getExe bash} ${../workflow/tools/checkin-test.sh} $out/bin/workflow-checkin
     ${lib.getExe bash} ${../workflow/tools/watch-test.sh} $out/bin/workflow-watch
     ${lib.getExe bash} ${../workflow/tools/tmux-test.sh} $out/bin/workflow-tmux
+    ${lib.getExe bash} ${../workflow/tools/bash-hook-test.sh} $out/bin/workflow-bash-hook $out/bin/workflow-hook-stats ${../workflow/tools/bash-hook.sh}
   '';
 }

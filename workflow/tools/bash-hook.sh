@@ -227,6 +227,7 @@ AWK
 rules=$(printf '%s' "$cmd" | gawk "$prog" 2>/dev/null) || rules=
 [[ -n $rules ]] || exit 0
 
+# shellcheck disable=SC2016
 declare -A msg=(
     [pgrep-f]="pgrep -f and pkill -f match their own shell's command line; stop or wait on a process by the PID you saved."
     [rm-subst]='rm with a command substitution or an unchecked variable can delete the wrong thing or hang; use literal paths or "${DIR:?}".'
