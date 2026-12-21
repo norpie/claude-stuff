@@ -27,6 +27,7 @@ use crate::jsonl::{Bucket, Counts};
 pub mod backtest;
 mod factors;
 mod limits;
+pub mod promo;
 mod resets;
 
 pub use factors::{ModelFactor, ShareReading, fit_factors, fit_factors_with_resets, share_reading};
@@ -145,6 +146,11 @@ impl Weights {
         tokens * self.price(model) * self.factor(model) / 1e6
     }
 
+    /// [`weigh`](Self::weigh) times the promotion factor at `minute`.
+    pub fn weigh_at(&self, model: &str, c: &Counts, minute: Timestamp) -> f64 {
+        self.weigh(model, c) * promo::factor_at(minute)
+    }
+
     /// These weights with `factors` in place of any they had.
     pub fn with_factors(&self, factors: &[ModelFactor]) -> Self {
         Self {
@@ -230,7 +236,7 @@ impl Usage {
             buckets
                 .iter()
                 .filter(|b| scope.matches(&b.model))
-                .map(|b| (b.minute, weights.weigh(&b.model, &b.counts))),
+                .map(|b| (b.minute, weights.weigh_at(&b.model, &b.counts, b.minute))),
         )
     }
 

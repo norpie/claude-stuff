@@ -116,7 +116,7 @@ pub fn build(state: State, store: &Store, windows: usize, now: Timestamp) -> any
 
     let pricing = Pricing::from_state(&state);
     let value = |model: &str, b: &ProjectBucket| match pricing.scale {
-        Some(s) => s * pricing.weights.weigh(model, &b.counts),
+        Some(s) => s * pricing.weights.weigh_at(model, &b.counts, b.minute),
         None => pricing.list.weigh(model, &b.counts),
     };
     let unit = if pricing.scale.is_some() {

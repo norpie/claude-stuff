@@ -592,15 +592,17 @@ impl Pricing {
 
     /// One row per model, highest percent (or tokens) first.
     fn models<'a>(&self, buckets: impl Iterator<Item = &'a ProjectBucket>) -> Vec<Value> {
-        let mut by_model: BTreeMap<&str, Counts> = BTreeMap::new();
+        let mut by_model: BTreeMap<&str, (Counts, f64)> = BTreeMap::new();
         for b in buckets {
-            by_model.entry(&b.model).or_default().add(&b.counts);
+            let (counts, counted) = by_model.entry(&b.model).or_default();
+            counts.add(&b.counts);
+            *counted += self.weights.weigh_at(&b.model, &b.counts, b.minute);
         }
         let mut rows: Vec<(f64, Value)> = by_model
             .into_iter()
-            .map(|(model, c)| {
+            .map(|(model, (c, counted))| {
                 let weighted = self.weights.weigh(model, &c);
-                let percent = self.scale.map(|s| round(weighted * s));
+                let percent = self.scale.map(|s| round(counted * s));
                 let row = json!({
                     "model": model,
                     "input": c.input,

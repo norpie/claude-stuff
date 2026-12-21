@@ -225,7 +225,7 @@ fn given_back(
                                 && e.zeroed.matches(&b.model)
                         })
                 })
-                .map(|b| weights.weigh(&b.model, &b.counts))
+                .map(|b| weights.weigh_at(&b.model, &b.counts, b.minute))
                 .sum();
             Reset {
                 at: r.event.at,
@@ -290,7 +290,7 @@ fn moved_demand(
         .iter()
         .filter(|b| b.minute >= window_start && b.minute < now && rest.matches(&b.model))
     {
-        let w = weights.weigh(&b.model, &b.counts);
+        let w = weights.weigh_at(&b.model, &b.counts, b.minute);
         match by_model.iter_mut().find(|(m, _)| *m == b.model) {
             Some((_, total)) => *total += w,
             None => by_model.push((&b.model, w)),
@@ -302,10 +302,10 @@ fn moved_demand(
         .map(|(m, _)| *m);
     let points = buckets.iter().filter_map(|b| {
         if rest.matches(&b.model) {
-            Some((b.minute, weights.weigh(&b.model, &b.counts)))
+            Some((b.minute, weights.weigh_at(&b.model, &b.counts, b.minute)))
         } else {
             let m = substitute.filter(|_| b.minute >= window_start)?;
-            Some((b.minute, weights.weigh(m, &b.counts)))
+            Some((b.minute, weights.weigh_at(m, &b.counts, b.minute)))
         }
     });
     let demand = Usage::from_points(points);

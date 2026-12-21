@@ -120,11 +120,11 @@ impl Rates {
         for buckets in buckets {
             for ((at, model), counts) in buckets {
                 if *at >= self.all.start {
-                    all += self.weights.weigh(model, counts);
+                    all += self.weights.weigh_at(model, counts, *at);
                 }
                 for (limit, (weighted, tokens)) in self.scoped.iter().zip(&mut scoped) {
                     if *at >= limit.start && limit.scope.matches(model) {
-                        *weighted += self.weights.weigh(model, counts);
+                        *weighted += self.weights.weigh_at(model, counts, *at);
                         *tokens += counts.total();
                     }
                 }
