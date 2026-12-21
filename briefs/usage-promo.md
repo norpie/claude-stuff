@@ -4,7 +4,8 @@ Role: worker. Branch: `worktree-usage-promo` from `main`. Files it may touch: `c
 
 ## Where it stands
 
-Started 21:30 on 2026-12-21. Steps written (21:33); step 1 with a coder.
+Started 21:30 on 2026-12-21. Steps written (21:33). Step 1 landed on the branch (`f0ccca2`, 1471 tests pass); step 2 with the
+coder. Baseline forecast in Findings.
 
 ## The symptom
 
@@ -79,4 +80,8 @@ Who builds: steps 1–3 go to a `coder` (code to a written spec); step 4 is runs
 
 ## Findings
 
-<The worker fills this in.>
+- 21:36 Baseline on `main`'s code (`fe028b0`): a copy of `~/.local/state/claude-usage/usage.db` and its
+  WAL taken 21:33 into `/tmp/usage-promo/`, `target/release/examples/forecast_db <copy>
+  2026-12-21T20:28:00Z`: `weekly_all` now 74.0%, at reset 102.4% ± 10.3 (scale 0.0482, profile of 6
+  windows, intensity 0.995), crossing Wed 23 Dec 20:39. The live daemon said 102.2% at 20:28; the copy
+  has buckets ingested since. Fable 4.7%.
