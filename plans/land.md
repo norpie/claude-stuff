@@ -108,3 +108,5 @@ PLAN.md's `land`: every lead lands work with the same command, and only the cont
 - 2026-12-10 19:00 ky-components' fixed `scripts/up` ran for real at the user's go (18:58). It restarted the servers of ky-legal,
   ky-bi and the asset console, and named the exchange's, which was started by hand and was restarted by hand. A page
   opened in a headless browser on each of the four without `missing_context`.
+- 2026-12-21 22:47 `workflow-land` waits up to 5 min for an agent still ending its turn (`--no-wait`, `WORKFLOW_LAND_WAIT_SECONDS`)
+  and ends on a verdict line (`LANDED`, `NOT LANDED (exit N)`, `CHECK PASSED`, `CHECK FAILED`); `briefs/land-wait.md`.
