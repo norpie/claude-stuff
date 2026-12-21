@@ -85,7 +85,7 @@ Who builds: steps 1–3 go to a `coder` (code to a written spec); step 4 is runs
   2026-12-21T20:28:00Z`: `weekly_all` now 74.0%, at reset 102.4% ± 10.3 (scale 0.0482, profile of 6
   windows, intensity 0.995), crossing Wed 23 Dec 20:39. The live daemon said 102.2% at 20:28; the copy
   has buckets ingested since. Fable 4.7%.
-- 22:00 The branch (`c0043d5`, steps 1–2) on a second copy of the same snapshot, same command:
+- 21:40 The branch (`c0043d5`, steps 1–2) on a second copy of the same snapshot, same command:
   `weekly_all` now 73.5%, at reset **87.8% ± 5.2** (was 102.4% ± 10.3), crosses never (was Wed 23 Dec
   20:39); scale 0.0483 (was 0.0482), intensity 0.996, 6 windows. The rise to reset is 14.3 points against
   28.4, half, since the rest of the window lies in the span. Fable 2.4% (was 4.7%). The change is large
