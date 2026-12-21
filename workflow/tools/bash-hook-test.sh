@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Checks workflow-bash-hook: each rule against commands that must and must not match, the log line, the modes,
+# and the failure paths, with a home and a state directory of its own.
+# Usage: bash-hook-test.sh <workflow-bash-hook> [<bash-hook.sh>]
+# shellcheck disable=SC2016
+set -euo pipefail
+
+hook=$(realpath "$1")
+src=${2:+$(realpath "$2")}
+tmp=$(realpath "$(mktemp -d)")
+export HOME=$tmp/home XDG_STATE_HOME=$tmp/state GIT_CONFIG_NOSYSTEM=1
+unset WORKFLOW_HOOK_MODES GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME
+mkdir "$HOME" "$XDG_STATE_HOME" "$XDG_STATE_HOME/workflow-hooks"
+log=$XDG_STATE_HOME/workflow-hooks/warnings.jsonl
+
+hook_run() { if [[ -x $hook ]]; then "$hook"; else bash "$hook"; fi; }
+
+finish() { rm -rf -- "${tmp:?}"; }
+trap finish EXIT
+
+fail() {
+    echo "FAILED: $*" >&2
+    exit 1
+}
+ok() { echo "ok: $*"; }
+
+# run <command> [cwd]: runs the hook on a command; the output is in $tmp/out, the rules matched in $rules.
+run() {
+    : >"$log" 2>/dev/null || true
+    jq -nc --arg c "$1" --arg d "${2:-$tmp}" '{tool_input: {command: $c}, session_id: "s1", cwd: $d}' |
+        hook_run >"$tmp/out"
+    rules=''
+    [[ ! -s $log ]] || rules=$(jq -r 'select(.rule != "hook-error") | .rule' "$log" | paste -sd' ')
+}
+fires() { # <rule> <command...>
+    local rule=$1
+    shift
+    for c in "$@"; do
+        run "$c"
+        [[ " $rules " == *" $rule "* ]] || fail "$rule should match: $c (rules: ${rules:-none})"
+    done
+    ok "$rule matches ${#} commands"
+}
+silent() { # <rule> <command...>: the rule does not match
+    local rule=$1
+    shift
+    for c in "$@"; do
+        run "$c"
+        [[ " $rules " != *" $rule "* ]] || fail "$rule should not match: $c (rules: $rules)"
+    done
+    ok "$rule is silent on ${#} commands"
+}
+none() { # <command...>: no rule matches and nothing is printed
+    for c in "$@"; do
+        run "$c"
+        [[ -z $rules && ! -s $tmp/out ]] || fail "no rule should match: $c (rules: $rules)"
+    done
+    ok "no rule on ${#} commands"
+}
+
+heredoc=$'git commit -F - -- a <<\'EOF\'\nuse pkill -f here\nrm $x\nEOF'
+
+fires pgrep-f 'pgrep -f foo' 'pkill -f "x y"' 'pkill -9 -fx wait' 'while true; do pgrep -af x && break; done' \
+    'timeout 5 pgrep -f x' 'sudo pkill --full x' 'cd /tmp && pgrep -f x' "sh -c 'pkill -f x'"
+silent pgrep-f 'pgrep foo' 'pkill -x foo' 'git commit -m "fix pgrep -f use" -- a.sh' 'echo "pkill -f"' \
+    'grep -f pat file' "git commit -m 'pgrep -f' -- a" "$heredoc" 'echo pgrep -f x'
+
+fires rm-subst 'rm -rf "$(cat dir)"' 'rm $f' 'rm -rf "$DIR"' 'kill $(cat pid); rm -rf "$(cat dir)"' \
+    'rm -f `cat x`' 'rm "${DIR}/x"' 'rm -rf "${DIR:-x}"' 'for f in a; do rm $f; done'
+silent rm-subst 'rm -rf "${DIR:?}"' 'rm -rf "${tmp:?}/x"' 'git rm $f' 'rm -rf /tmp/literal' 'ls "$(pwd)"' \
+    'echo rm $f' 'rm -f a b' "$heredoc"
+
+fires commit-paths 'git commit -am x' 'git commit -m x' 'git commit -a -m x' 'git -C d commit -m x' \
+    'git commit --all -m x' 'git commit -m "x" && ls'
+silent commit-paths 'git commit -m x -- a b' 'git status' 'git commit -m "x" -- a.sh' 'git -C d commit -m x -- p' \
+    'git log --amend' "$heredoc" 'echo git commit -am x'
+
+fires build-no-lock 'cargo build' 'cd x && cargo build' "nix develop -c sh -c 'cargo test'" 'nix build .#x' \
+    'cargo +nightly clippy' 'nix flake check' 'nix develop -c cargo nextest run' 'workflow-lock --build true; cargo test'
+silent build-no-lock 'workflow-lock --build nix develop -c cargo build' \
+    "workflow-lock --build nix develop -c sh -c 'cargo fmt --all --check && cargo clippy'" \
+    'workflow-lock --build cargo test' 'cargo fmt --all --check' 'cargo run -p x' 'echo "cargo build"' \
+    'workflow-tmux -L t new -d' 'git commit -m "cargo build" -- a'
+
+fires timeout-outside-lock 'timeout 60 cargo test' 'timeout 600 workflow-lock --build cargo build' \
+    'timeout -k 5 60 nix build .#x' 'timeout 30s cargo clippy'
+silent timeout-outside-lock 'timeout 5 sleep 1' 'workflow-lock --build --limit 5 cargo test' \
+    "timeout 600 bash -c 'until [ -e f ]; do sleep 1; done'" 'cargo test'
+run 'timeout 60 cargo test'
+[[ $rules == "build-no-lock timeout-outside-lock" ]] || fail "timeout 60 cargo test: rules: $rules"
+
+fires loop-no-limit 'until [ -e f ]; do sleep 1; done' 'while true; do sleep 1; done' \
+    'until grep -q x f; do sleep 2; done' 'while ! [ -e f ]; do sleep 1; done'
+silent loop-no-limit 'while read -r l; do echo "$l"; done < f' 'while IFS= read -r l; do :; done' \
+    "timeout 600 bash -c 'until [ -e f ]; do sleep 1; done'" \
+    'until [ -e f ]; do sleep 1; [ "$i" -gt 5 ] && break; done' 'for i in 1 2 3; do echo "$i"; done' \
+    'while [ "$i" -lt 5 ]; do i=$((i + 1)); done'
+none 'ls -la' 'echo hello' 'git status'
+
+# The log line.
+git init -q "$tmp/scratch"
+git -C "$tmp/scratch" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
+git -C "$tmp/scratch" worktree add -q "$tmp/wt"
+jq -nc --arg d "$tmp/wt" '{tool_input: {command: "pgrep -f x"}, session_id: "S", agent_id: "A", agent_type: "worker", cwd: $d}' |
+    hook_run >"$tmp/out"
+line=$(tail -n 1 "$log")
+[[ $(jq -r '[.rule, .mode, .session, .agent_id, .agent_type, .cwd, .repo, .command] | join("|")' <<<"$line") == "pgrep-f|warn|S|A|worker|$tmp/wt|scratch|pgrep -f x" ]] ||
+    fail "log line: $line"
+jq -e '.time | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")' <<<"$line" >/dev/null || fail "log time: $line"
+ok "log line fields, repo from a worktree"
+
+run 'pgrep -f x'
+line=$(tail -n 1 "$log")
+[[ $(jq -c '[.agent_id, .agent_type, .repo]' <<<"$line") == '[null,null,"'"$(basename "$tmp")"'"]' ]] || fail "log line without agent: $line"
+ok "log line without agent fields"
+
+long=$(printf 'x%.0s' $(seq 400))
+run "pgrep -f $long"
+[[ $(jq -r '.command | length' "$log") == 300 ]] || fail "command not cut to 300"
+ok "command cut to 300 characters"
+
+# The output forms.
+run 'pgrep -f x'
+got=$(jq -r '.hookSpecificOutput | [.hookEventName, (.permissionDecision // "none"), .additionalContext] | join("|")' "$tmp/out")
+want="PreToolUse|none|workflow-bash-hook [pgrep-f]: pgrep -f and pkill -f match their own shell's command line; stop or wait on a process by the PID you saved. (warning only; logged)"
+[[ $got == "$want" ]] || fail "warn output: $(cat "$tmp/out")"
+ok "warn output"
+
+mkdir -p "$HOME/.claude/workflow"
+printf '# modes\npgrep-f = "deny"  # strict\nrm-subst = "warn"\nbuild-no-lock = "maybe"\n' >"$HOME/.claude/workflow/hook-modes.toml"
+run 'pkill -f x; rm $f; cargo build'
+[[ $(jq -r '.hookSpecificOutput | [.permissionDecision, .permissionDecisionReason] | join("|")' "$tmp/out") == deny\|*'[pgrep-f]'*'[rm-subst]'* ]] ||
+    fail "deny output: $(cat "$tmp/out")"
+[[ $(jq -r '[.rule, .mode] | join(":")' "$log" | paste -sd' ') == 'pgrep-f:deny rm-subst:warn build-no-lock:warn' ]] || fail "modes in log: $(cat "$log")"
+run 'rm $f'
+jq -e '.hookSpecificOutput | has("permissionDecision") | not' "$tmp/out" >/dev/null || fail "warn rule beside a deny rule: $(cat "$tmp/out")"
+WORKFLOW_HOOK_MODES=$tmp/other.toml
+export WORKFLOW_HOOK_MODES
+printf 'rm-subst = "deny"\n' >"$WORKFLOW_HOOK_MODES"
+run 'rm $f'
+[[ $(jq -r '.hookSpecificOutput.permissionDecision' "$tmp/out") == deny ]] || fail "WORKFLOW_HOOK_MODES: $(cat "$tmp/out")"
+unset WORKFLOW_HOOK_MODES
+rm -f "$HOME/.claude/workflow/hook-modes.toml"
+ok "deny mode for one rule while another stays warn"
+
+# Failure paths.
+broken() { # <label> <stdin text>
+    : >"$log" 2>/dev/null || true
+    local out
+    out=$(printf '%s' "$2" | hook_run) || fail "$1: exit status $?"
+    [[ -z $out ]] || fail "$1: printed $out"
+    [[ $(jq -r .rule "$log") == hook-error ]] || fail "$1: no hook-error line: $(cat "$log")"
+    ok "$1 allows and logs"
+}
+broken 'empty stdin' ''
+broken 'not json' 'not json'
+broken 'no command' '{"tool_input":{"file_path":"x"}}'
+broken 'command not a string' '{"tool_input":{"command":5}}'
+
+if [[ -n $src ]]; then
+    mkdir "$tmp/nojq"
+    for t in date mkdir cat git gawk basename dirname paste; do ln -s "$(command -v "$t")" "$tmp/nojq/$t"; done
+    : >"$log"
+    out=$(echo '{"tool_input":{"command":"pgrep -f x"}}' | PATH=$tmp/nojq "$BASH" "$src") || fail "no jq: exit status $?"
+    [[ -z $out ]] || fail "no jq: printed $out"
+    grep -q '"reason":"jq missing"' "$log" || fail "no jq: log: $(cat "$log")"
+    ok "no jq allows and logs"
+fi
