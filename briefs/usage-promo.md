@@ -4,8 +4,10 @@ Role: worker. Branch: `worktree-usage-promo` from `main`. Files it may touch: `c
 
 ## Where it stands
 
-Started 21:30 on 2026-12-21. Steps written (21:33). Step 1 landed on the branch (`f0ccca2`, 1471 tests pass); step 2 with the
-coder. Baseline forecast in Findings.
+Started 21:30 on 2026-12-21. Done at 21:43, waiting to land. Steps 1–3 built by a coder and on the branch (`f0ccca2`, `c0043d5`,
+`62af50e`, `15aee74`; 1480 tests pass), step 4's check in Findings: `weekly_all` at 20:28Z is 87.8% at
+reset with the span, 102.4% without. Open: the readings' pace lags the span by up to 6 h (Findings);
+`docs/code.md` needs a line for `predict/promo.rs` (the lead's file).
 
 ## The symptom
 
