@@ -42,6 +42,18 @@ pub fn counted_seconds(from: i64, to: i64) -> f64 {
     total
 }
 
+/// The promotions' edges strictly inside `(from, to)`, sorted, each once.
+pub fn edges(from: i64, to: i64) -> Vec<i64> {
+    let mut edges: Vec<i64> = PROMOTIONS
+        .iter()
+        .flat_map(|p| [p.start, p.end])
+        .filter(|&e| e > from && e < to)
+        .collect();
+    edges.sort_unstable();
+    edges.dedup();
+    edges
+}
+
 /// Whether any promotion overlaps `[from, to)` seconds.
 pub fn overlaps(from: i64, to: i64) -> bool {
     PROMOTIONS.iter().any(|p| from < p.end && to > p.start)

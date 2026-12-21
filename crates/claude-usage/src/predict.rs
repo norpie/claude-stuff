@@ -296,16 +296,9 @@ impl Usage {
         if !promo::overlaps(from, to) {
             return self.between_s(from, to);
         }
-        let mut edges: Vec<i64> = promo::PROMOTIONS
-            .iter()
-            .flat_map(|p| [p.start, p.end])
-            .filter(|&e| e > from && e < to)
-            .collect();
-        edges.sort_unstable();
-        edges.dedup();
         let mut total = 0.0;
         let mut piece_from = from;
-        for piece_to in edges.into_iter().chain([to]) {
+        for piece_to in promo::edges(from, to).into_iter().chain([to]) {
             let factor = promo::factor_at(ts(piece_from));
             total += self.between_s(piece_from, piece_to) / factor;
             piece_from = piece_to;
@@ -1628,15 +1621,8 @@ fn linear(current: f64, from: i64, end: i64, now: i64) -> Core {
     if promo::overlaps(from, end) {
         let rate = current / promo::counted_seconds(from, now).max(1.0);
         let at = |t: i64| current + rate * promo::counted_seconds(now, t);
-        let mut edges: Vec<i64> = promo::PROMOTIONS
-            .iter()
-            .flat_map(|p| [p.start, p.end])
-            .filter(|&e| e > now && e < end)
-            .collect();
-        edges.sort_unstable();
-        edges.dedup();
         let mut path = vec![(now, current)];
-        path.extend(edges.into_iter().map(|e| (e, at(e))));
+        path.extend(promo::edges(now, end).into_iter().map(|e| (e, at(e))));
         path.push((end, at(end)));
         return Core {
             expected: at(end),
