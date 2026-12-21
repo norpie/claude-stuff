@@ -4,7 +4,8 @@ Role: worker. Branch: `worktree-land-wait` from `main`. Files it may touch: `wor
 
 ## Where it stands
 
-22:42: Steps written; step 1 goes to a coder.
+22:42: Steps written; step 1 goes to a coder. Step 1 done (3c9d799, the workflow package build with its tests
+passed); step 2 sent to the coder.
 
 ## The symptom
 
