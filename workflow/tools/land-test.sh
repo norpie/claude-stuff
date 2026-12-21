@@ -8,7 +8,7 @@ land=$(realpath "$1")
 tmp=$(realpath "$(mktemp -d)")
 export HOME=$tmp/home XDG_STATE_HOME=$tmp/state T=$tmp GIT_CONFIG_NOSYSTEM=1
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME CLAUDE_PID CLAUDE_CODE_SESSION_ID
-export XDG_RUNTIME_DIR=$tmp/run
+export XDG_RUNTIME_DIR=$tmp/run WORKFLOW_LAND_WAIT_SECONDS=0 WORKFLOW_LAND_POLL_SECONDS=0.1
 mkdir "$HOME" "$XDG_RUNTIME_DIR"
 git config --global user.name test
 git config --global user.email test@example.invalid
@@ -317,6 +317,68 @@ new_agent
 tool_result '{"stdout":"{\"toolUseResult\":{\"backgroundTaskId\":\"b9\"}} Command running in background with ID: ''b9"}'
 says_text
 agent_ended "a task quoted from another transcript isn't the agent's own"
+
+new_agent
+WORKFLOW_LAND_WAIT_SECONDS=30 start land one
+eventually "the landing waits" grep -q 'waiting up to 30s' "$tmp/land.err"
+says 'agent x1 is still working; waiting'
+no_record && fail "a waiting landing has no record"
+says_text
+ends land 0
+says 'agent x1 ended after [0-9]+s'
+verdict 'LANDED one at [0-9a-f]{9}'
+landed one
+no_record || fail "a landing left its record"
+ok "a landing waits for an agent that is still working, and goes on once it has ended"
+
+new_agent
+began=${EPOCHREALTIME/./}
+WORKFLOW_LAND_WAIT_SECONDS=1 exits 4 one
+[[ $((${EPOCHREALTIME/./} - began)) -ge 1000000 ]] || fail "it didn't wait a second"
+says 'waiting up to 1s'
+verdict 'NOT LANDED one \(exit 4\): agent x1 is still working after waiting 1s'
+[[ -d $wt ]] || fail "the worktree went"
+ok "an agent that keeps working is refused after the wait"
+
+began=${EPOCHREALTIME/./}
+WORKFLOW_LAND_WAIT_SECONDS=30 exits 4 --no-wait one
+[[ $((${EPOCHREALTIME/./} - began)) -lt 10000000 ]] || fail "--no-wait waited"
+! grep -q 'waiting up to' "$tmp/land.err" || fail "--no-wait waited"
+verdict 'NOT LANDED one \(exit 4\): agent x1 is still working'
+exits 2 --no-wait --check
+verdict 'NOT LANDED \(exit 2\): --no-wait goes before a branch.*'
+exits 2 --no-wait
+WORKFLOW_LAND_WAIT_SECONDS=soon exits 2 one
+verdict 'NOT LANDED one \(exit 2\): WORKFLOW_LAND_WAIT_SECONDS must be.*'
+ok "--no-wait refuses at once, and is a usage error with --check"
+
+new_agent
+tool_result '{"backgroundTaskId":"b1"}'
+says_text
+WORKFLOW_LAND_WAIT_SECONDS=30 exits 4 one
+! grep -q 'waiting up to' "$tmp/land.err" || fail "it waited for background work"
+verdict 'NOT LANDED one \(exit 4\): agent x1 is waiting on its own background work.*'
+new_repo
+mkdir "$wt/target"
+echo /target/ >>"$repo/.git/info/exclude"
+(cd "$wt/target" && exec sleep 60) &
+sleeper=$!
+eventually "the process is in the worktree" in_target
+WORKFLOW_LAND_WAIT_SECONDS=30 exits 4 one
+! grep -q 'waiting up to' "$tmp/land.err" || fail "it waited for a process"
+kill "$sleeper"
+wait "$sleeper" 2>/dev/null || true
+ok "background work and a process in the worktree are refused at once"
+
+new_agent
+WORKFLOW_LAND_WAIT_SECONDS=30 start land one
+eventually "the landing waits" grep -q 'waiting up to 30s' "$tmp/land.err"
+kill -TERM "${pid[land]}"
+ends land 143
+verdict 'NOT LANDED one \(exit 143\): stopped.*'
+no_record || fail "a landing stopped while it waited left its record"
+[[ -d $wt ]] || fail "the worktree went"
+ok "a landing can be stopped while it waits for an agent"
 
 new_repo
 git rm -q scripts/check

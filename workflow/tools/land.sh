@@ -6,11 +6,17 @@ set -euo pipefail
 usage() {
     cat <<'EOF'
 Usage: workflow-land <branch>    land a branch; run by the lead, from the main checkout
+       workflow-land --no-wait <branch>    the same, without waiting for an agent that is still working
        workflow-land --check     check this worktree's commit; run by a worker before it reports
 
 Landing rebases the branch onto main in its own worktree, runs scripts/check there, fast-forwards main to the
 tested commit, and removes the worktree and the branch. --check runs scripts/check on the commit and records
 that it passed, and a landing then checks only what has changed since.
+
+An agent that sent its report is often still ending its turn. When the agent of the worktree is still working,
+the landing waits for it to end, polling every WORKFLOW_LAND_POLL_SECONDS (default 5) for up to
+WORKFLOW_LAND_WAIT_SECONDS (a whole number, default 300; 0 waits not at all), and refuses with exit 4 if it hasn't.
+An agent waiting on its own background work, or a process left in the worktree, is refused at once.
 
 scripts/check gets the newest commit known to be good and checks what differs from it. It prints a line
 "== <step>" before each step; when it fails, what follows the last such line is shown.
@@ -20,7 +26,8 @@ Exit codes:
   1         something unexpected, such as git failing
   2         usage, or something is missing: the branch, its worktree, scripts/check
   3         not clean: uncommitted files in the worktree, or the main checkout isn't as main has it
-  4         an agent or another process is still in the worktree, or the agent waits on its own background work
+  4         an agent is still working after the wait, or waits on its own background work, or another process is
+            still in the worktree
   5         the rebase conflicts
   6         scripts/check failed
   7         main moved twice during the check
@@ -42,7 +49,7 @@ EOF
 say() { echo "workflow-land: $*" >&2; }
 
 command_line=$(printf '%q ' workflow-land "$@")
-log='' finished='' record='' record_head='' mode='' branch=''
+log='' finished='' record='' record_head='' mode='' branch='' nowait=''
 # The last line of stderr: how it went, in a form a grep or `tail -n 1` finds.
 verdict() { # <status> <reason> [commit]
     if [[ $1 == 0 ]]; then
@@ -311,6 +318,41 @@ occupant() {
     return 1
 }
 
+# Waits while the agent of the worktree is still working, which is how it looks in the seconds between its report
+# and the end of its turn. Anything else is left for land() to refuse at once. Runs before the landing lock, so a
+# wait doesn't hold up other landings.
+wait_for_agent() {
+    local limit=${WORKFLOW_LAND_WAIT_SECONDS:-300} poll=${WORKFLOW_LAND_POLL_SECONDS:-5} reason id start now
+    [[ $limit =~ ^[0-9]+$ ]] || finish 2 "WORKFLOW_LAND_WAIT_SECONDS must be a whole number of seconds, not '$limit'"
+    [[ $limit != 0 && -z $nowait ]] || return 0
+    reason=$(occupant) || return 0
+    [[ $reason =~ ^agent\ ([a-z0-9]+)\ is\ still\ working$ ]] || return 0
+    id=${BASH_REMATCH[1]}
+    step 'waiting for the agent'
+    say "$reason; waiting up to ${limit}s for it to end its turn"
+    start=${EPOCHREALTIME/./}
+    while :; do
+        now=${EPOCHREALTIME/./}
+        if ((now - start >= limit * 1000000)); then
+            finish 4 "agent $id is still working after waiting ${limit}s"
+        fi
+        sleep "$poll" &
+        waiter=$!
+        [[ -z $signalled ]] || kill -KILL "$waiter" 2>/dev/null || true
+        wait "$waiter" || true
+        waiter=''
+        stop_if_signalled
+        if ! reason=$(occupant); then
+            say "agent $id ended after $(((${EPOCHREALTIME/./} - start) / 1000000))s"
+            return 0
+        fi
+        if [[ $reason != "agent $id is still working" ]]; then
+            say "stopped waiting after $(((${EPOCHREALTIME/./} - start) / 1000000))s: $reason"
+            return 0
+        fi
+    done
+}
+
 main_not_ready() { # says why the main checkout can't be fast-forwarded, or returns 1
     if [[ $(git -C "$main" symbolic-ref -q HEAD) != refs/heads/main ]]; then
         echo "the main checkout ($main) isn't on main"
@@ -463,6 +505,12 @@ case $#:${1-} in
     1:--check) mode=check ;;
     1:-* | 1:) finish 2 "unknown option '$1' (see --help)" ;;
     1:*) mode=land branch=${1#refs/heads/} ;;
+    2:--no-wait)
+        case $2 in
+            --check | -* | '') finish 2 "--no-wait goes before a branch (see --help)" ;;
+        esac
+        mode=land branch=${2#refs/heads/} nowait=1
+        ;;
     *) finish 2 "give one branch, or --check (see --help)" ;;
 esac
 
@@ -478,6 +526,7 @@ else
     [[ $branch != main ]] || finish 2 "main is what branches land on"
     cd "$main"
     init_record
+    wait_for_agent
     take_landing_lock
     land
 fi
