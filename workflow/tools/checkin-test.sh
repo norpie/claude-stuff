@@ -214,20 +214,23 @@ wait_for() { # <file> <minutes waited> <options and command>
 rm -f "$locks"/*.holder "$locks"/*.waiter
 hold "machine.lock.$holder.holder" "$holder" "$ticks" 5 "--build cargo build "
 wait_for "machine.lock.$waiter.waiter" 12 "--build cargo test "
-lock_report | grep -q "^lock: waited 12 min for the machine: repo (worktree v), session \"other session\", pid $waiter: --build cargo test ; held by repo (worktree w), session \"a session\", pid $holder, 5 min of its 20 min limit: --build cargo build " ||
+lock_report | grep -q "^lock: waited 12 min for the machine: repo (worktree v), session \"other session\", pid $waiter: --build cargo test ; held by repo (worktree w), session \"a session\", pid $holder, held 5 min, limit 20 min: --build cargo build " ||
     fail "a 12 minute wait is reported with its holder, got: $(lock_report)"
 ok "a 12 minute wait is reported with its holder"
 hold "machine.lock.$holder.holder" "$holder" "$ticks" 5 "--build --limit=30 cargo build "
-lock_report | grep -q "pid $holder, 5 min of its 30 min limit" || fail "a holder's --limit is shown, got: $(lock_report)"
+lock_report | grep -q "pid $holder, held 5 min, limit 30 min" || fail "a holder's --limit is shown, got: $(lock_report)"
 ok "a holder's --limit is shown"
+hold "machine.lock.$holder.holder" "$holder" "$ticks" 5 "--build cargo test -- --limit=5 "
+lock_report | grep -q "pid $holder, held 5 min, limit 20 min" || fail "a command's own --limit isn't the hold's, got: $(lock_report)"
+ok "a command's own --limit isn't the hold's"
 rm -f "$locks"/*.holder "$locks"/*.waiter
 hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 5 "--first --need=gpu python bench.py "
 wait_for "need-gpu.lock.$waiter.waiter" 12 "--need=gpu python test.py "
-lock_report | grep -q "waited 12 min for gpu: .*; held by .*pid $holder, 5 min of its no limit: --first" ||
+lock_report | grep -q "waited 12 min for gpu: .*; held by .*pid $holder, held 5 min, no limit: --first" ||
     fail "a --first holder has no limit, got: $(lock_report)"
 ok "a --first holder has no limit"
 printf '%s\n' "$holder" "$ticks" "repo (worktree w)" "a session" "$(date '+%F %T')" "--first --need=gpu python bench.py " >"$locks/machine.lock.$holder.waiter"
-lock_report | grep -q "pid $holder, itself waiting, 5 min" || fail "a holder that waits itself is marked, got: $(lock_report)"
+lock_report | grep -q "pid $holder, itself waiting, held 5 min" || fail "a holder that waits itself is marked, got: $(lock_report)"
 ok "a holder that waits itself is marked"
 rm -f "$locks"/*.holder "$locks"/*.waiter
 wait_for "machine.lock.$waiter.waiter" 12 "--build cargo test "

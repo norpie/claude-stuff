@@ -124,6 +124,28 @@ start_ticks() {
     set -- $stat
     echo "${20}"
 }
+# The options at the start of a record's options line: its words up to the first that doesn't start with `--`, so a
+# command's own `--limit=5` isn't one.
+leading_options() {
+    local w
+    for w in $1; do
+        [[ $w == --* ]] || break
+        printf '%s\n' "$w"
+    done
+}
+# The minutes lock.sh stops a hold after, from its options line; nothing for a hold with no limit.
+hold_limit_of() {
+    local opts w
+    opts=$(leading_options "$1")
+    for w in $opts; do
+        if [[ $w == --limit=* ]]; then
+            echo "${w#--limit=}"
+            return
+        fi
+    done
+    [[ $opts != *--first* ]] || return 0
+    [[ $opts == *--build* ]] && echo 20 || echo 60
+}
 # A run that holds one lock while it waits for another has a waiter record and isn't flagged. Once it stops
 # waiting, the hold counts from its newest holder record, written when its last lock was taken.
 locks=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/workflow-locks
@@ -168,18 +190,11 @@ for file in "${!waiter_pid[@]}"; do
         ((${#f[@]} >= 6)) && [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] || continue
         found=1
         held=$(((now - $(stat -c %Y "$hfile" 2>/dev/null || echo "$now")) / 60))
-        if [[ ${f[5]} =~ (^|[[:space:]])--limit=([0-9]+) ]]; then
-            lim="${BASH_REMATCH[2]} min limit"
-        elif [[ ${f[5]} =~ (^|[[:space:]])--first($|[[:space:]]) ]]; then
-            lim="no limit"
-        elif [[ ${f[5]} == --build\ * ]]; then
-            lim="20 min limit"
-        else
-            lim="60 min limit"
-        fi
+        lim=$(hold_limit_of "${f[5]}")
+        lim=${lim:+limit $lim min}
         itself=""
         [[ -z ${hold_waits[${f[0]}]-} ]] || itself=", itself waiting"
-        line+="; held by ${f[2]}, session \"${f[3]}\", pid ${f[0]}${itself}, ${held} min of its ${lim}: ${f[5]:0:160}"
+        line+="; held by ${f[2]}, session \"${f[3]}\", pid ${f[0]}${itself}, held ${held} min, ${lim:-no limit}: ${f[5]:0:160}"
     done
     ((found)) || line+="; holder not recorded"
     say "$line"
