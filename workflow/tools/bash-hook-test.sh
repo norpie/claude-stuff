@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Checks workflow-bash-hook: each rule against commands that must and must not match, the log line, the modes,
 # and the failure paths, with a home and a state directory of its own.
-# Usage: bash-hook-test.sh <workflow-bash-hook> [<bash-hook.sh>]
+# Usage: bash-hook-test.sh <workflow-bash-hook> <workflow-hook-stats> [<bash-hook.sh>]
 # shellcheck disable=SC2016
 set -euo pipefail
 
 hook=$(realpath "$1")
-src=${2:+$(realpath "$2")}
+stats=$(realpath "$2")
+src=${3:+$(realpath "$3")}
 tmp=$(realpath "$(mktemp -d)")
 export HOME=$tmp/home XDG_STATE_HOME=$tmp/state GIT_CONFIG_NOSYSTEM=1
 unset WORKFLOW_HOOK_MODES GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME
@@ -175,3 +176,89 @@ if [[ -n $src ]]; then
     grep -q '"reason":"jq missing"' "$log" || fail "no jq: log: $(cat "$log")"
     ok "no jq allows and logs"
 fi
+
+# workflow-hook-stats on a fixed log: two sessions, a repeat, an error line and a bad line.
+stats_run() { if [[ -x $stats ]]; then "$stats" "$@"; else bash "$stats" "$@"; fi; }
+digits=0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789
+entry() { # <time> <rule> <mode> <session> <agent id|null> <agent type|null> <repo> <command>
+    jq -nc --arg t "$1" --arg r "$2" --arg m "$3" --arg s "$4" --arg ai "$5" --arg at "$6" --arg repo "$7" --arg c "$8" \
+        '{time: $t, rule: $r, mode: $m, session: $s, agent_id: (if $ai == "null" then null else $ai end),
+          agent_type: (if $at == "null" then null else $at end), cwd: "/x", repo: $repo, command: $c}'
+}
+fixture=$tmp/fixture.jsonl
+{
+    entry 2026-12-20T10:00:00Z pgrep-f warn S1 A1 worker r1 'pgrep -f a'
+    entry 2026-12-20T11:00:00Z rm-subst warn S1 A1 worker r1 'rm $f'
+    entry 2026-12-20T12:00:00Z pgrep-f warn S1 A1 worker r1 'pgrep -f b'
+    entry 2026-12-21T09:00:00Z pgrep-f deny S2 null null r2 'pkill -f c'
+    echo 'not json'
+    echo '{"time":"2026-12-21T09:30:00Z","rule":"hook-error","mode":"warn","reason":"jq missing"}'
+    entry 2026-12-21T10:00:00Z rm-subst warn S2 null null r2 "rm -rf \"\$(cat $digits)\""
+} >"$fixture"
+long=$(printf 'rm -rf "$(cat %s)"' "$digits")
+last_rm="  last: 2026-12-21T10:00:00Z r2 ${long:0:120}"
+
+check_stats() { # <label> <expected> <args...>
+    local label=$1 want=$2 got
+    shift 2
+    got=$(stats_run --log "$fixture" "$@") || fail "stats $label: exit status $?"
+    [[ $got == "$want" ]] || fail "stats $label: got
+$got
+want
+$want"
+    ok "stats $label"
+}
+check_stats 'by repo' "pgrep-f: 3, 1 repeated, mode deny
+  last: 2026-12-21T09:00:00Z r2 pkill -f c
+rm-subst: 2, 0 repeated, mode warn
+$last_rm
+
+by repo:
+  r1: pgrep-f=2 rm-subst=1
+  r2: pgrep-f=1 rm-subst=1
+hook-error: 1
+unparsable lines skipped: 1"
+check_stats 'by agent' "pgrep-f: 3, 1 repeated, mode deny
+  last: 2026-12-21T09:00:00Z r2 pkill -f c
+rm-subst: 2, 0 repeated, mode warn
+$last_rm
+
+by agent:
+  worker: pgrep-f=2 rm-subst=1
+  -: pgrep-f=1 rm-subst=1
+hook-error: 1
+unparsable lines skipped: 1" --by agent
+check_stats 'by rule' "pgrep-f: 3, 1 repeated, mode deny
+  last: 2026-12-21T09:00:00Z r2 pkill -f c
+rm-subst: 2, 0 repeated, mode warn
+$last_rm
+
+by rule:
+  pgrep-f: pgrep-f=3
+  rm-subst: rm-subst=2
+hook-error: 1
+unparsable lines skipped: 1" --by rule
+check_stats 'since' "pgrep-f: 2, 0 repeated, mode deny
+  last: 2026-12-21T09:00:00Z r2 pkill -f c
+rm-subst: 1, 0 repeated, mode warn
+$last_rm
+
+by repo:
+  r2: pgrep-f=1 rm-subst=1
+  r1: pgrep-f=1
+hook-error: 1
+unparsable lines skipped: 1" --since 2026-12-20T11:30:00Z
+
+[[ $(stats_run --log "$tmp/absent.jsonl") == 'no warnings logged' ]] || fail "stats: absent log"
+: >"$tmp/empty.jsonl"
+[[ $(stats_run --log "$tmp/empty.jsonl") == 'no warnings logged' ]] || fail "stats: empty log"
+ok "stats on an absent and an empty log"
+for bad in '--by x' '--since' '--since not-a-time' '--nope' '--by'; do
+    set +e
+    # shellcheck disable=SC2086
+    stats_run --log "$fixture" $bad >"$tmp/out" 2>"$tmp/err"
+    status=$?
+    set -e
+    [[ $status == 2 && ! -s $tmp/out && -s $tmp/err ]] || fail "stats $bad: status $status"
+done
+ok "stats rejects bad arguments with exit 2"
