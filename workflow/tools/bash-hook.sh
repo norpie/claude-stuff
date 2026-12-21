@@ -64,7 +64,11 @@ function dquote(s, i,   n, c, d, j, e, k, kept) {
     if (c == "\\") { j += 2; continue }
     if (c == "$") {
       d = substr(s, j + 1, 1)
-      if (d == "(") { e = match_close(s, j + 1, "(", ")"); kept = kept substr(s, j, e - j + 1); j = e + 1; continue }
+      if (d == "(") {
+        e = match_close(s, j + 1, "(", ")")
+        kept = kept "$(" scan(substr(s, j + 2, e - j - 2), 1) ")"
+        j = e + 1; continue
+      }
       if (d == "{") { e = match_close(s, j + 1, "{", "}"); kept = kept substr(s, j, e - j + 1); j = e + 1; continue }
       if (d ~ /[A-Za-z_]/) {
         k = j + 1
@@ -118,7 +122,7 @@ function scan(s, inl,   n, i, j, c, p, r, e, k, raw, dash, w, ch) {
       i = e; continue
     }
     if (c == "<" && substr(s, i, 3) == "<<<") { r = r "<<<"; i += 2; continue }
-    if (c == "<" && !inl && substr(s, i, 2) == "<<") {
+    if (c == "<" && substr(s, i, 2) == "<<") {
       k = i + 2; dash = 0
       if (substr(s, k, 1) == "-") { dash = 1; k++ }
       while (substr(s, k, 1) ~ /[ \t]/) k++
@@ -134,8 +138,10 @@ function scan(s, inl,   n, i, j, c, p, r, e, k, raw, dash, w, ch) {
     if (c == ";" || c == "|" || c == "&" || c == "\n") {
       if (c == "&" && (substr(s, i - 1, 1) == ">" || substr(s, i - 1, 1) == "<" || substr(s, i + 1, 1) == ">")) { r = r c; continue }
       if (c != "\n" && substr(s, i + 1, 1) == c) i++
-      if (inl) r = r " ; "
-      else {
+      if (inl) {
+        r = r " ; "
+        if (c == "\n" && npend > 0) i = skip_heredocs(s, i)
+      } else {
         addline(r); r = ""
         if (c == "\n" && npend > 0) i = skip_heredocs(s, i)
       }
@@ -169,6 +175,7 @@ function rm_fires(line,   rem, a) {
 function commit_fires(line,   a) {
   if (!match(line, GIT)) return 0
   a = substr(line, RSTART + RLENGTH)
+  gsub(/[$][(][^)]*[)]/, "", a)
   sub(/[;&|].*$/, "", a)
   if (a ~ /(^|[[:space:]])-[a-zA-Z]*a[a-zA-Z]*([[:space:]]|$)/) return 1
   if (a ~ /(^|[[:space:]])--all([[:space:]]|$)/) return 1

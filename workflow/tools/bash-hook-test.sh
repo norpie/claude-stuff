@@ -97,6 +97,15 @@ silent loop-no-limit 'while read -r l; do echo "$l"; done < f' 'while IFS= read 
     'while [ "$i" -lt 5 ]; do i=$((i + 1)); done'
 none 'ls -la' 'echo hello' 'git status'
 
+# A heredoc inside a quoted command substitution is a message, not code.
+msgcommit=$'git commit -m "$(cat <<\'EOF\'\nfix; pkill -f x\nEOF\n)" -- a'
+none "$msgcommit"
+run "${msgcommit/-m/-am}"
+[[ $rules == commit-paths ]] || fail "heredoc message with -am: rules: ${rules:-none}"
+run 'rm -rf "$(cat dir)"'
+[[ $rules == rm-subst ]] || fail "rm in a command substitution: rules: ${rules:-none}"
+ok "heredoc bodies inside a quoted command substitution are skipped"
+
 # The log line.
 git init -q "$tmp/scratch"
 git -C "$tmp/scratch" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
