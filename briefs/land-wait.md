@@ -4,7 +4,7 @@ Role: worker. Branch: `worktree-land-wait` from `main`. Files it may touch: `wor
 
 ## Where it stands
 
-Not started (2026-12-21 22:45).
+22:42: Steps written; step 1 goes to a coder.
 
 ## The symptom
 
@@ -27,7 +27,49 @@ The shared agent-ended function across `land.sh`, `watch.sh` and `checkin.sh` (a
 
 ## Steps
 
-<The worker writes these before any code.>
+Design, decided before the code:
+
+- The verdict comes from `finish`: on exit 0 it prints the result line as now, then `log: …` if any, then the
+  verdict; on any other exit only `log: …` and the verdict, which carries the reason. Forms (all through `say`, so
+  prefixed `workflow-land: ` on stderr):
+  - landing, 0: `LANDED <branch> at <short sha>` (the tested commit; for "already in main", the branch head);
+  - `--check`, 0: `CHECK PASSED <short sha>` (also for "nothing to check: in main");
+  - landing or argument errors, non-zero: `NOT LANDED <branch> (exit N): <reason>`, without `<branch>` when none
+    was parsed;
+  - `--check`, non-zero: `CHECK FAILED (exit N): <reason>` (not "NOT LANDED", since nothing was to land, and not
+    "CHECK NOT PASSED", which a grep for PASSED would match);
+  - `on_exit` with `finished` unset (an unexpected error): the non-zero form with reason
+    `stopped by an unexpected error`. `--help` prints no verdict.
+- The wait runs before `take_landing_lock`, so a 5-minute wait doesn't hold up other landings in the repo; `land()`
+  keeps its immediate occupant check under the lock. It waits only when `occupant` says `agent <id> is still
+  working`; anything else (background work, a process, a lock without an agent) is left for `land()` to refuse at
+  once. It polls every `WORKFLOW_LAND_POLL_SECONDS` (default 5; tests use 0.1) up to `WORKFLOW_LAND_WAIT_SECONDS`
+  (default 300, a whole number, 0 = no wait), with the sleep run as a background job and `wait`ed, so a signal ends
+  it at once and gives 143/130. Record step `waiting for the agent`. Lines: on start `<reason>; waiting up to Ns
+  for it to end its turn`; on stop `agent <id> ended after Ns` or `stopped waiting after Ns: <new reason>`; on time
+  out the verdict `… (exit 4): agent <id> is still working after waiting Ns`.
+- `--no-wait <branch>` (only before a branch; with `--check` it is a usage error) skips the wait.
+
+1. **land.sh: the verdict line.** Files: `workflow/tools/land.sh`, `workflow/tools/land-test.sh`. `finish`/`on_exit`
+   as above; `--help` text gains a paragraph on the last line and its forms. Tests: a helper `verdict <regex>`
+   checking the last line of `land.err`, used at exits 0 (first landing, `--check` pass), 2, 3, 4, 5, 6, 143; one
+   landing and one refusal run as `"$land" one 2>&1 | tail -n 1` matching the verdict. Check: `workflow-lock
+   --build nix build --no-link -L .#claude-workflow` (shellcheck and all tool tests) passes.
+2. **land.sh: wait for a working agent.** Same files. As above, plus `--help`: usage line for `--no-wait`, the
+   wait and its variable described, exit 4's row updated. `land-test.sh` exports `WORKFLOW_LAND_WAIT_SECONDS=0`
+   and `WORKFLOW_LAND_POLL_SECONDS=0.1` at the top so the existing refusals stay immediate. New cases: an agent
+   that ends during the wait lands (`start`, wait for the "waiting up to" line, `says_text`, `ends land 0`, says
+   "ended after"); one that doesn't (wait 1 s: exit 4, says "after waiting 1s", took ≥ 1 s); `--no-wait` with wait
+   30 refuses at once with no "waiting up to" line; an agent waiting on background work and a process in the
+   worktree, wait 30, refuse at once without waiting; SIGTERM during the wait gives 143 with a NOT LANDED verdict
+   and no record left; `--no-wait --check` is exit 2. Check: as step 1.
+3. **Real use and the log line** (me). Clone this repo into a scratch directory, land a notes-only branch from a
+   worktree there with the branch's `land.sh` (scratch `XDG_STATE_HOME`), piped through `| tail -1`; record it in
+   Findings; one log line in `plans/land.md`. Check: the clone's main moved to the branch and the last line is the
+   verdict.
+
+Who builds: steps 1 and 2 write code and tests, so a `coder` builds them, resumed for step 2; step 3 is a run and
+notes, so it stays with me.
 
 ## Findings
 
