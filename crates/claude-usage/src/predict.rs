@@ -291,6 +291,28 @@ impl Usage {
         self.before(to) - self.before(from)
     }
 
+    /// The unweighted demand in `[from, to)`: usage in a promotion's span divided by its factor.
+    fn demand_between_s(&self, from: i64, to: i64) -> f64 {
+        if !promo::overlaps(from, to) {
+            return self.between_s(from, to);
+        }
+        let mut edges: Vec<i64> = promo::PROMOTIONS
+            .iter()
+            .flat_map(|p| [p.start, p.end])
+            .filter(|&e| e > from && e < to)
+            .collect();
+        edges.sort_unstable();
+        edges.dedup();
+        let mut total = 0.0;
+        let mut piece_from = from;
+        for piece_to in edges.into_iter().chain([to]) {
+            let factor = promo::factor_at(ts(piece_from));
+            total += self.between_s(piece_from, piece_to) / factor;
+            piece_from = piece_to;
+        }
+        total
+    }
+
     fn before(&self, t: i64) -> f64 {
         let i = self.minutes.partition_point(|&m| m < t);
         if i == 0 { 0.0 } else { self.cum[i - 1] }
@@ -901,7 +923,7 @@ impl Profile {
             let weight = 0.5f64.powf((k - 1) as f64 / params.profile_half_life);
             for (h, sum) in sums.iter_mut().enumerate() {
                 let from = start + h as i64 * HOUR;
-                *sum += weight * scale * usage.between_s(from, (from + HOUR).min(end));
+                *sum += weight * scale * usage.demand_between_s(from, (from + HOUR).min(end));
             }
             weight_total += weight;
             windows += 1;
@@ -1405,7 +1427,7 @@ fn weighted_sums(
         let next = ((t / HOUR + 1) * HOUR).min(to);
         let age = (to - (t + next) / 2) as f64;
         let weight = 0.5f64.powf(age / half_life);
-        actual += weight * scale * usage.between_s(start + t, start + next);
+        actual += weight * scale * usage.demand_between_s(start + t, start + next);
         expected += weight * profile.between(t, next);
         t = next;
     }
@@ -1445,7 +1467,11 @@ impl Pace {
                 .filter(|(p, _)| usable(p))
             {
                 Some((p, share)) => (p, Some(share)),
-                None => return Self::Linear(current.max(0.0) / (now - level_from).max(1) as f64),
+                None => {
+                    return Self::Linear(
+                        current.max(0.0) / promo::counted_seconds(level_from, now).max(1.0),
+                    );
+                }
             }
         };
         let total = profile.total();
@@ -1582,7 +1608,11 @@ fn project(
             }
             _ => &full,
         };
-        level += pace.between(t, next);
+        let mut step = pace.between(t, next);
+        if promo::overlaps(start + t, start + next) {
+            step *= promo::counted_seconds(start + t, start + next) / (next - t) as f64;
+        }
+        level += step;
         path.push((start + next, level));
         t = next;
     }
@@ -1595,6 +1625,25 @@ fn project(
 
 /// `current` at `now` went on at its average rate since `from`.
 fn linear(current: f64, from: i64, end: i64, now: i64) -> Core {
+    if promo::overlaps(from, end) {
+        let rate = current / promo::counted_seconds(from, now).max(1.0);
+        let at = |t: i64| current + rate * promo::counted_seconds(now, t);
+        let mut edges: Vec<i64> = promo::PROMOTIONS
+            .iter()
+            .flat_map(|p| [p.start, p.end])
+            .filter(|&e| e > now && e < end)
+            .collect();
+        edges.sort_unstable();
+        edges.dedup();
+        let mut path = vec![(now, current)];
+        path.extend(edges.into_iter().map(|e| (e, at(e))));
+        path.push((end, at(end)));
+        return Core {
+            expected: at(end),
+            path,
+            method: Method::Linear,
+        };
+    }
     let elapsed = (now - from).max(1) as f64;
     let rate = current / elapsed;
     let expected = current + rate * (end - now) as f64;
