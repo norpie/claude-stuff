@@ -4,7 +4,7 @@ Role: worker. Branch: `worktree-checkin-holder` from `main`. Files it may touch:
 
 ## Where it stands
 
-Not started (2026-12-21 22:45).
+Steps written (22:42), building them with a coder.
 
 ## The symptom
 
@@ -28,7 +28,62 @@ The shared agent-ended function, `workflow-land` changes, the rule-file edits (t
 
 ## Steps
 
-<The worker writes these before any code.>
+What the lock state holds now (read from `workflow/tools/lock.sh`): in `$XDG_RUNTIME_DIR/workflow-locks/`, a
+holder record `<lock>.<pid>.holder` (lock is `machine.lock`, `machine.gate`, `need-<name>.lock|.gate|.first`) and a
+waiter record `<want>.<pid>.waiter` (want is `machine.lock` or `need-<name>.lock`, written once when the run first
+has to wait, so its mtime is when the wait began; removed when it gets the lock). Both hold 7 lines: pid, start
+ticks, repo, session, the wrapper's start time, options and command (`--build --need=gpu cmd ...`), the record's
+time. There is no `workflow-lock status` command; `show_holders` in lock.sh is the only reader, and checkin.sh
+already reads the holders the same way. The options line records the mode and `--need`s but not `--first` or
+`--limit`, so checkin can't tell a hold's limit or a `--first` hold without step 1.
+
+1. **lock.sh records `--first` and `--limit`** (file: `workflow/tools/lock.sh`). In the `describe_self` call, add
+   `${first:+--first}` and `${limit:+--limit=$limit}` after the mode, so a record reads e.g.
+   `--build --limit=30 cmd` or `--first --need=gpu cmd`. Nothing else changes. Check: `bash -n`, shellcheck, and
+   `workflow/tools/lock-test.sh` run against the worktree's lock.sh (as the package does) passes.
+2. **checkin.sh: a long wait names the holder** (files: `workflow/tools/checkin.sh`, `workflow/tools/checkin-test.sh`).
+   For each live waiter record (pid and ticks match, as for holders) whose mtime is 10 or more minutes ago, one line:
+   `lock: waited <W> min for <what>: <repo>, session "<s>", pid <p>: <command>; held by <repo>, session "<s>",
+   pid <p>, <H> min of its <L> min limit: <command>` with `; held by ...` repeated for each live holder of that
+   lock file (`<want>.*.holder`), `<what>` "the machine" for `machine.lock` and the name for `need-<name>.lock`,
+   and `<L> min limit` as `no limit` when the hold has none. The limit comes from the options: `--limit=N` gives
+   N, else `--first` none, else `--build` 20, else 60 (as lock.sh sets it). A holder that is itself waiting for
+   another lock gets `, itself waiting` after its pid. With no live holder record: `; holder not recorded`.
+   Commands cut to 160 characters as now. Tests in checkin-test.sh, using the existing `hold` helper and the
+   `sleep 600` holder (a second `sleep 600` as the waiter's pid): a waiter of 12 minutes on `machine.lock` with a
+   `--build` holder prints the line with both pids, `12 min` and `20 min limit`; with `--limit=30` in the holder's
+   options, `30 min limit`; a `--first` holder on `need-gpu.lock`, `no limit`; a waiter of 5 minutes prints no
+   such line. Check: the test script passes against the worktree's checkin.sh.
+3. **checkin.sh: a hung holder** (same files). For each live holder pid that holds the machine (a
+   `machine.lock.*.holder`) or has `--first` in its options, and is not itself waiting (`hold_waits`), sum utime,
+   stime, cutime and cstime (stat fields 14 to 17) over the pid's process tree (its children by ppid, as
+   `tree_of` in lock.sh). State lives in `$XDG_RUNTIME_DIR/workflow-checkin/cpu.<pid>.<ticks>`, one line
+   `<cpu ticks> <epoch seconds since that value was first seen>`: missing or different value, write the current
+   value with now; same value and seen 10 or more minutes ago, print
+   `lock: hung? pid <p> holds <what> and its processes have used no CPU for <M> min: <repo>, session "<s>":
+   <command>; stop it with kill <p>`. Remove state files whose pid and ticks no longer match a live process.
+   A plain `--need` hold (no machine, no `--first`) is never checked. Tests: an idle `--build` holder, its state
+   file rewritten to the current value 11 minutes ago, is flagged with its pid; the same with the state's value
+   changed (the tree used CPU) is not, and the state's time is reset; an idle `--need=gpu` holder with the same
+   old state is not flagged; a `--first --need=gpu` holder is. Check: test script passes; shellcheck clean.
+4. **The compaction hook** (file: new `claude-config/hooks/after-compact.sh`, executable). Reads the hook input
+   JSON on stdin. Prints nothing when `.agent_id` is non-empty (Claude Code 2.1.337 puts `agent_id` and
+   `agent_type` in a hook's input inside a subagent), when `.cwd` is under a `/.claude/worktrees/` directory, or
+   when the repo at `.cwd` (`git -C "$cwd" rev-parse --show-toplevel`) has no `AGENTS.md` or `CLAUDE.md` that
+   mentions `workflow/RULES.md`. Otherwise prints `{"hookSpecificOutput":{"hookEventName":"SessionStart",
+   "additionalContext":"..."}}` with at most 12 lines: check-ins here run `workflow-checkin` first, every time,
+   acting on each line; commit age and a quiet transcript are not a heartbeat; `CronList` now, and with agents
+   running and no check-in, create it (`*/15 * * * *`, prompt `Check-in: check on the running agents per
+   ~/.claude/workflow/LEAD.md.`); then the notices since the last turn (a coder's finish notice goes to its
+   worker unless the worker's branch has its commits; an agent's notice saying it waits on its coder means it is
+   stalled), `review list`, no words to the user with nothing to act on; one timer, deleted once no agents run;
+   re-read LEAD.md's Check-ins section when unsure. Check: `bash -n`, shellcheck, and runs with a lead's input
+   (prints the JSON, `jq` parses it, under 12 lines of context), a subagent's (`agent_id` set: nothing), and a
+   worktree cwd (nothing).
+5. **Live run and check** (no code). Run the worktree's checkin.sh from the main checkout against the live
+   machine and put the output in Findings; commit the notes; `workflow-land --check`.
+
+Steps 1 to 4 write code and go to one `coder`, resumed step by step; step 5 is runs and notes and stays with me.
 
 ## Findings
 
