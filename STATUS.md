@@ -11,6 +11,8 @@
 
 - `usage` promotion spans landed (35efb81): the holiday half-rate span to 2027-01-04 00:00Z is in the predictor; needs the daemon rebuilt and restarted (`briefs/done/usage-promo.md`).
 
+- Workflow automation from the 12-15 to 12-21 reflection (22:50): `land-wait`, `bash-hook` (warn mode, stats), `checkin-holder` workers; then shorten the rules they replace (`briefs/land-wait.md`, `briefs/bash-hook.md`, `briefs/checkin-holder.md`).
+
 ## Next
 
 - `midturn` landed (31b1de5, mod 0.15.0): hub prompts reach a running turn. Left open: `history.rs` `row_from_line` skips the folded prompt's attachment row, and a typed prompt shows twice in the hub (`briefs/done/midturn-prompts.md`).
