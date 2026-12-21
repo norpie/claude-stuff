@@ -4,7 +4,8 @@ Role: worker. Branch: `worktree-checkin-holder` from `main`. Files it may touch:
 
 ## Where it stands
 
-Steps written (22:42), building them with a coder.
+Done (22:47): all steps built and tested, live run clean; see Findings. The lead registers the hook (block in
+Findings) and shortens LEAD.md's "Check-ins".
 
 ## The symptom
 
@@ -87,4 +88,38 @@ Steps 1 to 4 write code and go to one `coder`, resumed step by step; step 5 is r
 
 ## Findings
 
-<The worker fills this in.>
+All five steps are built (22:47). Commits on `worktree-checkin-holder`: d6c63bb (lock.sh records `--first` and
+`--limit=N`), 4129fee and e11c8b1 (the waiter line, the limit read only from the leading options), 0e76de6 (hung
+holder), 283c030 (header), 30c6adf (the hook).
+
+- **Long wait** (good answer 1): `lock: waited 12 min for the machine: <repo>, session "<s>", pid <p>: <cmd>; held
+  by <repo>, session "<s>", pid <p>[, itself waiting], held <H> min, limit 20 min: <cmd>`, one `; held by` per live
+  holder of the lock the waiter wants, `no limit` for a `--first` hold, `; holder not recorded` with none. Read the
+  way lock.sh's `show_holders` does (there is no `workflow-lock status` command). The limit is read from the
+  record's leading options, which is why lock.sh now writes `--first` and `--limit=N` into them; older records
+  (runs started before this lands) show the mode's default limit.
+- **Hung holder** (2): holds of the machine (`--build`, `--quiet`) and `--first` holds are checked, plain `--need`
+  holds not. I counted `--quiet` in, since it is a machine hold too and idle is no more normal there than in a
+  build. The tree's utime+stime+cutime+cstime is kept in `$XDG_RUNTIME_DIR/workflow-checkin/cpu.<pid>.<ticks>`
+  with the time first seen at that value; the same value 10 minutes later prints `lock: hung? pid <p> holds <what>
+  and its processes have used no CPU for <M> min: ...; stop it with kill <p>`. So a hang shows at the first
+  check-in 10 minutes after one that saw the run, at most two check-ins in. State of ended runs is removed.
+- **Hook** (3): `claude-config/hooks/after-compact.sh` prints 10 lines of context. Lead or not: Claude Code 2.1.337
+  puts `agent_id` (and `agent_type`) in a hook's input inside a subagent (found in the binary as
+  `agent_id:…,agent_type:…` in the hook input builder), so a non-empty `agent_id` means a subagent; a cwd under
+  `/.claude/worktrees/` or a repo whose AGENTS.md/CLAUDE.md doesn't name `workflow/RULES.md` also prints nothing.
+  Runs: the main checkout's input prints the JSON (`jq` parses it); with `agent_id` set, and with a worktree cwd,
+  nothing. The block for the lead to add under `hooks` in `claude-config/settings.json`:
+
+  ```json
+  "SessionStart": [
+    { "matcher": "compact", "hooks": [ { "type": "command", "command": "\"$HOME\"/.claude/hooks/after-compact.sh" } ] }
+  ]
+  ```
+- **Tests** (4): `checkin-test.sh` has 7 new cases for the wait line and 8 for the hung holder, all passing
+  against the worktree's checkin.sh; `lock-test.sh` passes with the lock.sh change; shellcheck is clean on all four
+  scripts (`nix shell nixpkgs#shellcheck`; shellcheck isn't in `nix develop`).
+- **Live runs** (5), from the main checkout, the worktree's checkin.sh: at 22:47 two coexist `--build` cargo test
+  holds were live; the run printed only housekeeping lines (the existing check), no lock line, and wrote
+  `cpu.2846192.8522330` (26800 ticks) and `cpu.2875416.8526284` (12829). The next run, after both builds ended,
+  printed no lock lines and had removed both state files.
