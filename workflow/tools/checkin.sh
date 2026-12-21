@@ -7,9 +7,10 @@
 # day that may be stuck (working with no transcript write for 20 minutes), waiting on their own background work
 # past 45 minutes, or stopped 10 minutes with their branch not in main; `workflow-lock` holds, in any repo, past
 # 10 minutes (15 for `--build`), runs waiting for a lock 10 minutes or more, and machine or `--first` holds whose
-# processes have used no CPU for 10 minutes (its CPU readings are kept in $XDG_RUNTIME_DIR/workflow-checkin); and, only when something can be cleared, which worktrees and `worktree-*` branches
-# are already in main. Branches named in .claude/parked-branches.txt (one per line, `#` comments) are skipped. It
-# only reports.
+# processes have used no CPU for 10 minutes (its CPU readings are kept in $XDG_RUNTIME_DIR/workflow-checkin); and,
+# only when something can be cleared, which worktrees and `worktree-*` branches are already in main. Branches named
+# in .claude/parked-branches.txt (one per line, `#` comments) are skipped. It only reports; the one file it writes
+# is that CPU state.
 set -euo pipefail
 main=$(dirname -- "$(git rev-parse --path-format=absolute --git-common-dir)")
 out=()
