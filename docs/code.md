@@ -24,6 +24,9 @@
     `limit_scale` and its `cache_read_weight` beside the list-price `scale` that older readers use.
     `Elsewhere` (the usage the logs don't explain, per reading), `Elsewhere::rises` (each increase with the
     span `added_to` spreads it over), `elsewhere_series`; `limits::LimitForecast.elsewhere`.
+    `predict/promo.rs`: `PROMOTIONS`, the spans in which usage counts at a fraction toward the limits (add the next
+    one there); `Weights::weigh_at` applies the factor by minute, the profile and intensity use unweighted demand
+    (`Usage::demand_between_s`), and `project` applies each step's factor.
     `Projection.current` is an estimate with a fraction: the API rounds up to whole percents (`shown_range`,
     `backtest::shown_percent`), and `level_at_last` places the last reading inside its percent by the usage since the last step.
   - `src/view.rs`: the usage window's data (`View`): hourly usage per model as percent of `weekly_all`,

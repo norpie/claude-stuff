@@ -9,6 +9,8 @@
 - `workflow-watch` (a worker's watch on its coder) landed (4f86cda) after a true alarm on a hearth worker; needs your switch (review item `deploy`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked; 40–42 landed, 41 and 42 not deployed (`plans/polish.md`).
 
+- `usage` promotion spans landed (35efb81): the holiday half-rate span to 2027-01-04 00:00Z is in the predictor; needs the daemon rebuilt and restarted (`briefs/done/usage-promo.md`).
+
 ## Next
 
 - `midturn` landed (31b1de5, mod 0.15.0): hub prompts reach a running turn. Left open: `history.rs` `row_from_line` skips the folded prompt's attachment row, and a typed prompt shows twice in the hub (`briefs/done/midturn-prompts.md`).
