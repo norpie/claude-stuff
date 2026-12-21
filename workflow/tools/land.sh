@@ -29,6 +29,12 @@ Exit codes:
 main changes only with exit code 0. A rebase whose check didn't pass is undone, so the branch is as it was. When
 the check passed and the landing stopped later (3 or 7), the branch stays rebased, and the next try uses that pass.
 
+The last line printed, on stderr, is a verdict, so `workflow-land x | tail -n 1` shows how it went:
+  workflow-land: LANDED <branch> at <sha>              exit 0
+  workflow-land: CHECK PASSED <sha>                    exit 0 with --check
+  workflow-land: NOT LANDED <branch> (exit N): <why>   any other exit, a signal included
+  workflow-land: CHECK FAILED (exit N): <why>          any other exit with --check
+
 Logs and records are under ${XDG_STATE_HOME:-~/.local/state}/workflow-land/ for 30 days.
 EOF
 }
@@ -36,11 +42,22 @@ EOF
 say() { echo "workflow-land: $*" >&2; }
 
 command_line=$(printf '%q ' workflow-land "$@")
-log='' finished='' record='' record_head=''
-finish() { # <status> <result>
+log='' finished='' record='' record_head='' mode='' branch=''
+# The last line of stderr: how it went, in a form a grep or `tail -n 1` finds.
+verdict() { # <status> <reason> [commit]
+    if [[ $1 == 0 ]]; then
+        if [[ $mode == check ]]; then say "CHECK PASSED $(short "$3")"; else say "LANDED $branch at $(short "$3")"; fi
+    elif [[ $mode == check ]]; then
+        say "CHECK FAILED (exit $1): $2"
+    else
+        say "NOT LANDED${branch:+ $branch} (exit $1): $2"
+    fi
+}
+finish() { # <status> <result> [commit, for exit 0]
     finished=1
-    say "$2"
+    [[ $1 != 0 ]] || say "$2"
     [[ -z $log ]] || echo "log: $log" >&2
+    verdict "$1" "$2" "${3-}"
     exit "$1"
 }
 
@@ -59,7 +76,10 @@ on_signal() {
 on_exit() {
     local status=$?
     [[ -z $record ]] || rm -f -- "$record"
-    [[ -n $finished ]] || say "stopped by an unexpected error (exit $status)"
+    if [[ -z $finished ]]; then
+        say "stopped by an unexpected error (exit $status)"
+        verdict "$status" "stopped by an unexpected error"
+    fi
 }
 trap on_exit EXIT
 trap 'on_signal TERM' TERM
@@ -186,7 +206,7 @@ check_here() {
     commit=$(git rev-parse HEAD)
     name=$(git symbolic-ref -q --short HEAD) || name=detached
     if git merge-base --is-ancestor "$commit" main; then
-        finish 0 "nothing to check: $(short "$commit") is in main"
+        finish 0 "nothing to check: $(short "$commit") is in main" "$commit"
     fi
     good=$(known_good "$commit")
     run_check "$worktree" "$commit" "$good" "$name" || {
@@ -197,7 +217,7 @@ check_here() {
         finish 3 "the worktree changed during the check, so the pass isn't recorded"
     fi
     record_pass "$commit"
-    finish 0 "$(short "$commit") passed"
+    finish 0 "$(short "$commit") passed" "$commit"
 }
 
 find_worktree() { # <branch>; sets worktree, lock_reason and locked
@@ -371,7 +391,7 @@ land() {
     before=$(git -C "$worktree" rev-parse HEAD)
     if git -C "$main" merge-base --is-ancestor "$before" main; then
         clean_up "$before"
-        finish 0 "nothing to land: $branch is in main already"
+        finish 0 "nothing to land: $branch is in main already" "$before"
     fi
 
     for attempt in 1 2; do
@@ -430,11 +450,10 @@ land() {
     done
 
     clean_up "$tested"
-    finish 0 "landed $branch: main is at $(short "$tested"), from $(short "$base")"
+    finish 0 "landed $branch: main is at $(short "$tested"), from $(short "$base")" "$tested"
 }
 
 setsid_bin=$(command -v setsid) env_bin=$(command -v env)
-mode='' branch=''
 case $#:${1-} in
     1:--help | 1:-h)
         usage

@@ -102,6 +102,11 @@ refused() { # <status> <what it says> <args...>: nothing may have changed
     [[ $(at one) == "$one" && $(git -C "$wt" rev-parse HEAD) == "$one" ]] || fail "the branch moved"
     [[ $(git -C "$wt" symbolic-ref HEAD) == refs/heads/one ]] || fail "the worktree isn't on its branch"
 }
+verdict() { # <regex>: the last line of the output is the verdict
+    local last
+    last=$(tail -n 1 "$tmp/${2-land}.err")
+    [[ $last =~ ^workflow-land:\ $1$ ]] || fail "the last line isn't a verdict matching '$1': $last"
+}
 landed() { # <branch>
     [[ ! -e $repo/.claude/worktrees/$1 ]] || fail "the worktree of $1 is still there"
     ! at "refs/heads/$1" >"$tmp/at.out" 2>&1 || fail "the branch $1 is still there"
@@ -166,6 +171,7 @@ change "$repo" notes
 exits 0 one
 says 'landed one'
 says '^log: /'
+verdict 'LANDED one at [0-9a-f]{9}'
 landed one
 [[ -z $(git rev-list --merges main) && $(git rev-list --count main) == 3 ]] || fail "the history isn't linear"
 [[ -s $(sed -n 's/^log: //p' "$tmp/land.err") ]] || fail "no log"
@@ -181,12 +187,16 @@ exits 2 ''
 exits 2 main
 exits 0 --help
 refused 2 'no branch two' two
+verdict 'NOT LANDED two \(exit 2\): no branch two'
+exits 2 --nope
+verdict 'NOT LANDED \(exit 2\): unknown option .*'
 git branch two
 refused 2 'no worktree' two
 ok "refusals: usage, a missing branch, a branch without a worktree"
 
 echo x >"$wt/new"
 refused 3 'uncommitted or untracked' one
+verdict 'NOT LANDED one \(exit 3\): uncommitted.*'
 rm "$wt/new"
 echo x >>"$wt/shared"
 refused 3 'uncommitted or untracked' one
@@ -208,6 +218,7 @@ sleeper=$!
 in_target() { [[ $(readlink "/proc/$sleeper/cwd") == "$wt/target" ]]; }
 eventually "the process is in the worktree" in_target
 refused 4 "process $sleeper " one
+verdict "NOT LANDED one \\(exit 4\\): process $sleeper .*"
 kill "$sleeper"
 wait "$sleeper" 2>/dev/null || true
 ok "refusals: a lock that names no agent, and a process in the worktree"
@@ -320,6 +331,7 @@ new_repo
 change "$repo" shared ours
 change "$wt" shared theirs
 refused 5 'conflicts with main in: shared' one
+verdict 'NOT LANDED one \(exit 5\): one conflicts.*'
 [[ -z $(git -C "$wt" status --porcelain) ]] || fail "the conflict left something behind"
 [[ $(checks) == 0 ]] || fail "the check ran on a conflict"
 ok "a conflict is undone"
@@ -328,6 +340,7 @@ new_repo
 change "$wt" broken
 change "$repo" notes
 refused 6 'it is broken' one
+verdict 'NOT LANDED one \(exit 6\): scripts/check failed.*'
 says '== second'
 ! grep -q 'fine' "$tmp/land.err" || fail "it prints more than the failing part"
 says '^log: /'
@@ -410,6 +423,7 @@ ok "a second landing waits for the first, and can be stopped while it waits"
 new_repo
 (cd "$wt" && exits 0 --check)
 says 'passed'
+verdict 'CHECK PASSED [0-9a-f]{9}'
 pass=$(at one)
 [[ $(<"$tmp/checks") == "$(at main) $pass" ]] || fail "--check doesn't start from the merge base"
 (cd "$wt/scripts" && exits 0 --check)
@@ -451,6 +465,7 @@ ok "--check builds on the branch's own earlier pass"
 new_repo
 echo x >"$wt/new"
 (cd "$wt" && refused 3 'commit them first' --check)
+verdict 'CHECK FAILED \(exit 3\): uncommitted.*'
 rm "$wt/new"
 change "$wt" broken
 (cd "$wt" && refused 6 'it is broken' --check)
@@ -486,6 +501,7 @@ for signal in TERM:143 INT:130; do
     kill -s "${signal%:*}" "${pid[land]}"
     ends land "${signal#*:}"
     says 'main is untouched'
+    verdict "NOT LANDED one \\(exit ${signal#*:}\\): stopped.*" land
     gone "$check_pid" || fail "the check still runs"
     no_record || fail "a stopped landing left its record"
     [[ $(at main) == "$main" && $(at one) == "$one" ]] || fail "a branch moved"
@@ -562,6 +578,15 @@ exits 0 two
 landed two
 [[ ! -e $tmp/daemons ]] || fail "a branch already in main was checked again"
 ok "a process the check leaves keeps the worktree but not the lock, and a rerun cleans up"
+
+new_repo
+out=$("$land" one 2>&1 | tail -n 1)
+[[ $out =~ ^workflow-land:\ LANDED\ one\ at\  ]] || fail "tail -n 1 doesn't show the verdict of a landing: $out"
+new_repo
+echo x >"$wt/new"
+out=$("$land" one 2>&1 | tail -n 1) || true
+[[ $out =~ ^workflow-land:\ NOT\ LANDED\ one\ \(exit\ 3\) ]] || fail "tail -n 1 doesn't show the verdict of a refusal: $out"
+ok "the verdict is the last line, also through tail"
 
 [[ -z $(find "$tmp/state" -name '.*' -type f) ]] || fail "temporary records left"
 cd "$tmp"
