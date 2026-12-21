@@ -4,7 +4,8 @@ Role: worker. Branch: `worktree-bash-hook` from `main`. Files it may touch: new 
 
 ## Where it stands
 
-Steps written (22:44); building step 1 next. Branch `worktree-bash-hook`.
+Built and used for real (22:55), branch `worktree-bash-hook`: steps 1 to 4 done. Left for the lead: register the
+hook (block under Findings) after landing.
 
 ## The symptom
 
@@ -151,3 +152,27 @@ runs and finding causes, so it stays with me.
   `.claude-wrapped` of `/nix/store/x631mw787z4gfqdfrvb12c1lizc63zq6-claude-code-patched-2.1.337` near byte
   351734500. So a warning is `additionalContext` with no decision, which leaves the permission flow alone.
   Step 4 confirms it reaches the model.
+- **Steps 1 to 3** (coder, 22:46 to 22:53): `2d422d6` hook and test, `5567a98` correction 1a, `91fff6e` stats,
+  `21fefe2` packaging. Beyond the spec: `commit-paths` strips `$(…)` groups before cutting at `;&|` (a nested or
+  unbalanced `$(…)` in a message can still leave residue); file-level shellcheck directives don't apply under
+  `writeShellApplication` (its `set -euo pipefail` comes first), so the SC2016 disable sits above `msg=(`. Stats
+  format: `<rule>: <n>, <r> repeated, mode <m>` and a `last:` line per rule, then `by <key>:` rows. The
+  package build runs `bash-hook-test.sh` (31 `ok:` lines, including the no-`jq` case).
+- **Real run** (22:54, step 4): scratch `--settings` with the built hook, `claude -p --model haiku` in a scratch
+  dir with its own `XDG_STATE_HOME`. Asked to run `pgrep -f bh-real-nothing-matches-this ; echo done`: the
+  model quoted back `PreToolUse:Bash hook additional context: workflow-bash-hook [pgrep-f]: … (warning only;
+  logged)`, the command ran (and returned four PIDs, its own shells, the very fault the rule names), and the
+  log got `{"time":"2026-12-21T21:54:45Z","rule":"pgrep-f","mode":"warn","session":"60ef9495-…","agent_id":null,
+  "agent_type":null,"cwd":"/tmp/bh-real.WkEd/work","repo":"work","command":"pgrep -f … ; echo done"}`. With
+  `WORKFLOW_HOOK_MODES` holding `pgrep-f = "deny"`, the tool result was `is_error: true`, `PreToolUse:Bash hook
+  error: workflow-bash-hook [pgrep-f]: …` and the line logged `"mode":"deny"`; `workflow-hook-stats` gave
+  `pgrep-f: 2, 0 repeated, mode deny`. A command with no match takes about 11 ms. `agent_id` and `agent_type`
+  are field names in the 2.1.337 binary; no subagent run was made, so those fields were seen only in tests.
+- **For the lead, after landing** (`claude-config/settings.json`, beside any existing `PreToolUse` entries):
+  ```json
+  "PreToolUse": [
+    { "matcher": "Bash", "hooks": [ { "type": "command", "command": "workflow-bash-hook" } ] }
+  ]
+  ```
+  To switch a rule to deny, add `<id> = "deny"` to `~/.claude/workflow/hook-modes.toml` (the file doesn't
+  exist yet; every rule is `warn` without it).
