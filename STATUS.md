@@ -11,7 +11,7 @@
 
 - `usage` promotion spans landed (35efb81): the holiday half-rate span to 2027-01-04 00:00Z is in the predictor; needs the daemon rebuilt and restarted (`briefs/done/usage-promo.md`).
 
-- Workflow automation from the 12-15 to 12-21 reflection (22:50): `land-wait`, `bash-hook` (warn mode, stats), `checkin-holder` workers; then shorten the rules they replace (`briefs/land-wait.md`, `briefs/bash-hook.md`, `briefs/checkin-holder.md`).
+- Workflow automation from the 12-15 to 12-21 reflection (23:05): `land-wait`, `bash-hook` (warn mode), `checkin-holder` landed (`briefs/done/`); waits on the user: nix rebuild, hook registration in `settings.json`, then shorten the rules they replace.
 
 ## Next
 
