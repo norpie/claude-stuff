@@ -4,7 +4,7 @@ Role: worker. Branch: `worktree-usage-promo` from `main`. Files it may touch: `c
 
 ## Where it stands
 
-Started 21:30 on 2026-12-21. Nothing built yet.
+Started 21:30 on 2026-12-21. Steps written (21:33); step 1 with a coder.
 
 ## The symptom
 
@@ -27,7 +27,55 @@ The one-time limit reset the promotion grants (it is a normal reset, handled by 
 
 ## Steps
 
-<The worker writes these before any code.>
+Written 21:33. Branch `worktree-usage-promo`, built in the worktree `.claude/worktrees/agent-a7a5ab90ccff5d464`.
+
+The model: a limit's percent is `scale × counted`, where `counted` is a token's weight times the
+promotion factor at its minute. The user's demand is the unweighted weight (`counted / factor`). The
+calibration, the current level, the resets' given-back usage, the pace from usage and `spend.rs` work in
+counted units, since they turn usage into percent now. The profile and the intensity measure demand,
+like a reset (`plans/usage.md`, 2026-11-30 23:30: a reset returns percent, not demand), and the
+projection turns each future step's expected demand into percent with that step's mean factor, so a
+window running into or out of a span is projected at the rate each part of it counts at.
+
+1. **The span list and counted weights.** New `src/predict/promo.rs`: `pub struct Promotion { start: i64, end:
+   i64, factor: f64 }` (Unix seconds, the RFC 3339 times beside them in the entry's comment), `pub const PROMOTIONS: &[Promotion]` with the holiday one (2026-12-21
+   19:00Z to 2027-01-04 00:00Z, 0.5, the page's URL in a comment), `pub fn factor_at(t: Timestamp) -> f64`
+   (1.0 outside every span), `pub fn counted_seconds(from: i64, to: i64) -> f64` (the integral of the factor
+   over `[from, to)`; exactly `(to - from) as f64` when no span overlaps), and `pub fn overlaps(from, to) ->
+   bool`. `Weights::weigh_at(model, counts, minute: Timestamp)` = `weigh × factor_at(minute)`; `weigh` keeps
+   its meaning (full-rate units). Use `weigh_at` in `Usage::from_buckets`, `limits.rs` `given_back` and
+   `moved_demand` (both the rest's and the substitute's points), `spend::Rates::spend`, `mcp.rs`
+   `Pricing::models` (the `percent` only: weigh each bucket with its minute; `list_usd` and the sort key
+   stay full-rate), `view.rs`'s `value` when it is percent (the `usd` branch stays list price).
+   `list_price_scale` stays on `weigh` for both sides (percent per list dollar at full rate). Files:
+   `src/predict.rs`, `src/predict/promo.rs`, `src/predict/limits.rs`, `src/spend.rs`, `src/mcp.rs`,
+   `src/view.rs`. Check: lint, and the whole test suite passes unchanged.
+2. **Demand in the profile and intensity, factors in the projection.** In `src/predict.rs`:
+   `Usage::demand_between_s(from, to)`: `between_s` when no span overlaps, else the sum over the pieces of
+   `[from, to)` cut at span edges of `between_s(piece) / factor`. `Profile::build` and `weighted_sums`
+   (the `actual` side) use it. In `project`, each step's `pace.between(t, next)` is multiplied by
+   `counted_seconds(start+t, start+next) / (next - t)`. `Pace::Linear`'s rate (in `Pace::measured`) is
+   `current / counted_seconds(level_from, now)` (keeping the `.max(1)` floor), and `linear()` likewise:
+   rate = `current / counted_seconds(from, now)` (floored at 1), expected = `current + rate ×
+   counted_seconds(now, end)`, with a path point at each span edge inside `(now, end)`. `residual_spread`
+   needs no change (its current and actual are counted percent, the projection is now factor-aware).
+   Without an overlapping span every number must be bit-identical to before. Files: `src/predict.rs`.
+   Check: lint, whole suite passes unchanged.
+3. **Tests.** New `tests/predict_promo.rs`: `factor_at` and `counted_seconds` at and across the edges;
+   `weigh_at` in and out of the span; a synthetic series (steady hourly use, readings at a true scale with
+   the half rate applied in the span) whose window straddles 2026-12-21 19:00Z: the calibrated scale equals
+   the true one (and the same series without the half rate in the readings, fitted with no span, gives the
+   same scale); a window wholly inside the span (e.g. ending 2026-12-29) whose projected rise from now to
+   reset is about half (0.45–0.55) of the same token pattern four weeks earlier; a window running out of
+   the span (ending 2027-01-06) projects the part after 01-04 00:00Z at full rate. In `tests/spend.rs`, a
+   case with buckets inside the span counting half. Files: `tests/predict_promo.rs`, `tests/spend.rs`.
+   Check: lint, suite passes.
+4. **The check on the real database** (me): a copy of `$XDG_STATE_HOME/claude-usage/usage.db`, run
+   `examples/forecast_db` at 2026-12-21T20:28Z on `main`'s code and on the branch; the two `weekly_all`
+   numbers into Findings, and a log line in `plans/usage.md`. Check: both numbers recorded.
+5. `workflow-land --check`, report.
+
+Who builds: steps 1–3 go to a `coder` (code to a written spec); step 4 is runs and stays with me.
 
 ## Findings
 
