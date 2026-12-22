@@ -6,7 +6,7 @@ description: >-
   had to be taken back. Give it a brief file with the symptom, the evidence, what was ruled out and how, and
   what a good answer looks like. If it comes back without an answer, start it again on the same brief with
   `model: fable` and `effort: high`.
-model: opus
+model: claude-opus-5-6
 autoCompactWindow: 350000
 effort: xhigh
 isolation: worktree

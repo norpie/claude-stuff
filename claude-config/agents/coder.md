@@ -5,7 +5,7 @@ description: >-
   resumed with each next one, in one worktree and one build), or a well-specified change from the lead (a test
   to a given spec, a mechanical change across files, notes from a finished investigation, a diff checked
   against a list, a measurement series run as written).
-model: sonnet
+model: claude-sonnet-5-6
 autoCompactWindow: 350000
 effort: medium
 isolation: worktree

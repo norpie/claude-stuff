@@ -3,7 +3,7 @@ name: worker
 description: >-
   Implements a planned piece of this repo (a milestone stage, a tool, a subsystem) with its tests, in its own
   worktree, from a brief file. Use for work that takes hours and can proceed without the lead.
-model: opus
+model: claude-opus-5-6
 autoCompactWindow: 350000
 effort: medium
 isolation: worktree

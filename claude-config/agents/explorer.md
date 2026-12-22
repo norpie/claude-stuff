@@ -5,7 +5,7 @@ description: >-
   something works, reviews that list faults, research on the web, sorting or marking items in bulk against
   given criteria. Use instead of a worker or the built-in general-purpose and Explore agents when the
   deliverable is findings, not code. For a plain lookup, use `reader`.
-model: sonnet
+model: claude-sonnet-5-6
 autoCompactWindow: 350000
 effort: high
 isolation: worktree
