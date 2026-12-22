@@ -303,10 +303,12 @@ session, the notices, the review queue and similar flows open as modals or panes
 instead of full screens, with a consistent look throughout. Starts with a design study the user looks at before
 anything is built.
 
-- State: active (12-13)
+- State: closed (2026-12-22)
 - Needs: `parity`
 - Optional: `lockview` (its view is designed into the new layout rather than retrofitted)
 - Exit: the user has worked through the reworked TUI for a day and calls it done.
+- Done: the TUI's colours, padding and borders in `style.rs`, flows as modals and panes over the board, one
+  frame for the full views, 21 views rendered and checked in `tests/look.rs`. The user used it and called it done (12-22).
 
 ## Later: to look into
 
