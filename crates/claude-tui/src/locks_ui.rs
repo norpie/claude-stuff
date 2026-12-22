@@ -100,7 +100,8 @@ pub fn command_text(command: &str) -> String {
     loop {
         let (word, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
         let after = after.trim_start();
-        if FLAGS.contains(&word) {
+        // lock.sh records `--need=<name>` and `--limit=<min>`.
+        if FLAGS.contains(&word) || word.starts_with("--need=") || word.starts_with("--limit=") {
             rest = after;
         } else if word == "--need" {
             rest = after
@@ -762,6 +763,10 @@ mod tests {
         assert_eq!(command_text("--build cargo test"), "cargo test");
         assert_eq!(command_text("--quiet --first cargo bench"), "cargo bench");
         assert_eq!(command_text("--need note20 adb devices"), "adb devices");
+        assert_eq!(
+            command_text("--build --limit=30 --need=db --need=gpu cargo test"),
+            "cargo test"
+        );
         assert_eq!(command_text("--load -- stress --cpu 4"), "stress --cpu 4");
         assert_eq!(command_text("cargo --build"), "cargo --build");
         assert_eq!(command_text("--build"), "");
