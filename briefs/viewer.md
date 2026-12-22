@@ -7,7 +7,7 @@ Role: worker. Branch: `worktree-viewer` from `main`. Files it may touch: a new `
 
 ## Where it stands
 
-Not started.
+Steps written (20:01); step 1 with a coder.
 
 ## The deliverable
 
@@ -36,6 +36,45 @@ a tap at fit closes it. Screenshots in `briefs/viewer-shots/`. `docs/code.md` up
 
 ## Steps
 
-<Written by the worker before any code.>
+1. **The viewer** (`ui/viewer.js` new, `ui/index.html`, `ui/style.css`, `ui/transcript.js`).
+   - `viewer.js`: `const Viewer = (() => { ...; return { open }; })();`, loaded before `transcript.js` in
+     `index.html`. Uses `document.getElementById`, not the page's `$`/`h` helpers (it loads before them).
+     `open(url, { label } = {})` sets the image, label text (empty hides it), shows the element, resets to fit
+     once the image has loaded (`img.decode()` or `load`), and pushes `{ ...history.state, img: true }`.
+     `close()`: `history.back()` when `history.state.img`, else hide. `popstate` hides it.
+   - Markup: `<div class="img-view" id="img-view" hidden>` holding `<img class="iv-img" alt="" draggable="false">`
+     and a top bar `.iv-bar` with `.iv-label` (ellipsised), a save button `.iv-save` and a close button
+     `.iv-close` (inline SVGs, 40px targets, the bar over a dark gradient, `env(safe-area-inset-top)`).
+   - Geometry: the image is `position:absolute; left:0; top:0; transform-origin:0 0`, sized to its natural
+     size, transformed `translate(tx,ty) scale(fit*z)`; `fit` = min(vw/nw, vh/nh) (so small images
+     are scaled up to the screen too); `z` from 1 to 8. Clamp after every change: on each axis, if the
+     scaled size is under the viewport, centre it; else keep the image's edge at or past the viewport's.
+     Refit on `resize` while open.
+   - Gestures with pointer events on the element (`touch-action:none`, pointer capture): one pointer drags
+     (pans; at fit it's clamped to centre so does nothing); two pointers pinch, zoom by the ratio of their
+     distances anchored at their midpoint, with the midpoint's movement panning. Zoom at a point keeps the
+     image point under it fixed. A tap (pointer up within 10px and 300ms of down, one pointer, no pinch in
+     the gesture): a second tap within 300ms and 30px of the first is a double-tap: at z>1.01 back to fit,
+     else to z=2.5 at that point (animated with a 180ms transform transition, off during gestures). A single
+     tap waits 300ms for a second; then closes if z is at fit (z<1.01), else nothing. Taps on the bar's
+     buttons don't count (the bar stops propagation of pointerdown).
+   - Desktop: `wheel` (passive:false, preventDefault) zooms at the cursor by `exp(-deltaY*0.0015)` (with
+     `ctrlKey`, the trackpad pinch, `0.01`); mouse drag is the one-pointer pan; Escape closes.
+   - Save: a temporary `<a download="<label or image.png>" href=url>` clicked. If the device run shows it
+     doing nothing on Android, hide the button there (the app has no file or share path; one needs a Rust
+     command, outside this brief's files) and record it as open.
+   - `transcript.js`: remove `openViewer`, its listeners and the `viewer` const; `thumbNode`'s `show` calls
+     `Viewer.open(url, { label })`.
+   Check: `node --check ui/viewer.js ui/transcript.js`; no `openViewer` left; then my review and a desktop
+   check of the page in Chrome (a `/tmp/viewer-check/` harness with the CSS and `viewer.js`): wheel zoom,
+   drag bounds, Escape, double-click.
+2. **On the Note20 (me)**: APK from the branch, a temp hub with a test session that `Read`s a PNG (as
+   `briefs/done/polish-images.md` did), paired by typed payload over `adb reverse`, under
+   `workflow-lock --need note20`. Pinch, double-tap, pan bounds, back, close button, tap at fit, tap while
+   zoomed, save; screenshots in `briefs/viewer-shots/`. Clean up by PID, unpair, `adb reverse` removed.
+3. **Notes (me)**: `docs/code.md`'s app entry, Findings; `workflow-land --check`.
+
+Who builds: step 1 goes to a `coder` (it writes the code); steps 2 and 3 and the review stay with me (runs
+and notes).
 
 ## Findings
