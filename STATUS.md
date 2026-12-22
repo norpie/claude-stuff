@@ -4,7 +4,7 @@
 
 ## In progress
 
-- `attach` paused at the user's word (handover in the brief, branch `worktree-agent-a88f9d31a45aa85d6`): stage 1 (hub) done, not landed; stages 2–3 open (`briefs/attach.md`, `plans/attach.md`).
+- `attach` paused at the user's word (handover in the brief, branch `worktree-agent-a88f9d31a45aa85d6`): stage 1 (hub) done, its landing check left; stage 2 part A WIP on `worktree-agent-aa83ed3430797f35b` (5df2cd8; 11 app/hub test failures under load, unchecked); part B waits on the viewer; stage 3 not started (`briefs/attach.md`, `plans/attach.md`).
 - `polish`: the image viewer with zoom and pan paused (branch `worktree-agent-a931a767c6b0fe345`, handover in `briefs/viewer.md`): built, landing check and the Note20 check left; the Note20 is unreachable (review item `note20`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked; 40–42 landed, 41 and 42 not deployed (`plans/polish.md`).
