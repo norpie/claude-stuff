@@ -44,8 +44,29 @@
     "dataviz": "name-only",
     "claude-api": "name-only"
   },
-  "feedbackSurveyState": {
-    "lastShownTime": 1754326914232
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME\"/.claude/hooks/after-compact.sh"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "workflow-bash-hook"
+          }
+        ]
+      }
+    ]
   },
   "worktree": {
     "baseRef": "head"
@@ -74,8 +95,8 @@
   "effortLevel": "high",
   "modelSettings": {
     "claude-opus-5-5": {
-      "autoCompactWindow": 250000,
-      "effortLevel": "medium"
+      "effortLevel": "medium",
+      "autoCompactWindow": 250000
     }
   },
   "autoCompactWindow": 350000,
@@ -88,12 +109,7 @@
   "remoteControlAtStartup": true,
   "inputNeededNotifEnabled": true,
   "agentPushNotifEnabled": true,
-  "hooks": {
-    "SessionStart": [
-      { "matcher": "compact", "hooks": [ { "type": "command", "command": "\"$HOME\"/.claude/hooks/after-compact.sh" } ] }
-    ],
-    "PreToolUse": [
-      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "workflow-bash-hook" } ] }
-    ]
+  "feedbackSurveyState": {
+    "lastShownTime": 1754326914232
   }
 }
