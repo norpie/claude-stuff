@@ -1,0 +1,22 @@
+// The queue page's file helpers (ui/queue.js): `node --test crates/claude-app/tests/`.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const source = readFileSync(new URL("../ui/queue.js", import.meta.url), "utf8");
+const part = (re) => re.exec(source)[0];
+const helpers = vm.runInNewContext(
+  `${part(/^function humanSize\(.*?^}/ms)}\n${part(/^const QUEUE_IMAGE_MAX.*$/m)}\n${part(/^function isInlineImage\(.*?^}/ms)}\n({ humanSize, isInlineImage });`,
+);
+
+test("sizes read in B, KB and MB like the terminal's", () => {
+  assert.deepEqual([512, 1024, 245_760, 2_621_440].map(helpers.humanSize),
+    ["512 B", "1 KB", "240 KB", "2.5 MB"]);
+});
+
+test("only images up to 20 MB show inline", () => {
+  assert.equal(helpers.isInlineImage({ media_type: "image/png", size: 18 }), true);
+  assert.equal(helpers.isInlineImage({ media_type: "image/png", size: 20_000_001 }), false);
+  assert.equal(helpers.isInlineImage({ media_type: "application/vnd.android.package-archive", size: 5 }), false);
+});

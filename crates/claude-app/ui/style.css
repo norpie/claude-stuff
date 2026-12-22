@@ -726,6 +726,19 @@ html.scanning .screen { display: none; }
 .q-links { display: flex; flex-direction: column; gap: 4px; }
 .q-link { font-size: 13.5px; overflow-wrap: anywhere; color: var(--accent); }
 .q-link.path { color: var(--ink-2); display: flex; flex-direction: column; }
+.q-files { display: flex; flex-direction: column; gap: 8px; }
+.q-file { display: flex; align-items: center; gap: 10px; }
+.q-file-image { flex-direction: column; align-items: flex-start; gap: 4px; }
+.q-thumb { width: 160px; height: 120px; display: flex; align-items: center; justify-content: center; }
+.q-thumb.failed { height: auto; min-height: 48px; padding: 6px 8px; }
+.q-thumb-note { font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
+.q-file-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.q-file-name { font-size: 13.5px; overflow-wrap: anywhere; }
+.q-file-size, .q-file-label { font-size: 12px; color: var(--ink-3); }
+.q-file-note { font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.q-file-note.error { color: var(--crit); }
+.q-download { flex: none; width: auto; padding: 8px 12px; }
+.q-download:disabled { opacity: .5; }
 .q-meta { font-size: 12.5px; color: var(--ink-3); }
 .q-pending { margin: 0; font-size: 12.5px; color: var(--accent); }
 .q-actions { display: flex; gap: 8px; }

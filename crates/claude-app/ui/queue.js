@@ -4,6 +4,20 @@
 // flight or refused.
 "use strict";
 
+// `512 B`, `240 KB`, `1.5 MB` (the TUI's wording).
+function humanSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// Images up to this size show inline (`MAX_QUEUE_IMAGE` in src/lib.rs); the rest download.
+const QUEUE_IMAGE_MAX = 20 * 1000 * 1000;
+
+function isInlineImage(file) {
+  return String(file.media_type || "").startsWith("image/") && file.size <= QUEUE_IMAGE_MAX;
+}
+
 const Queue = (() => {
   const enc = encodeURIComponent;
   const dec = decodeURIComponent;
@@ -205,6 +219,69 @@ const Queue = (() => {
       l.label ? h("span", {}, l.label) : null, h("code", {}, l.target));
   }
 
+  // The files of an item: thumbnails for images, rows with a Download button for the rest.
+  const imageLoads = new Map(); // item key + file id -> the promise of its data: URL
+  const downloads = new Map(); // item key + file id -> { busy, note, failed }
+
+  const fileKey = (it, file) => `${keyOf(it)}/${file.id}`;
+
+  function redrawItem() {
+    itemDrawn = "";
+    renderItem();
+  }
+
+  function imageNode(it, file, index) {
+    const label = file.label || file.name;
+    const k = fileKey(it, file);
+    const box = h("button", { class: "img-thumb q-thumb", "aria-label": `Open ${label}` },
+      h("span", { class: "q-thumb-note" }, "Loading…"));
+    let load = imageLoads.get(k);
+    if (!load) {
+      load = invoke("queue_image", { hubId: it.hub_id, itemId: it.id, index });
+      imageLoads.set(k, load);
+      load.catch(() => imageLoads.delete(k));
+    }
+    load.then((url) => {
+      box.replaceChildren(h("img", { src: url, alt: "" }));
+      box.onclick = () => Viewer.open(url, { label });
+    }, (e) => {
+      box.classList.add("failed");
+      box.replaceChildren(h("span", { class: "q-thumb-note" }, String(e)));
+      box.disabled = true;
+    });
+    return h("div", { class: "q-file q-file-image", "data-file": file.id }, box,
+      h("span", { class: "q-file-name" }, label));
+  }
+
+  function downloadNode(it, file, index) {
+    const k = fileKey(it, file);
+    const state = downloads.get(k) || {};
+    const go = h("button", {
+      class: "q-opt-btn q-download", disabled: !!state.busy,
+      onclick: () => {
+        downloads.set(k, { busy: true });
+        redrawItem();
+        invoke("queue_download", { hubId: it.hub_id, itemId: it.id, index }).then(
+          (text) => { downloads.set(k, { note: String(text) }); toast(String(text)); },
+          (e) => { downloads.set(k, { note: String(e), failed: true }); toast(String(e)); },
+        ).then(redrawItem);
+      },
+    }, state.busy ? "Downloading…" : "Download");
+    return h("div", { class: "q-file", "data-file": file.id },
+      h("div", { class: "q-file-info" },
+        h("span", { class: "q-file-name" }, file.name),
+        h("span", { class: "q-file-size" }, humanSize(file.size)),
+        file.label ? h("span", { class: "q-file-label" }, file.label) : null,
+        state.note ? h("span", { class: `q-file-note ${state.failed ? "error" : ""}` }, state.note) : null),
+      go);
+  }
+
+  function filesNode(it) {
+    const files = it.files || [];
+    if (!files.length) return null;
+    return h("div", { class: "q-files" }, files.map((f, i) => (isInlineImage(f) ? imageNode(it, f, i) : downloadNode(it, f, i))));
+  }
+
   function startLine(it) {
     const out = h("p", { class: "q-start-note", id: "item-start-note" });
     const go = h("button", {
@@ -289,6 +366,7 @@ const Queue = (() => {
         (it.lines || []).map((line, i) =>
           h("p", { class: `q-line ${newLines.has(i) ? "is-new" : ""}` }, newLines.has(i) ? h("span", { class: "q-newtag" }, "new") : null, line)),
         it.links && it.links.length ? h("div", { class: "q-links" }, it.links.map(linkNode)) : null,
+        filesNode(it),
         h("div", { class: "q-meta" },
           `posted ${ago(it.posted_ms)}`,
           it.updates > 0 ? ` · ${count(it.updates, "update", "updates")}, the last ${ago(it.updated_ms)}` : "",
