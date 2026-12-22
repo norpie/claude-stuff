@@ -1,0 +1,45 @@
+
+  Locks and landings · 2 held · 4 queued · 1 landing · 1 long
+
+  ┃testbox
+     machine  3 queued, the last 1 not in order (older workflow-lock)
+       build   claude                                  worker-a                          cargo nextest run                                                 4m
+       1st     claude                                  worker-b                          cargo bench                                                       1m
+       2nd     claude                                  worker-c                          cargo clippy                                                      1m
+       queued  claude                                  worker-g                          cargo old                                                         1m
+     note20
+       held    claude                                  worker-d                          adb install app.apk                                             !12m
+       1st     claude                                  worker-f                          --first adb shell                                                 1m
+     free  db
+     Landings
+       claude                               worktree-x                                  rebasing         lead                                              1m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  esc back                                                                                                         enter open session  ? keys  ctrl+p commands

@@ -8,7 +8,7 @@ files). Not `workflow/`: `workflow-lock` is done.
 
 ## Where it stands
 
-Step 1 (hub) done and reviewed; step 2 (TUI) with the coder. Branch `worktree-lockview-order`.
+Steps 1 (hub) and 2 (TUI) done and reviewed; step 3 (app) with the coder. Branch `worktree-lockview-order`.
 
 ## The symptom
 
@@ -147,3 +147,8 @@ the review of each step stay with me, as they are runs on the device and notes.
   records of pids with no live ticket on that resource, by `(since_ms, pid)`, with no place. A pid with a ticket
   is never listed again from its `.waiter`/gate record. The protocol has no version number to bump; old hubs'
   messages parse with no places (`a_locks_message_from_an_older_hub_has_no_places`).
+- **Step 2 (coder, reviewed; c406ca5).** `locks_ui.rs`: state `1st`/`2nd` or `queued`, `--first ` before a first
+  run's command, `queue_note` for the header; the side line unchanged; `side_ui.rs`/`help_ui.rs` had no "no fixed
+  order" text. `cargo nextest run -p claude-tui -E 'binary(locks) or test(locks)'`: 36 pass (the bare `locks`
+  filter misses most of the `locks` binary). Renders in `briefs/lockview-order-renders/` (80: `machine  3 queued,
+  the last 1 not in order (older workflow-lock)`, rows `1st`, `2nd`, `queued`; note20 `1st ... --first adb shell`).
