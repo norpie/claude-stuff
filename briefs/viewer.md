@@ -7,10 +7,24 @@ Role: worker. Branch: `worktree-viewer` from `main`. Files it may touch: a new `
 
 ## Where it stands
 
-20:35: step 1 is built (coder, `a468235`), reviewed and checked in headless Chrome. Step 3 (`docs/code.md`) is
-done. Step 2, the Note20, is **open**: at 20:32 the phone couldn't be reached (see Findings). The lead has asked
-the user for it. To resume, bring the setup back up as described in the last Findings entry, then run step 2.
-That includes checking whether save does anything on Android, and hiding the button there if it doesn't.
+**Paused at 21:00 at the user's word.** Branch `worktree-agent-a931a767c6b0fe345`.
+
+- **Done:** step 1 is built (coder, `a468235` `feat(app): zoom and pan in the image viewer`), reviewed and checked
+  in headless Chrome (see Findings). Step 3's `docs/code.md` entry is in `735355f`. The notes are in `4c1a5b3`,
+  `3bdb29a` and `735355f`. An APK from `3bdb29a` is at `target/claude-app.apk` in this worktree.
+- **Landing check, open.** The first `workflow-land --check` (20:34) ran lint and then the tests for
+  `claude-app`/`claude-transcript`/`claude-hub` from a cold `target/`. `workflow-lock`'s 20-minute `--build`
+  limit stopped it 76 tests in, so no test had failed. The log is
+  `~/.local/state/workflow-land/claude-0e01cf3f/logs/20261222-203437-worktree-agent-a931a767c6b0fe345-735355f89.log`.
+  A rerun on the now warm `target/` was started at 20:59 and stopped at the pause (its stray nextest killed by
+  PID). Run `workflow-land --check` again; it should fit in the limit now.
+- **Note20 check (step 2), open.** At 20:32 the phone couldn't be reached (Findings). The lead has asked the user
+  for it. To resume, bring the temp hub and test session back up as described in the last Findings entry, then
+  run step 2. That includes checking whether save does anything on Android, and hiding the button there if it
+  doesn't. Screenshots go in `briefs/viewer-shots/`.
+- Nothing of mine is running. The temp hub, the test tmux, the adb server and both checks are stopped, and the
+  test project's `~/.claude/projects/` folder is removed. `/tmp/viewer-run/` (config, grid maker, `proj/grid.png`)
+  and `/tmp/viewer-check/` (the Chrome harness) are kept for the resume.
 
 ## The deliverable
 
