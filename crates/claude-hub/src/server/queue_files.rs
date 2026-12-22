@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::images::encode_base64;
@@ -112,6 +112,8 @@ fn copy_one(
         .recursive(true)
         .mode(0o700)
         .create(dir)
+        .map_err(|_| FileError::CopyFailed)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
         .map_err(|_| FileError::CopyFailed)?;
     let id = super::devices::random_hex(8).map_err(|_| FileError::CopyFailed)?;
     let target = dir.join(&id);
@@ -258,7 +260,6 @@ fn unknown_chunk(item_id: &str, index: u32, offset: u64, reason: &str) -> QueueF
 mod tests {
     use super::*;
     use crate::server::images::decode_base64;
-    use std::os::unix::fs::PermissionsExt;
 
     fn request(path: &str) -> FileRequest {
         FileRequest {
@@ -280,6 +281,8 @@ mod tests {
         let src = tempfile::tempdir().unwrap();
         let store = tempfile::tempdir().unwrap();
         let dir = store.path().join("queue-files");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(src.path().join("Shot.PNG"), b"png bytes").unwrap();
         let req = FileRequest {
             path: "Shot.PNG".into(),

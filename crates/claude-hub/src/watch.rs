@@ -17,9 +17,9 @@ use crate::protocol::{
     Event, FolderCreated, FolderListing, GitCommitInfo, GitDiffRef, GitDiffSource, GitDiffText,
     GitFile, GitLogPage, GitRefKind, GitStatusInfo, HistoryPage, HubInfo, LockRun, LocksInfo,
     Notification, OpenQuestion, ProjectList, ProjectSessions, PromptImage, Question,
-    QuestionOutcome, QueueItem, QueueKind, QueueMark, ServerMsg, SessionInfo, SessionState,
-    SlashCommandList, SpendInfo, StartInfo, StartOptions, StartStatus, ToolImageRef, UsageInfo,
-    pct, share_pct,
+    QuestionOutcome, QueueFileChunk, QueueItem, QueueKind, QueueMark, ServerMsg, SessionInfo,
+    SessionState, SlashCommandList, SpendInfo, StartInfo, StartOptions, StartStatus, ToolImageRef,
+    UsageInfo, pct, share_pct,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -996,6 +996,19 @@ fn item_line(item: &QueueItem) -> String {
     line
 }
 
+/// The item's line, then a line per file.
+fn item_lines(item: &QueueItem) -> Vec<String> {
+    let mut out = vec![item_line(item)];
+    for (n, f) in item.files.iter().enumerate() {
+        let label = f
+            .label
+            .as_deref()
+            .map_or(String::new(), |l| format!(" ({l})"));
+        out.push(format!("file {}: {} {}{label}", n + 1, f.name, f.size));
+    }
+    out
+}
+
 fn opened_text(ms: Option<u64>, tz: &TimeZone) -> String {
     ms.map_or_else(|| "never".to_string(), |ms| clock(ms, tz, "%H:%M"))
 }
@@ -1008,7 +1021,7 @@ fn queue_lines(msg: &ServerMsg, tz: &TimeZone) -> Vec<String> {
                 list.items.len(),
                 opened_text(list.last_opened_ms, tz)
             )];
-            out.extend(list.items.iter().map(item_line));
+            out.extend(list.items.iter().flat_map(item_lines));
             out
         }
         ServerMsg::QueueChanged {
@@ -1016,7 +1029,7 @@ fn queue_lines(msg: &ServerMsg, tz: &TimeZone) -> Vec<String> {
             removed,
             last_opened_ms,
         } => {
-            let mut out: Vec<String> = items.iter().map(item_line).collect();
+            let mut out: Vec<String> = items.iter().flat_map(item_lines).collect();
             out.extend(removed.iter().map(|id| format!("item removed {id}")));
             if let (true, Some(ms)) = (out.is_empty(), last_opened_ms) {
                 out.push(format!("queue opened {}", opened_text(Some(*ms), tz)));
@@ -1113,13 +1126,8 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
         ServerMsg::Usage(usage) => usage_lines(usage, tz),
         ServerMsg::Locks(locks) => locks_lines(locks, tz),
         ServerMsg::SlashCommands(list) => slash_lines(list),
-        ServerMsg::QueueFile(chunk) => vec![match &chunk.reason {
-            Some(reason) => format!("file {}[{}] refused: {reason}", chunk.item_id, chunk.index),
-            None => format!(
-                "file {}[{}] at {} of {}",
-                chunk.item_id, chunk.index, chunk.offset, chunk.size
-            ),
-        }],
+        // `Known::note` prints the outcome of a transfer.
+        ServerMsg::QueueFile(_) => Vec::new(),
         ServerMsg::Image(image) => vec![match (&image.tool, &image.reason) {
             (Some(t), Some(reason)) => {
                 format!(
@@ -1162,10 +1170,50 @@ pub struct Known {
     roots: Vec<String>,
     /// The file each `image-get` writes its image to, by the stored path asked for.
     image_out: std::cell::RefCell<BTreeMap<String, String>>,
+    /// The `queue-file` transfers under way, by item and index.
+    file_xfers: std::cell::RefCell<BTreeMap<(String, u32), FileXfer>>,
     /// The tips and next `skip` of the last `git-log` page of each session and agent, for `more`.
     git_pages: BTreeMap<(String, Option<String>), (Vec<String>, u32)>,
     /// The tasks and crons last printed for each session, to print them again only when they change.
     running: BTreeMap<String, (Vec<BackgroundTask>, Vec<CronJob>)>,
+}
+
+/// A `queue-file` transfer: the chunks are asked one after the other and appended to `out`.
+#[derive(Debug)]
+struct FileXfer {
+    out: String,
+    file_id: Option<String>,
+    written: u64,
+}
+
+impl FileXfer {
+    /// Appends the chunk to the out file. `Ok(Some(line))` when the file is complete, `Ok(None)`
+    /// when the next chunk is due, `Err(reason)` when the transfer must stop.
+    fn accept(&mut self, chunk: &QueueFileChunk) -> Result<Option<String>, String> {
+        if let Some(reason) = &chunk.reason {
+            return Err(reason.clone());
+        }
+        if self.file_id.is_some() && self.file_id != chunk.file_id {
+            return Err("changed".to_string());
+        }
+        self.file_id = chunk.file_id.clone();
+        let bytes = chunk
+            .data
+            .as_deref()
+            .and_then(crate::server::images::decode_base64)
+            .ok_or("read_failed")?;
+        if chunk.offset != self.written || (bytes.is_empty() && self.written < chunk.size) {
+            return Err("bad_offset".to_string());
+        }
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&self.out)
+            .and_then(|mut f| f.write_all(&bytes))
+            .map_err(|e| format!("can't write {}: {e}", self.out))?;
+        self.written += bytes.len() as u64;
+        Ok((self.written >= chunk.size)
+            .then(|| format!("saved {} ({} bytes)", self.out, self.written)))
+    }
 }
 
 /// The one id that is `id`, or starts or ends with it.
@@ -1246,7 +1294,44 @@ impl Known {
         }
     }
 
-    pub fn note(&mut self, msg: &ServerMsg) {
+    /// Takes in a message from the hub. Returns the messages to send (the next chunk of a file)
+    /// and lines to print (a transfer's end).
+    pub fn note(&mut self, msg: &ServerMsg) -> (Vec<ClientMsg>, Vec<String>) {
+        if let ServerMsg::QueueFile(chunk) = msg {
+            return self.note_chunk(chunk);
+        }
+        self.note_state(msg);
+        (Vec::new(), Vec::new())
+    }
+
+    fn note_chunk(&mut self, chunk: &QueueFileChunk) -> (Vec<ClientMsg>, Vec<String>) {
+        let name = format!("file {}[{}]", chunk.item_id, chunk.index);
+        let key = (chunk.item_id.clone(), chunk.index);
+        let mut xfers = self.file_xfers.borrow_mut();
+        let Some(xfer) = xfers.get_mut(&key) else {
+            return (Vec::new(), Vec::new());
+        };
+        match xfer.accept(chunk) {
+            Err(reason) => {
+                xfers.remove(&key);
+                (Vec::new(), vec![format!("{name} refused: {reason}")])
+            }
+            Ok(None) => {
+                let next = ClientMsg::QueueFile {
+                    item_id: chunk.item_id.clone(),
+                    index: chunk.index,
+                    offset: xfer.written,
+                };
+                (vec![next], Vec::new())
+            }
+            Ok(Some(done)) => {
+                xfers.remove(&key);
+                (Vec::new(), vec![format!("{name} {done}")])
+            }
+        }
+    }
+
+    fn note_state(&mut self, msg: &ServerMsg) {
         match msg {
             ServerMsg::Roots(options) => self.roots = options.roots.clone(),
             ServerMsg::GitLog(page) if page.reason.is_none() => {
@@ -1330,6 +1415,35 @@ impl Known {
                     .insert((*path).to_string(), (*out).to_string());
                 return Some(Ok(ClientMsg::Image {
                     path: (*path).to_string(),
+                }));
+            }
+            "queue-file" => {
+                let words: Vec<&str> = rest.split_whitespace().collect();
+                let [item, index, out] = words.as_slice() else {
+                    return Some(Err(
+                        "usage: queue-file <item> <index> <out file>".to_string()
+                    ));
+                };
+                let Ok(index) = index.parse::<u32>() else {
+                    return Some(Err(
+                        "usage: queue-file <item> <index> <out file>".to_string()
+                    ));
+                };
+                if let Err(e) = std::fs::File::create(out) {
+                    return Some(Err(format!("can't write {out}: {e}")));
+                }
+                self.file_xfers.borrow_mut().insert(
+                    ((*item).to_string(), index),
+                    FileXfer {
+                        out: (*out).to_string(),
+                        file_id: None,
+                        written: 0,
+                    },
+                );
+                return Some(Ok(ClientMsg::QueueFile {
+                    item_id: (*item).to_string(),
+                    index,
+                    offset: 0,
                 }));
             }
             "tool-image" => return Some(self.parse_tool_image(rest)),
@@ -1887,7 +2001,11 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
                         print(&entries);
                     }
                     questions.note(msg);
-                    known.note(msg);
+                    let (send, lines) = known.note(msg);
+                    print(&lines);
+                    for next in send {
+                        let _ = outbox.send(next);
+                    }
                 }
                 if let Update::Refused { reason } = update {
                     bail!("the hub refused this device ({reason}); pair again");
@@ -3153,6 +3271,110 @@ mod tests {
             answer: None,
             cleared_ms: None,
         }
+    }
+
+    fn chunk(offset: u64, size: u64, file_id: &str, bytes: &[u8]) -> ServerMsg {
+        ServerMsg::QueueFile(QueueFileChunk {
+            item_id: "q1".into(),
+            index: 1,
+            offset,
+            size,
+            file_id: Some(file_id.into()),
+            data: Some(crate::server::images::encode_base64(bytes)),
+            reason: None,
+        })
+    }
+
+    #[test]
+    fn queue_file_is_parsed_and_its_chunks_are_asked_and_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.bin");
+        let mut known = Known::default();
+        let line = format!("queue-file q1 1 {}", out.display());
+        assert_eq!(
+            known.parse(&line, "c1").unwrap(),
+            Ok(ClientMsg::QueueFile {
+                item_id: "q1".into(),
+                index: 1,
+                offset: 0
+            })
+        );
+        for bad in ["queue-file", "queue-file q1 x out", "queue-file q1 1"] {
+            assert!(known.parse(bad, "c1").unwrap().is_err(), "{bad}");
+        }
+        let (send, print) = known.note(&chunk(0, 7, "f", b"abc"));
+        assert_eq!(
+            send,
+            [ClientMsg::QueueFile {
+                item_id: "q1".into(),
+                index: 1,
+                offset: 3
+            }]
+        );
+        assert!(print.is_empty());
+        let (send, _) = known.note(&chunk(3, 7, "f", b"def"));
+        assert_eq!(send.len(), 1);
+        let (send, print) = known.note(&chunk(6, 7, "f", b"g"));
+        assert!(send.is_empty());
+        assert_eq!(
+            print,
+            [format!("file q1[1] saved {} (7 bytes)", out.display())]
+        );
+        assert_eq!(std::fs::read(&out).unwrap(), b"abcdefg");
+        // Nothing is asked for after the end.
+        assert_eq!(known.note(&chunk(7, 7, "f", b"")), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_refusal_or_a_changed_file_stops_the_transfer() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.bin");
+        let mut known = Known::default();
+        let line = format!("queue-file q1 1 {}", out.display());
+        known.parse(&line, "c1").unwrap().unwrap();
+        known.note(&chunk(0, 6, "f", b"abc"));
+        let (send, print) = known.note(&chunk(3, 6, "other", b"def"));
+        assert!(send.is_empty());
+        assert_eq!(print, ["file q1[1] refused: changed"]);
+
+        known.parse(&line, "c1").unwrap().unwrap();
+        let refusal = ServerMsg::QueueFile(QueueFileChunk {
+            item_id: "q1".into(),
+            index: 1,
+            offset: 0,
+            size: 0,
+            file_id: None,
+            data: None,
+            reason: Some("unknown_file".into()),
+        });
+        let (send, print) = known.note(&refusal);
+        assert!(send.is_empty());
+        assert_eq!(print, ["file q1[1] refused: unknown_file"]);
+    }
+
+    #[test]
+    fn items_list_their_files() {
+        let mut item = queue_item("q1", QueueKind::Done);
+        item.files = vec![
+            crate::protocol::QueueFile {
+                id: "a".into(),
+                name: "shot.png".into(),
+                label: Some("before".into()),
+                size: 12,
+                media_type: "image/png".into(),
+            },
+            crate::protocol::QueueFile {
+                id: "b".into(),
+                name: "app.apk".into(),
+                label: None,
+                size: 3,
+                media_type: "x".into(),
+            },
+        ];
+        assert_eq!(
+            item_lines(&item)[1..],
+            ["file 1: shot.png 12 (before)", "file 2: app.apk 3"]
+        );
     }
 
     #[test]
