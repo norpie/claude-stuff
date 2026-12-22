@@ -18,12 +18,10 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   besides final reports and messages. (claude, 12-08: once waiting notices stopped waking the lead, nothing in
   the rules said how often it should look.)
 - **Each check-in**, in order:
-  1. `workflow-checkin`, acting on each line. It prints nothing when all is well; it flags files two worktrees
-     both changed, low disk, what can be cleared, an agent working with no transcript write for 20 minutes
-     (read its last lines, then message or stop it; a coder's own `workflow-watch` missed it: tell its worker),
-     one waiting on its own background work past 45 minutes, which should have sent `Waiting:` (ask what for), a
-     worker stopped 10 minutes with its branch not in `main` (land its report, or message it), and a lock hold
-     past 10 min (15 for a build; the lock stops runs at 20, others at 60): stop a hung run here by its PID.
+  1. `workflow-checkin`, acting on each line. It prints nothing when all is well; each line says what it found
+     (overlapping files, low disk, a silent or overlong-waiting agent, a stopped worker whose branch isn't in
+     `main`, a long lock wait or a hung holder) and what to do: read the agent's last lines, then message or stop
+     it, land the report, or stop a hung run by its PID.
   2. The notices since the lead's last turn. A final report is handled as usual. A waiting notice needs nothing,
      but one carrying a final report (its own background work still running) is handled now and the agent asked
      to stop that work. A coder's finish notice belongs to its worker: unless the worker's branch has the coder's
@@ -31,13 +29,11 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
      no live children, so one saying it waits on its coder is stalled: message it. (hearth, 12-17: idle 18 min.)
   3. `review list`, for answers that haven't come in as prompts.
   4. With nothing to act on, the turn ends without a word to the user.
-- **One timer, and it goes when the work does.** List existing ones before making another, and delete it as the
-  last step once no agents run and nothing of the lead's is queued, before any compaction. Its prompt names no
-  agents (`Check-in: check on the running agents per ~/.claude/workflow/LEAD.md.`), so it stays as agents come
-  and go. Timers survive a compaction but not a restart: a lead that starts with agents running (`--continue`
-  after an update) lists its timers and makes the check-in again. The turn that starts an agent runs `CronList`
-  and makes the check-in if none runs. (seer, 12-11: three workers started without a timer, and a test hung
-  80 minutes on the build lock until the user asked why there were no check-ins.)
+- **One timer, and it goes when the work does.** The turn that starts an agent runs `CronList` and makes the
+  check-in if none runs (prompt: `Check-in: check on the running agents per ~/.claude/workflow/LEAD.md.`). Delete
+  it as the last step once no agents run and nothing of the lead's is queued, before any compaction. Timers
+  survive a compaction but not a restart: after one, list them and make it again. (seer, 12-11: three workers
+  started without a timer, and a test hung 80 minutes on the build lock until the user asked why.)
 - **Dated events get a one-shot timer** (`recurring: false`): a run to repeat after a reset, the time a long run
   should end, a decision whose default takes effect at a set time. The event also goes in `STATUS.md`'s Next
   with its time, so a restart can set the timer again.
@@ -46,10 +42,9 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   parked on purpose is listed in `.claude/parked-branches.txt` (one per line, `#` comments), which `workflow-checkin`
   skips; add it when parking, remove it when it is taken up or deleted.
 - **A message to a finished agent resumes it** in its worktree, so don't message one whose branch is about to go.
-  A `Waiting:` notice, or one that an agent stopped while waiting on its own background work, gets no reply
-  unless it reports something new, and no line to the user: the agent wakes when that work ends. A run missing
-  from `ps` has ended: its output ends in `[exited with code N]` and its notice reaches the lead too. (constellation,
-  12-16: twice a lead ran `ps` a second after a coder's lint ended, called the run lost and had it re-run.)
+  A `Waiting:` notice gets no reply and no line to the user: the agent wakes when its work ends. A run missing
+  from `ps` has ended (its output ends in `[exited with code N]`). (constellation, 12-16: twice a lead called a
+  run lost a second after its lint ended and had it re-run.)
 - **Follow only your own runs** in a shared resource's results; agents' runs come back in their reports.
 
 ## Landing branches
