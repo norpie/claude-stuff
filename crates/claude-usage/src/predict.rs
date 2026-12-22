@@ -84,12 +84,14 @@ pub struct Weights {
 }
 
 impl Weights {
-    /// API list prices (2026-11): token kinds at the standard ratios, models by input price.
+    /// API list prices (2026-12): token kinds at the standard ratios, models by input price.
     pub fn list() -> Self {
         let models = [
             ("claude-fable-5-2", 8.0),
             ("claude-fable-5-1", 10.0),
+            ("claude-opus-5-6", 4.0),
             ("claude-opus-5-5", 4.0),
+            ("claude-sonnet-5-6", 2.0),
             ("claude-sonnet-5-5", 2.0),
             ("claude-haiku-5-5", 0.1),
             ("fable", 10.0),
