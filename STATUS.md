@@ -15,7 +15,7 @@
 
 - `locks` stage 4, FIFO waiters, landed (d932629; needs the nix rebuild, `briefs/done/lock-fifo.md`).
 
-- `lockview` stage 6, the FIFO order in the hub, TUI and app (worker `lockview-order`, `briefs/lockview-order.md`) started 15:13.
+- `lockview` stage 6 landed (756bbbb): the queue order in the hub, TUI and app; needs your deploy of the hub and both clients (`briefs/done/lockview-order.md`).
 
 ## Next
 
