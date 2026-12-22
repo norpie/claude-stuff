@@ -7,7 +7,8 @@ this brief.
 
 ## Where it stands
 
-Steps 1 and 3 done; step 2 with the coder. Plan and decisions: `plans/attach.md` (read it first; the decisions there are settled).
+Stage 1 (hub, steps 1–3) done on branch `worktree-agent-a88f9d31a45aa85d6`; step 4 (app) next, after the
+viewer brief (`briefs/viewer.md`, `Viewer.open`) lands on `main`. Plan and decisions: `plans/attach.md` (read it first; the decisions there are settled).
 
 ## The deliverable
 
@@ -120,3 +121,11 @@ steps 4 and 5 stay with me.
   finished copies. A source is checked with `metadata` before `open`, so a FIFO is refused without blocking
   (a swap between the check and the open isn't guarded). `watch.rs` has a placeholder line for the chunk.
   Step 3 (the mod, `dcb33a4`) done by me; checked with `node --experimental-strip-types --check`.
+- 20:35 Step 2 (`2bed9eb`, `c4c2061`, coder): `serve.rs`
+  `files_are_copied_fetched_in_chunks_replaced_and_swept` (relative and absolute paths, 2.5 MiB in three
+  chunks, `unknown_file`, `not_a_file`, `file_not_found`, an update without files emptying the folder, the
+  start-up sweep), `watch` `queue-file` with three unit tests. The coder's workspace run: 1509 of 1511 passed;
+  `claude-tui` `look::a_long_transcript_fills_and_scrolls_quickly` (100 ms wheel-tick limit) failed and
+  `look::the_place_stays_whole_with_the_box_focused` timed out at 120 s (passed alone in 94 s), with the load
+  at 9–11 from other work; the branch only adds `files: vec![]` to two TUI test literals. To compare on `main`
+  if `workflow-land --check` shows them again.
