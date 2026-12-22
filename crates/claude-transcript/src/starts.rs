@@ -36,6 +36,11 @@ pub enum Want {
         path: String,
     },
     ToolImage(ToolImageRef),
+    QueueFile {
+        item_id: String,
+        index: u32,
+        offset: u64,
+    },
     GitLog {
         session_id: String,
         agent_id: Option<String>,
@@ -67,6 +72,15 @@ impl Want {
             Want::SlashCommands { session_id } => ClientMsg::SlashCommands { session_id },
             Want::Image { path } => ClientMsg::Image { path },
             Want::ToolImage(tool) => ClientMsg::ToolImage(tool),
+            Want::QueueFile {
+                item_id,
+                index,
+                offset,
+            } => ClientMsg::QueueFile {
+                item_id,
+                index,
+                offset,
+            },
             Want::GitLog {
                 session_id,
                 agent_id,
@@ -118,6 +132,14 @@ impl Want {
             }
             (Want::Image { path }, ServerMsg::Image(i)) => i.tool.is_none() && i.path == *path,
             (Want::ToolImage(tool), ServerMsg::Image(i)) => i.tool.as_ref() == Some(tool),
+            (
+                Want::QueueFile {
+                    item_id,
+                    index,
+                    offset,
+                },
+                ServerMsg::QueueFile(c),
+            ) => c.item_id == *item_id && c.index == *index && c.offset == *offset,
             // A first page's reply carries the tips the hub chose, so they are compared only
             // when the request named them.
             (

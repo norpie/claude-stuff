@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use claude_hub::protocol::{QueueItem, QueueKind, QueueMark, ServerMsg};
+use claude_hub::protocol::{QueueFile, QueueItem, QueueKind, QueueMark, ServerMsg};
 use serde::Serialize;
 
 /// The hub keeps cleared items this long; history shows no older ones.
@@ -111,6 +111,11 @@ impl HubQueue {
     /// The connection dropped: what was in flight gets no result.
     pub fn connection_lost(&mut self) {
         self.pending.clear();
+    }
+
+    /// The file at `index` of the item, as the hub last sent it.
+    pub fn file(&self, item_id: &str, index: u32) -> Option<QueueFile> {
+        self.items.get(item_id)?.files.get(index as usize).cloned()
     }
 
     pub fn has_item(&self, item_id: &str) -> bool {
