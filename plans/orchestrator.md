@@ -51,3 +51,6 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
 ## Log
 
 - 2026-12-22 14:05 Milestone started on the user's go. Stage 1 briefed (`briefs/slots.md`).
+- 2026-12-22 14:12 Stage 1 built on `worktree-slots`: `workflow-slots` (take/release/status, dead holders by
+  owner pid and start ticks, cap 8 by default, warn log) and checkin's two `slots:` lines; tested in the
+  package build and used for real by two shells. `--wait` isn't fair to a waiter (`briefs/slots.md`).

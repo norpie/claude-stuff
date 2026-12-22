@@ -7,8 +7,9 @@ Role: worker. Branch: `worktree-slots` from `main`. Files it may touch: `workflo
 
 ## Where it stands
 
-14:04 Steps written; the worktree is `.claude/worktrees/agent-a3bc7415cbee73b04` (the harness made it), its
-branch renamed to `worktree-slots`.
+14:12 Done: steps 1-5 built, tested and used for real (Findings). The worktree is
+`.claude/worktrees/agent-a3bc7415cbee73b04` (the harness made it), its branch renamed to `worktree-slots`. Open:
+`--wait` is not fair to a waiter (Findings); the lead's RULES/LEAD edits.
 
 ## What has to exist
 
@@ -118,4 +119,28 @@ with me.
 
 ## Findings
 
-<Written by the agent as it goes.>
+- **Steps 1-4** built by a coder: `04925e5` (slots.sh), `7e6c9a2` (its test), `c3bec1c` (packaging),
+  `856c352` (checkin lines and cases), `b94b9ff` (the test reads status whole; a `status | head` had logged a
+  broken pipe in the build). The package build runs both tests and passes.
+- **How a session is gone**: the holder records an owner pid and its start ticks (`/proc/<pid>/stat` field 22).
+  The owner is `$CLAUDE_PID`, the Claude Code process, which every Bash call of the session and of its
+  subagents inherits, with `$CLAUDE_CODE_SESSION_ID` as the session (a subagent's is its lead's, so a worker's
+  take counts for its lead). Outside Claude Code it is `$PPID`, the calling shell, and the session `pid-<ppid>`.
+  When that pid is gone or reused (other start ticks), the next read deletes the holder. A plain shell's holder
+  therefore lasts only as long as that shell; a `bash -c '...; sleep N'` execs the last command, which keeps the
+  pid and so the holder.
+- **Real use, 14:10** (`/tmp/slots-real-run/run.sh`, removed after): cap 3 in a temp settings file and runtime
+  dir, CLAUDE_* unset. Shell A in repo-a took 2; shell B in repo-b asked 2, got 1 (one warn line: asked 2,
+  got 1), status showed both holders; B's `take 2 --wait` printed the waiting line and got 2 five seconds later,
+  when A released; once B's shell had ended and A's was killed, status showed `taken 0, free 3`. From this
+  Claude session, `take 1` recorded session `313d3715-...` with owner pid 320057 (CLAUDE_PID).
+- **Not fair**: the first try had A release and take 1 straight back; B, polling once a second, never saw the
+  2 free and would have waited the full 5 minutes. `--wait` gives no turn to a waiter. Enough for warn mode;
+  if stage 2's orchestrator hands freed slots by priority, it should do the handing rather than rely on
+  `--wait`, or slots.sh gets a waiter record like lock.sh's.
+- **`--cap-from-usage`**: `more_agents_fit` exists only in the MCP server's `usage_now` answer
+  (`crates/claude-usage/src/mcp.rs`, computed from state.json and usage.db at call time); no CLI subcommand
+  prints it and state.json doesn't hold it. Reading it from a shell would mean either piping an MCP
+  `initialize` + `tools/call usage_now` exchange through `claude-usage mcp` and taking the field with jq, or
+  (simpler and stable) adding a `claude-usage advice --json` subcommand that prints the same advice.
+- The table's `since` is UTC (`...Z`), as is the warn log's `time`.
