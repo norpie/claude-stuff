@@ -7,8 +7,26 @@ this brief.
 
 ## Where it stands
 
-Stage 1 (hub, steps 1–3) done on branch `worktree-agent-a88f9d31a45aa85d6`; step 4 (app) next, after the
-viewer brief (`briefs/viewer.md`, `Viewer.open`) lands on `main`. Plan and decisions: `plans/attach.md` (read it first; the decisions there are settled).
+Paused by the user (12-22, about 21:15). Handover:
+
+- **Stage 1, hub (steps 1–3): done**, on branch `worktree-agent-a88f9d31a45aa85d6`: `c691e57` (store,
+  protocol, chunked fetch, feature `queue_files`), `dcb33a4` (mod 0.16.0, `files` on the `review` post),
+  `2bed9eb` (`watch` `queue-file`), `c4c2061` (integration test), `b6bc7b6` (code map). Lint clean; all
+  `claude-hub` tests pass in the coder's runs. `workflow-land --check` not yet passed: the first run stopped
+  at the lock's 20-minute limit while building this worktree's `target/` from cold (log
+  `~/.local/state/workflow-land/claude-0e01cf3f/logs/20261222-203324-worktree-agent-a88f9d31a45aa85d6-a1cc31f2c.log`);
+  the second was stopped for the pause. Run it again first. Two `claude-tui` `look` timing tests failed in
+  the coder's workspace run under load (see Findings, 20:35); compare on `main` if they come back.
+- **Stage 2, app (step 4): part A in progress** with the coder (worktree
+  `.claude/worktrees/agent-aa83ed3430797f35b`, branch `worktree-agent-aa83ed3430797f35b`): the 0-based file
+  index in `watch`'s item lines, `Want::QueueFile`, `Hubs::queue_file`, the `queue_image`/`queue_download`
+  commands, the Android `save` command and `REQUEST_INSTALL_PACKAGES`, a test in `tests/hubs.rs`. Its state
+  at the pause is in the next Findings entry. Part B is `ui/queue.js` (thumbnails, file rows with Download)
+  and the Note20 run. **Rebase onto `main` once the viewer (`briefs/viewer.md`) has landed**, and open
+  queue images with `Viewer.open(url, { label })`; don't edit the viewer code.
+- **Stage 3, TUI (step 5): not started.** The lead asked for it before part B of stage 2.
+
+Plan and decisions: `plans/attach.md` (read it first; the decisions there are settled).
 
 ## The deliverable
 
@@ -129,3 +147,17 @@ steps 4 and 5 stay with me.
   `look::the_place_stays_whole_with_the_box_focused` timed out at 120 s (passed alone in 94 s), with the load
   at 9–11 from other work; the branch only adds `files: vec![]` to two TUI test literals. To compare on `main`
   if `workflow-land --check` shows them again.
+- 21:00 Paused. Step 4a is committed as WIP `5df2cd8` on the coder's branch `worktree-agent-aa83ed3430797f35b`,
+  not on mine. That branch is my branch plus this one commit, so fast-forward to take it. It has the 0-based index
+  in `watch`, `Want::QueueFile` and `HubQueue::file`, `Hubs::queue_file_info`/`queue_file`/`SavedFile`, a new
+  `src/files.rs`, the `queue_image` and `queue_download` commands, `notifier::save` with a `save` command in
+  `NotifierPlugin.kt`, `REQUEST_INSTALL_PACKAGES`, a `base64` dependency, and the test
+  `files_of_a_queue_item_are_fetched_in_chunks_and_cached`, which passed. Lint was clean. The APK has not been
+  built, so the Kotlin and the manifest are untested. The last run of `-p claude-app -p claude-transcript -p
+  claude-hub` was stopped at 465 of 555 tests: 454 passed and 11 failed on a busy machine. Three of the failures
+  are known: `locks_reach_clients_on_login_and_on_each_change_of_the_records`,
+  `commands_through_the_hub_and_after_a_reconnect` and
+  `a_hub_restart_neither_reposts_nor_cancels_a_standing_review`. An earlier run also failed
+  `a_question_is_posted_with_buttons_and_answered_from_it`. They may be timeouts under load, but that is not
+  confirmed. Next: review `5df2cd8`, rerun those tests on a quiet machine (and on `main` if they fail), build
+  the APK, then do stage 3 (TUI) and part B of stage 2 after the viewer lands.
