@@ -7,7 +7,13 @@ this brief.
 
 ## Where it stands
 
-Paused by the user (12-22, about 21:15). Handover:
+Taken over 12-22 21:09 by a new worker (worktree `.claude/worktrees/agent-a71848af8975697f6`, branch
+`worktree-agent-a71848af8975697f6`), which carries the WIP commit rebased onto the stage 1 branch's head
+`3068a7b`. Work order: step 4a (review the WIP, confirm or clear the 11 failures, proper commits, the APK
+built), then step 5 (TUI), then step 4b (`ui/queue.js`) once the viewer is in `main`. The lead lands stage 1;
+rebase onto `main` when it is there.
+
+The handover from the first worker, at the pause:
 
 - **Stage 1, hub (steps 1–3): done**, on branch `worktree-agent-a88f9d31a45aa85d6`: `c691e57` (store,
   protocol, chunked fetch, feature `queue_files`), `dcb33a4` (mod 0.16.0, `files` on the `review` post),
@@ -130,6 +136,47 @@ Design (stage 1, settled here; the plan leaves these open):
 Who builds them: steps 1, 2, 4 and 5 go to one `coder`, resumed step by step in its worktree, since they are
 code changes of some size; step 3 (a schema and a few lines of TypeScript, plus notes) and the device runs of
 steps 4 and 5 stay with me.
+
+Steps after the takeover (12-22 21:09), replacing 4 and 5 above where they differ:
+
+4a. **App, Rust and Android side** (the WIP commit's files: `crates/claude-app/src/{hubs,lib,notifier,files}.rs`,
+   `tests/hubs.rs`, `Cargo.toml`, the manifest, `NotifierPlugin.kt`, `crates/claude-transcript/src/{queue,starts}.rs`,
+   `crates/claude-hub/src/watch.rs`). Review the WIP; give the partial download a name unique per call, so a
+   thumbnail and a Download of the same file at once don't write one `.part`. Rerun the 11 failing tests here
+   and, for any that fail again, on `main`. Split into commits: `feat(transcript)` (`Want::QueueFile`,
+   `HubQueue::file`), `fix(hub)` (0-based index in `watch`), `feat(app)` (the rest). Check: lint, the three
+   crates' tests, the APK built.
+5. **TUI** (`crates/claude-tui/src/queue_ui.rs`, a new `src/downloads.rs`, `src/lib.rs` for the module,
+   `tests/queue.rs`; `docs/code.md`). As step 5 above, made concrete:
+   - The open item's rows (`build_rows`, after the links) get one row per file, part `Part::File(i)`:
+     `file <i+1>: <name> · <size>` (size through `images::human_size`), `  (label)` when set, and the
+     download's state at the end (`saving 40%`, `saved ~/Downloads/x.png`, or the error). Files show only
+     when the item has some; the hub's `queue_files` feature isn't checked (an old hub sends none).
+   - `downloads.rs` holds a pure `Download` (hub, item, index, file id, size, offset, the target path, a
+     `.part` file next to it) with `want()` for the next chunk and `take(&QueueFileChunk) -> Step`
+     (`Next(Want)`, `Done(PathBuf)`, `Failed(String)`), checking the file id, offset and size as
+     `claude-app`'s `Hubs::queue_file` does and using its refusal words. Unit tests: three chunks to done,
+     a changed file id, a wrong offset, a refusal, an empty chunk before the end.
+   - The target: `CLAUDE_TUI_DOWNLOADS`, else `$XDG_DOWNLOAD_DIR`, else `~/Downloads`; the name made safe
+     and unique (` (1)`, ` (2)` before the extension), as `claude-app/src/files.rs` does (copy the two small
+     functions; the TUI doesn't depend on `claude-app`). Written to `<target>.part`, renamed at the end, the
+     part removed on failure.
+   - Keys on the open item: Enter on a file row, `f` for the first file, `1`–`9` for the n-th. A download
+     already running for that file is left alone. The chunks go out through `Sessions::ask` /
+     `Links::send` and the replies are read with `Sessions::request`, woken the way `start_ui.rs` and
+     `git_ui.rs` are woken by their replies; a `Reply::Failed` fails the download. When done it opens the
+     file with `queue_ui::open_url` (so `CLAUDE_TUI_OPENER` in tests), and an opener error shows in the row.
+   - `tests/queue.rs`: a temp hub, an item posted over `/mod/review` with a 2.5 MiB file and a PNG, the
+     item opened in the TUI, `2` pressed: the file lands in `CLAUDE_TUI_DOWNLOADS` equal to the source, the
+     stub opener got its path, the row says saved; pressed again it saves `name (1).ext`. A post naming a
+     file then deleted on the hub's side isn't needed.
+   Check: lint, `cargo nextest run -p claude-tui`, and by me a run of the real binary against a temp hub.
+4b. **App page** (`crates/claude-app/ui/queue.js`, `ui/style.css`), after the viewer lands in `main`:
+   thumbnails through `queue_image` opened with `Viewer.open(url, { label })`, file rows with name, size and
+   Download (`queue_download`, its returned text shown). Check: the Note20 run with screenshots.
+
+Who builds them: 4a stays with me (a review, a few-line change and test runs); 5 goes to a `coder`, being
+a new module and UI code of some size; 4b to the same coder, with the Note20 run mine.
 
 ## Findings
 
