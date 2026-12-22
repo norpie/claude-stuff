@@ -82,11 +82,15 @@ notifications itself: questions answered from the notification, turns ending in 
 Agents attach files to queue items: images show in the item, other files download from the app or TUI, an APK
 opens the installer. Stages in `attach.md`.
 
-- State: active
+- State: closed 12-22
 - Needs: none
 - Optional: none
 - Exit: an agent posts an item with a screenshot and an APK; on the phone the screenshot shows and the APK
   downloads and opens the installer; the TUI saves both to `~/Downloads`.
+- Done: the `review` tool's post takes `files`; the hub copies them (caps 200 MB, 1 GB, 10 per item) and serves
+  them in 1 MiB chunks; the app shows images as thumbnails into the new viewer and downloads other files, a
+  49 MB APK opening the installer on the Note20; the TUI saves to `~/Downloads` and opens the file. Checked
+  with posts made the way the tool makes them; the first real post waits on the deploy.
 
 ## `polish`: the app from use
 

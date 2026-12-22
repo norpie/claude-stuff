@@ -1,10 +1,10 @@
-# Status (2026-12-22 21:29)
+# Status (2026-12-22 21:42)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- `attach` resumed 21:08: stage 1 (hub) landed 21:14 (ad47aed; mod 0.16.0, needs the deploy); a worker took over stage 2 part A (from WIP 5df2cd8) and stage 3 (TUI); part B waits on the viewer (`briefs/attach.md`, `plans/attach.md`).
+- `attach` landed 21:42 and closed (de8c5a0, `plans/attach.md`): needs the deploy, then the first real post; the APK for your devices is building.
 - `polish`: the image viewer landed 21:29 (7fbca1a, `briefs/done/viewer.md`); left open: save on Android needs a native command. Needs your deploy of the app.
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked; 40–42 landed, 41 and 42 not deployed (`plans/polish.md`).
@@ -33,7 +33,7 @@
 
 ## Milestones
 
-- `attach` files on queue items: active; stage 1 landed, stages 2 and 3 in progress (`plans/attach.md`)
+- `attach` closed 12-22 (`plans/attach.md`)
 - `orchestrator` slots across repos and a session that hands them out: active; stage 1 landed (`plans/orchestrator.md`)
 - `redesign` closed 12-22 (`plans/redesign.md`)
 - `lockview` locks and landings in the app and TUI: active; stages 1–4 landed, deployed 12-22, the live run is left (`plans/lockview.md`)

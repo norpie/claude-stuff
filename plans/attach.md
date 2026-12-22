@@ -30,14 +30,20 @@ cap is 64 MiB (`claude-hub/src/client.rs` `MAX_MESSAGE`).
 1. **Hub** (landed 12-22, ad47aed). Post with `files`, store and expire the copies, serve them in chunks, the mod tool's
    schema, a `claude-hubctl` command to fetch one. Exit: tests for post, caps, expiry, a fetch by chunks and a
    refused path.
-2. **App** (planned). Thumbnails and the full-screen viewer for images; name, size and Download for other
+2. **App** (landed 12-22, 13bfcbb). Thumbnails and the full-screen viewer for images; name, size and Download for other
    files (to Downloads); an APK opens the installer. Exit: checked on the Note20.
-3. **TUI** (planned). The item's files listed; a key saves one to `~/Downloads` and opens it with `xdg-open`.
+3. **TUI** (landed 12-22). The item's files listed; a key saves one to `~/Downloads` and opens it with `xdg-open`.
    Exit: tests and a run against a test hub.
 
 ## Left open
 
+- The app's cache of fetched files (`queue-files` in its cache dir) is never cleared: `polish`.
+- Saving a viewer image on Android has no native path, so the button is hidden there: `polish`.
+- A queue thumbnail crops to the transcript's square thumbnail; the home list rows show no file count: `polish`.
+- The first post through the real `review` tool, after the deploy.
+
 ## Log
 
-- 2026-12-22 19:56 Planned with the user; one worker on `briefs/attach.md` for all three stages.
+- 2026-12-22 19:56 Planned with the user; one worker on `briefs/done/attach.md` for all three stages.
 - 2026-12-22 21:14 Stage 1 landed (ad47aed); the first landing run failed once on `claude-tui::keys s_from_the_list_pane_reaches_the_stop_check` (TLS peer closed, load 47), the rerun passed. Workers resumed on the viewer and on stage 2 part A and stage 3.
+- 2026-12-22 21:42 Stages 2 and 3 landed (de8c5a0). The 11 earlier failures were load (555 of 555 passed on the WIP unchanged). On the Note20 the thumbnail opens the viewer and a 49 MB APK downloads with a matching md5 and opens the installer (`briefs/done/attach-shots/`); the TUI saved both files byte for byte from a temp hub. Closed.

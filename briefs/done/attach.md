@@ -65,7 +65,7 @@ and commit each on its own.
   index in 1 MiB chunks behind a new feature in `HubInfo.features`. Tests cover each of these.
 - App: checked on the Note20 (`workflow-lock --need note20`, `ANDROID_SERIAL`): an item with a PNG and an APK
   posted to a test hub shows the thumbnail and viewer, downloads the APK to Downloads and opens the installer.
-  Screenshots in `briefs/attach-shots/`.
+  Screenshots in `briefs/done/attach-shots/`.
 - TUI: the files listed in the item, the save-and-open key, tests.
 - `docs/code.md` updated for what moved or was added.
 
@@ -127,7 +127,7 @@ Design (stage 1, settled here; the plan leaves these open):
    MediaStore (Kotlin), and for an APK starts `ACTION_VIEW` on the saved URI with the package-archive type and
    read grant; `REQUEST_INSTALL_PACKAGES` in the manifest. Files show only when the hub has `queue_files`.
    Check: lint, tests, the APK built, and on the Note20 an item with a PNG and an APK: thumbnail, viewer,
-   download to Downloads, the installer opening; screenshots in `briefs/attach-shots/`.
+   download to Downloads, the installer opening; screenshots in `briefs/done/attach-shots/`.
 5. **TUI** (`crates/claude-tui/src/queue_ui.rs`, `src/sessions.rs` or wherever the hub's messages land, a
    test in `tests/queue.rs`). The item card lists its files (`name · size`, label when set); `f` (and `1`–`9`
    when several) saves the chosen one to `$XDG_DOWNLOAD_DIR` or `~/Downloads` (`CLAUDE_TUI_DOWNLOADS` overrides,
@@ -242,7 +242,7 @@ a new module and UI code of some size; 4b to the same coder, with the Note20 run
   600000 and `zen_mode` 1 before and after, nothing changed): temp hub `attbox` (`/tmp/attach-a7-phone`,
   `127.0.0.1:47993` by `adb reverse`), paired by typed payload (the part after `?`, then Ctrl+Home and the
   prefix), an item posted with `shot.png` (512x512, label "the icon") and the 49 MB `claude-app.apk`. Shots
-  in `briefs/attach-shots/`: `01-item` (thumbnail, label, `claude-app.apk 47.1 MB` with Download),
+  in `briefs/done/attach-shots/`: `01-item` (thumbnail, label, `claude-app.apk 47.1 MB` with Download),
   `02-viewer` (full screen with the label), `03-downloading`, `04-installer` (the system installer over the
   app; Android first asks to allow installs from this source, which I left unanswered), `05-after-download`
   (the row's note "Opening the installer"). The saved `/sdcard/Download/claude-app.apk` had the source's md5.
