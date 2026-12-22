@@ -10,8 +10,9 @@ this brief.
 Taken over 12-22 21:09 by a new worker (worktree `.claude/worktrees/agent-a71848af8975697f6`, branch
 `worktree-agent-a71848af8975697f6`), which carries the WIP commit rebased onto the stage 1 branch's head
 `3068a7b`, now rebased onto `main` (stage 1 landed at `ad47aed`). Step 4a is **done** (commits `3cc5c0d`
-transcript, `9ed7327` watch, `992cd15` app; see Findings 21:16). Step 5 (TUI) is with a coder (worktree
-`.claude/worktrees/agent-ab4ae20f4f78fcba5`). Step 4b waits for the viewer in `main`.
+transcript, `9ed7327` watch, `992cd15` app; see Findings 21:16). Step 5 (TUI) is **done** (`1370545`, run
+against a temp hub; Findings 21:31). Step 4b (`ui/queue.js`) is next, the viewer having landed in `main`
+(`7fbca1a`), with the coder in `.claude/worktrees/agent-ab4ae20f4f78fcba5`.
 
 The handover from the first worker, at the pause:
 
@@ -214,3 +215,19 @@ a new module and UI code of some size; 4b to the same coder, with the Note20 run
   (21:11, load rising from 9); after the change lint was clean and `-p claude-app` 95 of 95. The APK builds
   (`target/claude-app.apk`), so the Kotlin `save` and the manifest compile; they run on the device in 4b.
   Split into `3cc5c0d` (transcript), `9ed7327` (watch, 0-based index), `992cd15` (app).
+- 21:31 Step 5 (TUI) done, `1370545` (coder, reviewed). `src/downloads.rs` (the pure `Download`, 11 unit
+  tests), file rows `Part::File(i)` with the download's state, Enter/`f`/`1`-`9`, the `drive_downloads`
+  effect, the hint and help line, `tests/queue.rs`
+  `a_digit_saves_a_files_chunks_opens_it_and_a_second_save_is_numbered`. The coder's choices: its own
+  refusal words; `unique_path` also counts an existing `<name>.part` as taken; state keyed by (hub, item,
+  file id); a key on a file already saving does nothing, on a saved or failed one saves again; the next ask
+  is made under the downloads lock, since `Requests` keys by want and a repeat download would otherwise read
+  the old answer for the same offset. On my branch after the rebase: lint clean, `-p claude-tui` 616 of 616
+  (1 slow). **Real run** (21:30): `claude-hub serve` on `127.0.0.1:47993`, state `/tmp/attach-a7-run/state`,
+  the TUI paired with `claude-tui --dir … pair`, a hello and a `/mod/review` post with `shot.png` (relative to
+  the session's cwd, label "the icon") and a 2.5 MiB `report.bin`. Copies 0600 in a 0700 `queue-files/`. In
+  `workflow-tmux -L attach-a7` (120x40) `R`, Enter showed `file 1: shot.png · 27 KB  (the icon)`, `file 2:
+  report.bin · 2.5 MB` and the hint `f  1-9 download`; `2` then `f` saved both into `CLAUDE_TUI_DOWNLOADS`,
+  equal to the sources (`cmp`), the rows read `saved /tmp/…`, and the stub opener got both paths. Hub and
+  tmux stopped. The mod's own `review` call wasn't run against the temp hub (the session's mod talks to the
+  user's hub); the curl body is the one `reviewBody` sends.
