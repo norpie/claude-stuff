@@ -7,7 +7,7 @@ Role: worker. Branch: `worktree-viewer` from `main`. Files it may touch: a new `
 
 ## Where it stands
 
-Steps written (20:01); step 1 with a coder.
+Step 1 built (coder, `a468235`), reviewed and checked in headless Chrome (20:01). Next: step 2, the Note20.
 
 ## The deliverable
 
@@ -78,3 +78,15 @@ Who builds: step 1 goes to a `coder` (it writes the code); steps 2 and 3 and the
 and notes).
 
 ## Findings
+
+- 20:00 No adb server was running; `adb devices` started one (PID 433339, mine, to stop at the end). No device
+  attached on USB; the Note20's Wi-Fi address in earlier briefs is `192.168.1.19:5555`.
+- **Step 1 (coder, `a468235`, reviewed).** `viewer.js` as specified; the image stays `visibility:hidden` until it
+  loads; a second `open` while open pushes no history entry; `hide` clears the src. The label passed by
+  `thumbNode` is also the download name.
+- 20:01 Desktop check: `/tmp/viewer-check/index.html` (the page's `style.css` and `viewer.js`, a 400x200
+  canvas image, synthetic pointer/wheel/key events, `setPointerCapture` stubbed), headless Chrome
+  `--dump-dom`. Fit at 2x, centred; wheel zooms at the cursor; drags far either way stop at the image's edges
+  (left/top 0, right/bottom at the viewport); a tap while zoomed doesn't close; double-tap zoomed goes to
+  fit and at fit to 2.5x keeping the tapped point (tx -300 at x 200); a pinch back to fit; a tap at fit
+  closes; Escape and the close button close.
