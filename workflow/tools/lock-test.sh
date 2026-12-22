@@ -410,6 +410,125 @@ for bad in 0 241 x; do exits 2 "$lock" --build --limit "$bad" true; done
 exits 0 "$lock" --build --limit 1 true
 ok "--first has no limit by default, and --limit takes 1 to 240"
 
+# Starts the runs behind a holder h, 0.2 s apart, each waiting before the next arrives.
+line_up() { # <options for every run> -- <names...>
+    local options=()
+    while [[ $1 != -- ]]; do
+        options+=("$1")
+        shift
+    done
+    shift
+    local name
+    for name in "$@"; do
+        start "$name" "${options[@]}"
+        waits "$name"
+        sleep 0.2
+    done
+}
+served() { # <count>
+    [[ $(wc -l <"$tmp/order") -ge $1 ]]
+}
+let_all_go() {
+    local name
+    for name in "$@"; do go "$name"; done
+}
+no_ticket() { ! has_ticket "$1"; }
+has_ticket() { # <pid>
+    local file
+    for file in "$tmp"/run/workflow-locks/*.ticket; do
+        [[ -e $file && $(sed -n 1p "$file") == "$1" ]] && return 0
+    done
+    return 1
+}
+
+for round in 1 2 3 4 5; do
+    new_case
+    start h --need alpha
+    running h
+    line_up --need alpha -- w1 w2 w3 w4 w5
+    let_all_go h w1 w2 w3 w4 w5
+    eventually "all six are served" served 6
+    order h w1 w2 w3 w4 w5
+done
+ok "waiters for a resource are served in the order they came (5 rounds)"
+
+new_case
+start h --need alpha
+running h
+line_up --need alpha -- w1 w2 w3 w4
+kill -KILL "${pid[w3]}"
+wait "${pid[w3]}" 2>/dev/null || true
+start w5 --need alpha
+waits w5
+eventually "the killed run's ticket is swept" no_ticket "${pid[w3]}"
+let_all_go h w1 w2 w4 w5
+eventually "all five are served" served 5
+order h w1 w2 w4 w5
+ok "a waiter killed in the middle is skipped and its ticket is removed"
+
+new_case
+start h --need alpha
+running h
+line_up --need alpha -- w1 w2
+line_up --need alpha --first -- f1 f2
+let_all_go h w1 w2 f1 f2
+eventually "all five are served" served 5
+order h f1 f2 w1 w2
+ok "--first jumps ahead of waiters that came earlier, and keeps its own order"
+
+new_case
+start b1 --build
+running b1
+start b2 --build
+running b2
+start q --quiet
+waits q
+start b3 --build
+waits b3
+go b1
+sleep 0.3
+! started q || fail "q started while b2 still holds the machine"
+! started b3 || fail "b3 started beside b2, ahead of q"
+go b2
+running q
+waits b3
+go q
+running b3
+go b3
+order b1 b2 q b3
+ok "a quiet run waits for the builds ahead of it and holds back the build behind it"
+
+new_case
+start b1 --build
+running b1
+start b2 --build
+running b2
+go b1
+go b2
+ok "a build arriving while only builds hold the machine starts at once"
+
+new_case
+start m0 --need alpha --quiet
+running m0
+line_up --need alpha --quiet -- e1 e2 e3
+let_all_go m0 e1 e2 e3
+eventually "all four are served" served 4
+order m0 e1 e2 e3
+ok "runs that need a resource and the machine are served in order"
+
+new_case
+start h --need alpha
+running h
+line_up --need alpha -- w1 w2 w3 w4
+grep -q 'waiting for alpha (4th in line)' "$tmp/w4.err" || fail "w4 doesn't say it is 4th in line"
+go h
+running w1
+eventually "w4 moves up" grep -q 'waiting for alpha (3rd in line)' "$tmp/w4.err"
+let_all_go w1 w2 w3 w4
+eventually "all five are served" served 5
+[[ -z $(grep 'in line' "$tmp/w4.err" | sort | uniq -d) ]] || fail "w4 printed a place twice"
+ok "a waiting run says its place, and again only when it moves up"
+
 if command -v git >/dev/null; then
     new_case
     git init -q "$tmp/repo"
