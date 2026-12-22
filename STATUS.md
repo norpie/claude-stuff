@@ -15,6 +15,8 @@
 
 - `locks` stage 4, FIFO waiters, landed (d932629; needs the nix rebuild, `briefs/done/lock-fifo.md`).
 
+- `lockview` stage 6, the FIFO order in the hub, TUI and app (worker `lockview-order`, `briefs/lockview-order.md`) started 15:13.
+
 ## Next
 
 - `midturn` landed (31b1de5, mod 0.15.0): hub prompts reach a running turn. Left open: `history.rs` `row_from_line` skips the folded prompt's attachment row, and a typed prompt shows twice in the hub (`briefs/done/midturn-prompts.md`).

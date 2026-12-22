@@ -71,6 +71,9 @@ waits behind them, and which landings are running.
    - [x] the home section and the view
 5. **Live** (the lead). After the deploy: builds and a `--need` run queued on jupiter, both clients watched; then the
    user's day of use.
+6. **The queue's order.** After `locks` stage 4 (d932629): `workflow-lock` serves waiters in arrival order, so both
+   clients show it (user, 2026-12-22; replaces decision 2's "unordered"). Brief: `briefs/lockview-order.md`.
+   - [ ] hub reads the tickets and sends the places; TUI and app show `1st`, `2nd`...
 
 ## Left open
 
@@ -97,3 +100,4 @@ waits behind them, and which landings are running.
   ages; checked on the Note20 against a test hub (a handover in 1.5 s, a killed holder gone in 3 s). Open: the
   home line's ages move on the 30 s tick; an offline machine shows `offline` without its last holds; the TUI's
   160-column columns are wider than needed; landings are never marked long. Stage 5 waits on the deploy.
+- 2026-12-22 15:12 Stage 6 briefed (`briefs/lockview-order.md`) on the user's request, after the FIFO lock landed.
