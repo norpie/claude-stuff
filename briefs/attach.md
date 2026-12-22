@@ -7,7 +7,7 @@ this brief.
 
 ## Where it stands
 
-Not started. Plan and decisions: `plans/attach.md` (read it first; the decisions there are settled).
+Steps written (below); step 1 with the coder. Plan and decisions: `plans/attach.md` (read it first; the decisions there are settled).
 
 ## The deliverable
 
@@ -44,6 +44,72 @@ and commit each on its own.
 
 ## Steps
 
-<Written by the worker before any code.>
+Design (stage 1, settled here; the plan leaves these open):
+
+- Wire types in `protocol.rs`: `QueueFile { id, name, label: Option, size: u64, media_type: String }` and
+  `QueueItem.files: Vec<QueueFile>` (serde default, skipped when empty). `ReviewAction::Post.files:
+  Vec<FileRequest { path, label: Option }>` (default empty). `ClientMsg::QueueFile { item_id, index: u32,
+  offset: u64 }` answered by `ServerMsg::QueueFile(QueueFileChunk { item_id, index, offset, size, file_id:
+  Option, data: Option<base64>, reason: Option })`; a chunk is at most `FILE_CHUNK` = 1 MiB of bytes, the last
+  one ends at `size`. Reasons: `unknown_item`, `unknown_file`, `bad_offset`, `read_failed`. Feature
+  `queue_files`. The client drives the chunks (one request each), so the hub never queues a whole file.
+- `id` is 16 random hex chars, the copy's file name in `<state_dir>/queue-files/` (0700, files 0600, no
+  extension). `name` is the source's file name; `media_type` from the extension (png, jpg/jpeg, webp, gif
+  as images; apk `application/vnd.android.package-archive`; pdf, txt/md/log `text/plain`, else
+  `application/octet-stream`).
+- Post: a relative path is taken against the session's cwd. Refusals (`ReviewReply.error`):
+  `too_many_files` (>10), `file_not_found`, `not_a_file` (a directory, FIFO or device; symlinks followed),
+  `file_too_big` (>200 MB, `MAX_FILE`), `queue_full` (all items' copies, minus the files of the item being
+  replaced, plus the new ones, > 1 GB, `MAX_FILES_TOTAL`), `copy_failed`. Copies are made on a blocking thread
+  before the state and queue locks are taken (the total is read under the queue lock first and checked again in
+  `Queue::post`); a refused post deletes the copies it made. A post replaces the item's files like its links (a
+  post without `files` drops them); the replaced copies are deleted after the post.
+- Copies go when `expire` drops an item, and on start every file in `queue-files/` that no item in
+  `queue.json` names is deleted.
+- `claude-hub watch` gets `queue-file <item> <index> <out file>`: it asks chunk 0 and each next one from
+  `Known::note` (which now returns messages to send), writes the file, and prints `file <item>[<index>] saved
+  <out> (<size> bytes)` or the refusal; a `file_id` that changes mid-transfer stops it with `changed`. (The
+  plan's "claude-hubctl command" is this: the hub has no `claude-hubctl` binary.)
+
+1. **Hub store and protocol** (`crates/claude-hub/src/protocol.rs`, `src/server/queue.rs`, a new
+   `src/server/queue_files.rs`, `src/server/mod.rs`, `src/server/clients.rs`; the `ClientMsg` match lists in
+   `clients.rs`, and any `QueueItem { .. }` literals in `crates/claude-transcript`, `claude-app`, `claude-tui`
+   tests that need `files: vec![]`). The types, copying with the checks, deletion on expiry, replacement and at
+   start, the chunked fetch, feature `queue_files`. Unit tests in `queue_files.rs` and `queue.rs`: each refusal,
+   0600/0700 modes, a copy matching the source, the total cap counting a replaced item's files out, expiry and
+   start-up cleanup deleting copies, a chunk read at 0, at a middle offset, the last, past the end
+   (`bad_offset`), and a bad index. Check: lint, `cargo nextest run -p claude-hub`.
+2. **Hub over the wire and watch** (`crates/claude-hub/tests/serve.rs`, `src/watch.rs`). An integration test: a
+   post over `/mod/review` with a 2.5 MiB file and a PNG, the item in `QueueChanged` with both files, fetched
+   by chunks over the WebSocket (three chunks) and equal to the source; a post refused for a directory and a
+   missing path; the copy gone after the item expires (use the queue's expiry with a far `now` through the
+   existing test hooks, or a reloaded `queue.json`, whichever the tests already allow). `watch`'s
+   `queue-file` command parse test, and the item lines in `watch` show the files (`file <n>: <name> <size>`).
+   Check: lint, the workspace tests.
+3. **The mod** (`plugins/hub/hooks/register.ts`, `docs/code.md`). `files` in the `review` schema (array of
+   `{ path, label? }` objects, a bare string accepted as a path), passed in `reviewBody`; the post's result
+   names the files; the description says images show in the item, other files download, an APK opens the
+   installer, and that a post replaces the files. `MOD_VERSION` 0.16.0. `docs/code.md` for steps 1–3. Check:
+   `workflow-land --check`; a real post from this session to a temp hub is in step 5's run.
+4. **App** (`crates/claude-app/src/hubs.rs`, `src/lib.rs`, `src/notifier.rs` or a new `src/files.rs`,
+   `ui/queue.js`, `ui/style.css`, `gen/android/.../NotifierPlugin.kt` or a new `FilesPlugin.kt`, the manifest,
+   `crates/claude-transcript/src/starts.rs` for a `Want` per chunk). A `queue_file(hub, item, index)` command
+   that fetches every chunk (one `Want` at a time) into the app's cache dir, size checked; images come back as a
+   `data:` URL thumbnail opened with `Viewer.open` (from `ui/viewer.js`, landed by another worker; not
+   edited here); other files a row with name, size and Download, which saves into Downloads through
+   MediaStore (Kotlin), and for an APK starts `ACTION_VIEW` on the saved URI with the package-archive type and
+   read grant; `REQUEST_INSTALL_PACKAGES` in the manifest. Files show only when the hub has `queue_files`.
+   Check: lint, tests, the APK built, and on the Note20 an item with a PNG and an APK: thumbnail, viewer,
+   download to Downloads, the installer opening; screenshots in `briefs/attach-shots/`.
+5. **TUI** (`crates/claude-tui/src/queue_ui.rs`, `src/sessions.rs` or wherever the hub's messages land, a
+   test in `tests/queue.rs`). The item card lists its files (`name · size`, label when set); `f` (and `1`–`9`
+   when several) saves the chosen one to `$XDG_DOWNLOAD_DIR` or `~/Downloads` (`CLAUDE_TUI_DOWNLOADS` overrides,
+   for tests), a name that exists gets ` (1)`, then opens it with the opener `open_url` uses
+   (`CLAUDE_TUI_OPENER`); progress and errors in the card. Check: lint, `tests/queue.rs` with a temp hub
+   and a stub opener, and a run of the real binary against a temp hub.
+
+Who builds them: steps 1, 2, 4 and 5 go to one `coder`, resumed step by step in its worktree, since they are
+code changes of some size; step 3 (a schema and a few lines of TypeScript, plus notes) and the device runs of
+steps 4 and 5 stay with me.
 
 ## Findings
