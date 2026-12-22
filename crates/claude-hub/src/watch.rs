@@ -1004,7 +1004,7 @@ fn item_lines(item: &QueueItem) -> Vec<String> {
             .label
             .as_deref()
             .map_or(String::new(), |l| format!(" ({l})"));
-        out.push(format!("file {}: {} {}{label}", n + 1, f.name, f.size));
+        out.push(format!("file {n}: {} {}{label}", f.name, f.size));
     }
     out
 }
@@ -3373,7 +3373,7 @@ mod tests {
         ];
         assert_eq!(
             item_lines(&item)[1..],
-            ["file 1: shot.png 12 (before)", "file 2: app.apk 3"]
+            ["file 0: shot.png 12 (before)", "file 1: app.apk 3"]
         );
     }
 
