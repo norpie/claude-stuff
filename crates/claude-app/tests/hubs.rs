@@ -2087,3 +2087,76 @@ async fn locks_from_two_hubs_reach_the_view() {
     assert!(hubs.locks().machines.is_empty());
     off.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_of_a_queue_item_are_fetched_in_chunks_and_cached() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, hubs, hub_id) = paired_with_queue(dir.path()).await;
+    post(&hub.socket, "/mod/hello", queue_hello("s1", REMOTE)).await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+
+    let src = tempfile::tempdir().unwrap();
+    let big: Vec<u8> = (0..2_500_000).map(|i| (i % 251) as u8).collect();
+    std::fs::write(src.path().join("big.bin"), &big).unwrap();
+    std::fs::write(src.path().join("pic.png"), b"\x89PNG tiny").unwrap();
+    let reply = post(
+        &hub.socket,
+        "/mod/review",
+        json!({"session_id": "s1", "action": "post", "key": "f", "kind": "done", "title": "files",
+               "files": [{"path": src.path().join("big.bin")}, {"path": src.path().join("pic.png")}]}),
+    )
+    .await;
+    let item_id = reply["item"]["id"].as_str().unwrap().to_string();
+    wait_for(&hubs, "the item", |v| v.queue.unseen.len() == 1).await;
+
+    let out = tempfile::tempdir().unwrap();
+    let first = hubs
+        .queue_file(&hub_id, &item_id, 0, out.path())
+        .await
+        .unwrap();
+    assert_eq!(
+        (first.name.as_str(), first.size),
+        ("big.bin", big.len() as u64)
+    );
+    assert_eq!(std::fs::read(&first.path).unwrap(), big);
+    let png = hubs
+        .queue_file(&hub_id, &item_id, 1, out.path())
+        .await
+        .unwrap();
+    assert_eq!(png.media_type, "image/png");
+    assert_eq!(std::fs::read(&png.path).unwrap(), b"\x89PNG tiny");
+    let parts: Vec<_> = std::fs::read_dir(out.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
+        .collect();
+    assert!(parts.is_empty());
+
+    let before = std::fs::metadata(&first.path).unwrap().modified().unwrap();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let again = hubs
+        .queue_file(&hub_id, &item_id, 0, out.path())
+        .await
+        .unwrap();
+    assert_eq!(again, first);
+    assert_eq!(
+        std::fs::metadata(&again.path).unwrap().modified().unwrap(),
+        before
+    );
+
+    assert!(
+        hubs.queue_file(&hub_id, &item_id, 2, out.path())
+            .await
+            .is_err()
+    );
+    assert!(
+        hubs.queue_file(&hub_id, "nope", 0, out.path())
+            .await
+            .is_err()
+    );
+    assert!(
+        hubs.queue_file("nope", &item_id, 0, out.path())
+            .await
+            .is_err()
+    );
+}

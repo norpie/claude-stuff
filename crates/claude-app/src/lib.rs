@@ -4,6 +4,7 @@
 pub mod board;
 pub use claude_transcript::{commands, git, queue, usage};
 pub mod dictation;
+pub mod files;
 pub mod hubs;
 pub mod keepalive;
 pub mod locks;
@@ -238,6 +239,78 @@ async fn tool_image(
     hubs.tool_image(&hub_id, tool)
         .await
         .map_err(|e| format!("{e:#}"))
+}
+
+/// Images of queue items bigger than this aren't shown inline.
+const MAX_QUEUE_IMAGE: u64 = 20 * 1000 * 1000;
+
+fn queue_files_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_cache_dir()
+        .map(|d| d.join("queue-files"))
+        .map_err(|e| e.to_string())
+}
+
+/// An image attached to a queue item, as a `data:` URL.
+#[tauri::command]
+async fn queue_image(
+    app: tauri::AppHandle,
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    item_id: String,
+    index: u32,
+) -> Result<String, String> {
+    use base64::Engine;
+    let info = hubs
+        .queue_file_info(&hub_id, &item_id, index)
+        .map_err(|e| format!("{e:#}"))?;
+    if !info.media_type.starts_with("image/") {
+        return Err("that file isn't an image".into());
+    }
+    if info.size > MAX_QUEUE_IMAGE {
+        return Err("that image is too big to show".into());
+    }
+    let saved = hubs
+        .queue_file(&hub_id, &item_id, index, &queue_files_dir(&app)?)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    let bytes = std::fs::read(&saved.path).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "data:{};base64,{}",
+        saved.media_type,
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+/// Saves a file attached to a queue item to Downloads; an APK also opens the installer. Returns
+/// what the page should say.
+#[tauri::command]
+async fn queue_download(
+    app: tauri::AppHandle,
+    hubs: State<'_, Arc<Hubs>>,
+    hub_id: String,
+    item_id: String,
+    index: u32,
+) -> Result<String, String> {
+    const APK: &str = "application/vnd.android.package-archive";
+    let saved = hubs
+        .queue_file(&hub_id, &item_id, index, &queue_files_dir(&app)?)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    if cfg!(target_os = "android") {
+        let install = saved.media_type == APK;
+        notifier::save(&app, &saved.path, &saved.name, &saved.media_type, install).await?;
+        return Ok(if install {
+            "Opening the installer".to_string()
+        } else {
+            format!("Saved to Downloads/{}", saved.name)
+        });
+    }
+    let dir = files::downloads_dir().ok_or("no Downloads folder")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let target = files::unique_path(&dir, &saved.name);
+    std::fs::copy(&saved.path, &target).map_err(|e| e.to_string())?;
+    Ok(format!("Saved to {}", target.display()))
 }
 
 /// A page of the session's (or an agent's) repo log; `more` asks the next one of the open log.
@@ -510,6 +583,8 @@ pub fn run() {
             slash_commands,
             prompt_image,
             tool_image,
+            queue_image,
+            queue_download,
             git_log,
             git_log_moved,
             git_commit,

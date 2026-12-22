@@ -58,6 +58,24 @@ pub async fn open_url<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<(), S
     }
 }
 
+/// Saves a file into the Downloads folder through MediaStore and, with `install`, opens it (an APK
+/// opens the installer). Android only.
+pub async fn save<R: Runtime>(
+    app: &AppHandle<R>,
+    path: &std::path::Path,
+    name: &str,
+    mime: &str,
+    install: bool,
+) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return android::save(app, path, name, mime, install).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, path, name, mime, install);
+        Err("saving to Downloads is for Android".to_string())
+    }
+}
+
 /// What the plugin reports.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 #[derive(Debug, PartialEq, serde::Deserialize)]
@@ -174,6 +192,32 @@ mod android {
             .0
             .run_mobile_plugin_async::<()>("open", serde_json::json!({ "url": url }))
             .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn save<R: Runtime>(
+        app: &AppHandle<R>,
+        path: &std::path::Path,
+        name: &str,
+        mime: &str,
+        install: bool,
+    ) -> Result<(), String> {
+        let notifier = app
+            .try_state::<Notifier<R>>()
+            .ok_or("the notifier isn't running")?;
+        notifier
+            .0
+            .run_mobile_plugin_async::<serde_json::Value>(
+                "save",
+                serde_json::json!({
+                    "path": path.to_string_lossy(),
+                    "name": name,
+                    "mime": mime,
+                    "install": install,
+                }),
+            )
+            .await
+            .map(|_| ())
             .map_err(|e| e.to_string())
     }
 

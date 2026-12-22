@@ -2,7 +2,12 @@ package local.claude.app
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Intent
+import android.os.Build
+import android.provider.MediaStore
+import java.io.File
+import java.io.IOException
 import android.net.Uri
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -21,6 +26,14 @@ class EventHandlerArgs {
 @InvokeArg
 class OpenArgs {
   lateinit var url: String
+}
+
+@InvokeArg
+class SaveArgs {
+  lateinit var path: String
+  lateinit var name: String
+  lateinit var mime: String
+  var install: Boolean = false
 }
 
 /**
@@ -68,6 +81,48 @@ class NotifierPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve()
     } catch (e: ActivityNotFoundException) {
       invoke.reject("no app opens that link")
+    }
+  }
+
+  /**
+   * Copies a file into the Downloads folder and resolves `{ uri }`; with `install` it then opens
+   * the saved file, which for an APK starts the installer.
+   */
+  @Command
+  fun save(invoke: Invoke) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      invoke.reject("saving needs Android 10")
+      return
+    }
+    val args = invoke.parseArgs(SaveArgs::class.java)
+    val resolver = activity.contentResolver
+    val values = ContentValues().apply {
+      put(MediaStore.Downloads.DISPLAY_NAME, args.name)
+      put(MediaStore.Downloads.MIME_TYPE, args.mime)
+      put(MediaStore.Downloads.IS_PENDING, 1)
+    }
+    var uri: Uri? = null
+    try {
+      uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        ?: throw IOException("can't create the download")
+      val out = resolver.openOutputStream(uri) ?: throw IOException("can't write the download")
+      out.use { o -> File(args.path).inputStream().use { it.copyTo(o) } }
+      values.clear()
+      values.put(MediaStore.Downloads.IS_PENDING, 0)
+      resolver.update(uri, values, null, null)
+      if (args.install) {
+        activity.startActivity(
+          Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, args.mime)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+      }
+      invoke.resolve(JSObject().put("uri", uri.toString()))
+    } catch (e: ActivityNotFoundException) {
+      invoke.reject("no app opens that file")
+    } catch (e: Exception) {
+      uri?.let { resolver.delete(it, null, null) }
+      invoke.reject(e.message ?: "can't save the file")
     }
   }
 

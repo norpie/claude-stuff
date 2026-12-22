@@ -12,8 +12,8 @@ use claude_hub::client::{self, Client, Credentials, Update};
 use claude_hub::pairing::Pairing;
 use claude_hub::protocol::{
     Action, Answers, ClientMsg, FolderCreated, FolderListing, GitCommitInfo, GitDiffRef, GitHead,
-    GitStatusInfo, LocksInfo, ProjectList, ProjectSessions, QueueMark, ServerMsg, SlashCommandList,
-    StartOptions, ToolImageRef,
+    GitStatusInfo, LocksInfo, ProjectList, ProjectSessions, QueueFile, QueueMark, ServerMsg,
+    SlashCommandList, StartOptions, ToolImageRef,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
@@ -36,6 +36,25 @@ const OLDER_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// How long a request for roots, a folder or a new folder waits. A hub from before starting
 /// sessions ignores them.
 const REQUEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// A queue item's file fetched from a hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedFile {
+    pub path: PathBuf,
+    pub name: String,
+    pub media_type: String,
+    pub size: u64,
+}
+
+fn queue_file_refusal(reason: &str) -> String {
+    match reason {
+        "unknown_item" => "the item is gone".to_string(),
+        "unknown_file" => "the file is gone".to_string(),
+        "bad_offset" => "the hub lost its place in the file; try again".to_string(),
+        "read_failed" => "the hub couldn't read the file".to_string(),
+        other => format!("the hub refused the file: {other}"),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -1003,6 +1022,107 @@ impl Hubs {
             },
             other => bail!("unexpected answer {other:?}"),
         }
+    }
+
+    /// The file at `index` of a queue item, from a connected hub that can send files.
+    pub fn queue_file_info(
+        &self,
+        hub_id: &str,
+        item_id: &str,
+        index: u32,
+    ) -> anyhow::Result<QueueFile> {
+        let hubs = self.lock();
+        let hub = hubs.get(hub_id).context("that machine isn't paired")?;
+        if !matches!(hub.status, Status::Connected { .. }) {
+            bail!("{} is offline", hub.machine);
+        }
+        if !hub.board.features().iter().any(|f| f == "queue_files") {
+            bail!("{}'s hub can't send files; update it", hub.machine);
+        }
+        hub.queue
+            .file(item_id, index)
+            .context("the item is gone or has no such file")
+    }
+
+    /// Fetches a queue item's file into `dest_dir/<file id>/<name>`, chunk after chunk. A file
+    /// already there with the full size is returned as it is.
+    pub async fn queue_file(
+        &self,
+        hub_id: &str,
+        item_id: &str,
+        index: u32,
+        dest_dir: &Path,
+    ) -> anyhow::Result<SavedFile> {
+        use base64::Engine;
+        let file = self.queue_file_info(hub_id, item_id, index)?;
+        if file.id.is_empty() || !file.id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            bail!("the hub sent a bad file id");
+        }
+        let name = crate::files::safe_name(&file.name);
+        let folder = dest_dir.join(&file.id);
+        let target = folder.join(&name);
+        let saved = SavedFile {
+            path: target.clone(),
+            name,
+            media_type: file.media_type.clone(),
+            size: file.size,
+        };
+        if std::fs::metadata(&target).is_ok_and(|m| m.is_file() && m.len() == file.size) {
+            return Ok(saved);
+        }
+        std::fs::create_dir_all(&folder).context("can't make the folder for the file")?;
+        // A thumbnail and a Download of the same file may run at once, so each writes its own part.
+        static PARTS: AtomicU64 = AtomicU64::new(0);
+        let n = PARTS.fetch_add(1, Ordering::Relaxed);
+        let part = dest_dir.join(format!("{}.{n}.part", file.id));
+        let result = async {
+            let mut out = std::fs::File::create(&part).context("can't write the file")?;
+            let mut offset = 0u64;
+            loop {
+                let want = Want::QueueFile {
+                    item_id: item_id.to_string(),
+                    index,
+                    offset,
+                };
+                let ServerMsg::QueueFile(chunk) = self.request(hub_id, want).await? else {
+                    bail!("unexpected answer from the hub");
+                };
+                if let Some(reason) = &chunk.reason {
+                    bail!("{}", queue_file_refusal(reason));
+                }
+                if chunk.file_id.as_deref() != Some(file.id.as_str()) || chunk.size != file.size {
+                    bail!("the file changed on the hub; try again");
+                }
+                let bytes = chunk
+                    .data
+                    .as_deref()
+                    .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok())
+                    .context("the hub sent no data")?;
+                if chunk.offset != offset {
+                    bail!("the hub sent the wrong part of the file; try again");
+                }
+                std::io::Write::write_all(&mut out, &bytes).context("can't write the file")?;
+                offset += bytes.len() as u64;
+                if offset >= file.size {
+                    break;
+                }
+                if bytes.is_empty() {
+                    bail!("the hub's file ended early; try again");
+                }
+            }
+            if offset != file.size {
+                bail!("the file came out the wrong size; try again");
+            }
+            drop(out);
+            std::fs::rename(&part, &target).context("can't save the file")?;
+            anyhow::Ok(())
+        }
+        .await;
+        if let Err(e) = result {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
+        Ok(saved)
     }
 
     /// How many commits a log page asks for; tests use a small one.
