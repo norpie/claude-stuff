@@ -13,6 +13,8 @@
 
 - `orchestrator` started 14:07: stage 1 `workflow-slots` landed (763a2e5, needs the nix rebuild; `briefs/done/slots.md`); stage 2 next; the reset burn plan waits on your pass through the `reset-<repo>` review items (`plans/orchestrator.md`).
 
+- `locks` stage 4, FIFO waiters (worker `lock-fifo`, `briefs/lock-fifo.md`) started 14:31.
+
 ## Next
 
 - `midturn` landed (31b1de5, mod 0.15.0): hub prompts reach a running turn. Left open: `history.rs` `row_from_line` skips the folded prompt's attachment row, and a typed prompt shows twice in the hub (`briefs/done/midturn-prompts.md`).

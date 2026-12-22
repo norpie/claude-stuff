@@ -94,6 +94,9 @@ phone are used by one session at a time across repos, and everything else runs s
      used by the commands that need them.
    - [x] `/install-workflow` writes the lock into a new repo's commands.
    - [ ] After a week (12-17), count the timing runs spoiled by a build and the repo each came from (decision 2).
+4. **First come, first served.** Exit: waiters for the machine and for each resource go in the order they
+   arrived, with the checks in `briefs/lock-fifo.md`, used for real before it lands.
+   - [ ] Tickets and the place shown while waiting; `--first`, `--build` sharing and quiet holding back later builds kept.
 
 ## Left open
 
@@ -120,3 +123,4 @@ phone are used by one session at a time across repos, and everything else runs s
   take only `--build`. Tried: ky-auth's and ky-notify's suites through the new commands (pass), and ky-auth's waiting
   for a `postgres` holder in another repo. The other repos' commands were not run. The ky repos' `scripts/up.sh` take
   the lock from their callers; the scripts themselves are `land`'s. The week's count is what is left.
+- 2026-12-22 14:30 Stage 4 briefed (`briefs/lock-fifo.md`): the user asked for FIFO, since several leads will queue at once in the reset burn.
