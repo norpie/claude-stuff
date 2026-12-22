@@ -7,7 +7,7 @@ edits those after.
 
 ## Where it stands
 
-14:51 Steps written (below); step 1 goes to a coder. Branch `worktree-lock-fifo`, in the worktree
+14:54 Step 1 (the queue in `lock.sh`) landed on the branch; step 2 (the tests) is with the coder. Branch `worktree-lock-fifo`, in the worktree
 `.claude/worktrees/agent-a4094097cbbf45919`.
 
 ## The symptom
@@ -118,4 +118,9 @@ coder); step 3 is runs and notes, so it stays with me.
 
 ## Findings
 
-<Written by the agent as it goes.>
+- 14:54 Step 1 done by the coder, `c6c3354`; the package build (shellcheck and every workflow test) passes.
+  Reviewed. Choices it made: a name run that lost the `.first` check but still has its turn waits on `.first -s`
+  (an old copy's `--first`, which has no ticket), else goes back to the queue; the plain `waiting for <label>`
+  line from `take` still prints when a run has its turn but the flock is busy; a run whose own ticket vanished
+  exits 2. Ticket order rests on glob order with a local `LC_COLLATE=C`; a caller's `LC_ALL` overrides that, but
+  the names differ only in fixed-width digits, which every locale sorts the same.
