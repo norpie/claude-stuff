@@ -208,7 +208,7 @@ show_holders() {
     done
 }
 
-child='' phase=waiting signalled=''
+child='' phase=waiting signalled='' ticket_file='' ticket_kind=''
 # A terminal's Ctrl-C reaches the command as well, and a second SIGINT makes some programs quit without cleaning up.
 # shellcheck disable=SC2329
 from_terminal() {
@@ -236,6 +236,7 @@ on_signal() {
 cleanup() {
     [[ ${#holder_files[@]} -eq 0 ]] || rm -f -- "${holder_files[@]}"
     [[ -z $waiter_file ]] || rm -f -- "$waiter_file"
+    [[ -z $ticket_file ]] || rm -f -- "$ticket_file"
 }
 trap cleanup EXIT
 for signal in HUP INT TERM QUIT; do
@@ -250,6 +251,115 @@ wait_lock() {
     child=$!
     wait "$child"
     child=''
+}
+
+# A queue of tickets in front of the locks decides when a run may try for one; the flock on the lock file is still
+# the exclusion, so a copy of workflow-lock without the queue can run beside this one.
+inotify_bin=$(command -v inotifywait) || inotify_bin=''
+wait_queue() {
+    if [[ -n $inotify_bin ]]; then
+        # Exit 2 is its timeout, which is what finds a killed owner: it leaves no event.
+        "$setpriv_bin" --pdeathsig KILL "$inotify_bin" -qq -t 2 -e delete -e moved_from "$dir" &
+    else
+        "$setpriv_bin" --pdeathsig KILL sleep 1 &
+    fi
+    child=$!
+    wait "$child" || true
+    child=''
+}
+
+# The ticket is written under the lock on the counter, so tickets appear in the order the numbers were given.
+take_ticket() { # <base> <kind>
+    local base=$1 seq seq_fd class=1 file
+    ticket_kind=$2
+    [[ -z $first || $base != need-* ]] || class=0
+    exec {seq_fd}>>"$dir/$base.seq"
+    flock "$seq_fd"
+    seq=''
+    { read -r seq <"$dir/$base.seq"; } 2>/dev/null || true
+    seq=$((10#${seq:-0} + 1))
+    printf '%s\n' "$seq" >"$dir/$base.seq"
+    file=$dir/$base.$class$(printf '%012d' "$seq").ticket
+    printf '%s\n' "$description" "$(printf '%(%F %T)T' -1)" "$ticket_kind" >"$dir/.$base.$$.ticket"
+    mv -f -- "$dir/.$base.$$.ticket" "$file"
+    ticket_file=$file
+    exec {seq_fd}>&-
+}
+drop_ticket() {
+    [[ -z $ticket_file ]] || rm -f -- "$ticket_file"
+    ticket_file=''
+}
+
+live_tickets=() live_kinds=()
+# The live tickets of a queue in the order they were taken; those whose owner is gone are removed.
+sweep_tickets() { # <base>
+    local LC_COLLATE=C file fields
+    live_tickets=() live_kinds=()
+    for file in "$dir/$1".*.ticket; do
+        { mapfile -t fields <"$file"; } 2>/dev/null || continue
+        [[ ${#fields[@]} -ge 8 ]] || continue
+        if [[ $(start_ticks "${fields[0]}") != "${fields[1]}" ]]; then
+            rm -f -- "$file"
+            continue
+        fi
+        live_tickets+=("$file")
+        live_kinds+=("${fields[7]}")
+    done
+}
+
+ahead=0 can_go='' next_ticket=''
+# How many live tickets are ahead of this run's, and whether it may try now: a name needs none ahead, a build also
+# goes beside builds, and a run that takes the machine alone needs none ahead.
+queue_state() { # <base>
+    local i found=''
+    sweep_tickets "$1"
+    ahead=0 can_go=1 next_ticket=''
+    for ((i = 0; i < ${#live_tickets[@]}; i++)); do
+        if [[ ${live_tickets[i]} == "$ticket_file" ]]; then
+            found=1
+            break
+        fi
+        ahead=$((ahead + 1))
+        [[ -n $next_ticket ]] || next_ticket=${live_tickets[i]}
+        [[ $ticket_kind == build && ${live_kinds[i]} == build ]] || can_go=''
+    done
+    [[ -n $found ]] || die "this run's ticket $ticket_file is gone"
+}
+
+ordinal() {
+    local n=$1 suffix=th
+    if ((n % 100 < 11 || n % 100 > 13)); then
+        case $((n % 10)) in
+            1) suffix=st ;;
+            2) suffix=nd ;;
+            3) suffix=rd ;;
+            *) ;;
+        esac
+    fi
+    echo "$n$suffix"
+}
+
+waiting_since=''
+await_turn() { # <base> <what to call it>
+    local base=$1 label=$2 best=0 place fields
+    while :; do
+        queue_state "$base"
+        [[ -z $can_go ]] || return 0
+        [[ -n $waiter_file ]] || write_waiter
+        if [[ -z $waiting_since ]]; then waiting_since=$SECONDS; fi
+        place=$((ahead + 1))
+        if ((best == 0 || place < best)); then
+            echo "workflow-lock: waiting for $label ($(ordinal "$place") in line)" >&2
+            if ((best == 0)); then
+                show_holders "$base.lock" "held by"
+                if { mapfile -t fields <"$next_ticket"; } 2>/dev/null && [[ ${#fields[@]} -ge 6 ]]; then
+                    echo "  next: ${fields[2]}, session \"${fields[3]}\", pid ${fields[0]}, since ${fields[4]}: ${fields[5]:0:200}" >&2
+                fi
+            fi
+            best=$place
+        fi
+        wait_queue
+    done
 }
 
 take() { # <lock> <fd> <what to call it> [flock options]
@@ -268,25 +378,35 @@ take() { # <lock> <fd> <what to call it> [flock options]
     wait_lock "$@" "$fd"
 }
 
-fds=() entries=$held_entries waiting_since=''
+fds=() entries=$held_entries
 take_name() {
     local name=$1 gate_fd lock_fd first_fd
     want=need-$name.lock
     exec {lock_fd}>>"$dir/need-$name.lock" {first_fd}>>"$dir/need-$name.first"
+    take_ticket "need-$name" need
     if [[ -n $first ]]; then
+        await_turn "need-$name" "$name"
         take "need-$name.first" "$first_fd" "$name, behind another --first run"
         record "need-$name.first"
         take "need-$name.lock" "$lock_fd" "$name; this run goes next"
         forget "need-$name.first"
     else
         exec {gate_fd}>>"$dir/need-$name.gate"
-        take "need-$name.gate" "$gate_fd" "$name"
-        record "need-$name.gate"
         while :; do
+            await_turn "need-$name" "$name"
+            take "need-$name.gate" "$gate_fd" "$name"
+            record "need-$name.gate"
             take "need-$name.lock" "$lock_fd" "$name"
-            flock -n -s "$first_fd" && break
+            if flock -n -s "$first_fd"; then
+                queue_state "need-$name"
+                [[ -z $can_go ]] || break
+            fi
             flock -u "$lock_fd"
-            take "need-$name.first" "$first_fd" "$name, behind a --first run" -s
+            flock -u "$gate_fd"
+            forget "need-$name.gate"
+            # A --first run of a copy without the queue holds .first and has no ticket; waiting for it avoids a busy loop.
+            queue_state "need-$name"
+            [[ -z $can_go ]] || take "need-$name.first" "$first_fd" "$name, behind a --first run" -s
             flock -u "$first_fd"
         done
         forget "need-$name.gate"
@@ -294,6 +414,7 @@ take_name() {
     fi
     exec {first_fd}>&-
     record "need-$name.lock"
+    drop_ticket
     drop_waiter
     fds+=("$lock_fd")
     entries+="$$:$ticks:$name "
@@ -303,12 +424,15 @@ for name in "${wanted[@]}"; do take_name "$name"; done
 if [[ -n $mode ]]; then
     exec {gate_fd}>>"$dir/machine.gate" {machine_fd}>>"$dir/machine.lock"
     want=machine.lock
+    share=-x kind=alone
+    [[ $mode != build ]] || share=-s kind=build
+    take_ticket machine "$kind"
+    await_turn machine "the machine"
     take machine.gate "$gate_fd" "the machine"
     record machine.gate
-    share=-x
-    [[ $mode != build ]] || share=-s
     take machine.lock "$machine_fd" "the machine" "$share"
     record machine.lock
+    drop_ticket
     drop_waiter
     forget machine.gate
     exec {gate_fd}>&-

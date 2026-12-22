@@ -80,7 +80,7 @@ gone() { ! kill -0 "$1" 2>/dev/null; }
 is_blocked() {
     local child
     for child in $(<"/proc/$1/task/$1/children"); do
-        [[ $(<"/proc/$child/comm") == flock ]] && grep -q '^State:.S' "/proc/$child/status" && return 0
+        [[ $(<"/proc/$child/comm") =~ ^(flock|inotifywait|sleep)$ ]] && grep -q '^State:.S' "/proc/$child/status" && return 0
     done
     return 1
 }
@@ -94,6 +94,7 @@ new_case() {
     : >"$tmp/order"
     ! matches "$tmp/run/workflow-locks/*.holder" || fail "holder files left behind"
     ! matches "$tmp/run/workflow-locks/*.waiter" || fail "waiter files left behind"
+    ! matches "$tmp/run/workflow-locks/*.ticket" || fail "ticket files left behind"
 }
 time_format='^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$'
 # Each record is the pid on line 1 and, on line 7, the time it took the lock or began waiting.

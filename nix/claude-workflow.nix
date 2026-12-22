@@ -12,6 +12,7 @@
   git,
   gnugrep,
   gnused,
+  inotify-tools,
   jq,
   tmux,
   util-linux,
@@ -24,6 +25,7 @@ let
     git
     gnugrep
     gnused
+    inotify-tools
     jq
     tmux
     util-linux
