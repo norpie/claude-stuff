@@ -32,10 +32,10 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
 
 ## Stages
 
-1. **`workflow-slots`** (open). A machine-wide semaphore beside `workflow-lock`: `take N`, `release [N]`,
+1. **`workflow-slots`** (done, 763a2e5). A machine-wide semaphore beside `workflow-lock`: `take N`, `release [N]`,
    `status`, with holders recorded per repo and session, dead holders dropped, the cap from a settings file
    with the daemon's advice as an optional input. Warn mode first: a lead that skips it isn't blocked.
-   `workflow-checkin` prints the slots a lead holds. Brief: `briefs/slots.md`.
+   `workflow-checkin` prints the slots a lead holds. Brief: `briefs/done/slots.md`.
 2. **The ready signal and the table.** A file per repo with the lead's ready briefs and running workers, and the
    priority table. Read by the orchestrator, written by the lead's check-in.
 3. **The orchestrator's rules and agent.** `workflow/ORCHESTRATOR.md` (short) and an agent definition. Run by
@@ -50,7 +50,9 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
 
 ## Log
 
-- 2026-12-22 14:05 Milestone started on the user's go. Stage 1 briefed (`briefs/slots.md`).
+- 2026-12-22 14:05 Milestone started on the user's go. Stage 1 briefed (`briefs/done/slots.md`).
+- 2026-12-22 14:17 Landed (763a2e5). Open: `--wait` favours a holder that releases and retakes; reading the cap from the daemon needs a `claude-usage advice --json`.
 - 2026-12-22 14:12 Stage 1 built on `worktree-slots`: `workflow-slots` (take/release/status, dead holders by
   owner pid and start ticks, cap 8 by default, warn log) and checkin's two `slots:` lines; tested in the
-  package build and used for real by two shells. `--wait` isn't fair to a waiter (`briefs/slots.md`).
+  package build and used for real by two shells. `--wait` isn't fair to a waiter (`briefs/done/slots.md`).
+- 2026-12-22 14:17 Landed (763a2e5). Open: `--wait` favours a holder that releases and retakes; reading the cap from the daemon needs a `claude-usage advice --json`.

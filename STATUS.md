@@ -11,7 +11,7 @@
 
 - Workflow automation from the 12-15 to 12-21 reflection (23:05): `land-wait`, `bash-hook` (warn mode), `checkin-holder` landed (`briefs/done/`); deployed and registered in `settings.json` 12-22 (warn mode); next: report `workflow-hook-stats` after a few days, then shorten the `RULES.md` rules the hook replaces.
 
-- `orchestrator` started 14:07: stage 1 `workflow-slots` (worker `slots`, `briefs/slots.md`); the reset burn plan waits on your pass through the `reset-<repo>` review items (`plans/orchestrator.md`).
+- `orchestrator` started 14:07: stage 1 `workflow-slots` landed (763a2e5, needs the nix rebuild; `briefs/done/slots.md`); stage 2 next; the reset burn plan waits on your pass through the `reset-<repo>` review items (`plans/orchestrator.md`).
 
 ## Next
 
@@ -25,7 +25,7 @@
 
 ## Milestones
 
-- `orchestrator` slots across repos and a session that hands them out: active; stage 1 started (`plans/orchestrator.md`)
+- `orchestrator` slots across repos and a session that hands them out: active; stage 1 landed (`plans/orchestrator.md`)
 - `redesign` closed 12-22 (`plans/redesign.md`)
 - `lockview` locks and landings in the app and TUI: active; stages 1–4 landed, deployed 12-22, the live run is left (`plans/lockview.md`)
 - `locks` one lock for the whole machine: active; its exit is met, the week's count is left (`plans/locks.md`)
