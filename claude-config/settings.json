@@ -87,5 +87,13 @@
   "autoCompactEnabled": true,
   "remoteControlAtStartup": true,
   "inputNeededNotifEnabled": true,
-  "agentPushNotifEnabled": true
+  "agentPushNotifEnabled": true,
+  "hooks": {
+    "SessionStart": [
+      { "matcher": "compact", "hooks": [ { "type": "command", "command": "\"$HOME\"/.claude/hooks/after-compact.sh" } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "workflow-bash-hook" } ] }
+    ]
+  }
 }
