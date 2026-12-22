@@ -7,7 +7,7 @@ import type { Running, Task, Windows } from '../types'
 
 type Any = any
 
-const MOD_VERSION = '0.15.0'
+const MOD_VERSION = '0.16.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -44,7 +44,10 @@ const REVIEW_DESCRIPTION =
   'they last looked, or close an item that is settled (an action done, a decision or problem dealt ' +
   'with in the terminal) so it leaves the user\'s queue. Kinds: done (finished work to look at), ' +
   'problem, action (something the user must do), decision (a question; give a default, and the ' +
-  'answer arrives as a prompt). Only the lead posts: workers report to the lead.'
+  'answer arrives as a prompt). Files attached with `files` are copied by the hub when posted: images ' +
+  'show in the item, other files download to the phone, and an APK opens the installer. A post ' +
+  'replaces the item\'s files, so post them again with every update that should keep them. Only the ' +
+  'lead posts: workers report to the lead.'
 // Built-in commands that run to the end from a phone; the other built-ins open panels or dialogs
 // in the terminal, or end the session. Bundled skills are `builtin` too and are let through by name.
 const PHONE_BUILTINS = new Set(['clear', 'compact', 'context', 'init', 'code-review', 'security-review', 'recap', 'rename'])
@@ -1194,6 +1197,16 @@ function reviewList(reply: Any): string {
   return lines.join('\n')
 }
 
+function reviewFiles(v: unknown): Any[] {
+  if (!Array.isArray(v)) return []
+  const out: Any[] = []
+  for (const f of v) {
+    if (typeof f === 'string') out.push({ path: f })
+    else if (f && typeof f.path === 'string') out.push(typeof f.label === 'string' ? { path: f.path, label: f.label } : { path: f.path })
+  }
+  return out
+}
+
 function reviewBody(e: Any, id: string): Any {
   const key = typeof e.key === 'string' ? e.key : ''
   switch (e.action) {
@@ -1212,6 +1225,7 @@ function reviewBody(e: Any, id: string): Any {
           title: e.title,
           text: typeof e.text === 'string' ? e.text : '',
           links: strings(e.links).map(target => ({ target })),
+          files: reviewFiles(e.files),
           default: typeof e.default === 'string' ? e.default : null,
           options: strings(e.options),
         },
@@ -1295,7 +1309,19 @@ export const register: Register = on => {
             links: {
               type: 'array',
               items: { type: 'string' },
-              description: 'post: paths or URLs (a brief, a commit, a screenshot, an APK).',
+              description: 'post: paths or URLs to name (a brief, a commit); not copied. Use files to send a file.',
+            },
+            files: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  path: { type: 'string', description: 'An absolute path (a relative one is taken from the session folder).' },
+                  label: { type: 'string', description: 'What to call it; the file name if left out.' },
+                },
+                required: ['path'],
+              },
+              description: 'post: files for the user (a screenshot, an APK), at most 10, 200 MB each.',
             },
             default: { type: 'string', description: 'post, decision: what holds if the user does not answer.' },
             options: { type: 'array', items: { type: 'string' }, description: 'post, decision: answers to offer.' },
@@ -1374,8 +1400,11 @@ export const register: Register = on => {
       if (!reply.known) return { deny: 'The hub does not know this session yet; try again in a moment.' }
       if (reply.error) return { deny: `The queue refused it: ${reply.error}` }
       switch (built.body.action) {
-        case 'post':
-          return { result: `Posted ${reply.item.id} (${reply.item.updates > 0 ? 'updated' : 'new'}).` }
+        case 'post': {
+          const files = (reply.item.files ?? []).map((f: Any) => f.name)
+          const suffix = files.length ? ` with ${files.join(', ')}` : ''
+          return { result: `Posted ${reply.item.id} (${reply.item.updates > 0 ? 'updated' : 'new'})${suffix}.` }
+        }
         case 'close':
           return { result: 'Closed.' }
         default:
