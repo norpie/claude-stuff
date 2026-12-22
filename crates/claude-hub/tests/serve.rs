@@ -3928,3 +3928,137 @@ async fn a_snapshot_stays_under_the_old_frame_limit_however_many_rows_the_hub_ho
     assert_eq!(rows.last().unwrap().uuid, "a19-99");
     hub.handle.stop().await;
 }
+
+async fn next_changed_items(ws: &mut Ws) -> Vec<claude_hub::protocol::QueueItem> {
+    loop {
+        if let ServerMsg::QueueChanged { items, .. } = next_msg(ws).await {
+            return items;
+        }
+    }
+}
+
+fn files_post(key: &str, paths: &[&str]) -> Value {
+    let files: Vec<Value> = paths.iter().map(|p| json!({"path": p})).collect();
+    json!({"action": "post", "key": key, "kind": "done", "title": "t", "files": files})
+}
+
+fn store_files(hub: &Hub) -> Vec<String> {
+    std::fs::read_dir(hub.state_dir.join("queue-files"))
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn files_are_copied_fetched_in_chunks_replaced_and_swept() {
+    use claude_hub::protocol::FILE_CHUNK;
+    use claude_hub::server::images::decode_base64;
+    let hub = start(Duration::from_secs(1)).await;
+    let src = tempfile::tempdir().unwrap();
+    let big: Vec<u8> = (0..FILE_CHUNK * 2 + FILE_CHUNK / 2)
+        .map(|i| (i % 253) as u8)
+        .collect();
+    std::fs::write(src.path().join("big.bin"), &big).unwrap();
+    std::fs::write(src.path().join("pic.png"), b"\x89PNG small").unwrap();
+    std::fs::create_dir(src.path().join("dir")).unwrap();
+    let mut hello = queue_hello("sess-1", "git@h:u/r.git");
+    hello["cwd"] = json!(src.path().to_str().unwrap());
+    post(&hub.socket, "/mod/hello", hello, true).await;
+    let mut device = Device::new(&hub).await;
+    let (mut ws, _) = device.login(&hub, None).await;
+    next_queue(&mut ws).await;
+
+    // A relative path is taken against the session's cwd; an absolute one as it is.
+    let abs = src.path().join("pic.png");
+    let reply = review(
+        &hub,
+        "sess-1",
+        files_post("k", &["big.bin", abs.to_str().unwrap()]),
+    )
+    .await;
+    assert_eq!(reply["error"], json!(null), "{reply}");
+    let files = reply["item"]["files"].as_array().unwrap().clone();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["name"], json!("big.bin"));
+    assert_eq!(files[0]["size"], json!(big.len()));
+    assert_eq!(files[0]["media_type"], json!("application/octet-stream"));
+    assert_eq!(files[1]["name"], json!("pic.png"));
+    assert_eq!(files[1]["media_type"], json!("image/png"));
+    let changed = next_changed_items(&mut ws).await;
+    assert_eq!(changed[0].files.len(), 2);
+    assert_eq!(changed[0].files[0].size, big.len() as u64);
+    assert_eq!(store_files(&hub).len(), 2);
+
+    let mut got = Vec::new();
+    for offset in [0, FILE_CHUNK as u64, 2 * FILE_CHUNK as u64] {
+        send(
+            &mut ws,
+            &ClientMsg::QueueFile {
+                item_id: "q1".into(),
+                index: 0,
+                offset,
+            },
+        )
+        .await;
+        let chunk = loop {
+            if let ServerMsg::QueueFile(c) = next_msg(&mut ws).await {
+                break c;
+            }
+        };
+        assert_eq!((chunk.offset, chunk.size), (offset, big.len() as u64));
+        assert_eq!(
+            chunk.file_id.as_deref(),
+            Some(changed[0].files[0].id.as_str())
+        );
+        got.extend(decode_base64(&chunk.data.unwrap()).unwrap());
+    }
+    assert_eq!(got, big);
+    send(
+        &mut ws,
+        &ClientMsg::QueueFile {
+            item_id: "q1".into(),
+            index: 5,
+            offset: 0,
+        },
+    )
+    .await;
+    loop {
+        if let ServerMsg::QueueFile(c) = next_msg(&mut ws).await {
+            assert_eq!(c.reason.as_deref(), Some("unknown_file"));
+            break;
+        }
+    }
+
+    // Refusals leave the store as it was.
+    for (path, error) in [("dir", "not_a_file"), ("nope.txt", "file_not_found")] {
+        let reply = review(&hub, "sess-1", files_post("bad", &["pic.png", path])).await;
+        assert_eq!(reply["error"], json!(error));
+        assert_eq!(reply["known"], json!(true));
+        assert_eq!(store_files(&hub).len(), 2);
+    }
+
+    // A post with the same key and no files drops the copies.
+    let reply = review(&hub, "sess-1", files_post("k", &[])).await;
+    assert_eq!(reply["item"]["files"], json!(null));
+    assert!(store_files(&hub).is_empty());
+
+    // The start-up sweep removes a copy no item names.
+    let reply = review(&hub, "sess-1", files_post("k", &["pic.png"])).await;
+    assert_eq!(reply["error"], json!(null));
+    let Hub {
+        handle,
+        state_dir,
+        _dir,
+        ..
+    } = hub;
+    handle.stop().await;
+    let stale = state_dir.join("queue-files").join("deadbeefdeadbeef");
+    std::fs::write(&stale, b"x").unwrap();
+    let hub = start_in(_dir, state_dir, Duration::from_secs(1)).await;
+    assert_eq!(store_files(&hub).len(), 1);
+    assert!(!stale.exists());
+    hub.handle.stop().await;
+}
