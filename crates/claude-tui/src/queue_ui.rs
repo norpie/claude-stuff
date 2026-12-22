@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use claude_hub::protocol::{Answers, Question, QuestionOption, QueueKind, QueueMark};
 use claude_transcript::queue::ItemView;
+use claude_transcript::starts::Want;
 use tuidom::event::{KeyCode, KeyEvent};
 
 use tuidom_components::{
@@ -19,11 +20,14 @@ use tuidom_ui::{
 use unicode_width::UnicodeWidthStr;
 
 use crate::answer::AnswerForm;
+use crate::downloads::{self, Download, Step};
 use crate::drawer_ui::{fit, fit_facts};
 use crate::hubs::{self, Links, SharedSessions};
+use crate::images::human_size;
 use crate::inbox_ui::age_text;
 use crate::nav;
 use crate::question_ui::{QuestionCard, QuestionCardProps};
+use crate::requests::Reply;
 use crate::start_ui::Starter;
 use crate::style::{destructive, empty, faint, group, grow, indented, muted, row, warning};
 
@@ -182,6 +186,7 @@ pub enum Part {
     Facts,
     Line(usize),
     Link(usize),
+    File(usize),
     Hint,
 }
 
@@ -260,8 +265,44 @@ pub fn item_hint(it: &ItemView) -> String {
     if can_start_there(it) {
         keys.push("n start there");
     }
+    match it.item.files.len() {
+        0 => {}
+        1 => keys.push("f download"),
+        _ => keys.push("f  1-9 download"),
+    }
     keys.join("  ")
 }
+
+/// How a file's download stands, shown at the end of its row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileState {
+    Saving(u8),
+    /// The shown path, and why the opener failed, if it did.
+    Saved(String, Option<String>),
+    Failed(String),
+}
+
+impl FileState {
+    fn text(&self) -> String {
+        match self {
+            FileState::Saving(p) => format!("saving {p}%"),
+            FileState::Saved(path, None) => format!("saved {path}"),
+            FileState::Saved(path, Some(e)) => format!("saved {path}, couldn't open it ({e})"),
+            FileState::Failed(e) => format!("failed: {e}"),
+        }
+    }
+
+    fn tone(&self) -> LabelTone {
+        match self {
+            FileState::Saving(_) => LabelTone::Muted,
+            FileState::Saved(_, None) => LabelTone::Success,
+            FileState::Saved(_, Some(_)) | FileState::Failed(_) => LabelTone::Destructive,
+        }
+    }
+}
+
+/// The downloads' states, by hub, item and the file's id.
+pub type FileStates = HashMap<(String, String, String), FileState>;
 
 fn facts_of(it: &ItemView, section: usize, now_ms: u64) -> Vec<Fact> {
     let age = if it.pending.is_some() {
@@ -292,6 +333,18 @@ pub fn build_rows(
     error: &str,
     width: usize,
     now_ms: u64,
+) -> Vec<PaneRow> {
+    build_rows_with(lists, open, error, width, now_ms, &FileStates::new())
+}
+
+/// `build_rows` with the state of the downloads, which the file rows end with.
+pub fn build_rows_with(
+    lists: &[Vec<ItemView>; 3],
+    open: Option<&(String, String)>,
+    error: &str,
+    width: usize,
+    now_ms: u64,
+    states: &FileStates,
 ) -> Vec<PaneRow> {
     let room = width.saturating_sub(3).max(8);
     let inner = width.saturating_sub(5).max(8);
@@ -376,6 +429,34 @@ pub fn build_rows(
                 rows.push(PaneRow {
                     key: key(Part::Link(i)),
                     content: Content::Link(fit(&label, inner)),
+                });
+            }
+            for (i, file) in it.item.files.iter().enumerate() {
+                let mut head = format!(
+                    "file {}: {} · {}",
+                    i + 1,
+                    file.name,
+                    human_size(usize::try_from(file.size).unwrap_or(usize::MAX))
+                );
+                if let Some(l) = &file.label {
+                    head.push_str(&format!("  ({l})"));
+                }
+                let state = states.get(&(id.0.clone(), id.1.clone(), file.id.clone()));
+                let (tail, tone) = match state {
+                    Some(s) => (format!("  {}", s.text()), s.tone()),
+                    None => (String::new(), LabelTone::Default),
+                };
+                let left = inner.saturating_sub(UnicodeWidthStr::width(tail.as_str()));
+                let text = if tail.is_empty() {
+                    fit(&head, inner)
+                } else if left >= 12 {
+                    format!("{}{tail}", fit(&head, left))
+                } else {
+                    fit(&format!("{head}{tail}"), inner)
+                };
+                rows.push(PaneRow {
+                    key: key(Part::File(i)),
+                    content: Content::Text { text, tone },
                 });
             }
             let item = &it.item;
@@ -467,11 +548,22 @@ pub struct Queue {
     width: Signal<u16>,
     opened_sent: Arc<Mutex<Option<u64>>>,
     starter: Arc<Mutex<Option<Starter>>>,
+    downloads: Arc<Mutex<HashMap<DownloadKey, Saving>>>,
+    /// Bumped when a download's state changes, which the rows follow.
+    downloads_rev: Signal<u64>,
+    downloads_count: Arc<std::sync::atomic::AtomicU64>,
+}
+
+type DownloadKey = (String, String, String);
+
+enum Saving {
+    Running(Download),
+    Ended(FileState),
 }
 
 impl Queue {
     pub fn new(sessions: SharedSessions, links: Links) -> Queue {
-        Queue {
+        let queue = Queue {
             sessions,
             links,
             open: state(false),
@@ -486,7 +578,13 @@ impl Queue {
             width: state(56),
             opened_sent: Arc::new(Mutex::new(None)),
             starter: Arc::new(Mutex::new(None)),
-        }
+            downloads: Arc::new(Mutex::new(HashMap::new())),
+            downloads_rev: state(0),
+            downloads_count: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        };
+        let driven = queue.clone();
+        effect(move || driven.drive_downloads());
+        queue
     }
 
     /// The new-session screen that `n` opens on a project.
@@ -569,13 +667,136 @@ impl Queue {
     }
 
     fn rows_now(&self, width: usize) -> Vec<PaneRow> {
-        build_rows(
+        build_rows_with(
             &self.lists(),
             self.item.get().as_ref(),
             &self.error.get(),
             width,
             hubs::now_ms(),
+            &self.file_states(),
         )
+    }
+
+    /// The downloads' states (tracked).
+    fn file_states(&self) -> FileStates {
+        self.downloads_rev.get();
+        self.downloads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(k, v)| {
+                let state = match v {
+                    Saving::Running(d) => FileState::Saving(d.percent()),
+                    Saving::Ended(s) => s.clone(),
+                };
+                (k.clone(), state)
+            })
+            .collect()
+    }
+
+    fn bump_downloads(&self) {
+        let n = self
+            .downloads_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        self.downloads_rev.set(n);
+    }
+
+    /// Starts saving file `index` of the item `id`; a download of that file already running is
+    /// left alone.
+    fn start_download(&self, id: &(String, String), index: usize) {
+        let Some(it) = untracked(|| self.find(id)) else {
+            return;
+        };
+        let Some(file) = it.item.files.get(index) else {
+            return;
+        };
+        let key = (id.0.clone(), id.1.clone(), file.id.clone());
+        if matches!(
+            self.downloads
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&key),
+            Some(Saving::Running(_))
+        ) {
+            return;
+        }
+        let ended = |reason: String| Saving::Ended(FileState::Failed(reason));
+        let saving = match downloads::download_dir() {
+            None => ended("no downloads folder (set CLAUDE_TUI_DOWNLOADS)".into()),
+            Some(dir) => match std::fs::create_dir_all(&dir) {
+                Err(e) => ended(format!("couldn't make {} ({e})", dir.display())),
+                Ok(()) => {
+                    let target = downloads::unique_path(&dir, &downloads::safe_name(&file.name));
+                    let download = Download::new(&id.0, &id.1, index as u32, file, target);
+                    self.ask(&id.0, download.want());
+                    Saving::Running(download)
+                }
+            },
+        };
+        self.downloads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, saving);
+        self.bump_downloads();
+        // The first reply may have come before the download was in the map.
+        self.drive_downloads();
+    }
+
+    fn ask(&self, hub: &str, want: Want) {
+        let msg = self
+            .sessions
+            .change(|s| (false, s.ask(hub, want, hubs::now_ms(), None)));
+        if let Some(msg) = msg {
+            self.links.send(hub, msg);
+        }
+    }
+
+    /// Moves each running download on by the reply to its last request.
+    fn drive_downloads(&self) {
+        self.sessions.revision().get();
+        let mut ended: Vec<(DownloadKey, FileState)> = Vec::new();
+        let mut moved = false;
+        {
+            let mut all = self.downloads.lock().unwrap_or_else(|e| e.into_inner());
+            for (key, saving) in all.iter_mut() {
+                let Saving::Running(d) = saving else {
+                    continue;
+                };
+                let reply = self
+                    .sessions
+                    .read(|s| s.request(&d.hub, &d.want()).cloned());
+                let step = match reply {
+                    Some(Reply::Answered(msg)) => match *msg {
+                        claude_hub::protocol::ServerMsg::QueueFile(c) => d.take(&c),
+                        _ => continue,
+                    },
+                    Some(Reply::Failed(reason)) => {
+                        d.abandon();
+                        Step::Failed(downloads::failure(&reason))
+                    }
+                    _ => continue,
+                };
+                moved = true;
+                match step {
+                    // Asked before the lock goes, so another run can't read the stale reply of a
+                    // want asked for before.
+                    Step::Next(want) => self.ask(&d.hub, want),
+                    Step::Failed(reason) => ended.push((key.clone(), FileState::Failed(reason))),
+                    Step::Done(path) => {
+                        let shown = downloads::tilde(&path);
+                        let opened = open_url(&path.display().to_string()).err();
+                        ended.push((key.clone(), FileState::Saved(shown, opened)));
+                    }
+                }
+            }
+            for (key, state) in ended {
+                all.insert(key, Saving::Ended(state));
+            }
+        }
+        if moved {
+            self.bump_downloads();
+        }
     }
 
     fn find(&self, id: &(String, String)) -> Option<ItemView> {
@@ -629,6 +850,7 @@ impl Queue {
                     self.error.set(format!("Couldn't open the link ({e})"));
                 }
             }
+            Part::File(i) => self.start_download(&id, i),
             _ => {}
         }
     }
@@ -690,6 +912,10 @@ impl Queue {
         nav::focus_wrapped(self.wrap);
     }
 
+    fn is_open_item(&self, it: &ItemView) -> bool {
+        untracked(|| self.item.get()) == Some((it.hub_id.clone(), it.item.id.clone()))
+    }
+
     /// A mark key on `it`; true when the item takes it.
     fn mark_key(&self, it: &ItemView, code: KeyCode) -> bool {
         let mark = match code {
@@ -734,6 +960,18 @@ impl Queue {
                     None => false,
                 }
             }
+            KeyCode::Char(c @ ('f' | '1'..='9')) if self.is_open_item(&it) => {
+                let index = if c == 'f' {
+                    0
+                } else {
+                    c as usize - '1' as usize
+                };
+                if index >= it.item.files.len() {
+                    return false;
+                }
+                self.start_download(&(it.hub_id.clone(), it.item.id.clone()), index);
+                true
+            }
             code => self.mark_key(&it, code),
         }
     }
@@ -745,12 +983,13 @@ impl Queue {
         let rows = derived({
             let this = this.clone();
             move || {
-                build_rows(
+                build_rows_with(
                     &this.lists(),
                     this.item.get().as_ref(),
                     &this.error.get(),
                     usize::from(width.get()),
                     hubs::now_ms(),
+                    &this.file_states(),
                 )
             }
         });
@@ -1147,6 +1386,61 @@ mod tests {
             300_000,
         );
         assert_eq!(texts(&rows), ["decision", "claude", "done", "3m"]);
+    }
+
+    #[test]
+    fn the_open_item_has_a_row_for_each_file_ending_with_its_download() {
+        use claude_hub::protocol::QueueFile;
+        let mut it = item(QueueKind::Done);
+        it.item.files = vec![
+            QueueFile {
+                id: "a".into(),
+                name: "pic.png".into(),
+                label: Some("shot".into()),
+                size: 18,
+                media_type: "image/png".into(),
+            },
+            QueueFile {
+                id: "b".into(),
+                name: "big.bin".into(),
+                label: None,
+                size: 2_621_440,
+                media_type: "application/octet-stream".into(),
+            },
+        ];
+        let id = (it.hub_id.clone(), it.item.id.clone());
+        let mut states = FileStates::new();
+        states.insert(
+            (id.0.clone(), id.1.clone(), "b".into()),
+            FileState::Saving(40),
+        );
+        let rows = build_rows_with(
+            &lists(vec![it.clone()], Vec::new(), Vec::new()),
+            Some(&id),
+            "",
+            80,
+            0,
+            &states,
+        );
+        let files: Vec<(Part, String)> = rows
+            .iter()
+            .filter(|r| matches!(r.key.part, Part::File(_)))
+            .map(|r| match &r.content {
+                Content::Text { text, .. } => (r.key.part.clone(), text.clone()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            files,
+            vec![
+                (Part::File(0), "file 1: pic.png · 18 B  (shot)".to_string()),
+                (
+                    Part::File(1),
+                    "file 2: big.bin · 2.5 MB  saving 40%".to_string()
+                ),
+            ]
+        );
+        assert!(item_hint(&it).contains("f  1-9 download"));
     }
 
     #[test]

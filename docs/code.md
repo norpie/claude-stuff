@@ -533,7 +533,14 @@
     `Modal` (`s` seen, `b` back, `d` done, `a` answer: a `RadioGroup` of the options plus `Other`, Ctrl-s sends;
     `why` gives the hub's refusals in words), `show_item(hub, item)`; `QueueOpened` on show at most once a minute
     to hubs with `queue`. `review_text` is the counts' `N to review`; `kind_word` and `kind_tone` word the left
-    column's teaser.
+    column's teaser. The open item has a `Part::File(i)` row per file (`file n: name · size`, label, the
+    download's `FileState` at the end; `build_rows_with` takes the states); Enter on it, `f` or `1`-`9` start
+    `Queue::start_download`, and an effect (`drive_downloads`) follows each reply to the next chunk, then opens
+    the saved file with `open_url`.
+  - `src/downloads.rs`: a queue file saved by chunks: `Download` (`want`, `take(&QueueFileChunk) -> Step`:
+    `Next`, `Done`, `Failed`; checks file id, offset and size, appends to `<target>.part`, renames at the end),
+    `download_dir` (`CLAUDE_TUI_DOWNLOADS`, `$XDG_DOWNLOAD_DIR`, `~/Downloads`), `safe_name`, `unique_path`
+    (`name (1).ext`), `tilde`.
   - `src/notices_ui.rs`: the notifications (`NoticesScreen`; `N`, palette `Notifications`): a `Table` newest first;
     Enter on a question opens its answer modal (`Session::answer_question`), turn and notify open the session,
     review opens the queue item.

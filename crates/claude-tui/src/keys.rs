@@ -312,6 +312,11 @@ pub const KEYS: &[KeyDef] = &[
     place("Review queue", "d", "mark an open action done"),
     place(
         "Review queue",
+        "f  1-9  enter",
+        "save an open item's file (the first, the n-th, or the row's) and open it",
+    ),
+    place(
+        "Review queue",
         "n",
         "start a session where a decision can't be answered",
     ),

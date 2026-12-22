@@ -774,3 +774,94 @@ async fn a_decisions_card_in_the_drawer_shows_one_hint_line() {
     assert_eq!(hints, 1, "{screen}");
     assert!(!screen.contains("esc close"), "{screen}");
 }
+
+#[allow(unsafe_code)]
+fn set_downloads(dir: &Path) {
+    // Each test runs in its own process under nextest, so nothing else reads the environment.
+    unsafe { std::env::set_var("CLAUDE_TUI_DOWNLOADS", dir) };
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_digit_saves_a_files_chunks_opens_it_and_a_second_save_is_numbered() {
+    use std::os::unix::fs::PermissionsExt;
+    let (hub, dir) = hub_with_poster().await;
+    let tools = tempfile::tempdir().unwrap();
+    let out = tools.path().join("opened");
+    let script = tools.path().join("opener");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho \"$1\" >> {}\n", out.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    set_opener(&script);
+    let saved = tools.path().join("saved");
+    set_downloads(&saved);
+
+    let sources = tempfile::tempdir().unwrap();
+    let big: Vec<u8> = (0..2_621_440u32).map(|i| (i % 251) as u8).collect();
+    let big_path = sources.path().join("report.bin");
+    std::fs::write(&big_path, &big).unwrap();
+    let png_path = sources.path().join("pic.png");
+    std::fs::write(&png_path, b"\x89PNG\r\n\x1a\nnot really").unwrap();
+    hub.review_post(
+        "poster",
+        "f1",
+        "done",
+        "Has files",
+        json!({"files": [
+            {"path": png_path.display().to_string(), "label": "the picture"},
+            {"path": big_path.display().to_string()},
+        ]}),
+    )
+    .await;
+    let mut h = mount(dir.path(), WIDTH);
+    open_queue(&mut h).await;
+    wait_for(&mut h, "Has files", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "file 2: report.bin · 2.5 MB", true).await;
+    let screen = h.screen();
+    assert!(screen.contains("file 1: pic.png"), "{screen}");
+    assert!(screen.contains("(the picture)"), "{screen}");
+    assert!(screen.contains("f  1-9 download"), "{screen}");
+
+    h.type_text("2");
+    wait_for(&mut h, "saved", true).await;
+    let first = saved.join("report.bin");
+    assert_eq!(std::fs::read(&first).unwrap(), big);
+    assert!(!saved.join("report.bin.part").exists());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if std::fs::read_to_string(&out).is_ok_and(|t| t.ends_with('\n')) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the opener never ran");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        std::fs::read_to_string(&out).unwrap().trim(),
+        first.display().to_string()
+    );
+
+    h.type_text("2");
+    let second = saved.join("report (1).bin");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !second.exists() {
+        assert!(Instant::now() < deadline, "no second copy:\n{}", h.screen());
+        h.screen();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(std::fs::read(&second).unwrap(), big);
+
+    // Enter on a file row saves it too.
+    h.click_text("file 1: pic.png");
+    h.press(KeyCode::Enter);
+    let png = saved.join("pic.png");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !png.exists() {
+        assert!(Instant::now() < deadline, "no picture:\n{}", h.screen());
+        h.screen();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(std::fs::read(&png).unwrap(), b"\x89PNG\r\n\x1a\nnot really");
+}
