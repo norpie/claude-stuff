@@ -96,7 +96,7 @@ phone are used by one session at a time across repos, and everything else runs s
    - [ ] After a week (12-17), count the timing runs spoiled by a build and the repo each came from (decision 2).
 4. **First come, first served.** Exit: waiters for the machine and for each resource go in the order they
    arrived, with the checks in `briefs/lock-fifo.md`, used for real before it lands.
-   - [ ] Tickets and the place shown while waiting; `--first`, `--build` sharing and quiet holding back later builds kept.
+   - [x] Tickets and the place shown while waiting; `--first`, `--build` sharing and quiet holding back later builds kept.
 
 ## Left open
 
@@ -124,3 +124,8 @@ phone are used by one session at a time across repos, and everything else runs s
   for a `postgres` holder in another repo. The other repos' commands were not run. The ky repos' `scripts/up.sh` take
   the lock from their callers; the scripts themselves are `land`'s. The week's count is what is left.
 - 2026-12-22 14:30 Stage 4 briefed (`briefs/lock-fifo.md`): the user asked for FIFO, since several leads will queue at once in the reset burn.
+- 2026-12-22 15:00 Stage 4 built on `worktree-lock-fifo` (`briefs/lock-fifo.md`): a ticket queue per lock in front of
+  the old flocks, which stay the exclusion. Used for real on a throwaway runtime directory: 12 `--need` runs and a
+  build/quiet mix served in arrival order, builds at the head together. An old copy beside the new one can jump
+  ahead of new waiters but never overlaps them. The old script itself kept arrival order in 30 idle rounds, so
+  the reordering the stage was briefed for wasn't reproduced. `inotify-tools` joins the package.

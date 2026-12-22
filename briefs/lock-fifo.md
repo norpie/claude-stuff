@@ -7,7 +7,8 @@ edits those after.
 
 ## Where it stands
 
-14:54 Step 1 (the queue in `lock.sh`) landed on the branch; step 2 (the tests) is with the coder. Branch `worktree-lock-fifo`, in the worktree
+15:00 Steps 1 to 3 done: the queue in `lock.sh` (`c6c3354`), its tests (`08e1f3b`), the real run (Findings).
+Left: `workflow-land --check` and the report. Branch `worktree-lock-fifo`, in the worktree
 `.claude/worktrees/agent-a4094097cbbf45919`.
 
 ## The symptom
@@ -124,3 +125,29 @@ coder); step 3 is runs and notes, so it stays with me.
   line from `take` still prints when a run has its turn but the flock is busy; a run whose own ticket vanished
   exits 2. Ticket order rests on glob order with a local `LC_COLLATE=C`; a caller's `LC_ALL` overrides that, but
   the names differ only in fixed-width digits, which every locale sorts the same.
+- 14:59 Step 2 done by the coder, `08e1f3b`: cases (a) to (f) in `lock-test.sh`; the package build passes. Its
+  first build failed once in `land-test` (a stray `Killed sleep "$poll"` line after the verdict), and passed
+  unchanged the second time: an unrelated flake in `land-test.sh`, not looked into.
+- **The old script keeps order in the simple case.** Case (a) against `main`'s `lock.sh`, cut down to print each
+  round's order: 30 rounds over two runs, every one `h w1 w2 w3 w4 w5`. The kernel wakes the waiters blocked on
+  the same `.gate` flock in arrival order, so the symptom isn't reproducible idle with one exclusive resource;
+  where the old order did go astray is not shown here (load, shared waiters, waiters split between `.gate` and
+  `.lock`). The new script gives the order by construction (tickets), so case (a) checks the new code but
+  wouldn't catch a return to the old. Not loosened.
+- 15:00 **Used for real** (`/tmp/lock-fifo-real/run.sh`, the branch's `lock.sh` and `main`'s, copied to
+  `/tmp/lock-fifo-real/`, with `XDG_RUNTIME_DIR` and `WORKFLOW_RESOURCES` in `/tmp/lock-fifo-real/w`, inotify from
+  `nix shell nixpkgs#inotify-tools`). Each run logged its start and end; no two exclusive runs overlapped in any
+  part.
+  - 12 `--need dev` runs 0.15 s apart behind a 1 s holder: served `n00 n01 ... n11` in order. The last printed
+    `8th in line`, then 7th down to 2nd, one line per step.
+  - Machine, 0.2 s apart: b1 b2 `--build` (1.5 s), q1 `--quiet`, b3 `--build`, q2 `--quiet`, b4 b5 `--build`:
+    started `b1 b2 q1 b3 q2 b5 b4`. b4 and b5 have their turn together once q2 holds the machine, and both wait on
+    q2's flock, so which starts first is the kernel's; they run side by side, as builds at the head should.
+  - **Old beside new**, alternating old and new `--need dev` runs 0.15 s apart behind a holder: started
+    `h0 old1 new2 old3 old5 old7 new4 new6 new8`. An old copy goes straight to the `.gate` flock; a new one
+    joins it only when its ticket's turn comes, so old copies jump ahead of new ones that are waiting. Exclusion
+    held: no overlap.
+  - An old `--quiet` waiting while a new build holds, with new builds arriving behind it: `B1 Q B2 B3`. New runs
+    still pass through `.gate`, so an old quiet run keeps holding back later builds.
+  - Left in the runtime directory: the lock, gate and first files as before, and a `<base>.seq` counter per lock
+    (a few bytes each; the directory is cleared at reboot). Nothing from the run left in `ps`.
