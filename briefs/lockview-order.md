@@ -8,7 +8,8 @@ files). Not `workflow/`: `workflow-lock` is done.
 
 ## Where it stands
 
-Steps 1 (hub) and 2 (TUI) done and reviewed; step 3 (app) with the coder. Branch `worktree-lockview-order`.
+Steps 1-3 (hub, TUI, app) done and reviewed; step 4 (Note20) next, with binaries and APK in
+`/tmp/lockview-order/` built from d1b44d7. Branch `worktree-lockview-order`.
 
 ## The symptom
 
@@ -152,3 +153,6 @@ the review of each step stay with me, as they are runs on the device and notes.
   order" text. `cargo nextest run -p claude-tui -E 'binary(locks) or test(locks)'`: 36 pass (the bare `locks`
   filter misses most of the `locks` binary). Renders in `briefs/lockview-order-renders/` (80: `machine  3 queued,
   the last 1 not in order (older workflow-lock)`, rows `1st`, `2nd`, `queued`; note20 `1st ... --first adb shell`).
+- **Step 3 (coder, reviewed; d1b44d7).** `RunView.place`/`place_text`/`first`/`together`; the sheet's `Waiting, in
+  order` with an `lk-place` chip and a `first` chip, `Not in order (older workflow-lock)` after; the home line's
+  `<label> next: <repo>[ mode]` before `N waiting`. node tests 70 pass, `claude-app` locks 4 pass, APK builds.
