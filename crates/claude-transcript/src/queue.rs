@@ -23,6 +23,9 @@ pub struct HubQueue {
     items: BTreeMap<String, QueueItem>,
     last_opened_ms: Option<u64>,
     pending: BTreeMap<String, Pending>,
+    /// Items whose pending mark or answer the hub accepted. The hub sends its result before the
+    /// change that carries the effect, so the pending one stays until that change comes.
+    accepted: BTreeSet<String>,
     refused: BTreeMap<String, String>,
     loaded: bool,
 }
@@ -43,6 +46,7 @@ impl HubQueue {
                     if old.remove(&item.id).as_ref() != Some(item) {
                         self.refused.remove(&item.id);
                     }
+                    self.settle(&item.id);
                     self.items.insert(item.id.clone(), item.clone());
                 }
                 for id in old.keys() {
@@ -60,6 +64,7 @@ impl HubQueue {
                     if self.items.get(&item.id) != Some(item) {
                         self.refused.remove(&item.id);
                     }
+                    self.settle(&item.id);
                     self.items.insert(item.id.clone(), item.clone());
                 }
                 for id in removed {
@@ -75,10 +80,14 @@ impl HubQueue {
                 reason,
                 ..
             } => {
-                self.pending.remove(item_id);
                 if *accepted {
+                    if self.pending.contains_key(item_id) {
+                        self.accepted.insert(item_id.clone());
+                    }
                     self.refused.remove(item_id);
                 } else {
+                    self.pending.remove(item_id);
+                    self.accepted.remove(item_id);
                     self.refused.insert(
                         item_id.clone(),
                         reason.clone().unwrap_or_else(|| "refused".into()),
@@ -92,12 +101,20 @@ impl HubQueue {
 
     fn forget(&mut self, id: &str) {
         self.pending.remove(id);
+        self.accepted.remove(id);
         self.refused.remove(id);
+    }
+
+    fn settle(&mut self, id: &str) {
+        if self.accepted.remove(id) {
+            self.pending.remove(id);
+        }
     }
 
     /// A mark is on its way to the hub.
     pub fn sending_mark(&mut self, item_id: &str, mark: QueueMark, now_ms: u64) {
         self.refused.remove(item_id);
+        self.accepted.remove(item_id);
         self.pending
             .insert(item_id.into(), Pending::Mark(mark, now_ms));
     }
@@ -105,12 +122,14 @@ impl HubQueue {
     /// An answer is on its way to the hub. Its text isn't kept: the hub's change shows it.
     pub fn sending_answer(&mut self, item_id: &str) {
         self.refused.remove(item_id);
+        self.accepted.remove(item_id);
         self.pending.insert(item_id.into(), Pending::Answer);
     }
 
     /// The connection dropped: what was in flight gets no result.
     pub fn connection_lost(&mut self) {
         self.pending.clear();
+        self.accepted.clear();
     }
 
     /// The file at `index` of the item, as the hub last sent it.
@@ -448,15 +467,27 @@ mod tests {
         assert!(v.open.is_empty());
         assert_eq!(ids(&v.history), ["a", "n"]);
 
-        // The result drops the mark; the hub's change would carry its effect.
+        // The hub's result comes before its change: the mark holds until the change.
         q.apply(&result("n", true, None));
         let v = one(&q, &none, true, 600);
-        assert_eq!(ids(&v.unseen), ["n", "b"]);
-        assert_eq!(v.unseen[0].pending, None);
+        assert_eq!(ids(&v.history), ["a", "n"]);
+        assert_eq!(v.history[1].pending, Some("seen"));
+        let mut seen = item("n", QueueKind::Done, "g/r", 1);
+        seen.seen_ms = Some(505);
+        seen.cleared_ms = Some(505);
+        q.apply(&ServerMsg::QueueChanged {
+            items: vec![seen],
+            removed: Vec::new(),
+            last_opened_ms: None,
+        });
+        let v = one(&q, &none, true, 600);
+        assert_eq!(ids(&v.history), ["a", "n"]);
+        assert_eq!(v.history[1].pending, None);
+        assert_eq!(v.history[1].item.seen_ms, Some(505));
 
         q.connection_lost();
         let v = one(&q, &none, true, 600);
-        assert_eq!(ids(&v.unseen), ["n", "a", "b"]);
+        assert_eq!(ids(&v.unseen), ["a", "b"]);
         assert!(v.unseen.iter().all(|i| i.pending.is_none()));
     }
 
@@ -494,8 +525,14 @@ mod tests {
 
         q.apply(&result("d", true, None));
         let v = one(&q, &live, true, 10);
-        assert_eq!(v.unseen[0].pending, None);
+        assert_eq!(v.unseen[0].pending, Some("answer"));
         assert_eq!(v.unseen[0].refused, None);
+
+        let mut answered = item("d", QueueKind::Decision, "g/r", 1);
+        answered.updates = 2;
+        q.apply(&snapshot(vec![answered], None));
+        let v = one(&q, &live, true, 10);
+        assert_eq!(v.unseen[0].pending, None);
 
         q.sending_answer("d");
         q.apply(&result("d", false, Some("no_session")));
