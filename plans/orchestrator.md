@@ -1,0 +1,53 @@
+# Plan: `orchestrator`, one session that gives the repos' leads their worker slots (2026-12-22)
+
+PLAN.md's `orchestrator`: during a big spend (the Holiday reset burn, Dec 24-25) and after it, many repos have
+a lead running workers at once. One session holds the machine-wide count of worker slots, gives freed slots to
+the repo with the highest priority, and starts a lead in a repo that has ready work and none running.
+
+## Where it starts
+
+- Each lead decides its own worker count (`LEAD.md`, "How many agents"), from the daemon's `usage_now` advice
+  and what it can see. Nothing counts workers across repos. `workflow-lock` serialises builds, tests and shared
+  devices machine-wide, but not how many agents run.
+- 12-22: the survey of 13 repos for the reset burn (`/tmp/reset-plan/{A,B,C}.md`) found about 8-10 workers of
+  ready, mostly-coding work and, behind your decisions, three milestones to plan (coexist `build`, image-editor
+  `power`, seer `ux`). The review queue has one item per repo (`reset-<repo>`).
+- `usage_now`'s advice gives `more_agents_fit` at the weekly pace (0.24% of the week an hour per agent before
+  the promo's half rate counted) and the active agents on this machine.
+- `SendMessage` reaches other local sessions by name (`ListAgents`). The hub starts sessions.
+
+## Decisions
+
+1. **Priority between repos (user, 12-22):** a table the user agrees with the orchestrator beforehand. The
+   orchestrator holds it and doesn't change it on its own; if it thinks the table is wrong it asks.
+2. **Lead lifetime (user, 12-22):** a lead stays while its repo has queued work or running workers. When both
+   are gone it releases its slots and the orchestrator closes it. Milestones that overlap in one repo keep one
+   lead, which owns all that repo's workers. A restarted lead starts from `STATUS.md`.
+3. **Where it lives (user, 12-22):** this repo, in `workflow/`.
+4. **The split.** Counting slots and enforcing a cap are mechanical: a tool, not a model. The orchestrator
+   session does only what needs judgment: starting and closing leads, sending freed slots by the priority
+   table, posting to the review queue. Hooks and tools start in warn mode, as the bash hook did.
+5. **Default until decided: who sets the per-repo cap.** The cap is the daemon's `more_agents_fit`, less load
+   and disk, split by the priority table.
+
+## Stages
+
+1. **`workflow-slots`** (open). A machine-wide semaphore beside `workflow-lock`: `take N`, `release [N]`,
+   `status`, with holders recorded per repo and session, dead holders dropped, the cap from a settings file
+   with the daemon's advice as an optional input. Warn mode first: a lead that skips it isn't blocked.
+   `workflow-checkin` prints the slots a lead holds. Brief: `briefs/slots.md`.
+2. **The ready signal and the table.** A file per repo with the lead's ready briefs and running workers, and the
+   priority table. Read by the orchestrator, written by the lead's check-in.
+3. **The orchestrator's rules and agent.** `workflow/ORCHESTRATOR.md` (short) and an agent definition. Run by
+   hand for the reset burn: the user and the lead of this repo fix the table and the lead acts as the
+   orchestrator with `workflow-slots`.
+4. **The launcher.** Start a lead in a repo through the hub's start-session path, unattended. Unchecked: whether
+   it can start a session in a given directory without the user.
+5. **After the burn.** Read what the slot table and the warnings showed, decide which rules in `LEAD.md` ("How
+   many agents") it replaces, and shorten them.
+
+## Left open
+
+## Log
+
+- 2026-12-22 14:05 Milestone started on the user's go. Stage 1 briefed (`briefs/slots.md`).

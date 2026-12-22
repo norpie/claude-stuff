@@ -310,6 +310,19 @@ anything is built.
 - Done: the TUI's colours, padding and borders in `style.rs`, flows as modals and panes over the board, one
   frame for the full views, 21 views rendered and checked in `tests/look.rs`. The user used it and called it done (12-22).
 
+## `orchestrator`: one session that gives the repos' leads their worker slots
+
+During a big spend (the Holiday reset burn, Dec 24-25) many repos have a lead running workers at once. A tool
+counts worker slots across the machine, and one session sends freed slots to the repo with the highest priority
+in a table the user agreed beforehand, starts a lead in a repo with ready work and none running, and closes one
+with nothing left. Stages in `orchestrator.md`.
+
+- State: active (12-22)
+- Needs: none
+- Optional: `usage` (its `more_agents_fit` sets the cap)
+- Exit: a burn runs with slots counted across at least three repos and the table's order kept, and the user
+  reads what it did in the review queue and calls it useful.
+
 ## Later: to look into
 
 Ideas raised but not yet milestones. Each becomes one when it is taken up.
