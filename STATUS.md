@@ -4,6 +4,7 @@
 
 ## In progress
 
+- `attach` started 19:56: a worker on stages 1–3, hub then app then TUI (`briefs/attach.md`, `plans/attach.md`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked; 40–42 landed, 41 and 42 not deployed (`plans/polish.md`).
 
@@ -31,6 +32,7 @@
 
 ## Milestones
 
+- `attach` files on queue items: active; stage 1 (hub) in progress (`plans/attach.md`)
 - `orchestrator` slots across repos and a session that hands them out: active; stage 1 landed (`plans/orchestrator.md`)
 - `redesign` closed 12-22 (`plans/redesign.md`)
 - `lockview` locks and landings in the app and TUI: active; stages 1–4 landed, deployed 12-22, the live run is left (`plans/lockview.md`)

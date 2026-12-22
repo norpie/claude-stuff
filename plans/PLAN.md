@@ -77,6 +77,17 @@ notifications itself: questions answered from the notification, turns ending in 
 - Done: the app's notifications in place of `claude-notify` and ntfy, questions answered from them, `claude-notify`
   off on both machines. Called done by the user 12-09; changes from use go to `polish`.
 
+## `attach`: files on review queue items
+
+Agents attach files to queue items: images show in the item, other files download from the app or TUI, an APK
+opens the installer. Stages in `attach.md`.
+
+- State: active
+- Needs: none
+- Optional: none
+- Exit: an agent posts an item with a screenshot and an APK; on the phone the screenshot shows and the APK
+  downloads and opens the installer; the TUI saves both to `~/Downloads`.
+
 ## `polish`: the app from use
 
 The user's list of changes and additions after using the app, the TUI, the app's notifications and the usage
