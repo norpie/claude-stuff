@@ -7,7 +7,10 @@ Role: worker. Branch: `worktree-viewer` from `main`. Files it may touch: a new `
 
 ## Where it stands
 
-Step 1 built (coder, `a468235`), reviewed and checked in headless Chrome (20:01). Next: step 2, the Note20.
+20:35: step 1 is built (coder, `a468235`), reviewed and checked in headless Chrome. Step 3 (`docs/code.md`) is
+done. Step 2, the Note20, is **open**: at 20:32 the phone couldn't be reached (see Findings). The lead has asked
+the user for it. To resume, bring the setup back up as described in the last Findings entry, then run step 2.
+That includes checking whether save does anything on Android, and hiding the button there if it doesn't.
 
 ## The deliverable
 
@@ -90,3 +93,30 @@ and notes).
   (left/top 0, right/bottom at the viewport); a tap while zoomed doesn't close; double-tap zoomed goes to
   fit and at fit to 2.5x keeping the tapped point (tx -300 at x 200); a pinch back to fit; a tap at fit
   closes; Escape and the close button close.
+- 20:03 Device-run setup (to clean up): temp hub, the installed `claude-hub` (nothing hub-side changes), PID
+  436472, `/tmp/viewer-run/{config.toml,mod.sock,state}`, `127.0.0.1:47993`; test tmux `workflow-tmux -L viewer`
+  session `t` (pane PID 437810): a Haiku session in `/tmp/viewer-run/proj` with the worktree's mod
+  (`--plugin-dir`, `hub@claude-stuff` off, remote control off, `CLAUDE_HUB_SOCKET` the temp socket), which read
+  `grid.png` (1200x800 labelled grid, red corners). Its folder in `~/.claude/projects/` is
+  `-tmp-viewer-run-proj` (delete at the end). Claude Code asked to make auto mode the default; answered No.
+- 20:22 The first APK build (a fresh worktree: rust-std for the Android targets, the Gradle download) hit
+  `workflow-lock`'s 20-minute limit and was stopped; restarted with `--limit 45`.
+- 20:31 APK built from `3bdb29a` (`target/claude-app.apk` in this worktree, 49 MB).
+- 20:32 The Note20 is unreachable. I held `workflow-lock --need note20` and found no device on USB.
+  `adb connect 192.168.1.19:5555` timed out and the address doesn't answer ping. This machine's Wi-Fi is now on
+  `192.168.33.x` (`ip neigh`: .1, .3, .5), so the briefs' `192.168.1.x` addresses don't apply. I didn't scan the
+  LAN, because a guessed adb address could be the user's S24 or tablet. The lock was given back at 20:33.
+- 20:36 The setup is stopped, and this is how to bring it back up:
+  `mkdir -p /tmp/viewer-run/{state,locks,proj}`. Write `/tmp/viewer-run/config.toml` with `listen`/`addresses`
+  `127.0.0.1:47993`, `machine = "viewer-test"`, `state_dir`/`locks_dir` under `/tmp/viewer-run` and `tmux_socket`
+  `/tmp/viewer-run/tmux.sock`. Start the hub with `setsid claude-hub serve --mod-socket /tmp/viewer-run/mod.sock
+  --state-dir /tmp/viewer-run/state --listen 127.0.0.1:47993 --config /tmp/viewer-run/config.toml &` and save its
+  PID. For the test image, the grid PNG comes from `/tmp/viewer-run/mkgrid.html` (headless Chrome `--dump-dom`,
+  base64-decode the data URL) into `proj/grid.png`. For the session, run `workflow-tmux -L viewer new-session -d -s t -c
+  /tmp/viewer-run/proj "env CLAUDE_HUB_SOCKET=/tmp/viewer-run/mod.sock claude --model haiku --plugin-dir
+  <worktree>/plugins/hub --settings '{\"enabledPlugins\":{\"hub@claude-stuff\":false},\"remoteControlAtStartup\":false}'"`.
+  Trust the folder (Down Enter) and answer No to auto mode (Down Enter). Then prompt `Use the Read tool on
+  grid.png ...`. On the phone, run `adb reverse tcp:47993 tcp:47993`, pair with `claude-hub pair --mod-socket
+  /tmp/viewer-run/mod.sock` by typed payload (the part after `?` first), then `ANDROID_SERIAL=<serial>
+  claude-app-install` from this worktree. To clean up, unpair in the app, run `adb reverse --remove tcp:47993`,
+  kill-server the `viewer` tmux, stop the hub by its PID and remove `~/.claude/projects/-tmp-viewer-run-proj`.

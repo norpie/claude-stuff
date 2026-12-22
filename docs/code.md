@@ -352,8 +352,11 @@
     `halves(s)` (Context and Plan side by side) for the transcript header (`.t-treebtn.spend` in `app.js`)
     and the lead card, each agent row's share (own, with its agents, Fable). `go(hash)` in `app.js` keeps one chain, session → tree → agent (push
     deeper, back to one below, replace across); `transcript.js` speaker tags, and thumbnails (chips on a hub without
-    `image`) for `[Image: <path>]` lines with a full-screen viewer; the stop and End confirms; the cleared tag;
-    `thumbNode`, `toolImages` (thumbnails under a tool's line, opening the viewer); the bell (`#t-watch`,
+    `image`) for `[Image: <path>]` lines; the stop and End confirms; the cleared tag;
+    `thumbNode`, `toolImages` (thumbnails under a tool's line, opening the viewer); `viewer.js` the full-screen
+    image viewer, `Viewer.open(url, { label })` (`#img-view`: pinch, wheel and double-tap zoom 1x to 8x, pan
+    kept within the image, a tap closes only at fit, Back/Escape/close button close it as a history step, a
+    label and a save button (`<a download>`)); the bell (`#t-watch`,
     `renderSessionControls`) watches a session for turn-end notifications. Each screen scrolls inside
     its own element, since the WebView draws a scrollbar for page scrolling.
     `queue.js` the review section on home (under the questions), swipe rows (right seen, left to the back),
