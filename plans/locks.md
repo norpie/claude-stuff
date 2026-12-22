@@ -129,3 +129,4 @@ phone are used by one session at a time across repos, and everything else runs s
   build/quiet mix served in arrival order, builds at the head together. An old copy beside the new one can jump
   ahead of new waiters but never overlaps them. The old script itself kept arrival order in 30 idle rounds, so
   the reordering the stage was briefed for wasn't reproduced. `inotify-tools` joins the package.
+- 2026-12-22 15:03 Stage 4 landed (d932629). The old script also served five idle waiters in order, so the reordering the brief described was not reproduced; the queue is checked by the other cases and a real run. After the rebuild look for `(Nth in line)`, a run stuck with nobody holding the lock (`$XDG_RUNTIME_DIR/workflow-locks/*.ticket`) and exit 2 "ticket ... is gone".

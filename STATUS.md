@@ -13,7 +13,7 @@
 
 - `orchestrator` started 14:07: stage 1 `workflow-slots` landed (763a2e5, needs the nix rebuild; `briefs/done/slots.md`); stage 2 next; the reset burn plan waits on your pass through the `reset-<repo>` review items (`plans/orchestrator.md`).
 
-- `locks` stage 4, FIFO waiters (worker `lock-fifo`, `briefs/lock-fifo.md`) started 14:31.
+- `locks` stage 4, FIFO waiters, landed (d932629; needs the nix rebuild, `briefs/done/lock-fifo.md`).
 
 ## Next
 
@@ -25,7 +25,7 @@
 - Reflection 12-12 to 12-15 landed (86b9067): new rules, `workflow-tmux`, the checkin wait fix and the hub's shared-session end fix; `workflow-tmux` and the hub fix need your switch. Left open: naming the process on each batch, a mod change (`briefs/done/hub-shared-session-end.md`).
 - `polish`: focus jumping to Back when a keyboard connects, and the small desktop usage window (`plans/polish.md`, Left open).
 
-- `workflow-checkin` prints `No such file` for each new `cpu.<pid>.<ticks>` file: in `read -r … <"$sfile" 2>/dev/null` (checkin.sh, near line 240) the redirect error prints before `2>/dev/null` applies; write `2>/dev/null <"$sfile"` or test `-e` first. Harmless; fix after `lock-fifo` lands, since it may touch checkin.sh.
+- `workflow-checkin` prints `No such file` for each new `cpu.<pid>.<ticks>` file: in `read -r … <"$sfile" 2>/dev/null` (checkin.sh, near line 240) the redirect error prints before `2>/dev/null` applies; write `2>/dev/null <"$sfile"` or test `-e` first. Harmless; fix next.
 
 ## Milestones
 
