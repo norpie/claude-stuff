@@ -1128,7 +1128,8 @@ pub struct LocksInfo {
 pub struct LockResource {
     pub name: String,
     pub holders: Vec<LockRun>,
-    /// In the order they started waiting, which isn't the order `flock` serves them.
+    /// The queue's order, then those of copies of `workflow-lock` without the queue (no `place`),
+    /// by when they started waiting.
     pub waiters: Vec<LockRun>,
 }
 
@@ -1146,6 +1147,27 @@ pub struct LockRun {
     /// `build`, `quiet` or `load`; only on the machine's entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// A waiter's place in the queue, from 1; waiters with the same place start together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<u32>,
+    /// A `--first` ticket.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub first: bool,
+    /// In a group of builds that share a place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub together: bool,
+}
+
+/// `1st`, `2nd`, `3rd`, `4th`, `11th`, `21st`, `111th`.
+pub fn ordinal(n: u32) -> String {
+    let suffix = match (n % 100, n % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
 }
 
 /// A `workflow-land` run.
@@ -2225,8 +2247,22 @@ mod tests {
                         command: "--build cargo test".into(),
                         since_ms: 5,
                         mode: Some("build".into()),
+                        place: None,
+                        first: false,
+                        together: false,
                     }],
-                    waiters: vec![],
+                    waiters: vec![LockRun {
+                        pid: 9,
+                        repo: "claude".into(),
+                        session: "w".into(),
+                        session_id: None,
+                        command: "--first --need x sleep".into(),
+                        since_ms: 6,
+                        mode: None,
+                        place: Some(2),
+                        first: true,
+                        together: true,
+                    }],
                 }],
                 landings: vec![LandingRun {
                     pid: 8,
@@ -2246,6 +2282,31 @@ mod tests {
             let back: ServerMsg = serde_json::from_str(&text).unwrap();
             assert_eq!(msg, back, "{text}");
         }
+    }
+
+    #[test]
+    fn a_locks_message_from_an_older_hub_has_no_places() {
+        let text = r#"{"type":"locks","machine":"m","resources":[{"name":"machine","holders":[],"waiters":[{"pid":1,"repo":"r","session":"s","command":"c","since_ms":2}]}],"landings":[],"updated_ms":3}"#;
+        let ServerMsg::Locks(info) = serde_json::from_str(text).unwrap() else {
+            panic!("not locks");
+        };
+        let w = &info.resources[0].waiters[0];
+        assert_eq!((w.place, w.first, w.together), (None, false, false));
+        let out = serde_json::to_string(&info).unwrap();
+        assert!(!out.contains("place") && !out.contains("first") && !out.contains("together"));
+    }
+
+    #[test]
+    fn ordinals() {
+        let got: Vec<String> = [1, 2, 3, 4, 10, 11, 12, 13, 21, 22, 23, 101, 111, 112, 121]
+            .into_iter()
+            .map(ordinal)
+            .collect();
+        let want: Vec<&str> =
+            "1st 2nd 3rd 4th 10th 11th 12th 13th 21st 22nd 23rd 101st 111th 112th 121st"
+                .split(' ')
+                .collect();
+        assert_eq!(got, want);
     }
 
     #[test]

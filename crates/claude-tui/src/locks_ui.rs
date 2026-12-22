@@ -651,6 +651,9 @@ mod tests {
             command: command.into(),
             since_ms: NOW - age_ms,
             mode: None,
+            place: None,
+            first: false,
+            together: false,
         }
     }
 

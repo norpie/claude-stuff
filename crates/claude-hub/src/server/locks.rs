@@ -94,6 +94,16 @@ enum Kind {
     Waiter,
     GateWaiter,
     Landing,
+    Ticket,
+}
+
+/// What a ticket's file name and lines say about its place in the queue.
+struct Ticket {
+    /// The 13 digits of the name: the class (`0` for `--first`), then the sequence number.
+    key: String,
+    first: bool,
+    /// `build`, `alone` or `need`.
+    kind: String,
 }
 
 struct Record {
@@ -102,6 +112,7 @@ struct Record {
     run: LockRun,
     branch: String,
     step: String,
+    ticket: Option<Ticket>,
 }
 
 fn parse_local_ms(text: &str) -> Option<u64> {
@@ -118,7 +129,8 @@ fn mtime_ms(path: &Path) -> u64 {
         .map_or_else(now_ms, |d| d.as_millis() as u64)
 }
 
-/// The resource and kind a record's file name stands for, with its pid.
+/// The resource and kind a record's file name stands for, with its pid; a ticket's pid is in its
+/// first line, not its name, so it is 0 here.
 fn classify(name: &str) -> Option<(Option<String>, Kind, u32)> {
     if name.starts_with('.') {
         return None;
@@ -126,6 +138,9 @@ fn classify(name: &str) -> Option<(Option<String>, Kind, u32)> {
     if let Some(rest) = name.strip_prefix("land.") {
         let pid = rest.strip_suffix(".run")?.parse().ok()?;
         return Some((None, Kind::Landing, pid));
+    }
+    if let Some((resource, _)) = ticket_name(name) {
+        return Some((Some(resource), Kind::Ticket, 0));
     }
     let (is_holder, stem) = match name.strip_suffix(".holder") {
         Some(s) => (true, s),
@@ -161,6 +176,17 @@ fn classify(name: &str) -> Option<(Option<String>, Kind, u32)> {
     Some((Some(resource), Kind::GateWaiter, pid))
 }
 
+/// `<base>.<class><12-digit seq>.ticket`: the resource and the 13 digits.
+fn ticket_name(name: &str) -> Option<(String, String)> {
+    let stem = name.strip_suffix(".ticket")?;
+    let (base, key) = stem.rsplit_once('.')?;
+    let valid_key = key.len() == 13
+        && key.bytes().all(|b| b.is_ascii_digit())
+        && matches!(key.as_bytes()[0], b'0' | b'1');
+    let valid_base = base == "machine" || base.strip_prefix("need-").is_some_and(|x| !x.is_empty());
+    (valid_key && valid_base).then(|| (base.to_string(), key.to_string()))
+}
+
 fn command_of(line: &str) -> String {
     let words: Vec<&str> = line.split_whitespace().collect();
     // An old `--need`-only run writes an empty first word (`''`).
@@ -184,11 +210,16 @@ fn read_record(path: &Path, name: &str) -> Option<Record> {
     let (resource, kind, file_pid) = classify(name)?;
     let text = std::fs::read_to_string(path).ok()?;
     let lines: Vec<&str> = text.lines().collect();
-    if lines.len() < 6 {
+    let ticket = ticket_name(name).map(|(_, key)| Ticket {
+        first: key.starts_with('0'),
+        key,
+        kind: lines.get(7).map_or("", |l| l.trim()).to_string(),
+    });
+    if lines.len() < if ticket.is_some() { 8 } else { 6 } {
         return None;
     }
     let pid: u32 = lines[0].trim().parse().ok()?;
-    if pid != file_pid || start_ticks(pid)? != lines[1].trim() {
+    if (ticket.is_none() && pid != file_pid) || start_ticks(pid)? != lines[1].trim() {
         return None;
     }
     let since_ms = match lines.get(6).and_then(|l| parse_local_ms(l)) {
@@ -212,9 +243,13 @@ fn read_record(path: &Path, name: &str) -> Option<Record> {
             command,
             since_ms,
             mode,
+            place: None,
+            first: false,
+            together: false,
         },
         branch: lines.get(7).map_or("", |l| l.trim()).to_string(),
         step: lines.get(8).map_or("", |l| l.trim()).to_string(),
+        ticket,
     })
 }
 
@@ -292,6 +327,7 @@ pub fn load(dir: &Path, machine: &str, sessions_dir: Option<&Path>, known: &Know
 
     let mut holding: HashMap<String, Vec<LockRun>> = HashMap::new();
     let mut waiting: HashMap<String, Waiting> = HashMap::new();
+    let mut ticketed: HashMap<String, Vec<(Ticket, LockRun)>> = HashMap::new();
     let mut landings = Vec::new();
     for record in records {
         let Record {
@@ -300,8 +336,14 @@ pub fn load(dir: &Path, machine: &str, sessions_dir: Option<&Path>, known: &Know
             run,
             branch,
             step,
+            ticket,
         } = record;
         match (kind, resource) {
+            (Kind::Ticket, Some(r)) => {
+                if let Some(ticket) = ticket {
+                    ticketed.entry(r).or_default().push((ticket, run));
+                }
+            }
             (Kind::Landing, _) => landings.push(LandingRun {
                 pid: run.pid,
                 repo: run.repo,
@@ -329,15 +371,25 @@ pub fn load(dir: &Path, machine: &str, sessions_dir: Option<&Path>, known: &Know
         .map(|name| {
             let mut holders = holding.remove(&name).unwrap_or_default();
             let held: HashSet<u32> = holders.iter().map(|h| h.pid).collect();
-            let mut waiters: Vec<LockRun> = waiting
+            let mut tickets = ticketed.remove(&name).unwrap_or_default();
+            tickets.sort_by(|a, b| a.0.key.cmp(&b.0.key));
+            let with_ticket: HashSet<u32> = tickets.iter().map(|(_, run)| run.pid).collect();
+            let mut seen = HashSet::new();
+            let queue: Vec<(Ticket, LockRun)> = tickets
+                .into_iter()
+                .filter(|(_, run)| !held.contains(&run.pid) && seen.insert(run.pid))
+                .collect();
+            let mut legacy: Vec<LockRun> = waiting
                 .remove(&name)
                 .unwrap_or_default()
                 .into_values()
                 .map(|(_, run)| run)
-                .filter(|run| !held.contains(&run.pid))
+                .filter(|run| !held.contains(&run.pid) && !with_ticket.contains(&run.pid))
                 .collect();
             holders.sort_by_key(|r| (r.since_ms, r.pid));
-            waiters.sort_by_key(|r| (r.since_ms, r.pid));
+            legacy.sort_by_key(|r| (r.since_ms, r.pid));
+            let mut waiters = place_queue(queue);
+            waiters.extend(legacy);
             LockResource {
                 name,
                 holders,
@@ -351,6 +403,27 @@ pub fn load(dir: &Path, machine: &str, sessions_dir: Option<&Path>, known: &Know
         landings,
         updated_ms: now_ms(),
     }
+}
+
+/// Gives a queue in order its places: 1-based, except that two or more `build` tickets in a row
+/// share the place of the first, since the script lets them start together.
+fn place_queue(queue: Vec<(Ticket, LockRun)>) -> Vec<LockRun> {
+    let builds: Vec<bool> = queue.iter().map(|(t, _)| t.kind == "build").collect();
+    let mut out = Vec::with_capacity(queue.len());
+    let mut group = 0..0;
+    for (i, (ticket, mut run)) in queue.into_iter().enumerate() {
+        if builds[i] && !group.contains(&i) {
+            let len = builds[i..].iter().take_while(|b| **b).count();
+            group = i..i + len;
+        }
+        let grouped = builds[i] && group.len() > 1;
+        let start = if grouped { group.start } else { i };
+        run.place = Some(start as u32 + 1);
+        run.first = ticket.first;
+        run.together = grouped;
+        out.push(run);
+    }
+    out
 }
 
 /// Whether two readings say the same, leaving out when they were read.
@@ -660,6 +733,180 @@ mod tests {
         let gone = read(&d.join("missing"));
         assert_eq!(gone.resources.len(), 1);
         assert!(gone.resources[0].holders.is_empty() && gone.landings.is_empty());
+    }
+
+    fn ticket(dir: &Path, base: &str, class: u8, seq: u32, pid: u32, kind: &str, time: &str) {
+        let ticks = start_ticks(pid).unwrap();
+        let pid = pid.to_string();
+        let command = match (base, kind) {
+            ("machine", "build") => "--build x",
+            ("machine", _) => "--quiet x",
+            _ if class == 0 => "--first --need n x",
+            _ => "--need n x",
+        };
+        write(
+            dir,
+            &format!("{base}.{class}{seq:012}.ticket"),
+            &[
+                &pid,
+                &ticks,
+                "claude",
+                "s",
+                "2026-12-14 10:00:00",
+                command,
+                time,
+                kind,
+            ],
+        );
+    }
+
+    fn places(runs: &[LockRun]) -> Vec<Option<u32>> {
+        runs.iter().map(|r| r.place).collect()
+    }
+
+    const T: &str = "2026-12-14 10:00:00";
+
+    #[test]
+    fn tickets_are_in_order_by_number_and_first_goes_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut kids = Children(vec![]);
+        let (a, b, c) = (kids.spawn(), kids.spawn(), kids.spawn());
+        let d = dir.path();
+        ticket(d, "need-n", 1, 12, c, "need", T);
+        ticket(d, "need-n", 1, 3, b, "need", T);
+        ticket(d, "need-n", 0, 20, a, "need", T);
+        let info = read(d);
+        let need = resource(&info, "need-n");
+        assert_eq!(pids(&need.waiters), [a, b, c]);
+        assert_eq!(places(&need.waiters), [Some(1), Some(2), Some(3)]);
+        let flags: Vec<(bool, bool)> = need.waiters.iter().map(|w| (w.first, w.together)).collect();
+        assert_eq!(flags, [(true, false), (false, false), (false, false)]);
+        assert_eq!(need.waiters[0].since_ms, parse_local_ms(T).unwrap());
+    }
+
+    #[test]
+    fn stale_tickets_are_dropped_and_not_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut kids = Children(vec![]);
+        let (a, b, c) = (kids.spawn(), kids.spawn(), kids.spawn());
+        let d = dir.path();
+        ticket(d, "machine", 1, 1, a, "alone", T);
+        ticket(d, "machine", 1, 2, b, "alone", T);
+        ticket(d, "machine", 1, 3, c, "alone", T);
+        kids.kill(b);
+        let own = std::process::id().to_string();
+        write(
+            d,
+            &format!("machine.1{:012}.ticket", 4),
+            &[&own, "1", "r", "s", T, "--quiet x", T, "alone"],
+        );
+        let info = read(d);
+        let machine = resource(&info, "machine");
+        assert_eq!(pids(&machine.waiters), [a, c]);
+        assert_eq!(places(&machine.waiters), [Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn a_holder_with_its_ticket_is_shown_once_as_a_holder() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut kids = Children(vec![]);
+        let (a, b) = (kids.spawn(), kids.spawn());
+        let d = dir.path();
+        ticket(d, "machine", 1, 1, a, "alone", T);
+        ticket(d, "machine", 1, 2, b, "alone", T);
+        record(
+            d,
+            &format!("machine.lock.{a}.holder"),
+            a,
+            "s",
+            "--quiet x",
+            None,
+        );
+        let info = read(d);
+        let machine = resource(&info, "machine");
+        assert_eq!(pids(&machine.holders), [a]);
+        assert_eq!(pids(&machine.waiters), [b]);
+        assert_eq!(machine.waiters[0].place, Some(1));
+    }
+
+    #[test]
+    fn a_mixed_queue_lists_the_old_copies_after_the_tickets() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut kids = Children(vec![]);
+        let (a, b, c, e) = (kids.spawn(), kids.spawn(), kids.spawn(), kids.spawn());
+        let d = dir.path();
+        ticket(d, "machine", 1, 5, a, "alone", T);
+        ticket(d, "machine", 1, 6, b, "alone", T);
+        let waiter = |pid: u32, time| {
+            record(
+                d,
+                &format!("machine.lock.{pid}.waiter"),
+                pid,
+                "s",
+                "--quiet x",
+                Some(time),
+            )
+        };
+        waiter(c, "2026-12-14 09:00:00");
+        waiter(a, "2026-12-14 08:00:00");
+        record(
+            d,
+            &format!("machine.gate.{e}.holder"),
+            e,
+            "s",
+            "--quiet x",
+            Some("2026-12-14 08:30:00"),
+        );
+        let info = read(d);
+        let machine = resource(&info, "machine");
+        assert_eq!(pids(&machine.waiters), [a, b, e, c]);
+        assert_eq!(
+            places(&machine.waiters),
+            [Some(1), Some(2), None, None],
+            "a's .waiter is not listed twice"
+        );
+    }
+
+    #[test]
+    fn builds_in_a_row_share_a_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut kids = Children(vec![]);
+        let pids4: Vec<u32> = (0..4).map(|_| kids.spawn()).collect();
+        let d = dir.path();
+        for (i, (pid, kind)) in pids4
+            .iter()
+            .zip(["build", "build", "alone", "build"])
+            .enumerate()
+        {
+            ticket(d, "machine", 1, i as u32 + 1, *pid, kind, T);
+        }
+        let info = read(d);
+        let w = &resource(&info, "machine").waiters;
+        assert_eq!(places(w), [Some(1), Some(1), Some(3), Some(4)]);
+        let together: Vec<bool> = w.iter().map(|r| r.together).collect();
+        assert_eq!(together, [true, true, false, false]);
+        assert_eq!(w[0].mode.as_deref(), Some("build"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        for (i, (pid, kind)) in pids4.iter().zip(["alone", "build", "build"]).enumerate() {
+            ticket(d, "machine", 1, i as u32 + 1, *pid, kind, T);
+        }
+        let info = read(d);
+        let w = &resource(&info, "machine").waiters;
+        assert_eq!(places(w), [Some(1), Some(2), Some(2)]);
+        let together: Vec<bool> = w.iter().map(|r| r.together).collect();
+        assert_eq!(together, [false, true, true]);
+    }
+
+    #[test]
+    fn a_need_base_with_only_a_ticket_is_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut kids = Children(vec![]);
+        let a = kids.spawn();
+        ticket(dir.path(), "need-z", 1, 1, a, "need", T);
+        let info = read(dir.path());
+        assert_eq!(pids(&resource(&info, "need-z").waiters), [a]);
     }
 
     #[test]

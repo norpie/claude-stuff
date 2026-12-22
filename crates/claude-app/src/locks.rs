@@ -150,6 +150,9 @@ mod tests {
             command: "cargo".into(),
             since_ms: 1000,
             mode: mode.map(str::to_string),
+            place: None,
+            first: false,
+            together: false,
         }
     }
 
