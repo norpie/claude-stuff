@@ -3787,6 +3787,7 @@ mod tests {
 
     fn review_item(id: &str, kind: QueueKind, session: &str) -> QueueItem {
         QueueItem {
+            files: vec![],
             id: id.into(),
             project: QueueProject {
                 id: "h/u/r".into(),

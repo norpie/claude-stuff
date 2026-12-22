@@ -249,6 +249,7 @@ mod tests {
 
     fn item(id: &str, kind: QueueKind, project: &str, order: u64) -> QueueItem {
         QueueItem {
+            files: vec![],
             id: id.into(),
             project: QueueProject {
                 id: project.into(),

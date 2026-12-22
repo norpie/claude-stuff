@@ -770,6 +770,49 @@ pub struct QueueLink {
     pub target: String,
 }
 
+/// A file the hub keeps for a queue item; fetch it with `ClientMsg::QueueFile`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueFile {
+    /// The copy's name in the hub's store; it changes when a post replaces the file.
+    pub id: String,
+    /// The source's file name.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub size: u64,
+    pub media_type: String,
+}
+
+/// A file a post attaches, by path (relative to the session's working directory).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRequest {
+    pub path: String,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// The most bytes one `QueueFileChunk` carries.
+pub const FILE_CHUNK: usize = 1024 * 1024;
+
+/// A chunk of a queue file, or why there is none. `reason` is `unknown_item`, `unknown_file`,
+/// `bad_offset` or `read_failed`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueFileChunk {
+    pub item_id: String,
+    pub index: u32,
+    pub offset: u64,
+    /// The file's whole size.
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
+    /// Base64; the last chunk ends at `size`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 /// The user's answer to a decision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueAnswer {
@@ -797,6 +840,8 @@ pub struct QueueItem {
     pub new_lines: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<QueueLink>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<QueueFile>,
     /// A decision's default.
     #[serde(default)]
     pub default: Option<String>,
@@ -861,6 +906,8 @@ pub enum ReviewAction {
         text: String,
         #[serde(default)]
         links: Vec<QueueLink>,
+        #[serde(default)]
+        files: Vec<FileRequest>,
         #[serde(default)]
         default: Option<String>,
         #[serde(default)]
@@ -988,6 +1035,8 @@ pub enum ServerMsg {
     SlashCommands(SlashCommandList),
     /// Answers `ClientMsg::Image`, to the sender alone.
     Image(ImageData),
+    /// Answers `ClientMsg::QueueFile`, to the sender alone.
+    QueueFile(QueueFileChunk),
     /// The sessions this device watches: answers `ClientMsg::Watch` and follows the login's catch-up.
     Watching {
         session_ids: Vec<String>,
@@ -1430,6 +1479,14 @@ pub enum ClientMsg {
     /// After the login: marks a queue item seen, sends it to the back, or marks an action done.
     /// The hub answers with `ServerMsg::QueueResult`.
     QueueMark { item_id: String, mark: QueueMark },
+    /// After the login: asks for the bytes of a queue item's file from `offset`, at most
+    /// `FILE_CHUNK`. The hub answers with `ServerMsg::QueueFile`; a hub without `queue_files` in
+    /// its features doesn't answer.
+    QueueFile {
+        item_id: String,
+        index: u32,
+        offset: u64,
+    },
     /// After the login: the user opened the queue. The hub tells every client with
     /// `ServerMsg::QueueChanged`.
     QueueOpened,
@@ -2624,6 +2681,7 @@ mod tests {
 
     fn queue_item() -> QueueItem {
         QueueItem {
+            files: vec![],
             id: "q1".into(),
             project: QueueProject {
                 id: "github.com/u/r".into(),
@@ -2763,6 +2821,7 @@ mod tests {
             ReviewRequest {
                 session_id: "s1".into(),
                 action: ReviewAction::Post {
+                    files: vec![],
                     key: "k".into(),
                     kind: QueueKind::Problem,
                     title: "t".into(),
@@ -2776,6 +2835,7 @@ mod tests {
         let full = ReviewRequest {
             session_id: "s1".into(),
             action: ReviewAction::Post {
+                files: vec![],
                 key: "k".into(),
                 kind: QueueKind::Decision,
                 title: "t".into(),

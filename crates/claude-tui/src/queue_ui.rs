@@ -985,6 +985,7 @@ mod tests {
     fn item(kind: QueueKind) -> ItemView {
         ItemView {
             item: QueueItem {
+                files: vec![],
                 id: "q1".into(),
                 project: QueueProject {
                     id: "p".into(),

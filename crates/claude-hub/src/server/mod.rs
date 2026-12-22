@@ -36,6 +36,7 @@ pub mod images;
 pub mod locks;
 pub mod projects;
 pub mod queue;
+pub mod queue_files;
 mod spend;
 pub mod start;
 pub mod tls;
@@ -186,6 +187,8 @@ struct Shared {
     /// The review queue. Lock order: `state`, then `queue`.
     queue: Mutex<Queue>,
     queue_path: PathBuf,
+    /// The copies of the queue items' files.
+    queue_files_dir: PathBuf,
     /// Where the devices' watches are kept between runs.
     watches_path: PathBuf,
     /// `ServerMsg::QueueChanged`, to every client; sent with both locks held.
@@ -418,6 +421,11 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     let queue_path = config.state_dir.join("queue.json");
     let watches_path = config.state_dir.join("watches.json");
     let queue = Queue::load(&queue_path, now_ms());
+    let queue_files_dir = queue_files::default_dir(&config.state_dir);
+    let stale = queue_files::cleanup(&queue_files_dir, &queue.file_ids());
+    if stale > 0 {
+        eprintln!("queue dropped {stale} stale files");
+    }
 
     let mod_listener = bind_socket(&config.socket).await?;
     let tcp = TcpListener::bind(config.listen)
@@ -440,6 +448,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
                 "notifications",
                 "tool_image",
                 "queue",
+                "queue_files",
                 "git",
             ]
             .map(String::from)
@@ -496,6 +505,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         locks: watch::channel(first_locks).0,
         queue: Mutex::new(queue),
         queue_path,
+        queue_files_dir,
         watches_path,
         queue_tx: broadcast::channel(BROADCAST_CAPACITY).0,
     });
@@ -903,10 +913,42 @@ async fn mod_review(
     AxumState(sh): AxumState<Arc<Shared>>,
     body: Bytes,
 ) -> Result<Json<ReviewReply>, ApiError> {
-    let req: ReviewRequest = parse(&body)?;
+    let mut req: ReviewRequest = parse(&body)?;
     let now = now_ms();
+    let mut copies = Vec::new();
+    if let ReviewAction::Post { key, files, .. } = &mut req.action
+        && !files.is_empty()
+    {
+        let requests = std::mem::take(files);
+        let found = sh
+            .state()
+            .session_info(&req.session_id)
+            .map(|info| (QueueProject::of(info).id, info.cwd.clone()));
+        let Some((project_id, cwd)) = found else {
+            return Ok(Json(ReviewReply::default()));
+        };
+        let used = sh.queue().files_total_except(&project_id, key.trim());
+        let budget = queue_files::MAX_FILES_TOTAL.saturating_sub(used);
+        let dir = sh.queue_files_dir.clone();
+        let made = tokio::task::spawn_blocking(move || {
+            queue_files::copy_in(&dir, std::path::Path::new(&cwd), &requests, budget)
+        })
+        .await
+        .unwrap_or(Err(queue_files::FileError::CopyFailed));
+        match made {
+            Ok(made) => copies = made,
+            Err(e) => {
+                return Ok(Json(ReviewReply {
+                    known: true,
+                    error: Some(e.as_str().to_string()),
+                    ..Default::default()
+                }));
+            }
+        }
+    }
     let mut state = sh.state();
     let Some(info) = state.session_info(&req.session_id) else {
+        queue_files::delete(&sh.queue_files_dir, copies.iter().map(|f| f.id.as_str()));
         return Ok(Json(ReviewReply::default()));
     };
     let project = QueueProject::of(info);
@@ -923,20 +965,24 @@ async fn mod_review(
             title,
             text,
             links,
+            files: _,
             default,
             options,
         } => {
+            let replaced = queue.file_ids_of(&project.id, key.trim());
             let post = Post {
                 key,
                 kind,
                 title,
                 text,
                 links,
+                files: copies.clone(),
                 default,
                 options,
             };
             match queue.post(project, &req.session_id, &machine, post, now) {
                 Ok((item, new)) => {
+                    queue_files::delete(&sh.queue_files_dir, replaced.iter().map(String::as_str));
                     eprintln!(
                         "queue {} {} {}",
                         item.id,
@@ -948,7 +994,10 @@ async fn mod_review(
                     sh.publish_queue(&queue, vec![item.clone()], Vec::new());
                     reply.item = Some(item);
                 }
-                Err(e) => reply.error = Some(e.as_str().to_string()),
+                Err(e) => {
+                    queue_files::delete(&sh.queue_files_dir, copies.iter().map(|f| f.id.as_str()));
+                    reply.error = Some(e.as_str().to_string());
+                }
             }
         }
         ReviewAction::List => {
@@ -973,10 +1022,13 @@ async fn mod_review(
 fn expire_queue(sh: &Shared) {
     let mut state = sh.state();
     let mut queue = sh.queue();
-    let removed = queue.expire(now_ms());
+    let now = now_ms();
+    let files = queue.expired_file_ids(now);
+    let removed = queue.expire(now);
     if removed.is_empty() {
         return;
     }
+    queue_files::delete(&sh.queue_files_dir, files.iter().map(String::as_str));
     eprintln!("queue dropped {}", removed.join(" "));
     for id in &removed {
         let out = state.review_withdraw(id, "seen");

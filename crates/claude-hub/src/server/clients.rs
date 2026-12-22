@@ -18,7 +18,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use super::git::{self, GitError};
-use super::{Shared, images, now_ms, projects, short, start};
+use super::{Shared, images, now_ms, projects, queue_files, short, start};
 use crate::history::{self, HistoryError, Page};
 use crate::protocol::{
     Action, ClientMsg, CommandInfo, CommandStatus, GitCommitInfo, GitDiffRef, GitDiffText,
@@ -207,6 +207,7 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
         | ClientMsg::Opened { .. }
         | ClientMsg::QueueMark { .. }
         | ClientMsg::QueueOpened
+        | ClientMsg::QueueFile { .. }
         | ClientMsg::QueueAnswer { .. }
         | ClientMsg::GitLog { .. }
         | ClientMsg::GitCommit { .. }
@@ -535,6 +536,23 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
         }
         Ok(ClientMsg::QueueMark { item_id, mark }) => {
             Some(queue_mark(sh, item_id, mark, device_name))
+        }
+        Ok(ClientMsg::QueueFile {
+            item_id,
+            index,
+            offset,
+        }) => {
+            later.blocking(sh, move |sh| {
+                let item = sh.queue().get(&item_id);
+                ServerMsg::QueueFile(queue_files::chunk_for(
+                    &sh.queue_files_dir,
+                    &item_id,
+                    item.as_ref(),
+                    index,
+                    offset,
+                ))
+            });
+            None
         }
         Ok(ClientMsg::QueueOpened) => {
             let _state = sh.state();
@@ -1114,6 +1132,7 @@ async fn session(
         | ClientMsg::Opened { .. }
         | ClientMsg::QueueMark { .. }
         | ClientMsg::QueueOpened
+        | ClientMsg::QueueFile { .. }
         | ClientMsg::QueueAnswer { .. }
         | ClientMsg::GitLog { .. }
         | ClientMsg::GitCommit { .. }

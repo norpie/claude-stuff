@@ -2,13 +2,17 @@
 //! state, and the file they live in. No locking and no I/O but `load` and `save`; the server holds
 //! it behind a lock.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use super::config::write_atomic;
-use crate::protocol::{QueueAnswer, QueueItem, QueueKind, QueueLink, QueueMark, QueueProject};
+use super::queue_files::MAX_FILES_TOTAL;
+use crate::protocol::{
+    QueueAnswer, QueueFile, QueueItem, QueueKind, QueueLink, QueueMark, QueueProject,
+};
 
 /// How long a cleared item stays as history.
 const HISTORY_MS: u64 = 48 * 3600 * 1000;
@@ -31,6 +35,7 @@ pub enum QueueError {
     NotAction,
     NotDecision,
     BadAnswer,
+    QueueFull,
 }
 
 impl QueueError {
@@ -42,6 +47,7 @@ impl QueueError {
             QueueError::NotAction => "not_action",
             QueueError::NotDecision => "not_decision",
             QueueError::BadAnswer => "bad_answer",
+            QueueError::QueueFull => "queue_full",
         }
     }
 }
@@ -54,6 +60,8 @@ pub struct Post {
     pub title: String,
     pub text: String,
     pub links: Vec<QueueLink>,
+    /// Copies already made by `queue_files::copy_in`.
+    pub files: Vec<QueueFile>,
     pub default: Option<String>,
     pub options: Vec<String>,
 }
@@ -177,6 +185,11 @@ impl Queue {
             .map(str::to_string)
             .collect();
 
+        let new_total: u64 = post.files.iter().map(|f| f.size).sum();
+        if self.files_total_except(&project.id, &key) + new_total > MAX_FILES_TOTAL {
+            return Err(QueueError::QueueFull);
+        }
+
         let existing = self
             .items
             .iter_mut()
@@ -193,6 +206,7 @@ impl Queue {
             };
             item.lines = lines;
             item.links = links;
+            item.files = post.files;
             item.default = default;
             item.options = options;
             item.session_id = session_id.to_string();
@@ -217,6 +231,7 @@ impl Queue {
             lines,
             new_lines: Vec::new(),
             links,
+            files: post.files,
             default,
             options,
             session_id: session_id.to_string(),
@@ -236,6 +251,43 @@ impl Queue {
             seen_lines: Vec::new(),
         });
         Ok((item, true))
+    }
+
+    /// The bytes of every item's files but the one with this key in this project, which a post
+    /// would replace.
+    pub fn files_total_except(&self, project_id: &str, key: &str) -> u64 {
+        self.items
+            .iter()
+            .filter(|s| !(s.item.project.id == project_id && s.item.key == key))
+            .flat_map(|s| &s.item.files)
+            .map(|f| f.size)
+            .sum()
+    }
+
+    /// The ids of the copies of the item with this key in this project.
+    pub fn file_ids_of(&self, project_id: &str, key: &str) -> Vec<String> {
+        self.items
+            .iter()
+            .filter(|s| s.item.project.id == project_id && s.item.key == key)
+            .flat_map(|s| s.item.files.iter().map(|f| f.id.clone()))
+            .collect()
+    }
+
+    /// The ids of every item's copies.
+    pub fn file_ids(&self) -> HashSet<String> {
+        self.items
+            .iter()
+            .flat_map(|s| s.item.files.iter().map(|f| f.id.clone()))
+            .collect()
+    }
+
+    /// The ids of the copies of the items that `expire` would drop at `now`.
+    pub fn expired_file_ids(&self, now: u64) -> Vec<String> {
+        self.items
+            .iter()
+            .filter(|s| is_expired(&s.item, now))
+            .flat_map(|s| s.item.files.iter().map(|f| f.id.clone()))
+            .collect()
     }
 
     /// The project's items, in queue order.
@@ -415,6 +467,7 @@ mod tests {
             title: format!("title {key}"),
             text: text.into(),
             links: Vec::new(),
+            files: Vec::new(),
             default: None,
             options: Vec::new(),
         }
@@ -691,6 +744,99 @@ mod tests {
         );
         assert_eq!(q.items()[0].id, "q2");
         assert_eq!(q.list("host/u/r")[1].id, "q1");
+    }
+
+    fn file(id: &str, size: u64) -> QueueFile {
+        QueueFile {
+            id: id.into(),
+            name: id.into(),
+            label: None,
+            size,
+            media_type: "text/plain".into(),
+        }
+    }
+
+    fn with_files(key: &str, files: Vec<QueueFile>) -> Post {
+        Post {
+            files,
+            ..post(key, QueueKind::Done, "")
+        }
+    }
+
+    #[test]
+    fn the_total_cap_counts_a_replaced_items_files_out() {
+        let mut q = Queue::default();
+        let p = || project("host/u/r");
+        let big = MAX_FILES_TOTAL / 2 + 1;
+        q.post(p(), "s", "m", with_files("a", vec![file("f1", big)]), 1)
+            .unwrap();
+        assert_eq!(
+            q.post(p(), "s", "m", with_files("b", vec![file("f2", big)]), 2)
+                .unwrap_err(),
+            QueueError::QueueFull
+        );
+        assert!(q.get("q2").is_none());
+        // Replacing "a" frees its own bytes, so the same size fits again.
+        let (item, new) = q
+            .post(p(), "s", "m", with_files("a", vec![file("f3", big)]), 3)
+            .unwrap();
+        assert!(!new);
+        assert_eq!(item.files[0].id, "f3");
+        assert_eq!(q.files_total_except("host/u/r", "a"), 0);
+        assert_eq!(q.files_total_except("host/u/r", "other"), big);
+        assert_eq!(q.file_ids_of("host/u/r", "a"), ["f3"]);
+        // A post without files drops them.
+        let (item, _) = q.post(p(), "s", "m", with_files("a", vec![]), 4).unwrap();
+        assert!(item.files.is_empty());
+        assert!(q.file_ids().is_empty());
+    }
+
+    #[test]
+    fn expiry_names_the_copies_it_drops() {
+        let mut q = Queue::default();
+        q.post(
+            project("host/u/r"),
+            "s",
+            "m",
+            with_files("a", vec![file("f1", 1)]),
+            0,
+        )
+        .unwrap();
+        q.post(
+            project("host/u/r"),
+            "s",
+            "m",
+            with_files("b", vec![file("f2", 1)]),
+            0,
+        )
+        .unwrap();
+        q.mark("q1", QueueMark::Seen, "p", 10).unwrap();
+        assert!(q.expired_file_ids(10 + 48 * HOUR - 1).is_empty());
+        assert_eq!(q.expired_file_ids(10 + 48 * HOUR), ["f1"]);
+        q.expire(10 + 48 * HOUR);
+        assert_eq!(q.file_ids(), HashSet::from(["f2".to_string()]));
+    }
+
+    #[test]
+    fn files_survive_a_save_and_old_items_load_without_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("queue.json");
+        let mut q = Queue::default();
+        q.post(
+            project("host/u/r"),
+            "s",
+            "m",
+            with_files("a", vec![file("f1", 5)]),
+            1,
+        )
+        .unwrap();
+        q.save(&path).unwrap();
+        assert_eq!(
+            Queue::load(&path, 2).get("q1").unwrap().files,
+            [file("f1", 5)]
+        );
+        let old = serde_json::to_string(&Queue::default()).unwrap();
+        assert!(serde_json::from_str::<Queue>(&old).is_ok());
     }
 
     #[test]

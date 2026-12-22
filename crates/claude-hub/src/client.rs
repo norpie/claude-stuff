@@ -519,6 +519,7 @@ impl Client {
             | ServerMsg::ProjectSessions(_)
             | ServerMsg::SlashCommands(_)
             | ServerMsg::Image(_)
+            | ServerMsg::QueueFile(_)
             | ServerMsg::Watching { .. }
             | ServerMsg::Queue(_)
             | ServerMsg::QueueChanged { .. }

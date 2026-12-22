@@ -1113,6 +1113,13 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
         ServerMsg::Usage(usage) => usage_lines(usage, tz),
         ServerMsg::Locks(locks) => locks_lines(locks, tz),
         ServerMsg::SlashCommands(list) => slash_lines(list),
+        ServerMsg::QueueFile(chunk) => vec![match &chunk.reason {
+            Some(reason) => format!("file {}[{}] refused: {reason}", chunk.item_id, chunk.index),
+            None => format!(
+                "file {}[{}] at {} of {}",
+                chunk.item_id, chunk.index, chunk.offset, chunk.size
+            ),
+        }],
         ServerMsg::Image(image) => vec![match (&image.tool, &image.reason) {
             (Some(t), Some(reason)) => {
                 format!(
@@ -3119,6 +3126,7 @@ mod tests {
 
     fn queue_item(id: &str, kind: QueueKind) -> QueueItem {
         QueueItem {
+            files: vec![],
             id: id.into(),
             project: crate::protocol::QueueProject {
                 id: "h/u/claude".into(),

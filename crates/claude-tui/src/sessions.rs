@@ -2222,6 +2222,7 @@ mod tests {
 
     fn queue_item(id: &str, kind: QueueKind) -> QueueItem {
         QueueItem {
+            files: vec![],
             id: id.into(),
             project: QueueProject::of(&info(SESSION)),
             key: id.into(),
