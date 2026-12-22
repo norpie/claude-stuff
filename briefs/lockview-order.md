@@ -8,8 +8,7 @@ files). Not `workflow/`: `workflow-lock` is done.
 
 ## Where it stands
 
-Steps 1-3 (hub, TUI, app) done and reviewed; step 4 (Note20) next, with binaries and APK in
-`/tmp/lockview-order/` built from d1b44d7. Branch `worktree-lockview-order`.
+Done (15:26): steps 1-5 built, checked on the Note20 and noted; see Findings. Branch `worktree-lockview-order`. Branch `worktree-lockview-order`.
 
 ## The symptom
 
@@ -156,3 +155,32 @@ the review of each step stay with me, as they are runs on the device and notes.
 - **Step 3 (coder, reviewed; d1b44d7).** `RunView.place`/`place_text`/`first`/`together`; the sheet's `Waiting, in
   order` with an `lk-place` chip and a `first` chip, `Not in order (older workflow-lock)` after; the home line's
   `<label> next: <repo>[ mode]` before `N waiting`. node tests 70 pass, `claude-app` locks 4 pass, APK builds.
+- **Step 4, the Note20 (15:21-15:26).** USB `R5CN807MWEY`. Settings read, not changed: `screen_off_timeout` 600000,
+  `zen_mode` 1. Temp hub `lkorder` (`/tmp/lockview-order/hub`, `127.0.0.1:47992` through `adb reverse`, `locks_dir`
+  `/tmp/lockview-order/rt/workflow-locks`), paired by typing the payload (the part after `?` first, then the prefix
+  at the start: the keyboard adds a space after `?`). Queue made by the branch's `workflow/tools/lock.sh` with
+  `XDG_RUNTIME_DIR=/tmp/lockview-order/rt` and a temp `WORKFLOW_RESOURCES` (`/tmp/lockview-order/queue.sh`,
+  `more.sh`): a `--quiet` holder, builds, a `--quiet` and a build waiting; a `db` holder, a waiter and `--first`
+  waiters; plus a hand-written old-copy `.waiter`. Shots in `briefs/lockview-order-shots/`:
+  - `s06-home`: `machine next: ... build · db next: ... · 6 waiting`.
+  - `s07-sheet`: machine `1st, 1st, 3rd, 4th` under "Waiting, in order (builds at one place start together)"; db
+    `1st` (the `--first` run, though queued after the plain one) then `2nd`.
+  - `s09-after-kill`: the first build and the `--first` run killed; within 2.5 s machine reads `1st, 2nd, 3rd` with
+    no group note, db's waiter `1st`.
+  - `s11-sheet-mixed`: the old-copy waiter under "Not in order (older workflow-lock)" after the placed ones.
+  - `s12-sheet-first-group`: a group behind a `--quiet` (build, quiet, build, build, build: `1st, 2nd, 3rd, 3rd,
+    3rd`) and a new `--first` run going 1st on db with its `first` chip.
+  - `tui-120-b.txt`: the TUI on the same hub (`workflow-tmux -L lkorder`, 120 columns): `machine  6 queued, the
+    last 1 not in order (older workflow-lock); builds at one place start together`, rows `1st 2nd 3rd 3rd 3rd queued`.
+  Found and fixed on the way: with the place chip, a long repo name (`claude (worktree agent-...)`, which every
+  worker's run has) pushed the session, chips and age off the sheet's right edge (`.lk-repo` was `flex: none`;
+  3c50cc7 lets it shrink with an ellipsis, `s11` onwards); and the TUI showed `--need=db`, since `lock.sh` records
+  `--need=<name>`/`--limit=<min>` with `=` and `command_text` dropped only `--need <name>` (6b4d31f, with a test).
+  Clean-up: `lkorder` removed in the app, `adb reverse` removed, test tmux killed, the hub, queue runs and sleeper
+  stopped by PID. An unreachable hub `narr` was already paired on the phone and was left alone.
+- **Open, small:** the home line's `next` names the repo only, so a long worktree repo name makes the line long
+  (holders were already so); the app shows commands raw (`--need=db sleep 905`), as before.
+- **To deploy (the user):** the hub (`claude-hub`) and both clients. A new hub with an old client: nothing changes
+  (unknown fields ignored). An old hub with a new client: waiters show as before, unordered. On first use, with
+  builds queued, check the `K` view and the app's Locks sheet show `1st`, `2nd` in the order `workflow-lock` prints
+  (`(Nth in line)`), and that a copy of `workflow-lock` started before the FIFO deploy shows under "not in order".

@@ -180,8 +180,12 @@
     `state.json`, and its parent while it's missing; debounced, plus a 60 s tick; sends only a changed reading).
   - `src/server/locks.rs`: `workflow-lock`'s and `workflow-land`'s records in `$XDG_RUNTIME_DIR/workflow-locks`
     (`LocksConfig`, `default_dir`; key `locks_dir`) as `ServerMsg::Locks(LocksInfo)`: `LockResource`s (`machine` first,
-    then each `need-<x>`) with holders and waiters (`LockRun`; a gate's or `.first`'s holder and a `.waiter` are
-    waiters, listed once per pid, not while the pid holds the lock), and `LandingRun`s (`land.<pid>.run`). A record
+    then each `need-<x>`) with holders and waiters, and `LandingRun`s (`land.<pid>.run`). Waiters: first the queue's
+    tickets (`<base>.<class><12-digit seq>.ticket`, 8 lines, in name order, `--first` class `0` first) with `place`
+    from 1 (`place_queue`: consecutive `build` tickets share the first one's place and get `together`; `first` for
+    class `0`), then, with no place, the `.waiter` and gate/`.first` holders of pids with no ticket (copies of
+    `workflow-lock` without the queue) by start; each pid once, none while it holds the lock. The three `LockRun`
+    fields are serde-default (older hubs' messages parse); `protocol::ordinal` gives `1st`, `2nd`. A record
     whose pid's start ticks don't match is ignored, never deleted; `since_ms` is line 7, else the file's mtime.
     `session_id` from the nearest ancestor with a `~/.claude/sessions/<pid>.json` whose `sessionId` the hub knows,
     else line 4 as an id or a unique live name. `run`: watched dir (its parent while missing), debounced, 2 s tick,
@@ -281,11 +285,13 @@
     retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes. `SessionView.cwd`. `HubBoard::live_projects` (project ids with a live session).
   - `src/locks.rs`: the locks view (milestone `lockview`): `view` keeps the hubs with feature `locks`, by machine,
     each with `reachable`, its resources (`label`: `need-` dropped) and landings; `RunView.long_at_ms` on holders
-    only (`LONG_BUILD_MS` 30 min for `build`, else `LONG_MS` 10). `hubs.rs` keeps each hub's last
+    only (`LONG_BUILD_MS` 30 min for `build`, else `LONG_MS` 10); waiters' `place`, `place_text` (`ordinal`),
+    `first`, `together`. `hubs.rs` keeps each hub's last
     `ServerMsg::Locks` (`Hub.locks`, kept while away), `Hubs::locks`, `take_locks_change`; the `locks` command and
     event in `lib.rs`. `ui/locks.js`: the home line (`#locks-line` under the usage line: per machine what holds
-    each resource, waiting and landing counts, `long`, `offline`) and the sheet `#locks` (holders, waiters as
-    unordered, landings; a session with `session_id` links to its transcript; ages re-rendered every second
+    each resource, `<label> next: <repo>` for each queue's 1st, waiting and landing counts, `long`, `offline`) and
+    the sheet `#locks` (holders; waiters under "Waiting, in order" with a place chip and a `first` chip, then those
+    with no place under "Not in order (older workflow-lock)"; landings; a session with `session_id` links to its transcript; ages re-rendered every second
     while open); `tests/locks.test.mjs`.
   - `src/starts.rs`: `Waiting` (requests the hub answers to this app alone, handed their replies over tokio
     `oneshot`s); re-exports `claude_transcript::starts` (`Want`, `Starts`, `StartView`).
@@ -544,9 +550,10 @@
   - `src/usage_ui.rs`: the usage screen (`UsageScreen`; `U`, palette `Usage`) in a `Scrollable`: per account each
     limit's `ProgressBar` and words, the hubs' roles, a `Table` of sessions by share.
   - `src/locks_ui.rs`: the locks and landings view (`LocksScreen`; `K`, palette `Locks and landings`): a `List` of
-    `Line`s from `lines` (per machine its resources with holders then waiters `queued`, free ones folded into one
-    line, then its landings); Enter or a click on a row with a session link opens it. Pure helpers: `limit_ms`/`long`
-    (10 min, 30 for `--build`, as `workflow-checkin`), `command_text` (lock options dropped), `held_text`, `summary`
+    `Line`s from `lines` (per machine its resources with holders then waiters, `1st`, `2nd`... by `place` or
+    `queued` without one, `queue_note` on the resource line, free ones folded into one line, then its landings);
+    Enter or a click on a row with a session link opens it. Pure helpers: `limit_ms`/`long` (10 min, 30 for
+    `--build`, as `workflow-checkin`), `command_text` (lock options dropped, `--first` kept for a waiter), `held_text`, `summary`
     (the side line), `facts` (the header), `run_cells`/`landing_cells`. Durations follow the root's `clock` signal,
     set each second by `ui::root_paged`'s ticker, which only its readers (this view and the side line) follow.
   - `src/hubs_ui.rs`: the hubs screen (`HubsScreen`; `H`, palette `Hubs`): a `Table` (machine, status, addresses,

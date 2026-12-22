@@ -1,0 +1,40 @@
+
+  Locks and landings · 2 held · 8 queued
+
+  ┃lkorder
+     machine  6 queued, the last 1 not in order (older workflow-lock); builds at one place start together
+       quiet   claude (worktree agent-a78… claude-a2               sleep 1200                                      2m
+       1st     claude (worktree agent-a78… claude-a2               sleep 902                                       2m
+       2nd     claude (worktree agent-a78… claude-a2               sleep 903                                       2m
+       3rd     claude (worktree agent-a78… claude-a2               sleep 904                                       2m
+       3rd     /tmp/lockview-order         claude-a2               sleep 908                                      12s
+       3rd     /tmp/lockview-order         claude-a2               sleep 909                                      11s
+       queued  claude-old                  old-copy                cargo build                                     1m
+     db  2 queued
+       held    claude (worktree agent-a78… claude-a2               --need=db sleep 1200                            2m
+       1st     /tmp/lockview-order         claude-a2               --first --need=db sleep 907                    12s
+       2nd     claude (worktree agent-a78… claude-a2               --need=db sleep 905                             2m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  esc back                                                                 enter open session  ? keys  ctrl+p commands

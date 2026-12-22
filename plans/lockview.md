@@ -73,7 +73,7 @@ waits behind them, and which landings are running.
    user's day of use.
 6. **The queue's order.** After `locks` stage 4 (d932629): `workflow-lock` serves waiters in arrival order, so both
    clients show it (user, 2026-12-22; replaces decision 2's "unordered"). Brief: `briefs/lockview-order.md`.
-   - [ ] hub reads the tickets and sends the places; TUI and app show `1st`, `2nd`...
+   - [x] hub reads the tickets and sends the places; TUI and app show `1st`, `2nd`...
 
 ## Left open
 
@@ -101,3 +101,9 @@ waits behind them, and which landings are running.
   home line's ages move on the 30 s tick; an offline machine shows `offline` without its last holds; the TUI's
   160-column columns are wider than needed; landings are never marked long. Stage 5 waits on the deploy.
 - 2026-12-22 15:12 Stage 6 briefed (`briefs/lockview-order.md`) on the user's request, after the FIFO lock landed.
+- 2026-12-22 15:26 Stage 6 built on `worktree-lockview-order`: the hub reads the queue's tickets and sends each
+  waiter's `place` (builds next to each other share one, `together`), `first`; older copies' waiters follow with no
+  place. TUI `1st`/`2nd` and a header note; app place and `first` chips, "Waiting, in order", the home line's
+  `next`. Checked on the Note20 against a temp hub with a throwaway queue of eight runs (shots in
+  `briefs/lockview-order-shots/`). Two small fixes on the way: long repo names now cut in the sheet's rows, and the
+  TUI drops `--need=`/`--limit=` from commands.
