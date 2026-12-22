@@ -9,9 +9,9 @@ this brief.
 
 Taken over 12-22 21:09 by a new worker (worktree `.claude/worktrees/agent-a71848af8975697f6`, branch
 `worktree-agent-a71848af8975697f6`), which carries the WIP commit rebased onto the stage 1 branch's head
-`3068a7b`. Work order: step 4a (review the WIP, confirm or clear the 11 failures, proper commits, the APK
-built), then step 5 (TUI), then step 4b (`ui/queue.js`) once the viewer is in `main`. The lead lands stage 1;
-rebase onto `main` when it is there.
+`3068a7b`, now rebased onto `main` (stage 1 landed at `ad47aed`). Step 4a is **done** (commits `3cc5c0d`
+transcript, `9ed7327` watch, `992cd15` app; see Findings 21:16). Step 5 (TUI) is with a coder (worktree
+`.claude/worktrees/agent-ab4ae20f4f78fcba5`). Step 4b waits for the viewer in `main`.
 
 The handover from the first worker, at the pause:
 
@@ -208,3 +208,9 @@ a new module and UI code of some size; 4b to the same coder, with the Note20 run
   `a_question_is_posted_with_buttons_and_answered_from_it`. They may be timeouts under load, but that is not
   confirmed. Next: review `5df2cd8`, rerun those tests on a quiet machine (and on `main` if they fail), build
   the APK, then do stage 3 (TUI) and part B of stage 2 after the viewer lands.
+- 21:16 Step 4a done. Reviewed the WIP: sound. One change, the partial download's name now has a per-call
+  counter (`<id>.<n>.part`), since a thumbnail and a Download of one file could run at once. The 11
+  failures were load: on this branch `-p claude-app -p claude-transcript -p claude-hub` ran 555 of 555 passed
+  (21:11, load rising from 9); after the change lint was clean and `-p claude-app` 95 of 95. The APK builds
+  (`target/claude-app.apk`), so the Kotlin `save` and the manifest compile; they run on the device in 4b.
+  Split into `3cc5c0d` (transcript), `9ed7327` (watch, 0-based index), `992cd15` (app).
