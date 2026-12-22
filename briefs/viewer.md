@@ -7,24 +7,20 @@ Role: worker. Branch: `worktree-viewer` from `main`. Files it may touch: a new `
 
 ## Where it stands
 
-**Paused at 21:00 at the user's word.** Branch `worktree-agent-a931a767c6b0fe345`.
+**Taken over at 21:08 by a second worker** (branch `worktree-agent-a7dbf668978855145`, reset onto the first
+worker's `worktree-agent-a931a767c6b0fe345`). The first worker paused at 21:00 at the user's word.
 
-- **Done:** step 1 is built (coder, `a468235` `feat(app): zoom and pan in the image viewer`), reviewed and checked
-  in headless Chrome (see Findings). Step 3's `docs/code.md` entry is in `735355f`. The notes are in `4c1a5b3`,
-  `3bdb29a` and `735355f`. An APK from `3bdb29a` is at `target/claude-app.apk` in this worktree.
-- **Landing check, open.** The first `workflow-land --check` (20:34) ran lint and then the tests for
-  `claude-app`/`claude-transcript`/`claude-hub` from a cold `target/`. `workflow-lock`'s 20-minute `--build`
-  limit stopped it 76 tests in, so no test had failed. The log is
-  `~/.local/state/workflow-land/claude-0e01cf3f/logs/20261222-203437-worktree-agent-a931a767c6b0fe345-735355f89.log`.
-  A rerun on the now warm `target/` was started at 20:59 and stopped at the pause (its stray nextest killed by
-  PID). Run `workflow-land --check` again; it should fit in the limit now.
-- **Note20 check (step 2), open.** At 20:32 the phone couldn't be reached (Findings). The lead has asked the user
-  for it. To resume, bring the temp hub and test session back up as described in the last Findings entry, then
-  run step 2. That includes checking whether save does anything on Android, and hiding the button there if it
-  doesn't. Screenshots go in `briefs/viewer-shots/`.
-- Nothing of mine is running. The temp hub, the test tmux, the adb server and both checks are stopped, and the
-  test project's `~/.claude/projects/` folder is removed. `/tmp/viewer-run/` (config, grid maker, `proj/grid.png`)
-  and `/tmp/viewer-check/` (the Chrome harness) are kept for the resume.
+- **Done:** step 1 (coder, `a468235` `feat(app): zoom and pan in the image viewer`), reviewed and checked in
+  headless Chrome. **Step 2 passed on the Note20 at 21:14 to 21:21** (Findings): pinch, double-tap, pan bounds, back,
+  the close button, a tap at fit, a tap while zoomed. Save did nothing on Android, so `0502417` hides the button
+  there (and right-aligns the bar's buttons when there is no label); re-checked on the phone. Screenshots are in
+  `briefs/viewer-shots/`. `docs/code.md` has the entry.
+- **Landing check:** run after this notes commit (from a cold `target/`); its result is in the report to the lead, not here, so that no commit follows it.
+- Nothing of mine is running: the temp hub, the test tmux and the phone lock are stopped, the app is unpaired,
+  `adb reverse` and the pushed probe are removed, and the test project's `~/.claude/projects/` folder is gone.
+  The adb server (PID 1896749, up since 15:11) isn't mine and was left alone.
+- Open: saving an image on Android needs a Rust command (Downloads or the share sheet), outside this brief's
+  files.
 
 ## The deliverable
 
@@ -91,7 +87,11 @@ a tap at fit closes it. Screenshots in `briefs/viewer-shots/`. `docs/code.md` up
    zoomed, save; screenshots in `briefs/viewer-shots/`. Clean up by PID, unpair, `adb reverse` removed.
 3. **Notes (me)**: `docs/code.md`'s app entry, Findings; `workflow-land --check`.
 
-Who builds: step 1 goes to a `coder` (it writes the code); steps 2 and 3 and the review stay with me (runs
+4. **Save on Android (second worker)**, if step 2 shows save doing nothing: `ui/viewer.js` hides `.iv-save` when
+   the user agent says Android; `ui/style.css` gives `.iv-bar` `justify-content: flex-end` so the close button stays
+   right when the label is hidden; `docs/code.md` says so. Check: `node --check`, then the button gone on the Note20.
+
+Who builds: step 4 is a few lines, so the second worker writes it. Step 1 goes to a `coder` (it writes the code); steps 2 and 3 and the review stay with me (runs
 and notes).
 
 ## Findings
@@ -134,3 +134,39 @@ and notes).
   /tmp/viewer-run/mod.sock` by typed payload (the part after `?` first), then `ANDROID_SERIAL=<serial>
   claude-app-install` from this worktree. To clean up, unpair in the app, run `adb reverse --remove tcp:47993`,
   kill-server the `viewer` tmux, stop the hub by its PID and remove `~/.claude/projects/-tmp-viewer-run-proj`.
+
+### Second worker (from 21:08)
+
+- 21:08 `/tmp/viewer-run/` and `/tmp/viewer-check/` were gone, and so were both worktrees' `target/`. I rebuilt the
+  setup as above, but made the grid with `/tmp/viewer-run/mkgrid.py` (plain Python, 1200x800: grey grid every
+  100px, dark lines every 400, pastel bands every 200 px, red corners, blue centre). The hub was PID 544245. The
+  Haiku session didn't ask about auto mode this time. The APK was built from `9507312` at 21:13, in 4 minutes.
+- 21:14 The Note20 (R5CN807MWEY, USB) held under `workflow-lock --need note20`. Its screen timeout was 600000
+  both before and after; I changed no setting. Pairing by the full typed payload failed with "unsupported pairing
+  payload version", but typing the part after `?` first and then `claude-hub://pair?` at the start worked. The
+  phone also has a paired machine `narr` (unreachable), which I left alone.
+- **Checks on the phone** (display 1080x2316; the grid fits at 0.9 with 1080x720 centred, screenshot 1):
+  - Double-tap (two `input tap`s 120 ms apart in one `adb shell`) at (300,1000) went to 2.5x. The image x=400
+    line landed at screen x 453, against 450 expected from keeping the tapped point (2). A second double-tap
+    returned to fit.
+  - Pan with `input swipe`: dragging far left stops with the image's right edge at the screen's right edge, and
+    far right stops at its left edge. Vertically it stays centred, since the 1800px-high zoomed image is shorter
+    than the screen (3, 4).
+  - A single tap while zoomed does nothing; a tap at fit closes (5). The close button closes (6). Android back
+    closes the viewer and stays in the session (7), and the next back goes to the board, so no history entry is
+    left behind.
+  - Save: tapping it while zoomed showed nothing, nothing new appeared in `/sdcard/Download`, and logcat had
+    nothing. So the WebView drops `<a download>`, and `0502417` hides the button on Android. After a rebuild, the
+    bar shows only the label and the close button, with the close button on the right (8).
+  - Pinch: `sendevent` is refused (SELinux, even though shell is in group `input`), and `input` has no
+    multi-touch. Instead I used `/tmp/viewer-run/uhid-touch.c`, a small NDK-built probe (not committed). It makes
+    a two-finger HID touchscreen through `/dev/uhid` (shell is in group `uhid`; bus `BUS_VIRTUAL`, so Android
+    maps it to the internal display, as `dumpsys input` showed) and plays a horizontal pinch. The first try had
+    one finger off-screen (x −20), a mistake in my probe, so it doesn't count. Pinching at (400,1000) with each
+    finger going from 60 to 300 px off centre gave 4.52 px per image px, which is z=5.0 as expected. Screen x 400
+    still showed image x 443, against 444 at the start (9). Vertically the point drifts, because the clamp
+    centres the image on each change while it is shorter than the screen. That is the spec'd behaviour. A pinch
+    back in, from 300 to 40, stops at fit, centred, and doesn't close the viewer (10).
+- 21:21 Cleanup: the app is unpaired (Remove, then confirm within its 3 s), `adb reverse --remove`, the probe
+  deleted from `/data/local/tmp`, the phone lock released, the `viewer` tmux killed, the hub stopped by PID, and
+  `~/.claude/projects/-tmp-viewer-run-proj` removed.
