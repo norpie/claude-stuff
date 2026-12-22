@@ -476,7 +476,7 @@ const Transcript = (() => {
     const box = h("button", { class: "img-thumb", "aria-label": "Open image" });
     const show = (url) => {
       box.replaceChildren(h("img", { src: url, alt: "" }));
-      box.onclick = () => openViewer(url);
+      box.onclick = () => Viewer.open(url, { label });
     };
     const known = thumbs.get(id);
     if (typeof known === "string") { show(known); return box; }
@@ -514,18 +514,6 @@ const Transcript = (() => {
     }).trim();
     return { rest, chips: paths.length ? h("div", { class: "img-chips" }, paths.map(imageNode)) : null };
   }
-
-  // The full image over the screen; a tap or Back closes it (Back is a history step).
-  const viewer = $("img-view");
-  function openViewer(url) {
-    viewer.firstElementChild.src = url;
-    viewer.hidden = false;
-    history.pushState({ ...(history.state || {}), img: true }, "");
-  }
-  viewer.addEventListener("click", () => {
-    if (history.state && history.state.img) history.back(); else viewer.hidden = true;
-  });
-  window.addEventListener("popstate", () => { viewer.hidden = true; });
 
   function slashLine(it) {
     const via = it.via ? ` · from ${it.via.mine ? "this phone" : it.via.by || "another device"}` : "";
