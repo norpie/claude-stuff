@@ -27,14 +27,21 @@ const Locks = (() => {
     if (m.updated_ms == null) return [{ text: "no reading yet", long: false }];
     const out = [];
     let waiting = 0;
+    const next = [];
     for (const r of m.resources) {
       waiting += r.waiters.length;
       for (const run of r.holders) {
         const what = [run.repo, run.mode].filter(Boolean).join(" ");
         out.push({ text: `${r.label}: ${what} ${holdText(run, now)}`, long: isLong(run, now) });
       }
+      const first = r.waiters.find((w) => w.place === 1);
+      if (first) {
+        const what = [first.repo, first.mode].filter(Boolean).join(" ");
+        next.push({ text: `${r.label} next: ${what}`, long: false });
+      }
     }
     if (!out.length) out.push({ text: "idle", long: false });
+    out.push(...next);
     if (waiting) out.push({ text: `${waiting} waiting`, long: false });
     const n = m.landings.length;
     if (n) out.push({ text: `${n} landing${n > 1 ? "s" : ""}`, long: false });
@@ -74,8 +81,11 @@ const Locks = (() => {
       : h("span", { class: "lk-session" }, run.session);
     const long = holder && isLong(run, Date.now());
     return h("div", { class: `lk-run${long ? " long" : ""}` },
-      h("div", { class: "lk-top" }, h("span", { class: "lk-repo" }, run.repo), session,
-        run.mode ? h("span", { class: "lk-mode" }, run.mode) : null, durEl(run, holder)),
+      h("div", { class: "lk-top" },
+        run.place_text ? h("span", { class: "lk-place" }, run.place_text) : null,
+        h("span", { class: "lk-repo" }, run.repo), session,
+        run.mode ? h("span", { class: "lk-mode" }, run.mode) : null,
+        run.first ? h("span", { class: "lk-mode" }, "first") : null, durEl(run, holder)),
       h("div", { class: "lk-cmd" }, run.command));
   }
 
@@ -95,9 +105,18 @@ const Locks = (() => {
   function resourceBlock(m, r) {
     const kids = [h("h3", {}, r.label)];
     for (const run of r.holders) kids.push(runRow(m, run, true));
-    if (r.waiters.length) {
-      kids.push(h("div", { class: "lk-sub" }, "Waiting (no set order)"));
-      for (const run of r.waiters) kids.push(runRow(m, run, false));
+    const placed = r.waiters.filter((w) => w.place != null);
+    const unordered = r.waiters.filter((w) => w.place == null);
+    if (placed.length) {
+      const together = placed.some((w) => w.together);
+      kids.push(h("div", { class: "lk-sub" },
+        `Waiting, in order${together ? " (builds at one place start together)" : ""}`));
+      for (const run of placed) kids.push(runRow(m, run, false));
+    }
+    if (unordered.length) {
+      kids.push(h("div", { class: "lk-sub" },
+        placed.length ? "Not in order (older workflow-lock)" : "Waiting (no set order)"));
+      for (const run of unordered) kids.push(runRow(m, run, false));
     }
     if (!r.holders.length && !r.waiters.length) kids.push(h("div", { class: "lk-free" }, "free"));
     return h("div", { class: "lk-res" }, kids);

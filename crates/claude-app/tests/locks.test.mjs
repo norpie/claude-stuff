@@ -122,6 +122,63 @@ test("the home line is hidden without machines and names each machine", () => {
   assert.equal(text(line.kids[1].kids[1]), "offline");
 });
 
+const ORD = ["1st", "2nd", "3rd", "4th", "5th"];
+const placed = (pid, place, extra = {}) =>
+  run({ pid, session: `w${pid}`, place, place_text: ORD[place - 1], first: false, together: false, ...extra });
+
+function sheet(waiters) {
+  const { Locks, els } = load();
+  Locks.receive({ machines: [machine({ resources: [resource("need-note20", [], waiters)] })] });
+  Locks.routed("#locks");
+  const block = all(els["lk-body"].kids[0], cls("lk-res"))[0];
+  return { block, subs: all(block, cls("lk-sub")).map(text), rows: all(block, cls("lk-run")) };
+}
+
+test("an ordered queue shows its places in order", () => {
+  const { subs, rows } = sheet([placed(1, 1), placed(2, 2), placed(3, 3)]);
+  assert.deepEqual(subs, ["Waiting, in order"]);
+  assert.deepEqual(rows.map((r) => text(all(r, cls("lk-place"))[0])), ["1st", "2nd", "3rd"]);
+});
+
+test("builds sharing a place say so in the heading and show the place twice", () => {
+  const { subs, rows } = sheet([placed(1, 1, { together: true }), placed(2, 1, { together: true }), placed(3, 3)]);
+  assert.deepEqual(subs, ["Waiting, in order (builds at one place start together)"]);
+  assert.deepEqual(rows.map((r) => text(all(r, cls("lk-place"))[0])), ["1st", "1st", "3rd"]);
+});
+
+test("a --first waiter has a first chip", () => {
+  const { rows } = sheet([placed(1, 1, { first: true }), placed(2, 2)]);
+  assert.deepEqual(all(rows[0], cls("lk-mode")).map(text), ["first"]);
+  assert.equal(all(rows[1], cls("lk-mode")).length, 0);
+});
+
+test("a mixed queue lists the unordered ones after, under their own heading", () => {
+  const old = run({ pid: 9, session: "old", place: null, place_text: null });
+  const { subs, rows } = sheet([placed(1, 1), old]);
+  assert.deepEqual(subs, ["Waiting, in order", "Not in order (older workflow-lock)"]);
+  assert.equal(all(rows[1], cls("lk-place")).length, 0);
+  assert.ok(text(rows[1]).includes("old"));
+});
+
+test("only unordered waiters keep the old heading", () => {
+  const { subs } = sheet([run({ pid: 9, place: null })]);
+  assert.deepEqual(subs, ["Waiting (no set order)"]);
+});
+
+test("the home line names who is next on each resource", () => {
+  const { Locks } = load();
+  const m = machine({
+    resources: [
+      resource("machine", [run({ mode: "quiet" })], [placed(2, 1, { mode: "build", together: true }), placed(3, 1, { mode: "build", together: true })]),
+      resource("need-note20", [], [placed(4, 1, { repo: "tandem", first: true }), placed(5, 2)]),
+      resource("need-old", [], [run({ pid: 6 })]),
+    ],
+  });
+  assert.deepEqual(texts(Locks.summary(m, NOW)), [
+    "machine: claude quiet 12 min", "machine next: claude build", "note20 next: tandem", "5 waiting",
+  ]);
+});
+
 test("the screen lists a waiter under its resource and links only sessions with an id", () => {
   const { Locks, els, went } = load();
   const m = machine({

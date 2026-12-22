@@ -1,7 +1,7 @@
 //! What the page shows of the hubs' locks: each machine's resources with their holders and
 //! waiters, and its landings.
 
-use claude_hub::protocol::{LockResource, LockRun, LocksInfo};
+use claude_hub::protocol::{LockResource, LockRun, LocksInfo, ordinal};
 use serde::Serialize;
 
 /// A hold this long is marked as long (decision 5 of the `lockview` plan).
@@ -46,6 +46,13 @@ pub struct RunView {
     /// Landings only.
     pub branch: Option<String>,
     pub step: Option<String>,
+    /// Waiters in the hub's queue: the place, from 1, and its ordinal (`1st`).
+    pub place: Option<u32>,
+    pub place_text: Option<String>,
+    /// A `--first` waiter.
+    pub first: bool,
+    /// In a group of builds that share a place.
+    pub together: bool,
     /// Holders only: when the hold counts as long.
     pub long_at_ms: Option<u64>,
 }
@@ -80,6 +87,10 @@ fn run_view(run: &LockRun, holder: bool) -> RunView {
         command: run.command.clone(),
         since_ms: run.since_ms,
         mode: run.mode.clone(),
+        place: run.place,
+        place_text: run.place.map(ordinal),
+        first: run.first,
+        together: run.together,
         branch: None,
         step: None,
         long_at_ms,
@@ -107,6 +118,10 @@ fn machine_view(h: &HubLocks<'_>) -> MachineLocks {
                 command: l.command.clone(),
                 since_ms: l.since_ms,
                 mode: None,
+                place: None,
+                place_text: None,
+                first: false,
+                together: false,
                 branch: Some(l.branch.clone()),
                 step: Some(l.step.clone()),
                 long_at_ms: None,
@@ -231,6 +246,51 @@ mod tests {
         assert_eq!(m.resources[0].label, "machine");
         assert_eq!(m.resources[4].label, "note20");
         assert_eq!(m.resources[4].name, "need-note20");
+    }
+
+    #[test]
+    fn places_and_flags_are_carried_and_ordinals_spelled() {
+        let waiter = |pid, place, first, together| LockRun {
+            place,
+            first,
+            together,
+            ..run(pid, None)
+        };
+        let i = info(
+            vec![LockResource {
+                name: "machine".into(),
+                holders: vec![],
+                waiters: vec![
+                    waiter(1, Some(1), true, false),
+                    waiter(2, Some(2), false, true),
+                    waiter(3, Some(11), false, true),
+                    waiter(4, None, false, false),
+                ],
+            }],
+            vec![],
+        );
+        let f = feats(true);
+        let v = view(&[HubLocks {
+            hub_id: "h",
+            machine: "m",
+            reachable: true,
+            features: &f,
+            info: Some(&i),
+        }]);
+        let w = &v.machines[0].resources[0].waiters;
+        let got: Vec<_> = w
+            .iter()
+            .map(|r| (r.place, r.place_text.as_deref(), r.first, r.together))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Some(1), Some("1st"), true, false),
+                (Some(2), Some("2nd"), false, true),
+                (Some(11), Some("11th"), false, true),
+                (None, None, false, false),
+            ]
+        );
     }
 
     #[test]
