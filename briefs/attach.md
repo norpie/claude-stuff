@@ -11,8 +11,9 @@ Taken over 12-22 21:09 by a new worker (worktree `.claude/worktrees/agent-a71848
 `worktree-agent-a71848af8975697f6`), which carries the WIP commit rebased onto the stage 1 branch's head
 `3068a7b`, now rebased onto `main` (stage 1 landed at `ad47aed`). Step 4a is **done** (commits `3cc5c0d`
 transcript, `9ed7327` watch, `992cd15` app; see Findings 21:16). Step 5 (TUI) is **done** (`1370545`, run
-against a temp hub; Findings 21:31). Step 4b (`ui/queue.js`) is next, the viewer having landed in `main`
-(`7fbca1a`), with the coder in `.claude/worktrees/agent-ab4ae20f4f78fcba5`.
+against a temp hub; Findings 21:31). Step 4b (`ui/queue.js`) is **done** and checked on the Note20 (Findings
+21:39). All three stages are built; what is left is landing. Hashes above are from before rebases; the
+commit subjects are the stable names.
 
 The handover from the first worker, at the pause:
 
@@ -231,3 +232,19 @@ a new module and UI code of some size; 4b to the same coder, with the Note20 run
   equal to the sources (`cmp`), the rows read `saved /tmp/…`, and the stub opener got both paths. Hub and
   tmux stopped. The mod's own `review` call wasn't run against the temp hub (the session's mod talks to the
   user's hub); the curl body is the one `reviewBody` sends.
+- 21:39 Step 4b done, `fc003d7` (coder, reviewed): `filesNode` on the open item, lazy thumbnails through
+  `queue_image` (reusing `.img-thumb`, so a square image is cropped to the thumbnail's shape) opening
+  `Viewer.open(url, { label })`, other files as rows with a Download button (disabled, "Downloading…", then the
+  returned text as a toast and a note on the row); loads and states cached per file id, so a board redraw
+  doesn't refetch. `humanSize`/`isInlineImage` tested in `tests/queue-files.test.mjs` (72 of 72 JS tests), lint
+  clean, `-p claude-app` 95 of 95, the APK built. No "2 files" count on home rows (no facts line there).
+  **Note20** (R5CN807MWEY on USB, under `workflow-lock --need note20`, 21:37–21:39; `screen_off_timeout`
+  600000 and `zen_mode` 1 before and after, nothing changed): temp hub `attbox` (`/tmp/attach-a7-phone`,
+  `127.0.0.1:47993` by `adb reverse`), paired by typed payload (the part after `?`, then Ctrl+Home and the
+  prefix), an item posted with `shot.png` (512x512, label "the icon") and the 49 MB `claude-app.apk`. Shots
+  in `briefs/attach-shots/`: `01-item` (thumbnail, label, `claude-app.apk 47.1 MB` with Download),
+  `02-viewer` (full screen with the label), `03-downloading`, `04-installer` (the system installer over the
+  app; Android first asks to allow installs from this source, which I left unanswered), `05-after-download`
+  (the row's note "Opening the installer"). The saved `/sdcard/Download/claude-app.apk` had the source's md5.
+  Clean-up: the test APK deleted from Downloads, `attbox` removed in the app (`narr` left alone), `adb
+  reverse` removed, the lock released, the hub stopped by PID.
