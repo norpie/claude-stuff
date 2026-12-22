@@ -124,6 +124,7 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - From 37: when a physical keyboard connects while the composer has the focus, the focus can jump to the Back button, so
   letters are lost and Enter goes back (seen on the Note20 with Samsung's keyboard, without our change too). From 31:
   the desktop usage window's chart runs over the cards under 520 px wide or at 560 px tall.
+- From `attach` (12-22): clear the app's `queue-files` cache; save a viewer image on Android (needs a native command); a queue thumbnail crops to a square, and home rows show no file count.
 
 ## Log
 
