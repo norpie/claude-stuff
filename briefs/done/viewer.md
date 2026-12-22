@@ -14,7 +14,7 @@ worker's `worktree-agent-a931a767c6b0fe345`). The first worker paused at 21:00 a
   headless Chrome. **Step 2 passed on the Note20 at 21:14 to 21:21** (Findings): pinch, double-tap, pan bounds, back,
   the close button, a tap at fit, a tap while zoomed. Save did nothing on Android, so `0502417` hides the button
   there (and right-aligns the bar's buttons when there is no label); re-checked on the phone. Screenshots are in
-  `briefs/viewer-shots/`. `docs/code.md` has the entry.
+  `briefs/done/viewer-shots/`. `docs/code.md` has the entry.
 - **Landing check:** run after this notes commit (from a cold `target/`); its result is in the report to the lead, not here, so that no commit follows it.
 - Nothing of mine is running: the temp hub, the test tmux and the phone lock are stopped, the app is unpaired,
   `adb reverse` and the pushed probe are removed, and the test project's `~/.claude/projects/` folder is gone.
@@ -45,7 +45,7 @@ Keep the existing callers (`thumbNode`, `toolImages`, the `[Image: <path>]` line
 
 Checked on the Note20 (`workflow-lock --need note20`, `ANDROID_SERIAL`; never the user's S24 or tablet): a
 transcript image opens, pinch and double-tap zoom, pan stays in bounds, back and the close button close it,
-a tap at fit closes it. Screenshots in `briefs/viewer-shots/`. `docs/code.md` updated.
+a tap at fit closes it. Screenshots in `briefs/done/viewer-shots/`. `docs/code.md` updated.
 
 ## Steps
 
@@ -84,7 +84,7 @@ a tap at fit closes it. Screenshots in `briefs/viewer-shots/`. `docs/code.md` up
 2. **On the Note20 (me)**: APK from the branch, a temp hub with a test session that `Read`s a PNG (as
    `briefs/done/polish-images.md` did), paired by typed payload over `adb reverse`, under
    `workflow-lock --need note20`. Pinch, double-tap, pan bounds, back, close button, tap at fit, tap while
-   zoomed, save; screenshots in `briefs/viewer-shots/`. Clean up by PID, unpair, `adb reverse` removed.
+   zoomed, save; screenshots in `briefs/done/viewer-shots/`. Clean up by PID, unpair, `adb reverse` removed.
 3. **Notes (me)**: `docs/code.md`'s app entry, Findings; `workflow-land --check`.
 
 4. **Save on Android (second worker)**, if step 2 shows save doing nothing: `ui/viewer.js` hides `.iv-save` when

@@ -1,11 +1,11 @@
-# Status (2026-12-22 21:08)
+# Status (2026-12-22 21:29)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
 - `attach` resumed 21:08: stage 1 (hub) landed 21:14 (ad47aed; mod 0.16.0, needs the deploy); a worker took over stage 2 part A (from WIP 5df2cd8) and stage 3 (TUI); part B waits on the viewer (`briefs/attach.md`, `plans/attach.md`).
-- `polish`: the image viewer resumed 21:08: a worker took over the landing check and the Note20 check (Note20 back on USB) from `worktree-agent-a931a767c6b0fe345` (`briefs/viewer.md`).
+- `polish`: the image viewer landed 21:29 (7fbca1a, `briefs/done/viewer.md`); left open: save on Android needs a native command. Needs your deploy of the app.
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked; 40–42 landed, 41 and 42 not deployed (`plans/polish.md`).
 
