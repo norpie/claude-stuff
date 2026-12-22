@@ -1,5 +1,5 @@
 # The lead-and-workers workflow's shared commands: `workflow-checkin`, `workflow-watch`, `workflow-lock`, `workflow-land`,
-# `workflow-tmux`, `workflow-bash-hook` and `workflow-hook-stats`.
+# `workflow-tmux`, `workflow-bash-hook`, `workflow-hook-stats` and `workflow-slots`.
 {
   lib,
   stdenv,
@@ -39,6 +39,11 @@ let
       ''
       + builtins.readFile file;
     };
+  workflowSlots = writeShellApplication {
+    name = "workflow-slots";
+    runtimeInputs = inputs;
+    text = builtins.readFile ../workflow/tools/slots.sh;
+  };
 in
 symlinkJoin {
   name = "claude-workflow";
@@ -70,6 +75,7 @@ symlinkJoin {
       runtimeInputs = inputs;
       text = builtins.readFile ../workflow/tools/hook-stats.sh;
     })
+    workflowSlots
   ];
   # `--load` isn't checked here: the sandbox has no systemd.
   postBuild = lib.optionalString stdenv.hostPlatform.isLinux ''
@@ -80,5 +86,6 @@ symlinkJoin {
     ${lib.getExe bash} ${../workflow/tools/watch-test.sh} $out/bin/workflow-watch
     ${lib.getExe bash} ${../workflow/tools/tmux-test.sh} $out/bin/workflow-tmux
     ${lib.getExe bash} ${../workflow/tools/bash-hook-test.sh} $out/bin/workflow-bash-hook $out/bin/workflow-hook-stats ${../workflow/tools/bash-hook.sh}
+    ${lib.getExe bash} ${../workflow/tools/slots-test.sh} $out/bin/workflow-slots
   '';
 }
