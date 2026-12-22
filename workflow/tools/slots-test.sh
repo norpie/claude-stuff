@@ -56,9 +56,9 @@ new_owner
 o2=$owner_pid
 
 expect "take 2" "$(run "$o1" s1 "$repo_a" take 2)" 2
-expect "status text" "$(run "$o1" s1 "$repo_a" status | head -n 1)" "cap 5, taken 2, free 3"
-run "$o1" s1 "$repo_a" status | grep -qE "^  repo-a, session s1, 2 since [0-9T:Z-]+ \(pid $o1\)$" ||
-    fail "status holder line: $(run "$o1" s1 "$repo_a" status)"
+text=$(run "$o1" s1 "$repo_a" status)
+expect "status text" "$(head -n 1 <<<"$text")" "cap 5, taken 2, free 3"
+grep -qE "^  repo-a, session s1, 2 since [0-9T:Z-]+ \(pid $o1\)$" <<<"$text" || fail "status holder line: $text"
 expect "take 1 more from a subdirectory" "$(run "$o1" s1 "$repo_a/sub" take 1)" 1
 expect "release 1" "$(run "$o1" s1 "$repo_a" release 1)" 2
 expect "release all" "$(run "$o1" s1 "$repo_a" release)" 0
@@ -165,7 +165,8 @@ for args in "" "bogus" "take" "take 0" "take x" "take 1000" "take 1 2" "take 1 -
     expect "exit for '$args'" "$got" 2
     grep -q '^workflow-slots: ' "$tmp/err" || fail "no message for '$args'"
 done
-run "$o1" s1 "$repo_a" --help | grep -q '^Usage: workflow-slots' || fail "--help"
+help=$(run "$o1" s1 "$repo_a" --help)
+grep -q '^Usage: workflow-slots' <<<"$help" || fail "--help"
 ok "bad arguments exit 2"
 
 new_owner
