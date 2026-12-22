@@ -7,7 +7,7 @@ this brief.
 
 ## Where it stands
 
-Steps written (below); step 1 with the coder. Plan and decisions: `plans/attach.md` (read it first; the decisions there are settled).
+Steps 1 and 3 done; step 2 with the coder. Plan and decisions: `plans/attach.md` (read it first; the decisions there are settled).
 
 ## The deliverable
 
@@ -113,3 +113,10 @@ code changes of some size; step 3 (a schema and a few lines of TypeScript, plus 
 steps 4 and 5 stay with me.
 
 ## Findings
+
+- 20:15 Step 1 landed on the branch (`c691e57`, coder): `server/queue_files.rs` (`copy_in`, `delete`,
+  `cleanup`, `read_chunk`, `chunk_for`), 13 unit tests, 369 hub tests pass. The handler reads the replaced
+  item's file ids (`Queue::file_ids_of`) just before the post and deletes them after it; `Post.files` holds
+  finished copies. A source is checked with `metadata` before `open`, so a FIFO is refused without blocking
+  (a swap between the check and the open isn't guarded). `watch.rs` has a placeholder line for the chunk.
+  Step 3 (the mod, `dcb33a4`) done by me; checked with `node --experimental-strip-types --check`.
