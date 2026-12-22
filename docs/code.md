@@ -85,7 +85,7 @@
   Mod 0.15.0: a hub prompt is submitted with `wait: false`, so the host folds it into the running turn after
   the next tool batch (or, when it keeps it out, runs it after the turn); `done` is reported when the submit
   resolves. A plugin's folded prompt, which comes only as a `queued_command` attachment, is sent as a user row
-  (`foldedPromptText`).
+  (`foldedPromptText`). Mod 0.16.0: the `review` tool's post takes `files` (`{ path, label? }` or a bare path; `reviewFiles`).
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`: the `compact` tool, the `context` tool (the caller's tokens, window and compaction point; a subagent's from `$.agent.list()`, its point worked out by `agentWindow` from the windows set at the session's start, kept in `$.state`), the `rename` tool (`/rename` at the turn's end, kept over an interruption), and the main session's nudge to compact past `NUDGE_AT` (150k, then every 50k), appended at `turn.complete`. A hooks module must not pass `$` to a nested function or call `$.env.get` with a non-literal name, or Claude Code silently skips it.
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
@@ -108,7 +108,7 @@
     `project_name` (the repo's or cwd's folder, a worktree counted as its repo; the app re-exports it),
     `QueueLink`, `QueueAnswer`), `QueueList`, `QueueMark`; `ClientMsg::QueueMark`, `QueueOpened`, `QueueAnswer`;
     `ServerMsg::Queue`, `QueueChanged`, `QueueResult`; `NotificationKind::Review` and `Notification.item_id`;
-    the mod's `ReviewRequest`/`ReviewAction`/`ReviewReply`; feature `queue`. `ServerMsg::Snapshot.notifications`: hub-level
+    the mod's `ReviewRequest`/`ReviewAction`/`ReviewReply`; feature `queue`. Files: `QueueFile` on `QueueItem.files`, `FileRequest` on `ReviewAction::Post.files`, `ClientMsg::QueueFile` (item, index, offset) answered by `ServerMsg::QueueFile(QueueFileChunk)`, `FILE_CHUNK` (1 MiB); feature `queue_files`. `ServerMsg::Snapshot.notifications`: hub-level
     notifications whose session isn't in the snapshot (review ones).
     Git: `AgentInfo.cwd` (the agent's own folder, a worktree's when it has one); `ClientMsg::GitLog`/`GitCommit`/
     `GitStatus`/`GitDiff(GitDiffRef)` answered by `ServerMsg::GitLog(GitLogPage)`, `GitCommit(GitCommitInfo)`,
@@ -150,11 +150,12 @@
     it ends), `serve_with_projects` (`serve` uses `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`). `/mod/poll` answers at once with pending commands
     (woken by `commands_ready`); command changes go out on their own broadcast (`publish_commands`).
     `/mod/review` (post, list, close for the calling session's project); `Shared.queue`/`queue_tx`,
-    `publish_queue` (saves, sends `QueueChanged`; lock order state, then queue); the sweep's `expire_queue`. On start, a
+    `publish_queue` (saves, sends `QueueChanged`; lock order state, then queue); the sweep's `expire_queue` (deletes the dropped items' copies). A post's files are copied on a blocking thread before the locks; a replaced item's copies go after the post; `Shared.queue_files_dir`, swept of unnamed files on start. On start, a
     review notification for every unseen decision and problem in `queue.json`.
   - `src/server/queue.rs`: the review queue store: items by project and the poster's key, `q<n>` ids, the
     user's marks (seen, back, done), the last look, answers, lines new since the last seen, 48 h history of
-    cleared items; `queue.json` in the state dir (a corrupt one moved to `queue.json.bad`).
+    cleared items; `queue.json` in the state dir (a corrupt one moved to `queue.json.bad`). `files_total_except`, `file_ids_of`, `file_ids`, `expired_file_ids`; `QueueError::QueueFull`.
+  - `src/server/queue_files.rs`: queue item files: `copy_in` (10 files, 200 MB each, the 1 GB budget; relative paths from the session's cwd; nothing left on a refusal), copies named by 16 hex chars in `<state>/queue-files/` (0700, files 0600), `media_type` by extension, `delete`, `cleanup`, `read_chunk`, `chunk_for`.
   - `src/server/git.rs`: read-only git: `run` (byte cap, 10 s limit, `GIT_OPTIONAL_LOCKS=0`, literal pathspecs,
     config overrides), `top`, `log` (tips: HEAD, local branches and their upstreams; later pages from the first
     page's tips and `skip`), `commit` (files against the first parent or the empty tree), `status` (porcelain
@@ -239,7 +240,7 @@
     `resume <root> <path>|- <id> [<model>]`, `slash <session>`, `image <session> <file> [<text>]`, `image-get <session> <path>`, `stop <session>`, `watch <session> [off]`,
     `opened <session>`, `tool-image <session> <tool_use_id> [<index>] [<agent>]`; it prints notification, withdrawn and standing lines. The
     queue: `queue`, `item`, `item removed`, `queue opened` and result lines; `seen|back|done <item>`,
-    `queue-opened`, `decide <item> <text>`. Git: `git-log <session> [<agent>|main] [more]`, `git-commit`, `git-status`,
+    `queue-opened`, `decide <item> <text>`, `queue-file <item> <index> <out file>` (`Known::note` returns the next chunk to send; item lines list `file <n>: <name> <size>`). Git: `git-log <session> [<agent>|main] [more]`, `git-commit`, `git-status`,
     `git-diff <session> <agent>|main <oid>|staged|unstaged|untracked <path> [<old_path>]`.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
