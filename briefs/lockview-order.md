@@ -8,7 +8,7 @@ files). Not `workflow/`: `workflow-lock` is done.
 
 ## Where it stands
 
-Steps written (spec below); step 1 with a coder. Branch `worktree-lockview-order`.
+Step 1 (hub) done and reviewed; step 2 (TUI) with the coder. Branch `worktree-lockview-order`.
 
 ## The symptom
 
@@ -141,4 +141,9 @@ the review of each step stay with me, as they are runs on the device and notes.
 
 ## Findings
 
-<Written by the agent as it goes.>
+- **Step 1 (coder, reviewed; 2dda650).** `LockRun.place`/`first`/`together` (serde default, skipped when empty),
+  `protocol::ordinal`, `Kind::Ticket` and `place_queue` in `server/locks.rs`. claude-hub: 356 tests pass.
+  **A mixed queue**: tickets first in name order (class, then seq), holders left out; then the `.waiter` and gate
+  records of pids with no live ticket on that resource, by `(since_ms, pid)`, with no place. A pid with a ticket
+  is never listed again from its `.waiter`/gate record. The protocol has no version number to bump; old hubs'
+  messages parse with no places (`a_locks_message_from_an_older_hub_has_no_places`).
