@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Checks workflow-checkin's report on agents against stand-in transcripts, in a scratch repo with a home of its own.
-# Usage: checkin-test.sh <workflow-checkin>
+# Usage: checkin-test.sh <workflow-checkin> [workflow-slots]; without the second, workflow-slots comes from PATH.
 # shellcheck disable=SC2016
 set -euo pipefail
 
 checkin=$(realpath "$1")
+slots=''
+[[ $# -lt 2 ]] || slots=$(realpath "$2")
 tmp=$(realpath "$(mktemp -d)")
 export HOME=$tmp/home GIT_CONFIG_NOSYSTEM=1
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME
@@ -285,3 +287,41 @@ touch "$state/cpu.999999.1"
 lock_report >/dev/null
 [[ ! -e $state/cpu.999999.1 && -e $sfile ]] || fail "state of a process that ended is removed"
 ok "state of a process that ended is removed"
+
+# The slots lines. The agents above are removed so that the case controls whether one runs.
+if [[ -n $slots ]]; then
+    mkdir "$tmp/bin"
+    ln -s "$slots" "$tmp/bin/workflow-slots"
+    export PATH=$tmp/bin:$PATH
+fi
+export WORKFLOW_SLOTS_SETTINGS=$tmp/slots.toml
+rm -f "$projects"/agent-*
+rm -rf "$locks"
+slots_report() { (cd "$repo" && "$checkin" 2>&1 | grep '^slots:' || true); }
+take_slots() { (cd "$repo" && CLAUDE_PID=$holder CLAUDE_CODE_SESSION_ID=lead workflow-slots take "$@" >/dev/null); }
+echo 'cap = 5' >"$WORKFLOW_SLOTS_SETTINGS"
+[[ -z $(slots_report) ]] || fail "no slots held, under the cap: expected silence, got: $(slots_report)"
+ok "no slots lines with nothing held"
+take_slots 2
+slots_report | grep -qx "slots: repo holds 2 slots and none of its agents run; release them with workflow-slots release" ||
+    fail "slots held with no agent running are reported, got: $(slots_report)"
+ok "slots held with no agent running are reported"
+new_agent busy
+calls_tool
+aged busy 5
+[[ -z $(slots_report) ]] || fail "slots held with an agent working: expected silence, got: $(slots_report)"
+ok "slots held while an agent works aren't reported"
+rm "$projects/agent-busy.jsonl"
+new_agent bgwait
+tool_result '{"backgroundTaskId":"b1"}'
+says_text
+aged bgwait 5
+[[ -z $(slots_report) ]] || fail "slots held with an agent waiting on background work: expected silence, got: $(slots_report)"
+ok "slots held while an agent waits on its background work aren't reported"
+rm "$projects/agent-bgwait.jsonl"
+take_slots 3
+slots_report | grep -qx "slots: the machine is at its cap (5 of 5 taken)" || fail "the machine at its cap is reported, got: $(slots_report)"
+ok "the machine at its cap is reported"
+echo 'cap = 0' >"$WORKFLOW_SLOTS_SETTINGS"
+slots_report | grep -q 'at its cap' && fail "a cap of 0 isn't reported as full"
+ok "a cap of 0 isn't reported as full"

@@ -50,7 +50,7 @@ symlinkJoin {
   paths = [
     (writeShellApplication {
       name = "workflow-checkin";
-      runtimeInputs = inputs;
+      runtimeInputs = inputs ++ [ workflowSlots ];
       text = builtins.readFile ../workflow/tools/checkin.sh;
     })
     (writeShellApplication {
@@ -82,7 +82,7 @@ symlinkJoin {
     export PATH=${lib.makeBinPath inputs}:$PATH
     ${lib.getExe bash} ${../workflow/tools/lock-test.sh} $out/bin/workflow-lock
     ${lib.getExe bash} ${../workflow/tools/land-test.sh} $out/bin/workflow-land
-    ${lib.getExe bash} ${../workflow/tools/checkin-test.sh} $out/bin/workflow-checkin
+    ${lib.getExe bash} ${../workflow/tools/checkin-test.sh} $out/bin/workflow-checkin $out/bin/workflow-slots
     ${lib.getExe bash} ${../workflow/tools/watch-test.sh} $out/bin/workflow-watch
     ${lib.getExe bash} ${../workflow/tools/tmux-test.sh} $out/bin/workflow-tmux
     ${lib.getExe bash} ${../workflow/tools/bash-hook-test.sh} $out/bin/workflow-bash-hook $out/bin/workflow-hook-stats ${../workflow/tools/bash-hook.sh}

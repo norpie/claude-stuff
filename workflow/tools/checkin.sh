@@ -7,7 +7,8 @@
 # day that may be stuck (working with no transcript write for 20 minutes), waiting on their own background work
 # past 45 minutes, or stopped 10 minutes with their branch not in main; `workflow-lock` holds, in any repo, past
 # 10 minutes (15 for `--build`), runs waiting for a lock 10 minutes or more, and machine or `--first` holds whose
-# processes have used no CPU for 10 minutes (its CPU readings are kept in $XDG_RUNTIME_DIR/workflow-checkin); and,
+# processes have used no CPU for 10 minutes (its CPU readings are kept in $XDG_RUNTIME_DIR/workflow-checkin);
+# `workflow-slots` held by this repo while none of its agents run, and the machine at its slot cap; and,
 # only when something can be cleared, which worktrees and `worktree-*` branches are already in main. Branches named
 # in .claude/parked-branches.txt (one per line, `#` comments) are skipped. It only reports; the one file it writes
 # is that CPU state.
@@ -63,6 +64,7 @@ now=$(date +%s)
 # An agent stopped with TaskStop mid-tool-call leaves no end_turn line and no `finished` in its meta; the stop shows
 # only as a TaskStop result in the transcript of whoever stopped it. A message resumes a stopped agent, so the stop
 # counts only when it came after the agent's last write.
+agents_busy=0
 declare -A stopped_at=()
 while read -r id at; do
     ((at <= ${stopped_at[$id]:-0})) || stopped_at[$id]=$at
@@ -97,6 +99,7 @@ while IFS= read -r log; do
         | $started - $stopped - $ended | unique | join(" ")' "$log" 2>/dev/null || true)
     if tail -n 1 "$log" | jq -e 'select(.type == "assistant" and .message.stop_reason == "end_turn")' >/dev/null 2>&1; then
         if [[ -n $pending ]]; then
+            agents_busy=1
             ((idle < 45)) || say "agent: $what has waited on its own background work ($pending) for ${idle} min"
             continue
         fi
@@ -110,9 +113,24 @@ while IFS= read -r log; do
         in_main "$br" && continue
         say "agent: $what stopped ${idle} min ago with $br not in main: land its report, or message it if it waits"
     elif ! jq -e '.finished == true' "$meta" >/dev/null 2>&1; then
+        agents_busy=1
         ((idle < 20)) || say "agent: $what working, no transcript write for ${idle} min"
     fi
 done < <(find "$projects" -path '*/subagents/*.jsonl' -mmin -1440 2>/dev/null)
+
+# Slots this repo's lead took for workers that no longer run are held for nothing, and other repos wait for them. A
+# failure of workflow-slots is silent.
+if command -v workflow-slots >/dev/null; then
+    slots_json=$(workflow-slots status --json 2>/dev/null) || slots_json=''
+    held_here=$(jq -r --arg repo "$main" '[.holders[] | select(.repo == $repo) | .count] | add // 0' <<<"$slots_json" 2>/dev/null) || held_here=0
+    if [[ $held_here =~ ^[0-9]+$ ]] && ((held_here > 0 && !agents_busy)); then
+        say "slots: $(basename -- "$main") holds $held_here slots and none of its agents run; release them with workflow-slots release"
+    fi
+    read -r slots_cap slots_taken slots_free < <(jq -r '"\(.cap) \(.taken) \(.free)"' <<<"$slots_json" 2>/dev/null) || slots_cap=0
+    if [[ ${slots_cap:-0} =~ ^[0-9]+$ ]] && ((slots_cap > 0 && ${slots_free:-1} == 0)); then
+        say "slots: the machine is at its cap ($slots_taken of $slots_cap taken)"
+    fi
+fi
 
 # workflow-lock's holder records (pid, start ticks, repo, session, start time, options and command). A run that hangs
 # while its agent waits on it writes nothing, so only the length of the hold shows it; every repo's holds are listed,
