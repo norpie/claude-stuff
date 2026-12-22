@@ -53,6 +53,28 @@ fn record(locks: &Path, name: &str, pid: u32, session: &str, command: &str, extr
     write_lock_record(locks, name, pid, session, STARTED, command, extra);
 }
 
+/// A queue ticket as `workflow-lock` writes it: the six common lines, the time and the kind.
+#[allow(clippy::too_many_arguments)]
+fn ticket(
+    locks: &Path,
+    base: &str,
+    class: u8,
+    seq: u32,
+    pid: u32,
+    session: &str,
+    command: &str,
+    kind: &str,
+) {
+    record(
+        locks,
+        &format!("{base}.{class}{seq:012}.ticket"),
+        pid,
+        session,
+        command,
+        &[&local_ago(60), kind],
+    );
+}
+
 /// A hub with locks and a mounted TUI on its view of them; `K` opens it.
 async fn open_view(
     width: u16,
@@ -145,6 +167,51 @@ async fn a_waiter_is_queued_and_then_holds() {
     wait_for(&mut h, "cargo first", false).await;
     let row = row_with(&mut h, "cargo second");
     assert!(row.contains("build"), "{row}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticketed_waiter_moves_up_when_the_ticket_ahead_goes() {
+    let (_hub, locks, _sessions, _dir, mut h) = open_view(120, 30).await;
+    let mut kids = Sleepers::new();
+    let (a, b) = (kids.spawn(), kids.spawn());
+    ticket(
+        &locks,
+        "machine",
+        1,
+        1,
+        a,
+        "w1",
+        "--quiet cargo ahead",
+        "alone",
+    );
+    ticket(
+        &locks,
+        "machine",
+        1,
+        2,
+        b,
+        "w2",
+        "--quiet cargo behind",
+        "alone",
+    );
+    wait_for(&mut h, "cargo behind", true).await;
+    assert!(
+        row_with(&mut h, "cargo behind").contains("2nd"),
+        "{}",
+        h.screen()
+    );
+    assert!(
+        row_with(&mut h, "cargo ahead").contains("1st"),
+        "{}",
+        h.screen()
+    );
+    std::fs::remove_file(locks.join(format!("machine.1{:012}.ticket", 1))).unwrap();
+    wait_for(&mut h, "cargo ahead", false).await;
+    assert!(
+        row_with(&mut h, "cargo behind").contains("1st"),
+        "{}",
+        h.screen()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -290,7 +357,7 @@ async fn the_view_renders_at_two_widths() {
     for (width, height) in [(80u16, 30u16), (160, 45)] {
         let (_hub, locks, _sessions, _dir, mut h) = open_view(width, height).await;
         let mut kids = Sleepers::new();
-        let p: Vec<u32> = (0..6).map(|_| kids.spawn()).collect();
+        let p: Vec<u32> = (0..7).map(|_| kids.spawn()).collect();
         let machine = |n: usize, kind: &str, command: &str, repo: &str, age: i64| {
             record(
                 &locks,
@@ -302,8 +369,37 @@ async fn the_view_renders_at_two_widths() {
             );
         };
         machine(0, "holder", "--build cargo nextest run", "worker-a", 250);
-        machine(1, "waiter", "--quiet cargo bench", "worker-b", 190);
-        machine(2, "waiter", "cargo clippy --workspace", "worker-c", 130);
+        ticket(
+            &locks,
+            "machine",
+            1,
+            1,
+            p[1],
+            "worker-b",
+            "--quiet cargo bench",
+            "alone",
+        );
+        ticket(
+            &locks,
+            "machine",
+            1,
+            2,
+            p[2],
+            "worker-c",
+            "--quiet cargo clippy",
+            "alone",
+        );
+        machine(6, "waiter", "--quiet cargo old", "worker-g", 100);
+        ticket(
+            &locks,
+            "need-note20",
+            0,
+            3,
+            p[5],
+            "worker-f",
+            "--first --need note20 adb shell",
+            "need",
+        );
         record(
             &locks,
             &format!("need-note20.lock.{}.holder", p[3]),
@@ -322,15 +418,20 @@ async fn the_view_renders_at_two_widths() {
             &[&local_ago(70), "worktree-x", "rebasing"],
         );
         wait_for(&mut h, "rebasing", true).await;
-        wait_for(&mut h, "queued", true).await;
+        wait_for(&mut h, "2nd", true).await;
+        wait_for(&mut h, "adb shell", true).await;
         wait_for(&mut h, "adb install", true).await;
         wait_for(&mut h, "free", true).await;
         tokio::time::sleep(Duration::from_millis(400)).await;
         let screen = h.screen();
         eprintln!("{width} columns:\n{screen}");
         assert!(screen.contains("!12m"), "{screen}");
-        assert!(screen.contains("2 queued"), "{screen}");
-        assert!(screen.contains("in no fixed order"), "{screen}");
+        assert!(screen.contains("1st"), "{screen}");
+        assert!(screen.contains("2nd"), "{screen}");
+        assert!(screen.contains("--first"), "{screen}");
+        assert!(screen.contains("3 queued"), "{screen}");
+        assert!(screen.contains("not in order"), "{screen}");
+        assert!(!screen.contains("no fixed order"), "{screen}");
         assert!(screen.contains("db"), "{screen}");
         if let Some(dir) = &dir {
             std::fs::write(

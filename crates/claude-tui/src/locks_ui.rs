@@ -1,7 +1,7 @@
 //! The locks and landings the hubs report: the text the locks view and the side pane's Locks
 //! line show. The pure part: no screen state.
 
-use claude_hub::protocol::LockRun;
+use claude_hub::protocol::{LockRun, ordinal};
 use tuidom::style::Style;
 use tuidom_components::{Fact, LabelTone, List, ListProps};
 use tuidom_ui::{
@@ -38,8 +38,12 @@ pub enum Line {
     },
     Resource {
         label: String,
-        /// How many wait for it; `flock` serves them in no fixed order.
+        /// How many wait for it.
         queued: usize,
+        /// How many of those have no place: they wait behind an older `workflow-lock`.
+        unordered: usize,
+        /// Whether builds share a place among them.
+        together: bool,
     },
     Run {
         state: String,
@@ -166,7 +170,11 @@ pub fn lines(machines: &[MachineLocks], now_ms: u64) -> Vec<Line> {
             repo: run.repo.clone(),
             session: run.session.clone(),
             link: session_link(&machine.hub_id, &run.session_id),
-            command: command_text(&run.command),
+            command: if run.first {
+                format!("--first {}", command_text(&run.command))
+            } else {
+                command_text(&run.command)
+            },
             held: held_text(run.since_ms, now_ms),
             long,
         };
@@ -180,6 +188,12 @@ pub fn lines(machines: &[MachineLocks], now_ms: u64) -> Vec<Line> {
             out.push(Line::Resource {
                 label,
                 queued: resource.waiters.len(),
+                unordered: resource
+                    .waiters
+                    .iter()
+                    .filter(|w| w.place.is_none())
+                    .count(),
+                together: resource.waiters.iter().any(|w| w.together),
             });
             for run in &resource.holders {
                 let state = if resource.name == "machine" {
@@ -194,7 +208,8 @@ pub fn lines(machines: &[MachineLocks], now_ms: u64) -> Vec<Line> {
                 ));
             }
             for run in &resource.waiters {
-                out.push(run_line(run, "queued".into(), false));
+                let state = run.place.map_or_else(|| "queued".into(), ordinal);
+                out.push(run_line(run, state, false));
             }
         }
         if !free.is_empty() {
@@ -537,6 +552,34 @@ fn plain_cell(text: String) -> (String, Style) {
     (text, Style::new())
 }
 
+/// What a resource's header says about its queue, if anything.
+fn queue_note(queued: usize, unordered: usize, together: bool) -> Option<String> {
+    if queued <= 1 && unordered == 0 {
+        return None;
+    }
+    if unordered >= queued {
+        return Some(format!("{queued} queued, served in no fixed order"));
+    }
+    let mut notes = Vec::new();
+    if unordered > 0 {
+        notes.push(format!(
+            "{queued} queued, the last {unordered} not in order (older workflow-lock)"
+        ));
+    }
+    if together {
+        let together = "builds at one place start together";
+        notes.push(if notes.is_empty() {
+            format!("{queued} queued, {together}")
+        } else {
+            together.to_string()
+        });
+    }
+    if notes.is_empty() {
+        notes.push(format!("{queued} queued"));
+    }
+    Some(notes.join("; "))
+}
+
 /// A line's text with the style of each part, `room` cells wide.
 fn segments(line: &Line, room: usize) -> Vec<(String, Style)> {
     let gap = || plain_cell(" ".into());
@@ -550,13 +593,15 @@ fn segments(line: &Line, room: usize) -> Vec<(String, Style)> {
             }
             parts
         }
-        Line::Resource { label, queued } => {
+        Line::Resource {
+            label,
+            queued,
+            unordered,
+            together,
+        } => {
             let mut parts = vec![("  ".into(), Style::new()), (label.clone(), bold())];
-            if *queued > 1 {
-                parts.push((
-                    format!("  {queued} queued, served in no fixed order"),
-                    muted(),
-                ));
+            if let Some(note) = queue_note(*queued, *unordered, *together) {
+                parts.push((format!("  {note}"), muted()));
             }
             parts
         }
@@ -571,7 +616,7 @@ fn segments(line: &Line, room: usize) -> Vec<(String, Style)> {
             let cells = run_cells(line, room.saturating_sub(4));
             let state_style = if *long {
                 warning()
-            } else if state == "queued" {
+            } else if state == "queued" || state.starts_with(|c: char| c.is_ascii_digit()) {
                 muted()
             } else {
                 Style::new()
@@ -771,6 +816,8 @@ mod tests {
             Line::Resource {
                 label: "machine".into(),
                 queued: 1,
+                unordered: 1,
+                together: false,
             }
         );
         assert_eq!(
@@ -908,6 +955,115 @@ mod tests {
         m.tracked = false;
         assert_eq!(summary(&[m], NOW, 40), ("not tracked".into(), false));
         assert_eq!(summary(&[], NOW, 40), ("not tracked".into(), false));
+    }
+
+    fn waiter(command: &str, place: Option<u32>, first: bool, together: bool) -> LockRun {
+        LockRun {
+            place,
+            first,
+            together,
+            ..run(command, 1000)
+        }
+    }
+
+    fn queue_lines(waiters: Vec<LockRun>) -> Vec<Line> {
+        let m = machine(
+            "jupiter",
+            vec![resource("machine", vec![], waiters)],
+            vec![],
+        );
+        lines(&[m], NOW)
+    }
+
+    fn states(lines: &[Line]) -> Vec<(String, String)> {
+        lines
+            .iter()
+            .filter_map(|l| match l {
+                Line::Run { state, command, .. } => Some((state.clone(), command.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn st(state: &str, command: &str) -> (String, String) {
+        (state.to_string(), command.to_string())
+    }
+
+    #[test]
+    fn a_ticketed_queue_shows_places_and_first() {
+        let out = queue_lines(vec![
+            waiter("--first --need x a", Some(1), true, false),
+            waiter("--quiet b", Some(2), false, false),
+            waiter("--quiet c", Some(3), false, false),
+        ]);
+        assert_eq!(
+            states(&out),
+            [st("1st", "--first a"), st("2nd", "b"), st("3rd", "c")]
+        );
+        assert!(matches!(
+            out[1],
+            Line::Resource {
+                queued: 3,
+                unordered: 0,
+                together: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn builds_sharing_a_place_show_it_twice_and_flag_the_group() {
+        let out = queue_lines(vec![
+            waiter("--build a", Some(1), false, true),
+            waiter("--build b", Some(1), false, true),
+            waiter("--quiet c", Some(3), false, false),
+        ]);
+        let got: Vec<String> = states(&out).into_iter().map(|s| s.0).collect();
+        assert_eq!(got, ["1st", "1st", "3rd"]);
+        assert!(matches!(out[1], Line::Resource { together: true, .. }));
+    }
+
+    #[test]
+    fn a_mixed_queue_lists_the_unordered_last() {
+        let out = queue_lines(vec![
+            waiter("--quiet a", Some(1), false, false),
+            waiter("--quiet b", None, false, false),
+        ]);
+        let got: Vec<String> = states(&out).into_iter().map(|s| s.0).collect();
+        assert_eq!(got, ["1st", "queued"]);
+        assert!(matches!(
+            out[1],
+            Line::Resource {
+                queued: 2,
+                unordered: 1,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn the_header_says_how_far_the_order_goes() {
+        assert_eq!(queue_note(1, 0, false), None);
+        assert_eq!(queue_note(3, 0, false).as_deref(), Some("3 queued"));
+        assert_eq!(
+            queue_note(3, 0, true).as_deref(),
+            Some("3 queued, builds at one place start together")
+        );
+        assert_eq!(
+            queue_note(3, 1, false).as_deref(),
+            Some("3 queued, the last 1 not in order (older workflow-lock)")
+        );
+        assert_eq!(
+            queue_note(3, 2, true).as_deref(),
+            Some(
+                "3 queued, the last 2 not in order (older workflow-lock); \
+                 builds at one place start together"
+            )
+        );
+        assert_eq!(
+            queue_note(2, 2, false).as_deref(),
+            Some("2 queued, served in no fixed order")
+        );
     }
 
     #[test]
