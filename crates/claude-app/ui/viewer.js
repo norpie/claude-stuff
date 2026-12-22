@@ -137,6 +137,8 @@ const Viewer = (() => {
   bar.addEventListener("pointerdown", (e) => e.stopPropagation());
   closeBtn.addEventListener("click", close);
   saveBtn.addEventListener("click", save);
+  // Android's WebView drops `<a download>` clicks (no download listener), so the button would do nothing.
+  saveBtn.hidden = /Android/.test(navigator.userAgent);
 
   el.addEventListener("pointerdown", (e) => {
     stopAnim();
