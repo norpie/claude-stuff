@@ -148,7 +148,7 @@ steps 4 and 5 stay with me.
   at 9–11 from other work; the branch only adds `files: vec![]` to two TUI test literals. To compare on `main`
   if `workflow-land --check` shows them again.
 - 21:00 Paused. Step 4a is committed as WIP `5df2cd8` on the coder's branch `worktree-agent-aa83ed3430797f35b`,
-  not on mine. That branch is my branch plus this one commit, so fast-forward to take it. It has the 0-based index
+  not on mine. It sits on `a1cc31f`; take it by rebasing my branch onto it. It has the 0-based index
   in `watch`, `Want::QueueFile` and `HubQueue::file`, `Hubs::queue_file_info`/`queue_file`/`SavedFile`, a new
   `src/files.rs`, the `queue_image` and `queue_download` commands, `notifier::save` with a `save` command in
   `NotifierPlugin.kt`, `REQUEST_INSTALL_PACKAGES`, a `base64` dependency, and the test
