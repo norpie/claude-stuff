@@ -4,7 +4,7 @@
 
 ## In progress
 
-- `attach` resumed 21:08: stage 1 (hub) landing from `worktree-agent-a88f9d31a45aa85d6`; a worker took over stage 2 part A (from WIP 5df2cd8) and stage 3 (TUI); part B waits on the viewer (`briefs/attach.md`, `plans/attach.md`).
+- `attach` resumed 21:08: stage 1 (hub) landed 21:14 (ad47aed; mod 0.16.0, needs the deploy); a worker took over stage 2 part A (from WIP 5df2cd8) and stage 3 (TUI); part B waits on the viewer (`briefs/attach.md`, `plans/attach.md`).
 - `polish`: the image viewer resumed 21:08: a worker took over the landing check and the Note20 check (Note20 back on USB) from `worktree-agent-a931a767c6b0fe345` (`briefs/viewer.md`).
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
 - `polish` 31–39 landed, on jupiter since 12-10 14:18; mars unchecked; 40–42 landed, 41 and 42 not deployed (`plans/polish.md`).
@@ -33,7 +33,7 @@
 
 ## Milestones
 
-- `attach` files on queue items: paused; stage 1 (hub) done on its branch (`plans/attach.md`)
+- `attach` files on queue items: active; stage 1 landed, stages 2 and 3 in progress (`plans/attach.md`)
 - `orchestrator` slots across repos and a session that hands them out: active; stage 1 landed (`plans/orchestrator.md`)
 - `redesign` closed 12-22 (`plans/redesign.md`)
 - `lockview` locks and landings in the app and TUI: active; stages 1–4 landed, deployed 12-22, the live run is left (`plans/lockview.md`)

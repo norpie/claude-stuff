@@ -27,7 +27,7 @@ cap is 64 MiB (`claude-hub/src/client.rs` `MAX_MESSAGE`).
 
 ## Stages
 
-1. **Hub** (planned). Post with `files`, store and expire the copies, serve them in chunks, the mod tool's
+1. **Hub** (landed 12-22, ad47aed). Post with `files`, store and expire the copies, serve them in chunks, the mod tool's
    schema, a `claude-hubctl` command to fetch one. Exit: tests for post, caps, expiry, a fetch by chunks and a
    refused path.
 2. **App** (planned). Thumbnails and the full-screen viewer for images; name, size and Download for other
@@ -40,3 +40,4 @@ cap is 64 MiB (`claude-hub/src/client.rs` `MAX_MESSAGE`).
 ## Log
 
 - 2026-12-22 19:56 Planned with the user; one worker on `briefs/attach.md` for all three stages.
+- 2026-12-22 21:14 Stage 1 landed (ad47aed); the first landing run failed once on `claude-tui::keys s_from_the_list_pane_reaches_the_stop_check` (TLS peer closed, load 47), the rerun passed. Workers resumed on the viewer and on stage 2 part A and stage 3.
