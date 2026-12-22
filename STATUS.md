@@ -25,6 +25,8 @@
 - Reflection 12-12 to 12-15 landed (86b9067): new rules, `workflow-tmux`, the checkin wait fix and the hub's shared-session end fix; `workflow-tmux` and the hub fix need your switch. Left open: naming the process on each batch, a mod change (`briefs/done/hub-shared-session-end.md`).
 - `polish`: focus jumping to Back when a keyboard connects, and the small desktop usage window (`plans/polish.md`, Left open).
 
+- `workflow-checkin` prints `No such file` for each new `cpu.<pid>.<ticks>` file: in `read -r … <"$sfile" 2>/dev/null` (checkin.sh, near line 240) the redirect error prints before `2>/dev/null` applies; write `2>/dev/null <"$sfile"` or test `-e` first. Harmless; fix after `lock-fifo` lands, since it may touch checkin.sh.
+
 ## Milestones
 
 - `orchestrator` slots across repos and a session that hands them out: active; stage 1 landed (`plans/orchestrator.md`)
