@@ -427,7 +427,6 @@ fn valid_command(command_id: &str, action: &Action) -> bool {
         }
 }
 
-/// The command as the mod gets it: a prompt's images become `[Image: <path>]` lines after its text.
 /// A peer's message as the orchestrator reads it: in a tag naming the machine, with any such tag
 /// in the text broken up so it can't end early or pose as another's.
 pub fn peer_text(from: &str, text: &str) -> String {
@@ -448,6 +447,7 @@ pub fn peer_text(from: &str, text: &str) -> String {
     )
 }
 
+/// The command as the mod gets it: a prompt's images become `[Image: <path>]` lines after its text.
 fn mod_command(c: &CommandInfo) -> ModCommand {
     let Action::Prompt { text, images } = &c.action else {
         return ModCommand {

@@ -1448,7 +1448,10 @@ async fn peer_session(
                 }
             }
             Some(frame) = frames.recv() => {
-                if !send(ws, &ServerMsg::Peer { frame }).await {
+                // A machine asleep with full buffers would hold the loop here, past the limit below.
+                let msg = ServerMsg::Peer { frame };
+                let sent = tokio::time::timeout(sh.peers.config.silence, send(ws, &msg)).await;
+                if !matches!(sent, Ok(true)) {
                     return;
                 }
             }
