@@ -21,7 +21,7 @@ Briefs are committed on code branches today. `~/repos/nix` pins this repo by com
 
 ## Stages
 
-1. **Can a worktree agent commit in a second repo** (`briefs/notes-commit.md`).
+1. **Can a worktree agent commit in a second repo** (done, aafc91c; `briefs/done/notes-commit.md`).
 2. **The layout and the loading**: the notes repo's shape, the global import and session and subagent hooks,
    the tools, agents and rules that name the in-repo paths.
 3. **The migration**, one session through every repo.
@@ -32,3 +32,6 @@ Briefs are committed on code branches today. `~/repos/nix` pins this repo by com
 ## Log
 
 - 2026-12-23 03:40 Started on the user's go; stage 1 briefed (`briefs/notes-commit.md`).
+- 2026-12-23 03:35 Stage 1: a worktree coder wrote, edited and committed in a repo under `/tmp`, in its main
+  checkout and in a worktree of it, with `git -C` or `cd ... &&` in one command. Untested: other permission
+  modes than bypass, and a repo under the home directory.
