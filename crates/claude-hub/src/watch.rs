@@ -1172,9 +1172,10 @@ pub fn lines(msg: &ServerMsg, now_ms: u64, tz: &TimeZone) -> Vec<String> {
         }],
         ServerMsg::Projects(list) => project_lines(list, tz),
         ServerMsg::ProjectSessions(list) => past_session_lines(list, tz),
-        ServerMsg::Welcome { .. } | ServerMsg::Resumed { .. } | ServerMsg::Refused { .. } => {
-            Vec::new()
-        }
+        ServerMsg::Welcome { .. }
+        | ServerMsg::Resumed { .. }
+        | ServerMsg::Refused { .. }
+        | ServerMsg::Peer { .. } => Vec::new(),
     }
 }
 

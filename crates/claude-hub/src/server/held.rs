@@ -319,6 +319,7 @@ impl Driver {
             set_model: true,
             effort,
             backend: Some(self.backend.to_string()),
+            peer: false,
         };
         let hold = Hold {
             controls: self.controls.clone(),

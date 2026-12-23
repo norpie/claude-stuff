@@ -430,6 +430,7 @@ fn mod_command(c: &CommandInfo) -> ModCommand {
             command_id: c.command_id.clone(),
             action: c.action.clone(),
             images: Vec::new(),
+            from_peer: None,
         };
     };
     let paths: Vec<String> = images.iter().filter_map(|i| i.path.clone()).collect();
@@ -447,6 +448,7 @@ fn mod_command(c: &CommandInfo) -> ModCommand {
             images: Vec::new(),
         },
         images: paths,
+        from_peer: None,
     }
 }
 
@@ -2068,6 +2070,7 @@ mod tests {
             commands: true,
             set_model: false,
             effort: None,
+            peer: false,
         }
     }
 
@@ -3571,6 +3574,7 @@ mod tests {
                 command_id: "c1".into(),
                 action: prompt("hi"),
                 images: Vec::new(),
+                from_peer: None,
             }]
         );
         assert_eq!(

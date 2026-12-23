@@ -44,6 +44,9 @@ pub struct Hello {
     /// What runs the session; absent: `claude`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<String>,
+    /// The mod has the `peer` tool and submits a command with `from_peer` as a plugin's message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub peer: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -369,6 +372,80 @@ pub struct ModCommand {
     /// The files of the prompt's images, which the mod lets Claude read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
+    /// The machine whose orchestrator sent this prompt: it is not the user's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_peer: Option<String>,
+}
+
+/// What two hubs say to each other, the same in both directions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PeerFrame {
+    /// Whether this hub has an orchestrator: first after the login, then on each change.
+    State { orchestrator: bool },
+    Message {
+        /// Random hex from the sending hub; a repeat is delivered once.
+        id: String,
+        text: String,
+    },
+    /// Answers a `Message`.
+    Result {
+        id: String,
+        accepted: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+/// `POST /mod/peer`: the orchestrator's `peer` tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerRequest {
+    pub session_id: String,
+    #[serde(flatten)]
+    pub action: PeerAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum PeerAction {
+    List,
+    Send { to: String, text: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerReply {
+    pub known: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peers: Vec<PeerInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerInfo {
+    pub name: String,
+    pub status: PeerStatus,
+    /// The peer has an orchestrator, as it last said.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub orchestrator: bool,
+    /// Since when the status has held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerStatus {
+    Connected,
+    Unreachable,
+    /// Revoked, or a bad token: it has to be paired again.
+    Refused,
+    /// Listed in the config with no credential yet.
+    NotPaired,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1160,6 +1237,10 @@ pub enum ServerMsg {
     /// The machine's locks and landings: after the login's catch-up and to every client when it
     /// changes. Only from a hub with feature `locks`.
     Locks(LocksInfo),
+    /// To a peer hub, which gets nothing else after its `Welcome`.
+    Peer {
+        frame: PeerFrame,
+    },
     /// Answers `ClientMsg::Projects`, to the sender alone.
     Projects(ProjectList),
     /// Answers `ClientMsg::ProjectSessions`, to the sender alone.
@@ -1642,6 +1723,8 @@ pub enum ClientMsg {
     /// delivered. The hub answers with `ServerMsg::Image` whose `tool` echoes this; a hub without
     /// `tool_image` in its features doesn't answer.
     ToolImage(ToolImageRef),
+    /// From a hub logged in as a peer; ignored from any other device.
+    Peer { frame: PeerFrame },
     /// After the login: marks a queue item seen, sends it to the back, or marks an action done.
     /// The hub answers with `ServerMsg::QueueResult`.
     QueueMark { item_id: String, mark: QueueMark },
@@ -2679,6 +2762,7 @@ mod tests {
                     images: Vec::new(),
                 },
                 images: Vec::new(),
+                from_peer: None,
             }],
         };
         let wire = serde_json::to_value(&reply).unwrap();
@@ -2889,6 +2973,122 @@ mod tests {
         };
         let v = serde_json::to_value(&rep).unwrap();
         assert_eq!(serde_json::from_value::<NotifyReply>(v).unwrap(), rep);
+    }
+
+    #[test]
+    fn peer_frames_round_trip_inside_both_directions() {
+        let frames = [
+            (
+                PeerFrame::State { orchestrator: true },
+                json!({"type": "state", "orchestrator": true}),
+            ),
+            (
+                PeerFrame::Message {
+                    id: "0a".into(),
+                    text: "hi".into(),
+                },
+                json!({"type": "message", "id": "0a", "text": "hi"}),
+            ),
+            (
+                PeerFrame::Result {
+                    id: "0a".into(),
+                    accepted: true,
+                    reason: None,
+                },
+                json!({"type": "result", "id": "0a", "accepted": true}),
+            ),
+            (
+                PeerFrame::Result {
+                    id: "0b".into(),
+                    accepted: false,
+                    reason: Some("no_orchestrator".into()),
+                },
+                json!({"type": "result", "id": "0b", "accepted": false, "reason": "no_orchestrator"}),
+            ),
+        ];
+        for (frame, wire) in frames {
+            let up = ClientMsg::Peer {
+                frame: frame.clone(),
+            };
+            let value = serde_json::to_value(&up).unwrap();
+            assert_eq!(value, json!({"type": "peer", "frame": wire}));
+            assert_eq!(serde_json::from_value::<ClientMsg>(value).unwrap(), up);
+            let down = ServerMsg::Peer { frame };
+            let value = serde_json::to_value(&down).unwrap();
+            assert_eq!(value, json!({"type": "peer", "frame": wire}));
+            assert_eq!(serde_json::from_value::<ServerMsg>(value).unwrap(), down);
+        }
+        let later: PeerFrame =
+            serde_json::from_value(json!({"type": "from_the_future", "x": 1})).unwrap();
+        assert_eq!(later, PeerFrame::Other);
+    }
+
+    #[test]
+    fn the_mods_peer_messages_round_trip() {
+        for (action, wire) in [
+            (
+                PeerAction::List,
+                json!({"session_id": "s", "action": "list"}),
+            ),
+            (
+                PeerAction::Send {
+                    to: "mars".into(),
+                    text: "hi".into(),
+                },
+                json!({"session_id": "s", "action": "send", "to": "mars", "text": "hi"}),
+            ),
+        ] {
+            let request = PeerRequest {
+                session_id: "s".into(),
+                action,
+            };
+            assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+            assert_eq!(
+                serde_json::from_value::<PeerRequest>(wire).unwrap(),
+                request
+            );
+        }
+
+        let reply = PeerReply {
+            known: true,
+            error: None,
+            peers: vec![PeerInfo {
+                name: "mars".into(),
+                status: PeerStatus::NotPaired,
+                orchestrator: false,
+                since_ms: None,
+                error: None,
+            }],
+        };
+        let wire = serde_json::to_value(&reply).unwrap();
+        assert_eq!(
+            wire,
+            json!({"known": true, "peers": [{"name": "mars", "status": "not_paired"}]})
+        );
+        assert_eq!(serde_json::from_value::<PeerReply>(wire).unwrap(), reply);
+    }
+
+    #[test]
+    fn a_mod_command_and_a_hello_from_before_peers_parse_and_stay_as_they_were() {
+        let wire = json!({"command_id": "c", "type": "prompt", "text": "hi"});
+        let command: ModCommand = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(command.from_peer, None);
+        assert_eq!(serde_json::to_value(&command).unwrap(), wire);
+        let from_peer = ModCommand {
+            from_peer: Some("mars".into()),
+            ..command
+        };
+        let wire = serde_json::to_value(&from_peer).unwrap();
+        assert_eq!(wire["from_peer"], "mars");
+        assert_eq!(
+            serde_json::from_value::<ModCommand>(wire).unwrap(),
+            from_peer
+        );
+
+        let wire = json!({"session_id": "s", "cwd": "/w", "mod_version": "0.1"});
+        let hello: Hello = serde_json::from_value(wire).unwrap();
+        assert!(!hello.peer);
+        assert!(serde_json::to_value(&hello).unwrap().get("peer").is_none());
     }
 
     #[test]

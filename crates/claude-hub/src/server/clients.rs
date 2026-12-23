@@ -232,7 +232,8 @@ fn log_in(sh: &Shared, first: ClientMsg, connection: u64, addr: &str) -> Result<
         | ClientMsg::GitStatus { .. }
         | ClientMsg::GitDiff(_)
         | ClientMsg::Usage
-        | ClientMsg::ToolImage(_) => {
+        | ClientMsg::ToolImage(_)
+        | ClientMsg::Peer { .. } => {
             return Err(LoginError::Refused("bad_message"));
         }
     }
@@ -1181,7 +1182,8 @@ async fn session(
         | ClientMsg::GitStatus { .. }
         | ClientMsg::GitDiff(_)
         | ClientMsg::Usage
-        | ClientMsg::ToolImage(_) => None,
+        | ClientMsg::ToolImage(_)
+        | ClientMsg::Peer { .. } => None,
     };
     let paired = matches!(first, ClientMsg::Pair { .. });
 
