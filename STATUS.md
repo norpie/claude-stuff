@@ -1,4 +1,4 @@
-# Status (2026-12-23 05:00)
+# Status (2026-12-23 05:12)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
@@ -6,7 +6,7 @@
 
 - `heredoc` patches A-C landed 04:15 (3c290b2, `briefs/done/heredoc-patch.md`); B (ccd12c8) is your call; needs your switch.
 - `orchestrator` stages 2-3 landed 04:17 (8e93ba2, `briefs/done/orchestrator-table.md`): the table in `~/.claude/orchestrator/` waits for your look; `workflow-projects` needs the nix rebuild.
-- `aihub` stage 1 landed 04:26 (2bc44d8, `crates/agent-codex`); stage 3, little-coder, started 04:31 (`briefs/aihub-little-coder.md`).
+- `aihub` stage 1 landed 04:26 (2bc44d8, `crates/agent-codex`); stage 3 landed 05:12 (3355ef7, `crates/agent-pi`, `briefs/done/aihub-little-coder.md`).
 - `flakes` landed 04:29 (d003fba, `briefs/done/flakes.md`): the hub's restart and login fixes need the hub redeployed; the week's count runs to 12-30.
 - `commands` stages 1-2 landed 04:36 (cce2a4a, `briefs/done/commands.md`): `/model`, `/effort`, `/goal` and 9 more from the clients; needs your deploy of the hub, plugin 0.17.0, TUI and app.
 - `notes` stage 2, the layout and loading, started 05:00 (`briefs/notes-layout.md`); lands after your look.
