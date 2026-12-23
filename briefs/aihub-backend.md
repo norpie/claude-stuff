@@ -10,8 +10,8 @@ little-coder adapter there; tell the lead before the protocol move lands so that
 
 ## Where it stands
 
-Started 04:39. Steps 1 (the protocol crate), 2 (the trait, Claude behind it) and 3 (the driver for
-held sessions, with a fake backend) are done and reviewed; a coder is on step 4 (05:12).
+Started 04:39. Steps 1 to 4 (the protocol crate, the trait with Claude, the driver for held sessions, Codex) are done and
+reviewed; a coder is on step 5, the TUI (05:28).
 
 From the lead (04:50): the nix files in step 4 are approved, and Codex stays opt-in (`codex = "<program>"`). `agent-pi`
 landed at 3355ef7; this branch is rebased on it, and `agent-pi` depends on `hub-protocol` now (lint and its 37 tests pass). Its findings are in
@@ -242,6 +242,11 @@ The shape, corrected from the paper (`briefs/done/aihub-codex.md`) where the cod
      refused with other text, and closed; history of a closed thread and of an agent; a server that goes away ends its
      sessions and the next start opens a new one; config parsing.
    Check: `cargo nextest run --workspace`, lint, the flake checks through `workflow-land --check`.
+   Built, reviewed: 1652 workspace tests and `workflow-land --check` pass (f5dac81, the coder's run). Approval wording and label
+   matching are in `backend/approval.rs`, for step 7 too. Only Codex's `acceptForSession` depends on what it lists; `Refuse` is always
+   offered, since an unlisted `decline` worked in stage 1's real run. Listings stop at 500 threads.
+   Known: `Roots` waits 5 s for the models and then drops a Codex still starting, so one slower than that has no models there
+   until a launch or a past listing starts it. The hub has no `tracing` subscriber, so `agent-codex`'s warnings are lost.
 
 5. **TUI.** Files: `crates/claude-transcript/src/`, `crates/claude-tui/src/`, their tests.
    - The start form gets a `Backend` choice above `Model` when `backends` isn't empty; it decides the models offered, and the
