@@ -12,7 +12,7 @@ little-coder adapter there; tell the lead before the protocol move lands so that
 
 Started 04:39. Steps 1 to 6 (the protocol crate, the trait with Claude, the driver for held sessions, Codex, the TUI, the app)
 are done and reviewed, and the TUI's half of the live run is under way (Findings). 6b (approvals
-read in full) is done too. A coder is on step 7 (06:00); the phone's half of the live run is the worker's, meanwhile.
+read in full) is done too. A coder is on step 7 (05:57); the phone's half of the live run is the worker's, meanwhile.
 
 From the lead (04:50): the nix files in step 4 are approved, and Codex stays opt-in (`codex = "<program>"`). `agent-pi`
 landed at 3355ef7; this branch is rebased on it, and `agent-pi` depends on `hub-protocol` now (lint and its 37 tests pass). Its findings are in
