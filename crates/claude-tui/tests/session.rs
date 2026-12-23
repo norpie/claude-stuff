@@ -829,6 +829,35 @@ async fn enter_on_an_agent_call_opens_that_agents_conversation() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn enter_on_a_closed_report_opens_that_agents_conversation() {
+    let (hub, _dir, mut h) = board_with_session_at(120).await;
+    hub.events(
+        "s1",
+        json!([
+            {"type": "agent", "id": "a1", "agent_type": "Explore",
+             "description": "look around", "status": "completed"},
+            {"type": "row", "uuid": "n1", "at_ms": 10, "role": "user", "door": "queue",
+             "blocks": [{"type": "text", "text":
+                "<task-notification><task-id>a1</task-id><status>completed</status>\
+                 <summary>Looked</summary><result>the whole report</result></task-notification>"}]}
+        ]),
+    )
+    .await;
+    hub.say("s1", "r1", Some("a1"), "assistant", "agent found it")
+        .await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Looked", true).await;
+    assert!(!h.screen().contains("the whole report"), "{}", h.screen());
+    h.press(KeyCode::Char(' '));
+    wait_for(&mut h, "the whole report", true).await;
+    h.press(KeyCode::Char(' '));
+    wait_for(&mut h, "the whole report", false).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "agent found it", true).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_message_from_another_session_is_a_card_headed_by_its_name() {
     let (hub, _dir, mut h) = board_with_session_at(120).await;
     hub.events(

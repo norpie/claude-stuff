@@ -645,7 +645,8 @@
     row the transcript pane draws, no blank line before or after): a prompt (or a prompt or note from elsewhere) is a
     `--card` box with a fill row above and below and its text `INDENT` (1) cell in, in line with the prompt box's
     text; everything else is indented that much. A message from an agent is a card headed `type · description  time`,
-    closed (`expanded` false) to that header row alone. `run_lines` is a run of tool calls' header
+    closed (`expanded` false) to that header row alone, as a session's and the lead's are; a report and an
+    agent row are closed to their summary line. `run_lines` is a run of tool calls' header
     (`▸ 14 tool calls · Bash ×11 · Write ×2`, `▾` open, a `◌` for the spinner after the marker while a call of a closed
     run runs) and `call_lines` a call inside an open run, two cells further in. Replies and reports are tuidom's
     `markdown_lines`; tool input and output are `code_lines`. Wrapping breaks long words and counts wide glyphs.
@@ -660,7 +661,7 @@
     selection to the run. The scroll offset itself is tuidom's: the key
     moves take `(offset, height)` and return the offset to scroll to (`down`/`up` by item, a row at a time
     through an item taller than the view; `first`/`last`, `half_down`/`half_up`, `select_id`, `select_item`
-    (no scrolling, for clicks), `reveal_selected`); `toggle` (a run, a call, an agent's card), `wants_older`,
+    (no scrolling, for clicks), `reveal_selected`); `toggle` (a run, a call, a card, a report), `wants_older`,
     `max_offset`, `total_lines`; `anchor_at(offset) -> Anchor` (item id, rows into it) and `offset_of(&Anchor)` for
     keeping the place when rows change above.
   - `src/ui.rs`: the screen, inside a `Toaster`, laid out as tuidom's look-and-feel guide's app shell
@@ -688,7 +689,7 @@
     list and leaves the session open, `h`/`l` move a column. The transcript is a tuidom scroll container: a keyed
     `each` over the pane's rows by `id:version`, each item a column of one-row lines (a running call's first line
     has a `Spinner` before the rest) with its gutter as one style binding (an `accent_bar` in `--primary` when selected
-    and focused, muted unfocused) and one `on_click` per item (selects it, and opens or closes a run, call or card),
+    and focused, muted unfocused) and one `on_click` per item (selects it, and opens or closes a run, call, card or report),
     `gap: 1 0`, a `WhenScrolling` bar, `scroll_follow_end` bound to `following`; the wheel, PageUp/PageDown and the bar
     are tuidom's. The prompt `TextArea` (one row growing to six, vim mode, Enter sends while the `/` menu is closed,
     `bar: BarShown::Always`) has a `FactLine` footer: the conversation, then its state (a

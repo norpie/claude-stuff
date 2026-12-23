@@ -100,13 +100,14 @@ fn slots(items: Vec<Item>) -> Vec<Slot> {
     out
 }
 
-/// An item that opens and closes: a tool call, or a message from an agent.
+/// An item that opens and closes: a tool call, a message from someone else, or a row with a
+/// report.
 fn foldable(item: &Item) -> bool {
     match item {
         Item::Tool { .. } => true,
-        Item::Prompt {
-            from: Some(from), ..
-        } => matches!(from.kind, SpeakerKind::Agent | SpeakerKind::Session),
+        Item::Prompt { from, .. } => from.is_some(),
+        Item::Report { text, .. } => text.is_some(),
+        Item::Agent { report, .. } => report.is_some(),
         _ => false,
     }
 }
@@ -638,7 +639,7 @@ impl Pane {
         }
     }
 
-    /// Opens or folds the selected run, tool call or agent's message; other items ignore it.
+    /// Opens or folds the selected run, tool call, message or report; other items ignore it.
     pub fn toggle(&mut self) {
         let Some(i) = self.selected_index() else {
             return;
@@ -1258,6 +1259,61 @@ mod tests {
         assert!(p.select_item("run:t1"));
         p.toggle();
         assert_eq!(ids(&p), ["run:t1", "m"]);
+    }
+
+    fn agent_row(report: Option<&str>) -> Item {
+        Item::Agent {
+            id: "a".into(),
+            at_ms: 0,
+            agent_type: "Explore".into(),
+            description: "d".into(),
+            agent_id: Some("a1".into()),
+            background: false,
+            report: report.map(Into::into),
+            state: ToolState::Ok,
+        }
+    }
+
+    fn report_saying(said: Option<&str>) -> Item {
+        let mut item = report(Some("a1"), None);
+        if let Item::Report { text, .. } = &mut item {
+            *text = said.map(Into::into);
+        }
+        item
+    }
+
+    #[test]
+    fn a_leads_prompt_and_reports_are_closed_until_toggled() {
+        let items = [
+            prompt_from(speaker(SpeakerKind::Lead, None)),
+            report_saying(Some("all of it")),
+            agent_row(Some("all of it")),
+        ];
+        for item in items {
+            let id = item.id().to_string();
+            let mut p = pane();
+            p.set_items(vec![item], true, 0);
+            assert!(p.select_item(&id));
+            let closed = p.total_lines();
+            assert!(!p.is_expanded(&id), "{id}");
+            p.toggle();
+            assert!(p.is_expanded(&id), "{id}");
+            assert!(p.total_lines() > closed, "{id}");
+            p.toggle();
+            assert_eq!(p.total_lines(), closed, "{id}");
+        }
+    }
+
+    #[test]
+    fn rows_without_a_report_do_not_fold() {
+        for item in [report_saying(None), agent_row(None)] {
+            let id = item.id().to_string();
+            let mut p = pane();
+            p.set_items(vec![item], true, 0);
+            assert!(p.select_item(&id));
+            p.toggle();
+            assert!(!p.is_expanded(&id), "{id}");
+        }
     }
 
     fn image_prompt() -> Item {

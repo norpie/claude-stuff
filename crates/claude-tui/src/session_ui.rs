@@ -1894,7 +1894,7 @@ impl Session {
         self.repaint();
     }
 
-    /// A click on an item: it is selected, and a run, call or agent's message opens or folds.
+    /// A click on an item: it is selected, and a run, call, message or report opens or folds.
     fn click_item(&self, id: &str) {
         let selected = {
             let mut pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
@@ -1907,7 +1907,7 @@ impl Session {
         self.toggle_selected();
     }
 
-    /// Opens or folds the selected run, tool call or agent's message.
+    /// Opens or folds the selected run, tool call, message or report.
     fn toggle_selected(&self) {
         let rows = {
             let mut pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());

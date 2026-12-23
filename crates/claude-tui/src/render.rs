@@ -495,7 +495,8 @@ fn reserve(
 
 /// One item as lines at `width` columns, every line exactly the rows the viewport draws.
 /// A prompt is a box on `--card` with a blank fill row above and below; everything else is
-/// indented to line up with its text. `expanded` opens a tool call's input and output.
+/// indented to line up with its text. `expanded` opens a tool call's input and output, a message
+/// from someone else and a report.
 pub fn item_lines(item: &Item, width: usize, expanded: bool, tz: &TimeZone) -> Vec<Line> {
     item_laid(item, width, expanded, tz, Mode::Chip).lines
 }
@@ -508,16 +509,14 @@ pub fn item_laid(item: &Item, width: usize, expanded: bool, tz: &TimeZone, mode:
         from: Some(from),
         ..
     } = item
-        && matches!(from.kind, SpeakerKind::Agent | SpeakerKind::Session)
         && !expanded
     {
-        // A closed agent or session card is its header row alone.
-        let header = on_card(header(
-            speaker_tag(from),
-            speaker_colour(from).bold(),
-            *at_ms,
-            tz,
-        ));
+        // A closed card is its header row alone.
+        let style = match from.kind {
+            SpeakerKind::Lead => plain().bold(),
+            _ => speaker_colour(from).bold(),
+        };
+        let header = on_card(header(speaker_tag(from), style, *at_ms, tz));
         return Laid {
             lines: vec![card_row(header, width)],
             images: Vec::new(),
@@ -769,7 +768,7 @@ fn body_lines(
                 Span::plain(format!("  {}", cut(&one_line(description), room))),
                 Span::new(format!("  {word}"), style),
             ]];
-            if let Some(report) = report {
+            if let Some(report) = report.as_ref().filter(|_| expanded) {
                 out.extend(markdown_lines(report, width));
             }
             out
@@ -801,7 +800,7 @@ fn body_lines(
             };
             line.push(Span::new(one_line(summary), summary_style));
             let mut out = wrapped_line(line, width);
-            if let Some(text) = text {
+            if let Some(text) = text.as_ref().filter(|_| expanded) {
                 out.extend(markdown_lines(text, width));
             }
             out
@@ -1273,6 +1272,10 @@ mod tests {
         };
         assert_eq!(
             text_of(&item_lines(&item, 40, false, &utc())),
+            [" Explore  Find it  done"]
+        );
+        assert_eq!(
+            text_of(&item_lines(&item, 40, true, &utc())),
             [" Explore  Find it  done", " Found it"]
         );
     }
