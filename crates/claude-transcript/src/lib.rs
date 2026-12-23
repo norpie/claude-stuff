@@ -1,6 +1,7 @@
 //! What a client shows of a session: its rows folded into transcript items, the typed slash
 //! commands, and where a command stands. Shared by the phone app and the terminal client.
 
+pub mod backends;
 pub mod commands;
 pub mod git;
 pub mod order;
