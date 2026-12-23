@@ -689,6 +689,11 @@ impl AppServer {
         })
     }
 
+    /// The server went away or was shut down; a closed one is of no further use.
+    pub fn is_closed(&self) -> bool {
+        self.inner.rpc.is_closed()
+    }
+
     pub(crate) fn rpc(&self) -> &Rpc {
         &self.inner.rpc
     }

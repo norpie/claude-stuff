@@ -122,6 +122,13 @@ impl Rpc {
         self.send(&response(id, result))
     }
 
+    /// The connection ended or its input was closed: no call will be answered any more.
+    pub fn is_closed(&self) -> bool {
+        let answered = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let input = self.out.lock().unwrap_or_else(PoisonError::into_inner);
+        answered.is_none() || input.is_none()
+    }
+
     /// Ends the server's input, once what was already sent is written.
     pub fn close_input(&self) {
         self.out

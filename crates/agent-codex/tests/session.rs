@@ -751,6 +751,7 @@ async fn a_closed_stream_fails_the_calls_and_ends_the_sessions() {
     let (compacted, ()) = tokio::join!(session.compact(), server);
     assert!(matches!(compacted, Err(Error::Rpc(RpcError::Closed))));
     assert!(matches!(next(&mut events).await, Event::Closed { .. }));
+    assert!(app.is_closed());
     assert!(events.recv().await.is_none());
     assert!(matches!(
         app.limits().await,
@@ -769,7 +770,9 @@ async fn closing_a_session_and_the_server() {
     let (closed, ()) = tokio::join!(session.close(), server);
     closed.unwrap();
     assert!(events.recv().await.is_none());
+    assert!(!app.is_closed());
     app.shutdown().await;
+    assert!(app.is_closed());
     fake.closed().await;
 
     // The last clone dropped closes the stream as well.
