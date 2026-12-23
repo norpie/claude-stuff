@@ -10,7 +10,7 @@ little-coder adapter there; tell the lead before the protocol move lands so that
 
 ## Where it stands
 
-Started 04:39. Step 1 (the protocol crate) is done and checked (04:48, 4ccea7e); it lands with the rest of the stage. A coder builds steps 2 to 6.
+Started 04:39. Steps 1 (the protocol crate) and 2 (the trait, Claude behind it) are done and reviewed; a coder is on step 3.
 
 From the lead (04:50): the nix files in step 4 are approved, and Codex stays opt-in (`codex = "<program>"`). If `agent-pi` lands on `main`
 first, this branch switches its dependency from `claude-hub` to `hub-protocol` when it rebases.
@@ -111,6 +111,8 @@ The shape, corrected from the paper (`briefs/done/aihub-codex.md`) where the cod
      History, tool images, past sessions and starts go through the trait. `Later` gets an async variant beside
      `blocking`, under the same semaphore. A session's backend is always `claude` for now.
    Check: `cargo nextest run -p claude-hub -p claude-tui -p claude-app`, lint; no assertion under `tests/` changed.
+   Built (5663e6a, 9e991bf), reviewed: 1069 tests of the three crates pass, none changed. `Launch` also has `start_id`, for
+   Claude's log lines; `live` is read by the neutral start, and the resume and model checks are in each backend's `launch`.
 
 3. **The protocol's fields and the driver for held sessions**, tested with a fake backend. Files: `crates/hub-protocol/`,
    `crates/claude-hub/` (`src/state.rs`, `src/watch.rs`, `src/server/`, new `src/server/held.rs`, `tests/`), and the literals
