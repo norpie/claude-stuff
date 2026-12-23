@@ -15,10 +15,14 @@ PLAN.md's `commands`: the user works from the clients and opens tmux only for wh
 
 ## Stages
 
-1. **The sort** of every built-in (`briefs/commands.md`).
-2. **Pass-throughs, model and effort**, with pickers in both clients.
+1. **The sort** of every built-in (done, cce2a4a; `briefs/done/commands.md`).
+2. **Pass-throughs, model and effort**, with pickers in both clients (done, cce2a4a).
 
 ## Left open
+
+- `/model` and `/effort` aren't in the clients' `/` menus yet.
+- An effort changed in the terminal shows in the clients only after the next turn.
+- A switch drives Claude Code's own picker in tmux; a Claude Code update that redraws it can break the switch.
 
 ## Log
 
@@ -26,3 +30,4 @@ PLAN.md's `commands`: the user works from the clients and opens tmux only for wh
 - 2026-12-23 04:36 Stages 1 and 2 built and run live, the app on the Note20 (`briefs/commands.md`): the built-ins
   sorted, 12 more allowed and 4 of them only with an argument, refusals in words, the model and effort shown and
   switched for one session from both clients. Waits on landing and the user's deploy.
+- 2026-12-23 04:40 Landed (cce2a4a). Waits on the user's deploy (hub, plugin 0.17.0, TUI, app), then the week of the exit.
