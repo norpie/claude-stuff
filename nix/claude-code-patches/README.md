@@ -77,4 +77,13 @@ To switch before the patches are redone, put `claude-code` back in `dev.nix` for
   command over 10,000 characters, which must pass, and `echo {'a','b'}`, alone and after a quoted body, which
   must be refused.
 
-Findings and the live checks: `briefs/done/patch-s1-spike.md`, `plans/patch.md`, `briefs/heredoc-patch.md`.
+- `refusal-reason-dialog`, `refusal-reason-subagent`: when a `PermissionRequest` hook denies a call, the model reads the
+  prompt's own message before the hook's. The hook (`workflow-refuse-prompts`) isn't given that message, and refuses
+  the same without these patches. In 2.1.337 the first is in `et` (search for `PermissionRequest hooks cancelled`),
+  which runs the hooks while the dialog shows, and the second at the call of `cNr` (search for
+  `askIsPersonOnly:`), which runs them first for background subagents. To check them: with the hook in a `--settings`
+  file, a session and a background subagent in bypass mode run `bash -c 'IFS=:; d=<folder>; rm -f "$d"/x'`; both must
+  read "This command passes a shell -c script that runs rm" and then the hook's text.
+
+Findings and the live checks: `briefs/done/patch-s1-spike.md`, `plans/patch.md`, `briefs/heredoc-patch.md`,
+`briefs/auto-refuse.md`.

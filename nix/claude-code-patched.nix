@@ -118,6 +118,23 @@ let
       new = "var Dt=5e4,ur=";
       count = 1;
     }
+    # A PermissionRequest hook isn't told why Claude Code asked, so its denial (workflow-refuse-prompts) couldn't say.
+    # The prompt's own message now comes before the hook's in what the model reads.
+    {
+      # The main session, where the hook races the dialog. A debug message is shortened to make the room.
+      name = "refusal-reason-dialog";
+      old = "if(!z||!R())return;De(),b(z)})().catch((z)=>{if(z instanceof Mh){t(\"PermissionRequest hooks cancelled (control stream closed)\");return}i(z)})";
+      new = "if(!z||!R())return;De(),z.message&&=h.message+\"\\n\"+z.message,b(z)})().catch((z)=>{if(z instanceof Mh){t(\"hooks cancelled     \");return}i(z)})";
+      count = 1;
+    }
+    {
+      # Background subagents, where the hook runs before the dialog. The room comes from comparisons whose
+      # value is only used as true or false.
+      name = "refusal-reason-subagent";
+      old = "askSuppressesAlwaysAllowRule:wo.suppressAlwaysAllowRule===!0,askIsPersonOnly:wo.personOnly===!0,askMetadata:wo.metadata,orgLimit:wo.orgLimit});if(Lo){lo(Lo);return}}if(yo.resolveIfAborted(lo))return;let Eo=wo.localDisplayOnly||wo.forcedByCaller===!0||wo.denialLimitFallback!==void 0||wo.autoDenyWindow!==void 0||wo.oneTimeAnswersOnly===!0||Lt.forRemoteExecution===!0?null:";
+      new = "askSuppressesAlwaysAllowRule:wo.suppressAlwaysAllowRule,askIsPersonOnly:wo.personOnly,askMetadata:wo.metadata,orgLimit:wo.orgLimit});if(Lo){   Lo.message&&=wo.message+\"\\n\"+Lo.message;lo(Lo);return}}if(yo.resolveIfAborted(lo))return;let Eo=wo.localDisplayOnly||wo.forcedByCaller||wo.denialLimitFallback||wo.autoDenyWindow||wo.oneTimeAnswersOnly||Lt.forRemoteExecution?null:";
+      count = 1;
+    }
   ];
 in
 stdenvNoCC.mkDerivation {
