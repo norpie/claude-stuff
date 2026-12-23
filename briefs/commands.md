@@ -56,7 +56,7 @@ Shared shapes. Names are backend-neutral: `aihub`'s adapters carry out the same 
 1. **Hub** (`crates/claude-hub/src/{protocol,state,watch}.rs`, `src/server/{mod,start,config,exit}.rs`, new
    `src/server/picker.rs`, `tests/serve.rs`).
    - The shapes above. `controls` is set at a hello with `set_model` and a `tmux_pane`, cleared at the session's end;
-     its models come from `[start] session_models` in the config, by default `claude-opus-5-6`, `claude-opus-5-5`,
+     its models come from `session_models` in the config, by default `claude-opus-5-6`, `claude-opus-5-5`,
      `claude-fable-5-2`, `claude-sonnet-5-6`, `claude-sonnet-5-5`, `claude-haiku-5-5`; efforts `low medium high xhigh
      max`. A `SetModel` for a session without a pane is refused `no_terminal`, and with a mod that lacks `set_model`,
      `unsupported`. Hub feature `set_model`.
@@ -82,6 +82,15 @@ Shared shapes. Names are backend-neutral: `aihub`'s adapters carry out the same 
    - `claude-hub watch`: `model <session> <model|-> [<effort>]`, and its command line's wording.
    - Check: unit tests for the pane readers (wide, narrow, collapsed, expanded, no effort line, both confirms) and the
      state; a `serve.rs` test of the wire shape and the refusals; lint; `cargo nextest run -p claude-hub`.
+   - Built 04:07 (c672832, 274871f; `workflow-land --check` passed), reviewed. Left as it is: an effort-only switch
+     the user escapes in the terminal reads `done`, since the mod can't tell; the effort shown stays right.
+   - **1b, a fix from the review** (`picker.rs`): a pane that redraws slower than `REDRAW` is read stale, so the walk
+     can take the row it just left for the wanted one, and `s` then picks its neighbour. After Down, Left, Right or
+     the More row's Enter, capture every 100 ms until the picker reads differently from before the key, for at most
+     3 s; unchanged by then is `unknown_model` for Down and `no_effort` for Left or Right. Before `s`, wait `REDRAW`
+     and capture once more: the row and the effort must still read as chosen, else drive again. Put the key and
+     capture behind a small trait or closure so that a test can drive `choose` against a fake pane: rows found below
+     and above the start, one under More, a late redraw, and no Enter on a model row in any of them.
 2. **Mod** (`plugins/hub/hooks/register.ts`, `MOD_VERSION` 0.17.0).
    - Hello: `set_model: true`, `effort: S.effort`.
    - `classic.PostModelSwitch`: enqueue `{type:'model', model: e.to_model, effort: null, at_ms}`. `classic.Stop`:
