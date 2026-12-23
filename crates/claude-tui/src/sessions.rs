@@ -227,6 +227,8 @@ impl Sessions {
         match update {
             Update::Connected { .. } => {
                 hub.connected = true;
+                // The hub may have come back with another config.
+                hub.requests.forget(&Want::Roots);
                 let again = hub.unheard();
                 hub.outgoing.extend(again);
                 true
@@ -2196,6 +2198,29 @@ mod tests {
             ))),
         );
         assert_eq!(s.waiting_prompts(HUB, SESSION, None), 1);
+    }
+
+    #[test]
+    fn a_hub_that_comes_back_is_asked_for_its_options_again() {
+        let mut s = connected();
+        s.ask(HUB, Want::Roots, 0, None).unwrap();
+        s.ask(HUB, Want::Projects, 0, None).unwrap();
+        let options = claude_hub::protocol::StartOptions {
+            backends: Vec::new(),
+            roots: Vec::new(),
+            models: Vec::new(),
+            default_model: None,
+        };
+        s.apply(HUB, &Update::Message(ServerMsg::Roots(options)));
+        assert!(s.options(HUB).is_some());
+        s.apply(
+            HUB,
+            &Update::Connected {
+                address: "a:1".into(),
+            },
+        );
+        assert_eq!(s.request(HUB, &Want::Roots), None);
+        assert!(s.request(HUB, &Want::Projects).is_some());
     }
 
     #[test]

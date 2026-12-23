@@ -101,6 +101,11 @@ impl Requests {
         changed
     }
 
+    /// Drops a request and its reply, so that it is asked anew when it is next needed.
+    pub fn forget(&mut self, want: &Want) {
+        self.list.retain(|e| e.want != *want);
+    }
+
     pub fn get(&self, want: &Want) -> Option<&Reply> {
         self.list.iter().find(|e| e.want == *want).map(|e| &e.reply)
     }
