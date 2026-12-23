@@ -33,3 +33,6 @@ spend are Claude-only. Codex has `codex app-server`; little-coder has pi's `--mo
   the hub and the adapter can't depend on each other.
 - 2026-12-23 04:31 Stage 1 landed (2bc44d8). Stage 3 started ahead of 2, which waits for `commands` (`briefs/aihub-little-coder.md`).
 - 2026-12-23 04:43 `commands` landed (cce2a4a); stage 2 started (`briefs/aihub-backend.md`).
+- 2026-12-23 05:05 Stage 3 built: `crates/agent-pi` drives `little-coder --mode rpc` (start, resume, prompt, steer and follow-up, interrupt,
+  model and effort, compaction, history, dialogs, `/clear`), and a real session passed every stage. The corrected table is in the brief. A timer
+  in the user's `llama-server-progress` extension ends pi when `/clear` comes within 3 s of a start; not fixed.

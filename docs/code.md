@@ -263,6 +263,19 @@
     `rename`, `answer`, `close`), its `Event`s and `Approval`s.
   - `tests/fixtures/`: two recorded sessions, account data removed. `examples/session.rs` runs a real short session, which
     spends the OpenAI plan.
+- `crates/agent-pi/`: headless little-coder sessions (milestone `aihub`; lib, not used by the hub yet), over `little-coder --mode
+  rpc`'s JSON lines; written against its pi 1.10.0. Depends on `claude-hub` without its `server` feature, for the row types.
+  - `src/wire.rs`: the parts of pi's messages and session entries that are read.
+  - `src/convert.rs`: entries to `Row`s (`entry_rows`), tool names and inputs as the clients know them (`tool_use`),
+    `slash_commands`; pure. Row ids are the entry's id, with `/result`, `/unrun` or `/end`, the same live and in history.
+  - `src/files.rs`: pi's session files: `SessionFiles` (`list`, `find`), `history` along a file's current branch, `tool_image`.
+  - `src/rpc.rs`: commands and their responses; one reader task, `call_then` as in `agent-codex`.
+  - `src/pi.rs`: `Pi` (`start`, `resume`, `models`, `sessions`, `history`, `tool_image`), one process per session.
+  - `src/session.rs`: `Session` (`prompt`, `interrupt`, `set_model`, `set_effort`, `compact`, `rename`, `answer`, `history`, `close`)
+    and its `Event`s. Rows come from `get_entries` after each message; an outbox of slots keeps them in order with the other
+    events. `/clear` gives `Replaced`.
+  - `tests/fixtures/`: four recorded connections and two session files. `examples/session.rs` runs a real session on the
+    local model (`workflow-lock --need hearth-engine`).
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `icons/icon.png` the source of the icons. `icons/logo.py` writes `logo.svg` (square tile),
   `logo-round.svg` and `logo-mark.svg` (the adaptive foreground); `icons/render.sh` renders `icon.png` and the

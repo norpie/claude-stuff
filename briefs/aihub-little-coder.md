@@ -7,8 +7,9 @@ and not `crates/agent-codex/`: read them only. Nothing in `~/repos/little-coder`
 
 ## Where it stands
 
-Started 04:27. What pi does is recorded (Findings; the fixtures are in `crates/agent-pi/tests/fixtures/`) and the Steps are
-the spec; each says when it is done.
+Built, 04:27 to 05:05: `crates/agent-pi` with 37 tests, and a real session passed all 16 stages of `examples/session.rs`. The corrected
+table and what stage 2 should know are at the end of Findings. Open, and outside this branch: a fault in the user's
+`llama-server-progress` extension ends pi when `/clear` comes within 3 s of a start (Findings, "`/clear` soon after a start").
 
 The lead, 04:49: stage 2's protocol crate lands with the rest of stage 2, later. `agent-pi` keeps depending on `claude-hub` for
 `protocol`. It is to fit the trait of `worktree-aihub-backend:briefs/aihub-backend.md`, steps 2 and 3; what that needs is under step 2.
@@ -220,7 +221,11 @@ resumed, `steer.jsonl` (its lines 17-20 fall between the two and are in neither)
    as `agent-codex`'s does. The coder builds it and does **not** run it; the worker runs it through
    `workflow-lock --need hearth-engine` with a scratch agent directory. Check: it compiles, the lint.
 
-4. **Notes** (the worker): the trait's table, `docs/code.md`, the log line in `plans/aihub.md`.
+   Done: fc2f4a6 (the busy dialog), 2925e8f, and the worker's change to the example: a failed stage prints what pi said last, and `/clear`
+   waits 4 s before and after, then asks for the stats. 37 tests (the coder's run). Three runs: the first failed at `/clear`, the
+   second passed only because it closed pi at once, the third passed with the waits.
+
+4. **Notes** (the worker): the trait's table, `docs/code.md`, the log line in `plans/aihub.md`. Done.
 
 Who builds: a `coder` builds 1, 2 and 3's example, each a settled spec with fixtures to test against. The recordings, the real run and 4
 stay with the worker, being runs and judgment.
@@ -228,8 +233,10 @@ stay with the worker, being runs and judgment.
 ## Findings
 
 The endpoint is the user's engine, `jupiter.local:5005` (this machine; `~/.config/little-coder/models.json`), so model runs go through
-`workflow-lock --need hearth-engine`. **Real runs on it so far: 4**, a few seconds to 25 s of model time each (`main-1`, `main`, `steer`, `stop`; the
-first two stopped early on a fault of the probe). A fifth recording, `dialogs`, needs no model.
+`workflow-lock --need hearth-engine`. **Real runs on it: 40 sessions.** Seven were longer: the recordings `main-1`, `main`, `steer`, `stop` (the
+first two stopped early on a fault of the probe) and the example three times, 28 to 39 s each. The other 33 were one-word prompts to
+find the `/clear` fault: 13 with the probe, 20 with the adapter. One of the probe's waited 2 minutes on an approval it didn't answer, with
+the lock held. The recording `dialogs` and the timer test needed no model.
 
 Scratch files are in `target/aihub-pi/` of this worktree: `tools/probe.py` (records), `tools/clean.py` (makes the fixtures),
 `tools/dialogs.ts` (an extension with one command per dialog), `rec/`, `agent/` and `work/`. The runs set `PI_CODING_AGENT_DIR` to
@@ -278,3 +285,41 @@ that hadn't started when a turn was aborted without a result; two prompts at onc
 forks from a session opened by path are stored beside that file. The adapter should work with it given `program` `pi`, whose wrapper prints a
 path and a version on stdout first; lines that aren't JSON are skipped. Without little-coder's extensions there is no permission gate, so no
 approvals.
+
+**`/clear` soon after a start ends pi.** `~/repos/little-coder-extensions/extensions/llama-server-progress/index.ts:169-175` registers its provider again
+0, 0.5 and 3 s after it loads and after each `model_select`. `/clear` makes the old handle invalid, so the next timer throws `This extension ctx is
+stale`, uncaught, and the process exits with code 1. Tested without a model, twice each, watching 5 s: `/clear` 0 s after the start, dead 0.5 s
+later; after 1 s, dead 2.0 s later; after 4 s, alive. The same must hold within 3 s of a model change (read, not run). It comes from the
+extension, not from the adapter or RPC mode, so the terminal should have it too (not tried). The hub sees `Closed` with that error in its
+reason, perhaps just after `Replaced`. The fix is the extension's: catch the error in the timer, or clear the timers on
+`session_shutdown`. Not changed here, since it is the user's and outside this brief.
+
+**Closing during a command**: `close` ended pi and its `sleep 60` too. Pi writes the call's result (`Command aborted`) and the empty aborted
+message as it ends; those rows are in the file and were not sent live, so a client that kept the live rows lacks them until it reads the history.
+
+**Times on the user's files** (421 files, read only, a debug build): `list` 20 in 0.05 s, all in 0.9 s; the last 50 rows of the largest, 33 MB,
+in 0.25 s. The hub's 10 s for `past` is ample.
+
+**The trait's table**, the little-coder column from what happened (the other two as in `briefs/done/aihub-codex.md`):
+
+| Point | Claude (mod) | Codex (recorded) | little-coder (recorded) |
+| --- | --- | --- | --- |
+| Who names the session | the hub, before launch | Codex, in `thread/start`'s reply | either: `--session-id`, or `get_state`. **`/clear` changes the id while the process runs** |
+| Processes | one per session, in tmux | one `app-server` for all sessions, and for `models`, `past`, `history` with none open | one per session, ready in about 0.5 s; `past` and history of a closed one read the session files; `models` starts one with `--no-session` |
+| Prompt during a turn | queued | `turn/start` steers; `thread/queue/add` queues | `prompt` with `streamingBehavior`, which may always be sent; the reply says `started`, `queued` or `handled`; refused during a compaction |
+| Interrupt | `$.turn.abort` | `turn/interrupt` with the turn's id | `clear_queue`, then `abort`, with open dialogs cancelled, since `abort` waits for them; kills the command |
+| Model | the `commands` milestone's work | by name; an unknown one is accepted and fails the next turn | `set_model` with provider and id, refused when unknown; no event, only a `model_change` entry |
+| Effort | the same | one list per model | `set_thinking_level`; an unknown one is **silently changed**, so the adapter checks it against the list |
+| Turn's end | `turn_end` | `turn/completed` | `agent_settled`; a compaction outside a turn has only its own two events |
+| Row ids | the transcript's uuid | item ids, the same live and in history | entry ids, from `get_entries` after each `message_end`; the same live and in history |
+| History | JSONL, read backwards | `thread/turns/list`, by cursor | the file, along the parents of the current leaf; `get_entries` until there is a file |
+| Approvals | none | server requests, answered by id | `confirm`, for commands, in `manual` mode only: the user's wrapper sets `accept-all`; no call id |
+| Questions | `AskUserQuestion` | `item/tool/requestUserInput` (behind a flag) | `select` (also the approval of a write), `input`, `editor`; a timeout closes one without a word |
+| Subagents | agents with transcripts | threads of their own on the same connection; history works by their id | child processes; only the call and its result (read, not run) |
+| Limits | `claude-usage` | percent and reset time, 5 hours and weekly | none (local models) |
+| Spend per session | percent of the weekly limits | tokens only | tokens and cost, in `get_session_stats` |
+| notify, ask, review | the plugin's tools | `dynamicTools` at `thread/start` only; an MCP server also covers resumed threads | an extension (not tried) |
+
+**Does the trait need a change?** Yes, the four that `briefs/aihub-backend.md` step 3 now has: `Replaced`, `Interrupted` with the dropped texts, a session's own slash
+commands, and aborts and answers that overtake a prompt. Nothing more came up in the real runs. Two things for the wrapper: the hub must set
+`LITTLE_CODER_PERMISSION_MODE` itself in `Config::env` if it wants approvals, and a write's approval arrives as a `Question`, not as an `Approval`.
