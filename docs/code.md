@@ -287,7 +287,7 @@
   - `src/session.rs`: `Session` (`prompt`, `interrupt`, `set_model`, `set_effort`, `compact`, `rename`, `answer`, `history`, `close`)
     and its `Event`s. Rows come from `get_entries` after each message; an outbox of slots keeps them in order with the other
     events. `/clear` gives `Replaced`.
-  - `tests/fixtures/`: four recorded connections and two session files. `examples/session.rs` runs a real session on the
+  - `tests/fixtures/`: four recorded connections and two session files. `examples/pi_session.rs` runs a real session on the
     local model (`workflow-lock --need hearth-engine`).
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `icons/icon.png` the source of the icons. `icons/logo.py` writes `logo.svg` (square tile),
