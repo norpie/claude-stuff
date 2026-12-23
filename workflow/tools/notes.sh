@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Finds, starts and commits a project's notes folder in the notes repo, and tells an agent about it as a hook.
+# Finds, starts and commits a project's notes folder in the notes repo, syncs that repo with its origin, and tells
+# an agent about the folder as a hook.
 # The design and the reasons are in plans/notes.md of the claude repo.
 set -euo pipefail
 
@@ -8,6 +9,7 @@ usage() {
 Usage: workflow-notes dir [<path>]
        workflow-notes commit -m <message> <path>...
        workflow-notes init [<path>]
+       workflow-notes sync
        workflow-notes hook
 
   dir [<path>]   print the notes folder of the repo holding <path> (default: here): in the notes repo once the
@@ -15,6 +17,9 @@ Usage: workflow-notes dir [<path>]
   commit         commit exactly these files in the notes repo. Relative paths are taken from this project's
                  folder; absolute ones may be anywhere in the notes repo
   init [<path>]  start the notes folder of a repo that has none, and print it
+  sync           pull and push the notes repo's main without touching uncommitted files. It stops, changing
+                 nothing, on a conflict or when an incoming file has uncommitted changes. When it takes commits
+                 in, staged files become unstaged, and their content in the checkout stays
   hook           read a SessionStart or SubagentStart hook's JSON on stdin and, in a moved repo, print the
                  context about its notes folder
 
@@ -84,7 +89,7 @@ locate() {
 lock_notes() {
     local fd wait=${WORKFLOW_NOTES_WAIT_SECONDS:-30}
     exec {fd}>"$notes/.git/workflow-notes.lock"
-    flock -w "$wait" "$fd" || fail "another commit has held the notes repo for $wait seconds"
+    flock -w "$wait" "$fd" || fail "another commit or sync has held the notes repo for $wait seconds"
 }
 
 notes_git() {
@@ -230,6 +235,136 @@ init() {
     echo "$dir"
 }
 
+join_names() {
+    local joined
+    printf -v joined '%s, ' "$@"
+    echo "${joined%, }"
+}
+
+# The temporary directory holding a rebase's worktree, while there is one.
+sync_dir=''
+
+remove_sync_worktree() {
+    [[ -n $sync_dir ]] || return 0
+    notes_git worktree remove --force --force "$sync_dir/notes" >/dev/null 2>&1 || true
+    rm -rf -- "${sync_dir:?}" || true
+    notes_git worktree prune >/dev/null 2>&1 || true
+    sync_dir=''
+}
+
+# <head> <theirs>: sets `new` to our commits rebased onto origin's, without touching the checkout.
+rebase_apart() {
+    local output
+    local -a names
+    sync_dir=$(mktemp -d)
+    trap remove_sync_worktree EXIT
+    notes_git worktree add -q --detach "$sync_dir/notes" "$1"
+    if ! output=$(git -C "$sync_dir/notes" -c gc.auto=0 -c maintenance.auto=false \
+        rebase -q --no-autostash --no-update-refs "$2" 2>&1); then
+        mapfile -d '' -t names < <(git -C "$sync_dir/notes" diff -z --name-only --diff-filter=U)
+        git -C "$sync_dir/notes" rebase --abort >/dev/null 2>&1 || true
+        ((${#names[@]} == 0)) || fail "our commits conflict with origin's in: $(join_names "${names[@]}")"
+        fail "the rebase onto origin failed: $output"
+    fi
+    new=$(git -C "$sync_dir/notes" rev-parse HEAD)
+    remove_sync_worktree
+    trap - EXIT
+}
+
+# <head> <new>: fails unless the checkout can move between them and keep what isn't committed.
+check_blocked() {
+    local path output
+    local -a changed unstaged cached added names=()
+    local -A edited=() blocked=()
+    mapfile -d '' -t changed < <(notes_git diff -z --name-only --no-renames "$1" "$2")
+    wait "$!"
+    mapfile -d '' -t unstaged < <(notes_git diff -z --name-only --no-renames HEAD)
+    wait "$!"
+    mapfile -d '' -t cached < <(notes_git diff -z --name-only --no-renames --cached HEAD)
+    wait "$!"
+    mapfile -d '' -t added < <(notes_git diff -z --name-only --no-renames --diff-filter=A "$1" "$2")
+    wait "$!"
+    for path in "${unstaged[@]}" "${cached[@]}"; do
+        edited[$path]=1
+    done
+    for path in "${changed[@]}"; do
+        [[ -z ${edited[$path]-} ]] || blocked[$path]=1
+    done
+    # Ignored files too, which `reset --keep` overwrites without a word.
+    for path in "${added[@]}"; do
+        [[ ! -e $notes/$path && ! -L $notes/$path ]] || blocked[$path]=1
+    done
+    for path in "${changed[@]}"; do
+        [[ -z ${blocked[$path]-} ]] || names+=("$path")
+    done
+    ((${#names[@]} == 0)) || fail "origin changes files with uncommitted changes here: $(join_names "${names[@]}")"
+    notes_git update-index -q --refresh >/dev/null || true
+    output=$(notes_git read-tree -n -m -u "$1" "$2" 2>&1) || fail "the checkout can't follow origin: $output"
+}
+
+# <head> <new>: moves the checkout, unless a commit made without the lock has moved it.
+follow() {
+    if [[ $(notes_git rev-parse HEAD) != "$1" || $(notes_git symbolic-ref -q --short HEAD) != main ]]; then
+        echo "workflow-notes: HEAD moved during the sync" >&2
+        return 1
+    fi
+    notes_git reset -q --keep "$2"
+}
+
+# Not named `sync`, which is a command.
+sync_notes() {
+    local ssh head theirs new took pushed message
+    [[ -e $notes/.git ]] || die "no notes repo ($notes)"
+    lock_notes
+    [[ $(notes_git symbolic-ref -q --short HEAD) == main ]] || fail "$notes is not on main"
+    ! notes_git rev-parse -q --verify MERGE_HEAD >/dev/null || fail "$notes has an unfinished merge"
+    [[ -z $(notes_git ls-files -u) ]] || fail "$notes has unmerged files"
+    notes_git remote get-url origin >/dev/null 2>&1 || fail "$notes has no remote origin"
+
+    # The lock is held: a prompt or a dead connection must end the run.
+    ssh=${GIT_SSH_COMMAND:-$(notes_git config core.sshCommand || true)}
+    export GIT_TERMINAL_PROMPT=0
+    export GIT_SSH_COMMAND="${ssh:-ssh} -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5\
+ -o ServerAliveCountMax=3"
+
+    # A background gc would inherit the lock and hold it.
+    notes_git -c gc.auto=0 -c maintenance.auto=false \
+        fetch -q origin +refs/heads/main:refs/remotes/origin/main || fail "the fetch from origin failed"
+    head=$(notes_git rev-parse --verify HEAD)
+    theirs=$(notes_git rev-parse --verify refs/remotes/origin/main)
+    if [[ $head == "$theirs" ]]; then
+        echo "up to date"
+        return 0
+    fi
+    took=$(notes_git rev-list --count "$head..$theirs")
+    if ((took == 0)); then
+        new=$head
+    elif notes_git merge-base --is-ancestor "$head" "$theirs"; then
+        new=$theirs
+    else
+        rebase_apart "$head" "$theirs"
+    fi
+    [[ $new == "$head" ]] || check_blocked "$head" "$new"
+
+    pushed=$(notes_git rev-list --count "$theirs..$new")
+    if ((pushed)); then
+        notes_git push -q origin "$new:refs/heads/main" ||
+            fail "the push to origin failed; the checkout is unchanged (origin may have moved: run sync again)"
+    fi
+    if [[ $new != "$head" ]] && ! follow "$head" "$new"; then
+        message="the checkout didn't follow origin"
+        ((!pushed)) || message="pushed $pushed to origin, but the checkout didn't follow"
+        fail "$message"
+    fi
+    if ((!took)); then
+        echo "pushed $pushed"
+    elif ((!pushed)); then
+        echo "took $took from origin"
+    else
+        echo "took $took, pushed $pushed"
+    fi
+}
+
 hook() {
     local input event cwd text
     input=$(cat) || return 0
@@ -265,6 +400,10 @@ case $command in
     init)
         (($# <= 1)) || bad_usage "init takes one path"
         init "$@"
+        ;;
+    sync)
+        (($# == 0)) || bad_usage "sync takes no arguments"
+        sync_notes
         ;;
     hook)
         # A hook must never get in the session's way.

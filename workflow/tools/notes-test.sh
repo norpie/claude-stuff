@@ -281,3 +281,213 @@ for args in '' nope 'dir a b' 'init a b'; do
 done
 [[ $("$tool" --help) == "Usage: workflow-notes"* ]] || fail "--help"
 ok "bad arguments"
+
+# sync
+s=$tmp/sync
+here=$s/here there=$s/there
+change() { # <repo> <file> <content>
+    mkdir -p "$(dirname -- "$1/$2")"
+    echo "$3" >"$1/$2"
+    git -C "$1" add -f -- "$2"
+    git -C "$1" commit -q -m "$2: $3"
+}
+publish() { # <file> <content>
+    change "$there" "$1" "$2"
+    git -C "$there" push -q origin main
+}
+setup() {
+    rm -rf -- "${tmp:?}/sync"
+    mkdir -p "$s/tmp"
+    git init -q --bare -b main "$s/origin.git"
+    git init -q -b main "$there"
+    git -C "$there" remote add origin "$s/origin.git"
+    echo '*.ignored' >"$there/.gitignore"
+    echo a >"$there/a"
+    echo b >"$there/b"
+    git -C "$there" add .
+    git -C "$there" commit -q -m start
+    git -C "$there" push -q origin main
+    git clone -q "$s/origin.git" "$here"
+}
+run_sync() { (cd "$tmp" && TMPDIR=$s/tmp WORKFLOW_NOTES_DIR=$here "$tool" sync); }
+here_state() {
+    git -C "$here" rev-parse HEAD
+    git -C "$here" rev-parse --abbrev-ref HEAD
+    git -C "$here" status --porcelain -uall --ignored
+    git -C "$here" diff HEAD
+    git -C "$here" diff --cached
+    git -C "$here" worktree list
+    ls -A "$s/tmp"
+}
+state() {
+    here_state
+    git -C "$s/origin.git" rev-parse main
+}
+sync_refused() { # <message part>
+    local before
+    before=$(state)
+    TMPDIR=$s/tmp WORKFLOW_NOTES_DIR=$here refused 1 "$1" "$tmp" sync
+    expect "state after '$1'" "$(state)" "$before"
+}
+here_head() { git -C "$here" rev-parse HEAD; }
+origin_head() { git -C "$s/origin.git" rev-parse main; }
+pre_push() { # the hook's body on stdin
+    {
+        printf '#!%s\n' "$(command -v bash)"
+        # shellcheck disable=SC2016
+        echo 'unset $(git rev-parse --local-env-vars)'
+        cat
+    } >"$here/.git/hooks/pre-push"
+    chmod +x "$here/.git/hooks/pre-push"
+}
+
+setup
+expect "nothing to do" "$(run_sync)" "up to date"
+change "$here" c one
+change "$here" c two
+echo staged >"$here/b"
+git -C "$here" add b
+expect "ahead" "$(run_sync)" "pushed 2"
+expect "origin after a push" "$(origin_head)" "$(here_head)"
+expect "staged after a push" "$(git -C "$here" diff --cached --name-status)" "M	b"
+ok "sync: up to date and ahead"
+
+setup
+publish a theirs
+echo edited >"$here/b"
+echo loose >"$here/u"
+echo fresh >"$here/n"
+git -C "$here" add n
+expect "behind" "$(run_sync)" "took 1 from origin"
+expect "HEAD when behind" "$(here_head)" "$(origin_head)"
+expect "files kept" "$(cat "$here/a" "$here/b" "$here/u" "$here/n")" "theirs
+edited
+loose
+fresh"
+expect "nothing staged" "$(git -C "$here" diff --cached --name-status)" ""
+git -C "$there" rm -q a
+git -C "$there" commit -q -m gone
+git -C "$there" push -q origin main
+expect "behind a removal" "$(run_sync)" "took 1 from origin"
+[[ ! -e $here/a ]] || fail "a file removed on origin stayed"
+ok "sync: behind"
+
+setup
+publish a theirs
+change "$here" c one
+change "$here" c two
+echo edited >"$here/b"
+expect "diverged" "$(run_sync)" "took 1, pushed 2"
+expect "merges" "$(git -C "$here" rev-list --merges --count HEAD)" 0
+expect "HEAD when diverged" "$(here_head)" "$(origin_head)"
+expect "files when diverged" "$(cat "$here/a" "$here/b" "$here/c")" "theirs
+edited
+two"
+expect "one worktree" "$(git -C "$here" worktree list | wc -l)" 1
+expect "temp directory" "$(ls -A "$s/tmp")" ""
+ok "sync: diverged"
+
+setup
+change "$here" c one
+publish d other
+git -C "$there" fetch -q "$here" main
+git -C "$there" cherry-pick FETCH_HEAD >/dev/null
+git -C "$there" push -q origin main
+before=$(origin_head)
+expect "picked on origin" "$(run_sync)" "took 2 from origin"
+expect "nothing pushed" "$(origin_head)" "$before"
+expect "HEAD after a pick" "$(here_head)" "$before"
+ok "sync: our commit is on origin"
+
+setup
+publish a theirs
+change "$here" a ours
+sync_refused "conflict with origin's in: a"
+ok "sync: conflict"
+
+blocked="uncommitted changes here:"
+setup
+publish a theirs
+echo edited >"$here/a"
+sync_refused "$blocked a"
+change "$here" c ours
+sync_refused "$blocked a"
+setup
+publish a theirs
+echo edited >"$here/a"
+git -C "$here" add a
+sync_refused "$blocked a"
+setup
+publish n theirs
+echo loose >"$here/n"
+sync_refused "$blocked n"
+setup
+publish z.ignored theirs
+echo mine >"$here/z.ignored"
+sync_refused "$blocked z.ignored"
+expect "ignored file" "$(<"$here/z.ignored")" mine
+setup
+publish x/y theirs
+echo loose >"$here/x"
+sync_refused "can't follow origin"
+grep -qF "'x" "$tmp/err" || fail "x isn't named: $(<"$tmp/err")"
+ok "sync: files in the way"
+
+setup
+change "$here" c ours
+pre_push <<EOF
+git -C "$there" commit -q --allow-empty -m race
+git -C "$there" push -q origin main
+EOF
+before=$(here_state)
+TMPDIR=$s/tmp WORKFLOW_NOTES_DIR=$here refused 1 "the push to origin failed" "$tmp" sync
+expect "here after a rejected push" "$(here_state)" "$before"
+expect "origin after a rejected push" "$(origin_head)" "$(git -C "$there" rev-parse HEAD)"
+rm "$here/.git/hooks/pre-push"
+expect "the next sync" "$(run_sync)" "took 1, pushed 1"
+ok "sync: rejected push"
+
+setup
+change "$here" c ours
+pre_push <<EOF
+cd "$here" || exit 1
+echo mid >mid
+status=0
+WORKFLOW_NOTES_WAIT_SECONDS=1 "$tool" commit -m mid "$here/mid" >"$s/mid" 2>&1 || status=\$?
+echo "\$status" >>"$s/mid"
+EOF
+expect "sync around a commit" "$(run_sync)" "pushed 1"
+expect "exit of a commit mid-sync" "$(tail -n 1 "$s/mid")" 1
+grep -qF "held the notes repo" "$s/mid" || fail "a commit mid-sync: $(<"$s/mid")"
+ok "sync: holds the lock"
+
+setup
+publish a theirs
+git -C "$here" checkout -q -b other
+sync_refused "not on main"
+git -C "$here" checkout -q --detach
+sync_refused "not on main"
+setup
+git -C "$here" branch other
+change "$here" a ours
+git -C "$here" checkout -q other
+change "$here" a side
+git -C "$here" checkout -q main
+! git -C "$here" merge -q other >/dev/null 2>&1 || fail "the merge didn't conflict"
+sync_refused "unfinished merge"
+setup
+git -C "$here" remote remove origin
+sync_refused "no remote origin"
+setup
+git -C "$here" remote set-url origin "$s/absent"
+sync_refused "the fetch from origin failed"
+setup
+publish a theirs
+before=$(state)
+WORKFLOW_NOTES_DIR=$here refused 2 "see --help" "$tmp" sync x
+expect "state after an argument" "$(state)" "$before"
+exec 8>"$here/.git/workflow-notes.lock"
+flock 8
+WORKFLOW_NOTES_WAIT_SECONDS=1 sync_refused "held the notes repo"
+exec 8>&-
+ok "sync refusals"
