@@ -20,3 +20,6 @@ The faults in `briefs/flakes.md`, from `briefs/done/timing-tests.md`, `parity.md
 ## Log
 
 - 2026-12-23 03:40 Started on the user's go (`briefs/flakes.md`).
+- 2026-12-23 04:21 Every fault has a cause and a fix (`briefs/flakes.md`, Findings). Two were real faults in the hub: a failed
+  write at login lost a paired device, and an abandoned login handled late replaced the client's token. The rest were
+  a 300 ms login timeout, a test repo built with two `git` processes per commit, and a wheel tick timed by the clock.
