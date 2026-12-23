@@ -6,7 +6,9 @@ lines and Left open in `plans/polish.md`. Not `crates/claude-hub/` or `plugins/`
 
 ## Where it stands
 
-Not started (06:24).
+Causes of 2 to 5 known from reading (Findings); steps written 06:28. Item 1's cause is still to be found on the
+Note20. A coder builds step 1; the rest is the worker's. A probe APK (webview devtools on, `claude-app-apk --features
+tauri/devtools`) is building into this worktree's `target/`.
 
 ## What has to exist
 
@@ -30,4 +32,58 @@ Write your Steps before code; coders build them. `workflow-land --check` before 
 
 ## Steps
 
+1. **SendMessage's result and the queue files** (items 3 and 5; coder). Two or more commits, one per part:
+   a. `crates/claude-transcript/src/transcript.rs`: in `call_item`'s `Item::Tool` arm, a `SendMessage` result that
+      parses as a JSON object with a string `message` shows that string as `output`; `success: false` makes the state
+      `Failed`. Any other text stays as it is. Unit tests on the four shapes in Findings, 06:28, and on a result that
+      isn't JSON.
+   b. `crates/claude-app/src/files.rs`, `src/hubs.rs` (`queue_file`), `src/lib.rs`: the `queue-files` cache is
+      bounded. `files::prune(dir, max_bytes, keep)` deletes whole `<file id>` folders, least recently used first (the
+      file's mtime), until the total is within `max_bytes`, never the folder `keep`. `files::clear_parts(dir)` deletes
+      left-over `*.part` files. `queue_file` sets a cached file's mtime to now when it reuses it, and prunes to
+      `QUEUE_CACHE_MAX` (100 MB) keeping the new file's folder after a fetch. On start (`setup`), `clear_parts` and
+      `prune` run once, before any hub is started; a missing folder is no error, and a failure to delete isn't fatal.
+      `queue_download` removes the file's cached folder once it is saved or copied, unless it is an image the item shows
+      inline (`image/` and at most `MAX_QUEUE_IMAGE`), since the copy in Downloads is the one that is used. Unit tests in
+      `files.rs`: order of deletion, `keep` over the limit, parts, a missing folder; `tests/hubs.rs`'s
+      `files_of_a_queue_item_are_fetched_in_chunks_and_cached` still passes.
+   c. `crates/claude-app/ui/queue.js`, `ui/style.css`, `tests/queue-files.test.mjs`: a loaded thumbnail keeps the
+      image's shape. `.q-thumb` is 160x120 while loading; once the image is in, the box takes the class `loaded` and
+      its size from the image, at most 100% wide, 280 px wide and 200 px high, nothing cropped, at least 48 px each way
+      for the tap. `.img-thumb` itself (the transcript's 96 px squares) stays. `rowBody` shows `1 file` or `N files`
+      (a small `fileCount(it)` at the file's top beside `humanSize`, null for none) in `.q-top` between the project and
+      the age, class `q-count`, never wrapping; the project's name gives way first. A node test for `fileCount`.
+   Check: lint; `cargo nextest run -p claude-transcript -p claude-app -p claude-tui`; `node --test
+   crates/claude-app/tests/*.test.mjs`.
+2. **The desktop usage window** (item 4; `crates/claude-usage-app/ui/style.css`). The window scrolls, with no scrollbar,
+   when its content doesn't fit, and the chart card never gets shorter than its content. Check: headless Chrome on the
+   real page with a copy of the daemon's data at 560x750 (same as before), 560x560, 480x750 and 400x560: no overlap of the
+   chart card's content and the cards below, before and after.
+3. **Back after the activity is recreated** (item 2; `gen/android/.../MainActivity.kt`). Reproduce on the Note20 with
+   `wm density`, then `handleBackNavigation = true`, so Wry registers a callback on every activity's own dispatcher.
+   Check: Back from a session returns home after a density change, before and after the fix; Back at home still leaves.
+4. **Focus when a keyboard connects** (item 1). Find the cause with the probe APK over the webview's devtools (focus
+   events, `document.activeElement`, Android's focused view) and an `adb shell uinput` keyboard; then the fix, written here
+   before it is built. Check: with the composer focused, connect the keyboard and type: every letter arrives and Enter
+   sends, with Samsung's keyboard and Gboard.
+5. **The Note20 run** of the final APK for all of it (temp hub, screenshots in `briefs/polish-app-shots/`), then
+   `docs/code.md`, `plans/polish.md` (Left open, log), `workflow-land --check`.
+
+Who builds: step 1 goes to a `coder`, being code with tests in several files. Steps 2 and 3 are a few lines each and mostly
+runs, and step 4 is finding a cause, so they stay with the worker.
+
 ## Findings
+
+- 06:28 **Item 2, from the source** (tauri 2.13.0, wry 0.58.2): the callback isn't Wry's but Tauri's. `TauriActivity`
+  sets `handleBackNavigation = false`, so Wry registers none, and `AppPlugin` adds one to the dispatcher of the activity it
+  was created with, in its `init`, and keeps that activity's webview. Plugins are created once per process, so a recreated
+  activity has no callback and Back falls to the system. `density` and `fontScale` aren't in `configChanges`, so both
+  recreate it.
+- 06:28 **Item 3**: `call_item` passes a result's text on as it is. Over this repo's transcripts a `SendMessage` result is
+  always JSON: `success, message, resumedAgentId, pin` (373), `success, message, pin` (357), `success, message` (87),
+  `success, message, msg_id` (25, to a session), and one `success: false, message`. `message` holds all a reader needs.
+- 06:28 **Item 4**: the chart has `min-height: 120px` inside `.plot` and `.chart-card`, which both have `min-height: 0`,
+  in a window that is exactly the viewport's height. When the rest leaves less, the card shrinks and the chart runs out of it.
+- 06:28 **Item 5**: nothing deletes from `queue-files` but Android's own cache clearing. A download is copied to Downloads
+  (and the installer opens that copy), so its cached copy is never needed again. `.q-thumb` is a fixed 160x120 box with
+  `object-fit: cover`.
