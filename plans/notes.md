@@ -37,3 +37,4 @@ Briefs are committed on code branches today. `~/repos/nix` pins this repo by com
   checkout and in a worktree of it, with `git -C` or `cd ... &&` in one command. Untested: other permission
   modes than bypass, and a repo under the home directory.
 - 2026-12-23 05:00 Stage 2 started (`briefs/notes-layout.md`); its landing waits for the user's look at the layout.
+- 2026-12-23 05:27 Stage 2 built on `worktree-notes-layout` (313a658, check passed): `workflow-notes` (dir, commit, init, hook), the global import and start hooks, tools and rules for moved and unmoved repos. Held for the user's look (review item `notes-layout`).
