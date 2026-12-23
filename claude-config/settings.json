@@ -18,7 +18,8 @@
       "SendFeedback"
     ],
     "ask": [],
-    "defaultMode": "default"
+    "defaultMode": "bypassPermissions",
+    "additionalDirectories": ["~/repos/notes"]
   },
   "model": "claude-opus-5-6",
   "disableClaudeAiConnectors": true,
