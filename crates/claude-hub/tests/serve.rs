@@ -1414,7 +1414,7 @@ async fn a_set_model_reaches_the_mod_and_is_refused_where_it_cannot_switch() {
             break info;
         }
     };
-    assert_eq!(model.effort.as_deref(), Some("low"));
+    assert_eq!(model.effort, None, "the old model's effort");
     command_result(&hub, "c4", "done", None).await;
     hub.handle.stop().await;
 }

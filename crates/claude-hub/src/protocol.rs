@@ -146,7 +146,8 @@ pub enum ModEvent {
     Crons {
         crons: Vec<CronJob>,
     },
-    /// The main conversation's model and effort, sent on a change; a missing one stays as it was.
+    /// The main conversation's model and effort, sent on a change; a missing one stays as it was, except that a new
+    /// model without an effort makes the effort unknown.
     Model {
         #[serde(default)]
         model: Option<String>,

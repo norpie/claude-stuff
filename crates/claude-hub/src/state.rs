@@ -696,6 +696,10 @@ fn apply_event(
         }
         ModEvent::Model { model, effort, .. } => {
             let before = s.info.clone();
+            // Each model has its own effort, so the old one says nothing about a new model.
+            if model.is_some() && model != s.info.model {
+                s.info.effort = None;
+            }
             s.info.model = model.or(s.info.model.take());
             s.info.effort = effort.or(s.info.effort.take());
             if s.info != before {
@@ -2206,10 +2210,13 @@ mod tests {
         let info = info_of(&out[0]);
         assert_eq!(
             (info.model.as_deref(), info.effort.as_deref()),
-            (Some("sonnet"), Some("low"))
+            (Some("sonnet"), None)
         );
-        let same = st.apply(batch("s1", vec![event(None, Some("low"))]), 3);
-        assert!(same.unwrap().is_empty());
+        let out = st.apply(batch("s1", vec![event(None, Some("low"))]), 3);
+        assert_eq!(out.unwrap().len(), 1);
+        for same in [event(None, Some("low")), event(Some("sonnet"), None)] {
+            assert!(st.apply(batch("s1", vec![same]), 4).unwrap().is_empty());
+        }
         assert_eq!(st.set_effort("s1", None).len(), 1);
         assert!(st.session_info("s1").unwrap().effort.is_none());
     }
