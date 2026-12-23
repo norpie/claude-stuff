@@ -66,7 +66,7 @@ def user_findings():
         imported = False
     if not imported:
         out.append(f"user ~/.claude/CLAUDE.md lacks the import line {IMPORT}")
-    for tool in ("workflow-checkin", "workflow-lock", "workflow-land"):
+    for tool in ("workflow-notes", "workflow-checkin", "workflow-lock", "workflow-land"):
         if shutil.which(tool) is None:
             out.append(f"user {tool} not on PATH (programs.claude-workflow.enable in home-manager)")
     return out
