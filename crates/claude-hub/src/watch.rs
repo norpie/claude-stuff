@@ -1547,6 +1547,7 @@ impl Known {
                 path: path(1),
             }),
             ("resume", 3..=4) => Ok(ClientMsg::Start {
+                backend: None,
                 start_id: start_id.to_string(),
                 root: self.root(words[0]),
                 path: path(1),
@@ -1564,6 +1565,7 @@ impl Known {
                 name: words[2].to_string(),
             }),
             ("start", 1..=4) => Ok(ClientMsg::Start {
+                backend: None,
                 start_id: start_id.to_string(),
                 root: self.root(words[0]),
                 path: path(1),
@@ -2061,6 +2063,9 @@ mod tests {
 
     fn info() -> SessionInfo {
         SessionInfo {
+            backend: "claude".into(),
+            capabilities: Default::default(),
+            limits: Vec::new(),
             session_id: "0123456789abcdef".into(),
             machine: "box".into(),
             cwd: "/home/u/work".into(),

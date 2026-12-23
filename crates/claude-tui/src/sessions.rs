@@ -1228,6 +1228,9 @@ mod tests {
 
     fn info(id: &str) -> SessionInfo {
         SessionInfo {
+            backend: "claude".into(),
+            capabilities: Default::default(),
+            limits: Vec::new(),
             session_id: id.into(),
             machine: "jupiter".into(),
             cwd: "/home/u/repos/claude/crates".into(),
@@ -2153,6 +2156,7 @@ mod tests {
         assert_eq!(s.ask(HUB, Want::Roots, 1, None), None);
         assert_eq!(s.request(HUB, &Want::Roots), Some(&Reply::Waiting));
         let reply = ServerMsg::Roots(claude_hub::protocol::StartOptions {
+            backends: Vec::new(),
             roots: Vec::new(),
             models: Vec::new(),
             default_model: None,
@@ -2196,6 +2200,7 @@ mod tests {
 
     fn start_info(id: &str, status: StartStatus, updated: u64) -> StartInfo {
         StartInfo {
+            backend: None,
             start_id: id.into(),
             root: "/r".into(),
             path: "p".into(),

@@ -346,6 +346,7 @@ fn in_folder(
         .into_iter()
         .take(SESSIONS_MAX)
         .map(|f| PastSession {
+            backend: None,
             live: live.contains(&f.session_id),
             session_id: f.session_id,
             title: f.title,

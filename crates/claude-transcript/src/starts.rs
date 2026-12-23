@@ -239,6 +239,7 @@ impl OwnStart {
 
     fn msg(&self) -> ClientMsg {
         ClientMsg::Start {
+            backend: None,
             start_id: self.start_id.clone(),
             root: self.root.clone(),
             path: self.path.clone(),
@@ -397,6 +398,7 @@ mod tests {
 
     fn info(id: &str, status: StartStatus, updated_ms: u64) -> StartInfo {
         StartInfo {
+            backend: None,
             start_id: id.into(),
             root: "/r".into(),
             path: "p".into(),

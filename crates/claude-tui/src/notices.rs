@@ -73,6 +73,9 @@ mod tests {
     fn state(id: &str, notifications: Vec<Notification>) -> SessionState {
         SessionState {
             info: SessionInfo {
+                backend: "claude".into(),
+                capabilities: Default::default(),
+                limits: Vec::new(),
                 session_id: id.into(),
                 machine: "m".into(),
                 cwd: "/w".into(),

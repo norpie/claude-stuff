@@ -700,6 +700,7 @@ mod tests {
     #[test]
     fn a_past_session_row_marks_a_live_one() {
         let past = PastSession {
+            backend: None,
             session_id: "s".into(),
             title: "Tidy\nup".into(),
             last_ms: 0,

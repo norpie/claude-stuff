@@ -41,6 +41,9 @@ pub struct Hello {
     pub set_model: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// What runs the session; absent: `claude`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -643,6 +646,40 @@ pub struct Ended {
     pub at_ms: u64,
 }
 
+fn claude_backend() -> String {
+    "claude".to_string()
+}
+
+/// What a session's backend can do, so a client hides what it can't. A hub that doesn't say means
+/// all of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Capabilities {
+    pub notes: bool,
+    pub tool_images: bool,
+    pub spend: bool,
+}
+
+impl Default for Capabilities {
+    fn default() -> Capabilities {
+        Capabilities {
+            notes: true,
+            tool_images: true,
+            spend: true,
+        }
+    }
+}
+
+/// How much of one of a backend's limits is used.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LimitInfo {
+    /// `5h`, `weekly`, ...
+    pub label: String,
+    pub percent: f64,
+    #[serde(default)]
+    pub resets_ms: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub session_id: String,
@@ -688,6 +725,14 @@ pub struct SessionInfo {
     /// The session's cron jobs; only while it is connected and not ended.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub crons: Vec<CronJob>,
+    /// What runs the session: `claude`, `codex`, ...
+    #[serde(default = "claude_backend")]
+    pub backend: String,
+    #[serde(default)]
+    pub capabilities: Capabilities,
+    /// The plan limits the session's backend reports itself; Claude's are in `UsageInfo`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limits: Vec<LimitInfo>,
 }
 
 /// What a notification is about.
@@ -1220,6 +1265,9 @@ pub struct PastSession {
     /// On the board and not ended: open it instead of resuming it.
     #[serde(default)]
     pub live: bool,
+    /// Absent for Claude's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
 }
 
 /// The plan usage the local `claude-usage` daemon recorded.
@@ -1319,6 +1367,24 @@ pub struct StartOptions {
     /// What a start without a model gets; absent: claude's own default.
     #[serde(default)]
     pub default_model: Option<String>,
+    /// Every backend, Claude first, when there is more than one; else empty. The fields above
+    /// are Claude's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backends: Vec<BackendOptions>,
+}
+
+/// What a start can ask of one backend.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BackendOptions {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub models: Vec<String>,
+    #[serde(default)]
+    pub default_model: Option<String>,
+    /// Whether a start may name an agent.
+    #[serde(default)]
+    pub agents: bool,
 }
 
 /// A folder's subfolders, its git state and the agents a session there can run as.
@@ -1400,6 +1466,9 @@ pub struct StartInfo {
     /// The session this start resumes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<String>,
+    /// What runs the session; absent: Claude.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
     pub status: StartStatus,
     /// The id the session will have; set once the start was checked.
     #[serde(default)]
@@ -1413,7 +1482,8 @@ pub struct StartInfo {
     /// resume is on the board: open it), `tmux_failed` (tmux's
     /// error in `output`), `untrusted` (claude asks in its pane whether to trust the folder and
     /// the hub didn't answer it; answered there, the start turns `ready`) or `no_hello` (no hello
-    /// in time); for the last two `output` has the pane's last lines.
+    /// in time); for the last two `output` has the pane's last lines. `unknown_backend`, and
+    /// `launch_failed` with the backend's words in `output`.
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
@@ -1524,6 +1594,9 @@ pub enum ClientMsg {
         /// id). No `agent`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resume: Option<String>,
+        /// Absent: Claude.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<String>,
     },
     /// After the login: asks for the folders with past sessions. The hub answers with
     /// `ServerMsg::Projects`.
@@ -2139,6 +2212,9 @@ mod tests {
 
     fn info() -> SessionInfo {
         SessionInfo {
+            backend: "claude".into(),
+            capabilities: Default::default(),
+            limits: Vec::new(),
             session_id: "s1".into(),
             machine: "m".into(),
             cwd: "/w".into(),
@@ -3323,5 +3399,24 @@ mod tests {
         };
         assert!(!crons[0].recurring && crons[0].next_ms.is_none());
         assert_eq!(events[2], ModEvent::Unknown);
+    }
+
+    #[test]
+    fn an_old_hubs_session_is_claude_and_can_do_everything() {
+        let old = json!({
+            "session_id": "s", "machine": "m", "cwd": "/w", "repo_root": null,
+            "repo_remote": null, "branch": null, "tmux_pane": null, "tmux": null, "name": null,
+            "model": null, "agent_type": null, "first_seen_ms": 1, "last_hello_ms": 1,
+            "hellos": 1, "connected": true, "busy": false, "ended": null
+        });
+        let info: SessionInfo = serde_json::from_value(old).unwrap();
+        assert_eq!(info.backend, "claude");
+        assert_eq!(info.capabilities, Capabilities::default());
+        assert!(
+            info.capabilities.notes && info.capabilities.tool_images && info.capabilities.spend
+        );
+        assert!(info.limits.is_empty());
+        let part: Capabilities = serde_json::from_value(json!({"notes": false})).unwrap();
+        assert!(!part.notes && part.tool_images && part.spend);
     }
 }

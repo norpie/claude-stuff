@@ -471,6 +471,9 @@ mod tests {
 
     fn info(id: &str) -> SessionInfo {
         SessionInfo {
+            backend: "claude".into(),
+            capabilities: Default::default(),
+            limits: Vec::new(),
             session_id: id.into(),
             machine: "jupiter".into(),
             cwd: "/home/u/repos/claude/crates".into(),

@@ -6,12 +6,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::protocol::{
-    Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, BackgroundTask, Block, CommandInfo,
-    CommandStatus, Controls, CronJob, EFFORTS, Ended, Event, EventBatch, Hello, HubInfo,
-    ModCommand, ModEvent, Notification, NotificationKind, NotificationQuestion, OpenQuestion,
-    Question, QuestionOption, QuestionOutcome, QuestionReply, QuestionRequest, QuestionSide,
-    QueueItem, QueueKind, QueueProject, Role, Row, ServerMsg, SessionInfo, SessionState,
-    SlashCommand, SpendInfo,
+    Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, BackgroundTask, Block, Capabilities,
+    CommandInfo, CommandStatus, Controls, CronJob, EFFORTS, Ended, Event, EventBatch, Hello,
+    HubInfo, ModCommand, ModEvent, Notification, NotificationKind, NotificationQuestion,
+    OpenQuestion, Question, QuestionOption, QuestionOutcome, QuestionReply, QuestionRequest,
+    QuestionSide, QueueItem, QueueKind, QueueProject, Role, Row, ServerMsg, SessionInfo,
+    SessionState, SlashCommand, SpendInfo,
 };
 
 pub const ROWS_PER_CONVERSATION: usize = 200;
@@ -890,6 +890,9 @@ impl State {
             .entry(hello.session_id.clone())
             .or_insert_with(|| Session {
                 info: SessionInfo {
+                    backend: "claude".into(),
+                    capabilities: Default::default(),
+                    limits: Vec::new(),
                     session_id: hello.session_id.clone(),
                     machine,
                     cwd: String::new(),
@@ -944,6 +947,9 @@ impl State {
             models: self.session_models.clone(),
             efforts: EFFORTS.map(String::from).to_vec(),
         });
+        info.backend = hello.backend.unwrap_or_else(|| "claude".to_string());
+        info.capabilities = Capabilities::default();
+        info.limits = Vec::new();
         info.effort = hello.effort.or(info.effort.take());
         info.cwd = hello.cwd;
         info.repo_root = hello.repo_root;
@@ -1916,6 +1922,7 @@ mod tests {
 
     fn hello(id: &str) -> Hello {
         Hello {
+            backend: None,
             session_id: id.into(),
             cwd: "/w".into(),
             repo_root: None,

@@ -446,6 +446,7 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
             model,
             agent,
             resume,
+            backend,
         }) => {
             let asked = start::Request {
                 start_id,
@@ -454,6 +455,7 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
                 model,
                 agent,
                 resume,
+                backend,
             };
             start::request(sh, asked, device_name).map(ServerMsg::Start)
         }

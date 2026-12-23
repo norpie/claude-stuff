@@ -1870,6 +1870,7 @@ async fn failed_start(ws: &mut Ws, id: &str) -> StartInfo {
 
 fn start_msg(id: &str, root: &str, path: &str, model: Option<&str>) -> ClientMsg {
     ClientMsg::Start {
+        backend: None,
         start_id: id.into(),
         root: root.into(),
         path: path.into(),
@@ -2023,6 +2024,7 @@ async fn a_start_types_claude_into_a_new_pane_and_turns_ready_on_its_hello() {
     let reason = failed_start(&mut ws, "s4").await.reason;
     assert_eq!(reason.as_deref(), Some("unknown_root"));
     let agent = ClientMsg::Start {
+        backend: None,
         start_id: "s5".into(),
         root: given.clone(),
         path: "proj".into(),
@@ -2509,6 +2511,7 @@ async fn a_resume_start_types_resume_and_turns_ready_on_the_hello_with_that_id()
     past_session(&hub, "res-1", &root.join("proj"), "Earlier work", "", 60);
     past_session(&hub, "else-1", &root, "Root work", "", 60);
     let resume = |id: &str, start: &str, path: &str, agent: Option<&str>| ClientMsg::Start {
+        backend: None,
         start_id: start.into(),
         root: given.clone(),
         path: path.into(),

@@ -80,6 +80,7 @@ impl Default for StartConfig {
 impl StartConfig {
     pub fn options(&self) -> StartOptions {
         StartOptions {
+            backends: Vec::new(),
             roots: self.roots.iter().map(|r| r.display().to_string()).collect(),
             models: self.models.clone(),
             default_model: self.default_model.clone(),
@@ -225,6 +226,7 @@ pub(super) struct Request {
     pub model: Option<String>,
     pub agent: Option<String>,
     pub resume: Option<String>,
+    pub backend: Option<String>,
 }
 
 /// A start request after the login: a repeated id gets the start's state back; a new one is
@@ -233,6 +235,7 @@ pub(super) fn request(sh: &Arc<Shared>, asked: Request, device_name: &str) -> Op
     let now = now_ms();
     let start_id = asked.start_id;
     let mut start = StartInfo {
+        backend: asked.backend,
         start_id: start_id.clone(),
         root: asked.root,
         path: asked.path,
@@ -374,6 +377,7 @@ mod tests {
 
     fn info(id: &str, session: &str) -> StartInfo {
         StartInfo {
+            backend: None,
             start_id: id.into(),
             root: "/r".into(),
             path: String::new(),

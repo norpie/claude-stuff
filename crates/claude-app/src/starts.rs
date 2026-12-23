@@ -98,6 +98,7 @@ mod tests {
             matches!(made.try_recv(), Ok(ServerMsg::FolderCreated(c)) if c.reason.as_deref() == Some("exists"))
         );
         let options = ServerMsg::Roots(StartOptions {
+            backends: Vec::new(),
             roots: vec!["/r".into()],
             models: vec!["haiku".into()],
             default_model: None,
