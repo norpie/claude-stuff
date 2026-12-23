@@ -41,7 +41,7 @@
 
 - `attach` closed 12-22 (`plans/attach.md`)
 - `commands`, `flakes`, `aihub`, `notes`: active 12-23 (`plans/<id>.md`); `rules` draft
-- `orchestrator` slots across repos and a session that hands them out: active; stages 1-3 landed, stage 4 (the launcher) next (`plans/orchestrator.md`)
+- `orchestrator` slots across repos and a session that hands them out: active; stages 1-3 landed, stage 4 (the launcher) surveyed, waits on your choices (`plans/orchestrator.md`)
 - `redesign` closed 12-22 (`plans/redesign.md`)
 - `lockview` locks and landings in the app and TUI: active; stages 1–4 landed, deployed 12-22, the live run is left (`plans/lockview.md`)
 - `locks` one lock for the whole machine: active; its exit is met, the week's count is left (`plans/locks.md`)

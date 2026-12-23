@@ -47,8 +47,9 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
 3. **The orchestrator's rules and agent** (done, 8e93ba2). `workflow/ORCHESTRATOR.md` (short) and an agent definition. Run by
    hand for the reset burn: the user and the lead of this repo fix the table and the lead acts as the
    orchestrator with `workflow-slots`.
-4. **The launcher.** Start a lead in a repo through the hub's start-session path, unattended. Unchecked: whether
-   it can start a session in a given directory without the user.
+4. **The launcher.** Start a lead in a repo unattended. Surveyed (`briefs/orchestrator-launcher.md`): no door for it
+   today; the smallest version is a `workflow-lead start` script over tmux, with no hub change. Waits on the user's
+   four choices (review item `orchestrator-launcher`).
 5. **After the burn.** Read what the slot table and the warnings showed, decide which rules in `LEAD.md` ("How
    many agents") it replaces, and shorten them.
 
@@ -68,3 +69,4 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
   the user to agree), `workflow-projects` (which notes are out of date), `workflow/ORCHESTRATOR.md` and the agent
   (`briefs/orchestrator-table.md`). Not yet run as a live session.
 - 2026-12-23 04:18 Stages 2 and 3 landed (8e93ba2). Open: `more_agents_fit` is given only on spend; the table waits for the user's agreement (review item `orchestrator-table`).
+- 2026-12-23 05:34 Stage 4 surveyed (c133aa8): the hub has no start route for a local session; a tmux script is the smallest launcher. Four choices for the user before it is built.
