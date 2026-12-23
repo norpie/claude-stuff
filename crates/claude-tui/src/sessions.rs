@@ -911,6 +911,15 @@ impl Sessions {
             .sending(start_id, root, path, model, agent, resume, now_ms)
     }
 
+    /// Notes a start of the orchestrator about to be sent and returns its message.
+    pub fn start_orchestrator(&mut self, hub_id: &str, start_id: &str, now_ms: u64) -> ClientMsg {
+        self.hubs
+            .entry(hub_id.to_string())
+            .or_default()
+            .starts
+            .sending_orchestrator(start_id, now_ms)
+    }
+
     /// Names the backend of a start about to be sent, and returns its message anew.
     pub fn start_on(&mut self, hub_id: &str, start_id: &str, backend: &str) -> Option<ClientMsg> {
         self.hubs

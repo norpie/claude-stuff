@@ -7,7 +7,7 @@ use tuidom::Document;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom_ui::{Signal, untracked};
 
-use crate::board::group_rows;
+use crate::board::Board;
 use crate::drawer_ui;
 use crate::hubs::{Links, SharedBoard, SharedSessions};
 use crate::overlay::{FullView, Layers, Overlay, Tab};
@@ -676,12 +676,7 @@ fn next_question(app: &App) {
 
 /// Shows the live session `step` places from the shown one in the list's order, wrapping.
 fn neighbour(app: &App, step: isize) {
-    let rows: Vec<_> = app
-        .board
-        .read(|b| group_rows(b.rows()))
-        .into_iter()
-        .flat_map(|g| g.rows)
-        .collect();
+    let rows = app.board.read(Board::switchable);
     if rows.is_empty() {
         return;
     }

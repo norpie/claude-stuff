@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::client::Update;
 use claude_hub::protocol::{Agent, Event, ServerMsg, SessionInfo};
+use claude_transcript::orchestrator;
 use claude_transcript::order::by_activity;
 
 /// Where a hub's connection stands.
@@ -47,6 +48,7 @@ impl Session {
 pub struct Hub {
     pub machine: String,
     pub status: HubStatus,
+    features: Vec<String>,
     sessions: BTreeMap<String, Session>,
 }
 
@@ -110,6 +112,17 @@ impl SessionRow {
     }
 }
 
+/// A hub that offers an orchestrator, and its row's session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OrchestratorRow {
+    pub hub_id: String,
+    pub machine: String,
+    /// The hub is connected.
+    pub connected: bool,
+    /// None when no orchestrator runs.
+    pub session: Option<SessionRow>,
+}
+
 /// The sessions of one project, in the order `Board::rows` gives them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
@@ -145,6 +158,7 @@ impl Board {
         self.hubs.entry(hub_id.to_string()).or_insert_with(|| Hub {
             machine: machine.to_string(),
             status: HubStatus::Connecting,
+            features: Vec::new(),
             sessions: BTreeMap::new(),
         });
     }
@@ -162,6 +176,7 @@ impl Board {
         let hub = self.hubs.entry(hub_id.to_string()).or_insert_with(|| Hub {
             machine: String::new(),
             status: HubStatus::Connecting,
+            features: Vec::new(),
             sessions: BTreeMap::new(),
         });
         match update {
@@ -198,7 +213,7 @@ impl Board {
         let mut stale: Vec<(u64, SessionRow)> = Vec::new();
         for (hub_id, hub) in &self.hubs {
             let connected = matches!(hub.status, HubStatus::Connected { .. });
-            for (session_id, s) in &hub.sessions {
+            for (session_id, s) in hub.listed() {
                 let row = session_row(hub_id, session_id, s, connected);
                 if row.ended || row.away {
                     continue;
@@ -228,12 +243,51 @@ impl Board {
         rows
     }
 
+    /// A row for each hub that offers an orchestrator, by machine.
+    pub fn orchestrators(&self) -> Vec<OrchestratorRow> {
+        let mut rows: Vec<OrchestratorRow> = self
+            .hubs
+            .iter()
+            .filter(|(_, hub)| orchestrator::offered(&hub.features))
+            .map(|(hub_id, hub)| {
+                let connected = matches!(hub.status, HubStatus::Connected { .. });
+                let session = hub
+                    .orchestrator()
+                    .map(|id| session_row(hub_id, id, &hub.sessions[id], connected));
+                OrchestratorRow {
+                    hub_id: hub_id.clone(),
+                    machine: hub.machine.clone(),
+                    connected,
+                    session,
+                }
+            })
+            .collect();
+        rows.sort_by(|a, b| (&a.machine, &a.hub_id).cmp(&(&b.machine, &b.hub_id)));
+        rows
+    }
+
+    /// The sessions to step through and pick from: the running orchestrators, named as such,
+    /// then the list's sessions by project.
+    pub fn switchable(&self) -> Vec<SessionRow> {
+        let mut rows: Vec<SessionRow> = self
+            .orchestrators()
+            .into_iter()
+            .filter_map(|o| o.session)
+            .map(|row| SessionRow {
+                name: Some("Orchestrator".to_string()),
+                ..row
+            })
+            .collect();
+        rows.extend(self.groups().into_iter().flat_map(|g| g.rows));
+        rows
+    }
+
     /// The ended and away sessions, the most recent first.
     pub fn gone(&self) -> Vec<SessionRow> {
         let mut rows: Vec<SessionRow> = Vec::new();
         for (hub_id, hub) in &self.hubs {
             let connected = matches!(hub.status, HubStatus::Connected { .. });
-            for (session_id, s) in &hub.sessions {
+            for (session_id, s) in hub.listed() {
                 let row = session_row(hub_id, session_id, s, connected);
                 if row.ended || row.away {
                     rows.push(row);
@@ -258,18 +312,40 @@ impl Board {
     pub fn ended_count(&self) -> usize {
         self.hubs
             .values()
-            .flat_map(|h| h.sessions.values())
-            .filter(|s| s.info.ended.is_some())
+            .flat_map(Hub::listed)
+            .filter(|(_, s)| s.info.ended.is_some())
             .count()
     }
 }
 
 impl Hub {
+    /// The orchestrator row's session, on a hub that offers one.
+    fn orchestrator(&self) -> Option<&str> {
+        if !orchestrator::offered(&self.features) {
+            return None;
+        }
+        orchestrator::running(self.sessions.values().map(|s| &s.info))
+            .map(|info| info.session_id.as_str())
+    }
+
+    /// The sessions of the ordinary list, the ended and away ones included.
+    fn listed(&self) -> impl Iterator<Item = (&String, &Session)> {
+        let offered = orchestrator::offered(&self.features);
+        let row = self.orchestrator();
+        self.sessions
+            .iter()
+            .filter(move |(_, s)| !offered || !orchestrator::off_the_list(&s.info, row))
+    }
+
     fn message(&mut self, msg: &ServerMsg) {
         match msg {
-            ServerMsg::Welcome { hub, .. } => self.machine = hub.machine.clone(),
+            ServerMsg::Welcome { hub, .. } => {
+                self.machine = hub.machine.clone();
+                self.features = hub.features.clone();
+            }
             ServerMsg::Snapshot { hub, sessions, .. } => {
                 self.machine = hub.machine.clone();
+                self.features = hub.features.clone();
                 self.sessions = sessions
                     .iter()
                     .map(|state| {
@@ -462,7 +538,7 @@ mod tests {
     use std::time::Duration;
 
     use claude_hub::protocol::{
-        AgentInfo, Ended, HubInfo, OpenQuestion, QuestionOutcome, SessionState,
+        AgentInfo, Ended, HubInfo, OpenQuestion, QuestionOutcome, SessionRole, SessionState,
     };
 
     use super::*;
@@ -690,6 +766,80 @@ mod tests {
         });
         let board = live(vec![state(info("s1")), state(gone)]);
         assert_eq!(board.rows().len(), 1);
+        assert_eq!(board.ended_count(), 1);
+    }
+
+    fn offering(sessions: Vec<SessionState>) -> Update {
+        let mut hub = hub_info("jupiter");
+        hub.features = vec!["orchestrator".into()];
+        Update::Message(ServerMsg::Snapshot {
+            hub,
+            seq: 1,
+            sessions,
+            notifications: Vec::new(),
+        })
+    }
+
+    fn orchestrator_info(id: &str, first_seen_ms: u64) -> SessionInfo {
+        SessionInfo {
+            role: Some(SessionRole::Orchestrator),
+            first_seen_ms,
+            ..info(id)
+        }
+    }
+
+    fn marked_board(features: fn(Vec<SessionState>) -> Update) -> Board {
+        let mut ended = orchestrator_info("old", 1);
+        ended.ended = Some(Ended {
+            reason: None,
+            at_ms: 50,
+        });
+        let mut away = orchestrator_info("away", 2);
+        away.connected = false;
+        let mut board = Board::default();
+        board.apply(HUB, &connected(), 0);
+        let sessions = [
+            ended,
+            away,
+            orchestrator_info("orch", 3),
+            orchestrator_info("second", 4),
+            info("plain"),
+        ];
+        board.apply(HUB, &features(sessions.map(state).to_vec()), 0);
+        board
+    }
+
+    fn row_ids(rows: &[SessionRow]) -> Vec<&str> {
+        let mut ids: Vec<&str> = rows.iter().map(|r| r.session_id.as_str()).collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    #[test]
+    fn the_orchestrator_is_kept_out_of_the_list_and_its_counts() {
+        let board = marked_board(offering);
+        let rows = board.orchestrators();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].machine.as_str(), rows[0].connected),
+            ("jupiter", true)
+        );
+        assert_eq!(rows[0].session.as_ref().unwrap().session_id, "orch");
+        assert_eq!(row_ids(&board.rows()), ["plain", "second"]);
+        assert!(board.gone().is_empty());
+        assert_eq!(board.ended_count(), 0);
+        let switchable = board.switchable();
+        assert_eq!(switchable[0].session_id, "orch");
+        assert_eq!(switchable[0].label(), "Orchestrator");
+        assert_eq!(switchable.len(), 3);
+    }
+
+    #[test]
+    fn a_hub_without_the_feature_has_no_row_and_lists_a_marked_session_as_usual() {
+        let board = marked_board(snapshot);
+        assert!(board.orchestrators().is_empty());
+        assert_eq!(row_ids(&board.rows()), ["orch", "plain", "second"]);
+        assert_eq!(row_ids(&board.gone()), ["away", "old"]);
         assert_eq!(board.ended_count(), 1);
     }
 

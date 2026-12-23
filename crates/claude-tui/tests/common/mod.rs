@@ -279,7 +279,25 @@ esac
 /// project agent `helper`) and `plain`, the models `opus` and `haiku`, the fake tmux, and a
 /// session that doesn't say hello within `hello_timeout` fails its start.
 pub async fn start_with_starts(machine: &str, hello_timeout: Duration) -> TempHub {
-    starts_hub(machine, hello_timeout, false, Vec::new()).await
+    starts_hub(machine, hello_timeout, Extra::default()).await
+}
+
+/// What `starts_hub` adds to the plain start-capable hub.
+#[derive(Default)]
+struct Extra {
+    two_roots: bool,
+    backends: Vec<std::sync::Arc<dyn claude_hub::server::backend::Backend>>,
+    /// An orchestrator in `orchestrator` under the hub's directory, its agent among the user's.
+    orchestrator: bool,
+}
+
+/// `start_with_starts` on a hub that offers an orchestrator.
+pub async fn start_with_orchestrator(machine: &str) -> TempHub {
+    let extra = Extra {
+        orchestrator: true,
+        ..Extra::default()
+    };
+    starts_hub(machine, Duration::from_secs(60), extra).await
 }
 
 /// `start_with_starts` with backends beside Claude.
@@ -287,20 +305,28 @@ pub async fn start_with_backends(
     machine: &str,
     backends: Vec<std::sync::Arc<dyn claude_hub::server::backend::Backend>>,
 ) -> TempHub {
-    starts_hub(machine, Duration::from_secs(60), false, backends).await
+    let extra = Extra {
+        backends,
+        ..Extra::default()
+    };
+    starts_hub(machine, Duration::from_secs(60), extra).await
 }
 
 /// `start_with_starts` with a second root, `second`, beside the first.
 pub async fn start_with_two_roots(machine: &str) -> TempHub {
-    starts_hub(machine, Duration::from_secs(60), true, Vec::new()).await
+    let extra = Extra {
+        two_roots: true,
+        ..Extra::default()
+    };
+    starts_hub(machine, Duration::from_secs(60), extra).await
 }
 
-async fn starts_hub(
-    machine: &str,
-    hello_timeout: Duration,
-    two_roots: bool,
-    backends: Vec<std::sync::Arc<dyn claude_hub::server::backend::Backend>>,
-) -> TempHub {
+async fn starts_hub(machine: &str, hello_timeout: Duration, extra: Extra) -> TempHub {
+    let Extra {
+        two_roots,
+        backends,
+        orchestrator,
+    } = extra;
     use claude_hub::server::start::StartConfig;
     use claude_hub::server::{Options, serve_with};
     use std::os::unix::fs::PermissionsExt;
@@ -334,7 +360,7 @@ async fn starts_hub(
         refuse_delay: Duration::from_millis(20),
         first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
     };
-    let start = StartConfig {
+    let mut start = StartConfig {
         roots: if two_roots {
             let second = dir.path().join("second");
             std::fs::create_dir_all(second.join("other")).unwrap();
@@ -348,6 +374,19 @@ async fn starts_hub(
         hello_timeout,
         ..StartConfig::default()
     };
+    if orchestrator {
+        let agents = dir.path().join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("orchestrator.md"),
+            "---\nname: orchestrator\ndescription: Orchestrates.\n---\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join("sessions")).unwrap();
+        start.orchestrator_dir = Some(dir.path().join("orchestrator"));
+        start.sessions_dir = Some(dir.path().join("sessions"));
+        start.user_agents = Some(agents);
+    }
     let handle = serve_with(
         config,
         Options {
@@ -405,6 +444,17 @@ impl TempHub {
     pub async fn hello_started(&self, session_id: &str, cwd: &Path) {
         let body = json!({"session_id": session_id, "cwd": cwd, "branch": "dev",
                           "mod_version": "0.1.0", "started_ms": 1, "tmux_pane": "%7"});
+        let (status, reply) = post(&self.socket, "/mod/hello", body).await;
+        assert_eq!((status, &reply["known"]), (200, &json!(true)));
+    }
+
+    /// The hello of a session running as the orchestrator, in the orchestrator's directory.
+    pub async fn hello_orchestrator(&self, session_id: &str) {
+        let cwd = self.dir.join("orchestrator");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let body = json!({"session_id": session_id, "cwd": cwd.canonicalize().unwrap(),
+                          "agent_type": "orchestrator", "mod_version": "0.1.0",
+                          "started_ms": 1, "tmux_pane": "%7"});
         let (status, reply) = post(&self.socket, "/mod/hello", body).await;
         assert_eq!((status, &reply["known"]), (200, &json!(true)));
     }

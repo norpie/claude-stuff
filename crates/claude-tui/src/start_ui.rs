@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use claude_hub::protocol::{FolderListing, ServerMsg, StartOptions};
+use claude_hub::protocol::{ClientMsg, FolderListing, ServerMsg, StartOptions};
 use claude_transcript::backends;
 use claude_transcript::starts::{StartState, StartView, Want};
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -243,6 +243,23 @@ pub fn start_why(reason: &str) -> String {
         .unwrap_or_else(|| format!("Failed: {reason}"))
 }
 
+/// An orchestrator start turned down because one runs; its `session_id` names it.
+fn runs_already(view: &StartView) -> bool {
+    view.orchestrator
+        && view.state == StartState::Failed
+        && view.reason.as_deref() == Some("running")
+}
+
+/// `start_why`, with an orchestrator's own words.
+fn failed_why(view: &StartView) -> String {
+    let reason = view.reason.as_deref().unwrap_or("unknown");
+    if view.orchestrator && reason == "unknown_agent" {
+        "No orchestrator agent on this machine".to_string()
+    } else {
+        start_why(reason)
+    }
+}
+
 /// A start's state as the list shows it.
 pub fn state_text(view: &StartView) -> String {
     state_text_for(view, backends::other(view.backend.as_deref()))
@@ -265,7 +282,9 @@ fn state_text_for(view: &StartView, name: Option<&str>) -> String {
         StartState::Failed if reason == "untrusted" => {
             "Claude asks whether to trust the folder: answer in the terminal".to_string()
         }
-        StartState::Failed => start_why(reason),
+        StartState::Failed if runs_already(view) && view.on_board => "It runs already".to_string(),
+        StartState::Failed if runs_already(view) => "running · not connected yet".to_string(),
+        StartState::Failed => failed_why(view),
         StartState::Lost => "The hub restarted".to_string(),
     }
 }
@@ -600,8 +619,7 @@ impl Starter {
         resume: Option<String>,
         backend: Option<String>,
     ) -> bool {
-        let n = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
-        let id = format!("tui-start-{}-{n}", hubs::now_ms());
+        let id = self.next_id();
         let msg = self.sessions.change(|s| {
             let mut msg = s.start(hub, &id, root, path, model, agent, resume, hubs::now_ms());
             if let Some(backend) = &backend
@@ -611,6 +629,29 @@ impl Starter {
             }
             (true, msg)
         });
+        self.hand_over(hub, id, msg)
+    }
+
+    /// Sends a start of the hub's orchestrator and follows it like `send_start`.
+    pub fn send_orchestrator(&self, hub: &str) -> bool {
+        let id = self.next_id();
+        let msg = self
+            .sessions
+            .change(|s| (true, s.start_orchestrator(hub, &id, hubs::now_ms())));
+        self.hand_over(hub, id, msg)
+    }
+
+    fn next_id(&self) -> String {
+        let n = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
+        format!("tui-start-{}-{n}", hubs::now_ms())
+    }
+
+    /// The toast for a start that had no connection to go over.
+    pub fn offline(&self) {
+        self.toasts.fail("Not sent", "machine offline");
+    }
+
+    fn hand_over(&self, hub: &str, id: String, msg: ClientMsg) -> bool {
         if !self.links.send(hub, msg) {
             self.sessions.change(|s| {
                 s.start_not_sent(hub, &id);
@@ -619,7 +660,7 @@ impl Starter {
             if untracked(|| self.open.get()) {
                 self.note.set("Not sent: machine offline".to_string());
             } else {
-                self.toasts.fail("Not sent", "machine offline");
+                self.offline();
             }
             return false;
         }
@@ -826,7 +867,7 @@ impl Starter {
             }
             let failed = starts
                 .iter()
-                .find(|v| v.start_id == id && v.state == StartState::Failed);
+                .find(|v| v.start_id == id && v.state == StartState::Failed && !runs_already(v));
             if let Some(v) = failed {
                 let first = {
                     let mut toasted = self.toasted.lock().unwrap_or_else(|e| e.into_inner());
@@ -844,13 +885,13 @@ impl Starter {
                         .filter(|_| reason == "launch_failed")
                         .and_then(|o| o.lines().rev().find(|l| !l.trim().is_empty()));
                     // A toast has one line for it: the list of starts keeps the words and the output.
-                    let why = said.map_or_else(|| start_why(reason), str::to_string);
+                    let why = said.map_or_else(|| failed_why(v), str::to_string);
                     self.toasts.fail("Start failed", &why);
                 }
             }
-            let ready = starts
-                .iter()
-                .find(|v| v.start_id == id && v.state == StartState::Ready && v.on_board);
+            let ready = starts.iter().find(|v| {
+                v.start_id == id && (v.state == StartState::Ready || runs_already(v)) && v.on_board
+            });
             if let Some(session_id) = ready.and_then(|v| v.session_id.clone()) {
                 self.watched
                     .lock()
@@ -1355,7 +1396,9 @@ impl Starter {
                 .take(6)
                 .position(|v| !(v.state == StartState::Ready && v.on_board));
             for (n, v) in starts.iter().rev().take(6).enumerate() {
-                let place = if v.path.is_empty() {
+                let place = if v.orchestrator {
+                    "orchestrator".to_string()
+                } else if v.path.is_empty() {
                     "(root)".to_string()
                 } else {
                     v.path.clone()
@@ -1367,7 +1410,7 @@ impl Starter {
                 };
                 let asking = v.state == StartState::Failed
                     && matches!(v.reason.as_deref(), Some("no_hello" | "untrusted"));
-                let style = if v.state == StartState::Failed && !asking {
+                let style = if v.state == StartState::Failed && !asking && !runs_already(v) {
                     bad.clone()
                 } else {
                     plain.clone()
@@ -1376,7 +1419,7 @@ impl Starter {
                     .map(|id| backends::name(self.options(&h).as_ref(), id));
                 let text = state_text_for(v, name.as_deref());
                 out.push(line(format!("  {place}  {what}  {text}"), style));
-                if newest == Some(n) {
+                if newest == Some(n) && !runs_already(v) {
                     for s in steps_for(v, name.as_deref()) {
                         let (mark, style) = match s.mark {
                             StepMark::Done => ("✓", ok.clone()),

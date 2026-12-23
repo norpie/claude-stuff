@@ -103,11 +103,16 @@ struct CardQ {
 }
 
 /// What a `y` would do, asked in the confirmation dialog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Confirm {
     Stop,
     Clear,
     End,
+    /// Needs no open session.
+    StartOrchestrator {
+        hub_id: String,
+        machine: String,
+    },
 }
 
 /// What a key does to following the end.
@@ -1643,6 +1648,21 @@ impl Session {
         self.confirm_open.set(true);
     }
 
+    /// Asks whether to start the orchestrator of a hub, or says that it can't be reached.
+    pub fn ask_orchestrator(&self, hub_id: &str, machine: &str, connected: bool) {
+        if !connected {
+            if let Some(starter) = self.starter.get() {
+                starter.offline();
+            }
+            return;
+        }
+        self.confirm.set(Some(Confirm::StartOrchestrator {
+            hub_id: hub_id.to_string(),
+            machine: machine.to_string(),
+        }));
+        self.confirm_open.set(true);
+    }
+
     pub fn ask_clear(&self) {
         self.ask_confirm(Confirm::Clear);
     }
@@ -1778,8 +1798,13 @@ impl Session {
         let Some(what) = untracked(|| self.confirm.get()) else {
             return;
         };
-        if let Some(t) = untracked(|| self.open.get()) {
+        if let Confirm::StartOrchestrator { hub_id, .. } = &what {
+            if let Some(starter) = self.starter.get() {
+                starter.send_orchestrator(hub_id);
+            }
+        } else if let Some(t) = untracked(|| self.open.get()) {
             let action = match what {
+                Confirm::StartOrchestrator { .. } => return,
                 Confirm::Clear => Action::Prompt {
                     text: "/clear".to_string(),
                     images: Vec::new(),
@@ -2077,6 +2102,11 @@ impl Session {
                 }
                 ("End the session?", message, "End")
             }
+            Some(Confirm::StartOrchestrator { machine, .. }) => (
+                "Start the orchestrator?",
+                format!("A session starts on {machine}."),
+                "Start",
+            ),
             None => ("", String::new(), "Confirm"),
         });
         let confirmed = this.clone();
@@ -2320,7 +2350,7 @@ impl Session {
                     title: asked.get().0.to_string(),
                     message: asked.get().1,
                     confirm_label: asked.get().2.to_string(),
-                    destructive: true,
+                    destructive: !matches!(confirm.get(), Some(Confirm::StartOrchestrator { .. })),
                     on_result: move |ok: bool| {
                         if ok {
                             confirmed.run_confirmed();

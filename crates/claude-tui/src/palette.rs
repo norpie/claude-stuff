@@ -3,7 +3,7 @@
 use tuidom_components::MenuItem;
 use tuidom_ui::untracked;
 
-use crate::board::{State, group_rows};
+use crate::board::State;
 use crate::hubs;
 use crate::keys::{self, Action, App};
 use crate::overlay::{FullView, Tab};
@@ -243,10 +243,9 @@ pub fn state(app: &App) -> PaletteState {
                 }
             })
             .collect();
-        let (rows, hubs) = app.board.read(|b| (group_rows(b.rows()), b.hub_count()));
+        let (rows, hubs) = app.board.read(|b| (b.switchable(), b.hub_count()));
         let sessions = rows
             .into_iter()
-            .flat_map(|g| g.rows)
             .map(|r| SessionRef {
                 label: r.label(),
                 hub: r.hub_id,

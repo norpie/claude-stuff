@@ -1,5 +1,5 @@
-//! The session screen's left column: the title, the counts and hubs, and every session grouped
-//! by project.
+//! The session screen's left column: the title, the counts and hubs, each hub's orchestrator and
+//! every other session grouped by project.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -15,8 +15,9 @@ use tuidom_ui::{
 };
 
 use claude_transcript::starts::{StartState, StartView};
+use unicode_width::UnicodeWidthStr;
 
-use crate::board::{AgentRow, Board, SessionRow, State, group_rows};
+use crate::board::{AgentRow, Board, OrchestratorRow, SessionRow, State, group_rows};
 use crate::hubs::{self, SharedBoard, SharedSessions};
 use crate::inbox_ui::{age_text, questions_text};
 use crate::keys::Action;
@@ -24,6 +25,7 @@ use crate::locks_ui;
 use crate::overlay::{FullView, Tab};
 use crate::queue_ui::review_text;
 use crate::session_ui::{Pane, Session, Target};
+use crate::start_ui::state_text;
 use crate::style::{
     self, LEFT, accent, bold, colored, destructive, group, grow, muted, row, side_column, spread,
     warning, wrapping,
@@ -37,6 +39,27 @@ const INNER: usize = LEFT as usize - 4;
 /// One row of the session list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry {
+    /// A hub's orchestrator, ahead of everything else.
+    Orchestrator {
+        hub_id: String,
+        machine: String,
+        /// None when no orchestrator runs.
+        row: Option<Box<SessionRow>>,
+        tag: Option<Tag>,
+        /// The hub is connected.
+        connected: bool,
+        /// A start of it is on its way.
+        starting: bool,
+        /// A start is on its way or waits at the trust prompt, so none is offered.
+        blocked: bool,
+    },
+    /// One line under an orchestrator that isn't running.
+    OrchestratorNote {
+        hub_id: String,
+        line: usize,
+        text: String,
+        failed: bool,
+    },
     /// A project: `▾ claude  3`, `▸` while folded.
     Heading {
         project: String,
@@ -144,6 +167,71 @@ fn start_entry(view: &StartView, now_ms: u64) -> Option<Entry> {
     })
 }
 
+/// What stands under an orchestrator that isn't running.
+struct Note {
+    text: String,
+    failed: bool,
+    starting: bool,
+    blocked: bool,
+}
+
+/// The note, from the hub's connection and this client's latest orchestrator start there.
+fn orchestrator_note(connected: bool, start: Option<&StartView>, now_ms: u64) -> Note {
+    let plain = |text: &str| Note {
+        text: text.to_string(),
+        failed: false,
+        starting: false,
+        blocked: false,
+    };
+    let idle = || plain("not running · enter starts it");
+    if !connected {
+        return plain("unreachable");
+    }
+    let Some(view) = start else {
+        return idle();
+    };
+    let failed = view.state == StartState::Failed;
+    let shown = if failed {
+        FAILED_SHOWN_MS
+    } else {
+        START_SHOWN_MS
+    };
+    let over = view.state == StartState::Lost
+        || now_ms.saturating_sub(view.sent_ms) >= shown
+        || view.state == StartState::Ready && view.on_board;
+    if over {
+        return idle();
+    }
+    if failed && view.reason.as_deref() == Some("running") {
+        return if view.on_board {
+            idle()
+        } else {
+            plain("running · not connected yet")
+        };
+    }
+    Note {
+        text: state_text(view),
+        failed,
+        starting: !failed,
+        blocked: !failed || view.reason.as_deref() == Some("untrusted"),
+    }
+}
+
+/// `text` broken at spaces into lines of at most `room` cells; a longer word is cut.
+fn wrapped(text: &str, room: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.width() + 1 + word.width() <= room => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(cell(word, room).trim_end().to_string()),
+        }
+    }
+    lines
+}
+
 /// A machine's short mark: one or two letters in a chart colour.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tag {
@@ -231,6 +319,8 @@ fn tags_of(board: &Board) -> BTreeMap<String, Tag> {
 pub enum EntryKey {
     Project(String),
     Session(String, String),
+    Orchestrator(String),
+    OrchestratorNote(String, usize),
     Start(String, String),
     Gone,
     Detail(String, String),
@@ -239,8 +329,30 @@ pub enum EntryKey {
 }
 
 impl Entry {
+    /// Whether this is the row of that session.
+    fn shows(&self, hub_id: &str, session_id: &str) -> bool {
+        match self {
+            Entry::Session { row, .. } | Entry::Orchestrator { row: Some(row), .. } => {
+                row.hub_id == hub_id && row.session_id == session_id
+            }
+            _ => false,
+        }
+    }
+
+    /// An orchestrator's row or its note.
+    fn of_orchestrator(&self) -> bool {
+        matches!(
+            self,
+            Entry::Orchestrator { .. } | Entry::OrchestratorNote { .. }
+        )
+    }
+
     pub fn key(&self) -> EntryKey {
         match self {
+            Entry::Orchestrator { hub_id, .. } => EntryKey::Orchestrator(hub_id.clone()),
+            Entry::OrchestratorNote { hub_id, line, .. } => {
+                EntryKey::OrchestratorNote(hub_id.clone(), *line)
+            }
             Entry::Heading { project, .. } => EntryKey::Project(project.clone()),
             Entry::Session { row, .. } => {
                 EntryKey::Session(row.hub_id.clone(), row.session_id.clone())
@@ -267,6 +379,8 @@ impl Entry {
 /// What the list is built from.
 #[derive(Debug, Clone, Default)]
 pub struct Listing {
+    /// `Board::orchestrators`.
+    pub orchestrators: Vec<OrchestratorRow>,
     /// `Board::rows`.
     pub rows: Vec<SessionRow>,
     /// `Board::gone`.
@@ -324,20 +438,83 @@ fn gone_text(row: &SessionRow, now_ms: u64) -> String {
     }
 }
 
-/// The list's entries: this client's starts, a heading per project with its sessions (each with
-/// its detail and agents) unless the project is folded, then the ended and away sessions under
-/// their own heading.
+/// An orchestrator's row, with what runs under it or why it doesn't run.
+fn orchestrator_entries(
+    orchestrator: OrchestratorRow,
+    starts: &[StartView],
+    now_ms: u64,
+    tags: &BTreeMap<String, Tag>,
+    out: &mut Vec<Entry>,
+) {
+    let OrchestratorRow {
+        hub_id,
+        machine,
+        connected,
+        session,
+    } = orchestrator;
+    let note = session.is_none().then(|| {
+        let latest = starts
+            .iter()
+            .rev()
+            .find(|s| s.orchestrator && s.hub_id == hub_id);
+        orchestrator_note(connected, latest, now_ms)
+    });
+    let mut lines = Vec::new();
+    if let Some(row) = &session {
+        live_lines(row, &mut lines);
+    }
+    if let Some(note) = &note {
+        // Indent 4, and the list's bar column.
+        let text = wrapped(&note.text, INNER - 1 - 4);
+        lines.extend(
+            text.into_iter()
+                .enumerate()
+                .map(|(line, text)| Entry::OrchestratorNote {
+                    hub_id: hub_id.clone(),
+                    line,
+                    text,
+                    failed: note.failed,
+                }),
+        );
+    }
+    out.push(Entry::Orchestrator {
+        tag: tags.get(&machine).cloned(),
+        hub_id,
+        machine,
+        row: session.map(Box::new),
+        connected,
+        starting: note.as_ref().is_some_and(|n| n.starting),
+        blocked: note.is_some_and(|n| n.blocked),
+    });
+    out.extend(lines);
+}
+
+/// The list's entries: the orchestrators, this client's other starts, a heading per project with
+/// its sessions (each with its detail and agents) unless the project is folded, then the ended and
+/// away sessions under their own heading.
 pub fn entries(
     listing: Listing,
     folded: &HashSet<String>,
     gone_folded: bool,
     tags: &BTreeMap<String, Tag>,
 ) -> Vec<Entry> {
-    let mut out: Vec<Entry> = listing
-        .starts
-        .iter()
-        .filter_map(|s| start_entry(s, listing.now_ms))
-        .collect();
+    let mut out = Vec::new();
+    for orchestrator in listing.orchestrators {
+        orchestrator_entries(
+            orchestrator,
+            &listing.starts,
+            listing.now_ms,
+            tags,
+            &mut out,
+        );
+    }
+    out.extend(
+        listing
+            .starts
+            .iter()
+            .filter(|s| !s.orchestrator)
+            .filter_map(|s| start_entry(s, listing.now_ms)),
+    );
     for group in group_rows(listing.rows) {
         let is_folded = folded.contains(&group.project);
         out.push(Entry::Heading {
@@ -630,6 +807,8 @@ pub struct Side {
     /// The `Ended or away` section; folded until opened.
     gone_folded: Signal<bool>,
     selected: Signal<usize>,
+    /// The selection made before any session was listed, which the first one takes over.
+    provisional: Arc<Mutex<Option<EntryKey>>>,
 }
 
 impl Side {
@@ -652,6 +831,7 @@ impl Side {
             folded: state(HashSet::new()),
             gone_folded: state(true),
             selected: state(usize::MAX),
+            provisional: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -666,6 +846,7 @@ impl Side {
                 .flat_map(|(id, _)| self.sessions.read(|s| s.starts(id)))
                 .collect();
             let listing = Listing {
+                orchestrators: b.orchestrators(),
                 rows: b.rows(),
                 gone: b.gone(),
                 starts,
@@ -693,11 +874,40 @@ impl Side {
     /// The paired hubs and the sessions listed, for the empty middle.
     pub fn empty(&self) -> Derived<EmptyText> {
         let board = self.board.clone();
-        derived(move || board.read(|b| empty_text(b.hub_count(), b.rows().len())))
+        derived(move || {
+            board.read(|b| {
+                let orchestrators = b.orchestrators();
+                let running = orchestrators.iter().filter(|o| o.session.is_some()).count();
+                empty_text(b.hub_count(), b.rows().len() + running)
+            })
+        })
+    }
+
+    fn provisional(&self) -> std::sync::MutexGuard<'_, Option<EntryKey>> {
+        self.provisional.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn activate(&self, entries: &[Entry], at: usize) {
+        *self.provisional() = None;
         match entries.get(at) {
+            Some(Entry::Orchestrator { row: Some(row), .. }) => {
+                self.session.show(&row.hub_id, &row.session_id, None);
+            }
+            Some(Entry::Orchestrator { hub_id, .. } | Entry::OrchestratorNote { hub_id, .. }) => {
+                let row = entries
+                    .iter()
+                    .find(|e| matches!(e, Entry::Orchestrator { hub_id: h, .. } if h == hub_id));
+                if let Some(Entry::Orchestrator {
+                    machine,
+                    connected,
+                    blocked: false,
+                    row: None,
+                    ..
+                }) = row
+                {
+                    self.session.ask_orchestrator(hub_id, machine, *connected);
+                }
+            }
             Some(Entry::Heading { project, .. }) => {
                 let project = project.clone();
                 self.folded.update(|set| {
@@ -747,10 +957,13 @@ impl Side {
                 selected_key.set(key);
             }
         });
+        let side = self.clone();
         effect(move || {
             let key = untracked(|| selected_key.get());
+            let unchosen = key.is_none() || key == *side.provisional();
             let found = list.with(|l| {
                 key.as_ref()
+                    .filter(|_| !unchosen)
                     .and_then(|k| l.iter().position(|e| e.key() == *k))
             });
             let n = count.get();
@@ -761,7 +974,7 @@ impl Side {
                     .unwrap_or(0)
             };
             let at = found.unwrap_or_else(|| {
-                if key.is_none() {
+                if unchosen {
                     first()
                 } else {
                     cur.min(n.saturating_sub(1))
@@ -771,19 +984,29 @@ impl Side {
                 sel.set(at);
             }
             let now = list.with(|l| l.get(at).map(Entry::key));
+            *side.provisional() = now
+                .clone()
+                .filter(|_| unchosen && list.with(|l| l[at].of_orchestrator()));
             if now.is_some() && now != key {
                 selected_key.set(now);
             }
         });
         let open = self.session.open;
+        let side = self.clone();
         effect(move || {
             if let Some(Target {
                 hub_id, session_id, ..
             }) = open.get()
             {
-                let key = EntryKey::Session(hub_id, session_id);
-                let found = untracked(|| list.with(|l| l.iter().position(|e| e.key() == key)));
-                if let Some(at) = found {
+                let found = untracked(|| {
+                    list.with(|l| {
+                        l.iter()
+                            .position(|e| e.shows(&hub_id, &session_id))
+                            .map(|at| (at, l[at].key()))
+                    })
+                });
+                if let Some((at, key)) = found {
+                    *side.provisional() = None;
                     selected_key.set(Some(key));
                     sel.set(at);
                 }
@@ -879,6 +1102,40 @@ impl Side {
             let click = row_click.clone();
             match entry {
                 None => view! { box { style: row_box() } },
+                Some(Entry::Orchestrator {
+                    row, tag, starting, ..
+                }) => {
+                    let (name, tag_text) = title_text("Orchestrator", tag.as_ref());
+                    let tag_colour = tag.as_ref().map_or(style::MUTED_FOREGROUND, |t| t.colour);
+                    let mark = match &row {
+                        Some(row) => mark_of(row),
+                        None if starting => Mark::Spinner,
+                        None => Mark::Ring,
+                    };
+                    let mut name_style = accent();
+                    name_style.bold(true);
+                    view! {
+                        box {
+                            style: style::row(),
+                            on_click: move |_| click.call(i),
+                            text("◆ ") { style: accent() },
+                            { mark_view(mark) },
+                            text(format!(" {name}")) { style: name_style.clone() },
+                            text(tag_text) { style: colored(tag_colour) },
+                        }
+                    }
+                }
+                Some(Entry::OrchestratorNote { text, failed, .. }) => {
+                    let text_style = if failed { destructive() } else { muted() };
+                    view! {
+                        box {
+                            style: row(),
+                            on_click: move |_| click.call(i),
+                            text("    "),
+                            text(text) { style: text_style.clone() },
+                        }
+                    }
+                }
                 Some(Entry::Heading {
                     project,
                     count,
@@ -980,14 +1237,7 @@ impl Side {
                             style: style::row(),
                             on_click: move |_| click.call(i),
                             text("  "),
-                            match mark {
-                                Mark::Spinner => { view! { Spinner {} } },
-                                Mark::AgentSpinner => { view! {
-                                    frames(SPINNER_FRAMES, SPINNER_INTERVAL) { style: muted() }
-                                } },
-                                Mark::Dot(var) => { view! { text("●") { style: colored(var) } } },
-                                Mark::Ring => { view! { text("○") { style: muted() } } },
-                            },
+                            { mark_view(mark) },
                             text(format!(" {name}")) { style: label_style.clone() },
                             text(tag_text) { style: colored(tag_colour) },
                         }
@@ -1110,6 +1360,17 @@ impl Side {
     }
 }
 
+fn mark_view(mark: Mark) -> View {
+    match mark {
+        Mark::Spinner => view! { Spinner {} },
+        Mark::AgentSpinner => view! {
+            frames(SPINNER_FRAMES, SPINNER_INTERVAL) { style: muted() }
+        },
+        Mark::Dot(var) => view! { text("●") { style: colored(var) } },
+        Mark::Ring => view! { text("○") { style: muted() } },
+    }
+}
+
 /// The open session is bold.
 fn open_marker(open: &Signal<Option<Target>>, row: &SessionRow) -> bool {
     open.with(|o| {
@@ -1121,19 +1382,21 @@ fn open_marker(open: &Signal<Option<Target>>, row: &SessionRow) -> bool {
 /// The session's name cut to the room, padded when a tag follows, and the tag right-aligned in
 /// its own cells.
 fn session_text(row: &SessionRow, tag: Option<&Tag>) -> (String, String) {
+    title_text(&row.label(), tag)
+}
+
+/// `session_text` for a row called `label`.
+fn title_text(label: &str, tag: Option<&Tag>) -> (String, String) {
     // Indent 2, mark 1, space 1, and the row's bar column.
     let room = INNER - 1 - 4;
     if let Some(tag) = tag {
-        let name = cell(&row.label(), name_room(tag.width));
+        let name = cell(label, name_room(tag.width));
         (
             format!("{name} "),
             format!("{:>width$}", tag.text, width = tag.width),
         )
     } else {
-        (
-            cell(&row.label(), room).trim_end().to_string(),
-            String::new(),
-        )
+        (cell(label, room).trim_end().to_string(), String::new())
     }
 }
 
@@ -1345,6 +1608,159 @@ mod tests {
             start_entry(&rooted, now),
             Some(Entry::Start { folder, .. }) if folder == "/home/u/repos"
         ));
+    }
+
+    fn orchestrator(hub: &str, machine: &str, session: Option<SessionRow>) -> OrchestratorRow {
+        OrchestratorRow {
+            hub_id: hub.into(),
+            machine: machine.into(),
+            connected: true,
+            session,
+        }
+    }
+
+    fn orchestrator_start(state: StartState, reason: Option<&str>, sent_ms: u64) -> StartView {
+        StartView {
+            orchestrator: true,
+            ..start("o", state, reason, sent_ms)
+        }
+    }
+
+    /// The note's lines joined, whether it is a failure, and the row's `starting` and `blocked`.
+    fn noted(connected: bool, start: Option<StartView>) -> (String, bool, bool, bool) {
+        let mut o = orchestrator("h", "jupiter", None);
+        o.connected = connected;
+        let list = listed(
+            Listing {
+                orchestrators: vec![o],
+                starts: start.into_iter().collect(),
+                now_ms: 20 * 60_000,
+                ..Listing::default()
+            },
+            &HashSet::new(),
+            true,
+        );
+        let Entry::Orchestrator {
+            row: None,
+            starting,
+            blocked,
+            ..
+        } = &list[0]
+        else {
+            panic!("{list:?}");
+        };
+        let mut lines = Vec::new();
+        let mut failed = false;
+        for entry in &list[1..] {
+            let Entry::OrchestratorNote {
+                line,
+                text,
+                failed: f,
+                ..
+            } = entry
+            else {
+                panic!("an orchestrator start has no start row: {list:?}");
+            };
+            assert_eq!(*line, lines.len());
+            assert!(text.width() <= INNER - 1 - 4, "{text}");
+            lines.push(text.clone());
+            failed = *f;
+        }
+        (lines.join(" "), failed, *starting, *blocked)
+    }
+
+    #[test]
+    fn an_orchestrator_that_isnt_running_says_why() {
+        let now = 20 * 60_000;
+        let said =
+            |text: &str, failed, starting, blocked| (text.to_string(), failed, starting, blocked);
+        let idle = said("not running · enter starts it", false, false, false);
+        let of = |state, reason| noted(true, Some(orchestrator_start(state, reason, now - 1000)));
+        assert_eq!(noted(true, None), idle);
+        assert_eq!(noted(false, None), said("unreachable", false, false, false));
+        assert_eq!(
+            of(StartState::Sending, None),
+            said("asking the hub", false, true, true)
+        );
+        assert_eq!(
+            of(StartState::Launched, None),
+            said("waiting for Claude to start", false, true, true)
+        );
+        assert_eq!(
+            of(StartState::Ready, None),
+            said("opening the transcript", false, true, true)
+        );
+        assert_eq!(
+            of(StartState::Failed, Some("untrusted")),
+            said(
+                "Claude asks whether to trust the folder: answer in the terminal",
+                true,
+                false,
+                true
+            )
+        );
+        assert_eq!(
+            of(StartState::Failed, Some("unknown_agent")),
+            said("No orchestrator agent on this machine", true, false, false)
+        );
+        assert_eq!(
+            of(StartState::Failed, Some("running")),
+            said("running · not connected yet", false, false, false)
+        );
+        assert_eq!(of(StartState::Lost, None), idle);
+        for (state, reason) in [
+            (StartState::Ready, None),
+            (StartState::Failed, Some("running")),
+        ] {
+            let mut view = orchestrator_start(state, reason, now - 1000);
+            view.on_board = true;
+            assert_eq!(noted(true, Some(view)), idle);
+        }
+        let old = orchestrator_start(StartState::Starting, None, now - START_SHOWN_MS);
+        assert_eq!(noted(true, Some(old)), idle);
+        let old = orchestrator_start(StartState::Failed, Some("off"), now - FAILED_SHOWN_MS);
+        assert_eq!(noted(true, Some(old)), idle);
+    }
+
+    #[test]
+    fn orchestrators_come_first_with_their_tags_and_lines() {
+        let mut busy = row("b", "o", "orch", State::Busy);
+        busy.machine = "mars".into();
+        busy.questions = 1;
+        let listing = Listing {
+            orchestrators: vec![
+                orchestrator("a", "jupiter", None),
+                orchestrator("b", "mars", Some(busy)),
+            ],
+            rows: vec![row("a", "s", "alpha", State::Idle)],
+            starts: vec![start("s", StartState::Starting, None, 0)],
+            ..Listing::default()
+        };
+        let tags = machine_tags(["jupiter", "mars"]);
+        let list = entries(listing, &HashSet::new(), true, &tags);
+        assert_eq!(
+            keys(&list),
+            [
+                EntryKey::Orchestrator("a".into()),
+                EntryKey::OrchestratorNote("a".into(), 0),
+                EntryKey::OrchestratorNote("a".into(), 1),
+                EntryKey::Orchestrator("b".into()),
+                EntryKey::Detail("b".into(), "o".into()),
+                EntryKey::Start("h".into(), "s".into()),
+                EntryKey::Project("alpha".into()),
+                EntryKey::Session("a".into(), "s".into()),
+            ]
+        );
+        let tagged: Vec<_> = list
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Orchestrator { tag, .. } => tag.as_ref().map(|t| t.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tagged, ["J", "M"]);
+        assert!(list[3].shows("b", "o"));
+        assert!(!list[0].shows("a", "s"));
     }
 
     #[test]
