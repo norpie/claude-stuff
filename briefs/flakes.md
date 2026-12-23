@@ -8,7 +8,7 @@ Role: worker. Branch: `worktree-flakes` from `main`. Files it may touch: tests a
 
 ## Where it stands
 
-Not started (03:40).
+In progress. The causes are read from the code and being reproduced under load; see Findings.
 
 ## What has to exist
 
@@ -23,5 +23,22 @@ closed connection without sending TLS close_notify" at load 47). Load them on pu
 
 Each fault ends fixed (with the reason it failed) or explained and parked. A test made slower to pass is not a
 fix unless the time was the bug.
+
+## Steps
+
+1. **Login timeouts in test hubs.** `crates/claude-tui/tests/common/mod.rs`, `crates/claude-app/tests/hubs.rs`,
+   `crates/claude-hub/tests/serve.rs`: the hub's own `DEFAULT_FIRST_MESSAGE_TIMEOUT`; only
+   `silence_and_garbage_get_no_data_and_a_close` sets a short one. Check: `keys s_from_the_list_pane...` old
+   against new under load.
+2. **The restarted hub.** `crates/claude-hub/src/server/{mod,devices,clients}.rs`: once `Handle::stop` returns,
+   the stopped hub writes `clients.json` no more. Check: a test that holds a connection's end past the stop's wait.
+3. **Logins that lose a paired device.** `crates/claude-hub/src/server/{devices,clients}.rs`: a login the client
+   gave up on, handled after its retry, must not replace the token the retry got; a login whose save fails must
+   not remove the device. Check: a test of each that fails on the old code.
+4. **Paging tests.** `crates/claude-tui/tests/git.rs`: per phase timing under load, then fix what costs the time.
+   Check: both tests under the same load, before and after.
+5. Lint, the full tests, `workflow-land --check`.
+
+Built by the worker: each is a few lines, and the work is mostly runs and finding causes.
 
 ## Findings
