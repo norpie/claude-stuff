@@ -78,6 +78,36 @@ let
       new = "_e!==void 0||!1                                       )))";
       count = 1;
     }
+    # The worktree guard refuses an isolated agent's command that Claude Code's bash parser can't read. The
+    # hoist and length patches let more heredocs through it; each group works without the others.
+    {
+      # In `X && cat > f <<'EOF'` the parser moves the last command's redirects to the whole list, and ended
+      # the new node at `> f`, which left the heredoc body outside the tree. It now ends where that command
+      # does. The next two do the same for `|` and `!`.
+      name = "hoist-and";
+      old = "n=u(e,\"redirected_statement\",f.startIndex,d.endIndex,[f,...l])";
+      new = "n=u(e,\"redirected_statement\",f.startIndex,i.endIndex,[f,...l])";
+      count = 1;
+    }
+    {
+      name = "hoist-pipe";
+      old = "p=u(e,\"redirected_statement\",b.startIndex,h.endIndex,[b,...d])";
+      new = "p=u(e,\"redirected_statement\",b.startIndex,l.endIndex,[b,...d])";
+      count = 1;
+    }
+    {
+      name = "hoist-not";
+      old = "return u(e,\"redirected_statement\",l.startIndex,f.endIndex,[l,...a])";
+      new = "return u(e,\"redirected_statement\",l.startIndex,s.endIndex,[l,...a])";
+      count = 1;
+    }
+    {
+      # The parser gave up on commands over 10,000 characters; its time and node limits still hold.
+      name = "parse-length";
+      old = "var Dt=1e4,ur=";
+      new = "var Dt=5e4,ur=";
+      count = 1;
+    }
   ];
 in
 stdenvNoCC.mkDerivation {

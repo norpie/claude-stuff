@@ -63,5 +63,15 @@ To switch before the patches are redone, put `claude-code` back in `dev.nix` for
   `hasClaudeMdExternalIncludesApproved` (search for that name) treat it as true. /config still shows the stored
   answer. To check it: in a fresh folder whose CLAUDE.md imports `@/tmp/<dir>/notes.md` holding a marker, an
   interactive session shows no dialog after the trust one and can quote the marker; the stock build can't.
+- `hoist-and`, `hoist-pipe`, `hoist-not`: the worktree guard no longer refuses `cd x && cat > f <<'EOF'` (or the
+  same after `|` or `!`). Where a list, pipeline or negation takes over its last command's redirects, the parser
+  (`Ft`, `yt` and `V` in 2.1.337; search for `"redirected_statement"`) ended the new node at the last redirect,
+  before the heredoc body; it now ends where the last command does.
+- `parse-length`: the parser reads commands of up to 50,000 characters, where it gave up at 10,000 (`Dt`).
 
-Findings and the live checks: `briefs/done/patch-s1-spike.md`, `plans/patch.md`.
+  The hoist and length patches don't depend on each other: drop one by deleting its entries. To check
+  them: a worktree-isolated subagent runs `cd x && cat > f <<'EOF'` and a
+  command over 10,000 characters, which must pass, and `echo {'a','b'}`, alone and after a quoted body, which
+  must be refused.
+
+Findings and the live checks: `briefs/done/patch-s1-spike.md`, `plans/patch.md`, `briefs/heredoc-patch.md`.
