@@ -7,9 +7,9 @@ the `commands` worker is changing it; read it only.
 
 ## Where it stands
 
-Codex's `app-server` is recorded in two short real sessions (Findings) and the trait is written on paper. Steps 1
-(the conversion) and 2 (the connection and session) are built; the example of step 3 is with the coder, then the
-worker runs it once for real and does step 4.
+Done, 04:05 (items 1 and 2): the adapter is `crates/agent-codex`, 25 tests, and a real session passed every stage of
+`examples/session.rs`. The trait for stage 2 is below. Item 3 (little-coder) isn't started: its mapping is in the
+trait's table, from pi's docs only.
 
 ## What has to exist
 
@@ -34,12 +34,12 @@ Write your Steps before code; coders build them.
 
 ## Findings
 
-Real sessions so far: **2** (both `gpt-6-luna`, effort `low`, 7 turns and 1 compaction in all; the first used
-107k tokens, nearly all cached, and both limit windows still read 0% after it). They are one thread,
-`01a2a089-d249-7fd1-93ea-3ca30782add4`, in `/tmp/aihub-codex/scratch`. The probes and raw recordings are in
+Real runs that spent the plan: **4**, all on `gpt-6-luna` at `low` and `medium`: two recordings with a probe, then
+the example twice (the first failed at its history stage, below). Both limit windows still read 0% after the last.
+Their threads were deleted from Codex's history afterwards. The probes and raw recordings are in
 `/tmp/aihub-codex/` (`probe.py`, `probe2.py`, `rec/`), the fixtures made from them in
 `crates/agent-codex/tests/fixtures/` (`session.jsonl`, `agents.jsonl`: lines `{"dir":"in|out","msg":…}`, account
-data and noise removed). `~/.codex/config.toml` was unchanged by either run. The user's `rea` MCP server was
+data and noise removed). The user's `rea` MCP server was
 switched off for them with `-c mcp_servers.rea.enabled=false`.
 
 What Codex did (0.174.0, stdio, one JSON object per line, no `"jsonrpc"` field):
@@ -53,7 +53,10 @@ What Codex did (0.174.0, stdio, one JSON object per line, no `"jsonrpc"` field):
   `turn/steer` needs the turn's id and fails with `no active turn to steer` (-32600) when it has just ended, so
   the adapter uses `turn/start` for both and has no race.
 - **Interrupt**: `turn/interrupt` answers once the turn is stopped; with none running it fails with `no active
-  turn to interrupt`. A command waiting for approval at that moment ends `declined`.
+  turn to interrupt`. A command waiting for approval at that moment ends `declined`. One that is **running goes on
+  in the background**, as Claude's does: its `item/completed` comes when the process ends (`failed`, code -1, when the
+  server's shutdown ended it), and history leaves the item out until then. The example's first run failed on that
+  difference between live rows and history; its comparison was wrong, not the adapter.
 - **Items**: the ids are the same live and in history, so a row can be named after its item. A tool call is one
   item that starts and completes, where the hub has two rows (`tool_use`, `tool_result`). Commands arrive wrapped
   in `<shell> -lc '<command>'`. An added file's `diff` is its whole content; an updated file's is unified hunks.
@@ -72,6 +75,9 @@ What Codex did (0.174.0, stdio, one JSON object per line, no `"jsonrpc"` field):
   `no rollout found for thread id …`.
 - **Usage**: `account/rateLimits/read` gives percent used and reset time for a 5-hour and a weekly window. For
   spend there are tokens per thread and percent per account, nothing that ties the two.
+- **Trust**: `thread/start` with `cwd` and a `sandbox` can add the folder to `~/.codex/config.toml` as trusted. It did
+  in two starts and not in two others; why is unknown. Without `sandbox`, and on a resume, it didn't. The entry
+  the runs left was removed; the file is as it was.
 - Reasoning items, questions, permission requests and MCP calls weren't seen; their conversion follows the schema
   (`codex app-server generate-ts --experimental --out <dir>`; a copy is in `/tmp/aihub-codex/ts`).
 
@@ -150,7 +156,10 @@ What follows for stage 2:
 5. A held session dies with the hub's process, so a hub restart (each deploy) would end a running turn. `codex
    app-server --listen unix://PATH` in its own unit, reached through `codex app-server proxy --sock PATH`, would keep it
    alive; whether a client that comes back gets the running turn and its open approvals isn't tested.
-6. Defaults for approvals and sandbox come from the user's Codex config when the start leaves them out.
+6. Defaults for approvals and sandbox come from the user's Codex config when the start leaves them out. Leaving the
+   sandbox out also keeps Codex from writing trust entries there (Findings).
+7. An interrupt can leave a command running. Codex lists and ends those with `thread/backgroundTerminals/list` and
+   `/terminate`, which fit the hub's `BackgroundTask`; the adapter doesn't call them yet.
 
 ## Steps
 
@@ -270,6 +279,9 @@ they name the root.
    more. It prints each event as a line and exits non-zero when a stage doesn't give what it should. The coder
    builds it and does **not** run it. Check: it compiles, the lint. The worker then runs it once in a scratch
    directory on `gpt-6-luna`.
+
+   Done: 7324437 (the cancel), 71a4aa9 (the example), then its history check corrected by the worker. The second run
+   passed all 12 stages.
 
 4. **Notes** (the worker): the trait on paper (below), `docs/code.md`, the log line in `plans/aihub.md`.
 

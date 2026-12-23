@@ -27,3 +27,7 @@ spend are Claude-only. Codex has `codex app-server`; little-coder has pi's `--mo
 ## Log
 
 - 2026-12-23 03:40 Started on the user's go; stage 1 briefed (`briefs/aihub-codex.md`).
+- 2026-12-23 04:05 Stage 1 built: `crates/agent-codex` drives `codex app-server` (start, resume, prompt and steer,
+  interrupt, model and effort, compaction, history, limits, approvals), and a real session passed every stage. The
+  backend trait is in `briefs/aihub-codex.md`; its first step for stage 2 is moving `protocol.rs` to its own crate, since
+  the hub and the adapter can't depend on each other.

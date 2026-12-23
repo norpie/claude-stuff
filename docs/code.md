@@ -243,6 +243,20 @@
     `queue-opened`, `decide <item> <text>`, `queue-file <item> <index> <out file>` (`Known::note` returns the next chunk to send; item lines list `file <n>: <name> <size>`). Git: `git-log <session> [<agent>|main] [more]`, `git-commit`, `git-status`,
     `git-diff <session> <agent>|main <oid>|staged|unstaged|untracked <path> [<old_path>]`.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
+- `crates/agent-codex/`: headless Codex sessions (milestone `aihub`; lib, not used by the hub yet), over `codex app-server`'s
+  JSON lines on stdio; written against codex-cli 0.174.0. Depends on `claude-hub` without its `server` feature, for the row types.
+  - `src/wire.rs`: the parts of Codex's messages that are read; an unknown item kind keeps its name (`ItemKind::Unknown`).
+  - `src/convert.rs`: items and turns to `Row`s (`item_rows`, `turn_end_rows`, `agent_info`, `context`), pure. Row ids are
+    `<turn>/<item>`, `…/result` for a call's result and `<turn>/end` for an interruption or failure, the same live and in history.
+    Codex's commands show as `Bash`, file changes as `Write`/`Edit`/`Delete`, subagents as `Agent`.
+  - `src/rpc.rs`: the JSON-RPC client: one reader task, which hands lines on in order; `call_then` runs on a reply before the
+    next line is read.
+  - `src/server.rs`: `AppServer` (`spawn`, `start`, `resume`, `models`, `limits`, `threads`, `history`, `shutdown`), one process
+    for all sessions, and `State`: which session a thread's messages go to, a subagent's thread to its parent's session.
+  - `src/session.rs`: `Session` (`prompt`, which steers a running turn; `interrupt`, `set_model`, `set_effort`, `compact`,
+    `rename`, `answer`, `close`), its `Event`s and `Approval`s.
+  - `tests/fixtures/`: two recorded sessions, account data removed. `examples/session.rs` runs a real short session, which
+    spends the OpenAI plan.
 - `crates/claude-app/`: the phone app (milestone `app`), Tauri 2 on Android; on Linux it builds as a desktop
   window of the same page. `icons/icon.png` the source of the icons. `icons/logo.py` writes `logo.svg` (square tile),
   `logo-round.svg` and `logo-mark.svg` (the adaptive foreground); `icons/render.sh` renders `icon.png` and the
