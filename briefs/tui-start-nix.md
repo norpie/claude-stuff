@@ -5,7 +5,8 @@ Role: worker. Branch: `worktree-tui-start-nix` from `main`. Files it may touch: 
 
 ## Where it stands
 
-Started 14:13. Reproducing outside nix with release tests (the profile nix uses); see Findings.
+Cause found and fixed in `crates/claude-tui` (`nav::steady`, used by the start form). Steps 1 to 3 are done but for
+the three nix runs, recorded at the end of Findings.
 
 ## Symptom
 
@@ -54,3 +55,20 @@ Who builds: the worker itself. It is a search for a cause, and the fix is expect
 - All the failures are one fault: the form is on screen but nothing in it has the focus. In the start tests, Tab, Tab,
   Enter then ends on the Agent list instead of Start (one Tab was spent on reaching Model); in the `n_opens` test Esc
   does nothing, because tuidom swallows a key when a modal is open and nothing in it is focused.
+- Reproduced outside nix with `--release` tests: 3 of 20 iterations of `starts` and `board` failed (14:16).
+- Cause: the form takes the focus on its Model bar, then the block `if models_fit.get()` is rebuilt, and the focused
+  segment goes with the old bar. Temporary prints in four failing runs of 40 showed "form focus_in true", then "model bar
+  cleanup" and "model bar mounted". A second probe run showed `models_fit` never being false: the block reran with an
+  equal value. That comes from tuidom (5dfa1ae), `resolve_check` in `tuidom-ui/src/runtime/mod.rs`: when another thread
+  marks a source stale while it is being checked, the block is set to rerun without comparing the value. The writer is
+  read as the hub's reply to the form's own folder request, which bumps the sessions' revision from the connection's
+  task as the form mounts; the prints did not trace the writer itself.
+- 9fddef2 and late options resetting the choices are not the cause: the model labels were the same three each time.
+- It can happen to the user too: keys on a just opened form are lost, or go one field short.
+- Fix: `nav::steady` holds a condition in a signal, which reruns its readers only on a new value. The form's three
+  conditions (backends, models fit, agents) use it. Its test makes the write inside the condition's compute, so it
+  doesn't depend on timing: with `derived` the content is built twice, with `steady` once.
+- After the fix, the same release run: 100 of 100 iterations passed.
+- Open: other views branch on a derived in the same way (`screen_kind` in `ui.rs`, `has_session` and `list_shown` in
+  `session_ui.rs`, `has_rows` in several lists). They weren't checked for lost focus. A fix in tuidom would cover all of
+  them and make `steady` unnecessary.
