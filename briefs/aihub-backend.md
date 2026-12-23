@@ -136,12 +136,14 @@ The shape, corrected from the paper (`briefs/done/aihub-codex.md`) where the cod
          Settings { model: String, effort: Option<String>, controls: Option<Controls> },
          Name(Option<String>), Limits(Vec<LimitInfo>),
          Ask { id: String, agent_id: Option<String>, questions: Vec<Question> }, AskClosed { id: String },
+         Replaced { session_id: String },   // the same process goes on under a new id (pi's /clear)
          Closed { reason: String },
      }
+     pub enum Interrupted { NotBusy, Stopped { dropped: Vec<String> } }   // dropped: texts of queued prompts that won't run
      #[async_trait]
      pub trait AgentSession: Send + Sync {
          async fn prompt(&self, text: &str, images: &[PathBuf]) -> Result<(), SessionError>;
-         async fn interrupt(&self) -> Result<bool, SessionError>;          // false: nothing ran
+         async fn interrupt(&self) -> Result<Interrupted, SessionError>;
          async fn note(&self, agent_id: &str, text: &str) -> Result<(), SessionError>;   // default: Unsupported
          async fn set_model(&self, model: &str) -> Result<(), SessionError>;
          async fn set_effort(&self, effort: &str) -> Result<(), SessionError>;
@@ -166,11 +168,21 @@ The shape, corrected from the paper (`briefs/done/aihub-codex.md`) where the cod
      - A resumed session's last 100 rows come from the backend's `history` and are applied before any event. Row ids are
        the same live and in history, so `State` drops repeats. A failed read is logged and skipped.
      - Events and commands run side by side (two loops in one `select!`), so an interrupt isn't held up by events.
-       A session's commands go one at a time, each at most 60 s (then refused `no_result`).
+       Prompts, notes and model switches go one at a time in order. **`Abort`, `Stop` and answers don't wait for them**: they
+       run at once beside the one under way, since a pi prompt that runs an extension command isn't answered until that
+       command ends, dialogs included. A prompt has no time limit; one that takes over 2 s, and every command waiting
+       behind another, is reported `queued`, which the sweep leaves alone. The other calls get 60 s, then `no_result`.
      - Commands: a prompt is `done` when the session took it. `/compact` and `/rename <name>` as the whole text call the
-       session's methods; a text that is only one other `/word` is `unknown_command`; every other text is a prompt.
-       `Abort`: `done`, or refused `not_busy`. `SetModel`: the model, then the effort. `Stop`: interrupt if busy, `close`,
-       `done`, then `End`. The driver sends the slash list `compact` and `rename` (source `builtin`) at its start.
+       session's methods; a lone `/word` the session's own slash list names is a prompt; any other lone `/word` is
+       `unknown_command`; every other text is a prompt. `Abort`: `done`, or refused `not_busy`; each dropped text turns
+       the newest prompt command with that text (trimmed) that isn't refused into `refused` `dropped`, also when it was
+       `done` (a `State` method of its own, as nothing else goes back from `done`). `SetModel`: the model, then the effort. `Stop`: interrupt if busy, `close`,
+       `done`, then `End`. The driver sends the slash list `compact` and `rename` (source `builtin`) at its start; a
+       `ModEvent::SlashCommands` from the session is sent on with those two added, the driver's own kept on a name clash.
+     - `Replaced`: as `/clear` with the mod, whose new session says hello with `cleared_from`. The command under way, if it is a
+       lone `/word`, is `done`; the old session gets `End { reason: "clear" }`; the driver says hello for the new id with
+       `cleared_from`, holds it with the same controls, capabilities and limits, sends the slash list again, and goes on
+       with the same handle and events. The name, the known agents and the open asks start afresh.
      - `Context` of an agent is merged into the last `AgentInfo` seen for it and sent as `ModEvent::Agent`; the main one's
        goes in `EventBatch.context`. With no name, the first prompt's first line (at most 80 characters) becomes the name.
      - `Ask` opens through `State::ask` with question id `<nonce>-<id>`, the nonce random per launch: a backend's ids start
@@ -187,7 +199,9 @@ The shape, corrected from the paper (`briefs/done/aihub-codex.md`) where the cod
    - Tests (`tests/held.rs`, a fake backend scripted by the test): a start turns ready with backend, controls and limits;
      rows, a turn and its notification; prompt, prompt with an image, abort with and without a turn, a model switch and
      each refusal, note refused, stop; an ask answered, one closed by the session, and the same backend id asked again after
-     a relaunch of the same session, which must open anew; a resume's rows without repeats; `Closed`; unknown backend;
+     a relaunch of the same session, which must open anew; a resume's rows without repeats; `Closed`; `Replaced` by a
+     `/clear` under way; a listed and an unlisted `/word`; an abort and an answer while a prompt call hangs; dropped prompts;
+     unknown backend;
      `Roots`, `Projects`, `History` over two backends; a hub with Claude alone sends the same `Roots` as before. Protocol
      tests: an old hub's `SessionInfo` parses with every capability true.
    Check: `cargo nextest run --workspace`, lint.
@@ -240,3 +254,7 @@ Built by: a `coder` for steps 2 to 6, one at a time, since they are code to this
 does 7 (runs).
 
 ## Findings
+
+- 2026-12-23, from the little-coder worker through the lead, before step 3 was built: pi has its own slash commands, can replace the
+  session under the same process, holds a prompt's reply until an extension command ends, and drops queued prompts at an
+  interrupt. All four went into step 3 (`Replaced`, `Interrupted`, the merged slash list, aborts and answers that overtake).
