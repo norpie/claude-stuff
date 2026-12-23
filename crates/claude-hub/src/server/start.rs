@@ -236,7 +236,7 @@ pub(super) fn request(sh: &Arc<Shared>, asked: Request, device_name: &str) -> Op
     let now = now_ms();
     let start_id = asked.start_id;
     let mut start = StartInfo {
-        backend: asked.backend,
+        backend: asked.backend.filter(|b| b != claude::ID),
         start_id: start_id.clone(),
         root: asked.root,
         path: asked.path,

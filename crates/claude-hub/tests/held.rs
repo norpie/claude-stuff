@@ -12,8 +12,9 @@ use claude_hub::history::Page;
 use claude_hub::pairing::Pairing;
 use claude_hub::protocol::{
     Action, Answers, Capabilities, ClientMsg, CommandInfo, CommandStatus, Controls, Event,
-    LimitInfo, ModEvent, NotificationKind, OpenQuestion, PromptImage, Question, QuestionOutcome,
-    Row, ServerMsg, SessionInfo, SlashCommand, StartInfo, StartStatus, ToolImageRef,
+    HistoryPage, LimitInfo, ModEvent, NotificationKind, OpenQuestion, PromptImage, Question,
+    QuestionOutcome, Row, ServerMsg, SessionInfo, SlashCommand, StartInfo, StartOptions,
+    StartStatus, ToolImageRef,
 };
 use claude_hub::server::backend::{
     AgentEvent, AgentSession, Backend, Choices, Held, Interrupted, Launch, LaunchError, Launched,
@@ -38,6 +39,7 @@ struct Script {
     launched: AtomicUsize,
     /// What a resumed session's history holds.
     history: Mutex<Vec<Row>>,
+    past: Mutex<Vec<Past>>,
     /// Ends a prompt "hang" or "/clear".
     release: Notify,
     interrupted: Mutex<Interrupted>,
@@ -173,16 +175,19 @@ impl Backend for Fake {
     }
 
     async fn past(&self) -> Result<Vec<Past>, String> {
-        Ok(Vec::new())
+        Ok(self.0.past.lock().unwrap().clone())
     }
 
     async fn history(
         &self,
-        _session_id: &str,
+        session_id: &str,
         _agent_id: Option<&str>,
         _before: Option<&str>,
         _limit: usize,
     ) -> Result<Page, &'static str> {
+        if session_id == "nowhere" {
+            return Err("unknown_session");
+        }
         Ok(Page {
             rows: self.0.history.lock().unwrap().clone(),
             start: true,
@@ -204,6 +209,10 @@ struct Hub {
 }
 
 async fn hub() -> Hub {
+    hub_with(true).await
+}
+
+async fn hub_with(fake: bool) -> Hub {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("root");
     std::fs::create_dir_all(root.join("proj")).unwrap();
@@ -213,6 +222,7 @@ async fn hub() -> Hub {
         events: Mutex::new(HashMap::new()),
         launched: AtomicUsize::new(0),
         history: Mutex::new(Vec::new()),
+        past: Mutex::new(Vec::new()),
         release: Notify::new(),
         interrupted: Mutex::new(Interrupted::NotBusy),
     });
@@ -239,7 +249,10 @@ async fn hub() -> Hub {
             usage: Default::default(),
             locks: Default::default(),
             images_dir: None,
-            backends: vec![Arc::new(Fake(script.clone()))],
+            backends: match fake {
+                true => vec![Arc::new(Fake(script.clone()))],
+                false => Vec::new(),
+            },
         },
     )
     .await
@@ -874,5 +887,127 @@ async fn a_start_names_a_backend_the_hub_has() {
         .await;
     let failed = client.start_state("s", StartStatus::Failed).await;
     assert_eq!(failed.reason.as_deref(), Some("unknown_backend"));
+    hub.handle.stop().await;
+}
+
+/// A Claude transcript under the hub's projects folder, of a session in `proj`.
+fn transcript(hub: &Hub, id: &str) {
+    let folder = hub._dir.path().join("projects/-proj");
+    std::fs::create_dir_all(&folder).unwrap();
+    let cwd = format!("{}/proj", hub.root);
+    let line = json!({
+        "type": "user", "uuid": "c1", "cwd": cwd, "timestamp": "2026-01-01T00:00:00Z",
+        "message": {"role": "user", "content": "from claude"}
+    });
+    std::fs::write(folder.join(format!("{id}.jsonl")), format!("{line}\n")).unwrap();
+}
+
+async fn roots(client: &mut Client) -> StartOptions {
+    client.send(&ClientMsg::Roots).await;
+    client
+        .wait(|m| match m {
+            ServerMsg::Roots(options) => Some(options.clone()),
+            _ => None,
+        })
+        .await
+}
+
+async fn history(client: &mut Client, session: &str) -> HistoryPage {
+    client
+        .send(&ClientMsg::History {
+            session_id: session.into(),
+            agent_id: None,
+            before: None,
+            limit: None,
+        })
+        .await;
+    client
+        .wait(|m| match m {
+            ServerMsg::History(page) if page.session_id == session => Some(page.clone()),
+            _ => None,
+        })
+        .await
+}
+
+#[tokio::test]
+async fn roots_offer_every_backend() {
+    let hub = hub().await;
+    let mut client = Client::new(&hub).await;
+    let options = roots(&mut client).await;
+    assert_eq!(options.models, ["opus", "sonnet", "haiku"]);
+    let offered: Vec<_> = options
+        .backends
+        .iter()
+        .map(|b| (b.id.as_str(), b.name.as_str(), b.agents))
+        .collect();
+    assert_eq!(
+        offered,
+        [("claude", "Claude", true), ("fake", "Fake", false)]
+    );
+    assert_eq!(options.backends[0].models, options.models);
+    assert_eq!(options.backends[1].models, ["f1", "f2"]);
+    assert_eq!(options.backends[1].default_model.as_deref(), Some("f1"));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_hub_with_claude_alone_sends_the_roots_it_did() {
+    let hub = hub_with(false).await;
+    let mut client = Client::new(&hub).await;
+    let options = roots(&mut client).await;
+    assert_eq!(
+        serde_json::to_value(&options).unwrap(),
+        json!({"roots": [hub.root], "models": ["opus", "sonnet", "haiku"], "default_model": null})
+    );
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn projects_and_history_go_over_both_backends() {
+    let hub = hub().await;
+    transcript(&hub, "theirs");
+    *hub.script.past.lock().unwrap() = vec![Past {
+        session_id: "ours".into(),
+        cwd: format!("{}/proj", hub.root),
+        title: "from the fake".into(),
+        last_ms: 1,
+    }];
+    *hub.script.history.lock().unwrap() = vec![row("f1", "user")];
+    let mut client = Client::new(&hub).await;
+
+    client.send(&ClientMsg::Projects).await;
+    let list = client
+        .wait(|m| match m {
+            ServerMsg::Projects(list) => Some(list.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(list.projects.len(), 1);
+    assert_eq!(list.projects[0].sessions, 2);
+
+    client
+        .send(&ClientMsg::ProjectSessions {
+            root: hub.root.clone(),
+            path: "proj".into(),
+        })
+        .await;
+    let sessions = client
+        .wait(|m| match m {
+            ServerMsg::ProjectSessions(list) => Some(list.sessions.clone()),
+            _ => None,
+        })
+        .await;
+    let listed: Vec<_> = sessions
+        .iter()
+        .map(|s| (s.session_id.as_str(), s.backend.as_deref()))
+        .collect();
+    assert_eq!(listed, [("theirs", None), ("ours", Some("fake"))]);
+
+    let uuids = |page: HistoryPage| page.rows.into_iter().map(|r| r.uuid).collect::<Vec<_>>();
+    // Claude's first, then the next while it doesn't know the session.
+    assert_eq!(uuids(history(&mut client, "theirs").await), ["c1"]);
+    assert_eq!(uuids(history(&mut client, "ours").await), ["f1"]);
+    let none = history(&mut client, "nowhere").await;
+    assert_eq!(none.reason.as_deref(), Some("unknown_session"));
     hub.handle.stop().await;
 }

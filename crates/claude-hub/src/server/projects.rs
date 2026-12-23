@@ -6,12 +6,13 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
+use futures_util::future::join_all;
 use serde_json::Value;
 
 use super::Shared;
-use super::backend::Past;
+use super::backend::{Past, claude};
 use super::start::StartConfig;
 use crate::history;
 use crate::protocol::{KnownProject, PastSession, ProjectList, ProjectSessions};
@@ -20,6 +21,8 @@ use crate::protocol::{KnownProject, PastSession, ProjectList, ProjectSessions};
 const HEAD_CAP: u64 = 1 << 20;
 /// Longest title taken from a first prompt, in characters.
 const TITLE_MAX: usize = 120;
+/// How long a backend has to list its past sessions.
+const PAST_WAIT: Duration = Duration::from_secs(10);
 /// Past sessions in one reply.
 const SESSIONS_MAX: usize = 50;
 
@@ -216,16 +219,21 @@ fn board(sh: &Shared) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Every backend's past sessions.
-async fn past(sh: &Shared) -> Vec<Past> {
-    let mut all = Vec::new();
-    for backend in &sh.backends {
-        match backend.past().await {
-            Ok(past) => all.extend(past),
-            Err(e) => eprintln!("can't list {}'s past sessions: {e}", backend.name()),
+/// Every backend's past sessions, with the backend each is of.
+async fn past(sh: &Shared) -> Vec<(&'static str, Past)> {
+    let asked = sh.backends.iter().map(|backend| async move {
+        let past = tokio::time::timeout(PAST_WAIT, backend.past())
+            .await
+            .unwrap_or_else(|_| Err("no answer".to_string()));
+        match past {
+            Ok(past) => past.into_iter().map(|p| (backend.id(), p)).collect(),
+            Err(e) => {
+                eprintln!("can't list {}'s past sessions: {e}", backend.name());
+                Vec::new()
+            }
         }
-    }
-    all
+    });
+    join_all(asked).await.concat()
 }
 
 /// Answers `ClientMsg::Projects`; `None` when the grouping died.
@@ -243,7 +251,7 @@ pub(super) async fn list(sh: Arc<Shared>) -> Option<ProjectList> {
 }
 
 /// Runs on a blocking thread: the past sessions by the folder under a root they ran in.
-fn group(sh: &Shared, found: Vec<Past>) -> ProjectList {
+fn group(sh: &Shared, found: Vec<(&'static str, Past)>) -> ProjectList {
     let cfg = &sh.start;
     let roots = canonical_roots(cfg);
     let mut places: HashMap<String, Option<Place>> = HashMap::new();
@@ -254,7 +262,7 @@ fn group(sh: &Shared, found: Vec<Past>) -> ProjectList {
             .clone()
     };
     let mut groups: HashMap<Place, KnownProject> = HashMap::new();
-    for f in found {
+    for (_, f) in found {
         let Some(at) = place_of(&f.cwd) else { continue };
         let entry = groups.entry(at.clone()).or_insert_with(|| {
             let name =
@@ -327,17 +335,17 @@ pub(super) async fn sessions(
 fn in_folder(
     sh: &Shared,
     folder: &Path,
-    mut here: Vec<Past>,
+    mut here: Vec<(&'static str, Past)>,
     mut out: ProjectSessions,
 ) -> ProjectSessions {
     let live: HashSet<String> = board(sh).into_iter().map(|(id, _)| id).collect();
     let mut canonical: HashMap<String, bool> = HashMap::new();
-    here.retain(|f| {
+    here.retain(|(_, f)| {
         *canonical
             .entry(f.cwd.clone())
             .or_insert_with(|| Path::new(&f.cwd).canonicalize().is_ok_and(|c| c == folder))
     });
-    here.sort_by(|a, b| {
+    here.sort_by(|(_, a), (_, b)| {
         b.last_ms
             .cmp(&a.last_ms)
             .then_with(|| a.session_id.cmp(&b.session_id))
@@ -345,8 +353,8 @@ fn in_folder(
     out.sessions = here
         .into_iter()
         .take(SESSIONS_MAX)
-        .map(|f| PastSession {
-            backend: None,
+        .map(|(backend, f)| PastSession {
+            backend: (backend != claude::ID).then(|| backend.to_string()),
             live: live.contains(&f.session_id),
             session_id: f.session_id,
             title: f.title,

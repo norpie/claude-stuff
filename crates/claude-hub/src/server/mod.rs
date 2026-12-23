@@ -245,6 +245,19 @@ impl Shared {
         self.backends.iter().find(|b| b.id() == id)
     }
 
+    /// The backends to ask about a session: its own when it is on the board, else all of them,
+    /// Claude first, the next while the answer is `unknown_session`.
+    fn readers(&self, session_id: &str) -> Vec<Arc<dyn Backend>> {
+        let own = self
+            .state()
+            .session_info(session_id)
+            .map(|i| i.backend.clone());
+        match own {
+            Some(id) => self.backend(&id).into_iter().cloned().collect(),
+            None => self.backends.clone(),
+        }
+    }
+
     fn starts(&self) -> MutexGuard<'_, Starts> {
         self.starts.lock().unwrap_or_else(PoisonError::into_inner)
     }

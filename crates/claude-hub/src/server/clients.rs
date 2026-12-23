@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, broadcast, mpsc, watch};
@@ -17,21 +18,23 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
-use super::backend::claude;
+use super::backend::{Choices, claude};
 use super::devices::Refusal;
 use super::git::{self, GitError};
 use super::{Shared, images, now_ms, projects, queue_files, short, start};
 use crate::history::{self, Page};
 use crate::protocol::{
-    Action, ClientMsg, CommandInfo, CommandStatus, GitCommitInfo, GitDiffRef, GitDiffText,
-    GitLogPage, GitStatusInfo, HistoryPage, ImageData, QueueAnswer, QueueKind, QueueList,
-    QueueMark, Resume, ServerMsg, SlashCommandList,
+    Action, BackendOptions, ClientMsg, CommandInfo, CommandStatus, GitCommitInfo, GitDiffRef,
+    GitDiffText, GitLogPage, GitStatusInfo, HistoryPage, ImageData, QueueAnswer, QueueKind,
+    QueueList, QueueMark, Resume, ServerMsg, SlashCommandList, StartOptions,
 };
 use crate::state::Numbered;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// History pages and folder reads one connection may have running at once; more wait their turn.
 const HISTORY_READS: usize = 2;
+/// How long a backend has to say which models it takes.
+const CHOICES_WAIT: Duration = Duration::from_secs(5);
 
 type Ws = WebSocketStream<TlsStream<TcpStream>>;
 
@@ -426,7 +429,16 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
             later.blocking(sh, move |sh| git_diff(sh, req));
             None
         }
-        Ok(ClientMsg::Roots) => Some(ServerMsg::Roots(sh.start.options())),
+        Ok(ClientMsg::Roots) if sh.backends.len() == 1 => {
+            Some(ServerMsg::Roots(sh.start.options()))
+        }
+        Ok(ClientMsg::Roots) => {
+            later.run(
+                sh,
+                |sh| async move { Some(ServerMsg::Roots(roots(&sh).await)) },
+            );
+            None
+        }
         Ok(ClientMsg::Folder { root, path }) => {
             later.blocking(sh, move |sh| {
                 ServerMsg::Folder(start::listing(&sh.start, root, path))
@@ -512,10 +524,13 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
         Ok(ClientMsg::ToolImage(tool)) => {
             later.run(sh, |sh| async move {
                 let began = std::time::Instant::now();
-                let found = match sh.backend(claude::ID) {
-                    Some(backend) => backend.tool_image(&tool).await,
-                    None => Err("unknown_session"),
-                };
+                let mut found = Err("unknown_session");
+                for backend in sh.readers(&tool.session_id) {
+                    found = backend.tool_image(&tool).await;
+                    if !matches!(found, Err("unknown_session")) {
+                        break;
+                    }
+                }
                 let took = began.elapsed().as_millis();
                 let what = format!(
                     "tool image {}{} {}[{}]",
@@ -812,14 +827,15 @@ async fn history_page(
         (l as usize).clamp(1, history::MAX_LIMIT)
     });
     let began = std::time::Instant::now();
-    let read = match sh.backend(claude::ID) {
-        Some(backend) => {
-            backend
-                .history(&session_id, agent_id.as_deref(), before.as_deref(), limit)
-                .await
+    let mut read = Err("unknown_session");
+    for backend in sh.readers(&session_id) {
+        read = backend
+            .history(&session_id, agent_id.as_deref(), before.as_deref(), limit)
+            .await;
+        if !matches!(read, Err("unknown_session")) {
+            break;
         }
-        None => Err("unknown_session"),
-    };
+    }
     let took = began.elapsed().as_millis();
     let what = format!(
         "history {}{} before {}",
@@ -858,6 +874,32 @@ async fn history_page(
             }
         }
     }
+}
+
+/// The start options with what every backend offers; one that doesn't answer has no models.
+async fn roots(sh: &Shared) -> StartOptions {
+    let asked = sh.backends.iter().map(|backend| async move {
+        let choices = tokio::time::timeout(CHOICES_WAIT, backend.choices())
+            .await
+            .unwrap_or_else(|_| Err("no answer".to_string()));
+        let choices = choices.unwrap_or_else(|e| {
+            eprintln!("can't list {}'s models: {e}", backend.name());
+            Choices {
+                models: Vec::new(),
+                default_model: None,
+            }
+        });
+        BackendOptions {
+            id: backend.id().to_string(),
+            name: backend.name().to_string(),
+            models: choices.models,
+            default_model: choices.default_model,
+            agents: backend.id() == claude::ID,
+        }
+    });
+    let mut options = sh.start.options();
+    options.backends = join_all(asked).await;
+    options
 }
 
 /// Runs on a blocking thread: reads git in the folder a session or one of its agents works in. The
