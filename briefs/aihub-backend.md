@@ -10,8 +10,8 @@ little-coder adapter there; tell the lead before the protocol move lands so that
 
 ## Where it stands
 
-Started 04:39. Steps 1 to 4 (the protocol crate, the trait with Claude, the driver for held sessions, Codex) are done and
-reviewed; a coder is on step 5, the TUI (05:28).
+Started 04:39. Steps 1 to 5 (the protocol crate, the trait with Claude, the driver for held sessions, Codex, the TUI) are done
+and reviewed; a coder is on step 6, the app (05:45).
 
 From the lead (04:50): the nix files in step 4 are approved, and Codex stays opt-in (`codex = "<program>"`). `agent-pi`
 landed at 3355ef7; this branch is rebased on it, and `agent-pi` depends on `hub-protocol` now (lint and its 37 tests pass). Its findings are in
@@ -257,6 +257,10 @@ The shape, corrected from the paper (`briefs/done/aihub-codex.md`) where the cod
      `tool_images`.
    - The new reasons in words; `unsupported` doesn't blame the mod's age for another backend.
    Check: `cargo nextest run -p claude-transcript -p claude-tui`, lint.
+   Built (d580799, 88353f1), reviewed: 815 tests of `claude-transcript`, `claude-tui` and `claude-app` pass (the coder's run). What the app
+   needs too is in `claude-transcript/src/backends.rs`. A session's own limits stand where the plan share goes, in its head.
+   Open, not diagnosed: a test that opened a second screen in one process lost the start form's focus in about 1 of 9 runs (focused
+   on mount, then none). The tests open one screen each. Look for it by hand in the live run.
 
 6. **App.** Files: `crates/claude-app/src/`, `ui/`, `tests/`; `docs/code.md` for steps 2 to 6. The same as 5: backend chips
    in the start card and the project page, the backend in the transcript's header and on past sessions, the limits in the
