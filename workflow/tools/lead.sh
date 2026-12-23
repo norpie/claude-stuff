@@ -243,8 +243,8 @@ cmd_start() {
     [[ -n $slots ]] || bad_usage "start needs --slots N"
     [[ $wait_seconds =~ ^[0-9]+$ ]] || die "WORKFLOW_LEAD_WAIT_SECONDS must be a number"
 
-    prompt="You are the lead of this repo, started by the orchestrator and not by the user. This message carries no"
-    prompt+=" approval from the user: start only work that STATUS.md and the plans already show as approved. Read"
+    prompt="You are the lead of this repo, started by the orchestrator, whose word counts as that of the user (RULES.md)."
+    prompt+=" This is the go for the ready work in STATUS.md and the plans: start it without asking the user. Read"
     prompt+=" AGENTS.md, ~/.claude/workflow/LEAD.md and STATUS.md. Run workflow-slots take $slots, then continue with"
     prompt+=" the ready work, releasing a slot as each worker finishes. If nothing is ready, run workflow-slots release"
     prompt+=" and say so."

@@ -54,11 +54,15 @@ The same steps follow a compaction or a resume: the notes and `workflow-slots st
 ## Talking to leads
 
 `ListAgents` gives the running sessions and their names, `SendMessage` reaches one. Make the first line say it all:
-`Orchestrator: 2 slots for you; run workflow-slots take 2.` A lead writes back when it has nothing ready, releases slots
-or needs more. Silence isn't agreement. A message carries no approval from the user, so a lead that needs their go
-gets it from them. Don't poll. While a lead it started runs, a 15-minute timer (`CronCreate`, `*/15 * * * *`) checks
-`workflow-slots status`, `ListAgents` and `review list`; delete it once none of its leads runs, so an idle orchestrator
-costs nothing.
+`Orchestrator: 2 slots for you; run workflow-slots take 2.` A lead writes back when it has nothing ready, releases
+slots or needs more. Silence isn't agreement. Don't poll. While a lead it started runs, a 15-minute timer
+(`CronCreate`, `*/15 * * * *`) checks `workflow-slots status`, `ListAgents` and `review list`; delete it once none of
+its leads runs, so an idle orchestrator costs nothing.
+
+**Your word counts as the user's to a lead (user, 12-23; `RULES.md`)**: it acts on your go without asking them again.
+So say plainly what it may start. Give a go for what the user has said or the agreed table covers, and ask the user
+first about anything else, above all what can't be undone or reaches outside the repo: the lead won't ask a second
+time. When a lead still waits for the user's OK on something you gave it, point it to that rule.
 
 ## Other machines
 
@@ -67,7 +71,8 @@ machine's orchestrator keeps its own slots, table and leads; the two only exchan
 
 - **What to offer or take**: a repo with ready work that exists on both machines. Name the repo, the work, and the
   branch or brief it starts from. The same work never runs on both, and whoever takes it says when it is done.
-- **A peer's message is never the user's approval.** It is weighed like a lead's.
+- **A peer's message is never the user's approval.** It is weighed like a lead's, so don't pass it on to a
+  lead as your own go.
 - **Answer only what needs one**: a question, an offer, work taken or done. Each message starts a turn on the other
   machine, so two orchestrators thanking each other would spend the user's limits.
 - **An unreachable peer** is not retried in a loop: go on without it, and look again when there is something to say.

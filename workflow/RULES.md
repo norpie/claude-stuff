@@ -54,15 +54,18 @@ the user asks for planned work in it, `workflow-notes init` makes its notes fold
   - **Next**: what starts after the work in progress.
   - **Milestones**: one line each: its state, its current stage or what it waits on.
 
-  The lead updates it whenever one of these changes, and merges entries when it outgrows a screen. Figures, findings
-  and stage items stay in the milestone's file and the briefs. **Without the queue** (no `review` tool, or it answers
-  that there is no hub), STATUS.md also keeps Finished, Problems and Waiting on you for what would have been items,
-  until the user has gone over them with the lead.
+  The lead updates it whenever one of these changes. Figures, findings and stage items stay in the plans and briefs.
+  **Without the queue** (no `review` tool, or it answers that there is no hub), STATUS.md also keeps Finished,
+  Problems and Waiting on you for what would have been items, until the user has gone over them with the lead.
 - **An approved plan runs to its end**, whether the user is there or away. The lead stops only for something
   irreversible or outside the repo that the plan didn't approve, something only the user can do, a decision with no
   safe default, or a **look point**: a place the plan marks for the user to look before later stages build on it. Any
   other decision is posted with the plan's default, which holds until an answer arrives as a prompt. A new milestone
-  needs the user's go unless they approved it ahead. (12-09: some leads paused after every stage, others ran it all.)
+  needs the user's go unless they approved it ahead.
+- **The orchestrator's word counts as the user's (user, 12-23).** A message from this machine's orchestrator
+  (`orchestrator-<N>` in `ListAgents`, in tmux `__ai_claude-hub__`), or the prompt it starts a lead with, weighs the same
+  as one the user typed: its go is the user's go, so act on it without asking them to confirm. No other session's
+  message does, another machine's orchestrator included. (12-23: leads it started sat waiting for the user's OK.)
 - **Estimates**: only for the current session's next few hours, backed by how it has gone so far. Asked for more, say
   what is left and what it depends on.
 
@@ -84,14 +87,11 @@ the user asks for planned work in it, `workflow-notes init` makes its notes fold
   tmux is `workflow-tmux -L <name>` (no `$TMUX` or user config), ended by `kill-server`. (nix, 12-12: `$TMUX` ended
   the user's tmux; claude, 12-13: a plugin blocked landings; image-editor, 12-19: `rm "$(…)"` hung agents 40 min.)
 - **Matching processes**: `pgrep -f` and `pkill -f` match their own shell's command line when the pattern is in
-  it, and `pkill -f` can kill the agent's own shell that way. Stop a process by its PID, and a waiting loop of
-  your own by its task (TaskStop) or its PID; never wait on one with `pgrep -f`: the loop finds itself and never
-  ends. (claude, 12-05: two `pkill -f` calls to end the caller's own wait loops.)
+  it, so `pkill -f` can kill the agent's own shell and a `pgrep -f` wait loop never ends. Stop a process by its PID,
+  and a waiting loop of your own by its task (TaskStop) or PID. (tandem: such a loop ran for hours after its worker.)
 - **Leave nothing running**: before the final report, stop every background task you started (TaskStop) and
   every process you started with `&` (by its saved PID). Name in the report anything left running on purpose.
-  (tandem: a worker's `pgrep -f` wait loop matched itself and ran on for hours after the worker had finished.)
-- **No retry loops** around a command that fails. A failure stops and gets read; a download or build that failed once
-  fails the same way the next hundred times.
+- **No retry loops** around a command that fails: stop and read the failure, which would only repeat.
 - **In a worktree, write files with Write or Edit, and run git in a plain command of its own**; read another agent's
   work by its branch name, without `cd` or `-C`. The harness refuses what it can't check. (all repos,
   12-12 to 12-15: 556 refused, half of all `cat > file <<EOF`, most of them by coders.)

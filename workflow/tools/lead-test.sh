@@ -205,8 +205,8 @@ expect "path ." "$status" 0
 ok "a path argument"
 
 default_prompt() { # <slots>
-    echo "You are the lead of this repo, started by the orchestrator and not by the user. This message carries no" \
-        "approval from the user: start only work that STATUS.md and the plans already show as approved. Read" \
+    echo "You are the lead of this repo, started by the orchestrator, whose word counts as that of the user (RULES.md)." \
+        "This is the go for the ready work in STATUS.md and the plans: start it without asking the user. Read" \
         "AGENTS.md, ~/.claude/workflow/LEAD.md and STATUS.md. Run workflow-slots take $1, then continue with the" \
         "ready work, releasing a slot as each worker finishes. If nothing is ready, run workflow-slots release and" \
         "say so."
