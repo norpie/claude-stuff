@@ -23,3 +23,6 @@ PLAN.md's `commands`: the user works from the clients and opens tmux only for wh
 ## Log
 
 - 2026-12-23 03:40 Started on the user's go; stages 1 and 2 briefed (`briefs/commands.md`).
+- 2026-12-23 04:36 Stages 1 and 2 built and run live, the app on the Note20 (`briefs/commands.md`): the built-ins
+  sorted, 12 more allowed and 4 of them only with an argument, refusals in words, the model and effort shown and
+  switched for one session from both clients. Waits on landing and the user's deploy.

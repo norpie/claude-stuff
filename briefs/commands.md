@@ -8,9 +8,11 @@ login path and the test hubs' timeouts, and tell the lead if you must touch them
 
 ## Where it stands
 
-Steps 1 to 3 (hub, mod, app) are built, and the hub and mod pass the live run ("The live run"). The TUI (step 4) is
-being built; the app still has to be looked at on the Note20. The session's model and effort are switched for that
-session alone, by the hub driving Claude Code's own picker with `s` ("use this session only"); no mod call does it.
+**Done** (04:36): all five steps built, reviewed and run live, the app on the Note20 included ("The live run"). To use it
+the hub, the hub plugin (0.17.0), the TUI and the app have to be deployed. The session's model and effort are switched
+for that session alone, by the hub driving Claude Code's own picker with `s` ("use this session only"); no mod call does
+it. So a switch needs the session in tmux, and a Claude Code update that redraws the picker can break it (it then ends
+in a refusal, or waits with the picker open if the hub can't read it at all).
 
 ## What has to exist
 
@@ -251,7 +253,7 @@ binary, not run, because it signs in or out, spends money, posts something or st
   queue before it ran", and later ones throw "the session was stopped and nobody has sent input since" until a prompt
   is typed. Both reach the client as the refusal's reason.
 
-### The live run (04:13 to 04:26)
+### The live run (04:13 to 04:36)
 
 The sandbox above with the debug hub of this branch, sonnet and haiku, commands sent by `claude-hub watch`. The scratch
 `settings.json` had the same checksum after every run.
@@ -267,3 +269,21 @@ The sandbox above with the debug hub of this branch, sonnet and haiku, commands 
   (now unknown until the next turn ends); in a low pane the picker's first row pushes the footer off, the hub no longer saw
   the picker and left it open, blocking the session (now known by the `▔` rule above the title too, and the hub closes the
   picker after three failed drives).
+- **The app** (Note20, `R5CN807MWEY`, by `adb reverse` to the temp hub): the header's button, the panel, a model with an
+  effort, back closing the panel, `/model` in the composer opening it, the line about a running turn, `/theme` answered
+  "this command only works in the terminal". Two faults fixed: the button's text was cut off, and an effort picked along
+  with a new model was dropped when it equalled the old model's. Settings only read: `screen_off_timeout` 600000,
+  `zen_mode` 1. The hub was removed in the app and the `adb reverse` taken away; the phone keeps this branch's APK.
+- **The TUI**: the run line, `m` with its two steps, a switch, the line about a running turn, Esc.
+- A switch made in the terminal (`s` in the picker) showed in both clients, without an effort until the next turn.
+
+### Left open
+
+- `/model` and `/effort` aren't in the clients' `/` menus, though typing them opens the picker.
+- An `/effort` typed in the terminal shows only after the next turn. An effort-only switch the user escapes in the
+  terminal reads `done`; the effort shown stays right.
+- After `/branch` in the terminal the hub keeps the old session as live in the same pane (seen in the sort, not new).
+- Step 1's first `workflow-land --check` (04:00) failed on `claude-notify::origin
+  outside_any_repo_it_is_the_directory_itself`, and a rerun on that, two `claude-usage::jsonl` project tests and
+  `claude-tui::usage the_screen_shows_the_pace_card...`; the same commit passed at 04:07. The paths suggest `/tmp` was
+  taken for a git repo for a while. Not looked into.
