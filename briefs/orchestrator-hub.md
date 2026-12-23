@@ -7,7 +7,8 @@ Role: worker. Branch: `worktree-orchestrator-hub` from `main`. Files it may touc
 
 ## Where it stands
 
-Not started.
+The spec is under Steps; a coder builds step 1. The lead agreed (12-23) to one line,
+`role: None,`, in four test fixtures of `claude-tui` and `claude-app`, and nothing else there.
 
 ## What the user wants (12-23)
 
@@ -45,4 +46,72 @@ Read `plans/orchestrator.md` (decisions and stages 6-8), `workflow/ORCHESTRATOR.
 
 Commit, run `workflow-land --check`, then report: the protocol you chose, for the stage 7 worker.
 
+## Steps
+
+**1. Protocol, the mark, `watch`.** Files: `crates/hub-protocol/src/lib.rs`, `crates/claude-hub/src/state.rs`,
+`src/server/start.rs`, `src/server/clients.rs`, `src/server/mod.rs`, `src/watch.rs`; and one line
+`role: None,` in the `SessionInfo` fixtures of `crates/claude-tui/src/{board,sessions,notices}.rs` and
+`crates/claude-app/src/board.rs` (nothing else there).
+
+- `enum SessionRole { Orchestrator, #[serde(other)] Other }`, snake_case, `Copy` (`Role` is taken by rows).
+  `SessionInfo.role: Option<SessionRole>`, `#[serde(default, skip_serializing_if = "Option::is_none")]`.
+- `ClientMsg::StartOrchestrator { start_id: String }`, answered with `ServerMsg::Start`. Doc: only for a hub with
+  feature `orchestrator`; an older one ignores it. Add it to the two exhaustive matches in `clients.rs` (login refusal
+  and `resume`). Until step 2 its handler may answer `failed`/`off`.
+- `StartInfo.reason` doc gains `running`: an orchestrator runs already, and `session_id` is that session's.
+- `StartConfig.orchestrator_dir: Option<PathBuf>`, default `None`. `State::set_orchestrator_dir`, called in `serve_with`
+  beside `set_session_models`.
+- `State::hello` sets `info.role` after `cwd`, `agent_type` and `backend` are merged: `Orchestrator` when the backend is
+  `claude`, `agent_type` is `orchestrator` and `cwd` is the directory or inside it. Compare as given first, then both
+  canonicalized; look at the disk only when the agent type matches. Otherwise `None`.
+- Feature `orchestrator` in `HubInfo.features` when `orchestrator_dir` is set and `roots` isn't empty.
+- `watch`: verb `orchestrator` (no arguments) sends `StartOrchestrator`; `session_summary` says `orchestrator` for a
+  marked session.
+- Tests: protocol (a `SessionInfo` without `role` parses to `None` and `None` isn't written; an unknown role parses to
+  `Other`; a struct lacking the field, as an old client has, reads a marked one; the message's JSON). State (marked in the
+  directory, in a subfolder and through a symlink; not with another agent, another directory, another backend or no
+  directory set). Watch (the verb, the summary).
+
+Check: the lint command and `cargo nextest run -p hub-protocol -p claude-hub`.
+
+**2. The start.** Files: `crates/claude-hub/src/server/{start,clients,config,mod,locks}.rs`,
+`server/backend/{mod,claude}.rs`, `src/main.rs`, `tests/{serve,codex,little_coder}.rs`, `nix/home-manager-hub.nix`,
+`nix/module-checks.nix`.
+
+- Config key `orchestrator_dir` (absolute or `~/`, default `~/.claude/orchestrator` under `home`; no home and no key:
+  `None`). Nix option `orchestratorDir` (null: the default), in the module check's full case.
+- `StartConfig.sessions_dir: Option<PathBuf>` (default `None`), set in `main.rs` from `locks::default_sessions_dir()`.
+- `start::request` serves both messages (the same `start_id` handling); the orchestrator's `StartInfo` has `root` = the
+  directory, empty `path`, `agent` = `orchestrator`, no model.
+- Its run: `off` when there are no roots or no directory. Then, holding an async mutex in `Shared` until the launch has
+  ended (ready or failed): look for a running one; if found, fail with `running` and set `session_id` to its id. Else
+  create the directory (`ensure_private_dir` only when it is missing: an existing one keeps its mode) and launch Claude
+  with folder = root = the canonical directory. A second request thus stays `starting` until the first has settled, then
+  gets `running`, or starts one itself if the first failed.
+- "Running": a session on the board with the role, connected and not ended; else a live process in `sessions_dir`
+  (`<pid>.json`: `sessionId`, `procStart` equal to `locks::start_ticks(pid)`) whose `/proc/<pid>/cmdline` has
+  `--agent orchestrator` or `--agent=orchestrator`, whose `cwd` is in the directory (the same comparison as the mark),
+  and whose session the board doesn't show as ended. The second part covers a hub that has just restarted (a mod may
+  take up to a minute to say hello again), a session that lost its connection, and one that came up after `no_hello`.
+- `Launch.agent_model: bool`: no `--model` at all, so the hub's `default_model` doesn't replace the agent's own model.
+  `true` only for the orchestrator.
+- Tests in `serve.rs` with the fake tmux: the tmux line and directory (created, no `--model` though a default is set),
+  the hello marking the session and the start `ready`; a second refused with the id; two at once give one tmux window
+  and one session; after its end another may start; a hub restarted on the same state directory marks the session again
+  at its hello, and a live process alone (a child with the right arguments and a `sessions_dir` file) is refused before
+  any hello; `off` without roots, and the feature then absent. Config: the key and its default.
+
+Check: the lint command, `cargo nextest run --workspace`, `workflow-land --check`.
+
+**3. Live run** as "What to build" 4 says.
+
+Steps 1 and 2 go to a `coder`, as they are code to a written spec; step 3 stays with the worker, being a run.
+
 ## Findings
+
+- **Protocol: a message of its own.** An old hub ignores a message it doesn't know (`clients.rs` `handle`), whereas it
+  would read a `Start` with an unknown marker as an ordinary start. A client also never needs to name the directory.
+- **Recognised by folder and agent type, not by a recorded id.** Both are in every hello, so the mark survives a hub
+  restart and a `/clear` (which changes the id), and a session started by hand gets it too.
+- `SessionInfo` is built field by field in test fixtures of `claude-tui` and `claude-app`, so a new field needs a line
+  there. The lead agreed to those four lines.
