@@ -8,7 +8,7 @@ Not `workflow/RULES.md` or `workflow/LEAD.md`: the lead edits those after.
 
 ## Where it stands
 
-Spec written (Steps, below); a coder builds step 1, the worker does steps 2 to 4.
+Steps 1 to 4 are done; Findings has what was checked and what wasn't. The user has yet to agree the draft table.
 
 ## What has to exist
 
@@ -49,7 +49,8 @@ what the table says, from the data directory alone. Check that yourself with a `
      place the path is written; `workflow-projects --dir` prints it.
    - With no argument it lists every repo using the workflow: a directory under `${WORKFLOW_REPOS_DIR:-$HOME/repos}`
      with a `STATUS.md` and an `AGENTS.md` that contains `workflow/RULES.md`, or with a `STATUS.md` and a note in
-     `projects/` (keyboard has no import line). `find -maxdepth 4`, not following symlinks, pruning hidden
+     `projects/` (keyboard has no import line). It must also have a `.git` entry (directory or file), which leaves out
+     the templates in `claude/workflow`. `find -maxdepth 4`, not following symlinks, pruning hidden
      directories, `node_modules` and `target`.
    - One line per repo, sorted by path: `<state>  <repo path>  status <local YYYY-MM-DD HH:MM>  read <same, or never>`.
      The state is `new` (no `projects/<basename>.md`), `changed` (`STATUS.md` modified at or after the note's
@@ -72,3 +73,26 @@ what the table says, from the data directory alone. Check that yourself with a `
 Who builds: step 1 is a script with a test, so a `coder` builds it; steps 2 to 4 are notes and stay with the worker.
 
 ## Findings
+
+- **The data directory** has 23 notes (12 personal repos, 11 work repos) and a draft `table.md`. Its content stays out of
+  this file, since this repo is public. `keyboard` doesn't import the shared rules, so `workflow-projects` lists it only because
+  it has a note.
+- **What the draft rests on**: which repos have work approved without a look point, what is broken or stalled now, and how
+  many stages each plan says can run at once. No repo was read deeper than `STATUS.md` and the running section of its
+  plan. `STATUS.md` rarely says how many workers fit; the plans of coexist, constellation, hearth and media do, and
+  their notes carry it under Limits.
+- **`more_agents_fit` is null unless the daemon's answer is `spend`**, so decision 5's cap can't come from it on a
+  normal day. The rules use the cap in `slots.toml` (8 while the file is missing) and treat `more_agents_fit` as a
+  second limit during `spend`.
+- **A lead has to run `workflow-slots take` itself**: the holder is the calling session, so the orchestrator can only
+  tell it a number.
+- **An orchestrator's message is no approval by the user**, so the rules ask for the user's go per repo before a lead is
+  started, and the user opens the session until stage 4.
+- **The check** (a `reader` given only `ORCHESTRATOR.md` and the data directory): it named each project's ready work and
+  the table's order and shares, refused to act on the draft, and split three free slots by the table. It found four
+  unclear points, fixed after it: whether an agreed table is also a go, work that has a start time, two rows that differed
+  from their notes, and the wording on the work repos. It was not run again after those fixes.
+- **Not tried**: `claude --agent orchestrator` as a live session, and a real slot handed to a real lead.
+- **`land-test.sh` failed once** in four package builds, in code this branch doesn't touch: `the last line isn't a verdict
+  matching 'NOT LANDED one \(exit 143\): stopped.*'`, with `workflow-land: line 1: 10055 Killed sleep "$poll"` printed
+  after it. Another session's load run was on around then. The cause wasn't looked at.

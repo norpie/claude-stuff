@@ -64,3 +64,6 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
 - 2026-12-22 14:17 Landed (763a2e5). Open: `--wait` favours a holder that releases and retakes; reading the cap from the daemon needs a `claude-usage advice --json`.
 - 2026-12-23 03:11 Stage 2 changed on the user's word: the ready signal is each repo's `STATUS.md`, and the
   table and project notes live in the orchestrator's own data directory. Stages 3-5 agreed as written.
+- 2026-12-23 03:41 Stages 2 and 3 built on `worktree-orchestrator-table`: the data directory (23 notes, a draft table for
+  the user to agree), `workflow-projects` (which notes are out of date), `workflow/ORCHESTRATOR.md` and the agent
+  (`briefs/orchestrator-table.md`). Not yet run as a live session.
