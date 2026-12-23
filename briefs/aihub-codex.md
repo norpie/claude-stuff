@@ -7,8 +7,9 @@ the `commands` worker is changing it; read it only.
 
 ## Where it stands
 
-Codex's `app-server` is recorded in two short real sessions (Findings) and the trait is written on paper. Step 1
-(the conversion) is built; step 2 (the connection and session) is with the coder. Steps 3 and 4 follow.
+Codex's `app-server` is recorded in two short real sessions (Findings) and the trait is written on paper. Steps 1
+(the conversion) and 2 (the connection and session) are built; the example of step 3 is with the coder, then the
+worker runs it once for real and does step 4.
 
 ## What has to exist
 
@@ -256,7 +257,13 @@ they name the root.
 
    Check: as step 1.
 
-3. **A real session.** Files: `Cargo.toml`, `examples/session.rs`, the root `Cargo.lock`. `session <dir>
+   Done: 9f15076, 24 tests, reviewed. `history` leaves `agent_id` empty on a subagent's rows too; the hub's backend
+   fills it in, since it knows whose thread it asked for.
+
+3. **A real session.** Files: `Cargo.toml`, `examples/session.rs`, the root `Cargo.lock`; and first, in a commit of
+   its own, `src/session.rs`, `src/server.rs`, `src/wire.rs`, `tests/session.rs`: `Cancel` on a permission request
+   interrupts the turn the request came from (its `threadId` and `turnId`), which may be a subagent's, not the
+   session's own turn. Test it with a subagent's request. The example: `session <dir>
    [--model M]` starts in the directory with approvals `untrusted`, prompts a command that needs approval and
    accepts it, steers a running turn, interrupts one, sets the effort, compacts, pages the history two rows at a
    time and compares it with the live rows, reads the limits, shuts down, resumes in a new process and prompts once
