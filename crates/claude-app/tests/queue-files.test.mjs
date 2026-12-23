@@ -7,7 +7,7 @@ import vm from "node:vm";
 const source = readFileSync(new URL("../ui/queue.js", import.meta.url), "utf8");
 const part = (re) => re.exec(source)[0];
 const helpers = vm.runInNewContext(
-  `${part(/^function humanSize\(.*?^}/ms)}\n${part(/^const QUEUE_IMAGE_MAX.*$/m)}\n${part(/^function isInlineImage\(.*?^}/ms)}\n({ humanSize, isInlineImage });`,
+  `${part(/^function humanSize\(.*?^}/ms)}\n${part(/^const QUEUE_IMAGE_MAX.*$/m)}\n${part(/^function isInlineImage\(.*?^}/ms)}\n${part(/^function fileCount\(.*?^}/ms)}\n({ humanSize, isInlineImage, fileCount });`,
 );
 
 test("sizes read in B, KB and MB like the terminal's", () => {
@@ -19,4 +19,9 @@ test("only images up to 20 MB show inline", () => {
   assert.equal(helpers.isInlineImage({ media_type: "image/png", size: 18 }), true);
   assert.equal(helpers.isInlineImage({ media_type: "image/png", size: 20_000_001 }), false);
   assert.equal(helpers.isInlineImage({ media_type: "application/vnd.android.package-archive", size: 5 }), false);
+});
+
+test("a row counts its item's files", () => {
+  assert.deepEqual([{}, { files: [] }, { files: [{}] }, { files: [{}, {}, {}] }].map(helpers.fileCount),
+    [null, null, "1 file", "3 files"]);
 });

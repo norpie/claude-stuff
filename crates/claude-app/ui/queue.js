@@ -11,6 +11,13 @@ function humanSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+// `1 file`, `3 files`; null for an item with none.
+function fileCount(it) {
+  const n = (it.files || []).length;
+  if (!n) return null;
+  return n === 1 ? "1 file" : `${n} files`;
+}
+
 // Images up to this size show inline (`MAX_QUEUE_IMAGE` in src/lib.rs); the rest download.
 const QUEUE_IMAGE_MAX = 20 * 1000 * 1000;
 
@@ -67,10 +74,12 @@ const Queue = (() => {
 
   function rowBody(it) {
     const first = (it.lines || [])[0];
+    const files = fileCount(it);
     return [
       h("div", { class: "q-top" },
         h("span", { class: `q-kind k-${KINDS[it.kind] || "other"}` }, KINDS[it.kind] || "item"),
         h("span", { class: "q-project" }, it.project_name),
+        files ? h("span", { class: "q-count" }, files) : null,
         it.pending ? h("span", { class: "q-age" }, "sending…") : h("span", { class: "q-age" }, ago(it.updated_ms))),
       h("div", { class: "q-title" }, it.title),
       first ? h("div", { class: "q-first" }, first) : null,
@@ -243,6 +252,7 @@ const Queue = (() => {
     }
     load.then((url) => {
       box.replaceChildren(h("img", { src: url, alt: "" }));
+      box.classList.add("loaded");
       box.onclick = () => Viewer.open(url, { label });
     }, (e) => {
       box.classList.add("failed");

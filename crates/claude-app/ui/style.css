@@ -715,6 +715,7 @@ html.scanning .screen { display: none; }
 .q-kind.k-action { color: var(--warn); }
 .q-kind.k-done { color: var(--good); }
 .q-project { font-size: 13px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.q-count { flex: none; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .q-age { margin-left: auto; flex: none; font-size: 12px; color: var(--ink-3); }
 .q-title { margin-top: 3px; font-size: 14.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-first { font-size: 13px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -744,6 +745,8 @@ html.scanning .screen { display: none; }
 .q-file { display: flex; align-items: center; gap: 10px; }
 .q-file-image { flex-direction: column; align-items: flex-start; gap: 4px; }
 .q-thumb { width: 160px; height: 120px; display: flex; align-items: center; justify-content: center; }
+.q-thumb.loaded { width: auto; height: auto; max-width: min(100%, 280px); min-width: 48px; min-height: 48px; }
+.q-thumb.loaded img { width: auto; height: auto; max-width: 100%; max-height: 198px; object-fit: contain; }
 .q-thumb.failed { height: auto; min-height: 48px; padding: 6px 8px; }
 .q-thumb-note { font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
 .q-file-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
