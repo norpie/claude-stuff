@@ -53,6 +53,8 @@ const session = (tree) => ({
   first_seen_ms: 0, last_ms: 0, ended: false, tree,
 });
 
+// Values made in the page's context have its own Object; compare them as JSON.
+const plain = (x) => JSON.parse(JSON.stringify(x));
 const text = (node) => (typeof node === "string" ? node : node.kids.map(text).join(""));
 const all = (node, pred, out = []) => {
   if (typeof node === "string") return out;
@@ -204,6 +206,35 @@ test("Agents.order sorts by rank and keeps the order within one", () => {
   assert.deepEqual(Agents.order(list).map((a) => a.id), ["b1", "d2", "b2", "i1", "i2", "d1"]);
   assert.deepEqual(list.slice(0, 4).map((a) => Agents.rank(a)), [2, 1, 0, 0]);
   assert.equal(list[0].id, "d1", "the input is left alone");
+});
+
+const switchable = (extra = {}) => ({
+  model_label: "Opus 5.6", effort: "high",
+  controls: { models: [{ id: "claude-opus-5-6", label: "Opus 5.6" }, { id: "claude-sonnet-5", label: "Sonnet 5" }], efforts: ["low", "high"] },
+  ...extra,
+});
+
+test("the header's model line: the model alone while the effort is unknown", () => {
+  const { Agents } = load({ sessions: [] });
+  assert.equal(Agents.modelLine(switchable()), "Opus 5.6 · high");
+  assert.equal(Agents.modelLine(switchable({ effort: null })), "Opus 5.6");
+  assert.equal(Agents.modelLine({ model_label: null, effort: "high" }), "");
+});
+
+test("a switch sends only what changed", () => {
+  const { Agents } = load({ sessions: [] });
+  const change = (pick, extra) => plain(Agents.modelChange(switchable(extra), { model: null, effort: null, ...pick }));
+  assert.equal(change({}), null);
+  assert.equal(change({ model: "claude-opus-5-6", effort: "high" }), null);
+  assert.deepEqual(change({ model: "claude-sonnet-5", effort: "high" }), { type: "set_model", model: "claude-sonnet-5" });
+  assert.deepEqual(change({ effort: "low" }), { type: "set_model", effort: "low" });
+  assert.deepEqual(change({ effort: "high" }, { effort: null }), { type: "set_model", effort: "high" });
+});
+
+test("/model and /effort open the picker, other texts don't", () => {
+  const { Agents } = load({ sessions: [] });
+  for (const t of ["/model", " /effort high ", "/model opus"]) assert.ok(Agents.pickerCommand(t), t);
+  for (const t of ["/models", "/clear", "use /model", "model"]) assert.ok(!Agents.pickerCommand(t), t);
 });
 
 test("what the lead has running sits between its row and the agents", () => {

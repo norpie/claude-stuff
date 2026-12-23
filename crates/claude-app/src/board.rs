@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::protocol::{
     Action, Agent, Answers, BackgroundTask, ClientMsg, ContextInfo, Event, HistoryPage,
-    OpenQuestion, QueueProject, Row, ServerMsg, SessionInfo, SpendInfo, TokenUsage,
+    OpenQuestion, QueueProject, Row, ServerMsg, SessionInfo, SpendInfo, TokenUsage, model_label,
 };
 use claude_transcript::running::cron_words;
 use serde::Serialize;
@@ -697,6 +697,11 @@ pub struct SessionView {
     /// The agents that run, under their finished ancestors when those are known.
     pub agents: Vec<AgentView>,
     pub model: Option<String>,
+    /// The model as Claude Code's picker names it.
+    pub model_label: Option<String>,
+    pub effort: Option<String>,
+    /// What the session can be switched to; absent when it can't switch.
+    pub controls: Option<ControlsView>,
     /// The main conversation's context.
     pub context: Option<ContextInfo>,
     /// Every agent of the session, finished ones included, nested like `agents`.
@@ -706,6 +711,18 @@ pub struct SessionView {
     /// This device watches the session, so its turn ends notify it.
     pub watched: bool,
     pub spend: Option<SpendInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ControlsView {
+    pub models: Vec<ModelChoice>,
+    pub efforts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ModelChoice {
+    pub id: String,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -784,6 +801,19 @@ impl Session {
             crons,
             agents,
             model: info.model.clone(),
+            model_label: info.model.as_deref().map(model_label),
+            effort: info.effort.clone(),
+            controls: info.controls.as_ref().map(|c| ControlsView {
+                models: c
+                    .models
+                    .iter()
+                    .map(|id| ModelChoice {
+                        id: id.clone(),
+                        label: model_label(id),
+                    })
+                    .collect(),
+                efforts: c.efforts.clone(),
+            }),
             context: info.context.clone(),
             tree,
             cleared_to: None,
@@ -1596,6 +1626,35 @@ mod tests {
         let v = &board.views(&HUB)[0];
         let p = v.agents.iter().find(|a| a.id == "p").unwrap();
         assert!(p.children[0].busy);
+    }
+
+    #[test]
+    fn a_sessions_model_and_controls_carry_their_labels() {
+        let mut board = HubBoard::default();
+        let mut session = info("s1");
+        session.model = Some("claude-opus-5-6".into());
+        session.effort = Some("high".into());
+        session.controls = Some(claude_hub::protocol::Controls {
+            models: vec!["claude-sonnet-5".into()],
+            efforts: vec!["low".into()],
+        });
+        board.apply(&snapshot(vec![SessionState {
+            info: session,
+            agents: Vec::new(),
+            rows: Vec::new(),
+            questions: Vec::new(),
+            notifications: Vec::new(),
+        }]));
+        let v = &board.views(&HUB)[0];
+        assert_eq!(v.model_label.as_deref(), Some("Opus 5.6"));
+        assert_eq!(v.effort.as_deref(), Some("high"));
+        assert_eq!(
+            v.controls.as_ref().unwrap().models,
+            [ModelChoice {
+                id: "claude-sonnet-5".into(),
+                label: "Sonnet 5".into()
+            }]
+        );
     }
 
     #[test]

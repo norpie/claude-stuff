@@ -234,5 +234,21 @@ const Agents = (() => {
   document.addEventListener("pointerup", lifted);
   document.addEventListener("pointercancel", lifted);
 
-  return { route, routed, render, tick, meter, find, plan, halves, order, rank };
+  // The session's model and effort in words; the model alone while the effort isn't known.
+  const modelLine = (s) => [s.model_label, s.model_label && s.effort].filter(Boolean).join(" · ");
+
+  // The set_model action for what was picked and differs from what runs; null when nothing does.
+  // A pick is a model's id or an effort level, null where nothing was picked.
+  function modelChange(s, pick) {
+    const model = pick.model && (s.controls.models.find((m) => m.id === pick.model) || {}).label !== s.model_label
+      ? pick.model : null;
+    const effort = pick.effort && pick.effort !== s.effort ? pick.effort : null;
+    if (!model && !effort) return null;
+    return { type: "set_model", ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  }
+
+  // Whether a composer text asks for the picker.
+  const pickerCommand = (text) => /^\/(model|effort)(\s|$)/.test(text.trim());
+
+  return { route, routed, render, tick, meter, find, plan, halves, order, rank, modelLine, modelChange, pickerCommand };
 })();

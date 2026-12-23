@@ -201,6 +201,18 @@ html.scanning .screen { display: none; }
 .t-title h1 { font: 500 20px/1.15 var(--serif); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t-sub { color: var(--ink-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t-bar .state { margin-left: 0; }
+.t-model { display: block; max-width: 100%; margin-top: 3px; padding: 2px 9px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; border: 1px solid var(--rule); border-radius: 8px; background: transparent; color: var(--ink-2); font-size: 12.5px; }
+.t-model:disabled { border-color: transparent; padding-left: 0; cursor: default; }
+.model-panel { position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column; justify-content: flex-end;
+  align-items: center; background: rgba(0,0,0,.45); }
+.m-card { width: 100%; max-width: 520px; max-height: 85%; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 16px 22px; background: var(--card); border-radius: 16px 16px 0 0; }
+.m-card .c-q { margin: 0 0 2px; }
+.m-models { display: flex; flex-direction: column; gap: 6px; }
+.m-card .q-opt-btn.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.m-wait { margin: 0; font-size: 13px; color: var(--accent); }
+.c-buttons .m-go { background: var(--accent); color: #FFF; }
 .t-agents { padding: 0 16px; }
 .t-agents:empty { display: none; }
 .t-treebtn { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; border-top: 1px solid var(--rule);

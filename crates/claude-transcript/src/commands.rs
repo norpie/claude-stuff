@@ -6,7 +6,9 @@
 use std::collections::BTreeMap;
 
 use crate::{CommandState, slash};
-use claude_hub::protocol::{Action, ClientMsg, CommandInfo, CommandStatus, PromptImage};
+use claude_hub::protocol::{
+    Action, ClientMsg, CommandInfo, CommandStatus, PromptImage, model_label,
+};
 
 use crate::transcript::{Item, Via};
 
@@ -63,7 +65,15 @@ impl Command {
             Action::Abort => ("abort", None),
             Action::Stop => ("stop", None),
             Action::Note { text, .. } => ("note", Some(text.clone())),
-            Action::SetModel { .. } => ("set_model", None),
+            Action::SetModel { model, effort } => {
+                let asked: Vec<String> = model
+                    .as_deref()
+                    .map(model_label)
+                    .into_iter()
+                    .chain(effort.clone())
+                    .collect();
+                ("set_model", Some(asked.join(" · ")))
+            }
         };
         Item::Command {
             id: format!("cmd:{}", self.info.command_id),
@@ -545,6 +555,22 @@ mod tests {
                 ("prompt", CommandState::Pending, None, false),
             ]
         );
+    }
+
+    #[test]
+    fn a_model_switch_shows_what_it_asked_for() {
+        let mut c = Commands::default();
+        let switch = Action::SetModel {
+            model: Some("claude-opus-5-6".into()),
+            effort: Some("high".into()),
+        };
+        c.sending("s1", "m1", switch, 5);
+        let mut items = Vec::new();
+        c.place(&mut items, None);
+        assert!(matches!(
+            &items[0],
+            Item::Command { action: "set_model", text: Some(t), .. } if t == "Opus 5.6 · high"
+        ));
     }
 
     #[test]

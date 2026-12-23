@@ -248,6 +248,20 @@ function renderLive() {
 
 // ---- the transcript screen's header ----
 
+// The model and effort under the title, a button to the picker while the session can switch.
+function renderModel(s) {
+  let el = $("t-model");
+  if (!el) {
+    el = h("button", { id: "t-model", class: "t-model", onclick: () => Transcript.openModels() });
+    $("t-sub").after(el);
+  }
+  const switches = !!s && Transcript.canSwitch();
+  const words = s ? Agents.modelLine(s) || (switches ? "Model" : "") : "";
+  el.hidden = !words;
+  el.disabled = !switches;
+  el.textContent = words;
+}
+
 function renderTranscriptHead(head) {
   const key = Transcript.current();
   if (!key) return;
@@ -257,9 +271,11 @@ function renderTranscriptHead(head) {
     $("t-sub").textContent = "";
     $("t-state").replaceChildren();
     $("t-agents").replaceChildren();
+    renderModel(null);
     return;
   }
   const s = head.session;
+  renderModel(key.agent_id ? null : s);
   const [cls, label] = sessionState(s);
   const agent = head.agent;
   $("t-title").textContent = s.project;

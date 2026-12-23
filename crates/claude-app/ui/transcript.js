@@ -99,7 +99,7 @@ const Transcript = (() => {
       case "summary": return 24 + 22 * lines(item.text, 44);
       case "agent": return 70 + (item.report ? 22 * lines(item.report, 44) : 0);
       case "report": return 64 + (item.text ? 22 * lines(item.text, 44) : 0);
-      case "command": return item.action === "abort" || item.action === "stop" || item.slash ? 40 : 76 + 21 * lines(item.text, 40);
+      case "command": return ["abort", "stop", "set_model"].includes(item.action) || item.slash ? 40 : 76 + 21 * lines(item.text, 40);
       case "question": return item.state === "open"
         ? 140 + item.questions.reduce((n, q) => n + 70 + 52 * (q.options.length + 1), 0)
         : 80 + item.questions.reduce((n, q) => n + 56 + 22 * q.options.length, 0);
@@ -364,6 +364,7 @@ const Transcript = (() => {
     renderEnd();
     renderCompose();
     onHead(head);
+    drawModels();
     if (!loaded) {
       loaded = true;
       if (!seekTarget()) { stick = true; render(); }
@@ -628,6 +629,9 @@ const Transcript = (() => {
       if (it.action === "stop") {
         return h("div", { class: "cmd-line" }, `End requested from ${from} ·`, state);
       }
+      if (it.action === "set_model") {
+        return h("div", { class: "cmd-line" }, `Switch to ${it.text} requested from ${from} ·`, state);
+      }
       const label = it.action === "note" ? `Note from ${from}` : `Prompt from ${from}`;
       const { rest, chips } = imageChips(it.text || "");
       return h("div", { class: `cmd ${it.action}` },
@@ -648,6 +652,13 @@ const Transcript = (() => {
     no_result: "the session never said what became of it",
     reload: "the session's mod reloaded",
     hub_restarted: "the hub restarted",
+    no_terminal: "the hub can't reach the session's terminal",
+    unknown_model: "Claude Code's picker doesn't list that model",
+    no_effort: "the model has no such effort level",
+    not_switched: "Claude Code didn't switch",
+    use_picker: "switch it with the model button",
+    needs_argument: "the command needs an argument",
+    unknown_command: "this command only works in the terminal",
   };
 
   function commandStatus(it) {
@@ -661,6 +672,7 @@ const Transcript = (() => {
         if (it.action === "prompt") return "Started";
         if (it.action === "abort") return "Stopped";
         if (it.action === "stop") return "Ended";
+        if (it.action === "set_model") return "Switched";
         return "Delivered";
       case "refused": return why ? `Refused · ${why}` : "Refused";
       case "lost": return why ? `Lost · ${why}` : "Lost";
@@ -877,6 +889,7 @@ const Transcript = (() => {
     if (mic === "recording") invoke("dictation_cancel_recording").catch(() => {});
     if (mic === "recording" || mic === "starting") { micRun++; mic = "idle"; renderMic(); }
     saveDraft();
+    hideModels();
     key = null;
     $("compose").hidden = true;
     list.replaceChildren();
@@ -897,6 +910,7 @@ const Transcript = (() => {
   }
 
   function resetCompose() {
+    hideModels();
     text.value = drafts.get(draftKey()) || "";
     $("c-error").textContent = "";
     $("c-confirm").hidden = true;
@@ -1160,6 +1174,75 @@ const Transcript = (() => {
     }
   }
 
+  // ---- the model and effort picker ----
+
+  let picker = null; // { el, pick: { model, effort }, drawn }
+
+  function canSwitch() {
+    const s = head && head.session;
+    return !!(key && !key.agent_id && s && s.controls && s.live && s.connected && !s.ended);
+  }
+
+  function openModels() {
+    if (picker || !canSwitch()) return;
+    const el = h("div", { class: "model-panel" });
+    el.addEventListener("click", (e) => { if (e.target === el) closeModels(); });
+    picker = { el, pick: { model: null, effort: null }, drawn: "" };
+    document.body.append(el);
+    history.pushState({ ...(history.state || {}), models: true }, "");
+    drawModels();
+  }
+
+  function hideModels() {
+    if (!picker) return;
+    picker.el.remove();
+    picker = null;
+  }
+
+  function closeModels() {
+    if (history.state && history.state.models) history.back(); else hideModels();
+  }
+
+  function drawModels() {
+    if (!picker) return;
+    if (!canSwitch()) { closeModels(); return; }
+    const s = head.session;
+    const { pick } = picker;
+    // Only a change redraws: a head arrives every few seconds and would replace a row mid-tap.
+    const drawn = JSON.stringify([s.controls, s.model_label, s.effort, s.busy, pick]);
+    if (drawn === picker.drawn) return;
+    picker.drawn = drawn;
+    const choose = (field, value) => () => { pick[field] = value; drawModels(); };
+    const models = s.controls.models.map((m) => {
+      const on = pick.model ? m.id === pick.model : m.label === s.model_label;
+      return h("button", { class: `q-opt single${on ? " on" : ""}`, "aria-pressed": String(on), onclick: choose("model", m.id) },
+        h("span", { class: "q-mark" }), h("span", { class: "q-label" }, m.label));
+    });
+    const efforts = s.controls.efforts.map((level) => {
+      const on = level === (pick.effort || s.effort);
+      return h("button", { class: `q-opt-btn${on ? " on" : ""}`, "aria-pressed": String(on), onclick: choose("effort", level) }, level);
+    });
+    const change = Agents.modelChange(s, pick);
+    picker.el.replaceChildren(h("div", { class: "m-card", role: "dialog", "aria-label": "Model and effort" },
+      h("div", {}, h("h2", { class: "c-q" }, "Model"), h("p", { class: "q-hint" }, "This session only")),
+      h("div", { class: "m-models" }, models),
+      efforts.length ? h("p", { class: "q-hint" }, "Effort") : null,
+      efforts.length ? h("div", { class: "q-options" }, efforts) : null,
+      s.busy ? h("p", { class: "m-wait" }, "A turn is running: the switch waits for it to end.") : null,
+      h("div", { class: "c-buttons" },
+        h("button", { class: "c-cancel", onclick: closeModels }, "Cancel"),
+        h("button", {
+          class: "m-go",
+          disabled: !change,
+          onclick: async () => {
+            closeModels();
+            if (await send(change)) { stick = true; schedule(); }
+          },
+        }, "Switch"))));
+  }
+
+  window.addEventListener("popstate", hideModels);
+
   // ---- the mic: tap to record, tap again to stop; the text goes in at the cursor ----
 
   let mic = "idle"; // idle, starting (permission, microphone), recording, transcribing
@@ -1242,6 +1325,16 @@ const Transcript = (() => {
   $("c-send").addEventListener("click", async () => {
     const body = text.value;
     if (!key || (!body.trim() && (key.agent_id || !images.length))) return;
+    if (canSwitch() && Agents.pickerCommand(body)) {
+      text.value = "";
+      drafts.delete(draftKey());
+      grow();
+      refreshSend();
+      renderSlash();
+      text.blur();
+      openModels();
+      return;
+    }
     const action = key.agent_id
       ? { type: "note", agent_id: key.agent_id, text: body }
       : {
@@ -1321,6 +1414,7 @@ const Transcript = (() => {
   return {
     apply, open, close, route, parse,
     onHead(f) { onHead = f; },
+    openModels, canSwitch,
     current: () => key,
     head: () => head,
   };
