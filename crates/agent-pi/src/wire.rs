@@ -244,3 +244,51 @@ pub struct ContextUsage {
     pub tokens: Option<u64>,
     pub context_window: Option<u64>,
 }
+
+/// `get_entries`' data.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Entries {
+    pub entries: Vec<Entry>,
+    /// The entry the current branch ends at; none in a session without entries.
+    pub leaf_id: Option<String>,
+}
+
+/// `clear_queue`'s data, and the `queue_update` event.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Queued {
+    pub steering: Vec<String>,
+    pub follow_up: Vec<String>,
+}
+
+/// An `extension_ui_request` event: a dialog, or something for the terminal.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UiRequest {
+    pub id: String,
+    pub method: String,
+    pub title: String,
+    pub message: String,
+    pub options: Vec<String>,
+    pub placeholder: Option<String>,
+    pub prefill: Option<String>,
+    /// Milliseconds after which pi gives the dialog up.
+    pub timeout: Option<u64>,
+    pub notify_type: Option<String>,
+}
+
+/// The `compaction_end` event.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CompactionEnd {
+    pub aborted: bool,
+    pub error_message: Option<String>,
+    pub result: Option<CompactionResult>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CompactionResult {
+    pub estimated_tokens_after: Option<u64>,
+}

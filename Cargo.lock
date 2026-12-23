@@ -25,11 +25,14 @@ dependencies = [
 name = "agent-pi"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "claude-hub",
  "jiff 0.2.46",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
