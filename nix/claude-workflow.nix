@@ -1,6 +1,6 @@
 # The lead-and-workers workflow's shared commands: `workflow-checkin`, `workflow-watch`, `workflow-lock`, `workflow-land`,
-# `workflow-tmux`, `workflow-bash-hook`, `workflow-hook-stats`, `workflow-slots`, `workflow-projects`,
-# `workflow-notes` and `workflow-lead`.
+# `workflow-tmux`, `workflow-bash-hook`, `workflow-refuse-prompts`, `workflow-hook-stats`, `workflow-slots`,
+# `workflow-projects`, `workflow-notes` and `workflow-lead`.
 {
   lib,
   stdenv,
@@ -92,6 +92,11 @@ symlinkJoin {
       text = builtins.readFile ../workflow/tools/bash-hook.sh;
     })
     (writeShellApplication {
+      name = "workflow-refuse-prompts";
+      runtimeInputs = inputs;
+      text = builtins.readFile ../workflow/tools/refuse-prompts.sh;
+    })
+    (writeShellApplication {
       name = "workflow-hook-stats";
       runtimeInputs = inputs;
       text = builtins.readFile ../workflow/tools/hook-stats.sh;
@@ -119,6 +124,7 @@ symlinkJoin {
     ${lib.getExe bash} ${../workflow/tools/watch-test.sh} $out/bin/workflow-watch
     ${lib.getExe bash} ${../workflow/tools/tmux-test.sh} $out/bin/workflow-tmux
     ${lib.getExe bash} ${../workflow/tools/bash-hook-test.sh} $out/bin/workflow-bash-hook $out/bin/workflow-hook-stats ${../workflow/tools/bash-hook.sh}
+    ${lib.getExe bash} ${../workflow/tools/refuse-prompts-test.sh} $out/bin/workflow-refuse-prompts $out/bin/workflow-hook-stats ${../workflow/tools/refuse-prompts.sh}
     ${lib.getExe bash} ${../workflow/tools/slots-test.sh} $out/bin/workflow-slots
     ${lib.getExe bash} ${../workflow/tools/projects-test.sh} $out/bin/workflow-projects
     ${lib.getExe bash} ${../workflow/tools/notes-test.sh} $out/bin/workflow-notes ${../workflow}/tools/notes.sh

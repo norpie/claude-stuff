@@ -755,7 +755,7 @@
 - `workflow/`, linked as `~/.claude/workflow`: `RULES.md` (the shared rules every adopting repo's `AGENTS.md`
   imports), `LEAD.md` (the lead's shared notes), and templates for a new repo; `workflow/tools/` holds the
   scripts packaged as `workflow-checkin`, `workflow-watch`, `workflow-lock`, `workflow-land`, `workflow-tmux`,
-  `workflow-bash-hook`, `workflow-hook-stats`, `workflow-slots` and `workflow-projects`
+  `workflow-bash-hook`, `workflow-refuse-prompts`, `workflow-hook-stats`, `workflow-slots` and `workflow-projects`
   (`nix/claude-workflow.nix`, enabled by `programs.claude-workflow` in `nix/home-manager-workflow.nix`).
   `workflow-lock` (`lock.sh`) keeps its locks and holder files in `$XDG_RUNTIME_DIR/workflow-locks/` and takes resource names from `workflow/resources.toml`;
   it stops a run and its child processes at a time limit (20 min for `--build`, 60 otherwise, `--limit` to change);
@@ -769,6 +769,9 @@
   `workflow-bash-hook` (`bash-hook.sh`, checked with `workflow-hook-stats` by `bash-hook-test.sh`) is the Bash
   PreToolUse hook that warns on or denies commands breaking a workflow rule (modes in `hook-modes.toml`) and logs
   each match; `workflow-hook-stats` (`hook-stats.sh`) counts that log per rule.
+  `workflow-refuse-prompts` (`refuse-prompts.sh`, checked by `refuse-prompts-test.sh`) is the PermissionRequest hook
+  that denies, under `bypassPermissions` only, a call that would wait at a permission prompt, says how to send it
+  again, and logs it to the same file as rule `permission-prompt`.
   `workflow-slots` (`slots.sh`, checked by `slots-test.sh`) counts the worker slots leads share across repos (cap 8).
   `workflow-projects` (`projects.sh`, checked by `projects-test.sh`) lists the repos using the workflow and whether
   the orchestrator's note on each (in `~/.claude/orchestrator/`) is older than its `STATUS.md`.
