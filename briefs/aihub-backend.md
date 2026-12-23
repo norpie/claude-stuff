@@ -323,6 +323,10 @@ does 8 (runs).
   - Fixed: a stop the user asked for ended as `closed`, since Codex's events end before its `close` answers; now `exit`.
   - Fixed: after a hub restart a held session's start showed as `starting` for ten minutes, since `Ready` starts waited for the session
     to come back. Such a start is now `lost`. A restart of the hub ends Codex with it in about 1 s, and the session is `hub_stopped`.
+  - Fixed: Codex's nine models ran past the start form's edge, so one picked there couldn't be seen. Models too many for the bar are now
+    a list to pick from, as the agents are; Claude's stay a bar.
+  - The start form's focus held in 8 of 8 openings of one running TUI, so what the coder saw stays undiagnosed
+    and only in tests.
   - The fourth prompt, after a resume in a new hub: Codex still knew the word in the file.
   - Seen, left: an interrupted command goes on in Codex and shows as running until it is over (known from stage 1). A client that fetched
     the start options while Codex couldn't start keeps the empty model list until it asks again.
