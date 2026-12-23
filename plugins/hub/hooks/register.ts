@@ -23,6 +23,7 @@ const ASK_BACKOFF_MAX_MS = 5000
 const DESCRIPTION_MAX = 300
 const IMAGE_ALLOW_MS = 24 * 60 * 60 * 1000
 const ABORT_WAIT_MS = 3000
+const SWITCH_WAIT_MS = 3000
 const NOTIFY_TOOL = 'mcp__hub__notify'
 const NOTIFY_DESCRIPTION =
   "Sends a notification to the user's paired phone through the claude-hub on this machine. Use it " +
@@ -1165,13 +1166,24 @@ async function runStop($: EngineInterface, commandId: string) {
   }
 }
 
+// The picker's run resolves a moment before `$.session.model()` and `classic.PostModelSwitch` tell of the switch.
+async function switchedTo($: EngineInterface, model: string): Promise<boolean> {
+  const wanted = modelId(model)
+  const deadline = Date.now() + SWITCH_WAIT_MS
+  for (;;) {
+    if (modelId(await $.session.model()) === wanted) return true
+    if (Date.now() >= deadline) return false
+    await $.clock.sleep(100)
+  }
+}
+
 // Opens claude's `/model` picker, which the hub drives in the pane; the run resolves when it closes.
 async function runSetModel($: EngineInterface, commandId: string, model: string | undefined) {
   if (S.mainTurn !== undefined) commandResult($, commandId, 'queued')
   await $.command.run({ command: 'model', args: '' })
   // The hub may have switched it: the next turn's end reports whatever it is then.
   S.effort = undefined
-  if (model && modelId(await $.session.model()) !== modelId(model)) {
+  if (model && !(await switchedTo($, model))) {
     commandResult($, commandId, 'refused', 'not_switched')
     return
   }
