@@ -87,3 +87,15 @@ runs, and step 4 is finding a cause, so they stay with the worker.
 - 06:28 **Item 5**: nothing deletes from `queue-files` but Android's own cache clearing. A download is copied to Downloads
   (and the installer opens that copy), so its cached copy is never needed again. `.q-thumb` is a fixed 160x120 box with
   `object-fit: cover`.
+- 06:32 **Item 4 fixed** (step 2): measured in headless Chrome on the real page. Before, the strip's bottom ran 18 px past the
+  card at 560x700, 157 px at 560x560 and 145 px at 480x750; after, the card holds it at every size from 400x560 to 680x760, and
+  560x750 and 680x760 are drawn as before. A window too small scrolls (no scrollbar).
+- **The rig**: `/tmp/polish-app-w/` (not committed): `up.sh` starts a temp hub `polishbox` on 127.0.0.1:47951 and `rig.py`, a
+  fake session with SendMessage calls and queue items with files (`hub.pid`, `rig.pid`); `cdp.mjs` evaluates in the app's page
+  through `adb forward tcp:9333` (needs the devtools build).
+- **The Note20's settings before** (06:27): size override 1080x2316, density 420, font scale 1.0, screen timeout 600000,
+  `zen_mode` 1, `show_ime_with_hard_keyboard` 1, keyboard Gboard. `wm density reset` sets 560, the panel's own, not 420: put
+  density back with `wm density 420` (done, read back).
+- 06:36 **Item 2 reproduced**: on a fresh start Back goes from `#queue` to home, then leaves. After `wm density 380`, after
+  setting it back, and after a font scale of 1.15, the first Back leaves the app with `#queue` still open. (Navigation driven from
+  devtools must carry a user gesture, or the webview skips the entry and Back leaves even on a fresh start.)
