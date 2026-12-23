@@ -25,6 +25,7 @@ dependencies = [
 name = "agent-pi"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64 0.22.1",
  "claude-hub",
  "jiff 0.2.46",
@@ -33,6 +34,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
