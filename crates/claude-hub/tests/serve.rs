@@ -7,7 +7,9 @@ use claude_hub::protocol::{
     Action, ClientMsg, CommandInfo, CommandStatus, Event, FolderListing, GitDiffRef, GitDiffSource,
     HistoryPage, QuestionOutcome, Resume, ServerMsg, StartInfo, StartStatus,
 };
-use claude_hub::server::{Config, Handle, serve, serve_with_projects};
+use claude_hub::server::{
+    Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, Handle, serve, serve_with_projects,
+};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -41,7 +43,7 @@ fn config(socket: &Path, state_dir: &Path, poll_hold: Duration) -> Config {
         addresses: vec!["127.0.0.1".into()],
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
-        first_message_timeout: Duration::from_millis(300),
+        first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
     }
 }
 
@@ -584,17 +586,35 @@ async fn a_client_pinned_to_another_certificate_cannot_connect() {
     hub.handle.stop().await;
 }
 
+/// The hub ends the connection without having sent a message.
+async fn closed_unanswered(ws: &mut Ws) {
+    let end = tokio::time::timeout(Duration::from_secs(60), ws.next())
+        .await
+        .expect("the hub kept the connection open");
+    assert!(
+        end.as_ref()
+            .is_none_or(|f| f.is_err() || matches!(f, Ok(Message::Close(_)))),
+        "{end:?}"
+    );
+}
+
 #[tokio::test]
 async fn silence_and_garbage_get_no_data_and_a_close() {
-    let hub = start(Duration::from_secs(1)).await;
-
+    let dir = tempfile::tempdir().unwrap();
+    let mut short = config(
+        &dir.path().join("mod.sock"),
+        &dir.path().join("state"),
+        Duration::from_secs(1),
+    );
+    short.first_message_timeout = Duration::from_millis(300);
+    let hub = start_with(dir, short).await;
     let mut ws = client::connect_one(&hub.addr(), hub.fingerprint())
         .await
         .unwrap();
-    let ended = tokio::time::timeout(Duration::from_secs(3), ws.next())
-        .await
-        .expect("the hub kept a silent connection open");
-    assert!(ended.is_none_or(|f| f.is_err() || matches!(f, Ok(Message::Close(_)))));
+    closed_unanswered(&mut ws).await;
+    hub.handle.stop().await;
+
+    let hub = start(Duration::from_secs(1)).await;
 
     let mut ws = client::connect_one(&hub.addr(), hub.fingerprint())
         .await
@@ -615,6 +635,82 @@ async fn silence_and_garbage_get_no_data_and_a_close() {
     .await;
     assert_eq!(refused(&next_msg(&mut ws).await), "bad_token");
     hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_login_handled_after_its_retry_leaves_the_retrys_token() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut device = Device::new(&hub).await;
+    let held = device.token.clone();
+    let mut given_up = client::connect_one(&hub.addr(), hub.fingerprint())
+        .await
+        .unwrap();
+    let (_retry, answer) = device.login(&hub, None).await;
+    assert!(matches!(answer, ServerMsg::Welcome { .. }));
+
+    let late = ClientMsg::Auth {
+        token: held,
+        resume: None,
+    };
+    send(&mut given_up, &late).await;
+    closed_unanswered(&mut given_up).await;
+
+    let (_ws, answer) = device.login(&hub, None).await;
+    assert!(matches!(answer, ServerMsg::Welcome { .. }), "{answer:?}");
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_login_that_cannot_be_saved_leaves_the_device_paired() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut device = Device::new(&hub).await;
+    let in_the_way = hub.state_dir.join(".clients.json.tmp");
+    std::fs::create_dir(&in_the_way).unwrap();
+    let mut ws = client::connect_one(&hub.addr(), hub.fingerprint())
+        .await
+        .unwrap();
+    let auth = ClientMsg::Auth {
+        token: device.token.clone(),
+        resume: None,
+    };
+    send(&mut ws, &auth).await;
+    closed_unanswered(&mut ws).await;
+
+    std::fs::remove_dir(&in_the_way).unwrap();
+    let (_ws, answer) = device.login(&hub, None).await;
+    assert!(matches!(answer, ServerMsg::Welcome { .. }), "{answer:?}");
+    hub.handle.stop().await;
+}
+
+/// A pipe in place of the temp file holds the hub's write until it is read, as a slow disk would.
+/// The held write blocks one of the hub's runtime threads, which can stall that runtime's timers, so
+/// the stop runs on a runtime of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_waits_for_a_write_of_the_client_list_that_is_under_way() {
+    let hub = start(Duration::from_secs(1)).await;
+    let ws = connect(&hub).await;
+    let pipe = hub.state_dir.join(".clients.json.tmp");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    drop(ws);
+    let handle = hub.handle;
+    let stop = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(handle.stop());
+    });
+    // Longer than the stop waits for connections to close.
+    std::thread::sleep(Duration::from_secs(3));
+    let returned = stop.is_finished();
+    let written = std::fs::read(pipe).unwrap();
+    assert!(written.starts_with(b"{"));
+    assert!(!returned, "the stop left a write under way");
+    stop.join().unwrap();
 }
 
 #[tokio::test]

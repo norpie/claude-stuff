@@ -17,6 +17,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
+use super::devices::Refusal;
 use super::git::{self, GitError};
 use super::{Shared, images, now_ms, projects, queue_files, short, start};
 use crate::history::{self, HistoryError, Page};
@@ -41,6 +42,7 @@ pub(super) async fn accept_loop(
     sh: Arc<Shared>,
     closing: watch::Receiver<bool>,
 ) {
+    let mut accepted = 0;
     loop {
         let (tcp, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -50,6 +52,8 @@ pub(super) async fn accept_loop(
                 continue;
             }
         };
+        accepted += 1;
+        let connection = accepted;
         let acceptor = acceptor.clone();
         let sh = sh.clone();
         let mut closing = closing.clone();
@@ -70,7 +74,7 @@ pub(super) async fn accept_loop(
                 true = stopping(&mut closing) => None,
             };
             if let Some(ws) = ws {
-                session(ws, peer, sh, closing).await;
+                session(ws, peer, connection, sh, closing).await;
             }
         });
     }
@@ -184,14 +188,23 @@ struct Login {
     name: String,
 }
 
+enum LoginError {
+    /// Answered with the reason, which is final for the client.
+    Refused(&'static str),
+    /// Closed without an answer: the client tries again with the token it holds.
+    Dropped(&'static str),
+}
+
 /// Runs the login against the device list and saves the list before returning, so a crash after
 /// the `Welcome` is sent can't lose the new token.
-fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static str> {
+fn log_in(sh: &Shared, first: ClientMsg, connection: u64, addr: &str) -> Result<Login, LoginError> {
     let now = now_ms();
+    let pairing = matches!(first, ClientMsg::Pair { .. });
     let mut devices = sh.devices();
+    let before = devices.list().to_vec();
     let (device_id, token) = match first {
         ClientMsg::Pair { code, name } => devices.pair(&code, &name, addr, now),
-        ClientMsg::Auth { token, .. } => devices.auth(&token, addr, now),
+        ClientMsg::Auth { token, .. } => devices.auth(&token, connection, addr, now),
         ClientMsg::Answer { .. }
         | ClientMsg::Command { .. }
         | ClientMsg::History { .. }
@@ -215,15 +228,22 @@ fn log_in(sh: &Shared, first: ClientMsg, addr: &str) -> Result<Login, &'static s
         | ClientMsg::GitDiff(_)
         | ClientMsg::Usage
         | ClientMsg::ToolImage(_) => {
-            return Err("bad_message");
+            return Err(LoginError::Refused("bad_message"));
         }
     }
-    .map_err(|r| r.as_str())?;
+    .map_err(|refusal| match refusal {
+        Refusal::Superseded => LoginError::Dropped(refusal.as_str()),
+        Refusal::BadCode | Refusal::BadToken => LoginError::Refused(refusal.as_str()),
+    })?;
     if let Err(e) = devices.save(&sh.devices_path) {
         eprintln!("can't save the client list: {e:#}");
-        // A device that was never saved would be lost by a restart: undo it and let the user retry.
-        devices.revoke(&device_id);
-        return Err("server_error");
+        // A restart would lose what was never saved: undo it and let the client or the user retry.
+        devices.restore(before);
+        return Err(if pairing {
+            LoginError::Refused("server_error")
+        } else {
+            LoginError::Dropped("server_error")
+        });
     }
     let name = devices
         .list()
@@ -1098,6 +1118,7 @@ fn snapshot_and_subscribe(
 async fn session(
     mut ws: Ws,
     peer: SocketAddr,
+    connection: u64,
     sh: Arc<Shared>,
     mut closing: watch::Receiver<bool>,
 ) {
@@ -1145,9 +1166,13 @@ async fn session(
 
     // Before the login, so a revocation that lands right after it is not missed.
     let mut revoked = sh.revoked.subscribe();
-    let login = match log_in(&sh, first, &addr) {
+    let login = match log_in(&sh, first, connection, &addr) {
         Ok(login) => login,
-        Err(reason) => {
+        Err(LoginError::Dropped(reason)) => {
+            eprintln!("dropped a login: {reason} {addr}");
+            return;
+        }
+        Err(LoginError::Refused(reason)) => {
             eprintln!("refused {reason} {addr}");
             if reason.starts_with("bad_") {
                 tokio::time::sleep(sh.refuse_delay).await;

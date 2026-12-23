@@ -4,13 +4,15 @@
 //! A device has a `current` and a `pending` token hash. A connect with the pending token promotes it
 //! (the old current stops working) and issues a new pending one; a connect with the current token
 //! issues a new pending one in place of the last. So a reply lost on the way never leaves the client
-//! with a token the hub has already dropped. Only hashes are stored.
+//! with a token the hub has already dropped. A client logs in on one connection at a time, so a
+//! login on a connection older than the device's last one was given up on, and changes nothing:
+//! its new token would replace the one the client holds. Only hashes are stored.
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use ring::digest;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -23,6 +25,8 @@ const MAX_NAME_CHARS: usize = 64;
 pub enum Refusal {
     BadCode,
     BadToken,
+    /// The device has logged in on a newer connection.
+    Superseded,
 }
 
 impl Refusal {
@@ -31,6 +35,7 @@ impl Refusal {
         match self {
             Refusal::BadCode => "bad_code",
             Refusal::BadToken => "bad_token",
+            Refusal::Superseded => "superseded",
         }
     }
 }
@@ -56,6 +61,9 @@ pub struct Devices {
     devices: Vec<Device>,
     /// Pairing code to its expiry. Memory only.
     codes: HashMap<String, u64>,
+    /// The newest connection each device logged in on. Memory only.
+    logged_in_on: HashMap<String, u64>,
+    closed: bool,
 }
 
 impl Default for Devices {
@@ -110,6 +118,8 @@ impl Devices {
         Devices {
             devices: Vec::new(),
             codes: HashMap::new(),
+            logged_in_on: HashMap::new(),
+            closed: false,
         }
     }
 
@@ -128,7 +138,15 @@ impl Devices {
         Ok(devices)
     }
 
+    /// Makes every later `save` fail, so a hub that has stopped can't write over its successor's file.
+    pub fn close(&mut self) {
+        self.closed = true;
+    }
+
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        if self.closed {
+            bail!("the hub has stopped");
+        }
         let file = serde_json::to_vec_pretty(&File {
             devices: self.devices.clone(),
         })?;
@@ -137,6 +155,11 @@ impl Devices {
 
     pub fn list(&self) -> &[Device] {
         &self.devices
+    }
+
+    /// Puts back a list taken with `list`, after a change that couldn't be saved.
+    pub fn restore(&mut self, devices: Vec<Device>) {
+        self.devices = devices;
     }
 
     /// A one-time code and its expiry in ms. Expired codes are forgotten on the way.
@@ -186,10 +209,12 @@ impl Devices {
         Ok((id, token))
     }
 
-    /// Checks `token` and returns (device id, the token to use next).
+    /// Checks `token` and returns (device id, the token to use next). `connection` numbers the
+    /// hub's connections in the order they were accepted.
     pub fn auth(
         &mut self,
         token: &str,
+        connection: u64,
         addr: &str,
         now_ms: u64,
     ) -> Result<(String, String), Refusal> {
@@ -200,6 +225,11 @@ impl Devices {
             .iter_mut()
             .find(|d| d.pending.as_deref() == Some(hash.as_str()) || d.current == hash)
             .ok_or(Refusal::BadToken)?;
+        let newest = self.logged_in_on.entry(device.id.clone()).or_default();
+        if connection < *newest {
+            return Err(Refusal::Superseded);
+        }
+        *newest = connection;
         if device.pending.as_deref() == Some(hash.as_str()) {
             device.current = hash;
         }
@@ -295,26 +325,35 @@ mod tests {
     #[test]
     fn the_pending_token_promotes_and_kills_the_old_current() {
         let (mut d, id, t0) = paired();
-        let (id1, t1) = d.auth(&t0, "a1", 2000).unwrap();
+        let (id1, t1) = d.auth(&t0, 2000, "a1", 2000).unwrap();
         assert_eq!(id1, id);
         // t1 is pending, t0 still current.
-        let (_, t2) = d.auth(&t1, "a2", 3000).unwrap();
+        let (_, t2) = d.auth(&t1, 3000, "a2", 3000).unwrap();
         // t1 is now current; t0 is dead.
-        assert_eq!(d.auth(&t0, "a3", 4000).unwrap_err(), Refusal::BadToken);
+        assert_eq!(
+            d.auth(&t0, 4000, "a3", 4000).unwrap_err(),
+            Refusal::BadToken
+        );
         // Using the current t1 again issues a new pending token, replacing t2.
-        assert!(d.auth(&t1, "a4", 5000).is_ok());
-        assert_eq!(d.auth(&t2, "a5", 6000).unwrap_err(), Refusal::BadToken);
+        assert!(d.auth(&t1, 5000, "a4", 5000).is_ok());
+        assert_eq!(
+            d.auth(&t2, 6000, "a5", 6000).unwrap_err(),
+            Refusal::BadToken
+        );
     }
 
     #[test]
     fn a_lost_reply_keeps_working_and_only_the_last_pending_counts() {
         let (mut d, _, t0) = paired();
-        let (_, lost) = d.auth(&t0, "a", 2000).unwrap();
-        let (_, kept) = d.auth(&t0, "a", 3000).unwrap();
+        let (_, lost) = d.auth(&t0, 2000, "a", 2000).unwrap();
+        let (_, kept) = d.auth(&t0, 3000, "a", 3000).unwrap();
         assert_ne!(lost, kept);
         // The reply carrying `lost` never reached the client, and `kept` replaced it.
-        assert_eq!(d.auth(&lost, "a", 4000).unwrap_err(), Refusal::BadToken);
-        assert!(d.auth(&kept, "a", 5000).is_ok());
+        assert_eq!(
+            d.auth(&lost, 4000, "a", 4000).unwrap_err(),
+            Refusal::BadToken
+        );
+        assert!(d.auth(&kept, 5000, "a", 5000).is_ok());
         assert_eq!(
             d.list()[0].pending.iter().count(),
             1,
@@ -323,20 +362,42 @@ mod tests {
     }
 
     #[test]
+    fn a_login_on_an_older_connection_changes_nothing() {
+        let (mut d, _, t0) = paired();
+        let (_, t1) = d.auth(&t0, 1, "a", 2000).unwrap();
+        // The client gave up on connection 2 and logged in on 3, which the hub handled first.
+        let (_, t2) = d.auth(&t1, 3, "a", 3000).unwrap();
+        let before = d.list().to_vec();
+        assert_eq!(d.auth(&t1, 2, "a", 3001).unwrap_err(), Refusal::Superseded);
+        assert_eq!(d.list(), before);
+        assert!(d.auth(&t2, 4, "a", 4000).is_ok());
+    }
+
+    #[test]
+    fn a_closed_list_is_not_written() {
+        let (mut d, _, _) = paired();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clients.json");
+        d.close();
+        assert!(d.save(&path).is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn an_unknown_token_is_refused() {
         let (mut d, _, _) = paired();
-        assert_eq!(d.auth("nope", "a", 1).unwrap_err(), Refusal::BadToken);
-        assert_eq!(d.auth("", "a", 1).unwrap_err(), Refusal::BadToken);
+        assert_eq!(d.auth("nope", 1, "a", 1).unwrap_err(), Refusal::BadToken);
+        assert_eq!(d.auth("", 1, "a", 1).unwrap_err(), Refusal::BadToken);
     }
 
     #[test]
     fn revoking_kills_both_tokens() {
         let (mut d, id, t0) = paired();
-        let (_, t1) = d.auth(&t0, "a", 2000).unwrap();
+        let (_, t1) = d.auth(&t0, 2000, "a", 2000).unwrap();
         assert!(d.revoke(&id));
         assert!(!d.revoke(&id));
-        assert_eq!(d.auth(&t0, "a", 3000).unwrap_err(), Refusal::BadToken);
-        assert_eq!(d.auth(&t1, "a", 3000).unwrap_err(), Refusal::BadToken);
+        assert_eq!(d.auth(&t0, 3000, "a", 3000).unwrap_err(), Refusal::BadToken);
+        assert_eq!(d.auth(&t1, 3000, "a", 3000).unwrap_err(), Refusal::BadToken);
         assert!(d.list().is_empty());
     }
 
@@ -344,7 +405,7 @@ mod tests {
     fn seen_and_auth_record_the_last_address() {
         let (mut d, id, t0) = paired();
         assert_eq!(d.list()[0].last_addr, "10.0.0.2:1");
-        d.auth(&t0, "10.0.0.3:9", 2000).unwrap();
+        d.auth(&t0, 2000, "10.0.0.3:9", 2000).unwrap();
         assert_eq!(d.list()[0].last_addr, "10.0.0.3:9");
         assert_eq!(d.list()[0].last_seen_ms, 2000);
         assert!(d.seen(&id, "10.0.0.4:9", 3000));
@@ -355,7 +416,7 @@ mod tests {
     #[test]
     fn the_saved_file_holds_hashes_and_loads_back_equal() {
         let (mut d, _, t0) = paired();
-        let (_, t1) = d.auth(&t0, "a", 2000).unwrap();
+        let (_, t1) = d.auth(&t0, 2000, "a", 2000).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("clients.json");
         d.save(&path).unwrap();
@@ -367,7 +428,7 @@ mod tests {
         let back = Devices::load(&path).unwrap();
         assert_eq!(back.list(), d.list());
         let mut back = back;
-        assert!(back.auth(&t1, "a", 3000).is_ok());
+        assert!(back.auth(&t1, 3000, "a", 3000).is_ok());
 
         let missing = Devices::load(&dir.path().join("none.json")).unwrap();
         assert!(missing.list().is_empty());

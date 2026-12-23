@@ -96,10 +96,13 @@ pub struct Handle {
     tasks: Vec<JoinHandle<()>>,
     /// Set to true on stop; every client connection holds a receiver and closes when it changes.
     shutdown: watch::Sender<bool>,
+    shared: Arc<Shared>,
 }
 
 impl Handle {
     /// Stops the servers and timers, closes the client connections and removes the socket file.
+    /// A connection that outlives the wait no longer writes the client list, and a write already
+    /// under way is waited for, so the next hub on the state directory has the file to itself.
     pub async fn stop(self) {
         let _ = self.shutdown.send(true);
         for task in &self.tasks {
@@ -109,6 +112,7 @@ impl Handle {
             let _ = task.await;
         }
         let _ = tokio::time::timeout(CLOSE_WAIT, self.shutdown.closed()).await;
+        self.shared.devices().close();
         let _ = std::fs::remove_file(&self.socket);
     }
 }
@@ -552,7 +556,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     if locks.dir.is_some() {
         tasks.push(tokio::spawn(locks::run(locks, shared.clone())));
     }
-    tasks.push(tokio::spawn(titles_loop(shared)));
+    tasks.push(tokio::spawn(titles_loop(shared.clone())));
 
     Ok(Handle {
         addr,
@@ -561,6 +565,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         socket: config.socket,
         tasks,
         shutdown,
+        shared,
     })
 }
 
