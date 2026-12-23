@@ -21,7 +21,8 @@ use crate::protocol::{KnownProject, PastSession, ProjectList, ProjectSessions};
 const HEAD_CAP: u64 = 1 << 20;
 /// Longest title taken from a first prompt, in characters.
 const TITLE_MAX: usize = 120;
-/// How long a backend has to list its past sessions.
+/// How long a backend beside Claude has to list its past sessions. The first read of many
+/// transcripts can take longer than this.
 const PAST_WAIT: Duration = Duration::from_secs(10);
 /// Past sessions in one reply.
 const SESSIONS_MAX: usize = 50;
@@ -222,9 +223,12 @@ fn board(sh: &Shared) -> Vec<(String, String)> {
 /// Every backend's past sessions, with the backend each is of.
 async fn past(sh: &Shared) -> Vec<(&'static str, Past)> {
     let asked = sh.backends.iter().map(|backend| async move {
-        let past = tokio::time::timeout(PAST_WAIT, backend.past())
-            .await
-            .unwrap_or_else(|_| Err("no answer".to_string()));
+        let past = match backend.id() == claude::ID {
+            true => backend.past().await,
+            false => tokio::time::timeout(PAST_WAIT, backend.past())
+                .await
+                .unwrap_or_else(|_| Err("no answer".to_string())),
+        };
         match past {
             Ok(past) => past.into_iter().map(|p| (backend.id(), p)).collect(),
             Err(e) => {
