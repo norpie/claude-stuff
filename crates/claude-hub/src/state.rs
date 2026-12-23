@@ -1003,6 +1003,7 @@ impl State {
         s.takes_peers = hello.peer;
         s.held = false;
         s.sets_model = hello.set_model;
+        let start_dir = hello.start_dir.unwrap_or_else(|| hello.cwd.clone());
         let info = &mut s.info;
         info.controls = (hello.set_model && hello.tmux_pane.is_some()).then(|| Controls {
             models: self.session_models.clone(),
@@ -1025,7 +1026,7 @@ impl State {
             && self
                 .orchestrator_dir
                 .as_deref()
-                .is_some_and(|dir| within(Path::new(&info.cwd), dir));
+                .is_some_and(|dir| within(Path::new(&start_dir), dir));
         info.role = orchestrator.then_some(SessionRole::Orchestrator);
         info.cleared_from = hello.cleared_from.or(info.cleared_from.take());
         info.last_hello_ms = now;
@@ -2163,6 +2164,7 @@ mod tests {
             backend: None,
             session_id: id.into(),
             cwd: "/w".into(),
+            start_dir: None,
             repo_root: None,
             repo_remote: None,
             branch: Some("main".into()),
@@ -2457,6 +2459,18 @@ mod tests {
         let beside = tmp.path().join("orchestrator-2");
         assert_eq!(role_in(&mut st, &beside, "orchestrator", None), None);
         assert_eq!(role_in(&mut st, &dir, "orchestrator", Some("codex")), None);
+
+        let mut moved = Hello {
+            cwd: tmp.path().display().to_string(),
+            start_dir: Some(dir.display().to_string()),
+            agent_type: Some("orchestrator".into()),
+            ..hello("o2")
+        };
+        st.hello(moved.clone(), 1);
+        assert_eq!(st.session_info("o2").unwrap().role, marked);
+        std::mem::swap(&mut moved.cwd, moved.start_dir.as_mut().unwrap());
+        st.hello(moved, 2);
+        assert_eq!(st.session_info("o2").unwrap().role, None);
 
         st.set_orchestrator_dir(Some(link.clone()));
         assert_eq!(role_in(&mut st, &dir, "orchestrator", None), marked);

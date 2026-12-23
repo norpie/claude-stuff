@@ -10,6 +10,10 @@ use serde_json::{Map, Value};
 pub struct Hello {
     pub session_id: String,
     pub cwd: String,
+    /// Where the session started, or where `/cd` or a worktree move took it; a shell `cd` changes only
+    /// `cwd` (mod 0.20.0 on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_dir: Option<String>,
     #[serde(default)]
     pub repo_root: Option<String>,
     #[serde(default)]

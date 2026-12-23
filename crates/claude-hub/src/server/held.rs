@@ -304,6 +304,7 @@ impl Driver {
         let hello = Hello {
             session_id: self.id.clone(),
             cwd: self.folder.display().to_string(),
+            start_dir: None,
             repo_root: self.repo.root.clone(),
             repo_remote: self.repo.remote.clone(),
             branch: self.repo.branch.clone(),
