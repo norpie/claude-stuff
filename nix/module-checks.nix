@@ -58,6 +58,7 @@ let
         "box.example.ts.net:47811"
       ];
       roots = [ "~/repos" ];
+      orchestratorDir = "~/notes/orchestrator";
       models = [
         "opus"
         "haiku"
@@ -111,6 +112,7 @@ let
       "box.example.ts.net:47811"
     ];
     roots = [ "~/repos" ];
+    orchestrator_dir = "~/notes/orchestrator";
     models = [
       "opus"
       "haiku"

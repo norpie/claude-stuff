@@ -17,6 +17,7 @@ let
       roots
       models
       ;
+    orchestrator_dir = cfg.orchestratorDir;
     default_model = cfg.defaultModel;
     tmux_session = cfg.tmuxSession;
     claude_args = cfg.claudeArgs;
@@ -75,6 +76,16 @@ in
       description = ''
         Folders clients may browse, make folders in and start sessions under: absolute or `~/`
         paths. Empty: starting sessions is off.
+      '';
+    };
+
+    orchestratorDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "~/notes/orchestrator";
+      description = ''
+        The folder the machine's orchestrator session runs in: absolute or `~/`; made when
+        missing. It needs `roots` to be set. Null: `~/.claude/orchestrator`.
       '';
     };
 
@@ -154,8 +165,8 @@ in
       type = lib.types.nullOr lib.types.bool;
       default = null;
       description = ''
-        Whether the hub answers claude's "trust this folder?" dialog in the sessions it starts (all
-        under `roots`). Null: the hub's default, true.
+        Whether the hub answers claude's "trust this folder?" dialog in the sessions it starts (under
+        `roots`, or in `orchestratorDir`). Null: the hub's default, true.
       '';
     };
 
