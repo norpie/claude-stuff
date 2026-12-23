@@ -397,7 +397,8 @@
     and caps the transcript at 820 px from 1300 px wide;
     `transcript.js` the transcript screen (virtual list, question forms, the composer for prompts
     and notes with images (picker, paste, scaled to 1568 px, JPEG 0.85) and the slash menu, abort with its confirmation, the model and effort panel (also on `/model` or `/effort`; `modelChange` in `agents.js`; `app.js` draws its button in the header), command items, older pages asked for near the top with the view held
-    still as they land); `start.js` the new-session screens (`#new` machines, roots with a Projects card, a folder with the model,
+    still as they land; messages from agents, sessions and the lead and agents' reports start folded to one line,
+    the rules in `ui/folds.js`, `tests/folds.test.mjs`); `start.js` the new-session screens (`#new` machines, roots with a Projects card, a folder with the model,
     agent, start and new-folder forms; `#new/<hub>/p/<root>/<path>` a project: Continue, past sessions, a live
     one opens its transcript; `#start/<hub>/<id>` a start's steps); `usage.js` the home screen's usage line and the usage screen
     (`#usage`: the desktop window's hero, chart, pace and projects copied from

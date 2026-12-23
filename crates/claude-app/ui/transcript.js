@@ -72,7 +72,7 @@ const Transcript = (() => {
   let offsets = [0]; // offsets[i]: top of item i within the list; offsets[n]: the list's height
   let offsetsStale = true;
   const nodes = new Map(); // id -> { item, node }
-  const expanded = new Set(); // tool ids shown open
+  const expanded = new Set(); // ids of the tools, messages and reports shown open
   const forms = new Map(); // question id -> { pick: {question: Set(labels)}, other: {question: text}, otherOn: {question: bool} }
   let stick = true; // follow new items at the bottom
   let target = null; // a question id to scroll to once it is there
@@ -84,6 +84,7 @@ const Transcript = (() => {
   let onHead = () => {};
 
   function estimate(item) {
+    if (Folds.foldable(item) && !expanded.has(item.id)) return item.agent_id && item.kind !== "prompt" ? 64 : 40;
     const lines = (text, per) => Math.ceil(((text || "").length + 1) / per);
     switch (item.kind) {
       case "tool": return 38 + (item.images && hasToolImages() ? 112 : 0);
@@ -134,6 +135,18 @@ const Transcript = (() => {
       if (pin.index < 0) pin = null;
     }
     render(false, pin);
+  }
+
+  function toggleFold(it) {
+    if (expanded.has(it.id)) expanded.delete(it.id); else expanded.add(it.id);
+    measured.delete(it.id);
+    nodes.delete(it.id);
+    const i = items.findIndex((x) => x.id === it.id);
+    if (i >= 0) {
+      heights[i] = estimate(it);
+      offsetsStale = true;
+    }
+    render();
   }
 
   function computeOffsets() {
@@ -464,6 +477,12 @@ const Transcript = (() => {
     ];
   }
 
+  // The button that opens and closes a message or report, with `children` then a chevron.
+  function foldToggle(it, ...children) {
+    return h("button", { class: "fold-toggle", "aria-expanded": String(expanded.has(it.id)), onclick: () => toggleFold(it) },
+      children.flat(), h("span", { class: "chev" }, "›"));
+  }
+
   // `[Image: <path>]` lines of a prompt, as thumbnails (chips where the hub can't send the image)
   // under its text.
   const thumbs = new Map(); // hub id + path -> the image's data URL, or the request for it
@@ -535,11 +554,18 @@ const Transcript = (() => {
       const { rest, chips } = imageChips(it.text);
       const from = it.via ? null : it.from;
       const when = h("span", { class: "at" }, clock(it.at_ms));
+      const bubble = h("div", { class: `bubble ${from && from.kind === "agent" ? "from-agent" : from && from.kind === "session" ? "from-session" : ""}` }, rest, chips);
+      if (!Folds.foldable(it)) return h("div", {}, h("div", { class: "who" }, label + via, when), bubble);
+      const open = expanded.has(it.id);
+      const session = from.kind === "session";
       return h("div", {},
-        from
-          ? h("button", { class: "who who-from", onclick: () => openSpeaker(from) }, speakerTag(from), when)
-          : h("div", { class: "who" }, label + via, when),
-        h("div", { class: `bubble ${from && from.kind === "agent" ? "from-agent" : from && from.kind === "session" ? "from-session" : ""}` }, rest, chips));
+        h("div", { class: "who fold-line" },
+          session ? null : h("button", { class: "who-from", onclick: () => openSpeaker(from) }, speakerTag(from)),
+          foldToggle(it,
+            session ? speakerTag(from) : null,
+            h("span", { class: "fold-first" }, open ? "" : Folds.firstLine(rest)),
+            when)),
+        open ? bubble : null);
     },
 
     reply(it) {
@@ -592,22 +618,29 @@ const Transcript = (() => {
     agent(it) {
       const state = it.state === "running" ? (it.background ? "background" : "running")
         : it.state === "failed" ? "failed" : it.background ? "background" : "done";
+      const folds = Folds.foldable(it);
+      const line = [
+        h("span", { class: "a-type" }, it.agent_type),
+        h("span", { class: "agent-desc" }, it.description),
+        h("span", { class: `tool-state ${it.state}` }, state),
+      ];
       return h("div", {},
-        h("div", { class: "agent-line" },
-          h("span", { class: "a-type" }, it.agent_type),
-          h("span", { class: "agent-desc" }, it.description),
-          h("span", { class: `tool-state ${it.state}` }, state)),
+        h("div", { class: "agent-line" }, folds ? foldToggle(it, line) : line),
         it.agent_id ? h("button", { class: "text-btn open-agent", onclick: () => openAgent(it.agent_id) }, "Open its transcript ›") : null,
-        it.html ? h("div", { class: "md report", html: it.html }) : null);
+        it.html && (!folds || expanded.has(it.id)) ? h("div", { class: "md report", html: it.html }) : null);
     },
 
     report(it) {
+      const folds = Folds.foldable(it);
+      const line = [
+        stateDot(it.status === "completed" ? "ok" : it.status === "failed" || it.status === "killed" ? "failed" : "running"),
+        h("span", { class: "report-summary" }, it.summary),
+      ];
       return h("div", {},
         h("div", { class: "report-line" },
           it.from ? h("button", { class: "who-from", onclick: () => openSpeaker(it.from) }, speakerTag(it.from)) : null,
-          stateDot(it.status === "completed" ? "ok" : it.status === "failed" || it.status === "killed" ? "failed" : "running"),
-          h("span", { class: "report-summary" }, it.summary)),
-        it.html ? h("div", { class: "md report", html: it.html }) : null,
+          folds ? foldToggle(it, line) : line),
+        it.html && (!folds || expanded.has(it.id)) ? h("div", { class: "md report", html: it.html }) : null,
         it.agent_id ? h("button", { class: "text-btn open-agent", onclick: () => openAgent(it.agent_id) }, "Open its transcript ›") : null);
     },
 

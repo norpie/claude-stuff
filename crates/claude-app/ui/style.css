@@ -381,6 +381,15 @@ html.scanning .screen { display: none; }
   padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .who-from .at { flex: none; margin-left: 0; }
 .a-type.session { color: var(--m-fable); background: color-mix(in srgb, var(--m-fable) 14%, transparent); }
+.fold-line { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.fold-line > .who-from { flex: none; max-width: 45%; }
+.fold-toggle { flex: 1; display: flex; align-items: baseline; gap: 7px; min-width: 0; border: 0; background: transparent;
+  padding: 4px 0; text-align: left; }
+.fold-toggle > .a-type { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fold-toggle > .at { flex: none; margin-left: 0; }
+.fold-toggle[aria-expanded="true"] > .chev { transform: rotate(90deg); }
+.fold-first { flex: 1; min-width: 0; color: var(--ink-2); font-size: 13.5px; font-weight: 400; letter-spacing: normal;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t-prompt .bubble.from-session { border-left: 2px solid var(--m-fable); border-radius: 4px 12px 12px 4px; }
 .t-prompt .bubble.from-agent { border-left: 2px solid var(--accent); border-radius: 4px 12px 12px 4px; }
 .report-line .who-from { flex: none; max-width: 45%; }
