@@ -34,6 +34,7 @@ pub enum Action {
     OpenCleared,
     LoadEarlier,
     Images,
+    Model,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -195,6 +196,12 @@ pub const KEYS: &[KeyDef] = &[
         "watch or unwatch",
         Scope::Session,
         &[(Char('w'), A::Watch)],
+    ),
+    def(
+        "m",
+        "model and effort",
+        Scope::Session,
+        &[(Char('m'), A::Model)],
     ),
     def(
         "o",
@@ -460,7 +467,7 @@ impl App {
 pub fn on_key(app: &App, key: &mut KeyEvent) {
     let layers = &app.layers;
     let session = &layers.session;
-    if app.palette.get() {
+    if app.palette.get() || session.model_menu_open() {
         return;
     }
     let overlay = layers.overlay();
@@ -617,6 +624,10 @@ pub fn run(app: &App, action: Action) {
         Action::Images => {
             go_home(app);
             session.open_images();
+        }
+        Action::Model => {
+            go_home(app);
+            session.open_models();
         }
         Action::LoadEarlier => {
             go_home(app);

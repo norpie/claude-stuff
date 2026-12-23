@@ -12,6 +12,7 @@ pub mod images;
 pub mod inbox_ui;
 pub mod keys;
 pub mod locks_ui;
+pub mod model_menu;
 pub mod nav;
 pub mod notices;
 pub mod notices_ui;

@@ -549,3 +549,52 @@ async fn the_mode_word_shows_in_the_box_at_80_and_120_columns() {
         wait_for(&mut h, "idle · visual line", true).await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_menu_switches_by_key_and_by_slash_model() {
+    let hub = common::start("testbox").await;
+    // A tmux socket that isn't there, so the hub's picker reaches no server.
+    let tmux = format!("{},1,0", hub.socket.with_file_name("no-tmux").display());
+    let body = json!({"session_id": "s1", "cwd": "/work/alpha", "branch": "main",
+        "mod_version": "0.17.0", "started_ms": 1, "commands": true, "set_model": true,
+        "tmux_pane": "%99999", "tmux": tmux, "model": "claude-opus-5-6", "effort": "high"});
+    let (status, _) = common::post(&hub.socket, "/mod/hello", body).await;
+    assert_eq!(status, 200);
+    hub.say("s1", "u1", None, "user", "hello there").await;
+    // While a turn runs the hub leaves the pane alone.
+    hub.events("s1", busy()).await;
+    hub.context("s1", 1_000, 200_000, None).await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let path = dir.path().to_path_buf();
+    let mut h = Harness::new(180, HEIGHT, move || ui::root(path));
+    wait_for(&mut h, "alpha", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Opus 5.6 · high", true).await;
+
+    h.type_text("m");
+    wait_for(&mut h, "Model · This session only", true).await;
+    wait_for(&mut h, "waits for it to end", true).await;
+    h.type_text("sonnet 5.6");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Effort · This session only", true).await;
+    h.press(KeyCode::Enter);
+    let command = only(hub.poll_commands("s1").await);
+    assert_eq!(command["type"], "set_model");
+    assert_eq!(command["model"], "claude-sonnet-5-6");
+    assert!(command["effort"].is_null(), "{command}");
+    wait_for(&mut h, "Switch to Sonnet 5.6 requested from", true).await;
+    let id = command["command_id"].as_str().unwrap();
+    hub.command_result("s1", id, "done", None).await;
+    wait_for(&mut h, "Switched", true).await;
+
+    // `/model` opens the menu instead of being sent, and Esc closes it without sending.
+    h.type_text("i");
+    h.type_text("/model");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Model · This session only", true).await;
+    h.press(KeyCode::Esc);
+    wait_for(&mut h, "Model · This session only", false).await;
+    hub.poll_empty("s1").await;
+    hub.handle.stop().await;
+}

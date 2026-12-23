@@ -313,6 +313,7 @@ fn command_state(state: CommandState, action: &str) -> &'static str {
             "prompt" => "Started",
             "abort" => "Stopped",
             "stop" => "Ended",
+            "set_model" => "Switched",
             _ => "Delivered",
         },
         CommandState::Refused => "Refused",
@@ -332,6 +333,13 @@ fn reason_text(reason: &str) -> &str {
         "no_result" => "the session never said what became of it",
         "reload" => "the session's mod reloaded",
         "hub_restarted" => "the hub restarted",
+        "no_terminal" => "the hub can't reach the session's terminal",
+        "unknown_model" => "Claude Code's picker doesn't list that model",
+        "no_effort" => "the model has no such effort level",
+        "not_switched" => "Claude Code didn't switch",
+        "use_picker" => "switch it with m",
+        "needs_argument" => "the command needs an argument",
+        "unknown_command" => "this command only works in the terminal",
         other => other,
     }
 }
@@ -890,6 +898,14 @@ fn body_lines(
                 )),
                 (None, "stop") => out.extend(wrapped(
                     &format!("End requested from {from}"),
+                    &plain(),
+                    width,
+                )),
+                (None, "set_model") => out.extend(wrapped(
+                    &format!(
+                        "Switch to {} requested from {from}",
+                        text.as_deref().unwrap_or_default()
+                    ),
                     &plain(),
                     width,
                 )),

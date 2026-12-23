@@ -171,6 +171,7 @@ pub fn entries(state: &PaletteState) -> Vec<Entry> {
         b.group("This session");
         if !shown.ended {
             b.key("Write a message", Action::Write);
+            b.key("Model and effort", Action::Model);
         }
         if shown.busy && !shown.ended {
             b.key("Stop the turn", Action::Stop);

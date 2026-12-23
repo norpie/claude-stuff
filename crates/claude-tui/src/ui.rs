@@ -340,6 +340,23 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
             palette::run(&palette_app, &entry.command);
         }
     });
+    let model_rows = derived({
+        let session = session.clone();
+        move || session.model_rows()
+    });
+    let effort_rows = derived({
+        let session = session.clone();
+        move || session.effort_rows()
+    });
+    let (models_open, efforts_open) = (session.models_open, session.efforts_open);
+    let pick_model = state({
+        let session = session.clone();
+        Callback::new(move |at| session.pick_model(at))
+    });
+    let pick_effort = state({
+        let session = session.clone();
+        Callback::new(move |at| session.pick_effort(at))
+    });
     let drawer_layers = state(Some(layers.clone()));
     let screen_kind = derived(move || match layers.view() {
         FullView::Git => 7,
@@ -406,6 +423,18 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
                 commands: items.get(),
                 placeholder: "Type a command".to_string(),
                 on_select: run_command.get(),
+            },
+            CommandPalette {
+                open: models_open,
+                commands: model_rows.get(),
+                placeholder: "Pick a model".to_string(),
+                on_select: pick_model.get(),
+            },
+            CommandPalette {
+                open: efforts_open,
+                commands: effort_rows.get(),
+                placeholder: "Pick an effort".to_string(),
+                on_select: pick_effort.get(),
             },
             { drawer_ui::view(&drawer_layers.get().expect("the drawer handle is set"), screen_width) },
             ToastsFill { into: toasts_slot },

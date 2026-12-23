@@ -63,7 +63,7 @@
   (`$.prompt.submit`, `$.turn.abort`, `$.session.append` to a subagent) and reports `command_result`; it also sends each agent's context and tokens (`$.agent.list()`, swept again at an
   agent's `turn.complete`), the main conversation's context (`$.session.usage()`) and the compaction point
   (exact for the lead; an agent's estimated from the settings' per-model `autoCompactWindow`). Enabled by
-  `hub@claude-stuff` in `claude-config/settings.json`, read live from the main checkout.
+  `hub@claude-stuff` in `claude-config/settings.json`, read live from the main checkout. A `set_model` command opens Claude Code's own `/model` picker for the hub to drive and reports from `$.session.model()`; the model goes to the hub on `classic.PostModelSwitch` and `turn.complete`, the effort on `classic.Stop` (unknown after a switch until then). `PHONE_BUILTINS` lists the built-ins a client may run, `NEEDS_ARGUMENT` those refused bare.
   Mod 0.5.0 also sends the session's slash commands (non-built-ins, skills by the usage breakdown, an allow
   list of built-ins) when they change, runs `/name args` prompts through `$.command.run`, and allows `Read` of
   exactly the image paths the hub handed it (a day) in a `tool.check`.
@@ -99,7 +99,7 @@
     `ModEvent::Unknown` keeps a later mod's batches readable. Also `Projects`/`ProjectSessions` (`ProjectList`, `KnownProject`,
     `PastSession`), `Start.resume`/`StartInfo.resume`, `SlashCommands` (`SlashCommandList`, `SlashCommand`,
     `ModEvent::SlashCommands`), `Action::Prompt.images` (`PromptImage`), `ModCommand.images`. `Agent.busy`, `HubInfo.features`,
-    `Hello`/`SessionInfo` `cleared_from`, `SessionInfo.active_ms` and `Event::Turn.at_ms` (set by `state.rs` `turn` when a turn of the session or an agent starts or ends; the board's order), `ClientMsg::Image` → `ServerMsg::Image(ImageData)`, `Action::Stop`. Notifications: `Notification`, `NotificationKind`,
+    `Action::SetModel` (model and effort for this session only), `SessionInfo.effort` and `.controls` (`Controls`: the models and efforts on offer), `Hello.set_model`/`effort`, `ModEvent::Model`, `model_label`, hub feature `set_model`. `Hello`/`SessionInfo` `cleared_from`, `SessionInfo.active_ms` and `Event::Turn.at_ms` (set by `state.rs` `turn` when a turn of the session or an agent starts or ends; the board's order), `ClientMsg::Image` → `ServerMsg::Image(ImageData)`, `Action::Stop`. Notifications: `Notification`, `NotificationKind`,
     `NotificationQuestion`, `Event::Notification`/`NotificationWithdrawn`, `SessionState.notifications`,
     `ClientMsg::Watch`/`Opened`, `ServerMsg::Watching`, `NotifyRequest`/`NotifyReply`. Tool images: `Block::ToolResult.images`
     (`ResultImage`: media type, decoded bytes), `ToolImageRef`, `ClientMsg::ToolImage` answered by
@@ -176,6 +176,12 @@
     running"): when the mod takes a `Stop` on `/mod/poll`, `answer` looks at the session's pane (`tmux_pane`,
     the server's socket from its `$TMUX`) every second while the command is `delivered`, and picks "Exit and
     stop tasks" (Up to it, Enter only there; `exit_dialog` reads the cursor). Sessions not in tmux are left be.
+  - `src/server/picker.rs`: a client's model or effort switch, driven in Claude Code's `/model` picker, which the
+    mod opens: `switch` watches the pane while the command is unsettled and the main turn isn't running, walks
+    the rows, sets the effort and presses `s` (this session only). Enter goes only to a closed "More models" row
+    and to the confirm's "Yes, switch to" line: on a model row it would save the user's default for new
+    sessions. `picker` and `confirm` read the pane, `Terminal` lets tests drive a fake one. Needs the session
+    in tmux (else `no_terminal`).
   - `src/server/usage.rs`: the `claude-usage` daemon's figures for clients: `UsageConfig`, `load`
     (`claude_usage::view::load` into JSON, or `no_daemon`/`read_failed`), `run` (watches the dir for
     `state.json`, and its parent while it's missing; debounced, plus a 60 s tick; sends only a changed reading).
@@ -296,7 +302,7 @@
   - `src/board.rs`: one hub's sessions and agents from its messages, each session's conversations, open and
     settled questions and this app's answers; the session, agent, inbox and transcript views (project name
     from the hub's `project_name`, `SessionView.agents` the card's list (running agents under their finished ancestors, `agent_tree(true)`); `SessionView.cleared_to` (via `view_of`), `HubView.features`; `SessionView.tree` with every agent, the model and context; an agent
-    that reported but waits on a shell counts as running; `SessionView.spend`, `AgentView.spend`); routes `ServerMsg::History` to its conversation, `unknown_row`
+    that reported but waits on a shell counts as running; `SessionView.spend`, `AgentView.spend`; `model_label`, `effort`, `controls` for the model panel); routes `ServerMsg::History` to its conversation, `unknown_row`
     retries (`take_asks`), lost requests on a disconnect, `trim` when a transcript closes. `SessionView.cwd`. `HubBoard::live_projects` (project ids with a live session).
   - `src/locks.rs`: the locks view (milestone `lockview`): `view` keeps the hubs with feature `locks`, by machine,
     each with `reachable`, its resources (`label`: `need-` dropped) and landings; `RunView.long_at_ms` on holders
@@ -351,7 +357,7 @@
     (`.u-left`/`.u-right`, `display: contents` on phones), fits a phone held sideways (`max-height: 500px`)
     and caps the transcript at 820 px from 1300 px wide;
     `transcript.js` the transcript screen (virtual list, question forms, the composer for prompts
-    and notes with images (picker, paste, scaled to 1568 px, JPEG 0.85) and the slash menu, abort with its confirmation, command items, older pages asked for near the top with the view held
+    and notes with images (picker, paste, scaled to 1568 px, JPEG 0.85) and the slash menu, abort with its confirmation, the model and effort panel (also on `/model` or `/effort`; `modelChange` in `agents.js`; `app.js` draws its button in the header), command items, older pages asked for near the top with the view held
     still as they land); `start.js` the new-session screens (`#new` machines, roots with a Projects card, a folder with the model,
     agent, start and new-folder forms; `#new/<hub>/p/<root>/<path>` a project: Continue, past sessions, a live
     one opens its transcript; `#start/<hub>/<id>` a start's steps); `usage.js` the home screen's usage line and the usage screen
@@ -507,6 +513,7 @@
   - `src/inbox_ui.rs`: the inbox screen (`Inbox`: a `Table` of open questions across hubs, `columns`,
     `cell_text`; Enter opens it in its transcript through `Session::show_question`), `age_text`,
     `questions_text` (the board title's count).
+  - `src/model_menu.rs`: pure; the model and effort menu (`m`, palette `Model and effort`, or `/model`, `/effort` in the box): `change` (what a pick sends), `model_rows`, `effort_rows`; `session_ui.rs` `open_models` and `ui.rs`'s two `CommandPalette`s show them.
   - `src/slash_menu.rs`: pure; the `/` menu: `query_of` (the text after `/` while it has no space) and
     `items_for(commands)` (each command as a `MenuItem`, `/name` with the first line of its description and its
     origin as the hint). `Suggestions` (`Hints::Descriptions`, `max_width` the box's width, `menu_keys` in

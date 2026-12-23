@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use claude_hub::protocol::{Action, Answers, ClientMsg, Question, QuestionOutcome, ServerMsg};
+use claude_hub::protocol::{
+    Action, Answers, ClientMsg, Controls, Question, QuestionOutcome, ServerMsg,
+};
 use claude_transcript::starts::Want;
 use claude_transcript::transcript::{Older, Sent};
 use jiff::tz::TimeZone;
@@ -16,7 +18,7 @@ use tuidom::spans::Span;
 use tuidom::style::{FlexDirection, Length, Overflow, Style};
 use tuidom_components::{
     BarShown, ConfirmDialog, ConfirmDialogProps, Fact, FactLine, FactLineProps, Hints, KeyHint,
-    KeyHintProps, Label, LabelProps, LabelTone, SnakeSpinner, SnakeSpinnerProps, Spinner,
+    KeyHintProps, Label, LabelProps, LabelTone, MenuItem, SnakeSpinner, SnakeSpinnerProps, Spinner,
     SpinnerProps, StatusBar, StatusBarProps, SuggestionKeys, Suggestions, SuggestionsProps,
     TextArea, TextAreaProps, Tree, TreeNode, TreeProps, VimMode,
 };
@@ -31,6 +33,7 @@ use crate::board::HubStatus;
 use crate::footer::{Hint, first_fact_width, fit_ranked, with_priority};
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
 use crate::images::{self, ImageSource, Mode, State as ImageState};
+use crate::model_menu::{self, Current};
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
 use crate::question_ui::{QuestionCard, QuestionCardProps};
@@ -77,6 +80,14 @@ pub enum Pane {
 
 /// The session and agent the viewport was last fed with.
 type Fed = (Target, Option<String>);
+
+/// What the model menu was opened on, and the model its first step picked.
+#[derive(Debug, Clone, PartialEq)]
+struct ModelMenu {
+    target: Target,
+    controls: Controls,
+    model: Option<String>,
+}
 
 /// A question's form is kept per hub, session and question.
 type FormKey = (String, String, String);
@@ -177,6 +188,10 @@ pub struct Session {
     /// An item to select once the open conversation has it (from the inbox).
     pending_select: Arc<Mutex<Option<String>>>,
     pub prompt: PromptBox,
+    /// The model menu's two steps and what it was opened on.
+    pub models_open: Signal<bool>,
+    pub efforts_open: Signal<bool>,
+    model_menu: Signal<Option<ModelMenu>>,
     /// What the last key that failed (or found nothing) says in the footer, for a few seconds.
     flash: Flash,
     /// What the confirmation dialog asks; it is shown while `confirm_open`.
@@ -205,6 +220,9 @@ impl Session {
             starter: Arc::new(OnceLock::new()),
             new_below: state(false),
             prompt: PromptBox::new(sessions.clone(), links.clone(), doc.clone()),
+            models_open: state(false),
+            efforts_open: state(false),
+            model_menu: state(None),
             flash: state(None),
             confirm: state(None),
             confirm_open: state(false),
@@ -1035,6 +1053,7 @@ impl Session {
         let now_ms = crate::hubs::now_ms();
         let run = crate::usage_text::run_line(
             f.model.as_deref(),
+            f.effort.as_deref(),
             f.started_ms,
             f.ended_ms,
             f.output,
@@ -1224,7 +1243,9 @@ impl Session {
         };
         let typed = untracked(|| self.prompt.text.get());
         if typed.trim_end() == format!("/{}", command.name) {
-            self.prompt.send_text(&t, None);
+            if !self.take_picker_command() {
+                self.prompt.send_text(&t, None);
+            }
         } else {
             self.prompt.text.set(format!("/{} ", command.name));
         }
@@ -1234,7 +1255,125 @@ impl Session {
     fn send_from_box(&self) {
         if let Some(t) = untracked(|| self.open.get()) {
             let agent = untracked(|| self.agent.get());
+            if agent.is_none() && self.take_picker_command() {
+                return;
+            }
             self.prompt.send_text(&t, agent.as_deref());
+        }
+    }
+
+    /// Opens the model menu in place of a `/model` or `/effort` in the box, when the session can
+    /// switch. True when it did.
+    fn take_picker_command(&self) -> bool {
+        let Some(t) = untracked(|| self.open.get()) else {
+            return false;
+        };
+        if !model_menu::picker_command(&untracked(|| self.prompt.text.get()))
+            || self
+                .sessions
+                .read(|s| s.switching(&t.hub_id, &t.session_id))
+                .is_err()
+        {
+            return false;
+        }
+        self.prompt.text.set(String::new());
+        self.open_models();
+        true
+    }
+
+    /// `m`: the menu of models, then efforts.
+    pub fn open_models(&self) {
+        let Some(target) = untracked(|| self.open.get()) else {
+            return;
+        };
+        if untracked(|| self.agent.get()).is_some() {
+            self.fail("Switch the model from the main conversation");
+            return;
+        }
+        match self
+            .sessions
+            .read(|s| s.switching(&target.hub_id, &target.session_id))
+        {
+            Err(why) => self.fail(why),
+            Ok((controls, _)) => {
+                self.model_menu.set(Some(ModelMenu {
+                    target,
+                    controls,
+                    model: None,
+                }));
+                self.models_open.set(true);
+            }
+        }
+    }
+
+    pub fn model_menu_open(&self) -> bool {
+        untracked(|| self.models_open.get() || self.efforts_open.get())
+    }
+
+    fn running_model(&self, target: &Target) -> (Current, bool) {
+        self.sessions.read(|s| {
+            let (hub, session) = (target.hub_id.as_str(), target.session_id.as_str());
+            let current = s.switching(hub, session).map(|(_, c)| c);
+            (current.unwrap_or_default(), s.main_busy(hub, session))
+        })
+    }
+
+    pub fn model_rows(&self) -> Vec<MenuItem> {
+        self.sessions.revision().get();
+        let Some(menu) = self.model_menu.get() else {
+            return Vec::new();
+        };
+        let (current, busy) = self.running_model(&menu.target);
+        model_menu::model_rows(&menu.controls, &current, busy)
+    }
+
+    pub fn effort_rows(&self) -> Vec<MenuItem> {
+        self.sessions.revision().get();
+        let Some(menu) = self.model_menu.get() else {
+            return Vec::new();
+        };
+        let (current, busy) = self.running_model(&menu.target);
+        model_menu::effort_rows(&menu.controls, &current, menu.model.as_deref(), busy)
+    }
+
+    pub fn pick_model(&self, at: usize) {
+        let Some(mut menu) = untracked(|| self.model_menu.get()) else {
+            return;
+        };
+        let Some(model) = menu.controls.models.get(at).cloned() else {
+            return;
+        };
+        if menu.controls.efforts.is_empty() {
+            self.switch_model(&menu.target, Some(&model), None);
+            return;
+        }
+        menu.model = Some(model);
+        self.model_menu.set(Some(menu));
+        self.efforts_open.set(true);
+    }
+
+    pub fn pick_effort(&self, at: usize) {
+        let Some(menu) = untracked(|| self.model_menu.get()) else {
+            return;
+        };
+        let (current, _) = self.running_model(&menu.target);
+        let model = menu.model.as_deref();
+        let Some(choice) = model_menu::effort_choices(&menu.controls, &current, model)
+            .into_iter()
+            .nth(at)
+        else {
+            return;
+        };
+        self.switch_model(&menu.target, model, choice.as_deref());
+    }
+
+    fn switch_model(&self, target: &Target, model: Option<&str>, effort: Option<&str>) {
+        let (current, _) = self.running_model(target);
+        match model_menu::change(&current, model, effort) {
+            Some(action) => {
+                self.prompt.act(target, None, action);
+            }
+            None => self.say("Nothing to change", LabelTone::Muted),
         }
     }
 

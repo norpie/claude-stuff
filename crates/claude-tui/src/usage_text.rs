@@ -2,7 +2,7 @@
 //! in `UsageInfo.view`), the hubs' roles, and the figures of a session's spend and context.
 //! The words follow the app's usage page.
 
-use claude_hub::protocol::{ContextInfo, Spend};
+use claude_hub::protocol::{ContextInfo, Spend, model_label};
 pub use claude_hub::protocol::{pct, share_pct};
 use claude_transcript::usage::{Role, Shown, UsageEntry};
 use jiff::Timestamp;
@@ -430,15 +430,6 @@ pub fn context_level(ctx: &ContextInfo) -> Level {
     }
 }
 
-/// The model's family (`opus`, `sonnet`, `haiku`, `fable`) found in its id, else the id.
-pub fn model_name(id: &str) -> String {
-    let lower = id.to_lowercase();
-    ["opus", "sonnet", "haiku", "fable"]
-        .into_iter()
-        .find(|name| lower.contains(name))
-        .map_or_else(|| id.to_string(), str::to_string)
-}
-
 /// `12s`, `3m 12s`, `1h 04m`.
 pub fn span(ms: u64) -> String {
     let secs = ms / 1000;
@@ -453,6 +444,7 @@ pub fn span(ms: u64) -> String {
 /// tokens, each left out when not known.
 pub fn run_line(
     model: Option<&str>,
+    effort: Option<&str>,
     started_ms: Option<u64>,
     ended_ms: Option<u64>,
     output: Option<u64>,
@@ -460,7 +452,8 @@ pub fn run_line(
 ) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(model) = model.filter(|m| !m.is_empty()) {
-        parts.push(model_name(model));
+        parts.push(model_label(model));
+        parts.extend(effort.map(str::to_string));
     }
     if let Some(start) = started_ms {
         parts.push(span(ended_ms.unwrap_or(now_ms).saturating_sub(start)));
@@ -768,15 +761,6 @@ mod tests {
     }
 
     #[test]
-    fn a_model_is_named_by_its_family() {
-        assert_eq!(model_name("claude-opus-4-1-20250805"), "opus");
-        assert_eq!(model_name("claude-sonnet-4-5"), "sonnet");
-        assert_eq!(model_name("Claude-Haiku-4"), "haiku");
-        assert_eq!(model_name("fable-1"), "fable");
-        assert_eq!(model_name("gpt-9"), "gpt-9");
-    }
-
-    #[test]
     fn spans_are_short() {
         assert_eq!(span(0), "0s");
         assert_eq!(span(12_000), "12s");
@@ -792,16 +776,18 @@ mod tests {
         let started = 1_000_000;
         assert_eq!(
             run_line(
-                Some("claude-opus-4"),
+                Some("claude-opus-5-6"),
+                Some("high"),
                 Some(started),
                 None,
                 Some(12_000),
                 started + 192_000
             ),
-            "opus · 3m 12s · 12k out"
+            "Opus 5.6 · high · 3m 12s · 12k out"
         );
         assert_eq!(
             run_line(
+                None,
                 None,
                 Some(started),
                 Some(started + 5_000),
@@ -810,12 +796,18 @@ mod tests {
             ),
             "5s"
         );
-        assert_eq!(run_line(Some("claude-opus-4"), None, None, None, 5), "opus");
-        assert_eq!(run_line(None, None, None, None, 5), "");
-        assert_eq!(run_line(Some(""), None, None, Some(800), 5), "800 out");
         assert_eq!(
-            run_line(Some("claude-opus-4"), None, None, Some(0), 5),
-            "opus"
+            run_line(Some("claude-opus-4"), None, None, None, None, 5),
+            "Opus 4"
+        );
+        assert_eq!(run_line(None, Some("high"), None, None, None, 5), "");
+        assert_eq!(
+            run_line(Some(""), None, None, None, Some(800), 5),
+            "800 out"
+        );
+        assert_eq!(
+            run_line(Some("claude-opus-4"), None, None, None, Some(0), 5),
+            "Opus 4"
         );
     }
 

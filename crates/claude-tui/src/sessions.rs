@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::client::Update;
 use claude_hub::protocol::{
-    Action, Agent, BackgroundTask, ClientMsg, ContextInfo, CronJob, Event, HistoryPage, LocksInfo,
-    Notification, NotificationKind, OpenQuestion, QueueMark, QueueProject, Row, ServerMsg,
-    SessionInfo, SpendInfo,
+    Action, Agent, BackgroundTask, ClientMsg, ContextInfo, Controls, CronJob, Event, HistoryPage,
+    LocksInfo, Notification, NotificationKind, OpenQuestion, QueueMark, QueueProject, Row,
+    ServerMsg, SessionInfo, SpendInfo,
 };
 use claude_transcript::commands::{self, Commands};
 use claude_transcript::queue::{self, HubQueue, QueueSource, QueueView};
@@ -19,6 +19,7 @@ use claude_transcript::transcript::{
 use claude_transcript::usage::{self, HubUsage, Reading, UsageView};
 
 use crate::board::{State, finished, project_name, state_of};
+use crate::model_menu::Current;
 use crate::notices::Notices;
 use crate::requests::{Reply, Requests};
 
@@ -181,6 +182,8 @@ pub struct Figures {
     /// Agents run under it, so its spend has a part of their own.
     pub has_agents: bool,
     pub model: Option<String>,
+    /// The main conversation's only.
+    pub effort: Option<String>,
     pub started_ms: Option<u64>,
     pub ended_ms: Option<u64>,
     /// Output tokens; an agent's own only.
@@ -528,6 +531,7 @@ impl Sessions {
                     .values()
                     .any(|c| c.info.parent_id.as_deref() == Some(a.info.id.as_str())),
                 model: a.info.model.clone(),
+                effort: None,
                 started_ms: Some(a.info.started_ms.unwrap_or(a.first_seen_ms)),
                 ended_ms: a.ended_ms,
                 output: a.info.usage.as_ref().map(|u| u.output),
@@ -537,6 +541,7 @@ impl Sessions {
                 spend: s.info.spend.clone(),
                 has_agents: !s.agents.is_empty(),
                 model: s.info.model.clone(),
+                effort: s.info.effort.clone(),
                 started_ms: Some(s.info.first_seen_ms),
                 ended_ms: s.info.ended.as_ref().map(|e| e.at_ms),
                 output: None,
@@ -669,6 +674,26 @@ impl Sessions {
     pub fn main_busy(&self, hub_id: &str, session_id: &str) -> bool {
         self.session(hub_id, session_id)
             .is_some_and(|s| s.info.busy)
+    }
+
+    /// What the session can be switched to and what it runs, or why it can't be switched now.
+    pub fn switching(
+        &self,
+        hub_id: &str,
+        session_id: &str,
+    ) -> Result<(Controls, Current), &'static str> {
+        self.can_send(hub_id, session_id, None)?;
+        let info = self.session(hub_id, session_id).map(|s| &s.info);
+        info.and_then(|i| {
+            Some((
+                i.controls.clone()?,
+                Current {
+                    model: i.model.clone(),
+                    effort: i.effort.clone(),
+                },
+            ))
+        })
+        .ok_or("This session can't switch models from here")
     }
 
     /// What became of the answer this client sent to `question_id`.
