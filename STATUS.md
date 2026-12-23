@@ -1,12 +1,13 @@
-# Status (2026-12-23 14:14)
+# Status (2026-12-23 14:26)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- Started 14:14: `tui-start-nix`, main's nix check of claude-tui fails in the start tests (`briefs/tui-start-nix.md`); `notes` stage 2 lands after it (you said land; the check fails only on this).
+- Started 14:14: `tui-start-nix`, main's nix check of claude-tui fails in the start tests (`briefs/tui-start-nix.md`).
 - Started 14:24: `orchestrator` stage 6, the machine's orchestrator session in the hub (`briefs/orchestrator-hub.md`); stage 7, its pinned row in the app and TUI, follows.
-- Started 14:14: `orchestrator` stage 4, `workflow-lead start` (`briefs/orchestrator-lead.md`), on your default choices; the table is agreed.
+- `orchestrator` stage 4 landed 14:26 (ac064ef, `briefs/done/orchestrator-lead.md`): `workflow-lead start <repo>`, one live start in a scratch repo; needs your switch.
+- `notes` stage 2 landed 14:26 (ac064ef, `briefs/done/notes-layout.md`): `workflow-notes`, the global rules import and start hooks; stage 3, the migration, waits for your switch.
 - `polish` app leftovers landed 06:40 (2aee0b1, `briefs/done/polish-leftovers.md`): keyboard focus, Back after a display change, SendMessage rows, the desktop usage window's scroll, the queue files cache; needs your deploy of the app, TUI and desktop app.
 - `heredoc` patches A-C landed 04:15 (3c290b2, `briefs/done/heredoc-patch.md`), B kept; needs your switch.
 - `orchestrator` stages 2-3 landed 04:17 (8e93ba2, `briefs/done/orchestrator-table.md`): the table in `~/.claude/orchestrator/` agreed 14:00; `workflow-projects` needs the nix rebuild.
@@ -43,7 +44,7 @@
 
 - `attach` closed 12-22 (`plans/attach.md`)
 - `commands`, `flakes`, `aihub`, `notes`: active 12-23 (`plans/<id>.md`); `rules` draft
-- `orchestrator` slots across repos and a session that hands them out: active; stages 1-3 landed, stage 4 (the launcher) started 14:14 on your defaults (`plans/orchestrator.md`)
+- `orchestrator` slots across repos and a session that hands them out: active; stages 1-4 landed; 6 (the hub's orchestrator session) building, 7 (its pinned row) next (`plans/orchestrator.md`)
 - `redesign` closed 12-22 (`plans/redesign.md`)
 - `lockview` locks and landings in the app and TUI: active; stages 1–4 landed, deployed 12-22, the live run is left (`plans/lockview.md`)
 - `locks` one lock for the whole machine: active; its exit is met, the week's count is left (`plans/locks.md`)

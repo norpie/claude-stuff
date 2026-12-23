@@ -49,7 +49,7 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
 3. **The orchestrator's rules and agent** (done, 8e93ba2). `workflow/ORCHESTRATOR.md` (short) and an agent definition. Run by
    hand for the reset burn: the user and the lead of this repo fix the table and the lead acts as the
    orchestrator with `workflow-slots`.
-4. **The launcher.** Start a lead in a repo unattended. Surveyed (`briefs/orchestrator-launcher.md`): no door for it
+4. **The launcher** (done, ac064ef). Start a lead in a repo unattended. Surveyed (`briefs/orchestrator-launcher.md`): no door for it
    today; the smallest version is a `workflow-lead start` script over tmux, with no hub change. Building, on the
    user's default choices (`briefs/orchestrator-lead.md`).
 5. **After the burn.** Read what the slot table and the warnings showed, decide which rules in `LEAD.md` ("How
@@ -84,3 +84,4 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
 - 2026-12-23 05:34 Stage 4 surveyed (c133aa8): the hub has no start route for a local session; a tmux script is the smallest launcher. Four choices for the user before it is built.
 - 2026-12-23 14:14 The user took the defaults: the table as drafted (now `AGREED`), and for stage 4 a tmux script, bypassed permissions, the table as the go only for approved work, the user closes leads. Stage 4 started (`briefs/orchestrator-lead.md`).
 - 2026-12-23 14:24 The user made the orchestrator a permanent feature: one session per machine, pinned at the top of the session list in the app and TUI, started from its row, run in its data directory. Stages 6-8 added; stage 6 started (`briefs/orchestrator-hub.md`).
+- 2026-12-23 14:26 Stage 4 landed (ac064ef): `workflow-lead start <repo> --slots N [--dry-run]`, refusing on a draft table, no free slot, a session in the repo, a launch in the last 30 min or an untrusted folder; one live start in a scratch repo. Open: only a fake `claude` tried on the default tmux server; two first starts at once can fail one; `land-test.sh` failed once on a late "Killed sleep" line (`briefs/done/orchestrator-lead.md`).

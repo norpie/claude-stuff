@@ -22,7 +22,7 @@ Briefs are committed on code branches today. `~/repos/nix` pins this repo by com
 ## Stages
 
 1. **Can a worktree agent commit in a second repo** (done, aafc91c; `briefs/done/notes-commit.md`).
-2. **The layout and the loading**: the notes repo's shape, the global import and session and subagent hooks,
+2. **The layout and the loading** (done, ac064ef): the notes repo's shape, the global import and session and subagent hooks,
    the tools, agents and rules that name the in-repo paths (`briefs/notes-layout.md`). Look point: the user looks
    at the layout before it lands.
 3. **The migration**, one session through every repo.
@@ -42,3 +42,4 @@ Briefs are committed on code branches today. `~/repos/nix` pins this repo by com
   waits for the user's look; the migration also waits for their deploy, for that command.
 - 2026-12-23 05:27 Stage 2 built on `worktree-notes-layout` (313a658, check passed): `workflow-notes` (dir, commit, init, hook), the global import and start hooks, tools and rules for moved and unmoved repos. Held for the user's look (review item `notes-layout`).
 - 2026-12-23 14:14 The user said land it, with the defaults (plain repos stay plain, no backup, permissions untouched). Two landings failed in the nix check of claude-tui, which fails on `main` alone too (`briefs/tui-start-nix.md`); it lands once that is fixed.
+- 2026-12-23 14:26 Stage 2 landed (ac064ef) with the orchestrator launcher, whose check passed with the claude-tui nix check, so that one fails only at times. Stage 3 waits for the user's switch, which brings `workflow-notes`.
