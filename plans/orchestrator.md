@@ -34,6 +34,8 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
 7. **Its own data directory (user, 12-23).** The orchestrator keeps its state in a directory of its own: the
    priority table, and a surface-level note per project (path, what it is, its milestones and when they were
    last read). Default until decided: `~/.claude/orchestrator/`, outside git.
+8. **A session of its own per machine (user, 12-23).** Started from its pinned row in the app or TUI, not kept up by
+   the hub; it runs in its data directory, so it is in no repo.
 
 ## Stages
 
@@ -48,10 +50,20 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
    hand for the reset burn: the user and the lead of this repo fix the table and the lead acts as the
    orchestrator with `workflow-slots`.
 4. **The launcher.** Start a lead in a repo unattended. Surveyed (`briefs/orchestrator-launcher.md`): no door for it
-   today; the smallest version is a `workflow-lead start` script over tmux, with no hub change. Waits on the user's
-   four choices (review item `orchestrator-launcher`).
+   today; the smallest version is a `workflow-lead start` script over tmux, with no hub change. Building, on the
+   user's default choices (`briefs/orchestrator-lead.md`).
 5. **After the burn.** Read what the slot table and the warnings showed, decide which rules in `LEAD.md` ("How
    many agents") it replaces, and shorten them.
+6. **The machine's orchestrator session in the hub** (user, 12-23: a permanent feature). One orchestrator session
+   per hub (machine), run in `~/.claude/orchestrator/` (its data directory) with `--agent orchestrator`. Started
+   from a client, not by the hub on its own; it stays until ended. The hub refuses a second while one runs, marks
+   it in the session list (`SessionInfo`), and starts it outside the usual roots. Brief: `briefs/orchestrator-hub.md`.
+7. **The pinned row in the app and the TUI.** Each hub's orchestrator at the top of the session list, styled
+   apart from the other sessions; with none running, the row says so and starts one. Checked on the Note20.
+   Look point: the user looks at the row before stage 8 builds on it.
+8. **A long-lived orchestrator.** `ORCHESTRATOR.md` and its agent for a session started from the row: what it
+   does when started (the table, `workflow-projects`, what is ready), its check-in timer only while leads it
+   started run, and its reports in the review queue.
 
 ## Left open
 
@@ -71,3 +83,4 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
 - 2026-12-23 04:18 Stages 2 and 3 landed (8e93ba2). Open: `more_agents_fit` is given only on spend; the table waits for the user's agreement (review item `orchestrator-table`).
 - 2026-12-23 05:34 Stage 4 surveyed (c133aa8): the hub has no start route for a local session; a tmux script is the smallest launcher. Four choices for the user before it is built.
 - 2026-12-23 14:14 The user took the defaults: the table as drafted (now `AGREED`), and for stage 4 a tmux script, bypassed permissions, the table as the go only for approved work, the user closes leads. Stage 4 started (`briefs/orchestrator-lead.md`).
+- 2026-12-23 14:24 The user made the orchestrator a permanent feature: one session per machine, pinned at the top of the session list in the app and TUI, started from its row, run in its data directory. Stages 6-8 added; stage 6 started (`briefs/orchestrator-hub.md`).

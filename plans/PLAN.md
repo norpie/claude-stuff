@@ -337,6 +337,8 @@ with nothing left. Stages in `orchestrator.md`.
 - Optional: `usage` (its `more_agents_fit` sets the cap)
 - Exit: a burn runs with slots counted across at least three repos and the table's order kept, and the user
   reads what it did in the review queue and calls it useful.
+  Since 12-23 also: each machine's orchestrator is a session of its own, pinned at the top of the session list in
+  the app and the TUI, started from there.
 
 ## `flakes`: the tests that fail under load
 

@@ -5,6 +5,7 @@
 ## In progress
 
 - Started 14:14: `tui-start-nix`, main's nix check of claude-tui fails in the start tests (`briefs/tui-start-nix.md`); `notes` stage 2 lands after it (you said land; the check fails only on this).
+- Started 14:24: `orchestrator` stage 6, the machine's orchestrator session in the hub (`briefs/orchestrator-hub.md`); stage 7, its pinned row in the app and TUI, follows.
 - Started 14:14: `orchestrator` stage 4, `workflow-lead start` (`briefs/orchestrator-lead.md`), on your default choices; the table is agreed.
 - `polish` app leftovers landed 06:40 (2aee0b1, `briefs/done/polish-leftovers.md`): keyboard focus, Back after a display change, SendMessage rows, the desktop usage window's scroll, the queue files cache; needs your deploy of the app, TUI and desktop app.
 - `heredoc` patches A-C landed 04:15 (3c290b2, `briefs/done/heredoc-patch.md`), B kept; needs your switch.
