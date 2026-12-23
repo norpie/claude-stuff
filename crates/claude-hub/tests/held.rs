@@ -110,6 +110,9 @@ impl AgentSession for FakeSession {
 
     async fn close(&self) -> Result<(), SessionError> {
         self.called("close");
+        // The events end before the call does, as Codex's do.
+        self.script.events.lock().unwrap().remove(&self.id);
+        tokio::time::sleep(Duration::from_millis(50)).await;
         Ok(())
     }
 }
@@ -690,7 +693,8 @@ async fn a_stop_closes_the_session_after_interrupting_a_turn() {
     client.run("fake-1", "stop", Action::Stop).await;
     assert_eq!(hub.called().await, "fake-1 interrupt");
     assert_eq!(hub.called().await, "fake-1 close");
-    client.session(|i| i.ended.is_some()).await;
+    let info = client.session(|i| i.ended.is_some()).await;
+    assert_eq!(info.ended.unwrap().reason.as_deref(), Some("exit"));
     hub.handle.stop().await;
 }
 

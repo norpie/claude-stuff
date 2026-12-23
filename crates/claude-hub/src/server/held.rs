@@ -250,13 +250,14 @@ async fn run(sh: Arc<Shared>, backend: Arc<dyn Backend>, held: Held, place: Plac
         }
     };
     match ended {
-        Some(reason) => {
+        Some(reason) => match driver.stopping.take() {
             // A stop the session ended under was carried out.
-            if let Some(command) = driver.stopping.take() {
+            Some(command) => {
                 driver.report(&command, CommandStatus::Done, None);
+                driver.end("exit");
             }
-            driver.end(&reason);
-        }
+            None => driver.end(&reason),
+        },
         None => driver.end("exit"),
     }
     driver.poll = None;
