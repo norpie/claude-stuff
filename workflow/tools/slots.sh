@@ -67,8 +67,20 @@ if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); 
 else
     repo=$PWD
 fi
-key=$(printf '%s\n%s' "$repo" "$session" | sha256sum | cut -c1-16)
+# A project's folder in the notes repo (the one with a STATUS.md) has the path its code repo has under ~/repos.
+notes=$(realpath -m -- "${WORKFLOW_NOTES_DIR:-$HOME/repos/notes}")
+if [[ $repo == "$notes" ]]; then
+    at=$(realpath -- "$PWD")
+    while [[ $at == "$notes"/* && ! -e $at/STATUS.md ]]; do at=${at%/*}; done
+    [[ $at != "$notes"/* ]] || repo=$(realpath -m -- "${WORKFLOW_REPOS_DIR:-$HOME/repos}")/${at#"$notes"/}
+fi
+holder_key() { # <repo>
+    printf '%s\n%s' "$1" "$session" | sha256sum | cut -c1-16
+}
+key=$(holder_key "$repo")
 mine=$dir/$key.holder
+# Slots this session took from its notes folder before that counted as the code repo.
+in_notes=$dir/$(holder_key "$notes").holder
 
 lock_table() {
     mkdir -p "$dir"
@@ -102,13 +114,14 @@ load_table() {
     done
 }
 
-# The caller's holder in the loaded table: sets my_count and my_since.
+# The caller's slots in the loaded table: sets my_count and my_since.
 find_mine() {
     local i
     my_count=0 my_since=''
     for i in "${!files[@]}"; do
-        if [[ ${files[i]} == "$mine" ]]; then
-            my_count=${counts[i]} my_since=${sinces[i]}
+        if [[ ${files[i]} == "$mine" || ${files[i]} == "$in_notes" ]]; then
+            my_count=$((my_count + counts[i]))
+            [[ -n $my_since && $my_since < ${sinces[i]} ]] || my_since=${sinces[i]}
         fi
     done
 }
@@ -118,6 +131,7 @@ write_mine() { # <count> <since>
     ticks=$(start_ticks "$owner")
     printf '%s\n' "$owner" "$ticks" "$repo" "$session" "$1" "$2" >"$dir/.$key.$$"
     mv -f -- "$dir/.$key.$$" "$mine"
+    [[ $in_notes == "$mine" ]] || rm -f -- "$in_notes"
 }
 
 log_short() { # <asked> <got>
@@ -186,7 +200,7 @@ cmd_release() {
     find_mine
     if ((my_count > 0)); then
         if [[ -z $n ]] || ((n >= my_count)); then
-            rm -f -- "$mine"
+            rm -f -- "$mine" "$in_notes"
             my_count=0
         else
             my_count=$((my_count - n))

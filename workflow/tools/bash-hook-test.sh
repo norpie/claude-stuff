@@ -10,7 +10,7 @@ stats=$(realpath "$2")
 src=${3:+$(realpath "$3")}
 tmp=$(realpath "$(mktemp -d)")
 export HOME=$tmp/home XDG_STATE_HOME=$tmp/state GIT_CONFIG_NOSYSTEM=1
-unset WORKFLOW_HOOK_MODES GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME
+unset WORKFLOW_HOOK_MODES WORKFLOW_NOTES_DIR GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME
 mkdir "$HOME" "$XDG_STATE_HOME" "$XDG_STATE_HOME/workflow-hooks"
 log=$XDG_STATE_HOME/workflow-hooks/warnings.jsonl
 
@@ -118,6 +118,16 @@ line=$(tail -n 1 "$log")
     fail "log line: $line"
 jq -e '.time | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")' <<<"$line" >/dev/null || fail "log time: $line"
 ok "log line fields, repo from a worktree"
+
+notes=$HOME/repos/notes
+git init -q "$notes"
+mkdir -p "$notes/group/app/plans" "$notes/other"
+touch "$notes/group/app/STATUS.md"
+for pair in "group/app:app" "group/app/plans:app" "other:notes" ".:notes"; do
+    run 'pgrep -f x' "$notes/${pair%:*}"
+    [[ $(tail -n 1 "$log" | jq -r .repo) == "${pair#*:}" ]] || fail "repo in ${pair%:*}: $(tail -n 1 "$log")"
+done
+ok "a notes folder counts as its code repo"
 
 run 'pgrep -f x'
 line=$(tail -n 1 "$log")

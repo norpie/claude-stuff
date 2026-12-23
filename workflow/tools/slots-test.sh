@@ -7,7 +7,7 @@ set -euo pipefail
 slots=$(realpath "$1")
 tmp=$(mktemp -d)
 export XDG_RUNTIME_DIR=$tmp/run XDG_STATE_HOME=$tmp/state HOME=$tmp/home WORKFLOW_SLOTS_SETTINGS=$tmp/slots.toml
-unset CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_SLOTS_WAIT_SECONDS
+unset CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_SLOTS_WAIT_SECONDS WORKFLOW_NOTES_DIR WORKFLOW_REPOS_DIR
 mkdir "$tmp/run" "$tmp/state" "$tmp/home" "$tmp/plain"
 cd "$tmp"
 
@@ -131,6 +131,42 @@ expect "holders in repo a" "$(run "$o1" s1 "$repo_a" status --json | jq '.holder
 run "$o1" s1 "$repo_a" release >/dev/null
 run "$o2" s3 "$repo_a" release >/dev/null
 ok "two repos"
+
+code=$HOME/repos/group/app notes=$HOME/repos/notes
+git init -q "$code"
+git init -q "$notes"
+mkdir -p "$notes/group/app/plans" "$notes/other"
+touch "$notes/group/app/STATUS.md"
+holders() { run "$o1" s1 "$code" status --json | jq -c '[.holders[] | [.repo, .count]] | sort'; }
+expect "take in the code repo" "$(run "$o1" s1 "$code" take 2)" 2
+expect "take in its notes folder" "$(run "$o1" s1 "$notes/group/app/plans" take 1)" 1
+expect "one holder, under the code repo" "$(holders)" "[[\"$code\",3]]"
+expect "release from the notes folder" "$(run "$o1" s1 "$notes/group/app" release 2)" 1
+expect "release from the code repo" "$(run "$o1" s1 "$code" release)" 0
+expect "take outside any project's notes" "$(run "$o1" s1 "$notes/other" take 1)" 1
+expect "that one is the notes repo's" "$(holders)" "[[\"$notes\",1]]"
+run "$o1" s1 "$notes/other" release >/dev/null
+ok "a notes folder counts as its code repo"
+
+old_holder() { # <session> <count>: as written when a notes folder counted as the notes repo
+    printf '%s\n' "$o1" "$(sed 's/.*) //' "/proc/$o1/stat" | cut -d' ' -f20)" "$notes" "$1" "$2" 2026-01-01T00:00:00Z \
+        >"$XDG_RUNTIME_DIR/workflow-slots/$(printf '%s\n%s' "$notes" "$1" | sha256sum | cut -c1-16).holder"
+}
+old_holder s1 2
+old_holder s4 1
+expect "part of an old holder released" "$(run "$o1" s1 "$notes/group/app" release 1)" 1
+expect "it moved to the code repo" "$(holders)" "[[\"$code\",1],[\"$notes\",1]]"
+run "$o1" s1 "$code" release >/dev/null
+old_holder s1 2
+expect "take beside an old holder" "$(run "$o1" s1 "$code" take 1)" 1
+expect "the two are one" "$(holders)" "[[\"$code\",3],[\"$notes\",1]]"
+expect "the older time is kept" "$(run "$o1" s1 "$code" status --json | jq -r '.holders[] | select(.count == 3).since')" 2026-01-01T00:00:00Z
+old_holder s1 2
+expect "release of both" "$(run "$o1" s1 "$code" release)" 0
+expect "another session's is left" "$(holders)" "[[\"$notes\",1]]"
+run "$o1" s4 "$code" release >/dev/null
+expect "none left" "$(holders)" "[]"
+ok "holders from before are still releasable"
 
 run "$o1" s1 "$repo_a" take 2 >/dev/null
 json=$(run "$o1" s1 "$repo_a" status --json)

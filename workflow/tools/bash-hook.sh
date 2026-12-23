@@ -256,6 +256,13 @@ if [[ -n $cwd ]]; then
     common=$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=
     if [[ -n $common ]]; then
         repo=$(basename "$(dirname "$common")")
+        # A project's folder in the notes repo is the one with a STATUS.md.
+        notes=$(realpath -m -- "${WORKFLOW_NOTES_DIR:-${HOME:-}/repos/notes}")
+        if [[ $common == "$notes/.git" ]]; then
+            at=$(realpath -- "$cwd")
+            while [[ $at == "$notes"/* && ! -e $at/STATUS.md ]]; do at=${at%/*}; done
+            [[ $at != "$notes"/* ]] || repo=${at##*/}
+        fi
     else
         repo=$(basename "$cwd")
     fi
