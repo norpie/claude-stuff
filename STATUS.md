@@ -1,9 +1,12 @@
-# Status (2026-12-23 03:11)
+# Status (2026-12-23 03:42)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
+- Started 03:42 on the user's go: `orchestrator` stages 2-3 (`briefs/orchestrator-table.md`), `commands`
+  (`briefs/commands.md`), `flakes` (`briefs/flakes.md`), `aihub` stage 1 (`briefs/aihub-codex.md`), `notes`
+  stage 1 (`briefs/notes-commit.md`).
 - `attach` landed 21:42 and closed (de8c5a0, `plans/attach.md`): needs the deploy, then the first real post; the APK for your devices is building.
 - `polish`: the image viewer landed 21:29 (7fbca1a, `briefs/done/viewer.md`); left open: save on Android needs a native command. Needs your deploy of the app.
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
@@ -22,9 +25,8 @@
 ## Next
 
 - `midturn` landed (31b1de5, mod 0.15.0): hub prompts reach a running turn. Left open: `history.rs` `row_from_line` skips the folded prompt's attachment row, and a typed prompt shows twice in the hub (`briefs/done/midturn-prompts.md`).
-- `locks`: on 12-17, count the timing runs a build spoiled since 12-10 and the repo each came from, then close it (`plans/locks.md`, stage 3).
 - `usage` stage 4: the spread, too narrow in both windows; the 12 h prior is tested on window C after 12-16 23:00Z (`briefs/usage-backtest.md`).
-- `timing-tests` follow-up: `claude-app::hubs a_hub_restart_neither_reposts_nor_cancels_a_standing_review` failed once under load (`plans/parity.md` 16:03), the 300–500 ms login timeout in the other test hubs, and the dropped-login race that may force a client to pair again, and two `claude-tui::git` paging tests that take about a minute and time out at 120 s under load (`briefs/done/timing-tests.md`).
+- (in `flakes`) `timing-tests` follow-up: `claude-app::hubs a_hub_restart_neither_reposts_nor_cancels_a_standing_review` failed once under load (`plans/parity.md` 16:03), the 300–500 ms login timeout in the other test hubs, and the dropped-login race that may force a client to pair again, and two `claude-tui::git` paging tests that take about a minute and time out at 120 s under load (`briefs/done/timing-tests.md`).
 - `polish` 43 and 44 landed (8a01bd8): 44 caps the hub's login snapshot at 2 MiB of rows; needs your switch (`briefs/done/polish-44.md`).
 - Reflection 12-12 to 12-15 landed (86b9067): new rules, `workflow-tmux`, the checkin wait fix and the hub's shared-session end fix; `workflow-tmux` and the hub fix need your switch. Left open: naming the process on each batch, a mod change (`briefs/done/hub-shared-session-end.md`).
 - `polish`: focus jumping to Back when a keyboard connects, and the small desktop usage window (`plans/polish.md`, Left open).
@@ -34,6 +36,7 @@
 ## Milestones
 
 - `attach` closed 12-22 (`plans/attach.md`)
+- `commands`, `flakes`, `aihub`, `notes`: active 12-23 (`plans/<id>.md`); `rules` draft
 - `orchestrator` slots across repos and a session that hands them out: active; stage 1 landed (`plans/orchestrator.md`)
 - `redesign` closed 12-22 (`plans/redesign.md`)
 - `lockview` locks and landings in the app and TUI: active; stages 1–4 landed, deployed 12-22, the live run is left (`plans/lockview.md`)

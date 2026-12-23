@@ -1,0 +1,34 @@
+# Plan: `notes`, the working notes out of the code repos (2026-12-23)
+
+PLAN.md's `notes`.
+
+## Where it starts
+
+`briefs/notes-survey.md`: 23 repos run the workflow (12 under `~/repos`, 10 under `~/repos/dc/`,
+`Leonida/tandem`); notes are committed in all, and claude-stuff, constellation and tuidom are public.
+Briefs are committed on code branches today. `~/repos/nix` pins this repo by commit.
+
+## Decisions
+
+1. **One notes repo for everything (user, 12-23)**, work repos in a folder of their own.
+2. **Images outside git (user, 12-23).**
+3. **Every repo moves (user, 12-23)**, and the workflow loads everywhere without `/install-workflow`.
+4. **Private (user, 12-23):** the author e-mail, username and hostnames are public on purpose. To scrub: LAN
+   and Tailscale addresses, the test phone's serial, work project names, the screenshots.
+5. **One session does the migration (user, 12-23)**, through every repo in one go, launched from here.
+6. **This repo's history is rewritten (user, 12-23)** once the whole plan is done. Open: constellation and
+   tuidom, also public with notes.
+
+## Stages
+
+1. **Can a worktree agent commit in a second repo** (`briefs/notes-commit.md`).
+2. **The layout and the loading**: the notes repo's shape, the global import and session and subagent hooks,
+   the tools, agents and rules that name the in-repo paths.
+3. **The migration**, one session through every repo.
+4. **The rewrite** of this repo's history, then the `~/repos/nix` pin.
+
+## Left open
+
+## Log
+
+- 2026-12-23 03:40 Started on the user's go; stage 1 briefed (`briefs/notes-commit.md`).

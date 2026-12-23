@@ -344,7 +344,7 @@ The timing faults left from `timing-tests` and `parity`: the hub-restart review 
 timeouts in the test hubs, the dropped-login race that can make a client pair again, and the two `claude-tui`
 `git` paging tests that take about a minute and time out at 120 s under load (`briefs/done/timing-tests.md`).
 
-- State: draft (12-23)
+- State: active (12-23)
 - Needs: none
 - Optional: none
 - Exit: each fault is fixed or explained, and a week of landings has no rerun for any of them.
@@ -368,7 +368,7 @@ Claude Code is sorted into: runs as is, needs an argument, or needs a client scr
 the "Switch model?" confirm is answered, a switch doesn't write the shared `settings.json` default, and the
 clients show the current model. Named for any backend, so `aihub` reuses it (`briefs/aihub-survey.md` 4).
 
-- State: draft (12-23)
+- State: active (12-23)
 - Needs: none
 - Optional: none
 - Exit: the user goes a week without opening a session's tmux window for a missing command.
@@ -381,9 +381,9 @@ everything needed is supported. The plugin protocol is close to agent-neutral; l
 history and spend are Claude-only (`briefs/aihub-survey.md`). The rename to `ai-hub` (514 lines in 131 files;
 the app id, state paths, keystore and nix options break a deployed install) is a stage of its own, last.
 
-- State: draft (12-23)
-- Needs: `commands`
-- Optional: none
+- State: active (12-23)
+- Needs: none (the hub's side waits for `commands`)
+- Optional: `commands`
 - Exit: the user runs a Codex and a little-coder session from the app for a day's work.
 
 ## `notes`: the working notes out of the code repos
@@ -395,7 +395,7 @@ rewritten. Decided (user, 12-23): one notes repo; work repos under their own fol
 author e-mail, username and hostnames are public on purpose and stay. Still to scrub: LAN and Tailscale
 addresses, the test phone's serial, work project names, the screenshots. Survey: `briefs/notes-survey.md`.
 
-- State: draft (12-23)
+- State: active (12-23)
 - Needs: none
 - Optional: `orchestrator` (its data directory can live in the notes repo)
 - Exit: every repo runs from the notes repo with nothing installed in it, and this repo's public history has
