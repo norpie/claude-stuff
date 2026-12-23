@@ -8,9 +8,9 @@ login path and the test hubs' timeouts, and tell the lead if you must touch them
 
 ## Where it stands
 
-Probes done and the design settled (03:48, "Findings"); the Steps are being built by a coder. The session's model and
-effort can be switched for that session alone, by the hub driving Claude Code's own picker with `s` ("use this session
-only"); no mod call does it.
+Steps 1 to 3 (hub, mod, app) are built, and the hub and mod pass the live run ("The live run"). The TUI (step 4) is
+being built; the app still has to be looked at on the Note20. The session's model and effort are switched for that
+session alone, by the hub driving Claude Code's own picker with `s` ("use this session only"); no mod call does it.
 
 ## What has to exist
 
@@ -250,3 +250,20 @@ binary, not run, because it signs in or out, spends money, posts something or st
 - Escape in the terminal empties the queue: a waiting `$.command.run` then throws "the command was removed from the
   queue before it ran", and later ones throw "the session was stopped and nobody has sent input since" until a prompt
   is typed. Both reach the client as the refusal's reason.
+
+### The live run (04:12 to 04:28)
+
+The sandbox above with the debug hub of this branch, sonnet and haiku, commands sent by `claude-hub watch`. The scratch
+`settings.json` had the same checksum after every run.
+
+- **Works**: a model, a model with an effort, an effort alone; rows above the start (the list wraps) and under "More
+  models"; a switch asked mid-turn (queued, made when the turn ended); the "Switch model?" confirm, answered; a model the
+  picker lacks (`unknown_model`, the picker closed); the user's Escape (`not_switched`); panes of 60x18 and 80x12.
+  About 1 to 3 s from the command to `done`.
+- `/goal <condition>` starts its turn; `/goal clear` in the middle of one stops the turn and clears it at once. Bare `/goal`
+  is `needs_argument`, `/model` and `/effort high` are `use_picker`, `/theme` is `unknown_command`.
+- **Three faults found and fixed**: the picker's run resolves before `$.session.model()` changes, so every real switch read
+  `not_switched` (the mod now waits up to 3 s); after a `/model` typed in the terminal the hub kept the old model's effort
+  (now unknown until the next turn ends); in a low pane the picker's first row pushes the footer off, the hub no longer saw
+  the picker and left it open, blocking the session (now known by the `▔` rule above the title too, and the hub closes the
+  picker after three failed drives).
