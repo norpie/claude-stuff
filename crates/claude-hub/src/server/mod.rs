@@ -34,6 +34,7 @@ pub mod folders;
 pub mod git;
 pub mod images;
 pub mod locks;
+mod picker;
 pub mod projects;
 pub mod queue;
 pub mod queue_files;
@@ -752,12 +753,24 @@ async fn mod_poll(
             commands
         };
         if !commands.is_empty() {
-            for c in commands.iter().filter(|c| c.action == Action::Stop) {
-                tokio::spawn(exit::answer(
-                    sh.clone(),
-                    guard.session_id.clone(),
-                    c.command_id.clone(),
-                ));
+            for c in &commands {
+                let (sh, session, id) =
+                    (sh.clone(), guard.session_id.clone(), c.command_id.clone());
+                match &c.action {
+                    Action::Stop => {
+                        tokio::spawn(exit::answer(sh, session, id));
+                    }
+                    Action::SetModel { model, effort } => {
+                        tokio::spawn(picker::switch(
+                            sh,
+                            session,
+                            id,
+                            model.clone(),
+                            effort.clone(),
+                        ));
+                    }
+                    Action::Prompt { .. } | Action::Abort | Action::Note { .. } => {}
+                }
             }
             drop(guard);
             return Ok(Json(ModReply {

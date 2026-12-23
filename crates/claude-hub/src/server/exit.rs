@@ -2,7 +2,7 @@
 //! `/exit` stops at "Background work is running" until someone picks a choice in the pane, so the
 //! hub picks "Exit and stop tasks" for an end a client asked for.
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,24 +38,23 @@ pub(super) fn exit_dialog(pane: &str) -> Option<usize> {
     Some(cursor)
 }
 
+/// The session's tmux pane and its server's socket; `None` when it isn't in tmux.
+pub(super) fn pane_of(sh: &Shared, session_id: &str) -> Option<(String, Option<PathBuf>)> {
+    let state = sh.state();
+    let info = state.session_info(session_id)?;
+    let socket = info
+        .tmux
+        .as_deref()
+        .and_then(|t| t.split(',').next())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    Some((info.tmux_pane.clone()?, socket))
+}
+
 /// Watches the pane of a session whose mod took a client's end, and answers the exit dialog
 /// there with "Exit and stop tasks", while the end is unsettled. A session not in tmux is left be.
 pub(super) async fn answer(sh: Arc<Shared>, session_id: String, command_id: String) {
-    let (pane, socket) = {
-        let state = sh.state();
-        let Some(info) = state.session_info(&session_id) else {
-            return;
-        };
-        let socket = info
-            .tmux
-            .as_deref()
-            .and_then(|t| t.split(',').next())
-            .filter(|s| !s.is_empty())
-            .map(Path::new)
-            .map(Path::to_path_buf);
-        (info.tmux_pane.clone(), socket)
-    };
-    let Some(pane) = pane else {
+    let Some((pane, socket)) = pane_of(&sh, &session_id) else {
         return;
     };
     let tmux = Tmux {
