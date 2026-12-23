@@ -86,7 +86,7 @@ const Transcript = (() => {
   function estimate(item) {
     const lines = (text, per) => Math.ceil(((text || "").length + 1) / per);
     switch (item.kind) {
-      case "tool": return 38 + (item.images && hubHas("tool_image") ? 112 : 0);
+      case "tool": return 38 + (item.images && hasToolImages() ? 112 : 0);
       case "run": return 38;
       case "notice": return 34;
       case "slash": return 34;
@@ -423,7 +423,9 @@ const Transcript = (() => {
     let busy = false;
     if (key && key.agent_id) busy = !!(head && head.agent && head.agent.running && (head.agent.busy || s.busy));
     else busy = !!(s && s.busy);
-    el.replaceChildren(busy ? h("p", { class: "working" }, h("i"), "Working") : "");
+    const why = s && !key.agent_id && s.end_why;
+    el.replaceChildren(busy ? h("p", { class: "working" }, h("i"), "Working")
+      : why ? h("p", { class: "q-hint" }, `Ended: ${why}`) : "");
   }
 
   function sameKey(a, b) {
@@ -470,6 +472,10 @@ const Transcript = (() => {
     return !!(head && head.features && head.features.includes(feature));
   }
 
+  function hasToolImages() {
+    return hubHas("tool_image") && head.session.tool_images !== false;
+  }
+
   // A thumbnail button that fills in when `fetch()` answers, and becomes a chip when it fails.
   // `id` is the cache key.
   function thumbNode(id, label, fetch) {
@@ -500,7 +506,7 @@ const Transcript = (() => {
 
   // The images of a tool call, as thumbnails under its line; nothing where the hub can't send them.
   function toolImages(it) {
-    if (!key || !it.images || !hubHas("tool_image")) return null;
+    if (!key || !it.images || !hasToolImages()) return null;
     const { hub_id, session_id, agent_id } = key;
     return h("div", { class: "img-chips tool-imgs" }, it.images.map((img) =>
       thumbNode(`tool\n${hub_id}\n${session_id}\n${agent_id || ""}\n${it.id}\n${img.index}`, img.label,
@@ -659,6 +665,7 @@ const Transcript = (() => {
     use_picker: "switch it with the model button",
     needs_argument: "the command needs an argument",
     unknown_command: "this command only works in the terminal",
+    dropped: "dropped when the turn was stopped",
   };
 
   function commandStatus(it) {
@@ -1095,7 +1102,7 @@ const Transcript = (() => {
     const s = head.session;
     if (key.agent_id) {
       const a = head.agent;
-      if (!a || !a.running) return { hidden: true };
+      if (!a || !a.running || s.notes === false) return { hidden: true };
       return { note: true, off: offReason(s), hint: "" };
     }
     if (s.ended) return { hidden: true };
@@ -1387,10 +1394,11 @@ const Transcript = (() => {
   $("t-end-new").addEventListener("click", async () => {
     const k = key;
     const cwd = head && head.session.cwd;
+    const backend = head && head.session.backend;
     $("t-end-confirm").hidden = true;
     if (!k || !cwd || !(await send({ type: "stop" }))) return;
     try {
-      await NewSession.startIn(k.hub_id, cwd);
+      await NewSession.startIn(k.hub_id, cwd, backend && backend.id);
     } catch (e) {
       toast(String(e));
     }

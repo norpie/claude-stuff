@@ -1386,6 +1386,21 @@ impl Hubs {
         agent: Option<String>,
         resume: Option<String>,
     ) -> anyhow::Result<String> {
+        self.start_session_on(hub_id, root, path, model, agent, resume, None)
+    }
+
+    /// [`Hubs::start_session`] on the named backend (None: Claude).
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_session_on(
+        &self,
+        hub_id: &str,
+        root: &str,
+        path: &str,
+        model: Option<String>,
+        agent: Option<String>,
+        resume: Option<String>,
+        backend: Option<String>,
+    ) -> anyhow::Result<String> {
         let mut hubs = self.lock();
         let hub = hubs.get_mut(hub_id).context("that machine isn't paired")?;
         if !matches!(hub.status, Status::Connected { .. }) {
@@ -1394,9 +1409,14 @@ impl Hubs {
         let now = now_ms();
         let n = self.command_counter.fetch_add(1, Ordering::Relaxed);
         let start_id = format!("app-start-{now}-{n}");
-        let msg = hub
+        let mut msg = hub
             .starts
             .sending(&start_id, root, path, model, agent, resume, now);
+        if let Some(backend) = &backend
+            && let Some(named) = hub.starts.on_backend(&start_id, backend)
+        {
+            msg = named;
+        }
         if hub.outbox.send(msg).is_err() {
             hub.starts.not_sent(&start_id);
             bail!("the connection to {} has stopped", hub.machine);
@@ -1719,6 +1739,13 @@ impl Hubs {
                     });
                     return;
                 }
+                if let ServerMsg::Roots(_) = &msg {
+                    let changed = hub.board.apply(&msg);
+                    hub.waiting.answer(&msg);
+                    drop(hubs);
+                    self.touch(changed);
+                    return;
+                }
                 if hub.waiting.answer(&msg) {
                     return;
                 }
@@ -1753,6 +1780,9 @@ impl Hubs {
                 changed.board |= started;
                 for ask in hub.board.take_asks() {
                     self.send_ask(hub_id, hub, ask);
+                }
+                if hub.board.wants_backend_names() {
+                    let _ = hub.outbox.send(ClientMsg::Roots);
                 }
                 changed
             }
@@ -1942,6 +1972,11 @@ mod tests {
             cleared_to: None,
             watched: false,
             spend: None,
+            backend: None,
+            limits: None,
+            end_why: None,
+            notes: true,
+            tool_images: true,
         }
     }
 

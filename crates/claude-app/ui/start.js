@@ -33,12 +33,15 @@ const NewSession = (() => {
     no_hello: "No word from the session yet",
     bad_resume: "That session can't be resumed in this folder.",
     live: "That session is running already.",
+    unknown_backend: "The hub doesn't offer that backend.",
+    launch_failed: "The session couldn't be started.",
   };
 
-  const options = new Map(); // hub id -> { roots, models, default_model }
+  const options = new Map(); // hub id -> { roots, models, default_model, backends }
   let token = 0; // the latest render; an older fetch that finishes late is dropped
   let model; // the model picked, kept across folders; undefined until the hub's default applies
   let agent = null;
+  let backend = null; // the backend picked; null is Claude
   let creating = false;
   let current = null; // the parsed route on show
   let afterFlow = null; // the transcript to open once back where the flow began
@@ -92,6 +95,53 @@ const NewSession = (() => {
   async function optionsOf(hub, fresh) {
     if (fresh || !options.has(hub)) options.set(hub, await invoke("start_options", { hubId: hub }));
     return options.get(hub);
+  }
+
+  // ---- backends: what the hub lists beside Claude; none when it has Claude alone ----
+
+  const otherThanClaude = (id) => (id && id !== "claude" ? id : null);
+  const listed = (opts, id) => (opts && opts.backends || []).find((b) => b.id === (id || "claude"));
+
+  // What a start on the backend may ask.
+  function offer(opts, id) {
+    const b = listed(opts, id);
+    if (b) return b;
+    if (id) return { models: [], default_model: null, agents: false };
+    return { models: opts.models, default_model: opts.default_model, agents: true };
+  }
+
+  // The backend's name; its id while the hub hasn't said. Null for Claude.
+  function backendName(hub, id) {
+    const other = otherThanClaude(id);
+    if (!other) return null;
+    const b = listed(options.get(hub), other);
+    return b ? b.name : other;
+  }
+
+  // Picks a backend the hub lists, and keeps the picked model only if that one has it.
+  function fit(opts, wanted) {
+    backend = listed(opts, wanted) ? otherThanClaude(wanted) : null;
+    const o = offer(opts, backend);
+    const keep = model === null ? o.default_model == null : o.models.includes(model);
+    if (model === undefined || !keep) model = o.default_model ?? null;
+  }
+
+  function modelChoices(opts) {
+    const o = offer(opts, backend);
+    const models = o.models.map((m) => ({ value: m, label: m, note: m === o.default_model ? "default" : null }));
+    const own = backend ? listed(opts, backend).name : "claude";
+    if (o.default_model == null) models.unshift({ value: null, label: "Default", note: `${own}'s own` });
+    return models;
+  }
+
+  // The backend's label and chips, when the hub has any beside Claude.
+  function backendChips(opts, redraw) {
+    if (!opts.backends || !opts.backends.length) return [];
+    const choices = opts.backends.map((b) => ({ value: otherThanClaude(b.id), label: b.name }));
+    return [
+      h("div", { class: "n-label" }, "Backend"),
+      chips(choices, () => backend, (v) => { fit(opts, v); redraw(); }),
+    ];
   }
 
   // A route is shown, or left (null).
@@ -220,8 +270,8 @@ const NewSession = (() => {
     }
     if (mine !== token) return;
     if (past.reason) return body(problem(LISTING_WHY[past.reason] || `Refused: ${past.reason}`));
-    const keep = model === null ? opts.default_model == null : opts.models.includes(model);
-    if (model === undefined || !keep) model = opts.default_model ?? null;
+    // The chips start on the backend of the session Continue resumes.
+    fit(opts, past.sessions.length ? past.sessions[0].backend : backend);
     renderProject(r, opts, past);
   }
 
@@ -239,8 +289,13 @@ const NewSession = (() => {
       status.className = "status";
       status.textContent = "";
       try {
+        // A resume goes to the session's own backend, with the picked model only if it has it.
+        const own = otherThanClaude(s.backend);
+        const o = offer(opts, own);
+        const picked = model === null || o.models.includes(model) ? model : o.default_model ?? null;
         const id = await invoke("start_session", {
-          hubId: r.hub, root: past.root, path: r.path, model, agent: null, resume: s.session_id,
+          hubId: r.hub, root: past.root, path: r.path, model: picked, agent: null, resume: s.session_id,
+          ...(own ? { backend: own } : {}),
         });
         push(`#start/${enc(r.hub)}/${enc(id)}`);
       } catch (e) {
@@ -249,8 +304,6 @@ const NewSession = (() => {
         buttons.forEach((b) => { b.disabled = false; });
       }
     };
-    const models = opts.models.map((m) => ({ value: m, label: m, note: m === opts.default_model ? "default" : null }));
-    if (opts.default_model == null) models.unshift({ value: null, label: "Default", note: "claude's own" });
     const latest = past.sessions[0];
     const go = latest
       ? h("button", { class: "primary", onclick: () => take(latest) }, "Continue")
@@ -259,7 +312,8 @@ const NewSession = (() => {
     const rows = past.sessions.map((s) => {
       const b = h("button", { class: "n-row", onclick: () => take(s) },
         s.live ? h("span", { class: "n-live" }) : null,
-        h("span", { class: "n-title-line" }, s.title || s.session_id),
+        h("span", { class: "n-title-line" },
+          [backendName(r.hub, s.backend), s.title || s.session_id].filter(Boolean).join(" · ")),
         h("span", { class: "n-when" }, ago(s.last_ms)),
         h("span", { class: "chev" }, "›"));
       buttons.push(b);
@@ -270,8 +324,9 @@ const NewSession = (() => {
         h("div", { class: "card-head" },
           h("h2", {}, name),
           h("button", { class: "text-btn", onclick: () => push(folderHash(r.hub, r.rootIdx, r.path)) }, "New session")),
+        ...backendChips(opts, () => renderProject(r, opts, past)),
         h("div", { class: "n-label" }, "Model"),
-        chips(models, () => model, (v) => { model = v; }),
+        chips(modelChoices(opts), () => model, (v) => { model = v; }),
         go,
         status),
       rows.length ? h("section", { class: "card" }, h("ul", { class: "n-list" }, rows)) : null);
@@ -296,8 +351,7 @@ const NewSession = (() => {
     }
     if (mine !== token) return;
     if (listing.reason) return body(problem(LISTING_WHY[listing.reason] || `Refused: ${listing.reason}`));
-    const keep = model === null ? opts.default_model == null : opts.models.includes(model);
-    if (model === undefined || !keep) model = opts.default_model ?? null;
+    fit(opts, backend);
     renderFolder(r, opts, listing);
   }
 
@@ -377,10 +431,10 @@ const NewSession = (() => {
   }
 
   function startCard(r, opts, listing, name) {
-    const models = opts.models.map((m) => ({ value: m, label: m, note: m === opts.default_model ? "default" : null }));
-    if (opts.default_model == null) models.unshift({ value: null, label: "Default", note: "claude's own" });
+    const takesAgents = offer(opts, backend).agents;
     const agents = [{ value: null, label: "None" }].concat(listing.agents.map((a) => ({ value: a.name, label: a.name, note: a.source })));
-    if (agent !== null && !listing.agents.some((a) => a.name === agent)) agent = null;
+    if (agent !== null && !(takesAgents && listing.agents.some((a) => a.name === agent))) agent = null;
+    const withAgents = takesAgents && listing.agents.length > 0;
     const about = h("p", { class: "hint n-about" });
     const describe = () => {
       const a = listing.agents.find((x) => x.name === agent);
@@ -395,7 +449,9 @@ const NewSession = (() => {
       status.className = "status";
       status.textContent = "";
       try {
-        const id = await invoke("start_session", { hubId: r.hub, root: listing.root, path: r.path, model, agent });
+        const id = await invoke("start_session", {
+          hubId: r.hub, root: listing.root, path: r.path, model, agent, ...(backend ? { backend } : {}),
+        });
         push(`#start/${enc(r.hub)}/${enc(id)}`);
       } catch (e) {
         status.className = "status error";
@@ -403,17 +459,19 @@ const NewSession = (() => {
         go.disabled = false;
       }
     });
-    return h("section", { class: "card n-start" },
+    const card = h("section", { class: "card n-start" },
       h("div", { class: "card-head" },
         h("h2", {}, `Start in ${name}`),
         listing.git ? h("span", { class: "s-branch" }, listing.branch || "git") : null),
+      ...backendChips(opts, () => card.replaceWith(startCard(r, opts, listing, name))),
       h("div", { class: "n-label" }, "Model"),
-      chips(models, () => model, (v) => { model = v; }),
-      listing.agents.length ? h("div", { class: "n-label" }, "Agent") : null,
-      listing.agents.length ? chips(agents, () => agent, (v) => { agent = v; describe(); }) : null,
+      chips(modelChoices(opts), () => model, (v) => { model = v; }),
+      withAgents ? h("div", { class: "n-label" }, "Agent") : null,
+      withAgents ? chips(agents, () => agent, (v) => { agent = v; describe(); }) : null,
       about,
       go,
       status);
+    return card;
   }
 
   // ---- a start's progress ----
@@ -444,10 +502,18 @@ const NewSession = (() => {
     const untrusted = s.state === "failed" && s.reason === "untrusted";
     const waiting = s.state === "failed" && s.reason === "no_hello";
     const failed = s.state === "failed" && !untrusted && !waiting;
-    const steps = [
-      failed && !s.tmux_pane
-        ? step("The hub turned it down", "failed")
-        : step("Asked the hub", s.state === "sending" ? "now" : "done"),
+    const other = backendName(r.hub, s.backend);
+    const asked = failed && !s.tmux_pane
+      ? step("The hub turned it down", "failed")
+      : step("Asked the hub", s.state === "sending" ? "now" : "done");
+    // Another backend's session opens no terminal.
+    const steps = other ? [
+      asked,
+      step(`Starting ${other}`,
+        s.state === "ready" ? "done" : s.state === "starting" || s.state === "launched" ? "now" : "todo"),
+      step("Opening the transcript", s.state === "ready" ? "now" : "todo"),
+    ] : [
+      asked,
       step("Opened a tmux window", s.tmux_pane ? "done" : failed ? "todo" : after("starting"), s.tmux_pane),
       step(untrusted ? "Claude asks whether to trust the folder" : "Waiting for Claude to start",
         s.state === "ready" ? "done" : (s.state === "launched" || untrusted || waiting) ? "now" : "todo",
@@ -457,7 +523,8 @@ const NewSession = (() => {
     if (s.state === "lost") steps.splice(1);
     const parts = [
       h("section", { class: "card" },
-        h("div", { class: "card-head" }, h("h2", {}, where), s.model ? h("span", { class: "count" }, s.model) : null),
+        h("div", { class: "card-head" }, h("h2", {}, where),
+          other || s.model ? h("span", { class: "count" }, [other, s.model].filter(Boolean).join(" · ")) : null),
         h("div", { class: "s-meta" }, [hub ? hub.machine : "", s.agent ? `as ${s.agent}` : null].filter(Boolean).join(" · ")),
         h("ul", { class: "st-steps" }, steps)),
     ];
@@ -519,14 +586,17 @@ const NewSession = (() => {
     return !!rootOf(await optionsOf(hub, true), path);
   }
 
-  // Starts a session in the folder with the hub's default model. Its progress replaces the
-  // current screen, so the new transcript takes that screen's place once ready.
-  async function startIn(hub, path) {
+  // Starts a session in the folder with the default model of the backend `of` (Claude's when
+  // left out). Its progress replaces the current screen, so the new transcript takes that
+  // screen's place once ready.
+  async function startIn(hub, path, of) {
     const opts = await optionsOf(hub, false);
     const at = rootOf(opts, path);
     if (!at) throw new Error("No root of the hub holds that folder");
+    const own = otherThanClaude(of);
     const id = await invoke("start_session", {
-      hubId: hub, root: opts.roots[at.index], path: at.path, model: opts.default_model ?? null, agent: null,
+      hubId: hub, root: opts.roots[at.index], path: at.path,
+      model: offer(opts, own).default_model ?? null, agent: null, ...(own ? { backend: own } : {}),
     });
     history.replaceState({ depth: 0, level: history.state && history.state.level }, "", `#start/${enc(hub)}/${enc(id)}`);
     route();
@@ -552,5 +622,5 @@ const NewSession = (() => {
     else if (current.step === "machine") machines();
   }
 
-  return { routed, onBoard, push, startAt, canStartIn, startIn };
+  return { routed, onBoard, push, startAt, canStartIn, startIn, backendName };
 })();

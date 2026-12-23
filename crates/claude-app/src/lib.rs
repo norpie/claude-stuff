@@ -164,6 +164,7 @@ async fn create_folder(
 /// Asks the hub to start a session; returns the start's id. Its progress is in the board's
 /// `starts`.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn start_session(
     hubs: State<'_, Arc<Hubs>>,
     hub_id: String,
@@ -172,8 +173,9 @@ fn start_session(
     model: Option<String>,
     agent: Option<String>,
     resume: Option<String>,
+    backend: Option<String>,
 ) -> Result<String, String> {
-    hubs.start_session(&hub_id, &root, &path, model, agent, resume)
+    hubs.start_session_on(&hub_id, &root, &path, model, agent, resume, backend)
         .map_err(|e| format!("{e:#}"))
 }
 

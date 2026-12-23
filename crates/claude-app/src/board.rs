@@ -4,9 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::protocol::{
-    Action, Agent, Answers, BackgroundTask, ClientMsg, ContextInfo, Event, HistoryPage,
-    OpenQuestion, QueueProject, Row, ServerMsg, SessionInfo, SpendInfo, TokenUsage, model_label,
+    Action, Agent, Answers, BackendOptions, BackgroundTask, ClientMsg, ContextInfo, Event,
+    HistoryPage, OpenQuestion, QueueProject, Row, ServerMsg, SessionInfo, SpendInfo, StartOptions,
+    TokenUsage, model_label,
 };
+use claude_transcript::backends;
 use claude_transcript::running::cron_words;
 use serde::Serialize;
 
@@ -82,6 +84,10 @@ pub struct HubBoard {
     features: Vec<String>,
     /// Requests for older rows to send, made while applying the hub's messages.
     asks: Vec<OlderAsk>,
+    /// The hub's backends from its last roots reply: a session carries only its backend's id.
+    backends: Vec<BackendOptions>,
+    /// The roots were asked for on this connection, for those names.
+    asked_backends: bool,
 }
 
 /// A request for a conversation's older rows.
@@ -117,6 +123,7 @@ impl HubBoard {
                 let restarted = self.run_id.as_ref().is_some_and(|r| *r != hub.run_id);
                 self.run_id = Some(hub.run_id.clone());
                 self.features = hub.features.clone();
+                self.asked_backends = false;
                 let mut old = std::mem::take(&mut self.sessions);
                 for state in sessions {
                     let id = state.info.session_id.clone();
@@ -164,6 +171,11 @@ impl HubBoard {
                 Changed::BOTH
             }
             ServerMsg::Event { event, .. } => self.apply_event(event),
+            ServerMsg::Roots(options) => {
+                let changed = self.backends != options.backends;
+                self.backends.clone_from(&options.backends);
+                Changed::both_if(changed)
+            }
             ServerMsg::History(page) => self.apply_page(page),
             ServerMsg::AnswerResult {
                 session_id,
@@ -196,6 +208,32 @@ impl HubBoard {
             },
             _ => Changed::NONE,
         }
+    }
+
+    /// Whether to ask the hub for its roots now, to name the backend of a session that isn't
+    /// Claude's: true once a connection.
+    pub fn wants_backend_names(&mut self) -> bool {
+        let wants = !self.asked_backends
+            && self
+                .sessions
+                .values()
+                .any(|s| backends::other(Some(&s.info.backend)).is_some());
+        self.asked_backends |= wants;
+        wants
+    }
+
+    fn backend_of(&self, info: &SessionInfo) -> Option<BackendView> {
+        let id = backends::other(Some(&info.backend))?;
+        let options = StartOptions {
+            roots: Vec::new(),
+            models: Vec::new(),
+            default_model: None,
+            backends: self.backends.clone(),
+        };
+        Some(BackendView {
+            id: id.to_string(),
+            name: backends::name(Some(&options), id),
+        })
     }
 
     fn apply_event(&mut self, event: &Event) -> Changed {
@@ -395,6 +433,7 @@ impl HubBoard {
 
     fn view_of(&self, s: &Session, hub: &HubKey<'_>) -> SessionView {
         let mut view = s.view(hub);
+        view.backend = self.backend_of(&s.info);
         view.cleared_to = self
             .sessions
             .values()
@@ -456,6 +495,9 @@ impl HubBoard {
         };
         let mut items = transcript::items(conversation, agent_id, &cx);
         s.commands.place(&mut items, agent_id);
+        if let Some(backend) = self.backend_of(&s.info) {
+            backends::reword(&mut items, &backend.name);
+        }
         let agent = agent_id.and_then(|id| s.agents.get(id));
         Some(TranscriptView {
             head: TranscriptHead {
@@ -512,6 +554,9 @@ impl HubBoard {
         match action {
             Action::Prompt { text, images } => crate::commands::check_prompt(text, images),
             Action::Abort | Action::Stop | Action::SetModel { .. } => Ok(()),
+            Action::Note { .. } if !s.info.capabilities.notes => {
+                Err("Agents take no messages here".into())
+            }
             Action::Note { agent_id, text } => match s.agents.get(agent_id) {
                 Some(a) if !finished(a) => crate::commands::check_text(text),
                 Some(_) => Err("the agent has finished".into()),
@@ -711,6 +756,25 @@ pub struct SessionView {
     /// This device watches the session, so its turn ends notify it.
     pub watched: bool,
     pub spend: Option<SpendInfo>,
+    /// What runs the session, when it isn't Claude.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend: Option<BackendView>,
+    /// The backend's own limits in words (`5h 12% · weekly 3%`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limits: Option<String>,
+    /// Why it ended, in words, for the ends that only a backend's session has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_why: Option<&'static str>,
+    /// Its agents take messages.
+    pub notes: bool,
+    /// The images of its tool calls can be fetched.
+    pub tool_images: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BackendView {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -819,6 +883,15 @@ impl Session {
             cleared_to: None,
             watched: hub.watching.contains(&info.session_id),
             spend: info.spend.clone(),
+            backend: None,
+            limits: (!info.limits.is_empty()).then(|| backends::limits_line(&info.limits)),
+            end_why: info
+                .ended
+                .as_ref()
+                .and_then(|e| e.reason.as_deref())
+                .and_then(backends::end_why),
+            notes: info.capabilities.notes,
+            tool_images: info.capabilities.tool_images,
         }
     }
 
@@ -1950,5 +2023,84 @@ mod tests {
         assert_eq!(v.agents[0].id, "a");
         assert_eq!(v.agents[0].children[0].id, "b");
         assert!(v.agents[0].children[0].children.is_empty());
+    }
+
+    #[test]
+    fn a_session_of_another_backend_is_named_and_offers_what_it_can() {
+        let mut codex = info("s2");
+        codex.backend = "codex".into();
+        codex.capabilities.notes = false;
+        codex.capabilities.tool_images = false;
+        codex.limits = vec![claude_hub::protocol::LimitInfo {
+            label: "5h".into(),
+            percent: 12.0,
+            resets_ms: None,
+        }];
+        let state = |info| SessionState {
+            info,
+            agents: vec![agent("a", None, 1, None)],
+            rows: Vec::new(),
+            questions: Vec::new(),
+            notifications: Vec::new(),
+        };
+        let mut board = HubBoard::default();
+        board.apply(&snapshot(vec![state(info("s1")), state(codex.clone())]));
+        assert!(board.wants_backend_names());
+        assert!(!board.wants_backend_names(), "once a connection");
+
+        let views = board.views(&HUB);
+        let claude = &views[0];
+        assert_eq!((&claude.backend, &claude.limits), (&None, &None));
+        assert!(claude.notes && claude.tool_images);
+        let other = &views[1];
+        assert_eq!(other.backend.as_ref().unwrap().name, "codex");
+        assert_eq!(other.limits.as_deref(), Some("5h 12%"));
+        assert!(!other.notes && !other.tool_images);
+
+        let note = Action::Note {
+            agent_id: "a".into(),
+            text: "hi".into(),
+        };
+        assert!(board.check_command("s1", &note).is_ok());
+        assert!(board.check_command("s2", &note).is_err());
+
+        let roots = ServerMsg::Roots(StartOptions {
+            roots: Vec::new(),
+            models: Vec::new(),
+            default_model: None,
+            backends: vec![BackendOptions {
+                id: "codex".into(),
+                name: "Codex".into(),
+                models: Vec::new(),
+                default_model: None,
+                agents: false,
+            }],
+        });
+        assert_eq!(board.apply(&roots), Changed::BOTH);
+        assert_eq!(board.apply(&roots), Changed::NONE);
+
+        board.command_sending("s2", "c1", Action::Abort, 1);
+        board.apply(&ServerMsg::Command(claude_hub::protocol::CommandInfo {
+            session_id: "s2".into(),
+            command_id: "c1".into(),
+            action: Action::Abort,
+            status: claude_hub::protocol::CommandStatus::Refused,
+            reason: Some("unsupported".into()),
+            by: None,
+            sent_ms: 1,
+            updated_ms: 1,
+        }));
+        codex.ended = Some(Ended {
+            at_ms: 2,
+            reason: Some("closed".into()),
+        });
+        board.apply(&event(Event::SessionUpdated(codex)));
+        let shown = board.transcript(&HUB, "s2", None).unwrap();
+        assert_eq!(shown.head.session.backend.unwrap().name, "Codex");
+        assert_eq!(shown.head.session.end_why, Some("closed by its backend"));
+        assert!(shown.items.iter().any(|i| matches!(
+            i,
+            Item::Command { reason: Some(r), .. } if r == "Codex can't do that"
+        )));
     }
 }

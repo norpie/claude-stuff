@@ -228,6 +228,7 @@ html.scanning .screen { display: none; }
   text-transform: uppercase; letter-spacing: .02em; }
 .half-lab b { font-weight: 500; color: var(--ink-2); text-transform: none; letter-spacing: 0; white-space: nowrap; }
 .half-fable { color: var(--m-fable); }
+.half-lab b.half-limits { white-space: normal; text-align: right; }
 .half .ctx { display: flex; }
 .half .ctx-bar { max-width: none; height: 5px; border-radius: 3px; }
 .plan-bar { display: block; position: relative; height: 5px; border-radius: 3px; background: var(--rule); }

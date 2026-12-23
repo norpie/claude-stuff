@@ -82,7 +82,11 @@ const Agents = (() => {
       const { level, bar, fig } = ctxParts(s.context);
       parts.push(half("Context", [fig], h("span", { class: `ctx ${level}` }, bar)));
     }
-    if (s.spend) {
+    if (s.limits) {
+      // A backend with limits of its own shows them where the plan's share goes.
+      parts.push(h("div", { class: "half" },
+        h("div", { class: "half-lab" }, "Plan", h("b", { class: "half-limits" }, s.limits))));
+    } else if (s.spend) {
       const fab = fable(s.spend.total);
       const fig = [fmtShare(s.spend.total.all)];
       if (fab != null) fig.push(h("span", { class: "half-fable" }, ` · F ${fmtShare(fab)}`));
@@ -111,10 +115,11 @@ const Agents = (() => {
     return h("button", { class: "ag-row ag-lead", onclick: () => go(Transcript.route(s)) },
       h("div", { class: "ag-top" },
         h("span", { class: "a-type" }, "lead"),
-        h("span", { class: "ag-model" }, modelName(s.model)),
+        h("span", { class: "ag-model" },
+          [s.backend && s.backend.name, modelName(s.model)].filter(Boolean).join(" · ")),
         h("span", { class: `state ${cls}` }, h("i"), label),
         timeSpan(s.first_seen_ms, s.ended ? s.last_ms : null)),
-      s.spend ? halves(s) : meter(s.context));
+      s.spend || s.limits ? halves(s) : meter(s.context));
   }
 
   // Sessions (`<hub>/<session>`) whose finished agents the user opened; kept for the app's life.

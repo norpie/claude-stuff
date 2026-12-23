@@ -159,7 +159,7 @@ function startCard(s) {
     h("div", { class: "s-top" },
       h("span", { class: "s-project" }, (s.path || s.root).split("/").pop()),
       h("span", { class: `state ${s.state === "failed" ? "failed" : "busy"}` }, h("i"), label)),
-    h("div", { class: "s-meta" }, [hub ? hub.machine : "", s.model, s.agent].filter(Boolean).join(" · ")));
+    h("div", { class: "s-meta" }, [hub ? hub.machine : "", NewSession.backendName(s.hub_id, s.backend), s.model, s.agent].filter(Boolean).join(" · ")));
 }
 
 function renderBoard() {
@@ -256,7 +256,8 @@ function renderModel(s) {
     $("t-sub").after(el);
   }
   const switches = !!s && Transcript.canSwitch();
-  const words = s ? Agents.modelLine(s) || (switches ? "Model" : "") : "";
+  const line = s ? Agents.modelLine(s) || (switches ? "Model" : "") : "";
+  const words = [s && s.backend && s.backend.name, line].filter(Boolean).join(" · ");
   el.hidden = !words;
   el.disabled = !switches;
   el.textContent = words;
@@ -312,7 +313,7 @@ function renderTranscriptHead(head) {
   } else {
     const total = countAgents(s.tree);
     const running = countRunning(s.tree);
-    if (s.spend) {
+    if (s.spend || s.limits) {
       parts.push(h("button", { class: "t-treebtn spend", onclick: () => go(Agents.route(s)) },
         Agents.halves(s),
         Running.strip(s),
