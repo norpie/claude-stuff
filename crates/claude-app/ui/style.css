@@ -177,7 +177,7 @@ html.scanning .screen { display: none; }
   outline: 3px solid var(--accent); }
 
 /* The orchestrator's card: unlike any session's. */
-.orch { background: var(--accent-soft); border-left: 3px solid var(--accent); border-radius: 4px 12px 12px 4px; margin-bottom: 10px; }
+.orch { display: flow-root; background: var(--accent-soft); border-left: 3px solid var(--accent); border-radius: 4px 12px 12px 4px; margin-bottom: 10px; }
 .orch.stale { opacity: .55; }
 .orch-main { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 11px 12px; }
 .orch-name { font: 600 17px/1.25 var(--serif); color: var(--accent); }
