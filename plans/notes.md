@@ -16,8 +16,8 @@ Briefs are committed on code branches today. `~/repos/nix` pins this repo by com
 4. **Private (user, 12-23):** the author e-mail, username and hostnames are public on purpose. To scrub: LAN
    and Tailscale addresses, the test phone's serial, work project names, the screenshots.
 5. **One session does the migration (user, 12-23)**, through every repo in one go, launched from here.
-6. **This repo's history is rewritten (user, 12-23)** once the whole plan is done. Open: constellation and
-   tuidom, also public with notes.
+6. **Every repo's history is rewritten (user, 12-23)** at migration time, once the whole plan is done, so no
+   repo keeps its notes or private details in history.
 
 ## Stages
 
@@ -25,7 +25,7 @@ Briefs are committed on code branches today. `~/repos/nix` pins this repo by com
 2. **The layout and the loading**: the notes repo's shape, the global import and session and subagent hooks,
    the tools, agents and rules that name the in-repo paths.
 3. **The migration**, one session through every repo.
-4. **The rewrite** of this repo's history, then the `~/repos/nix` pin.
+4. **The rewrite** of every repo's history, then the `~/repos/nix` pin.
 
 ## Left open
 
