@@ -2064,7 +2064,12 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
                         .unwrap_or_else(|| questions.parse(&line));
                     match parsed {
                         Ok(msg) => {
-                            if matches!(msg, ClientMsg::Command { .. } | ClientMsg::Start { .. }) {
+                            if matches!(
+                                msg,
+                                ClientMsg::Command { .. }
+                                    | ClientMsg::Start { .. }
+                                    | ClientMsg::StartOrchestrator { .. }
+                            ) {
                                 sent += 1;
                             }
                             let _ = outbox.send(msg);
