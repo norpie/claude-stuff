@@ -223,10 +223,10 @@ binary, not run, because it signs in or out, spends money, posts something or st
   (`<tokens>` runs, but saves as the default), `add-dir` (asks for trust), `fast`, `sandbox`, `release-notes`,
   `privacy-settings` (all run), `cd` (run on the current folder only; a new one may ask for trust).
 - **Terminal-only**: about the terminal itself: `theme tui focus ide help` (run), `scroll-speed keybindings
-  terminal-setup voice copy diff vim` (read); it leaves or splits the session: `exit` (the clients have End), `branch` (run:
+  terminal-setup voice copy diff` (read); it leaves or splits the session: `exit` (the clients have End), `branch` (run:
   the hub keeps the old session as live in the same pane), `fork background desktop teleport`; accounts, money and
   setup: `login logout upgrade usage-credits extra-usage limit-reset low-priority passes rate-limit-options
-  pro-trial-expired privacy access setup-bedrock setup-vertex install-github-app install-slack-app web-setup
+  pro-trial-expired access setup-bedrock setup-vertex install-github-app install-slack-app web-setup
   remote-env remote-control mobile chrome design* import send-to-project autofix-pr ultrareview bug feedback powerup
   heapdump agents` (read, but for `remote-env` and `mobile`, run).
 
