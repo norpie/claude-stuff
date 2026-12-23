@@ -26,6 +26,9 @@ const DRIVES: u32 = 3;
 const WALK: u32 = 60;
 /// Presses of Left or Right before the level is given up on.
 const EFFORT_PRESSES: u32 = 5;
+/// How often the pane is read after a key, and for how long, until it shows the key's effect.
+const CHANGE_POLL: Duration = Duration::from_millis(100);
+const CHANGE_WAIT: Duration = Duration::from_secs(3);
 
 /// The row under the picker's cursor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,11 +117,18 @@ struct Wanted {
 }
 
 /// Why a drive of the picker stopped short of `s`.
+#[derive(Debug)]
 enum Stop {
     /// The switch can't be made, for this reason.
     Refuse(&'static str),
     /// The picker is gone or tmux failed: the mod says what became of the command.
     Lost,
+}
+
+/// The pane a picker is in.
+trait Terminal {
+    async fn key(&self, key: &str) -> Result<(), Stop>;
+    async fn capture(&self) -> Result<String, Stop>;
 }
 
 /// The session's pane.
@@ -127,78 +137,106 @@ struct Pane<'a> {
     pane: String,
 }
 
-impl Pane<'_> {
+impl Terminal for Pane<'_> {
+    async fn key(&self, key: &str) -> Result<(), Stop> {
+        self.tmux.key(&self.pane, key).await.map_err(|_| Stop::Lost)
+    }
+
     async fn capture(&self) -> Result<String, Stop> {
         self.tmux
             .run(&["capture-pane", "-p", "-t", &self.pane])
             .await
             .map_err(|_| Stop::Lost)
     }
+}
 
-    /// Sends a key, then reads the redrawn picker.
-    async fn press(&self, key: &str) -> Result<Picker, Stop> {
-        self.tmux
-            .key(&self.pane, key)
-            .await
-            .map_err(|_| Stop::Lost)?;
-        tokio::time::sleep(REDRAW).await;
-        picker(&self.capture().await?).ok_or(Stop::Lost)
-    }
-
-    /// Moves the picker to what is wanted; it is left there for `s`.
-    async fn choose(&self, mut now: Picker, wanted: &Wanted) -> Result<Picker, Stop> {
-        if let Some(model) = &wanted.model {
-            now = self.walk(now, model).await?;
+/// Sends a key, then reads the picker until `changed` says it was redrawn; `None` when it still
+/// reads as before after [`CHANGE_WAIT`]. A read too early would be taken for the key's result.
+async fn press(
+    pane: &impl Terminal,
+    key: &str,
+    changed: impl Fn(&Picker) -> bool,
+) -> Result<Option<Picker>, Stop> {
+    pane.key(key).await?;
+    let deadline = tokio::time::Instant::now() + CHANGE_WAIT;
+    loop {
+        tokio::time::sleep(CHANGE_POLL).await;
+        let now = picker(&pane.capture().await?);
+        let late = tokio::time::Instant::now() >= deadline;
+        match now {
+            Some(now) if changed(&now) => return Ok(Some(now)),
+            Some(_) if late => return Ok(None),
+            None if late => return Err(Stop::Lost),
+            _ => {}
         }
-        if let Some(effort) = &wanted.effort {
-            now = self.adjust(now, effort).await?;
-        }
-        Ok(now)
     }
+}
 
-    /// Down a row at a time to the model's, opening "More models" on the way.
-    async fn walk(&self, mut now: Picker, model: &str) -> Result<Picker, Stop> {
-        let start = now.row.clone();
-        let mut opened = false;
-        for _ in 0..WALK {
-            if matches!(&now.row, Row::Model(label) if label == model) {
-                return Ok(now);
-            }
-            if !opened && now.row == (Row::More { open: false }) {
-                opened = true;
-                now = self.press("Enter").await?;
-                continue;
-            }
-            now = self.press("Down").await?;
-            // The wanted row would have returned above, so coming round means it isn't there.
-            if now.row == start {
-                break;
-            }
-        }
-        Err(Stop::Refuse("unknown_model"))
+/// Moves the picker to what is wanted and leaves it there for `s`, checked once more.
+async fn choose(pane: &impl Terminal, mut now: Picker, wanted: &Wanted) -> Result<Picker, Stop> {
+    if let Some(model) = &wanted.model {
+        now = walk(pane, now, model).await?;
     }
+    if let Some(effort) = &wanted.effort {
+        now = adjust(pane, now, effort).await?;
+    }
+    tokio::time::sleep(REDRAW).await;
+    if picker(&pane.capture().await?).as_ref() != Some(&now) {
+        return Err(Stop::Lost);
+    }
+    Ok(now)
+}
 
-    /// Left or Right until the level asked shows.
-    async fn adjust(&self, mut now: Picker, effort: &str) -> Result<Picker, Stop> {
-        let place = |level: &str| EFFORTS.iter().position(|e| *e == level);
-        let wanted = place(effort).ok_or(Stop::Refuse("no_effort"))?;
-        for press in 0..=EFFORT_PRESSES {
-            let shown = now
-                .effort
-                .as_deref()
-                .and_then(place)
+/// Down a row at a time to the model's, opening "More models" on the way.
+async fn walk(pane: &impl Terminal, mut now: Picker, model: &str) -> Result<Picker, Stop> {
+    let start = now.row.clone();
+    let mut opened = false;
+    for _ in 0..WALK {
+        if matches!(&now.row, Row::Model(label) if label == model) {
+            return Ok(now);
+        }
+        let row = now.row.clone();
+        let moved = |next: &Picker| next.row != row;
+        if !opened && row == (Row::More { open: false }) {
+            opened = true;
+            if let Some(next) = press(pane, "Enter", moved).await? {
+                now = next;
+            }
+            continue;
+        }
+        now = press(pane, "Down", moved)
+            .await?
+            .ok_or(Stop::Refuse("unknown_model"))?;
+        // The wanted row would have returned above, so coming round means it isn't there.
+        if now.row == start {
+            break;
+        }
+    }
+    Err(Stop::Refuse("unknown_model"))
+}
+
+/// Left or Right until the level asked shows.
+async fn adjust(pane: &impl Terminal, mut now: Picker, effort: &str) -> Result<Picker, Stop> {
+    let place = |level: &str| EFFORTS.iter().position(|e| *e == level);
+    let wanted = place(effort).ok_or(Stop::Refuse("no_effort"))?;
+    for presses in 0..=EFFORT_PRESSES {
+        let shown = now
+            .effort
+            .as_deref()
+            .and_then(place)
+            .ok_or(Stop::Refuse("no_effort"))?;
+        if shown == wanted {
+            return Ok(now);
+        }
+        if presses < EFFORT_PRESSES {
+            let key = if shown < wanted { "Right" } else { "Left" };
+            let before = now.effort.clone();
+            now = press(pane, key, |next| next.effort != before)
+                .await?
                 .ok_or(Stop::Refuse("no_effort"))?;
-            if shown == wanted {
-                return Ok(now);
-            }
-            if press < EFFORT_PRESSES {
-                now = self
-                    .press(if shown < wanted { "Right" } else { "Left" })
-                    .await?;
-            }
         }
-        Err(Stop::Refuse("no_effort"))
     }
+    Err(Stop::Refuse("no_effort"))
 }
 
 /// Watches the pane of a session whose mod took a client's `set_model`, and picks what it asks in
@@ -258,7 +296,7 @@ pub(super) async fn switch(
         };
         if let Some(on_yes) = confirm(&screen) {
             // A confirm before the hub's `s` is the user's own.
-            if on_yes && picked.is_some() && pane.tmux.key(&pane.pane, "Enter").await.is_ok() {
+            if on_yes && picked.is_some() && pane.key("Enter").await.is_ok() {
                 tokio::time::sleep(REDRAW).await;
             }
             continue;
@@ -271,9 +309,9 @@ pub(super) async fn switch(
         }
         drives += 1;
         picked = None;
-        match pane.choose(shown, &wanted).await {
+        match choose(&pane, shown, &wanted).await {
             Ok(chosen) => {
-                if pane.tmux.key(&pane.pane, "s").await.is_ok() {
+                if pane.key("s").await.is_ok() {
                     eprintln!(
                         "set_model {command_id}: picked in {} of {}",
                         pane.pane,
@@ -295,7 +333,7 @@ pub(super) async fn switch(
                     state.refuse_command(&session_id, &command_id, reason, now_ms());
                     sh.publish_commands(&mut state);
                 }
-                let _ = pane.tmux.key(&pane.pane, "Escape").await;
+                let _ = pane.key("Escape").await;
                 return;
             }
             Err(Stop::Lost) => {}
@@ -305,6 +343,8 @@ pub(super) async fn switch(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
 
     const WIDE: &str = "\
@@ -427,5 +467,158 @@ mod tests {
         assert_eq!(confirm(&no), Some(false));
         assert_eq!(confirm(WIDE), None);
         assert_eq!(confirm("● Switch model?\n❯ Yes, switch to x\n"), None);
+    }
+
+    const TOP: [&str; 4] = ["Opus 5.5", "Opus 5.6", "Sonnet 5.5", "Sonnet 5.6"];
+    const OLDER: [&str; 2] = ["Sonnet 5", "Opus 5"];
+
+    /// A picker that takes keys as claude's does: the models, "More models", the older ones.
+    struct Fake {
+        /// Captures after a key that still show the screen from before it.
+        lag: u32,
+        state: Mutex<Drawn>,
+    }
+
+    struct Drawn {
+        at: usize,
+        open: bool,
+        effort: usize,
+        stale: u32,
+        before: String,
+        keys: Vec<String>,
+    }
+
+    impl Fake {
+        fn new(at: usize, lag: u32) -> Fake {
+            Fake {
+                lag,
+                state: Mutex::new(Drawn {
+                    at,
+                    open: false,
+                    effort: 1,
+                    stale: 0,
+                    before: String::new(),
+                    keys: Vec::new(),
+                }),
+            }
+        }
+
+        fn screen(drawn: &Drawn) -> String {
+            let mark = |row: usize| if drawn.at == row { "❯" } else { " " };
+            let numbered = |row: usize, n: usize, label: &str| {
+                format!("  {} {n}.  {label}      Words about it\n", mark(row))
+            };
+            let mut out = String::from("  Select model\n\n");
+            for (i, label) in TOP.iter().enumerate() {
+                out += &numbered(i, i + 1, label);
+            }
+            let fold = if drawn.open { "▾" } else { "▸" };
+            out += &format!("  {} {fold}   More models\n", mark(TOP.len()));
+            if drawn.open {
+                for (i, label) in OLDER.iter().enumerate() {
+                    out += &numbered(TOP.len() + 1 + i, TOP.len() + 1 + i, label);
+                }
+            }
+            if drawn.at != TOP.len() {
+                out += &format!("\n  ● {} effort ←/→ to adjust\n", EFFORTS[drawn.effort]);
+            }
+            out + "\n  Enter to save · Esc to cancel\n"
+        }
+
+        fn keys(&self) -> Vec<String> {
+            self.state.lock().unwrap().keys.clone()
+        }
+    }
+
+    impl Terminal for Fake {
+        async fn key(&self, key: &str) -> Result<(), Stop> {
+            let mut drawn = self.state.lock().unwrap();
+            drawn.before = Fake::screen(&drawn);
+            drawn.stale = self.lag;
+            drawn.keys.push(key.to_string());
+            let rows = TOP.len() + 1 + if drawn.open { OLDER.len() } else { 0 };
+            match key {
+                "Down" => drawn.at = (drawn.at + 1) % rows,
+                "Left" => drawn.effort = drawn.effort.saturating_sub(1),
+                // The fake's models go no higher than `high`.
+                "Right" => drawn.effort = (drawn.effort + 1).min(2),
+                "Enter" => {
+                    assert_eq!(drawn.at, TOP.len(), "Enter on a model row");
+                    drawn.open = !drawn.open;
+                }
+                other => panic!("unexpected key {other}"),
+            }
+            Ok(())
+        }
+
+        async fn capture(&self) -> Result<String, Stop> {
+            let mut drawn = self.state.lock().unwrap();
+            if drawn.stale > 0 {
+                drawn.stale -= 1;
+                return Ok(drawn.before.clone());
+            }
+            Ok(Fake::screen(&drawn))
+        }
+    }
+
+    async fn drive(fake: &Fake, model: Option<&str>, effort: Option<&str>) -> Result<Picker, Stop> {
+        let shown = picker(&fake.capture().await.unwrap()).unwrap();
+        let wanted = Wanted {
+            model: model.map(str::to_string),
+            effort: effort.map(str::to_string),
+        };
+        choose(fake, shown, &wanted).await
+    }
+
+    fn on(found: Result<Picker, Stop>) -> Row {
+        found.map(|p| p.row).expect("the drive stopped short")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_walk_finds_rows_below_above_and_under_more() {
+        for (from, wanted) in [(0, "Sonnet 5.5"), (3, "Opus 5.6"), (2, "Opus 5")] {
+            let fake = Fake::new(from, 0);
+            assert_eq!(on(drive(&fake, Some(wanted), None).await), model(wanted));
+        }
+        let fake = Fake::new(1, 0);
+        assert!(matches!(
+            drive(&fake, Some("Opus 4.6"), None).await,
+            Err(Stop::Refuse("unknown_model"))
+        ));
+        assert_eq!(fake.keys().iter().filter(|k| *k == "Enter").count(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_redraw_is_waited_for() {
+        let fake = Fake::new(0, 8);
+        let found = drive(&fake, Some("Sonnet 5"), Some("high")).await;
+        assert_eq!(found.ok(), read(model("Sonnet 5"), Some("high")));
+        // One key for each row and level passed: none was sent on a stale read.
+        assert_eq!(
+            fake.keys(),
+            ["Down", "Down", "Down", "Down", "Enter", "Down", "Right"]
+        );
+
+        let stuck = Fake::new(0, 100);
+        assert!(matches!(
+            drive(&stuck, Some("Opus 5.6"), None).await,
+            Err(Stop::Refuse("unknown_model"))
+        ));
+        assert_eq!(stuck.keys(), ["Down"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_effort_moves_both_ways_and_stops_where_the_model_does() {
+        for level in ["low", "high"] {
+            let fake = Fake::new(2, 0);
+            let found = drive(&fake, None, Some(level)).await;
+            assert_eq!(found.ok(), read(model("Sonnet 5.5"), Some(level)));
+        }
+        let fake = Fake::new(2, 0);
+        assert!(matches!(
+            drive(&fake, None, Some("max")).await,
+            Err(Stop::Refuse("no_effort"))
+        ));
+        assert_eq!(fake.keys(), ["Right", "Right"]);
     }
 }
