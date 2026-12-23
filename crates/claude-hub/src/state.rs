@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use crate::protocol::{
     Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, BackgroundTask, Block, Capabilities,
     CommandInfo, CommandStatus, Controls, CronJob, EFFORTS, Ended, Event, EventBatch, Hello,
-    HubInfo, ModCommand, ModEvent, Notification, NotificationKind, NotificationQuestion,
+    HubInfo, LimitInfo, ModCommand, ModEvent, Notification, NotificationKind, NotificationQuestion,
     OpenQuestion, Question, QuestionOption, QuestionOutcome, QuestionReply, QuestionRequest,
     QuestionSide, QueueItem, QueueKind, QueueProject, Role, Row, ServerMsg, SessionInfo,
     SessionState, SlashCommand, SpendInfo,
@@ -111,6 +111,8 @@ struct Session {
     runs_commands: bool,
     /// The mod said it runs `set_model`.
     sets_model: bool,
+    /// The hub drives the session, so no mod takes its commands.
+    held: bool,
     /// The last slash command list the mod sent; dropped when the session ends.
     slash: Option<Vec<SlashCommand>>,
     /// The mod's last lists of background tasks and cron jobs; `info` has them only while the
@@ -179,6 +181,15 @@ impl CommandError {
             CommandError::BadCommand => "bad_command",
         }
     }
+}
+
+/// What [`State::hold`] sets.
+#[derive(Debug, Clone, Default)]
+pub struct Hold {
+    pub controls: Option<Controls>,
+    pub capabilities: Capabilities,
+    pub limits: Vec<LimitInfo>,
+    pub name: Option<String>,
 }
 
 #[derive(Debug)]
@@ -931,6 +942,7 @@ impl State {
                 commands: VecDeque::new(),
                 runs_commands: false,
                 sets_model: false,
+                held: false,
                 slash: None,
                 tasks: Vec::new(),
                 crons: Vec::new(),
@@ -941,6 +953,7 @@ impl State {
         let confirmed = hello.session_id.clone();
         s.mod_started_ms = hello.started_ms;
         s.runs_commands = hello.commands;
+        s.held = false;
         s.sets_model = hello.set_model;
         let info = &mut s.info;
         info.controls = (hello.set_model && hello.tmux_pane.is_some()).then(|| Controls {
@@ -1020,8 +1033,10 @@ impl State {
             Some("session_ended")
         } else if !s.runs_commands || (matches!(action, Action::SetModel { .. }) && !s.sets_model) {
             Some("unsupported")
-        } else if matches!(action, Action::SetModel { .. }) && s.info.tmux_pane.is_none() {
+        } else if matches!(action, Action::SetModel { .. }) && s.info.controls.is_none() {
             Some("no_terminal")
+        } else if matches!(action, Action::Note { .. }) && !s.info.capabilities.notes {
+            Some("unsupported")
         } else if let Action::Note { agent_id, .. } = &action
             && s.agents
                 .get(agent_id)
@@ -1056,10 +1071,23 @@ impl State {
 
     /// The commands waiting for the session's mod, now marked delivered.
     pub fn take_commands(&mut self, session_id: &str, now: u64) -> Vec<ModCommand> {
+        self.take(session_id, false, now)
+            .iter()
+            .map(mod_command)
+            .collect()
+    }
+
+    /// [`State::take_commands`] for a session the hub drives itself: the commands as the clients
+    /// sent them, a prompt's images apart from its text.
+    pub fn take_held(&mut self, session_id: &str, now: u64) -> Vec<CommandInfo> {
+        self.take(session_id, true, now)
+    }
+
+    fn take(&mut self, session_id: &str, held: bool, now: u64) -> Vec<CommandInfo> {
         let Some(s) = self.sessions.get_mut(session_id) else {
             return Vec::new();
         };
-        if !s.runs_commands {
+        if !s.runs_commands || s.held != held {
             return Vec::new();
         }
         let mut taken = Vec::new();
@@ -1068,7 +1096,6 @@ impl State {
             .iter_mut()
             .filter(|c| c.status == CommandStatus::Pending)
         {
-            taken.push(mod_command(c));
             set_command(
                 &mut self.command_changes,
                 c,
@@ -1076,8 +1103,83 @@ impl State {
                 None,
                 now,
             );
+            taken.push(c.clone());
         }
         taken
+    }
+
+    /// Refuses as `dropped` the newest prompt with this text that isn't refused, also one that was
+    /// `done`: the session took it and then left it out of its queue. `waiting` are the commands
+    /// not yet handed to the session, which it can't have dropped.
+    pub fn drop_prompt(&mut self, session_id: &str, text: &str, waiting: &[String], now: u64) {
+        let Some(s) = self.sessions.get_mut(session_id) else {
+            return;
+        };
+        let found = s.commands.iter_mut().rev().find(|c| {
+            c.status != CommandStatus::Refused
+                && !waiting.contains(&c.command_id)
+                && matches!(&c.action, Action::Prompt { text: sent, .. } if sent.trim() == text.trim())
+        });
+        if let Some(c) = found {
+            set_command(
+                &mut self.command_changes,
+                c,
+                CommandStatus::Refused,
+                Some("dropped"),
+                now,
+            );
+        }
+    }
+
+    /// Marks a session that just said hello as one the hub drives, with what its backend says of
+    /// it.
+    pub fn hold(&mut self, session_id: &str, hold: Hold) -> Vec<Numbered> {
+        self.change_info(session_id, |s| {
+            s.held = true;
+            s.info.controls = hold.controls;
+            s.info.capabilities = hold.capabilities;
+            s.info.limits = hold.limits;
+            s.info.name = hold.name.or(s.info.name.take());
+        })
+    }
+
+    /// A held session's model, effort and what it can switch to, as they are now.
+    pub fn set_settings(
+        &mut self,
+        session_id: &str,
+        model: String,
+        effort: Option<String>,
+        controls: Option<Controls>,
+    ) -> Vec<Numbered> {
+        self.change_info(session_id, |s| {
+            s.info.model = Some(model);
+            s.info.effort = effort;
+            s.info.controls = controls;
+        })
+    }
+
+    pub fn set_limits(&mut self, session_id: &str, limits: Vec<LimitInfo>) -> Vec<Numbered> {
+        self.change_info(session_id, |s| s.info.limits = limits)
+    }
+
+    /// Changes a session that hasn't ended, with an event when what clients see differs.
+    fn change_info(
+        &mut self,
+        session_id: &str,
+        change: impl FnOnce(&mut Session),
+    ) -> Vec<Numbered> {
+        let mut out = Vec::new();
+        if let Some(s) = self.sessions.get_mut(session_id)
+            && s.info.ended.is_none()
+        {
+            let before = s.info.clone();
+            change(s);
+            if s.info != before {
+                self.log
+                    .push(Event::SessionUpdated(s.info.clone()), &mut out);
+            }
+        }
+        out
     }
 
     /// Commands that changed since the last call, in the order they changed.
@@ -1423,6 +1525,7 @@ impl State {
     pub fn spend_targets(&self) -> Vec<(String, bool, Vec<(String, Option<String>)>)> {
         self.sessions
             .values()
+            .filter(|s| s.info.capabilities.spend)
             .map(|s| {
                 let agents = s
                     .agents
@@ -2249,6 +2352,85 @@ mod tests {
         st.apply(batch("s1", vec![done]), 5).unwrap();
         assert_eq!(st.command_status("s1", "c1"), Some(CommandStatus::Refused));
         assert!(st.is_current_switch("s1", "c2"));
+    }
+
+    fn held(st: &mut State, id: &str, hold: Hold) {
+        st.hello(
+            Hello {
+                commands: true,
+                set_model: true,
+                backend: Some("fake".into()),
+                ..hello(id)
+            },
+            1,
+        );
+        st.hold(id, hold);
+    }
+
+    #[test]
+    fn a_held_sessions_commands_are_not_the_mods() {
+        let mut st = state();
+        held(&mut st, "s", Hold::default());
+        st.command("s", "c", prompt("go"), "d", 2).unwrap();
+        assert!(st.take_commands("s", 3).is_empty());
+        let taken = st.take_held("s", 3);
+        assert_eq!(taken[0].status, CommandStatus::Delivered);
+        assert_eq!(taken[0].action, prompt("go"));
+        st.hello(
+            Hello {
+                commands: true,
+                ..hello("s")
+            },
+            4,
+        );
+        st.command("s", "d", prompt("again"), "d", 5).unwrap();
+        assert!(st.take_held("s", 6).is_empty());
+        assert_eq!(st.take_commands("s", 6).len(), 1);
+    }
+
+    #[test]
+    fn a_held_session_without_controls_or_notes_refuses_them() {
+        let mut st = state();
+        let capabilities = Capabilities {
+            notes: false,
+            tool_images: false,
+            spend: false,
+        };
+        held(
+            &mut st,
+            "s",
+            Hold {
+                capabilities,
+                ..Hold::default()
+            },
+        );
+        let (switch, _) = st
+            .command("s", "a", set_model(Some("m"), None), "d", 2)
+            .unwrap();
+        assert_eq!(switch.reason.as_deref(), Some("no_terminal"));
+        let note = Action::Note {
+            agent_id: "x".into(),
+            text: "hi".into(),
+        };
+        let (note, _) = st.command("s", "b", note, "d", 2).unwrap();
+        assert_eq!(note.reason.as_deref(), Some("unsupported"));
+        assert!(st.spend_targets().is_empty());
+    }
+
+    #[test]
+    fn a_dropped_prompt_is_the_newest_one_the_session_was_given() {
+        let mut st = state();
+        held(&mut st, "s", Hold::default());
+        for id in ["a", "b", "c"] {
+            st.command("s", id, prompt(" same "), "d", 2).unwrap();
+        }
+        st.take_held("s", 3);
+        let waiting = ["c".to_string()];
+        st.drop_prompt("s", "same", &waiting, 4);
+        assert_eq!(st.command_status("s", "b"), Some(CommandStatus::Refused));
+        st.drop_prompt("s", "same", &waiting, 4);
+        assert_eq!(st.command_status("s", "a"), Some(CommandStatus::Refused));
+        assert_eq!(st.command_status("s", "c"), Some(CommandStatus::Delivered));
     }
 
     #[test]
