@@ -7,7 +7,7 @@
 const { listen } = window.__TAURI__.event;
 const android = /Android/.test(navigator.userAgent);
 
-let board = { hubs: [], sessions: [], inbox: [], starts: [], queue: { unseen: [], open: [], history: [] } };
+let board = { hubs: [], orchestrators: [], sessions: [], inbox: [], starts: [], queue: { unseen: [], open: [], history: [] } };
 let earlierOpen = false;
 let foldedProjects = (() => {
   try { return new Set(JSON.parse(localStorage.getItem("board.folded")) || []); } catch { return new Set(); }
@@ -142,11 +142,10 @@ function renderInbox() {
   })));
 }
 
-// This app's starts still on their way: for ten minutes, or two once failed (a session that
-// stopped at the trust prompt or never said hello may have exited, which nothing reports).
+// This app's starts still on their way. An orchestrator's shows on its row instead.
 function startShown(s) {
-  if (s.on_board || s.state === "lost") return false;
-  return Date.now() - s.sent_ms < (s.state === "failed" ? 120000 : 600000);
+  if (s.orchestrator || s.on_board || s.state === "lost") return false;
+  return Board.shown(s, Date.now());
 }
 
 function startCard(s) {
@@ -162,14 +161,87 @@ function startCard(s) {
     h("div", { class: "s-meta" }, [hub ? hub.machine : "", NewSession.backendName(s.hub_id, s.backend), s.model, s.agent].filter(Boolean).join(" · ")));
 }
 
+// The question open on an orchestrator's card: { hub_id, sending, error }.
+let orchAsk = null;
+
+const startHash = (hubId, startId) => `#start/${encodeURIComponent(hubId)}/${encodeURIComponent(startId)}`;
+
+// The state's class and word on an orchestrator's card, and the note beside the machine.
+function orchestratorState({ kind, session, start }) {
+  if (kind === "running") return [...sessionState(session), ""];
+  if (kind === "offline") return ["stale", "unreachable", ""];
+  if (kind === "off") return ["ended", "not running", "tap to start it"];
+  const note = NewSession.orchestratorNote(start);
+  if (kind === "starting") return ["busy", "starting", note];
+  if (kind === "trust") return ["failed", "trust prompt", note];
+  if (kind === "failed") return ["failed", "failed", note];
+  return start.reason === "running" ? ["idle", "connecting", note] : ["failed", "no word yet", note];
+}
+
+async function sendOrchestrator(hubId) {
+  const ask = orchAsk;
+  ask.sending = true;
+  ask.error = null;
+  const sent = invoke("start_orchestrator", { hubId }).then((id) => ({ id }), (e) => ({ error: String(e) }));
+  // Called at the tap: the side pane's mark of it doesn't last until the command answers.
+  fromSideThen(async () => {
+    const { id, error } = await sent;
+    ask.sending = false;
+    if (error) ask.error = error;
+    else if (orchAsk === ask) orchAsk = null;
+    renderBoard();
+    if (!error) NewSession.push(startHash(hubId, id));
+  });
+  renderBoard();
+}
+
+function orchestratorCard(o) {
+  const state = Board.orchestrator(o, board, Date.now());
+  const { kind, session: s, start } = state;
+  const [cls, label, note] = orchestratorState(state);
+  const offers = kind === "off" || kind === "failed";
+  if (!offers && orchAsk && orchAsk.hub_id === o.hub_id) orchAsk = null;
+  const ask = orchAsk && orchAsk.hub_id === o.hub_id ? orchAsk : null;
+  const tap = () => {
+    if (kind === "running") {
+      location.hash = Transcript.route(s);
+    } else if (kind === "starting" || kind === "trust" || kind === "waiting") {
+      fromSideThen(() => NewSession.push(startHash(o.hub_id, start.start_id)));
+    } else if (offers && !ask) {
+      orchAsk = { hub_id: o.hub_id };
+      renderBoard();
+    }
+  };
+  const asks = s ? questionsOf(s) : 0;
+  const meta = [o.machine];
+  if (s && !s.live) meta.push(unreachable((hubOf(s) || {}).down_since_ms));
+  return h("div", { class: `orch ${o.live ? "" : "stale"}` },
+    h("button", { class: "orch-main", onclick: tap },
+      h("div", { class: "s-top" },
+        h("span", { class: "orch-name" }, "◆ Orchestrator"),
+        h("span", { class: `state ${cls}` }, h("i"), label)),
+      h("div", { class: "s-meta" }, meta.join(" · "),
+        note ? h("span", { class: `orch-note ${kind === "failed" || kind === "trust" ? "error" : ""}` }, ` · ${note}`) : null,
+        asks ? h("span", { class: "s-asks" }, asks === 1 ? "1 question" : `${asks} questions`) : null),
+      s && s.name ? h("div", { class: "s-name" }, s.name) : null,
+      s ? agentList(s.agents) : null),
+    ask ? h("div", { class: "c-confirm" },
+      h("p", { class: "c-q" }, `Start the orchestrator on ${o.machine}?`),
+      h("div", { class: "c-buttons" },
+        h("button", { class: "c-cancel", onclick: () => { orchAsk = null; renderBoard(); } }, "Cancel"),
+        h("button", { class: "m-go", disabled: !!ask.sending, onclick: () => sendOrchestrator(o.hub_id) }, "Start")),
+      ask.error ? h("p", { class: "status error" }, ask.error) : null) : null);
+}
+
 function renderBoard() {
   const root = $("board");
-  const running = board.sessions.filter((s) => !gone(s));
-  const earlier = board.sessions.filter(gone);
+  const sessions = Board.ordinary(board.sessions);
+  const running = sessions.filter((s) => !gone(s));
+  const earlier = sessions.filter(gone);
   const starting = board.starts.filter(startShown);
   $("new-open").hidden = !board.hubs.length;
   $("board-count").textContent = running.length === 1 ? "1 session" : `${running.length} sessions`;
-  const parts = [];
+  const parts = board.orchestrators.map(orchestratorCard);
   if (!board.hubs.length) {
     parts.push(h("div", { class: "empty-board" },
       h("p", { class: "lead" }, "No machine paired yet."),

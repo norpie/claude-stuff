@@ -1,4 +1,4 @@
-// The board's grouping by project and the waiting state. Pure data, no DOM.
+// The board's grouping by project, the waiting state and the orchestrator's row. Pure data, no DOM.
 "use strict";
 
 const Board = (() => {
@@ -33,5 +33,28 @@ const Board = (() => {
     return sessions.filter((s) => s.spend).sort((a, b) => b.spend.total.all - a.spend.total.all);
   }
 
-  return { groups, waiting, byShare };
+  // The sessions of the ordinary list: not the ones an orchestrator's row stands for.
+  const ordinary = (sessions) => sessions.filter((s) => !s.orchestrator);
+
+  // Whether a start still shows: for ten minutes, or two once failed (a session that stopped at
+  // the trust prompt or never said hello may have exited, which nothing reports).
+  const shown = (start, now) => now - start.sent_ms < (start.state === "failed" ? 120000 : 600000);
+
+  // The state of an orchestrator's row: the session that runs, else what this app's latest start
+  // of it has come to.
+  function orchestrator(o, board, now) {
+    const session = o.session_id
+      && board.sessions.find((s) => s.hub_id === o.hub_id && s.session_id === o.session_id);
+    if (session) return { kind: "running", session };
+    if (!o.live) return { kind: "offline" };
+    const start = board.starts.filter((s) => s.orchestrator && s.hub_id === o.hub_id).pop();
+    if (!start || start.state === "lost" || !shown(start, now)) return { kind: "off" };
+    if (start.on_board && (start.state === "ready" || start.reason === "running")) return { kind: "off" };
+    if (start.state !== "failed") return { kind: "starting", start };
+    if (start.reason === "untrusted") return { kind: "trust", start };
+    if (start.reason === "no_hello" || start.reason === "running") return { kind: "waiting", start };
+    return { kind: "failed", start };
+  }
+
+  return { groups, waiting, byShare, ordinary, shown, orchestrator };
 })();

@@ -135,9 +135,22 @@ pub struct HubView {
     pub features: Vec<String>,
 }
 
+/// A hub that offers an orchestrator.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OrchestratorView {
+    pub hub_id: String,
+    pub machine: String,
+    /// The hub is connected.
+    pub live: bool,
+    /// The orchestrator that runs.
+    pub session_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BoardView {
     pub hubs: Vec<HubView>,
+    /// In the machines' order.
+    pub orchestrators: Vec<OrchestratorView>,
     /// Running sessions first (by project, then age), then the ended and disconnected ones,
     /// the latest first.
     pub sessions: Vec<SessionView>,
@@ -1434,6 +1447,27 @@ impl Hubs {
         Ok(start_id)
     }
 
+    /// Asks the hub to start its orchestrator. Returns the start's id, like
+    /// [`Hubs::start_session`].
+    pub fn start_orchestrator(&self, hub_id: &str) -> anyhow::Result<String> {
+        let mut hubs = self.lock();
+        let hub = hubs.get_mut(hub_id).context("that machine isn't paired")?;
+        if !matches!(hub.status, Status::Connected { .. }) {
+            bail!("{} is offline", hub.machine);
+        }
+        let now = now_ms();
+        let n = self.command_counter.fetch_add(1, Ordering::Relaxed);
+        let start_id = format!("app-start-{now}-{n}");
+        let msg = hub.starts.sending_orchestrator(&start_id, now);
+        if hub.outbox.send(msg).is_err() {
+            hub.starts.not_sent(&start_id);
+            bail!("the connection to {} has stopped", hub.machine);
+        }
+        drop(hubs);
+        self.touch(board::Changed::BOTH);
+        Ok(start_id)
+    }
+
     /// The hub that has the session, for a link that names only the session.
     pub fn hub_of_session(&self, session_id: &str) -> Option<String> {
         self.lock()
@@ -1616,6 +1650,7 @@ impl Hubs {
         let mut sessions = Vec::new();
         let mut inbox = Vec::new();
         let mut views = Vec::new();
+        let mut orchestrators = Vec::new();
         let mut starts = Vec::new();
         let live: Vec<_> = hubs.values().map(|h| h.board.live_projects()).collect();
         for (id, hub) in hubs.iter() {
@@ -1625,6 +1660,14 @@ impl Hubs {
                 connected: matches!(hub.status, Status::Connected { .. }),
                 watching: &hub.watching,
             };
+            if let Some(session) = hub.board.orchestrator() {
+                orchestrators.push(OrchestratorView {
+                    hub_id: id.clone(),
+                    machine: hub.machine.clone(),
+                    live: key.connected,
+                    session_id: session.map(str::to_string),
+                });
+            }
             sessions.extend(hub.board.views(&key));
             inbox.extend(hub.board.inbox(&key));
             views.push(HubView {
@@ -1637,6 +1680,7 @@ impl Hubs {
             });
         }
         views.sort_by(|a, b| a.machine.cmp(&b.machine).then(a.hub_id.cmp(&b.hub_id)));
+        orchestrators.sort_by(|a, b| a.machine.cmp(&b.machine).then(a.hub_id.cmp(&b.hub_id)));
         let sessions = order_sessions(sessions);
         inbox.sort_by_key(|q| q.asked_ms);
         starts.sort_by_key(|s| s.sent_ms);
@@ -1654,6 +1698,7 @@ impl Hubs {
         let queue = queue::view(&sources, now_ms());
         BoardView {
             hubs: views,
+            orchestrators,
             sessions,
             inbox,
             starts,
@@ -1985,6 +2030,7 @@ mod tests {
             end_why: None,
             notes: true,
             tool_images: true,
+            orchestrator: false,
         }
     }
 

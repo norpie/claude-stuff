@@ -37,6 +37,25 @@ const NewSession = (() => {
     launch_failed: "The session couldn't be started.",
   };
 
+  // Why a start failed, in words.
+  function startWhy(s) {
+    if (s.orchestrator && s.reason === "unknown_agent") return "No orchestrator agent on this machine";
+    return START_WHY[s.reason] || `Failed: ${s.reason}`;
+  }
+
+  // What the orchestrator's row says of a start of it.
+  function orchestratorNote(s) {
+    if (s.state === "failed") {
+      if (s.reason === "running") return "running · not connected yet";
+      if (s.reason === "untrusted") return "Claude asks whether to trust the folder: answer in the terminal";
+      return startWhy(s);
+    }
+    if (s.state === "sending") return "asking the hub";
+    if (s.state === "starting") return "opening a tmux window";
+    if (s.state === "ready") return "opening the transcript";
+    return s.trusted ? "trusted, waiting for Claude to start" : "waiting for Claude to start";
+  }
+
   const options = new Map(); // hub id -> { roots, models, default_model, backends }
   let token = 0; // the latest render; an older fetch that finishes late is dropped
   let model; // the model picked, kept across folders; undefined until the hub's default applies
@@ -489,7 +508,7 @@ const NewSession = (() => {
       return;
     }
     if (s.on_board) return openSession(s);
-    const where = (s.path ? s.path : base(s.root));
+    const where = s.orchestrator ? "Orchestrator" : s.path ? s.path : base(s.root);
     const step = (label, state, note) => h("li", { class: `st-step ${state}` },
       h("i"), h("span", { class: "st-label" }, label), note ? h("span", { class: "st-note" }, note) : null);
     const after = (want) => {
@@ -499,9 +518,11 @@ const NewSession = (() => {
       const i = order.indexOf(want);
       return at > i ? "done" : at === i ? "now" : "todo";
     };
+    // Turned down because one runs: it opens once it is on the board.
+    const runs = s.orchestrator && s.state === "failed" && s.reason === "running";
     const untrusted = s.state === "failed" && s.reason === "untrusted";
     const waiting = s.state === "failed" && s.reason === "no_hello";
-    const failed = s.state === "failed" && !untrusted && !waiting;
+    const failed = s.state === "failed" && !untrusted && !waiting && !runs;
     const other = backendName(r.hub, s.backend);
     const asked = failed && !s.tmux_pane
       ? step("The hub turned it down", "failed")
@@ -521,21 +542,24 @@ const NewSession = (() => {
       step("Opening the transcript", s.state === "ready" ? "now" : "todo"),
     ];
     if (s.state === "lost") steps.splice(1);
+    if (runs) steps.splice(0);
     const parts = [
       h("section", { class: "card" },
         h("div", { class: "card-head" }, h("h2", {}, where),
           other || s.model ? h("span", { class: "count" }, [other, s.model].filter(Boolean).join(" · ")) : null),
-        h("div", { class: "s-meta" }, [hub ? hub.machine : "", s.agent ? `as ${s.agent}` : null].filter(Boolean).join(" · ")),
-        h("ul", { class: "st-steps" }, steps)),
+        h("div", { class: "s-meta" },
+          [hub ? hub.machine : "", s.agent && !s.orchestrator ? `as ${s.agent}` : null].filter(Boolean).join(" · ")),
+        steps.length ? h("ul", { class: "st-steps" }, steps) : null),
     ];
-    if (failed || waiting || s.state === "lost") {
+    if (failed || waiting || runs || s.state === "lost") {
       const why = s.state === "lost"
         ? "The hub restarted"
-        : START_WHY[s.reason] || `Failed: ${s.reason}`;
+        : runs ? "It runs already; waiting for it to connect" : startWhy(s);
       parts.push(h("section", { class: "card" },
-        h("p", { class: `status ${waiting ? "" : "error"}` }, why),
+        h("p", { class: `status ${waiting || runs ? "" : "error"}` }, why),
         s.output ? h("pre", { class: "st-output" }, s.output) : null,
-        h("button", { class: "primary", onclick: () => history.back() }, "Back to the folder")));
+        h("button", { class: "primary", onclick: () => history.back() },
+          s.orchestrator ? "Back" : "Back to the folder")));
     } else if (untrusted && s.output) {
       parts.push(h("details", { class: "card st-more" }, h("summary", {}, "What the pane shows"),
         h("pre", { class: "st-output" }, s.output)));
@@ -622,5 +646,5 @@ const NewSession = (() => {
     else if (current.step === "machine") machines();
   }
 
-  return { routed, onBoard, push, startAt, canStartIn, startIn, backendName };
+  return { routed, onBoard, push, startAt, canStartIn, startIn, backendName, orchestratorNote };
 })();

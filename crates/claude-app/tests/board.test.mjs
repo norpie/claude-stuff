@@ -59,3 +59,43 @@ test("waiting: false for an ended, away or stale session", () => {
     assert.equal(B.waiting(session("a", "p", off), [ask("a")]), false, JSON.stringify(off));
   }
 });
+
+test("ordinary: without the sessions an orchestrator's row stands for", () => {
+  const B = load();
+  const out = B.ordinary([session("a", "p"), session("o", "o", { orchestrator: true })]);
+  assert.deepEqual(plain(out).map((s) => s.session_id), ["a"]);
+});
+
+test("orchestrator: running, offline, and what the latest start has come to", () => {
+  const B = load();
+  const now = 20 * 60000;
+  const o = { hub_id: "hub1", machine: "m", live: true, session_id: null };
+  const start = (extra) => ({
+    hub_id: "hub1", start_id: "s", orchestrator: true, state: "starting", on_board: false, sent_ms: now - 1000, ...extra,
+  });
+  const kind = (starts, extra = {}) => B.orchestrator({ ...o, ...extra }, { sessions: [], starts }, now).kind;
+  const failed = (reason, extra) => start({ state: "failed", reason, ...extra });
+
+  const running = session("o", "o", { orchestrator: true });
+  const got = B.orchestrator({ ...o, live: false, session_id: "o" }, { sessions: [running], starts: [] }, now);
+  assert.equal(got.kind, "running");
+  assert.equal(got.session.session_id, "o");
+
+  assert.equal(kind([]), "off");
+  assert.equal(kind([start()], { live: false }), "offline");
+  for (const state of ["sending", "starting", "launched", "ready"]) {
+    assert.equal(kind([start({ state })]), "starting", state);
+  }
+  assert.equal(kind([failed("untrusted")]), "trust");
+  assert.equal(kind([failed("no_hello")]), "waiting");
+  assert.equal(kind([failed("running")]), "waiting");
+  assert.equal(kind([failed("unknown_agent")]), "failed");
+  assert.equal(kind([failed("running", { on_board: true })]), "off");
+  assert.equal(kind([start({ state: "ready", on_board: true })]), "off");
+  assert.equal(kind([start({ state: "lost" })]), "off");
+  assert.equal(kind([start({ sent_ms: now - 600000 })]), "off");
+  assert.equal(kind([failed("off", { sent_ms: now - 120000 })]), "off");
+  assert.equal(kind([start({ orchestrator: false })]), "off");
+  assert.equal(kind([start({ hub_id: "hub2" })]), "off");
+  assert.equal(kind([failed("off"), start()]), "starting", "the latest counts");
+});

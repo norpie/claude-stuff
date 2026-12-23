@@ -176,6 +176,15 @@ html.scanning .screen { display: none; }
 .viewfinder { width: min(70vw, 300px); aspect-ratio: 1; border-radius: 18px; box-shadow: 0 0 0 4000px rgba(0,0,0,.45);
   outline: 3px solid var(--accent); }
 
+/* The orchestrator's card: unlike any session's. */
+.orch { background: var(--accent-soft); border-left: 3px solid var(--accent); border-radius: 4px 12px 12px 4px; margin-bottom: 10px; }
+.orch.stale { opacity: .55; }
+.orch-main { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 11px 12px; }
+.orch-name { font: 600 17px/1.25 var(--serif); color: var(--accent); }
+.orch-note.error { color: var(--crit); }
+.orch .c-confirm { margin: 0 10px 10px; box-shadow: inset 0 0 0 1.5px var(--accent); }
+.orch .c-confirm .status { margin-top: 8px; }
+
 /* The inbox */
 .inbox-card.has { box-shadow: inset 3px 0 0 var(--accent); }
 .inbox-card.has .count { color: var(--accent); font-weight: 600; }

@@ -9,6 +9,7 @@ use claude_hub::protocol::{
     TokenUsage, model_label,
 };
 use claude_transcript::backends;
+use claude_transcript::orchestrator;
 use claude_transcript::running::cron_words;
 use serde::Serialize;
 
@@ -114,6 +115,14 @@ impl OlderAsk {
 impl HubBoard {
     pub fn features(&self) -> &[String] {
         &self.features
+    }
+
+    /// None when the hub offers no orchestrator, else its row's session if one runs.
+    pub fn orchestrator(&self) -> Option<Option<&str>> {
+        orchestrator::offered(&self.features).then(|| {
+            orchestrator::running(self.sessions.values().map(|s| &s.info))
+                .map(|info| info.session_id.as_str())
+        })
     }
 
     /// Applies a message from the hub and says what it changed.
@@ -434,6 +443,9 @@ impl HubBoard {
     fn view_of(&self, s: &Session, hub: &HubKey<'_>) -> SessionView {
         let mut view = s.view(hub);
         view.backend = self.backend_of(&s.info);
+        view.orchestrator = self
+            .orchestrator()
+            .is_some_and(|row| orchestrator::off_the_list(&s.info, row));
         view.cleared_to = self
             .sessions
             .values()
@@ -769,6 +781,9 @@ pub struct SessionView {
     pub notes: bool,
     /// The images of its tool calls can be fetched.
     pub tool_images: bool,
+    /// The orchestrator's row stands for it, or it was one and runs no more: it is left out of
+    /// the ordinary list.
+    pub orchestrator: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -839,6 +854,7 @@ impl Session {
             Vec::new()
         };
         SessionView {
+            orchestrator: false,
             hub_id: hub.hub_id.to_string(),
             session_id: info.session_id.clone(),
             machine: info.machine.clone(),

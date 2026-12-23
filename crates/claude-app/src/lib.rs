@@ -179,6 +179,13 @@ fn start_session(
         .map_err(|e| format!("{e:#}"))
 }
 
+/// Asks the hub to start its orchestrator; returns the start's id, like `start_session`.
+#[tauri::command]
+fn start_orchestrator(hubs: State<'_, Arc<Hubs>>, hub_id: String) -> Result<String, String> {
+    hubs.start_orchestrator(&hub_id)
+        .map_err(|e| format!("{e:#}"))
+}
+
 /// The folders with past sessions under the hub's roots.
 #[tauri::command]
 async fn projects(hubs: State<'_, Arc<Hubs>>, hub_id: String) -> Result<ProjectList, String> {
@@ -591,6 +598,7 @@ pub fn run() {
             list_folder,
             create_folder,
             start_session,
+            start_orchestrator,
             projects,
             project_sessions,
             slash_commands,

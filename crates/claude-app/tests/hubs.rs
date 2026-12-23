@@ -702,6 +702,11 @@ esac
 
 /// A hub with a root to start sessions under (`proj`, a git repo with an agent) and the fake tmux.
 async fn start_hub_with_root(dir: &Path) -> (Hub, PathBuf, PathBuf) {
+    start_hub_with(dir, false).await
+}
+
+/// `start_hub_with_root`, with `orchestrator` also offering one in `dir`'s `orchestrator`.
+async fn start_hub_with(dir: &Path, orchestrator: bool) -> (Hub, PathBuf, PathBuf) {
     use claude_hub::server::start::StartConfig;
     use claude_hub::server::{Options, serve_with};
     use std::os::unix::fs::PermissionsExt;
@@ -733,7 +738,7 @@ async fn start_hub_with_root(dir: &Path) -> (Hub, PathBuf, PathBuf) {
         refuse_delay: Duration::from_millis(20),
         first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
     };
-    let start = StartConfig {
+    let mut start = StartConfig {
         roots: vec![root.clone()],
         models: vec!["opus".into(), "haiku".into()],
         default_model: Some("haiku".into()),
@@ -742,6 +747,19 @@ async fn start_hub_with_root(dir: &Path) -> (Hub, PathBuf, PathBuf) {
         hello_timeout: Duration::from_secs(60),
         ..StartConfig::default()
     };
+    if orchestrator {
+        let agents = dir.join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("orchestrator.md"),
+            "---\nname: orchestrator\ndescription: Orchestrates.\n---\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.join("sessions")).unwrap();
+        start.orchestrator_dir = Some(dir.join("orchestrator"));
+        start.sessions_dir = Some(dir.join("sessions"));
+        start.user_agents = Some(agents);
+    }
     let handle = serve_with(
         config,
         Options {
@@ -851,6 +869,105 @@ async fn browse_create_and_start_a_session() {
     })
     .await;
     assert_eq!(view.starts[1].reason.as_deref(), Some("unknown_model"));
+    hub.handle.stop().await;
+}
+
+/// The hello of a session running as the orchestrator, in its directory.
+fn orchestrator_hello(dir: &Path, session_id: &str) -> Value {
+    let cwd = dir.join("orchestrator");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let mut said = hello(session_id);
+    said["cwd"] = json!(cwd.canonicalize().unwrap());
+    said["repo_root"] = Value::Null;
+    said["agent_type"] = json!("orchestrator");
+    said["tmux_pane"] = json!("%7");
+    said
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_orchestrator_is_started_and_a_second_start_names_the_one_that_runs() {
+    use claude_app_lib::starts::StartState;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, _root, tools) = start_hub_with(dir.path(), true).await;
+    let hubs = Hubs::new(dir.path().join("app"), "test".into());
+    hubs.pair(&payload(&hub).await, None).await.unwrap();
+    let hub_id = hub.handle.hub_id.clone();
+
+    let view = wait_for(&hubs, "the row", |v| {
+        connected(v) && v.orchestrators.len() == 1
+    })
+    .await;
+    let row = &view.orchestrators[0];
+    assert_eq!(
+        (row.hub_id.as_str(), row.machine.as_str()),
+        (hub_id.as_str(), "testbox")
+    );
+    assert!(row.live);
+    assert_eq!(row.session_id, None);
+
+    let id = hubs.start_orchestrator(&hub_id).unwrap();
+    let view = wait_for(&hubs, "the start to launch", |v| {
+        v.starts.len() == 1 && v.starts[0].state == StartState::Launched
+    })
+    .await;
+    let start = &view.starts[0];
+    assert!(start.orchestrator);
+    assert_eq!(start.start_id, id);
+    assert!(start.root.ends_with("orchestrator"), "{}", start.root);
+    let session_id = start.session_id.clone().unwrap();
+    let tmux = std::fs::read_to_string(tools.join("tmux.log")).unwrap();
+    assert!(tmux.contains("--agent orchestrator"), "{tmux}");
+
+    post(
+        &hub.socket,
+        "/mod/hello",
+        orchestrator_hello(dir.path(), &session_id),
+    )
+    .await;
+    let view = wait_for(&hubs, "the orchestrator to run", |v| {
+        v.orchestrators[0].session_id.is_some() && v.starts[0].state == StartState::Ready
+    })
+    .await;
+    assert_eq!(
+        view.orchestrators[0].session_id.as_deref(),
+        Some(session_id.as_str())
+    );
+    assert!(
+        view.sessions
+            .iter()
+            .any(|s| s.session_id == session_id && s.orchestrator)
+    );
+
+    hubs.start_orchestrator(&hub_id).unwrap();
+    let view = wait_for(&hubs, "the second start's answer", |v| {
+        v.starts.len() == 2 && v.starts[1].state == StartState::Failed
+    })
+    .await;
+    assert_eq!(view.starts[1].reason.as_deref(), Some("running"));
+    assert_eq!(
+        view.starts[1].session_id.as_deref(),
+        Some(session_id.as_str())
+    );
+    assert!(view.starts[1].on_board);
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_without_an_orchestrator_has_no_row_for_a_marked_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, _root, _tools) = start_hub_with_root(dir.path()).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        orchestrator_hello(dir.path(), "orch-1"),
+    )
+    .await;
+    let hubs = Hubs::new(dir.path().join("app"), "test".into());
+    hubs.pair(&payload(&hub).await, None).await.unwrap();
+    let view = wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+    assert!(view.orchestrators.is_empty());
+    assert!(!view.sessions[0].orchestrator);
     hub.handle.stop().await;
 }
 
