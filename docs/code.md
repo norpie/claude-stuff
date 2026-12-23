@@ -104,6 +104,9 @@
     `ClientMsg::Watch`/`Opened`, `ServerMsg::Watching`, `NotifyRequest`/`NotifyReply`. Tool images: `Block::ToolResult.images`
     (`ResultImage`: media type, decoded bytes), `ToolImageRef`, `ClientMsg::ToolImage` answered by
     `ServerMsg::Image` with `ImageData.tool`; feature `tool_image`.
+    Backends (hold a session other than Claude's): `StartOptions.backends` (`BackendOptions`: id, name, models, default,
+    `agents`; Claude first, empty when it is alone), `Start.backend`/`StartInfo.backend`, `PastSession.backend`,
+    `SessionInfo.backend`, `.capabilities` (`Capabilities`: `notes`, `tool_images`, `spend`) and `.limits` (`LimitInfo`).
     The review queue: `QueueItem` (`QueueKind`, `QueueProject` with `of(&SessionInfo)` (id by remote, name by folder) and `normalize_remote`,
     `project_name` (the repo's or cwd's folder, a worktree counted as its repo; the app re-exports it),
     `QueueLink`, `QueueAnswer`), `QueueList`, `QueueMark`; `ClientMsg::QueueMark`, `QueueOpened`, `QueueAnswer`;
@@ -165,6 +168,14 @@
   - `src/server/folders.rs`: folders under the roots: `resolve` (a client's path, each step checked to stay
     under the root), `list` (subfolders with their git state), `create` (one plain name, never over
     anything), `git_state`, `agents` (`.claude/agents/*.md` from the folder up to the root, then the user's).
+  - `src/server/backend/`: what runs sessions. `mod.rs`: the `Backend` trait (`choices`, `launch`, `past`, `history`,
+    `tool_image`) and `AgentSession` (a held session's calls), `Held` and its `AgentEvent`s; `Options.backends` lists
+    those beside Claude. `claude.rs`: Claude Code (the tmux window, the `claude` line, the wait for the hello, its
+    transcripts); its commands go through the mod. `codex.rs`: Codex through `agent-codex`, one `codex app-server` for
+    every session (config `codex`, `codex_args`). `approval.rs`: a permission request as one question; only an offered
+    option's exact label allows anything.
+  - `src/server/held.rs`: drives a held session, doing for it what the mod does for Claude's: hello, events, commands,
+    questions, its end.
   - `src/server/start.rs`: starting sessions: `StartConfig` (roots, models, tmux, the `claude` line),
     `request` and `run` (session id made by the hub, a window in the hub's tmux session,
     `__ai_claude-hub__` by default, which the user's `tmux-session` picker hides; `claude … && exit` typed into
@@ -248,9 +259,11 @@
     queue: `queue`, `item`, `item removed`, `queue opened` and result lines; `seen|back|done <item>`,
     `queue-opened`, `decide <item> <text>`, `queue-file <item> <index> <out file>` (`Known::note` returns the next chunk to send; item lines list `file <n>: <name> <size>`). Git: `git-log <session> [<agent>|main] [more]`, `git-commit`, `git-status`,
     `git-diff <session> <agent>|main <oid>|staged|unstaged|untracked <path> [<old_path>]`.
-  - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket.
-- `crates/agent-codex/`: headless Codex sessions (milestone `aihub`; lib, not used by the hub yet), over `codex app-server`'s
-  JSON lines on stdio; written against codex-cli 0.174.0. Depends on `claude-hub` without its `server` feature, for the row types.
+  - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket. `tests/held.rs`: the
+    held sessions' driver against a scripted backend. `tests/codex.rs`: the Codex backend against a fake app server that
+    plays `agent-codex`'s fixtures.
+- `crates/agent-codex/`: headless Codex sessions (milestone `aihub`; lib, used by the hub's Codex backend), over `codex app-server`'s
+  JSON lines on stdio; written against codex-cli 0.174.0. Depends on `hub-protocol` for the row types.
   - `src/wire.rs`: the parts of Codex's messages that are read; an unknown item kind keeps its name (`ItemKind::Unknown`).
   - `src/convert.rs`: items and turns to `Row`s (`item_rows`, `turn_end_rows`, `agent_info`, `context`), pure. Row ids are
     `<turn>/<item>`, `…/result` for a call's result and `<turn>/end` for an interruption or failure, the same live and in history.
@@ -409,6 +422,8 @@
   - `tests/fixtures/agents.jsonl`: a recorded supervisor-and-sub session for the speaker tests.
   - `tests/agents.test.mjs`: `agents.js` in a Node `vm` with stub `h` and `$`, run with `node --test
     crates/claude-app/tests/agents.test.mjs` (Node from the system; not part of nextest).
+  - Other backends: `board.rs` adds `backend` (id, name), `limits`, `end_why`, `notes` and `tool_images` to the views
+    and asks the hub's roots once for the names; `ui/start.js` has the backend chips. `tests/backends.test.mjs`.
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
     recorded session's events for the transcript tests; also browsing, a folder and a start against a hub with
     a stand-in tmux.
@@ -427,6 +442,8 @@
     `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
     reconnect. `check_prompt` (image limits), `check_text`, `prompt_row_text`, `waiting_prompts`. `place` also
     marks a `Slash` row; `Item::Command.slash` is the event text of a prompt that is a command line.
+  - `src/backends.rs`: what a client says and offers for a session by its backend: `other` (not Claude), `name`,
+    `offer` (what a start may ask), `limits_line`, the reasons in words, `reword` of refused commands.
   - `src/starts.rs`: `Want` (a request whose reply goes to this client alone: `answered_by` its reply, `msg`),
     `Starts` (own starts on one hub, sent again on a login to the same hub run, `lost` after a restart),
     `StartView` (with `on_board`), `StartState`.
@@ -687,7 +704,7 @@
     `tests/starts.rs` (folders, a made folder, a start reaching ready and opening, a failed start, resume and a live
     past session; a hub with the fake tmux from `claude-hub`'s tests, `start_with_starts`), `tests/prompts.rs` (prompts, notes, the `/` menu, stop, clear, end, `o` after a clear, against a mod that runs
     commands and holds `/mod/poll`), `tests/queue.rs`, `tests/notices.rs`, `tests/inbox.rs`, `tests/git.rs` (a real temp repo as the session's
-    folder), `tests/usage.rs` (a temp hub with a usage dir from claude-usage's spend fixture and an empty
+    folder), `tests/backends.rs` (a scripted backend beside Claude), `tests/usage.rs` (a temp hub with a usage dir from claude-usage's spend fixture and an empty
     `usage.db`), `tests/hubs_screen.rs` (pairing a second temp hub from the screen, removing it), `tests/look.rs` (at 80 and 120 columns: the box against the footer and its
     bar, the `/` menu's column and width, whole footer hints; the transcript's wheel, following, `k`, a
     history page above keeping the top row, item heights against the model, and timing for 900 lines).
