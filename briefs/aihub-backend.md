@@ -13,8 +13,9 @@ little-coder adapter there; tell the lead before the protocol move lands so that
 Started 04:39. Steps 1 (the protocol crate), 2 (the trait, Claude behind it) and 3 (the driver for
 held sessions, with a fake backend) are done and reviewed; a coder is on step 4 (05:12).
 
-From the lead (04:50): the nix files in step 4 are approved, and Codex stays opt-in (`codex = "<program>"`). If `agent-pi` lands on `main`
-first, this branch switches its dependency from `claude-hub` to `hub-protocol` when it rebases.
+From the lead (04:50): the nix files in step 4 are approved, and Codex stays opt-in (`codex = "<program>"`). `agent-pi`
+landed at 3355ef7; this branch is rebased on it, and `agent-pi` depends on `hub-protocol` now (lint and its 37 tests pass). Its findings are in
+`briefs/done/aihub-little-coder.md`. Wiring it in is step 7, after Codex and the clients, if time allows.
 
 ## What has to exist
 
@@ -257,10 +258,30 @@ The shape, corrected from the paper (`briefs/done/aihub-codex.md`) where the cod
    session's panel, no note box without `notes`, no image fetch without `tool_images`, the reasons.
    Check: the Node tests, `cargo nextest run -p claude-app`, lint.
 
-7. **Live** (the worker): as item 4 of "What has to exist". Then `workflow-land --check`.
+7. **little-coder behind it.** Added to the stage by the lead at 05:20, if time allows, else left open. Files: `crates/claude-hub/`
+   (`Cargo.toml`: `agent-pi` in `server`; `src/server/backend/{little_coder.rs,mod.rs}`, `src/server/config.rs`, `src/main.rs`,
+   `tests/little_coder.rs`), `crates/agent-pi/` where the hub needs it, `Cargo.lock`, the four nix files of step 4, `docs/code.md`.
+   - Id `little-coder`, one process per session. The hub names a new session (`StartOptions.session_id`, a uuid).
+     `choices`: `Pi::models`, no default, kept for an hour, since it starts a process.
+   - `launch` checks and fails as Codex's does. `controls`: the models as `provider/id` and `Session::efforts()`, asked again after
+     a `Settings`. Capabilities: `tool_images` only. No limits. `history` of an agent: `unknown_agent`, as pi has none.
+   - An approval's options are `Allow`, `Refuse`, `Refuse and stop` by its decisions; its title and message are the question.
+     Only an exact label accepts, as in step 4. **The approval of a write comes as a `Question`** (`Apply`, `Deny`, `Apply all (this
+     session)`), whose answers go back as they are. Text that is none of its options (`WrongAnswer`) cancels the dialog, which
+     refuses, and is then sent as a prompt, as in step 4.
+   - A prompt during a turn is a `Steer`. `Compacting` and `Busy` are refusals in words. `Queue` is ignored; a `Notice` is logged.
+   - After `Replaced` the adapter's handle and events go on; `Settings`, `Name` and `SlashCommands` of the new session follow it.
+   - Config: `little_coder = "<program>"` turns it on; `little_coder_permission_mode` is passed as `LITTLE_CODER_PERMISSION_MODE`.
+     Absent, the user's wrapper decides, and that is `accept-all`: no approvals. The module gets both options.
+   - Known: rows pi writes while closing during a command are only in its file; a client sees them when it reads the history.
+   Check: as step 4. The coder never starts the real `little-coder`.
 
-Built by: a `coder` for steps 2 to 6, one at a time, since they are code to this spec; the worker did step 1 (a move) and
-does 7 (runs).
+8. **Live** (the worker): as item 4 of "What has to exist", and a short little-coder session if step 7 is built (its model runs on
+   the user's engine: `workflow-lock --need hearth-engine`, a scratch agent directory, no `/clear` within 4 s of a start or a
+   model switch). Then `workflow-land --check`.
+
+Built by: a `coder` for steps 2 to 7, one at a time, since they are code to this spec; the worker did step 1 (a move) and
+does 8 (runs).
 
 ## Findings
 
