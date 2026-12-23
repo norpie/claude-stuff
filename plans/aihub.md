@@ -17,17 +17,18 @@ spend are Claude-only. Codex has `codex app-server`; little-coder has pi's `--mo
 
 ## Stages
 
-1. **A headless Codex adapter** in its own crate, and the backend trait on paper (`briefs/aihub-codex.md`).
+1. **A headless Codex adapter** in its own crate, and the backend trait on paper (done, 2bc44d8; `briefs/done/aihub-codex.md`).
 2. **The hub's backend trait**, with Claude behind it, then Codex (after `commands`).
-3. **little-coder.**
+3. **little-coder**: `crates/agent-pi`, the same shape (`briefs/aihub-little-coder.md`).
 4. **The rename.**
 
 ## Left open
 
 ## Log
 
-- 2026-12-23 03:40 Started on the user's go; stage 1 briefed (`briefs/aihub-codex.md`).
+- 2026-12-23 03:40 Started on the user's go; stage 1 briefed (`briefs/done/aihub-codex.md`).
 - 2026-12-23 04:05 Stage 1 built: `crates/agent-codex` drives `codex app-server` (start, resume, prompt and steer,
   interrupt, model and effort, compaction, history, limits, approvals), and a real session passed every stage. The
-  backend trait is in `briefs/aihub-codex.md`; its first step for stage 2 is moving `protocol.rs` to its own crate, since
+  backend trait is in `briefs/done/aihub-codex.md`; its first step for stage 2 is moving `protocol.rs` to its own crate, since
   the hub and the adapter can't depend on each other.
+- 2026-12-23 04:31 Stage 1 landed (2bc44d8). Stage 3 started ahead of 2, which waits for `commands` (`briefs/aihub-little-coder.md`).
