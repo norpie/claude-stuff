@@ -21,7 +21,7 @@ use tokio::sync::{Notify, broadcast, watch};
 
 use self::backend::Backend;
 use self::backend::claude::{self, Claude};
-use self::devices::Devices;
+use self::devices::{DeviceKind, Devices};
 use self::tls::HubKeys;
 use tokio::task::JoinHandle;
 
@@ -237,6 +237,17 @@ impl Shared {
         self.connected
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The clients connected now; a peer hub isn't a device anyone reads on.
+    fn connected_clients(&self) -> usize {
+        let connected: Vec<String> = self.connected().keys().cloned().collect();
+        let devices = self.devices();
+        devices
+            .list()
+            .iter()
+            .filter(|d| d.kind == DeviceKind::Client && connected.contains(&d.id))
+            .count()
     }
 
     fn drivers(&self) -> MutexGuard<'_, Vec<JoinHandle<()>>> {
@@ -885,7 +896,7 @@ async fn mod_notify(
             NotifyReply {
                 known: true,
                 notification_id: Some(id),
-                devices: sh.connected().len(),
+                devices: sh.connected_clients(),
             }
         }
         Err(_) => NotifyReply {

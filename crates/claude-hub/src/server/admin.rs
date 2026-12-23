@@ -11,12 +11,16 @@ use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::devices::DeviceKind;
 use super::{ApiError, Shared, now_ms, parse, short};
 use crate::pairing::Pairing;
 
 #[derive(Deserialize, Default)]
 struct PairRequest {
     ttl_s: Option<u64>,
+    /// The code is for another hub.
+    #[serde(default)]
+    peer: bool,
 }
 
 #[derive(Deserialize)]
@@ -45,13 +49,19 @@ pub(super) async fn pair(
             "no address to put in the payload: pass --address".to_string(),
         ));
     }
-    let (code, expires_ms) = sh.devices().new_code(ttl, now_ms()).map_err(failed)?;
+    let kind = if request.peer {
+        DeviceKind::Peer
+    } else {
+        DeviceKind::Client
+    };
+    let (code, expires_ms) = sh.devices().new_code(kind, ttl, now_ms()).map_err(failed)?;
     let pairing = Pairing {
         hub_id: sh.hub.hub_id.clone(),
         machine: sh.hub.machine.clone(),
         addresses,
         fingerprint: sh.fingerprint,
         code: code.clone(),
+        peer: request.peer,
     };
     Ok(Json(json!({
         "payload": pairing.to_uri(),
@@ -70,6 +80,7 @@ pub(super) async fn clients(AxumState(sh): AxumState<Arc<Shared>>) -> Json<Value
             json!({
                 "id": d.id,
                 "name": d.name,
+                "kind": d.kind,
                 "paired_ms": d.paired_ms,
                 "last_seen_ms": d.last_seen_ms,
                 "last_addr": d.last_addr,

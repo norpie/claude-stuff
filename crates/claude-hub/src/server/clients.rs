@@ -19,7 +19,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use super::backend::{Choices, claude};
-use super::devices::Refusal;
+use super::devices::{DeviceKind, Refusal};
 use super::git::{self, GitError};
 use super::{Shared, images, now_ms, projects, queue_files, short, start};
 use crate::history::{self, Page};
@@ -190,6 +190,7 @@ struct Login {
     device_id: String,
     token: String,
     name: String,
+    kind: DeviceKind,
 }
 
 enum LoginError {
@@ -239,7 +240,9 @@ fn log_in(sh: &Shared, first: ClientMsg, connection: u64, addr: &str) -> Result<
     }
     .map_err(|refusal| match refusal {
         Refusal::Superseded => LoginError::Dropped(refusal.as_str()),
-        Refusal::BadCode | Refusal::BadToken => LoginError::Refused(refusal.as_str()),
+        Refusal::BadCode | Refusal::BadToken | Refusal::BadName => {
+            LoginError::Refused(refusal.as_str())
+        }
     })?;
     if let Err(e) = devices.save(&sh.devices_path) {
         eprintln!("can't save the client list: {e:#}");
@@ -251,16 +254,21 @@ fn log_in(sh: &Shared, first: ClientMsg, connection: u64, addr: &str) -> Result<
             LoginError::Dropped("server_error")
         });
     }
-    let name = devices
-        .list()
-        .iter()
-        .find(|d| d.id == device_id)
-        .map(|d| d.name.clone())
-        .unwrap_or_default();
+    // Pairing a peer drops the earlier one of its name, whose connection has to end.
+    for old in before {
+        if !devices.list().iter().any(|d| d.id == old.id) {
+            let _ = sh.revoked.send(old.id.clone());
+            eprintln!("replaced {} ({})", old.name, short(&old.id));
+        }
+    }
+    let Some(device) = devices.list().iter().find(|d| d.id == device_id) else {
+        return Err(LoginError::Dropped("server_error"));
+    };
     Ok(Login {
+        name: device.name.clone(),
+        kind: device.kind,
         device_id,
         token,
-        name,
     })
 }
 
@@ -1208,12 +1216,28 @@ async fn session(
         device_id,
         token,
         name,
+        kind,
     } = login;
     if paired {
         eprintln!("paired {name} ({})", short(&device_id));
     }
 
     let guard = Connection::new(sh.clone(), device_id.clone(), name.clone(), addr.clone());
+    let welcome = ServerMsg::Welcome {
+        device_id: device_id.clone(),
+        token,
+        hub: sh.hub.clone(),
+        addresses: sh.addresses(),
+    };
+    // A peer leaves here: what follows hands a client the board and takes its commands.
+    if kind == DeviceKind::Peer {
+        if send(&mut ws, &welcome).await {
+            eprintln!("peer connected {} ({name}) {addr}", short(&device_id));
+            peer_session(&mut ws, &sh, &device_id, &mut closing, &mut revoked).await;
+        }
+        drop(guard);
+        return;
+    }
     let CatchUp {
         msgs: initial,
         mut rx,
@@ -1222,12 +1246,6 @@ async fn session(
         seq: mut last,
         how,
     } = catch_up(&sh, &device_id, resume);
-    let welcome = ServerMsg::Welcome {
-        device_id: device_id.clone(),
-        token,
-        hub: sh.hub.clone(),
-        addresses: sh.addresses(),
-    };
     if !send(&mut ws, &welcome).await {
         return;
     }
@@ -1363,20 +1381,62 @@ async fn session(
                 let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
                 break;
             }
-            gone = revoked.recv() => {
-                let this_one = match gone {
-                    Ok(id) => id == device_id,
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        !sh.devices().list().iter().any(|d| d.id == device_id)
-                    }
-                    Err(broadcast::error::RecvError::Closed) => break,
-                };
-                if this_one {
+            gone = revoked.recv() => match revokes(&sh, gone, &device_id) {
+                Some(true) => {
                     refuse(&mut ws, "revoked").await;
                     break;
                 }
+                Some(false) => {}
+                None => break,
             }
         }
     }
     drop(guard);
+}
+
+/// Whether what `revoked` gave ends this device's connection; `None` once the hub is gone.
+fn revokes(
+    sh: &Shared,
+    gone: Result<String, broadcast::error::RecvError>,
+    device_id: &str,
+) -> Option<bool> {
+    match gone {
+        Ok(id) => Some(id == device_id),
+        Err(broadcast::error::RecvError::Lagged(_)) => {
+            Some(!sh.devices().list().iter().any(|d| d.id == device_id))
+        }
+        Err(broadcast::error::RecvError::Closed) => None,
+    }
+}
+
+/// A peer's connection after its `Welcome`. It is held open and nothing it sends is read as a
+/// client's message.
+async fn peer_session(
+    ws: &mut Ws,
+    sh: &Shared,
+    device_id: &str,
+    closing: &mut watch::Receiver<bool>,
+    revoked: &mut broadcast::Receiver<String>,
+) {
+    loop {
+        tokio::select! {
+            incoming = ws.next() => {
+                if matches!(incoming, None | Some(Err(_)) | Some(Ok(Message::Close(_)))) {
+                    return;
+                }
+            }
+            true = stopping(closing) => {
+                let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+                return;
+            }
+            gone = revoked.recv() => match revokes(sh, gone, device_id) {
+                Some(true) => {
+                    refuse(ws, "revoked").await;
+                    return;
+                }
+                Some(false) => {}
+                None => return,
+            }
+        }
+    }
 }

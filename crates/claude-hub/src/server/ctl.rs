@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
+use super::devices::DeviceKind;
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PairReply {
     pub payload: String,
@@ -22,6 +24,9 @@ pub struct PairReply {
 pub struct ClientRow {
     pub id: String,
     pub name: String,
+    /// A client when the running hub is older than peers.
+    #[serde(default)]
+    pub kind: DeviceKind,
     pub paired_ms: u64,
     pub last_seen_ms: u64,
     pub last_addr: String,
@@ -65,8 +70,11 @@ async fn request(
     serde_json::from_str(body).context("the hub's answer isn't JSON")
 }
 
-pub async fn pair(socket: &Path, ttl_s: Option<u64>) -> anyhow::Result<PairReply> {
-    let body = ttl_s.map_or_else(|| json!({}), |ttl| json!({ "ttl_s": ttl }));
+pub async fn pair(socket: &Path, ttl_s: Option<u64>, peer: bool) -> anyhow::Result<PairReply> {
+    let mut body = ttl_s.map_or_else(|| json!({}), |ttl| json!({ "ttl_s": ttl }));
+    if peer {
+        body["peer"] = json!(true);
+    }
     let reply = request(socket, "POST", "/admin/pair", Some(body)).await?;
     serde_json::from_value(reply).context("unexpected pairing answer")
 }
@@ -129,6 +137,7 @@ pub fn clients_table(rows: &[ClientRow], tz: &TimeZone) -> Vec<String> {
     let mut table = vec![[
         "ID".to_string(),
         "NAME".to_string(),
+        "KIND".to_string(),
         "PAIRED".to_string(),
         "LAST SEEN".to_string(),
         "LAST ADDRESS".to_string(),
@@ -138,6 +147,7 @@ pub fn clients_table(rows: &[ClientRow], tz: &TimeZone) -> Vec<String> {
         table.push([
             short(&row.id).to_string(),
             row.name.clone(),
+            row.kind.as_str().to_string(),
             when(row.paired_ms, tz),
             when(row.last_seen_ms, tz),
             row.last_addr.clone(),
@@ -148,7 +158,7 @@ pub fn clients_table(rows: &[ClientRow], tz: &TimeZone) -> Vec<String> {
             },
         ]);
     }
-    let widths: Vec<usize> = (0..6)
+    let widths: Vec<usize> = (0..7)
         .map(|c| {
             table
                 .iter()
@@ -192,6 +202,7 @@ mod tests {
         ClientRow {
             id: id.into(),
             name: name.into(),
+            kind: DeviceKind::Client,
             paired_ms: 1_700_000_000_000,
             last_seen_ms: 1_700_000_060_000,
             last_addr: "192.168.1.5:5555".into(),
@@ -203,14 +214,17 @@ mod tests {
     fn the_table_lists_devices_with_padded_columns() {
         let rows = [
             row("0123456789abcdef", "phone", 1),
-            row("fedcba9876543210", "a much longer name", 0),
+            ClientRow {
+                kind: DeviceKind::Peer,
+                ..row("fedcba9876543210", "a much longer name", 0)
+            },
         ];
         assert_eq!(
             clients_table(&rows, &TimeZone::UTC),
             [
-                "ID        NAME                PAIRED            LAST SEEN         LAST ADDRESS      CONNECTED",
-                "01234567  phone               2023-11-14 22:13  2023-11-14 22:14  192.168.1.5:5555  yes (1)",
-                "fedcba98  a much longer name  2023-11-14 22:13  2023-11-14 22:14  192.168.1.5:5555  no",
+                "ID        NAME                KIND    PAIRED            LAST SEEN         LAST ADDRESS      CONNECTED",
+                "01234567  phone               client  2023-11-14 22:13  2023-11-14 22:14  192.168.1.5:5555  yes (1)",
+                "fedcba98  a much longer name  peer    2023-11-14 22:13  2023-11-14 22:14  192.168.1.5:5555  no",
             ]
         );
         assert_eq!(clients_table(&[], &TimeZone::UTC), ["no paired devices"]);

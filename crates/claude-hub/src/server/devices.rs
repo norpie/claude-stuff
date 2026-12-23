@@ -27,6 +27,8 @@ pub enum Refusal {
     BadToken,
     /// The device has logged in on a newer connection.
     Superseded,
+    /// A peer's name isn't a machine name.
+    BadName,
 }
 
 impl Refusal {
@@ -36,8 +38,41 @@ impl Refusal {
             Refusal::BadCode => "bad_code",
             Refusal::BadToken => "bad_token",
             Refusal::Superseded => "superseded",
+            Refusal::BadName => "bad_name",
         }
     }
+}
+
+/// What a device may do, set by the code it paired with and never by the device.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKind {
+    /// Everything the protocol offers: the board, transcripts and commands.
+    #[default]
+    Client,
+    /// Another hub: `Peer` frames and nothing else.
+    Peer,
+}
+
+impl DeviceKind {
+    fn is_client(&self) -> bool {
+        *self == DeviceKind::Client
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DeviceKind::Client => "client",
+            DeviceKind::Peer => "peer",
+        }
+    }
+}
+
+/// A peer's name goes into file names and into the tag around its messages.
+pub fn is_peer_name(name: &str) -> bool {
+    (1..=MAX_NAME_CHARS).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +85,8 @@ pub struct Device {
     /// SHA-256 of the token the client last proved it holds, as hex.
     pub current: String,
     pub pending: Option<String>,
+    #[serde(default, skip_serializing_if = "DeviceKind::is_client")]
+    pub kind: DeviceKind,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -59,8 +96,8 @@ struct File {
 
 pub struct Devices {
     devices: Vec<Device>,
-    /// Pairing code to its expiry. Memory only.
-    codes: HashMap<String, u64>,
+    /// Pairing code to its expiry and the kind of device it makes. Memory only.
+    codes: HashMap<String, (u64, DeviceKind)>,
     /// The newest connection each device logged in on. Memory only.
     logged_in_on: HashMap<String, u64>,
     closed: bool,
@@ -163,11 +200,16 @@ impl Devices {
     }
 
     /// A one-time code and its expiry in ms. Expired codes are forgotten on the way.
-    pub fn new_code(&mut self, ttl: Duration, now_ms: u64) -> anyhow::Result<(String, u64)> {
-        self.codes.retain(|_, expires| *expires > now_ms);
+    pub fn new_code(
+        &mut self,
+        kind: DeviceKind,
+        ttl: Duration,
+        now_ms: u64,
+    ) -> anyhow::Result<(String, u64)> {
+        self.codes.retain(|_, (expires, _)| *expires > now_ms);
         let code = base32(&random_bytes::<10>()?);
         let expires = now_ms.saturating_add(ttl.as_millis() as u64);
-        self.codes.insert(code.clone(), expires);
+        self.codes.insert(code.clone(), (expires, kind));
         Ok((code, expires))
     }
 
@@ -177,7 +219,7 @@ impl Devices {
     }
 
     /// Spends `code` (whether or not it was right in the rest) and makes a device with a first token.
-    /// Returns (device id, token).
+    /// A peer takes the place of an earlier peer of its name. Returns (device id, token).
     pub fn pair(
         &mut self,
         code: &str,
@@ -185,19 +227,26 @@ impl Devices {
         addr: &str,
         now_ms: u64,
     ) -> Result<(String, String), Refusal> {
-        let expires = self.codes.remove(code).ok_or(Refusal::BadCode)?;
+        let (expires, kind) = self.codes.remove(code).ok_or(Refusal::BadCode)?;
         if expires <= now_ms {
             return Err(Refusal::BadCode);
         }
-        let name: String = name.trim().chars().take(MAX_NAME_CHARS).collect();
-        let name = if name.is_empty() {
-            "unnamed".to_string()
-        } else {
-            name
+        let name: String = match kind {
+            DeviceKind::Client => match name.trim() {
+                "" => "unnamed".to_string(),
+                name => name.chars().take(MAX_NAME_CHARS).collect(),
+            },
+            DeviceKind::Peer if is_peer_name(name) => name.to_string(),
+            DeviceKind::Peer => return Err(Refusal::BadName),
         };
         let id = random_hex(8).map_err(|_| Refusal::BadCode)?;
         let token = Self::token()?;
+        if kind == DeviceKind::Peer {
+            self.devices
+                .retain(|d| d.kind != DeviceKind::Peer || d.name != name);
+        }
         self.devices.push(Device {
+            kind,
             id: id.clone(),
             name,
             paired_ms: now_ms,
@@ -266,14 +315,14 @@ mod tests {
 
     fn paired() -> (Devices, String, String) {
         let mut devices = Devices::new();
-        let (code, _) = devices.new_code(TTL, 1000).unwrap();
+        let (code, _) = devices.new_code(DeviceKind::Client, TTL, 1000).unwrap();
         let (id, token) = devices.pair(&code, "phone", "10.0.0.2:1", 1000).unwrap();
         (devices, id, token)
     }
 
     #[test]
     fn a_code_is_16_base32_characters() {
-        let (code, expires) = Devices::new().new_code(TTL, 5).unwrap();
+        let (code, expires) = Devices::new().new_code(DeviceKind::Client, TTL, 5).unwrap();
         assert_eq!(code.len(), 16);
         assert!(code.bytes().all(|b| matches!(b, b'a'..=b'z' | b'2'..=b'7')));
         assert_eq!(expires, 300_005);
@@ -284,7 +333,7 @@ mod tests {
     #[test]
     fn a_code_works_once() {
         let mut d = Devices::new();
-        let (code, _) = d.new_code(TTL, 0).unwrap();
+        let (code, _) = d.new_code(DeviceKind::Client, TTL, 0).unwrap();
         assert!(d.pair(&code, "a", "x", 1).is_ok());
         assert_eq!(d.pair(&code, "b", "x", 2).unwrap_err(), Refusal::BadCode);
         assert_eq!(d.list().len(), 1);
@@ -293,7 +342,7 @@ mod tests {
     #[test]
     fn a_code_expires_and_a_made_up_one_fails() {
         let mut d = Devices::new();
-        let (code, expires) = d.new_code(TTL, 0).unwrap();
+        let (code, expires) = d.new_code(DeviceKind::Client, TTL, 0).unwrap();
         assert_eq!(
             d.pair(&code, "a", "x", expires).unwrap_err(),
             Refusal::BadCode
@@ -303,7 +352,7 @@ mod tests {
             d.pair("aaaaaaaaaaaaaaaa", "a", "x", 1).unwrap_err(),
             Refusal::BadCode
         );
-        let (code, expires) = d.new_code(TTL, 10).unwrap();
+        let (code, expires) = d.new_code(DeviceKind::Client, TTL, 10).unwrap();
         assert!(d.pair(&code, "a", "x", expires - 1).is_ok());
     }
 
@@ -315,7 +364,7 @@ mod tests {
             ("   ", "unnamed".to_string()),
             (&"x".repeat(200), "x".repeat(64)),
         ] {
-            let (code, _) = d.new_code(TTL, 0).unwrap();
+            let (code, _) = d.new_code(DeviceKind::Client, TTL, 0).unwrap();
             let (id, _) = d.pair(&code, name, "a", 1).unwrap();
             let device = d.list().iter().find(|dev| dev.id == id).unwrap();
             assert_eq!(device.name, want);
@@ -437,11 +486,71 @@ mod tests {
     #[test]
     fn codes_are_not_saved() {
         let mut d = Devices::new();
-        let (code, _) = d.new_code(TTL, 0).unwrap();
+        let (code, _) = d.new_code(DeviceKind::Client, TTL, 0).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("c.json");
         d.save(&path).unwrap();
         let mut back = Devices::load(&path).unwrap();
         assert_eq!(back.pair(&code, "a", "x", 1).unwrap_err(), Refusal::BadCode);
+    }
+
+    fn pair_as(d: &mut Devices, kind: DeviceKind, name: &str) -> Result<String, Refusal> {
+        let (code, _) = d.new_code(kind, TTL, 0).unwrap();
+        d.pair(&code, name, "a", 1).map(|(id, _)| id)
+    }
+
+    #[test]
+    fn a_device_is_of_the_kind_its_code_was_made_for() {
+        let mut d = Devices::new();
+        pair_as(&mut d, DeviceKind::Client, "phone").unwrap();
+        pair_as(&mut d, DeviceKind::Peer, "mars").unwrap();
+        let kinds: Vec<DeviceKind> = d.list().iter().map(|d| d.kind).collect();
+        assert_eq!(kinds, [DeviceKind::Client, DeviceKind::Peer]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clients.json");
+        d.save(&path).unwrap();
+        assert_eq!(Devices::load(&path).unwrap().list(), d.list());
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        // A client is written as it was before there were kinds, and a file from then loads.
+        assert!(file["devices"][0].get("kind").is_none());
+        assert_eq!(file["devices"][1]["kind"], "peer");
+        file["devices"].as_array_mut().unwrap().truncate(1);
+        std::fs::write(&path, file.to_string()).unwrap();
+        assert_eq!(
+            Devices::load(&path).unwrap().list()[0].kind,
+            DeviceKind::Client
+        );
+    }
+
+    #[test]
+    fn a_peers_name_is_a_machine_name() {
+        let mut d = Devices::new();
+        for bad in ["", " mars", "my laptop", "a/b", "büro", &"x".repeat(65)] {
+            assert_eq!(
+                pair_as(&mut d, DeviceKind::Peer, bad).unwrap_err(),
+                Refusal::BadName,
+                "{bad:?}"
+            );
+        }
+        assert!(d.list().is_empty());
+        for good in ["mars", "box.local_2-a", &"x".repeat(64)] {
+            pair_as(&mut d, DeviceKind::Peer, good).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_peer_paired_again_replaces_the_old_one_and_no_client() {
+        let mut d = Devices::new();
+        let client = pair_as(&mut d, DeviceKind::Client, "mars").unwrap();
+        let old = pair_as(&mut d, DeviceKind::Peer, "mars").unwrap();
+        let other = pair_as(&mut d, DeviceKind::Peer, "venus").unwrap();
+        let new = pair_as(&mut d, DeviceKind::Peer, "mars").unwrap();
+        assert_ne!(old, new);
+        let ids: Vec<&str> = d.list().iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, [&client, &other, &new]);
+        pair_as(&mut d, DeviceKind::Client, "mars").unwrap();
+        assert_eq!(d.list().len(), 4);
     }
 }

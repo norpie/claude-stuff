@@ -5,7 +5,8 @@ use claude_hub::client::{self, Client, Credentials, Update, Ws};
 use claude_hub::pairing::{Fingerprint, Pairing};
 use claude_hub::protocol::{
     Action, ClientMsg, CommandInfo, CommandStatus, Event, FolderListing, GitDiffRef, GitDiffSource,
-    HistoryPage, QuestionOutcome, Resume, ServerMsg, SessionRole, StartInfo, StartStatus,
+    HistoryPage, PeerFrame, QuestionOutcome, Resume, ServerMsg, SessionRole, StartInfo,
+    StartStatus,
 };
 use claude_hub::server::start::StartConfig;
 use claude_hub::server::{
@@ -4562,5 +4563,202 @@ async fn files_are_copied_fetched_in_chunks_replaced_and_swept() {
     let hub = start_in(_dir, state_dir, Duration::from_secs(1)).await;
     assert_eq!(store_files(&hub).len(), 1);
     assert!(!stale.exists());
+    hub.handle.stop().await;
+}
+
+async fn peer_pairing(hub: &Hub) -> Pairing {
+    let (status, reply) = post(&hub.socket, "/admin/pair", json!({"peer": true}), true).await;
+    assert_eq!(status, 200, "{reply}");
+    let pairing = Pairing::parse(reply["payload"].as_str().unwrap()).unwrap();
+    assert!(pairing.peer);
+    pairing
+}
+
+/// Nothing arrives: no message, and no close either.
+async fn silent(ws: &mut Ws) {
+    let got = tokio::time::timeout(Duration::from_millis(500), ws.next()).await;
+    assert!(got.is_err(), "{got:?}");
+}
+
+fn peer_message(text: &str) -> ClientMsg {
+    ClientMsg::Peer {
+        frame: PeerFrame::Message {
+            id: "1".into(),
+            text: text.into(),
+        },
+    }
+}
+
+#[tokio::test]
+async fn a_peer_gets_the_welcome_and_its_messages_do_nothing() {
+    let StartHub { hub, root, tools } = start_hub().await;
+    let mut phone = connect(&hub).await;
+    let (creds, connection) = client::pair(&peer_pairing(&hub).await, "mars")
+        .await
+        .unwrap();
+    let mut peer = connection.ws;
+
+    post(
+        &hub.socket,
+        "/mod/hello",
+        hello_runs_commands("sess-1"),
+        true,
+    )
+    .await;
+    post(&hub.socket, "/mod/events", batch("sess-1"), true).await;
+    let socket = hub.socket.clone();
+    let held =
+        tokio::spawn(async move { post(&socket, "/mod/ask", ask("sess-1", "q1"), true).await });
+    next_question_msg(&mut phone).await;
+    let note = json!({"session_id": "sess-1", "title": "t", "text": "x"});
+    let (_, reply) = post(&hub.socket, "/mod/notify", note, true).await;
+    assert_eq!(reply["devices"], 1, "the peer was counted: {reply}");
+    silent(&mut peer).await;
+
+    let prompt = Action::Prompt {
+        text: "from the peer".into(),
+        images: Vec::new(),
+    };
+    for msg in [
+        command_msg("sess-1", "c1", prompt),
+        answer_msg("q1", "Red"),
+        ClientMsg::History {
+            session_id: "sess-1".into(),
+            agent_id: None,
+            before: None,
+            limit: None,
+        },
+        ClientMsg::Start {
+            start_id: "s1".into(),
+            root: root.display().to_string(),
+            path: "proj".into(),
+            model: None,
+            agent: None,
+            resume: None,
+            backend: None,
+        },
+        ClientMsg::StartOrchestrator {
+            start_id: "o1".into(),
+        },
+        ClientMsg::Usage,
+        ClientMsg::Roots,
+    ] {
+        send(&mut peer, &msg).await;
+    }
+    silent(&mut peer).await;
+
+    let (_, reply) = post(
+        &hub.socket,
+        "/mod/poll",
+        json!({"session_id": "sess-1"}),
+        true,
+    )
+    .await;
+    assert_eq!(
+        reply,
+        json!({"known": true, "commands": []}),
+        "a command got through"
+    );
+    assert!(!tools.join("tmux.log").exists(), "a start got through");
+    send(&mut phone, &answer_msg("q1", "Blue")).await;
+    let answered = loop {
+        let msg = next_question_msg(&mut phone).await;
+        if matches!(msg, ServerMsg::AnswerResult { .. }) {
+            break msg;
+        }
+    };
+    assert_eq!(
+        accepted(&answered),
+        (true, None),
+        "the question was answered"
+    );
+    held.await.unwrap();
+
+    // Logging in again with the token, resume and all, goes the same way.
+    let mut ws = client::connect_one(&hub.addr(), hub.fingerprint())
+        .await
+        .unwrap();
+    let resume = Some(Resume {
+        run_id: connection.hub.run_id,
+        seq: 0,
+    });
+    let token = creds.token;
+    send(&mut ws, &ClientMsg::Auth { token, resume }).await;
+    assert!(matches!(next_any(&mut ws).await, ServerMsg::Welcome { .. }));
+    silent(&mut ws).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_clients_peer_frame_is_ignored() {
+    let hub = start(Duration::from_millis(300)).await;
+    let mut ws = connect(&hub).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        hello_runs_commands("sess-1"),
+        true,
+    )
+    .await;
+    send(&mut ws, &peer_message("hi")).await;
+    send(&mut ws, &ClientMsg::Roots).await;
+    loop {
+        match next_msg(&mut ws).await {
+            ServerMsg::Roots(_) => break,
+            ServerMsg::Snapshot { .. } | ServerMsg::Event { .. } => {}
+            other => panic!("the frame was answered: {other:?}"),
+        }
+    }
+    let (_, reply) = post(
+        &hub.socket,
+        "/mod/poll",
+        json!({"session_id": "sess-1"}),
+        true,
+    )
+    .await;
+    assert_eq!(reply, json!({"known": true, "commands": []}));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_peer_is_revoked_or_replaced_and_its_name_is_a_machine_name() {
+    let hub = start(Duration::from_secs(1)).await;
+    let error = client::pair(&peer_pairing(&hub).await, "my laptop")
+        .await
+        .err()
+        .unwrap();
+    assert!(format!("{error:#}").contains("bad_name"), "{error:#}");
+
+    let (old, first) = client::pair(&peer_pairing(&hub).await, "mars")
+        .await
+        .unwrap();
+    let mut first = first.ws;
+    let (new, second) = client::pair(&peer_pairing(&hub).await, "mars")
+        .await
+        .unwrap();
+    let mut second = second.ws;
+    assert_eq!(refused(&next_any(&mut first).await), "revoked");
+    silent(&mut second).await;
+
+    let (_, list) = request(&hub.socket, "GET", "/admin/clients", None, false).await;
+    let clients = list["clients"].as_array().unwrap();
+    assert_eq!(clients.len(), 1, "{list}");
+    assert_eq!(clients[0]["id"], json!(new.device_id));
+    assert_eq!(clients[0]["kind"], "peer");
+
+    let mut ws = client::connect_one(&hub.addr(), hub.fingerprint())
+        .await
+        .unwrap();
+    let auth = ClientMsg::Auth {
+        token: old.token,
+        resume: None,
+    };
+    send(&mut ws, &auth).await;
+    assert_eq!(refused(&next_any(&mut ws).await), "bad_token");
+
+    let revoke = json!({"id": new.device_id});
+    let (_, reply) = post(&hub.socket, "/admin/revoke", revoke, true).await;
+    assert_eq!(reply["revoked"], json!(true));
+    assert_eq!(refused(&next_any(&mut second).await), "revoked");
     hub.handle.stop().await;
 }

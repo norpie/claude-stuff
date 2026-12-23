@@ -13,6 +13,8 @@
 //! - `fp`: the SHA-256 of the hub's certificate (DER) as 64 lowercase hex characters.
 //! - `c`: the one-time pairing code.
 //! - `a`: one per address, in priority order, as `host:port` (IPv6 as `[addr]:port`).
+//! - `k`: `peer` when the code is for another hub rather than a client; left out otherwise. It only
+//!   tells the dialling side what it holds: the hub keeps the kind with the code.
 //!
 //! Values are percent-encoded: everything but `A-Z a-z 0-9 - . _ ~` becomes `%XX` over its UTF-8
 //! bytes. A parser ignores parameters it doesn't know and refuses a missing `id`, `fp`, `c` or `a`,
@@ -106,6 +108,8 @@ pub struct Pairing {
     pub addresses: Vec<String>,
     pub fingerprint: Fingerprint,
     pub code: String,
+    /// The code pairs another hub.
+    pub peer: bool,
 }
 
 impl Pairing {
@@ -118,6 +122,9 @@ impl Pairing {
             self.fingerprint,
             encode(&self.code)
         );
+        if self.peer {
+            out.push_str("&k=peer");
+        }
         for address in &self.addresses {
             let _ = write!(out, "&a={}", encode(address));
         }
@@ -133,10 +140,11 @@ impl Pairing {
 
         let (mut version, mut id, mut machine, mut fp, mut code) = (None, None, None, None, None);
         let mut addresses = Vec::new();
+        let mut kind = None;
         for part in query.split('&') {
             let (key, value) = part.split_once('=').unwrap_or((part, ""));
             match key {
-                "v" | "id" | "m" | "fp" | "c" | "a" => {}
+                "v" | "id" | "m" | "fp" | "c" | "a" | "k" => {}
                 _ => continue,
             }
             let value = decode(value)?;
@@ -146,6 +154,7 @@ impl Pairing {
                 "m" => machine = machine.or(Some(value)),
                 "fp" => fp = fp.or(Some(value)),
                 "c" => code = code.or(Some(value)),
+                "k" => kind = kind.or(Some(value)),
                 _ if !value.is_empty() => addresses.push(value),
                 _ => {}
             }
@@ -171,6 +180,7 @@ impl Pairing {
             addresses,
             fingerprint,
             code,
+            peer: kind.as_deref() == Some("peer"),
         })
     }
 }
@@ -222,7 +232,23 @@ mod tests {
             ],
             fingerprint: FP.parse().unwrap(),
             code: "abcdefghijklmnop".into(),
+            peer: false,
         }
+    }
+
+    #[test]
+    fn a_peer_payload_says_so_and_any_other_does_not() {
+        let client = sample();
+        assert!(!client.to_uri().contains("&k="));
+        assert!(!Pairing::parse(&client.to_uri()).unwrap().peer);
+        let peer = Pairing {
+            peer: true,
+            ..client.clone()
+        };
+        assert!(peer.to_uri().contains("&k=peer&"));
+        assert_eq!(Pairing::parse(&peer.to_uri()).unwrap(), peer);
+        let other = format!("{}&k=tablet", client.to_uri());
+        assert!(!Pairing::parse(&other).unwrap().peer);
     }
 
     #[test]

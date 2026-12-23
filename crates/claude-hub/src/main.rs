@@ -62,6 +62,10 @@ enum Command {
         /// Seconds the code stays valid (default: the hub's, 300).
         #[arg(long)]
         ttl: Option<u64>,
+        /// The code is for another machine's hub, which can then exchange orchestrator messages
+        /// with this one and nothing else.
+        #[arg(long)]
+        peer: bool,
     },
     /// List paired devices, or revoke one.
     Clients {
@@ -102,9 +106,17 @@ fn local_socket(given: Option<PathBuf>) -> anyhow::Result<PathBuf> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
-        Command::Pair { mod_socket, ttl } => {
-            let reply = ctl::pair(&local_socket(mod_socket)?, ttl).await?;
+        Command::Pair {
+            mod_socket,
+            ttl,
+            peer,
+        } => {
+            let reply = ctl::pair(&local_socket(mod_socket)?, ttl, peer).await?;
             let pairing = Pairing::parse(&reply.payload)?;
+            // A hub from before peers ignores the flag and makes a client's code.
+            if peer && !pairing.peer {
+                bail!("the running hub doesn't know peers: restart it and try again");
+            }
             println!("{}", ctl::qr_text(&reply.payload)?);
             println!("{}", reply.payload);
             println!("addresses:");
