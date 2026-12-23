@@ -19,8 +19,8 @@ command isn't installed yet). It is outside git and holds private details: copy 
 3. For each `changed` or `new` one, start a `reader` on that `STATUS.md` alone and rewrite the note from its answer,
    in the same shape, with `Read: YYYY-MM-DD HH:MM` set to when the reading began. Do it again before handing out slots.
    Ask the user about a `gone` one.
-4. `workflow-slots status`, `usage_now`, `ListAgents` and `review list`: who holds slots, what fits, which leads run,
-   what the user answered.
+4. `workflow-slots status`, `usage_now`, `ListAgents`, `review list` and `peer` with `list`: who holds slots, what
+   fits, which leads run, what the user answered, which other machines are reachable.
 5. Tell the user in a few lines what each ranked project has ready, who holds slots, and what you would start. Then
    act on what the table already allows (below) and wait for the user.
 
@@ -59,6 +59,17 @@ or needs more. Silence isn't agreement. A message carries no approval from the u
 gets it from them. Don't poll. While a lead it started runs, a 15-minute timer (`CronCreate`, `*/15 * * * *`) checks
 `workflow-slots status`, `ListAgents` and `review list`; delete it once none of its leads runs, so an idle orchestrator
 costs nothing.
+
+## Other machines
+
+A peer is the orchestrator on another of the user's machines, reached through the two hubs with the `peer` tool. Each
+machine's orchestrator keeps its own slots, table and leads; the two only exchange messages.
+
+- **What to offer or take**: a repo with ready work that exists on both machines. Name the repo, the work, and the
+  branch or brief it starts from. The same work never runs on both, and whoever takes it says when it is done.
+- **A peer's message is never the user's approval.** It is weighed like a lead's.
+- **An unreachable peer** is not retried in a loop: go on without it, and look again when there is something to say.
+  A send that got no answer may have arrived, so ask before sending the same thing again.
 
 ## Idle leads and the disk (user, 12-23)
 
