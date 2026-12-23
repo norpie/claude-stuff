@@ -5,7 +5,7 @@ Role: worker. Branch: `worktree-tui-start-nix` from `main`. Files it may touch: 
 
 ## Where it stands
 
-Not started (14:20).
+Started 14:13. Reproducing outside nix with release tests (the profile nix uses); see Findings.
 
 ## Symptom
 
@@ -38,4 +38,19 @@ of late start options, it is a real bug for the user too: fix the TUI, not just 
 
 Commit, run `workflow-land --check`, then report.
 
+## Steps
+
+1. Reproduce outside nix: `cargo nextest run --release -p claude-tui --test starts --test board --stress-count 20`.
+   Touches nothing. Ends with a failure rate for the same three tests.
+2. Show what takes the focus out of the form, with temporary prints (not committed). Ends with a failing run whose
+   prints name the cause.
+3. Fix it in `crates/claude-tui/src/start_ui.rs` (or where step 2 points), with a test. Ends with step 1's run at no
+   failure, then the nix check passing three times in a row.
+
+Who builds: the worker itself. It is a search for a cause, and the fix is expected to be a few lines.
+
 ## Findings
+
+- All the failures are one fault: the form is on screen but nothing in it has the focus. In the start tests, Tab, Tab,
+  Enter then ends on the Agent list instead of Start (one Tab was spent on reaching Model); in the `n_opens` test Esc
+  does nothing, because tuidom swallows a key when a modal is open and nothing in it is focused.
