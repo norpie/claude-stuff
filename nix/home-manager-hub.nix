@@ -22,6 +22,8 @@ let
     claude_args = cfg.claudeArgs;
     codex = cfg.codex;
     codex_args = cfg.codexArgs;
+    little_coder = cfg.littleCoder;
+    little_coder_permission_mode = cfg.littleCoderPermissionMode;
     auto_trust = cfg.autoTrust;
     usage_dir = cfg.usageDir;
     usage_windows = cfg.usageWindows;
@@ -125,6 +127,27 @@ in
       type = lib.types.listOf lib.types.str;
       default = [ ];
       description = "Arguments added after `app-server`.";
+    };
+
+    littleCoder = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "little-coder";
+      description = ''
+        The little-coder command, which the hub runs once per little-coder session, as
+        `little-coder --mode rpc`. Null: no little-coder.
+      '';
+    };
+
+    littleCoderPermissionMode = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "manual";
+      description = ''
+        Passed to little-coder as `LITTLE_CODER_PERMISSION_MODE`; `manual` makes it ask before
+        commands and writes. Null: little-coder's own setting decides, which may be to accept
+        everything.
+      '';
     };
 
     autoTrust = lib.mkOption {

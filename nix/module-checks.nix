@@ -70,6 +70,8 @@ let
         "-c"
         "model_reasoning_effort=low"
       ];
+      littleCoder = "/run/current-system/sw/bin/little-coder";
+      littleCoderPermissionMode = "manual";
       autoTrust = false;
       usageDir = "~/.local/state/claude-usage";
       usageWindows = 2;
@@ -121,6 +123,8 @@ let
       "-c"
       "model_reasoning_effort=low"
     ];
+    little_coder = "/run/current-system/sw/bin/little-coder";
+    little_coder_permission_mode = "manual";
     auto_trust = false;
     usage_dir = "~/.local/state/claude-usage";
     usage_windows = 2;
