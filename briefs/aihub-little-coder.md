@@ -10,8 +10,8 @@ and not `crates/agent-codex/`: read them only. Nothing in `~/repos/little-coder`
 Started 04:27. What pi does is recorded (Findings; the fixtures are in `crates/agent-pi/tests/fixtures/`) and the Steps are
 the spec; each says when it is done.
 
-The lead, during step 1: stage 2 moves `protocol.rs` out of `claude-hub` into a crate of its own. Until the lead says it has landed,
-`agent-pi` depends on `claude-hub` as `agent-codex` does; then rebase onto `main` and depend on the new crate instead.
+The lead, 04:49: stage 2's protocol crate lands with the rest of stage 2, later. `agent-pi` keeps depending on `claude-hub` for
+`protocol`. It is to fit the trait of `worktree-aihub-backend:briefs/aihub-backend.md`, steps 2 and 3; what that needs is under step 2.
 
 ## What has to exist
 
@@ -171,6 +171,13 @@ resumed, `steer.jsonl` (its lines 17-20 fall between the two and are in neither)
    - **A replaced session**: `/clear` answers `handled`, and the process then holds another session, with no event for it. After each
      `Handled`, and when `get_entries` doesn't know the entry asked for, ask `get_state`; another `sessionId` gives `Replaced`, then the
      new session's `SlashCommands`, and its entries from the start.
+   - **To fit the hub's trait** (the hub wraps this crate; nothing here implements it):
+     - The first events of a start or a resume are `Settings`, `Name` when the session has one, then `SlashCommands`, as `agent-codex` sends
+       its `Settings`: the hub's `Held` is filled from them.
+     - The hub gives each command 60 s and carries out one at a time, so it will stop waiting for a `compact` or a `/command` that
+       takes long. Every `Session` call can therefore be dropped midway: what has to follow a reply (the `get_state` after `handled`, the
+       sync after `set_model`, the end of the auto-cancelling of dialogs after `abort`) happens in the reader task, not in the caller's future.
+       Test it: a prompt answered `handled` after its caller gave up still gives `Replaced`.
    - `tests/session.rs`: a fake pi on `tokio::io::duplex`. It plays a recording's events; at each played `message_end` (and
      `compaction_end`) the next entry of the session file is stored after the event is sent, and `get_entries` answers from what is
      stored. Cases: `main.jsonl` with its approvals, the write's `select` among them, one accepted, one declined, giving the rows
