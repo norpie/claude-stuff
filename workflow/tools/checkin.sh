@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The lead's check-in: prints a few lines about what needs a look, and nothing when all is well.
 #
-#   workflow-checkin    (from anywhere in the repo or one of its worktrees)
+#   workflow-checkin    (from anywhere in the repo or one of its worktrees; elsewhere, only the machine-wide checks)
 #
 # Checks: files two worktrees both changed; low free disk; agents started from this repo's sessions in the last
 # day that may be stuck (working with no transcript write for 20 minutes), waiting on their own background work
@@ -14,7 +14,12 @@
 # in .claude/parked-branches.txt (one per line, `#` comments) are skipped. It only reports; the one file it writes
 # is that CPU state.
 set -euo pipefail
-main=$(dirname -- "$(git rev-parse --path-format=absolute --git-common-dir)")
+# Outside a repo (the orchestrator's data directory) the folder stands in for it, so the machine-wide checks still run.
+if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+    main=$(dirname -- "$common")
+else
+    main=$PWD
+fi
 out=()
 say() { out+=("$*"); }
 
@@ -238,7 +243,7 @@ if ((${#checked[@]} > 0)); then
             queue+=(${kids[$p]-})
         done
         sfile=$state/cpu.$pid.$(start_ticks "$pid")
-        read -r seen_cpu seen_at <"$sfile" 2>/dev/null || { seen_cpu=''; seen_at=''; }
+        read -r seen_cpu seen_at 2>/dev/null <"$sfile" || { seen_cpu=''; seen_at=''; }
         if [[ $seen_cpu != "$total" ]]; then
             echo "$total $now" >"$sfile"
         elif ((now - seen_at >= 600)); then
@@ -323,7 +328,7 @@ while IFS= read -r br; do
     if in_main "$br"; then s="in main, no worktree"; else s="not in main, no worktree"; fi
     flagged=1
     house+=("branch $br: $s")
-done < <(git -C "$main" for-each-ref --format='%(refname:short)' 'refs/heads/worktree-*')
+done < <(git -C "$main" for-each-ref --format='%(refname:short)' 'refs/heads/worktree-*' 2>/dev/null)
 if ((flagged)); then
     for l in "${house[@]}"; do say "housekeeping: $l"; done
 fi
