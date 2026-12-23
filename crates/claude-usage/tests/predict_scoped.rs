@@ -161,7 +161,7 @@ fn a_scoped_limit_without_its_own_history_borrows_all_models_profile() {
         (share - expected_share).abs() < 0.01,
         "{share} vs {expected_share}"
     );
-    assert!(fable.residuals > 0, "{fable:?}");
+    assert_eq!(fable.spread, all.spread);
 }
 
 #[test]

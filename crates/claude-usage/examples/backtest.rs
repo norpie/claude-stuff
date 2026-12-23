@@ -320,12 +320,11 @@ fn print_forecast(limit: &Limit, f: Option<&Forecast>, note: &str) {
     match f {
         Some(Forecast::Blocked { until }) => println!("    {name}: blocked until {until}"),
         Some(Forecast::Projected(p)) => println!(
-            "    {name}: now {:.1}%, at reset {:.1}% ± {:.1} ({} residuals), crosses {}, \
+            "    {name}: now {:.1}%, at reset {:.1}% ± {:.1}, crosses {}, \
              budget {:.1}%/day, 1% = ${:.2}, {:?}{note}",
             p.current,
             p.expected_at_reset,
             p.spread,
-            p.residuals,
             p.crosses_at.map_or("never".into(), |t| t.to_string()),
             p.daily_budget,
             p.calibration.as_ref().map_or(f64::NAN, |c| 1.0 / c.scale),

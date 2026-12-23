@@ -200,13 +200,29 @@ async fn usage_now_gives_each_limit_its_forecast_and_the_readings_age() {
     );
     let low = all["expected_range"][0].as_f64().unwrap();
     let high = all["expected_range"][1].as_f64().unwrap();
-    assert!((low - (e - s)).abs() < 0.002 && (high - (e + s)).abs() < 0.002);
+    let current = all["current"].as_f64().unwrap();
+    assert!((low - (e - s).max(current)).abs() < 0.002 && (high - (e + s)).abs() < 0.002);
     assert!(all.get("reaches_100_at").is_some() && all.get("reaches_100_at_local").is_some());
 
     let fable = &limits[1];
     assert_eq!(fable["key"], "weekly_scoped:Fable");
     assert_eq!(fable["blocked"], true);
     assert_eq!(fable["blocked_until"], "2026-12-02T23:00:00Z");
+}
+
+#[tokio::test]
+async fn the_expected_range_does_not_go_under_the_current_percent() {
+    let w = world();
+    let path = w.state_dir.join("state.json");
+    let mut state = daemon::read_state(&path).unwrap();
+    match state.forecasts.get_mut("weekly_all") {
+        Some(Some(LimitForecast::Projected { spread, .. })) => *spread = 1000.0,
+        other => panic!("no projection for weekly_all: {other:?}"),
+    }
+    daemon::write_state(&path, &state).unwrap();
+    let v = ok(server(&w).usage_now().await.unwrap());
+    let all = &v["limits"][0];
+    assert_eq!(all["expected_range"][0], all["current"]);
 }
 
 #[tokio::test]

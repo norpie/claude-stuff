@@ -11,9 +11,10 @@
 //!    at their share of the current window.
 //! 3. The intensity compares the current window with the profile so far, recent hours weighted
 //!    more.
-//! 4. [`forecast`] projects to the reset, with a spread from past windows' residuals, the 100%
-//!    crossing and a daily budget. While a scoped model is blocked, [`forecast_excluding`] projects
-//!    the limits containing it from the other models' usage (decision 9).
+//! 4. [`forecast`] projects to the reset, with a spread that grows with the square root of the
+//!    time ahead, the 100% crossing and a daily budget. While a scoped model is blocked,
+//!    [`forecast_excluding`] projects the limits containing it from the other models' usage
+//!    (decision 9).
 //!
 //! [`forecast_limits`] does all of it for every limit of the latest snapshot.
 //!
@@ -40,9 +41,6 @@ const HOUR: i64 = 3600;
 const DAY: i64 = 24 * HOUR;
 /// Increments with no tokens in this span before them count as unattributed usage.
 const QUIET_BEFORE_INCREMENT: i64 = 30 * 60;
-/// Percent added to the larger of a past window's predicted and actual remainder before dividing
-/// by it, so two nearly idle windows don't give a large relative error.
-const RELATIVE_FLOOR: f64 = 1.0;
 /// The readings' pace spans at least this many percent steps when they are there...
 const PACE_MIN_STEPS: f64 = 3.0;
 /// ...and no more than this many seconds.
@@ -54,8 +52,6 @@ pub const LIST_CACHE_READ: f64 = 0.1;
 pub const LIMIT_CACHE_READ: f64 = 0.033;
 /// While the last reading is at most this many seconds old, the estimate stays in its range.
 const READING_BOUNDS_FOR: i64 = 15 * 60;
-/// The relative spread when no past window gives a residual.
-const DEFAULT_RELATIVE_SPREAD: f64 = 0.5;
 
 /// Relative cost of each token kind, as multiples of the input price.
 #[derive(Clone, Debug, PartialEq)]
@@ -455,6 +451,9 @@ pub struct Params {
     pub block_prior_hours: f64,
     /// The span the current pace is measured over.
     pub pace_window: SignedDuration,
+    /// One standard deviation of a forecast a whole window ahead, in percent of the limit. It
+    /// grows with the square root of the time ahead.
+    pub spread: f64,
 }
 
 impl Default for Params {
@@ -468,6 +467,7 @@ impl Default for Params {
             intensity_prior_hours: 24.0,
             block_prior_hours: 1.0,
             pace_window: SignedDuration::from_hours(2),
+            spread: 31.0,
         }
     }
 }
@@ -1011,13 +1011,11 @@ pub struct Projection {
     /// calibration, the reading itself.
     pub current: f64,
     pub expected_at_reset: f64,
-    /// About one standard deviation of the percent at reset, from past windows' relative
-    /// residuals at the same point in the window.
+    /// About one standard deviation of the percent at reset (see [`Params::spread`]).
     pub spread: f64,
-    /// Residuals the spread comes from; with none it is half the expected remainder.
-    pub residuals: usize,
     pub crosses_at: Option<Timestamp>,
-    /// When the projection plus its spread reaches 100%, if it does before the reset.
+    /// When the projection plus its deviation at that time reaches 100%, if it does before the
+    /// reset.
     pub upper_crosses_at: Option<Timestamp>,
     /// Percent per remaining day that lands exactly at 100% at the reset.
     pub daily_budget: f64,
@@ -1112,7 +1110,7 @@ pub fn forecast_excluding(
 ///
 /// The calibration counts each reading's usage less what the resets before it gave back, and the
 /// readings' pace uses only readings after the latest reset. What only measures demand keeps every
-/// token, since a reset changes the percent and not the use: the profile, the spread, the intensity
+/// token, since a reset changes the percent and not the use: the profile, the intensity
 /// and the pace of the last [`Params::pace_window`] of tokens. Without a profile, the linear rate
 /// is the percent since the latest reset that gave back everything.
 ///
@@ -1216,15 +1214,6 @@ pub fn forecast_with_resets(
         None => linear(current, fresh_start, end, now_s),
     };
 
-    let (relative, residuals) = match (scale, &core.method, borrow) {
-        (Some(s), Method::Profile { .. }, _) => residual_spread(usage, s, end, now_s, spec, params),
-        (Some(s), Method::Borrowed { .. }, Some((all, share))) => {
-            residual_spread(all, s * share, end, now_s, spec, params)
-        }
-        _ => (None, 0),
-    };
-    let relative = relative.unwrap_or(DEFAULT_RELATIVE_SPREAD);
-    let remaining = (core.expected - current).max(0.0);
     let days_left = (end - now_s) as f64 / DAY as f64;
 
     let window = params.pace_window.as_secs();
@@ -1254,10 +1243,11 @@ pub fn forecast_with_resets(
         resets_at: ts(end),
         current,
         expected_at_reset: core.expected,
-        spread: relative * remaining,
-        residuals,
-        crosses_at: core.crossing(current, 1.0).map(ts),
-        upper_crosses_at: core.crossing(current, 1.0 + relative).map(ts),
+        spread: deviation(params.spread, end - now_s, w),
+        crosses_at: core.crossing().map(ts),
+        upper_crosses_at: core
+            .upper_crossing(|ahead| deviation(params.spread, ahead, w))
+            .map(ts),
         daily_budget: if days_left > 0.0 {
             (100.0 - current).max(0.0) / days_left
         } else {
@@ -1379,17 +1369,38 @@ struct Core {
 }
 
 impl Core {
-    /// When `current` plus `factor` times the projected increase reaches 100%.
-    fn crossing(&self, current: f64, factor: f64) -> Option<i64> {
-        let level = |l: f64| current + factor * (l - current);
+    /// When the projection reaches 100%.
+    fn crossing(&self) -> Option<i64> {
         let (first_t, first_l) = *self.path.first()?;
-        if level(first_l) >= 100.0 {
+        if first_l >= 100.0 {
             return Some(first_t);
         }
         self.path.windows(2).find_map(|w| {
-            let ((t0, l0), (t1, l1)) = (w[0], w[1]);
-            let (a, b) = (level(l0), level(l1));
+            let ((t0, a), (t1, b)) = (w[0], w[1]);
             (b >= 100.0 && b > a).then(|| t0 + ((100.0 - a) / (b - a) * (t1 - t0) as f64) as i64)
+        })
+    }
+
+    /// When the projection plus `deviation` of the seconds since its start reaches 100%.
+    fn upper_crossing(&self, deviation: impl Fn(i64) -> f64) -> Option<i64> {
+        let (now, first_l) = *self.path.first()?;
+        if first_l >= 100.0 {
+            return Some(now);
+        }
+        self.path.windows(2).find_map(|w| {
+            let ((t0, l0), (t1, l1)) = (w[0], w[1]);
+            let (mut t, mut a) = (t0, l0 + deviation(t0 - now));
+            // A segment can be long, and the deviation is curved.
+            while t < t1 {
+                let next = (t + HOUR).min(t1);
+                let level = l0 + (l1 - l0) * (next - t0) as f64 / (t1 - t0) as f64;
+                let b = level + deviation(next - now);
+                if b >= 100.0 {
+                    return Some(t + ((100.0 - a) / (b - a) * (next - t) as f64) as i64);
+                }
+                (t, a) = (next, b);
+            }
+            None
         })
     }
 }
@@ -1642,60 +1653,10 @@ fn linear(current: f64, from: i64, end: i64, now: i64) -> Core {
     }
 }
 
-/// The spread as a share of the expected remainder: the RMS of past windows' relative errors in
-/// the remainder, each projected at the same point into it with only what was known then.
-/// Relative, so light past weeks don't give a narrow spread to a heavy one. Each error is relative
-/// to the larger of the predicted and actual remainder, so it stays under 1: one week far above its
-/// forecast (a heavier week, or one with a limit reset) can't widen the spread past the remainder
-/// itself. Windows without history of their own give no residual. A borrowed profile takes all
-/// models' residuals, since their profile is what it projects.
-fn residual_spread(
-    usage: &Usage,
-    scale: f64,
-    end: i64,
-    now: i64,
-    spec: &LimitSpec,
-    params: &Params,
-) -> (Option<f64>, usize) {
-    let w = spec.window_s();
-    let Some(coverage) = usage.coverage_s() else {
-        return (None, 0);
-    };
-    let offset = now - (end - w);
-    let mut squares = Vec::new();
-    for k in 1.. {
-        let past_end = end - k * w;
-        let past_start = past_end - w;
-        if past_start - w < coverage {
-            break;
-        }
-        let at = past_start + offset;
-        let current = scale * usage.between_s(past_start, at);
-        let core = project(
-            usage,
-            scale,
-            past_end,
-            at,
-            current,
-            spec,
-            params,
-            None,
-            WindowResets::default(),
-            None,
-        );
-        if !matches!(core.method, Method::Profile { .. }) {
-            continue;
-        }
-        let actual = scale * usage.between_s(at, past_end);
-        let predicted = core.expected - current;
-        let error = (actual - predicted) / (predicted.max(actual) + RELATIVE_FLOOR);
-        squares.push(error.powi(2));
-    }
-    if squares.is_empty() {
-        return (None, 0);
-    }
-    let mean = squares.iter().sum::<f64>() / squares.len() as f64;
-    (Some(mean.sqrt()), squares.len())
+/// One standard deviation of a forecast `ahead` seconds from now in a window of `w` seconds,
+/// with `spread` that of a whole window.
+fn deviation(spread: f64, ahead: i64, w: i64) -> f64 {
+    spread * (ahead.max(0) as f64 / w as f64).sqrt()
 }
 
 fn to_minute(t: Timestamp) -> Timestamp {

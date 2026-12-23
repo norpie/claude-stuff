@@ -199,6 +199,8 @@ pub struct LimitPoint {
 pub struct Ahead {
     pub horizon: SignedDuration,
     pub predicted: f64,
+    /// About one standard deviation of `predicted`.
+    pub spread: f64,
     pub linear: f64,
 }
 
@@ -277,6 +279,11 @@ pub fn replay_limits(
                             Some(Ahead {
                                 horizon: h,
                                 predicted: p.level_at(now + h)?,
+                                spread: super::deviation(
+                                    params.spread,
+                                    h.as_secs(),
+                                    WEEK.as_secs(),
+                                ),
                                 linear: linear_at(now + h),
                             })
                         })

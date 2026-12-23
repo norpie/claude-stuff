@@ -714,3 +714,28 @@ fn readings_ahead_of_the_logs_put_rises_in_the_state_and_old_files_still_read() 
     let old: State = serde_json::from_value(json).unwrap();
     assert!(old.elsewhere.is_empty());
 }
+
+#[test]
+fn a_forecast_parses_with_and_without_residuals() {
+    let mut json = serde_json::json!({
+        "state": "projected",
+        "resets_at": "2026-12-02T23:00:00Z",
+        "current": 40.0,
+        "expected_at_reset": 70.0,
+        "spread": 12.0,
+        "residuals": 3,
+        "crosses_at": null,
+        "daily_budget": 10.0,
+        "method": "profile",
+        "profile_windows": 3,
+        "intensity": 1.0,
+        "scale": null,
+        "scale_lower_bound": false,
+        "unattributed": 0.0,
+    });
+    let old: LimitForecast = serde_json::from_value(json.clone()).unwrap();
+    assert!(matches!(old, LimitForecast::Projected { residuals: 3, .. }));
+    json.as_object_mut().unwrap().remove("residuals");
+    let new: LimitForecast = serde_json::from_value(json).unwrap();
+    assert!(matches!(new, LimitForecast::Projected { residuals: 0, .. }));
+}

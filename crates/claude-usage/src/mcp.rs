@@ -236,7 +236,6 @@ impl Usage {
                 current,
                 expected_at_reset,
                 spread,
-                residuals,
                 crosses_at,
                 upper_crosses_at,
                 daily_budget,
@@ -257,11 +256,10 @@ impl Usage {
                 m.insert(
                     "expected_range".into(),
                     json!([
-                        round(expected_at_reset - spread),
+                        round((expected_at_reset - spread).max(current)),
                         round(expected_at_reset + spread)
                     ]),
                 );
-                m.insert("spread_from_past_windows".into(), json!(residuals));
                 self.put_time(&mut m, "reaches_100_at", crosses_at);
                 self.put_time(&mut m, "reaches_100_at_upper", upper_crosses_at);
                 m.insert("pace_per_hour".into(), json!(pace_per_hour.map(round)));

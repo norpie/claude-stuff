@@ -267,38 +267,63 @@ fn a_steady_user_gets_about_the_linear_pace() {
         "predictor {} linear {lin}",
         p.expected_at_reset
     );
-    assert_eq!(p.residuals, 2);
-    assert!(p.spread < 0.05 * p.expected_at_reset, "spread {}", p.spread);
     assert!(p.crosses_at.is_some());
 }
 
 #[test]
-fn one_week_far_above_its_forecast_keeps_the_spread_within_the_remainder() {
-    let scale = 0.4;
-    // Four light weeks, then one 50 times heavier, then an hour into the current window.
-    let u = usage(-5 * WEEK_H, 1, |h| if h < -WEEK_H { 0.02 } else { 1.0 });
-    let rs: Vec<Reading> = (-WEEK_H + 1..0)
-        .map(|h| Reading {
-            at: at(h as f64),
-            percent: (scale * u.between(at(-WEEK_H as f64), at(h as f64))).floor(),
-            resets_at: at(0.0),
-            unattributed: None,
-        })
-        .collect();
+fn the_spread_grows_with_the_square_root_of_the_time_left() {
+    let u = usage(0, 126, |_| 1.0);
+    let spread = |now: f64, r: Reading| {
+        let spec = LimitSpec::default();
+        projected(forecast(at(now), &spec, &[r], &u, &Params::default())).spread
+    };
+    // The last window's reading, at the moment it resets: a whole window is ahead.
+    let last = Reading {
+        resets_at: at(0.0),
+        ..reading(-5.0, 40.0)
+    };
+    let whole = spread(0.0, last);
+    assert!((whole - 31.0).abs() < 1e-9, "{whole}");
+    let quarter = spread(126.0, reading(126.0, 40.0));
+    assert!((quarter - 15.5).abs() < 1e-9, "{quarter}");
+}
+
+#[test]
+fn an_unused_limit_still_has_a_spread() {
+    let u = usage(0, 1, |_| 0.0);
+    let rs = [reading(24.0, 0.0), reading(120.0, 0.0)];
     let p = projected(forecast(
-        at(1.0),
+        at(120.0),
         &LimitSpec::default(),
         &rs,
         &u,
         &Params::default(),
     ));
-    assert!(p.residuals >= 1);
-    let remainder = p.expected_at_reset - p.current;
-    assert!(
-        p.spread <= remainder,
-        "spread {} remainder {remainder}",
-        p.spread
-    );
+    assert!(p.expected_at_reset < 1e-9, "{p:?}");
+    let want = 31.0 * (48.0 / WEEK_H as f64).sqrt();
+    assert!((p.spread - want).abs() < 1e-9, "{}", p.spread);
+}
+
+#[test]
+fn the_upper_crossing_is_where_the_level_plus_its_deviation_is_100() {
+    let scale = 0.1;
+    let u = usage(0, 84, |_| 4.9);
+    let rs: Vec<Reading> = (1..=84)
+        .map(|h| reading(h as f64, scale * u.between(at(0.0), at(h as f64))))
+        .collect();
+    let p = projected(forecast(
+        at(84.0),
+        &LimitSpec::default(),
+        &rs,
+        &u,
+        &Params::default(),
+    ));
+    assert!(p.expected_at_reset < 100.0 && p.expected_at_reset + p.spread > 100.0);
+    assert_eq!(p.crosses_at, None);
+    let upper = p.upper_crosses_at.unwrap();
+    let ahead = (upper.as_second() - at(84.0).as_second()) as f64 / (WEEK_H * HOUR) as f64;
+    let level = p.level_at(upper).unwrap() + 31.0 * ahead.sqrt();
+    assert!((level - 100.0).abs() < 0.01, "{level} at {upper}");
 }
 
 #[test]

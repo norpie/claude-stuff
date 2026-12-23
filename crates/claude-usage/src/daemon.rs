@@ -295,11 +295,14 @@ pub enum LimitForecast {
         expected_at_reset: f64,
         /// About one standard deviation of `expected_at_reset`.
         spread: f64,
-        /// Past windows the spread comes from; with none it is half the expected remainder.
+        /// Always 0. Only there for readers from before the spread grew with the time left, which
+        /// can't parse a forecast without it.
+        #[serde(default)]
         residuals: usize,
         /// When it reaches 100%, if it does before the reset.
         crosses_at: Option<Timestamp>,
-        /// When `expected_at_reset + spread`'s path reaches 100%, if it does before the reset.
+        /// When the projected level plus its deviation, which grows with the time ahead, reaches
+        /// 100%, if it does before the reset.
         #[serde(default)]
         upper_crosses_at: Option<Timestamp>,
         /// Percent per remaining day that lands exactly at 100% at the reset.
@@ -365,7 +368,7 @@ impl LimitForecast {
                     current: p.current,
                     expected_at_reset: p.expected_at_reset,
                     spread: p.spread,
-                    residuals: p.residuals,
+                    residuals: 0,
                     crosses_at: p.crosses_at,
                     upper_crosses_at: p.upper_crosses_at,
                     daily_budget: p.daily_budget,
