@@ -1511,9 +1511,10 @@ impl Starter {
             let this = self.clone();
             derived(move || this.backend_labels())
         };
+        let with_backends = nav::steady(move || !backend_names.get().is_empty());
         let with_agents = {
             let this = self.clone();
-            derived(move || this.takes_agents())
+            nav::steady(move || this.takes_agents())
         };
         let models = {
             let this = self.clone();
@@ -1531,13 +1532,13 @@ impl Starter {
         let model_sel = self.model_sel;
         let model_pick = self.model_pick;
         let width = self.width;
-        let models_fit = derived(move || bar_fits(&models.get(), modal_width(width.get())));
+        let models_fit = nav::steady(move || bar_fits(&models.get(), modal_width(width.get())));
         let agent_sel = self.agent_sel;
         view! {
             box {
                 ref: wrap,
                 style: form(),
-                if !backend_names.get().is_empty() {
+                if with_backends.get() {
                     box {
                         style: field_style(),
                         Label { text: "Backend".to_string(), tone: LabelTone::Muted },
