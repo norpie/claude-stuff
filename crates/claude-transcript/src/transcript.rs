@@ -2297,6 +2297,29 @@ mod tests {
     }
 
     #[test]
+    fn a_folded_text_shows_once() {
+        let rows = vec![typed("q", "queue", "plum"), typed("d", "delivery", "plum")];
+        assert_eq!(prompts(rows), 1);
+    }
+
+    #[test]
+    fn the_same_text_folded_twice_in_a_turn_shows_twice() {
+        let rows = vec![
+            typed("q", "queue", "plum"),
+            typed("d1", "delivery", "plum"),
+            typed("d2", "delivery", "plum"),
+        ];
+        assert_eq!(prompts(rows), 2);
+    }
+
+    #[test]
+    fn a_folded_agent_message_shows_once() {
+        let bare = "<agent-message from=\"ag1\">\nhi\n</agent-message>";
+        let rows = vec![typed("q", "queue", bare), typed("d", "delivery", bare)];
+        assert_eq!(prompts(rows), 1);
+    }
+
+    #[test]
     fn a_message_to_the_lead_shows_once() {
         let mut f = Fixture::new();
         f.agents
