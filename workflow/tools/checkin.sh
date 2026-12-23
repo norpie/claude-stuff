@@ -8,7 +8,8 @@
 # past 45 minutes, or stopped 10 minutes with their branch not in main; `workflow-lock` holds, in any repo, past
 # 10 minutes (15 for `--build`), runs waiting for a lock 10 minutes or more, and machine or `--first` holds whose
 # processes have used no CPU for 10 minutes (its CPU readings are kept in $XDG_RUNTIME_DIR/workflow-checkin);
-# `workflow-slots` held by this repo while none of its agents run, and the machine at its slot cap; and,
+# `workflow-slots` held by this repo while none of its agents run, and the machine at its slot cap; in a repo whose
+# notes are in the notes repo, files there left uncommitted and not written for 30 minutes (deleted ones at once); and,
 # only when something can be cleared, which worktrees and `worktree-*` branches are already in main. Branches named
 # in .claude/parked-branches.txt (one per line, `#` comments) are skipped. It only reports; the one file it writes
 # is that CPU state.
@@ -276,6 +277,28 @@ for file in "${!waiter_pid[@]}"; do
     ((found)) || line+="; holder not recorded"
     say "$line"
 done
+
+# Notes are written straight into the notes repo, so one its writer didn't commit stays unnoticed. A recent write is
+# left alone, since its writer may still be at it.
+if command -v workflow-notes >/dev/null; then
+    folder=$(workflow-notes dir "$main" 2>/dev/null) || folder=''
+    if [[ -n $folder && $folder != "$(realpath -- "$main")" ]]; then
+        prefix=$(git -C "$folder" rev-parse --show-prefix 2>/dev/null) || prefix=''
+        left=()
+        while IFS= read -r -d '' entry; do
+            file=${entry:3}
+            file=${file#"$prefix"}
+            written=$(stat -c %Y "$folder/$file" 2>/dev/null) || written=0
+            ((now - written < 1800)) || left+=("$file")
+        done < <(git --no-optional-locks -C "$folder" status --porcelain -z --no-renames --untracked-files=all -- . 2>/dev/null)
+        if ((${#left[@]} > 0)); then
+            list=$(printf '%s, ' "${left[@]:0:5}")
+            list=${list%, }
+            ((${#left[@]} <= 5)) || list+=" and $((${#left[@]} - 5)) more"
+            say "notes: uncommitted in $folder: $list; commit them with workflow-notes commit"
+        fi
+    fi
+fi
 
 free_gb=$(df -BG --output=avail "$main" | tail -1 | tr -dc '0-9')
 ((free_gb >= 30)) || say "disk: ${free_gb} GB free"

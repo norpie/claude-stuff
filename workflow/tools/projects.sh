@@ -16,6 +16,9 @@ Usage: workflow-projects [--dir]
 The notes are projects/<repo>.md in the data directory (WORKFLOW_ORCHESTRATOR_DIR). A repo is a directory up to
 3 levels under ~/repos (WORKFLOW_REPOS_DIR) with a .git and a STATUS.md, and an AGENTS.md naming workflow/RULES.md
 or a note.
+
+A repo whose notes have moved to the notes repo, ~/repos/notes (WORKFLOW_NOTES_DIR), is listed too: one with a
+.git whose folder there, at the same path as under ~/repos, has a STATUS.md, and that one's time is shown.
 EOF
 }
 
@@ -45,18 +48,41 @@ read_note() {
     read_at=$when
 }
 
+status_files() { # <directory>
+    find "$1/" -mindepth 1 -maxdepth 4 \
+        \( -type d \( -name '.*' -o -name node_modules -o -name target \) -prune \) -o \
+        \( -name STATUS.md -print0 \)
+}
+
 list() {
-    local root=${WORKFLOW_REPOS_DIR:-$HOME/repos} status repo note modified state
+    local root=${WORKFLOW_REPOS_DIR:-$HOME/repos} notes=${WORKFLOW_NOTES_DIR:-$HOME/repos/notes}
+    local status repo note modified state
     root=${root%/}
+    notes=${notes%/}
     [[ -d $root/ ]] || die "no repos directory ($root)"
-    local -A found=()
+    local -A found=() status_of=()
     while IFS= read -r -d '' status; do
         repo=${status%/STATUS.md}
         [[ $repo != "$root" && -e $repo/.git && -f $status ]] || continue
-        note=$data/projects/${repo##*/}.md
-        if [[ ! -f $note ]] && ! grep -qsF workflow/RULES.md "$repo/AGENTS.md"; then
+        if [[ ! -f $data/projects/${repo##*/}.md ]] && ! grep -qsF workflow/RULES.md "$repo/AGENTS.md"; then
             continue
         fi
+        status_of[$repo]=$status
+    done < <(status_files "$root")
+    # Second, so that a moved repo's status is the one in the notes repo.
+    if [[ -d $notes/ ]]; then
+        while IFS= read -r -d '' status; do
+            repo=${status#"$notes"/}
+            [[ $repo == */STATUS.md && -f $status ]] || continue
+            repo=$root/${repo%/STATUS.md}
+            [[ -e $repo/.git ]] || continue
+            status_of[$repo]=$status
+        done < <(status_files "$notes")
+    fi
+    while IFS= read -r -d '' repo; do
+        repo=${repo%/STATUS.md}
+        status=${status_of[$repo]}
+        note=$data/projects/${repo##*/}.md
         found[$note]=1
         modified=$(date -r "$status" '+%Y-%m-%d %H:%M')
         read_at=''
@@ -72,9 +98,8 @@ list() {
         fi
         echo "$state  $repo  status $modified  read ${read_at:-never}"
     done < <(
-        find "$root/" -mindepth 1 -maxdepth 4 \
-            \( -type d \( -name '.*' -o -name node_modules -o -name target \) -prune \) -o \
-            \( -name STATUS.md -print0 \) | LC_ALL=C sort -z
+        # Sorted by the path of their STATUS.md in the repo: "a-b" comes before "a".
+        ((${#status_of[@]} == 0)) || printf '%s/STATUS.md\0' "${!status_of[@]}" | LC_ALL=C sort -z
     )
     for note in "$data"/projects/*.md; do
         [[ -f $note && -z ${found[$note]-} ]] || continue

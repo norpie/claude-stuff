@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Checks workflow-checkin's report on agents against stand-in transcripts, in a scratch repo with a home of its own.
-# Usage: checkin-test.sh <workflow-checkin> [workflow-slots]; without the second, workflow-slots comes from PATH.
+# Usage: checkin-test.sh <workflow-checkin> [workflow-slots [workflow-notes]]; without the later ones, they come
+# from PATH.
 # shellcheck disable=SC2016
 set -euo pipefail
 
 checkin=$(realpath "$1")
 slots=''
 [[ $# -lt 2 ]] || slots=$(realpath "$2")
+notes_tool=workflow-notes
+[[ $# -lt 3 ]] || notes_tool=$(realpath "$3")
 tmp=$(realpath "$(mktemp -d)")
 export HOME=$tmp/home GIT_CONFIG_NOSYSTEM=1
+export WORKFLOW_REPOS_DIR=$tmp/repos WORKFLOW_NOTES_DIR=$tmp/notes
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME
 trap 'rm -rf "${tmp:?}"' EXIT
 mkdir "$HOME"
@@ -325,3 +329,43 @@ ok "the machine at its cap is reported"
 echo 'cap = 0' >"$WORKFLOW_SLOTS_SETTINGS"
 slots_report | grep -q 'at its cap' && fail "a cap of 0 isn't reported as full"
 ok "a cap of 0 isn't reported as full"
+
+# A repo whose notes have moved, beside the unmoved one used above.
+moved=$tmp/repos/moved
+git init -q "$moved"
+git -C "$moved" commit -q --allow-empty -m init
+(cd "$moved" && "$notes_tool" init >/dev/null)
+git -C "$moved" worktree add -q -b w "$tmp/moved-worktree"
+folder=$WORKFLOW_NOTES_DIR/moved
+notes_report() { (cd "${1-$moved}" && "$checkin" 2>&1 | grep '^notes:' || true); }
+old() { touch -d '31 minutes ago' "$@"; }
+[[ -z $(notes_report) ]] || fail "committed notes aren't reported, got: $(notes_report)"
+ok "committed notes aren't reported"
+echo changed >>"$folder/STATUS.md"
+echo new >"$folder/briefs/new.md"
+mkdir -p "$folder/files/b"
+echo dump >"$folder/files/b/dump.txt"
+old "$folder/files/b/dump.txt"
+touch -d '29 minutes ago' "$folder/STATUS.md" "$folder/briefs/new.md"
+[[ -z $(notes_report) ]] || fail "notes written in the last 30 minutes aren't reported, got: $(notes_report)"
+ok "notes written in the last 30 minutes aren't reported"
+old "$folder/STATUS.md" "$folder/briefs/new.md"
+want="notes: uncommitted in $folder: STATUS.md, briefs/new.md; commit them with workflow-notes commit"
+[[ $(notes_report) == "$want" ]] || fail "changed and new notes are reported, got: $(notes_report)"
+[[ $(notes_report "$tmp/moved-worktree") == "$want" ]] || fail "from a worktree, got: $(notes_report "$tmp/moved-worktree")"
+ok "changed and new notes are reported, also from a worktree"
+git -C "$WORKFLOW_NOTES_DIR" checkout -q -- moved/STATUS.md
+rm "$folder/briefs/new.md" "$folder/plans/PLAN.md"
+[[ $(notes_report) == "notes: uncommitted in $folder: plans/PLAN.md; commit"* ]] ||
+    fail "a deleted note is reported at once, got: $(notes_report)"
+ok "a deleted note is reported at once"
+git -C "$WORKFLOW_NOTES_DIR" checkout -q -- moved/plans/PLAN.md
+for i in 1 2 3 4 5 6 7; do
+    echo "$i" >"$folder/briefs/n$i.md"
+    old "$folder/briefs/n$i.md"
+done
+[[ $(notes_report) == "notes: uncommitted in $folder: briefs/n1.md, briefs/n2.md, briefs/n3.md, briefs/n4.md, briefs/n5.md and 2 more; commit them with workflow-notes commit" ]] ||
+    fail "five files are named and the rest counted, got: $(notes_report)"
+ok "five files are named and the rest counted"
+[[ -z $(notes_report "$repo") ]] || fail "a repo that hasn't moved has no notes line, got: $(notes_report "$repo")"
+ok "a repo that hasn't moved has no notes line"

@@ -47,13 +47,25 @@ let
     runtimeInputs = inputs;
     text = builtins.readFile ../workflow/tools/slots.sh;
   };
+  workflowNotes = writeShellApplication {
+    name = "workflow-notes";
+    runtimeInputs = inputs;
+    text = ''
+      workflow_status_template=${../workflow/STATUS.md}
+      workflow_plan_template=${../workflow/plans/PLAN.md}
+    ''
+    + builtins.readFile ../workflow/tools/notes.sh;
+  };
 in
 symlinkJoin {
   name = "claude-workflow";
   paths = [
     (writeShellApplication {
       name = "workflow-checkin";
-      runtimeInputs = inputs ++ [ workflowSlots ];
+      runtimeInputs = inputs ++ [
+        workflowSlots
+        workflowNotes
+      ];
       text = builtins.readFile ../workflow/tools/checkin.sh;
     })
     (writeShellApplication {
@@ -84,22 +96,14 @@ symlinkJoin {
       runtimeInputs = inputs;
       text = builtins.readFile ../workflow/tools/projects.sh;
     })
-    (writeShellApplication {
-      name = "workflow-notes";
-      runtimeInputs = inputs;
-      text = ''
-        workflow_status_template=${../workflow/STATUS.md}
-        workflow_plan_template=${../workflow/plans/PLAN.md}
-      ''
-      + builtins.readFile ../workflow/tools/notes.sh;
-    })
+    workflowNotes
   ];
   # `--load` isn't checked here: the sandbox has no systemd.
   postBuild = lib.optionalString stdenv.hostPlatform.isLinux ''
     export PATH=${lib.makeBinPath inputs}:$PATH
     ${lib.getExe bash} ${../workflow/tools/lock-test.sh} $out/bin/workflow-lock
     ${lib.getExe bash} ${../workflow/tools/land-test.sh} $out/bin/workflow-land
-    ${lib.getExe bash} ${../workflow/tools/checkin-test.sh} $out/bin/workflow-checkin $out/bin/workflow-slots
+    ${lib.getExe bash} ${../workflow/tools/checkin-test.sh} $out/bin/workflow-checkin $out/bin/workflow-slots $out/bin/workflow-notes
     ${lib.getExe bash} ${../workflow/tools/watch-test.sh} $out/bin/workflow-watch
     ${lib.getExe bash} ${../workflow/tools/tmux-test.sh} $out/bin/workflow-tmux
     ${lib.getExe bash} ${../workflow/tools/bash-hook-test.sh} $out/bin/workflow-bash-hook $out/bin/workflow-hook-stats ${../workflow/tools/bash-hook.sh}
