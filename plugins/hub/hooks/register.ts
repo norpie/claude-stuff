@@ -209,12 +209,17 @@ function commandRecordBlocks(role: unknown, content: Any[]): Any[] | undefined {
 function foldedPromptText(e: Any): string | undefined {
   const m = e.message
   if (e.agentId || m.name !== 'queued_command' || !Array.isArray(m.content)) return undefined
-  const text = String(m.content.find((b: Any) => b?.type === 'text')?.text ?? '')
-  return (
-    /The user sent a new message while you were working:\n([\s\S]*?)\n\nThis is how Claude Code surfaces/.exec(text)?.[1] ??
-    /<task-notification>[\s\S]*<\/task-notification>/.exec(text)?.[0] ??
-    /<(agent-message|cross-session-message)\b[^>]*>[\s\S]*<\/\1>/.exec(text)?.[0]
-  )
+  const typed =
+    /^(?:<system-reminder[^>]*>\s*)?The user sent a new message while you were working:\n([\s\S]*)\n\nThis is how Claude Code surfaces/
+  // The outermost tag: a message may quote another of them.
+  const tagged = /<(task-notification|agent-message|cross-session-message)\b[^>]*>[\s\S]*<\/\1>/
+  // A reminder of the tools used before a compaction can come as a block of its own, before the text's.
+  for (const b of m.content) {
+    const text = String(b?.text ?? '')
+    const found = typed.exec(text)?.[1] ?? tagged.exec(text)?.[0]
+    if (found !== undefined) return found
+  }
+  return undefined
 }
 
 // A queued text folded into its turn leaves the queue with a second `queue` row that nothing tells apart
