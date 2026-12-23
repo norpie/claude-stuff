@@ -92,6 +92,8 @@ mod tests {
                 ended: None,
                 context: None,
                 cleared_from: None,
+                effort: None,
+                controls: None,
                 spend: None,
                 active_ms: None,
                 tasks: Vec::new(),

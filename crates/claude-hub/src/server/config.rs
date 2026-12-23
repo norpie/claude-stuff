@@ -29,6 +29,8 @@ pub struct FileConfig {
     pub models: Vec<String>,
     /// The model of a start that names none; unset: claude's own default.
     pub default_model: Option<String>,
+    /// The model ids a running session may be switched to; empty: the hub's own list.
+    pub session_models: Vec<String>,
     /// The tmux session started sessions go in (default `__ai_claude-hub__`).
     pub tmux_session: Option<String>,
     /// A tmux server socket (`tmux -S`); unset: the user's default server.
@@ -154,6 +156,11 @@ impl FileConfig {
                 self.models.clone()
             },
             default_model: self.default_model.clone(),
+            session_models: if self.session_models.is_empty() {
+                defaults.session_models
+            } else {
+                self.session_models.clone()
+            },
             tmux_session: self.tmux_session.clone().unwrap_or(defaults.tmux_session),
             tmux_socket: self.tmux_socket.as_deref().map(path).transpose()?,
             tmux: self.tmux.clone().unwrap_or(defaults.tmux),

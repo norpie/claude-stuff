@@ -7,10 +7,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::protocol::{
     Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, BackgroundTask, Block, CommandInfo,
-    CommandStatus, CronJob, Ended, Event, EventBatch, Hello, HubInfo, ModCommand, ModEvent,
-    Notification, NotificationKind, NotificationQuestion, OpenQuestion, Question, QuestionOption,
-    QuestionOutcome, QuestionReply, QuestionRequest, QuestionSide, QueueItem, QueueKind,
-    QueueProject, Role, Row, ServerMsg, SessionInfo, SessionState, SlashCommand, SpendInfo,
+    CommandStatus, Controls, CronJob, EFFORTS, Ended, Event, EventBatch, Hello, HubInfo,
+    ModCommand, ModEvent, Notification, NotificationKind, NotificationQuestion, OpenQuestion,
+    Question, QuestionOption, QuestionOutcome, QuestionReply, QuestionRequest, QuestionSide,
+    QueueItem, QueueKind, QueueProject, Role, Row, ServerMsg, SessionInfo, SessionState,
+    SlashCommand, SpendInfo,
 };
 
 pub const ROWS_PER_CONVERSATION: usize = 200;
@@ -33,6 +34,8 @@ pub const COMMAND_RESULT_MS: u64 = 60_000;
 pub const COMMAND_REPLAY_MS: u64 = 15 * 60 * 1000;
 pub const COMMAND_ID_MAX: usize = 128;
 pub const COMMAND_TEXT_MAX: usize = 100_000;
+/// The longest model or effort a `set_model` may name, in bytes.
+const SWITCH_TEXT_MAX: usize = 200;
 /// A session with no request and no held poll for this long is marked disconnected.
 pub const DISCONNECT_AFTER_MS: u64 = 40_000;
 /// A session ended or disconnected for this long is removed.
@@ -106,6 +109,8 @@ struct Session {
     commands: VecDeque<CommandInfo>,
     /// The mod said it runs commands.
     runs_commands: bool,
+    /// The mod said it runs `set_model`.
+    sets_model: bool,
     /// The last slash command list the mod sent; dropped when the session ends.
     slash: Option<Vec<SlashCommand>>,
     /// The mod's last lists of background tasks and cron jobs; `info` has them only while the
@@ -193,6 +198,8 @@ pub struct State {
     /// The standing review notifications, oldest first. The hub's, not a session's, so they
     /// outlive their poster.
     reviews: Vec<Notification>,
+    /// The models a session that can switch is offered.
+    session_models: Vec<String>,
 }
 
 fn cut(text: &str, max: usize) -> String {
@@ -385,6 +392,10 @@ fn valid_command(command_id: &str, action: &Action) -> bool {
             }
             Action::Abort | Action::Stop => true,
             Action::Note { agent_id, text } => !agent_id.is_empty() && text_ok(text),
+            Action::SetModel { model, effort } => {
+                let ok = |t: &String| !t.trim().is_empty() && t.len() <= SWITCH_TEXT_MAX;
+                (model.is_some() || effort.is_some()) && model.iter().chain(effort).all(ok)
+            }
         }
 }
 
@@ -676,8 +687,17 @@ fn apply_event(
             }
             s.info.connected = false;
             s.info.busy = false;
+            s.info.controls = None;
             sync_running(s);
             s.inactive_since_ms.get_or_insert(now);
+            if s.info != before {
+                log.push(Event::SessionUpdated(s.info.clone()), out);
+            }
+        }
+        ModEvent::Model { model, effort, .. } => {
+            let before = s.info.clone();
+            s.info.model = model.or(s.info.model.take());
+            s.info.effort = effort.or(s.info.effort.take());
             if s.info != before {
                 log.push(Event::SessionUpdated(s.info.clone()), out);
             }
@@ -845,7 +865,12 @@ impl State {
             pending_watches: BTreeMap::new(),
             watches_dirty: false,
             reviews: Vec::new(),
+            session_models: Vec::new(),
         }
+    }
+
+    pub fn set_session_models(&mut self, models: Vec<String>) {
+        self.session_models = models;
     }
 
     /// The sequence number of the last event made (0 before any).
@@ -871,6 +896,8 @@ impl State {
                     tmux: None,
                     name: None,
                     model: None,
+                    effort: None,
+                    controls: None,
                     agent_type: None,
                     first_seen_ms: now,
                     last_hello_ms: now,
@@ -896,6 +923,7 @@ impl State {
                 settled: VecDeque::new(),
                 commands: VecDeque::new(),
                 runs_commands: false,
+                sets_model: false,
                 slash: None,
                 tasks: Vec::new(),
                 crons: Vec::new(),
@@ -906,7 +934,13 @@ impl State {
         let confirmed = hello.session_id.clone();
         s.mod_started_ms = hello.started_ms;
         s.runs_commands = hello.commands;
+        s.sets_model = hello.set_model;
         let info = &mut s.info;
+        info.controls = (hello.set_model && hello.tmux_pane.is_some()).then(|| Controls {
+            models: self.session_models.clone(),
+            efforts: EFFORTS.map(String::from).to_vec(),
+        });
+        info.effort = hello.effort.or(info.effort.take());
         info.cwd = hello.cwd;
         info.repo_root = hello.repo_root;
         info.repo_remote = hello.repo_remote;
@@ -974,8 +1008,10 @@ impl State {
         }
         let refusal = if s.info.ended.is_some() {
             Some("session_ended")
-        } else if !s.runs_commands {
+        } else if !s.runs_commands || (matches!(action, Action::SetModel { .. }) && !s.sets_model) {
             Some("unsupported")
+        } else if matches!(action, Action::SetModel { .. }) && s.info.tmux_pane.is_none() {
+            Some("no_terminal")
         } else if let Action::Note { agent_id, .. } = &action
             && s.agents
                 .get(agent_id)
@@ -1619,6 +1655,45 @@ impl State {
         Some(c.status)
     }
 
+    /// Whether this is the session's oldest unsettled `set_model`: the one whose picker is in its
+    /// pane, as the mod opens them one after another.
+    pub fn is_current_switch(&self, session_id: &str, command_id: &str) -> bool {
+        self.sessions.get(session_id).is_some_and(|s| {
+            s.commands
+                .iter()
+                .find(|c| matches!(c.action, Action::SetModel { .. }) && !c.status.is_final())
+                .is_some_and(|c| c.command_id == command_id)
+        })
+    }
+
+    /// Refuses an unsettled command on the hub's own finding; the mod's later word is ignored.
+    pub fn refuse_command(&mut self, session_id: &str, command_id: &str, reason: &str, now: u64) {
+        let Some(s) = self.sessions.get_mut(session_id) else {
+            return;
+        };
+        if let Some(c) = s
+            .commands
+            .iter_mut()
+            .find(|c| c.command_id == command_id && !c.status.is_final())
+        {
+            let changes = &mut self.command_changes;
+            set_command(changes, c, CommandStatus::Refused, Some(reason), now);
+        }
+    }
+
+    /// Sets what the session's picker showed as its effort; `None`: the model takes none.
+    pub fn set_effort(&mut self, session_id: &str, effort: Option<String>) -> Vec<Numbered> {
+        let mut out = Vec::new();
+        if let Some(s) = self.sessions.get_mut(session_id)
+            && s.info.effort != effort
+        {
+            s.info.effort = effort;
+            self.log
+                .push(Event::SessionUpdated(s.info.clone()), &mut out);
+        }
+        out
+    }
+
     /// The session an answer to a decision of `project_id` goes to: the poster if it is live (not
     /// ended, connected, runs commands), else the project's live session first seen last.
     pub fn answer_target(&self, project_id: &str, poster: &str) -> Option<String> {
@@ -1851,6 +1926,8 @@ mod tests {
             started_ms: 0,
             cleared_from: None,
             commands: true,
+            set_model: false,
+            effort: None,
         }
     }
 
@@ -2039,6 +2116,125 @@ mod tests {
         );
         // Clients see the images as paths, as stored.
         assert_eq!(st.recent_commands(3)[1].action, with("look \n"));
+    }
+
+    fn switcher(id: &str) -> Hello {
+        Hello {
+            tmux_pane: Some("%1".into()),
+            set_model: true,
+            effort: Some("low".into()),
+            ..hello(id)
+        }
+    }
+
+    fn set_model(model: Option<&str>, effort: Option<&str>) -> Action {
+        Action::SetModel {
+            model: model.map(str::to_string),
+            effort: effort.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_session_offers_controls_when_its_mod_can_switch_in_a_pane() {
+        let mut st = state();
+        st.set_session_models(vec!["claude-opus-5-6".into()]);
+        st.hello(switcher("s1"), 1);
+        let info = st.session_info("s1").unwrap();
+        assert_eq!(info.effort.as_deref(), Some("low"));
+        let controls = info.controls.as_ref().unwrap();
+        assert_eq!(controls.models, ["claude-opus-5-6"]);
+        assert_eq!(controls.efforts, EFFORTS);
+
+        st.hello(
+            Hello {
+                set_model: true,
+                ..hello("no-pane")
+            },
+            1,
+        );
+        st.hello(hello("old-mod"), 1);
+        for (session, reason) in [("no-pane", "no_terminal"), ("old-mod", "unsupported")] {
+            assert!(st.session_info(session).unwrap().controls.is_none());
+            let (c, _) = st
+                .command(session, "c", set_model(Some("x"), None), "phone", 2)
+                .unwrap();
+            assert_eq!(c.reason.as_deref(), Some(reason));
+        }
+
+        let end = ModEvent::End {
+            reason: None,
+            at_ms: 3,
+        };
+        st.apply(batch("s1", vec![end]), 3).unwrap();
+        assert!(st.session_info("s1").unwrap().controls.is_none());
+    }
+
+    #[test]
+    fn a_set_model_names_a_model_or_an_effort() {
+        let mut st = state();
+        st.hello(switcher("s1"), 1);
+        let long = "x".repeat(201);
+        for bad in [
+            set_model(None, None),
+            set_model(Some(&long), None),
+            set_model(Some("claude-opus-5-6"), Some(&long)),
+        ] {
+            assert_eq!(
+                st.command("s1", "c", bad, "phone", 2).unwrap_err(),
+                CommandError::BadCommand
+            );
+        }
+        let (c, _) = st
+            .command("s1", "c", set_model(None, Some("max")), "phone", 2)
+            .unwrap();
+        assert_eq!(c.status, CommandStatus::Pending);
+    }
+
+    #[test]
+    fn a_model_event_changes_only_what_it_names() {
+        let mut st = state();
+        st.hello(switcher("s1"), 1);
+        let event = |model: Option<&str>, effort: Option<&str>| ModEvent::Model {
+            model: model.map(str::to_string),
+            effort: effort.map(str::to_string),
+            at_ms: 2,
+        };
+        let out = st
+            .apply(batch("s1", vec![event(Some("sonnet"), None)]), 2)
+            .unwrap();
+        assert_eq!(out.len(), 1);
+        let info = info_of(&out[0]);
+        assert_eq!(
+            (info.model.as_deref(), info.effort.as_deref()),
+            (Some("sonnet"), Some("low"))
+        );
+        let same = st.apply(batch("s1", vec![event(None, Some("low"))]), 3);
+        assert!(same.unwrap().is_empty());
+        assert_eq!(st.set_effort("s1", None).len(), 1);
+        assert!(st.session_info("s1").unwrap().effort.is_none());
+    }
+
+    #[test]
+    fn the_hubs_refusal_of_a_switch_holds_and_the_next_one_is_current() {
+        let mut st = state();
+        st.hello(switcher("s1"), 1);
+        for id in ["c1", "c2"] {
+            st.command("s1", id, set_model(Some("x"), None), "phone", 2)
+                .unwrap();
+        }
+        st.take_commands("s1", 3);
+        assert!(st.is_current_switch("s1", "c1"));
+        assert!(!st.is_current_switch("s1", "c2"));
+        st.refuse_command("s1", "c1", "unknown_model", 4);
+        let done = ModEvent::CommandResult {
+            command_id: "c1".into(),
+            status: CommandStatus::Done,
+            reason: None,
+            at_ms: 5,
+        };
+        st.apply(batch("s1", vec![done]), 5).unwrap();
+        assert_eq!(st.command_status("s1", "c1"), Some(CommandStatus::Refused));
+        assert!(st.is_current_switch("s1", "c2"));
     }
 
     #[test]

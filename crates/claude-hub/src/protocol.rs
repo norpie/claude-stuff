@@ -36,6 +36,11 @@ pub struct Hello {
     /// The mod runs the commands `/mod/poll` hands it (mod 0.3.0 on).
     #[serde(default)]
     pub commands: bool,
+    /// The mod runs `set_model`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub set_model: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -141,6 +146,15 @@ pub enum ModEvent {
     Crons {
         crons: Vec<CronJob>,
     },
+    /// The main conversation's model and effort, sent on a change; a missing one stays as it was.
+    Model {
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        effort: Option<String>,
+        #[serde(default)]
+        at_ms: u64,
+    },
     /// An event kind a later mod added; ignored.
     #[serde(other)]
     Unknown,
@@ -225,6 +239,60 @@ pub enum Action {
     Stop,
     /// Text a running subagent reads at its next request.
     Note { agent_id: String, text: String },
+    /// Switches the main conversation's model, effort or both, for this session only.
+    SetModel {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+    },
+}
+
+/// The effort levels, lowest first.
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// What a client may offer to switch a session to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Controls {
+    #[serde(default)]
+    pub models: Vec<String>,
+    #[serde(default)]
+    pub efforts: Vec<String>,
+}
+
+/// A model id as Claude Code's picker names it: `claude-opus-5-6` is `Opus 5.6`, a trailing
+/// `[1m]` is ` 1M`. Anything else is given back as it is.
+pub fn model_label(id: &str) -> String {
+    let (base, wide) = match id.strip_suffix("[1m]") {
+        Some(base) => (base, " 1M"),
+        None => (id, ""),
+    };
+    let label = || {
+        let mut parts = base.strip_prefix("claude-")?.split('-');
+        let family = parts.next()?;
+        let mut version: Vec<&str> = parts.collect();
+        let number = |p: &&str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+        // The release date some ids end with.
+        if version.last().is_some_and(|p| p.len() == 8 && number(p)) {
+            version.pop();
+        }
+        let short = |p: &&str| p.len() <= 2 && number(p);
+        if !(1..=2).contains(&version.len()) || !version.iter().all(short) {
+            return None;
+        }
+        let mut letters = family.chars();
+        let first = letters.next().filter(char::is_ascii_lowercase)?;
+        if !letters.clone().all(|c| c.is_ascii_lowercase()) {
+            return None;
+        }
+        Some(format!(
+            "{}{} {}{wide}",
+            first.to_ascii_uppercase(),
+            letters.as_str(),
+            version.join(".")
+        ))
+    };
+    label().unwrap_or_else(|| id.to_string())
 }
 
 /// An image attached to a prompt. A client sends `media_type` and `data`; the hub writes the file
@@ -276,7 +344,8 @@ pub struct CommandInfo {
     pub status: CommandStatus,
     /// Why it was refused or lost: `unknown_session`, `bad_command`, `bad_image`, `image_too_big`, `unsupported` (the session's mod
     /// is too old), `session_ended`, `agent_gone`, `not_busy` (nothing to abort), `not_delivered`
-    /// (the mod didn't take it in time), `no_result`, `reload`, or the session's own words.
+    /// (the mod didn't take it in time), `no_result`, `reload`, for a `set_model` also
+    /// `no_terminal`, `unknown_model`, `no_effort` or `not_switched`, or the session's own words.
     #[serde(default)]
     pub reason: Option<String>,
     /// The name of the device that sent it.
@@ -586,6 +655,12 @@ pub struct SessionInfo {
     /// The session's title.
     pub name: Option<String>,
     pub model: Option<String>,
+    /// The main conversation's effort level, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// What a client may switch the session to; absent when it can't switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controls: Option<Controls>,
     pub agent_type: Option<String>,
     pub first_seen_ms: u64,
     pub last_hello_ms: u64,
@@ -1880,6 +1955,22 @@ mod tests {
     }
 
     #[test]
+    fn model_ids_read_as_the_picker_names_them() {
+        for (id, label) in [
+            ("claude-opus-5-6", "Opus 5.6"),
+            ("claude-sonnet-5", "Sonnet 5"),
+            ("claude-haiku-4-5-20251001", "Haiku 4.5"),
+            ("claude-opus-5-6[1m]", "Opus 5.6 1M"),
+            ("opus", "opus"),
+            ("claude-opus", "claude-opus"),
+            ("claude-3-5-sonnet-20241022", "claude-3-5-sonnet-20241022"),
+            ("gpt-5[1m]", "gpt-5[1m]"),
+        ] {
+            assert_eq!(model_label(id), label, "{id}");
+        }
+    }
+
+    #[test]
     fn batch_with_every_event_kind() {
         let batch: EventBatch = serde_json::from_value(json!({
             "session_id": "s1",
@@ -2069,6 +2160,8 @@ mod tests {
             }),
             context: None,
             cleared_from: None,
+            effort: None,
+            controls: None,
             spend: None,
             active_ms: None,
             tasks: Vec::new(),

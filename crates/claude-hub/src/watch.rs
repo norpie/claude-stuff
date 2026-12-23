@@ -469,6 +469,13 @@ fn command_line(c: &CommandInfo, tz: &TimeZone) -> String {
             Some(agent_id.as_str()),
             format!("note \"{}\"", one_line(text, 60)),
         ),
+        Action::SetModel { model, effort } => {
+            let mut what = format!("model {}", model.as_deref().unwrap_or("-"));
+            if let Some(effort) = effort {
+                what = format!("{what} {effort}");
+            }
+            (None, what)
+        }
     };
     let status = match c.status {
         CommandStatus::Pending => "pending",
@@ -1505,6 +1512,7 @@ impl Known {
             "abort" => "usage: abort <session>",
             "stop" => "usage: stop <session>",
             "note" => "usage: note <session> <agent> <text>",
+            "model" => "usage: model <session> <model|-> [<effort>]",
             _ => return None,
         };
         Some(self.parse_command(verb, rest.trim(), command_id, usage))
@@ -1781,6 +1789,15 @@ impl Known {
             },
             "abort" if rest.is_empty() => Action::Abort,
             "stop" if rest.is_empty() => Action::Stop,
+            "model" => {
+                let words: Vec<&str> = rest.split_whitespace().collect();
+                let given = |i: usize| words.get(i).filter(|w| **w != "-").map(|w| w.to_string());
+                let (model, effort) = (given(0), given(1));
+                if words.len() > 2 || (model.is_none() && effort.is_none()) {
+                    return Err(usage.to_string());
+                }
+                Action::SetModel { model, effort }
+            }
             "note" => {
                 let (agent, text) = rest.split_once(char::is_whitespace).ok_or(usage)?;
                 let agents = &self.sessions[&session_id];
@@ -2063,6 +2080,8 @@ mod tests {
             ended: None,
             context: None,
             cleared_from: None,
+            effort: None,
+            controls: None,
             spend: None,
             active_ms: None,
             tasks: Vec::new(),

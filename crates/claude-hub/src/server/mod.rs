@@ -454,6 +454,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
                 "queue",
                 "queue_files",
                 "git",
+                "set_model",
             ]
             .map(String::from)
             .to_vec();
@@ -468,6 +469,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     let first_locks = locks::first(&locks, &hub.machine).await;
     let mut state = State::new(hub.clone());
     state.restore_watches(load_watches(&watches_path));
+    state.set_session_models(start.session_models.clone());
     for item in queue.items() {
         let open = matches!(item.kind, QueueKind::Decision | QueueKind::Problem)
             && item.seen_ms.is_none()

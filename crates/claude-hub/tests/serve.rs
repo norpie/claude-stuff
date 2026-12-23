@@ -1327,6 +1327,99 @@ async fn refusals_and_repeats_answer_the_sender_alone() {
 }
 
 #[tokio::test]
+async fn a_set_model_reaches_the_mod_and_is_refused_where_it_cannot_switch() {
+    let hub = start(Duration::from_millis(300)).await;
+    let (_, connection) = pair_device(&hub, "laptop").await;
+    assert!(connection.hub.features.iter().any(|f| f == "set_model"));
+    let mut phone = connect(&hub).await;
+    let mut switcher = hello_runs_commands("sess-1");
+    switcher["set_model"] = json!(true);
+    switcher["tmux_pane"] = json!("%1");
+    switcher["effort"] = json!("low");
+    // No tmux server there: the hub's look at the pane finds nothing to drive.
+    switcher["tmux"] = json!("/nonexistent/tmux.sock,1,0");
+    post(&hub.socket, "/mod/hello", switcher, true).await;
+    let mut no_pane = hello_runs_commands("no-pane");
+    no_pane["set_model"] = json!(true);
+    post(&hub.socket, "/mod/hello", no_pane, true).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        hello_runs_commands("old-mod"),
+        true,
+    )
+    .await;
+
+    let info = next_where(&mut phone, |m| match m {
+        ServerMsg::Event {
+            event: Event::SessionUpdated(info),
+            ..
+        } => Some(info),
+        _ => None,
+    })
+    .await;
+    let info = serde_json::to_value(info).unwrap();
+    assert_eq!(info["effort"], "low");
+    assert_eq!(info["controls"]["models"][0], "claude-opus-5-6");
+    assert_eq!(
+        info["controls"]["efforts"],
+        json!(["low", "medium", "high", "xhigh", "max"])
+    );
+
+    let switch = |model: Option<&str>, effort: Option<&str>| Action::SetModel {
+        model: model.map(str::to_string),
+        effort: effort.map(str::to_string),
+    };
+    for (session, id, action, reason) in [
+        ("sess-1", "c1", switch(None, None), "bad_command"),
+        ("no-pane", "c2", switch(None, Some("max")), "no_terminal"),
+        ("old-mod", "c3", switch(None, Some("max")), "unsupported"),
+    ] {
+        send(&mut phone, &command_msg(session, id, action)).await;
+        let c = next_command(&mut phone).await;
+        assert_eq!(status_of(&c), (id, CommandStatus::Refused, Some(reason)));
+    }
+
+    let asked = switch(Some("claude-sonnet-5-6"), None);
+    send(&mut phone, &command_msg("sess-1", "c4", asked)).await;
+    let (_, reply) = post(
+        &hub.socket,
+        "/mod/poll",
+        json!({"session_id": "sess-1"}),
+        true,
+    )
+    .await;
+    assert_eq!(
+        reply["commands"],
+        json!([{"command_id": "c4", "type": "set_model", "model": "claude-sonnet-5-6"}])
+    );
+    let (code, _) = post(
+        &hub.socket,
+        "/mod/events",
+        json!({"session_id": "sess-1", "events": [
+            {"type": "model", "model": "claude-sonnet-5-6", "at_ms": 1}
+        ]}),
+        true,
+    )
+    .await;
+    assert_eq!(code, 200);
+    let model = loop {
+        if let ServerMsg::Event {
+            event: Event::SessionUpdated(info),
+            ..
+        } = next_msg(&mut phone).await
+            && info.session_id == "sess-1"
+            && info.model.as_deref() == Some("claude-sonnet-5-6")
+        {
+            break info;
+        }
+    };
+    assert_eq!(model.effort.as_deref(), Some("low"));
+    command_result(&hub, "c4", "done", None).await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
 async fn a_client_logging_in_gets_the_recent_commands_after_its_catch_up() {
     let hub = start(Duration::from_millis(300)).await;
     let mut device = Device::new(&hub).await;

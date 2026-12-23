@@ -511,7 +511,7 @@ impl HubBoard {
         }
         match action {
             Action::Prompt { text, images } => crate::commands::check_prompt(text, images),
-            Action::Abort | Action::Stop => Ok(()),
+            Action::Abort | Action::Stop | Action::SetModel { .. } => Ok(()),
             Action::Note { agent_id, text } => match s.agents.get(agent_id) {
                 Some(a) if !finished(a) => crate::commands::check_text(text),
                 Some(_) => Err("the agent has finished".into()),
@@ -921,6 +921,8 @@ mod tests {
             ended: None,
             context: None,
             cleared_from: None,
+            effort: None,
+            controls: None,
             spend: None,
             active_ms: None,
             tasks: Vec::new(),

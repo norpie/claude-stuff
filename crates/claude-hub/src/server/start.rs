@@ -15,6 +15,15 @@ pub const DEFAULT_MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
 /// The user's `tmux-session` picker hides sessions named `__ai_*__`.
 pub const DEFAULT_TMUX_SESSION: &str = "__ai_claude-hub__";
 pub const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(90);
+/// The models a session that can switch is offered, by default.
+pub const DEFAULT_SESSION_MODELS: [&str; 6] = [
+    "claude-opus-5-6",
+    "claude-opus-5-5",
+    "claude-fable-5-2",
+    "claude-sonnet-5-6",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+];
 /// Starts kept for answering a repeated id.
 const KEPT: usize = 64;
 const TMUX_TIMEOUT: Duration = Duration::from_secs(10);
@@ -40,6 +49,8 @@ pub struct StartConfig {
     pub roots: Vec<PathBuf>,
     pub models: Vec<String>,
     pub default_model: Option<String>,
+    /// The model ids a running session may be switched to.
+    pub session_models: Vec<String>,
     pub tmux_session: String,
     /// `tmux -S`; none: the user's default server.
     pub tmux_socket: Option<PathBuf>,
@@ -68,6 +79,7 @@ impl Default for StartConfig {
             roots: Vec::new(),
             models: DEFAULT_MODELS.map(String::from).to_vec(),
             default_model: None,
+            session_models: DEFAULT_SESSION_MODELS.map(String::from).to_vec(),
             tmux_session: DEFAULT_TMUX_SESSION.to_string(),
             tmux_socket: None,
             tmux: "tmux".to_string(),

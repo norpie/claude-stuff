@@ -49,7 +49,7 @@ impl Command {
     fn conversation(&self) -> Option<&str> {
         match &self.info.action {
             Action::Note { agent_id, .. } => Some(agent_id),
-            Action::Prompt { .. } | Action::Abort | Action::Stop => None,
+            Action::Prompt { .. } | Action::Abort | Action::Stop | Action::SetModel { .. } => None,
         }
     }
 
@@ -63,6 +63,7 @@ impl Command {
             Action::Abort => ("abort", None),
             Action::Stop => ("stop", None),
             Action::Note { text, .. } => ("note", Some(text.clone())),
+            Action::SetModel { .. } => ("set_model", None),
         };
         Item::Command {
             id: format!("cmd:{}", self.info.command_id),
