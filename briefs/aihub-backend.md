@@ -11,7 +11,8 @@ little-coder adapter there; tell the lead before the protocol move lands so that
 ## Where it stands
 
 Started 04:39. Steps 1 to 6 (the protocol crate, the trait with Claude, the driver for held sessions, Codex, the TUI, the app)
-are done and reviewed, and the TUI's half of the live run is under way (Findings). A coder is on 6b, then step 7.
+are done and reviewed, and the TUI's half of the live run is under way (Findings). 6b (approvals
+read in full) is done too. A coder is on step 7 (06:00); the phone's half of the live run is the worker's, meanwhile.
 
 From the lead (04:50): the nix files in step 4 are approved, and Codex stays opt-in (`codex = "<program>"`). `agent-pi`
 landed at 3355ef7; this branch is rebased on it, and `agent-pi` depends on `hub-protocol` now (lint and its 37 tests pass). Its findings are in
@@ -276,6 +277,8 @@ The shape, corrected from the paper (`briefs/done/aihub-codex.md`) where the cod
      that text without a sign. Tapping it opens the card. One-line questions, as Claude's mostly are, stay as they are.
    - `agent-pi`'s example is renamed `pi_session`: cargo warns that it and `agent-codex`'s `session` write the same file.
    Check: `cargo nextest run -p claude-tui -p claude-app -p agent-pi`, lint.
+   Built (0b255d3, a3d43ed, 1ec29c1), reviewed: 766 tests of the three crates pass (the coder's run). A question taller than the card is read with
+   PageUp and PageDown; the mouse wheel doesn't move it.
 
 7. **little-coder behind it.** Added to the stage by the lead at 05:20, if time allows, else left open. Files: `crates/claude-hub/`
    (`Cargo.toml`: `agent-pi` in `server`; `src/server/backend/{little_coder.rs,mod.rs}`, `src/server/config.rs`, `src/main.rs`,
@@ -308,8 +311,8 @@ does 8 (runs).
   session under the same process, holds a prompt's reply until an extension command ends, and drops queued prompts at an
   interrupt. All four went into step 3 (`Replaced`, `Interrupted`, the merged slash list, aborts and answers that overtake).
 - **Live run, the TUI, from 05:45** (a test hub in `target/live/`: `hub.sh <config>` restarts it, `hub.log`; the TUI in `workflow-tmux -L aihub`).
-  Codex with `approval_policy="on-request"`, `sandbox_mode="read-only"`, low effort. **Codex runs so far: 1 session, 4 turns** (three
-  prompts, and one sent by a refusal's text, which may have steered the running turn instead).
+  Codex with `approval_policy="on-request"`, `sandbox_mode="read-only"`, low effort. **Codex runs so far: 1 session, 4 prompts**, and one
+  text sent by a refusal, which may have steered the running turn.
   - Works: start, name after the first prompt, model, effort, context and limits shown; an approval allowed (the file was written) and one
     answered with other text (not written, and the text answered as a prompt); model and effort switch; interrupt; end; the past list; a
     resume with the whole history on the switched model. `~/.codex/config.toml` is unchanged (sha256 4dc5bfbb…, copy in `/tmp/aihub-w/`).
@@ -318,5 +321,8 @@ does 8 (runs).
   - Fixed: the 10 s limit on past sessions also held for Claude, whose first read of the user's 7.4 GB takes longer (debug build), so
     the hub listed none of its sessions. The limit is now for the other backends only. There is no test of a slow Claude read.
   - Fixed: a stop the user asked for ended as `closed`, since Codex's events end before its `close` answers; now `exit`.
+  - Fixed: after a hub restart a held session's start showed as `starting` for ten minutes, since `Ready` starts waited for the session
+    to come back. Such a start is now `lost`. A restart of the hub ends Codex with it in about 1 s, and the session is `hub_stopped`.
+  - The fourth prompt, after a resume in a new hub: Codex still knew the word in the file.
   - Seen, left: an interrupted command goes on in Codex and shows as running until it is over (known from stage 1). A client that fetched
     the start options while Codex couldn't start keeps the empty model list until it asks again.
