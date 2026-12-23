@@ -686,6 +686,7 @@ dependencies = [
  "claude-hub",
  "claude-transcript",
  "claude-usage",
+ "futures-util",
  "jiff 0.2.46",
  "serde_json",
  "sha2",

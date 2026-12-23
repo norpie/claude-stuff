@@ -6,10 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use claude_hub::client::Update;
 use claude_hub::protocol::{
-    Action, Agent, BackgroundTask, ClientMsg, ContextInfo, Controls, CronJob, Event, HistoryPage,
-    LocksInfo, Notification, NotificationKind, OpenQuestion, QueueMark, QueueProject, Row,
-    ServerMsg, SessionInfo, SpendInfo,
+    Action, Agent, BackgroundTask, Capabilities, ClientMsg, ContextInfo, Controls, CronJob, Event,
+    HistoryPage, LocksInfo, Notification, NotificationKind, OpenQuestion, QueueMark, QueueProject,
+    Row, ServerMsg, SessionInfo, SpendInfo, StartOptions,
 };
+use claude_transcript::backends;
 use claude_transcript::commands::{self, Commands};
 use claude_transcript::queue::{self, HubQueue, QueueSource, QueueView};
 use claude_transcript::starts::{StartView, Starts, Want};
@@ -554,6 +555,8 @@ impl Sessions {
         self.session(hub_id, session_id).is_some_and(|s| {
             s.info.context.is_some()
                 || s.info.spend.is_some()
+                || !s.info.limits.is_empty()
+                || backends::other(Some(&s.info.backend)).is_some()
                 || s.agents
                     .values()
                     .any(|a| a.info.context.is_some() || a.spend.is_some())
@@ -657,6 +660,9 @@ impl Sessions {
         };
         let mut items = transcript::items(conversation, agent_id, &cx);
         s.commands.place(&mut items, agent_id);
+        if let Some((_, name)) = self.other_backend(hub_id, session_id) {
+            backends::reword(&mut items, &name);
+        }
         Some(items)
     }
 
@@ -782,6 +788,7 @@ impl Sessions {
         }
         match agent_id {
             None => Ok(()),
+            Some(_) if !s.info.capabilities.notes => Err("Agents take no messages here"),
             Some(id) => match s.agents.get(id) {
                 Some(a) if !finished(a) => Ok(()),
                 _ => Err("Agent ended"),
@@ -900,6 +907,50 @@ impl Sessions {
             .or_default()
             .starts
             .sending(start_id, root, path, model, agent, resume, now_ms)
+    }
+
+    /// Names the backend of a start about to be sent, and returns its message anew.
+    pub fn start_on(&mut self, hub_id: &str, start_id: &str, backend: &str) -> Option<ClientMsg> {
+        self.hubs
+            .get_mut(hub_id)?
+            .starts
+            .on_backend(start_id, backend)
+    }
+
+    /// The hub's roots and what a start there can ask, once it has said.
+    pub fn options(&self, hub_id: &str) -> Option<&StartOptions> {
+        match self.request(hub_id, &Want::Roots)? {
+            Reply::Answered(msg) => match &**msg {
+                ServerMsg::Roots(o) => Some(o),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The backend of a session that isn't Claude's, as its id and the name the hub gives it.
+    pub fn other_backend(&self, hub_id: &str, session_id: &str) -> Option<(&str, String)> {
+        let id = backends::other(Some(&self.session(hub_id, session_id)?.info.backend))?;
+        Some((id, backends::name(self.options(hub_id), id)))
+    }
+
+    /// What the backend of the session lets a client ask of it; everything while not known.
+    pub fn capabilities(&self, hub_id: &str, session_id: &str) -> Capabilities {
+        self.session(hub_id, session_id)
+            .map_or_else(Capabilities::default, |s| s.info.capabilities)
+    }
+
+    /// The plan limits of the session's backend, in a line; empty when it sends none.
+    pub fn limits_line(&self, hub_id: &str, session_id: &str) -> String {
+        self.session(hub_id, session_id)
+            .map(|s| backends::limits_line(&s.info.limits))
+            .unwrap_or_default()
+    }
+
+    /// Why the session ended, in words, for the ends that only a backend's session has.
+    pub fn end_why(&self, hub_id: &str, session_id: &str) -> Option<&'static str> {
+        let ended = self.session(hub_id, session_id)?.info.ended.as_ref()?;
+        backends::end_why(ended.reason.as_deref()?)
     }
 
     pub fn start_not_sent(&mut self, hub_id: &str, start_id: &str) {

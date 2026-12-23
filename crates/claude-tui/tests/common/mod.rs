@@ -279,15 +279,28 @@ esac
 /// project agent `helper`) and `plain`, the models `opus` and `haiku`, the fake tmux, and a
 /// session that doesn't say hello within `hello_timeout` fails its start.
 pub async fn start_with_starts(machine: &str, hello_timeout: Duration) -> TempHub {
-    starts_hub(machine, hello_timeout, false).await
+    starts_hub(machine, hello_timeout, false, Vec::new()).await
+}
+
+/// `start_with_starts` with backends beside Claude.
+pub async fn start_with_backends(
+    machine: &str,
+    backends: Vec<std::sync::Arc<dyn claude_hub::server::backend::Backend>>,
+) -> TempHub {
+    starts_hub(machine, Duration::from_secs(60), false, backends).await
 }
 
 /// `start_with_starts` with a second root, `second`, beside the first.
 pub async fn start_with_two_roots(machine: &str) -> TempHub {
-    starts_hub(machine, Duration::from_secs(60), true).await
+    starts_hub(machine, Duration::from_secs(60), true, Vec::new()).await
 }
 
-async fn starts_hub(machine: &str, hello_timeout: Duration, two_roots: bool) -> TempHub {
+async fn starts_hub(
+    machine: &str,
+    hello_timeout: Duration,
+    two_roots: bool,
+    backends: Vec<std::sync::Arc<dyn claude_hub::server::backend::Backend>>,
+) -> TempHub {
     use claude_hub::server::start::StartConfig;
     use claude_hub::server::{Options, serve_with};
     use std::os::unix::fs::PermissionsExt;
@@ -342,7 +355,7 @@ async fn starts_hub(machine: &str, hello_timeout: Duration, two_roots: bool) -> 
             start,
             usage: Default::default(),
             images_dir: None,
-            backends: Vec::new(),
+            backends,
             locks: Default::default(),
         },
     )

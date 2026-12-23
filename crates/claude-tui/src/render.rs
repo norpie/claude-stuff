@@ -331,6 +331,7 @@ fn reason_text(reason: &str) -> &str {
         "not_busy" => "nothing was running",
         "not_delivered" => "the session didn't pick it up in time",
         "no_result" => "the session never said what became of it",
+        "dropped" => "dropped when the turn was stopped",
         "reload" => "the session's mod reloaded",
         "hub_restarted" => "the hub restarted",
         "no_terminal" => "the hub can't reach the session's terminal",

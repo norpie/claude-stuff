@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use claude_hub::protocol::{FolderListing, ServerMsg, StartOptions};
+use claude_transcript::backends;
 use claude_transcript::starts::{StartState, StartView, Want};
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
@@ -236,12 +237,23 @@ pub fn create_why(reason: &str) -> String {
 /// Why a start failed, in words.
 pub fn start_why(reason: &str) -> String {
     find(&START_WHY, reason)
+        .or_else(|| backends::start_why(reason).map(str::to_string))
         .or_else(|| find(&LISTING_WHY, reason))
         .unwrap_or_else(|| format!("Failed: {reason}"))
 }
 
 /// A start's state as the list shows it.
 pub fn state_text(view: &StartView) -> String {
+    state_text_for(view, backends::other(view.backend.as_deref()))
+}
+
+/// [`state_text`] with the name of the backend, when it isn't Claude.
+fn state_text_for(view: &StartView, name: Option<&str>) -> String {
+    if let Some(name) = name
+        && matches!(view.state, StartState::Starting | StartState::Launched)
+    {
+        return format!("starting {name}");
+    }
     let reason = view.reason.as_deref().unwrap_or("unknown");
     match view.state {
         StartState::Sending => "asking the hub".to_string(),
@@ -274,6 +286,11 @@ pub struct Step {
 
 /// The steps of a start's progress, as the app lists them.
 pub fn steps(view: &StartView) -> Vec<Step> {
+    steps_for(view, backends::other(view.backend.as_deref()))
+}
+
+/// [`steps`] with the name of the backend, when it isn't Claude; its starts open no terminal.
+fn steps_for(view: &StartView, name: Option<&str>) -> Vec<Step> {
     let step = |mark, label: &str, note: Option<String>| Step {
         mark,
         label: label.to_string(),
@@ -350,6 +367,14 @@ pub fn steps(view: &StartView) -> Vec<Step> {
             None,
         ),
     ];
+    if let Some(name) = name {
+        let mark = match view.state {
+            StartState::Ready => StepMark::Done,
+            StartState::Starting | StartState::Launched => StepMark::Now,
+            _ => StepMark::Todo,
+        };
+        out.splice(1..3, [step(mark, &format!("Starting {name}"), None)]);
+    }
     if view.state == StartState::Lost {
         out.truncate(1);
     }
@@ -383,6 +408,10 @@ pub struct Starter {
     selected: Signal<Option<PathBuf>>,
     /// Reads a folder of the picker again.
     folders: FilePickerRef,
+    /// Which of the hub's backends the form starts on, by its place in the list.
+    backend_sel: Signal<usize>,
+    /// The place the model and agent choices were last made for.
+    backend_was: Arc<Mutex<usize>>,
     model_sel: Signal<usize>,
     agent_sel: Signal<Option<usize>>,
     /// Starts sent from here, to open once ready: hub and start id.
@@ -432,6 +461,8 @@ impl Starter {
             width: state(80),
             selected: state(None),
             folders: file_picker_ref(),
+            backend_sel: state(0),
+            backend_was: Arc::new(Mutex::new(0)),
             model_sel: state(0),
             agent_sel: state(Some(0)),
             watched: Arc::new(Mutex::new(Vec::new())),
@@ -450,6 +481,8 @@ impl Starter {
         effect(move || driven.drive());
         let followed = starter.clone();
         effect(move || followed.follow());
+        let switched = starter.clone();
+        effect(move || switched.switch_backend());
         let (typed, refused) = (starter.name, starter.name_error);
         effect(move || {
             typed.get();
@@ -487,6 +520,7 @@ impl Starter {
         self.sel.set(0);
         self.naming.set(false);
         self.note.set(String::new());
+        self.first_backend();
         self.model_sel.set(0);
         self.agent_sel.set(Some(0));
         self.path.set(String::new());
@@ -544,6 +578,7 @@ impl Starter {
     }
 
     /// Sends a start and watches it, to open its session once it is ready.
+    #[allow(clippy::too_many_arguments)]
     pub fn send_start(
         &self,
         hub: &str,
@@ -552,14 +587,18 @@ impl Starter {
         model: Option<String>,
         agent: Option<String>,
         resume: Option<String>,
+        backend: Option<String>,
     ) -> bool {
         let n = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
         let id = format!("tui-start-{}-{n}", hubs::now_ms());
         let msg = self.sessions.change(|s| {
-            (
-                true,
-                s.start(hub, &id, root, path, model, agent, resume, hubs::now_ms()),
-            )
+            let mut msg = s.start(hub, &id, root, path, model, agent, resume, hubs::now_ms());
+            if let Some(backend) = &backend
+                && let Some(named) = s.start_on(hub, &id, backend)
+            {
+                msg = named;
+            }
+            (true, msg)
         });
         if !self.links.send(hub, msg) {
             self.sessions.change(|s| {
@@ -787,10 +826,15 @@ impl Starter {
                     first
                 };
                 if first {
-                    self.toasts.fail(
-                        "Start failed",
-                        &start_why(v.reason.as_deref().unwrap_or("unknown")),
-                    );
+                    let reason = v.reason.as_deref().unwrap_or("unknown");
+                    let said = v
+                        .output
+                        .as_deref()
+                        .filter(|_| reason == "launch_failed")
+                        .and_then(|o| o.lines().rev().find(|l| !l.trim().is_empty()));
+                    // A toast has one line for it: the list of starts keeps the words and the output.
+                    let why = said.map_or_else(|| start_why(reason), str::to_string);
+                    self.toasts.fail("Start failed", &why);
                 }
             }
             let ready = starts
@@ -898,6 +942,7 @@ impl Starter {
 
     fn enter_form(&self) {
         self.stage.set(Stage::Form);
+        self.first_backend();
         self.model_sel.set(0);
         self.agent_sel.set(Some(0));
         self.note.set(String::new());
@@ -1038,22 +1083,85 @@ impl Starter {
             .unwrap_or_default()
     }
 
-    /// The model choices (None is the hub's default) and the agent choices (None: no agent).
+    fn first_backend(&self) {
+        *self.backend_was.lock().unwrap_or_else(|e| e.into_inner()) = 0;
+        self.backend_sel.set(0);
+    }
+
+    /// The roots' reply for the form's hub.
+    fn form_options(&self) -> Option<StartOptions> {
+        self.options(&self.hub.get()?)
+    }
+
+    /// The backend at `at` of the hub's list, when it isn't Claude; None with no list.
+    fn backend_at(options: &StartOptions, at: usize) -> Option<String> {
+        let last = options.backends.len().checked_sub(1)?;
+        let id = &options.backends[at.min(last)].id;
+        backends::other(Some(id)).map(str::to_string)
+    }
+
+    /// The model choices (None is the backend's default) of the backend at `at`.
+    fn models_at(options: &StartOptions, at: usize) -> Vec<Choice> {
+        let offer = backends::offer(options, Self::backend_at(options, at).as_deref());
+        let mut models = vec![(None, "default".to_string())];
+        for m in offer.models {
+            let label = if offer.default_model.as_deref() == Some(m.as_str()) {
+                format!("{m}  (default)")
+            } else {
+                m.clone()
+            };
+            models.push((Some(m), label));
+        }
+        models
+    }
+
+    /// Whether the form's backend takes an agent.
+    fn takes_agents(&self) -> bool {
+        self.sessions.revision().get();
+        let at = self.backend_sel.get();
+        self.form_options()
+            .is_none_or(|o| backends::offer(&o, Self::backend_at(&o, at).as_deref()).agents)
+    }
+
+    /// Another backend was chosen: the model stays when it has it too, and the agent when it
+    /// takes agents.
+    fn switch_backend(&self) {
+        let now = self.backend_sel.get();
+        let was = std::mem::replace(
+            &mut *self.backend_was.lock().unwrap_or_else(|e| e.into_inner()),
+            now,
+        );
+        if was == now {
+            return;
+        }
+        untracked(|| {
+            let Some(options) = self.form_options() else {
+                return;
+            };
+            let model = Self::models_at(&options, was)
+                .get(self.model_sel.get())
+                .and_then(|m| m.0.clone());
+            let at = Self::models_at(&options, now)
+                .iter()
+                .position(|m| m.0 == model)
+                .unwrap_or(0);
+            self.model_sel.set(at);
+            if !self.takes_agents() {
+                self.agent_sel.set(Some(0));
+            }
+        });
+    }
+
+    /// The model choices (None is the default) and the agent choices (None: no agent).
     fn choices(&self) -> (Vec<Choice>, Vec<Choice>) {
         let (Some(hub), Some(root)) = (self.hub.get(), self.root.get()) else {
             return (Vec::new(), Vec::new());
         };
-        let mut models = vec![(None, "default".to_string())];
-        if let Load::Ready(o) = self.roots(&hub) {
-            for m in o.models {
-                let label = if o.default_model.as_deref() == Some(m.as_str()) {
-                    format!("{m}  (default)")
-                } else {
-                    m.clone()
-                };
-                models.push((Some(m), label));
-            }
-        }
+        let at = self.backend_sel.get();
+        let models = match self.roots(&hub) {
+            Load::Ready(o) => Self::models_at(&o, at),
+            _ => vec![(None, "default".to_string())],
+        };
         let mut agents = vec![(None, "none".to_string())];
         if let Load::Ready(l) = self.folder(&hub, &root, &self.path.get()) {
             for a in l.agents {
@@ -1061,6 +1169,13 @@ impl Starter {
             }
         }
         (models, agents)
+    }
+
+    fn backend_labels(&self) -> Vec<String> {
+        self.sessions.revision().get();
+        self.form_options()
+            .map(|o| o.backends.into_iter().map(|b| b.name).collect())
+            .unwrap_or_default()
     }
 
     /// The selected agent's description: one entry, or none when it has no text.
@@ -1104,9 +1219,13 @@ impl Starter {
         let agent = self
             .agent_sel
             .get()
+            .filter(|_| self.takes_agents())
             .and_then(|i| agents.get(i))
             .and_then(|a| a.0.clone());
-        if self.send_start(&hub, &root, &self.path.get(), model, agent, None) {
+        let backend = self
+            .form_options()
+            .and_then(|o| Self::backend_at(&o, self.backend_sel.get()));
+        if self.send_start(&hub, &root, &self.path.get(), model, agent, None, backend) {
             self.started.update(|n| *n += 1);
             self.hide();
         }
@@ -1242,9 +1361,12 @@ impl Starter {
                 } else {
                     plain.clone()
                 };
-                out.push(line(format!("  {place}  {what}  {}", state_text(v)), style));
+                let name = backends::other(v.backend.as_deref())
+                    .map(|id| backends::name(self.options(&h).as_ref(), id));
+                let text = state_text_for(v, name.as_deref());
+                out.push(line(format!("  {place}  {what}  {text}"), style));
                 if newest == Some(n) {
-                    for s in steps(v) {
+                    for s in steps_for(v, name.as_deref()) {
                         let (mark, style) = match s.mark {
                             StepMark::Done => ("✓", ok.clone()),
                             StepMark::Now => ("›", plain.clone()),
@@ -1374,6 +1496,14 @@ impl Starter {
             let this = self.clone();
             state(Some(this.clone()))
         };
+        let backend_names = {
+            let this = self.clone();
+            derived(move || this.backend_labels())
+        };
+        let with_agents = {
+            let this = self.clone();
+            derived(move || this.takes_agents())
+        };
         let models = {
             let this = self.clone();
             derived(move || this.model_labels())
@@ -1386,23 +1516,33 @@ impl Starter {
             let this = self.clone();
             derived(move || this.agent_description())
         };
+        let backend_sel = self.backend_sel;
         let model_sel = self.model_sel;
         let agent_sel = self.agent_sel;
         view! {
             box {
                 ref: wrap,
                 style: form(),
+                if !backend_names.get().is_empty() {
+                    box {
+                        style: field_style(),
+                        Label { text: "Backend".to_string(), tone: LabelTone::Muted },
+                        SegmentedControl { options: backend_names.get(), selected: backend_sel },
+                    },
+                },
                 box {
                     style: field_style(),
                     Label { text: "Model".to_string(), tone: LabelTone::Muted },
                     SegmentedControl { options: models.get(), selected: model_sel },
                 },
-                box {
-                    style: field_style(),
-                    Label { text: "Agent".to_string(), tone: LabelTone::Muted },
-                    Combobox { options: agents.get(), selected: agent_sel },
-                    each _, d in about.get() key = d.clone() {
-                        Label { text: d.clone(), tone: LabelTone::Muted, style: wrapping() }
+                if with_agents.get() {
+                    box {
+                        style: field_style(),
+                        Label { text: "Agent".to_string(), tone: LabelTone::Muted },
+                        Combobox { options: agents.get(), selected: agent_sel },
+                        each _, d in about.get() key = d.clone() {
+                            Label { text: d.clone(), tone: LabelTone::Muted, style: wrapping() }
+                        },
                     },
                 },
                 Button {
@@ -1717,6 +1857,7 @@ mod tests {
 
     fn view(state: StartState, reason: Option<&str>, pane: bool, trusted: bool) -> StartView {
         StartView {
+            backend: None,
             hub_id: "h".into(),
             start_id: "s".into(),
             root: "/r".into(),

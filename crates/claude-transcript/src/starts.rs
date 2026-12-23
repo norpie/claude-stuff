@@ -202,6 +202,8 @@ struct OwnStart {
     agent: Option<String>,
     /// The past session it resumes.
     resume: Option<String>,
+    /// None: Claude.
+    backend: Option<String>,
     sent_ms: u64,
     /// The hub run it was sent to; None when not known.
     run_id: Option<String>,
@@ -239,7 +241,7 @@ impl OwnStart {
 
     fn msg(&self) -> ClientMsg {
         ClientMsg::Start {
-            backend: None,
+            backend: self.backend.clone(),
             start_id: self.start_id.clone(),
             root: self.root.clone(),
             path: self.path.clone(),
@@ -260,6 +262,8 @@ pub struct StartView {
     pub model: Option<String>,
     pub agent: Option<String>,
     pub resume: Option<String>,
+    /// None: Claude.
+    pub backend: Option<String>,
     pub state: StartState,
     pub session_id: Option<String>,
     pub tmux_pane: Option<String>,
@@ -300,6 +304,7 @@ impl Starts {
             model,
             agent,
             resume,
+            backend: None,
             sent_ms: now_ms,
             run_id: self.run_id.clone(),
             info: None,
@@ -312,6 +317,14 @@ impl Starts {
             self.list.remove(drop);
         }
         msg
+    }
+
+    /// Names the backend of a start about to be sent, and returns its message anew; None when
+    /// there is no such start.
+    pub fn on_backend(&mut self, start_id: &str, backend: &str) -> Option<ClientMsg> {
+        let start = self.list.iter_mut().find(|s| s.start_id == start_id)?;
+        start.backend = Some(backend.to_string());
+        Some(start.msg())
     }
 
     /// The start couldn't be handed to the connection.
@@ -378,6 +391,7 @@ impl Starts {
                     model: s.model.clone(),
                     agent: s.agent.clone(),
                     resume: s.resume.clone(),
+                    backend: s.backend.clone(),
                     state: s.state(),
                     on_board: session_id.as_deref().is_some_and(&on_board),
                     session_id,
@@ -510,6 +524,26 @@ mod tests {
         // One sent to the new run is sent again to it.
         starts.sending("new", "/r", "", None, None, None, 3);
         assert_eq!(ids(starts.logged_in("run2")), ["new"]);
+    }
+
+    #[test]
+    fn a_start_on_a_backend_is_sent_again_on_it() {
+        let mut starts = Starts::default();
+        starts.set_run("run1");
+        starts.sending("s1", "/r", "", None, None, None, 1);
+        let msg = starts.on_backend("s1", "codex").unwrap();
+        let backend = |msg: &ClientMsg| match msg {
+            ClientMsg::Start { backend, .. } => backend.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(backend(&msg).as_deref(), Some("codex"));
+        let again = starts.logged_in("run1");
+        assert_eq!(backend(&again[0]).as_deref(), Some("codex"));
+        assert_eq!(
+            starts.views("h", |_| false)[0].backend.as_deref(),
+            Some("codex")
+        );
+        assert_eq!(starts.on_backend("none", "codex"), None);
     }
 
     #[test]

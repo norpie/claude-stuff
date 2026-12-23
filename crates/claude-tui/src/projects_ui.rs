@@ -2,6 +2,7 @@
 //! sessions, to open a live one or continue a past one.
 
 use claude_hub::protocol::{KnownProject, PastSession, ServerMsg};
+use claude_transcript::backends;
 use claude_transcript::starts::Want;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -198,24 +199,28 @@ impl Projects {
         }
     }
 
-    /// The models a resume on `hub` may take, with None ("default") first when the hub names no
-    /// default model, and the hub's default.
-    fn model_choices(&self, hub: &str) -> (Vec<Option<String>>, Option<String>) {
+    /// The models a resume on `hub` may take on `backend`, with None ("default") first when it
+    /// names no default model, and its default.
+    fn model_choices(
+        &self,
+        hub: &str,
+        backend: Option<&str>,
+    ) -> (Vec<Option<String>>, Option<String>) {
         let Some(o) = self.starter.options(hub) else {
             return (Vec::new(), None);
         };
+        let offer = backends::offer(&o, backend);
         let mut choices = Vec::new();
-        if o.default_model.is_none() {
+        if offer.default_model.is_none() {
             choices.push(None);
         }
-        choices.extend(o.models.into_iter().map(Some));
-        (choices, o.default_model)
+        choices.extend(offer.models.into_iter().map(Some));
+        (choices, offer.default_model)
     }
 
-    /// The model the next resume takes: the one chosen if the hub offers it, else the hub's
-    /// default.
-    fn model_now(&self, hub: &str) -> Option<String> {
-        let (choices, default) = self.model_choices(hub);
+    /// The model the next resume takes: the one chosen if the backend has it, else its default.
+    fn model_now(&self, hub: &str, backend: Option<&str>) -> Option<String> {
+        let (choices, default) = self.model_choices(hub, backend);
         let chosen = self.model.get();
         if chosen.is_some() && choices.contains(&chosen) {
             chosen
@@ -224,17 +229,24 @@ impl Projects {
         }
     }
 
-    fn cycle_model(&self, hub: &str) {
-        let (choices, _) = self.model_choices(hub);
+    fn cycle_model(&self, hub: &str, backend: Option<&str>) {
+        let (choices, _) = self.model_choices(hub, backend);
         if choices.is_empty() {
             return;
         }
-        let now = self.model_now(hub);
+        let now = self.model_now(hub, backend);
         let next = choices
             .iter()
             .position(|c| *c == now)
             .map_or(0, |i| (i + 1) % choices.len());
         self.model.set(choices[next].clone());
+    }
+
+    /// The backend of the past session in the selected row, when it isn't Claude's.
+    fn selected_backend(&self, p: &Picked) -> Option<String> {
+        let pasts = self.pasts(p).ok()?;
+        let at = self.sel.get().min(pasts.len().checked_sub(1)?);
+        backends::other(pasts[at].backend.as_deref()).map(str::to_string)
     }
 
     /// Every hub's projects, and a line for each hub that has none to show.
@@ -323,7 +335,8 @@ impl Projects {
                     return;
                 };
                 self.open.set(false);
-                let model = self.model_now(&p.hub_id);
+                let backend = backends::other(past.backend.as_deref());
+                let model = self.model_now(&p.hub_id, backend);
                 if past.live {
                     self.session.show(&p.hub_id, &past.session_id, None);
                 } else {
@@ -334,6 +347,7 @@ impl Projects {
                         model,
                         None,
                         Some(past.session_id.clone()),
+                        backend.map(str::to_string),
                     );
                 }
             }
@@ -364,7 +378,7 @@ impl Projects {
             }
             KeyCode::Char('m') => {
                 if let Some(p) = &picked {
-                    self.cycle_model(&p.hub_id);
+                    self.cycle_model(&p.hub_id, self.selected_backend(p).as_deref());
                 }
             }
             KeyCode::Char('r') => match &picked {
@@ -426,10 +440,10 @@ impl Projects {
                 } else {
                     "past sessions"
                 };
-                let mut facts = vec![Fact::new(p.name), Fact::new(format!("{n} {noun}"))];
+                let mut facts = vec![Fact::new(p.name.clone()), Fact::new(format!("{n} {noun}"))];
                 if self.starter.options(&p.hub_id).is_some() {
                     let label = self
-                        .model_now(&p.hub_id)
+                        .model_now(&p.hub_id, self.selected_backend(&p).as_deref())
                         .unwrap_or_else(|| "default".to_string());
                     facts.push(Fact::new(format!("model {label}")));
                 }
@@ -494,14 +508,27 @@ impl Projects {
 
     fn past_cell(&self, row: usize, column: usize) -> String {
         self.sessions.revision().get();
-        self.past
-            .get()
-            .and_then(|p| self.pasts(&p).ok())
-            .and_then(|l| {
-                l.get(row)
-                    .and_then(|p| past_cells(p, hubs::now_ms()).get(column).cloned())
-            })
-            .unwrap_or_default()
+        let Some(picked) = self.past.get() else {
+            return String::new();
+        };
+        let Ok(pasts) = self.pasts(&picked) else {
+            return String::new();
+        };
+        let Some(past) = pasts.get(row) else {
+            return String::new();
+        };
+        let cell = past_cells(past, hubs::now_ms())
+            .get(column)
+            .cloned()
+            .unwrap_or_default();
+        match backends::other(past.backend.as_deref()) {
+            // The title's column.
+            Some(id) if column == 1 => {
+                let name = backends::name(self.starter.options(&picked.hub_id).as_ref(), id);
+                format!("{name} · {cell}")
+            }
+            _ => cell,
+        }
     }
 
     fn projects_table(&self) -> View {

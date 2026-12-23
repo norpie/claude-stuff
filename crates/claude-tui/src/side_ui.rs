@@ -1266,6 +1266,7 @@ mod tests {
 
     fn start(id: &str, state: StartState, reason: Option<&str>, sent_ms: u64) -> StartView {
         StartView {
+            backend: None,
             hub_id: "h".into(),
             start_id: id.into(),
             root: "/home/u/repos".into(),

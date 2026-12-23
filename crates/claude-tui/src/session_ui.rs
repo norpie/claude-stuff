@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use claude_hub::protocol::{
     Action, Answers, ClientMsg, Controls, Question, QuestionOutcome, ServerMsg,
 };
+use claude_transcript::backends;
 use claude_transcript::starts::Want;
 use claude_transcript::transcript::{Older, Sent};
 use jiff::tz::TimeZone;
@@ -339,7 +340,29 @@ impl Session {
                 menu.prompt.ensure_commands(&t, agent.as_deref());
             }
         });
+        let named = session.clone();
+        effect(move || named.ensure_backend_name());
         session
+    }
+
+    /// The hub's roots carry the backends' names, so they are asked for when a session that
+    /// isn't Claude's is open.
+    fn ensure_backend_name(&self) {
+        self.sessions.revision().get();
+        let Some(t) = self.open.get() else {
+            return;
+        };
+        let ask = self.sessions.change(|s| {
+            let wanted = s.other_backend(&t.hub_id, &t.session_id).is_some()
+                && s.request(&t.hub_id, &Want::Roots).is_none();
+            let ask = wanted
+                .then(|| s.ask(&t.hub_id, Want::Roots, hubs::now_ms(), None))
+                .flatten();
+            (false, ask)
+        });
+        if let Some(ask) = ask {
+            self.links.send(&t.hub_id, ask);
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -995,11 +1018,14 @@ impl Session {
                 });
                 let down =
                     down.map(|ms| format!("unreachable since {}", since(ms, &self.tz, unix_ms())));
-                let facts = head_facts_of(
+                let mut facts = head_facts_of(
                     &h,
                     agent_word.as_ref().map(|(w, tone)| (w.as_str(), *tone)),
                     down,
                 );
+                if let Some(why) = self.sessions.read(|s| s.end_why(&t.hub_id, &t.session_id)) {
+                    facts.push(Fact::new(why).tone(LabelTone::Warning));
+                }
                 let cleared = if cleared {
                     vec![Fact::new("cleared: o opens the new session").tone(LabelTone::Warning)]
                 } else {
@@ -1051,7 +1077,7 @@ impl Session {
                 .collect()
         };
         let now_ms = crate::hubs::now_ms();
-        let run = crate::usage_text::run_line(
+        let mut run = crate::usage_text::run_line(
             f.model.as_deref(),
             f.effort.as_deref(),
             f.started_ms,
@@ -1059,6 +1085,24 @@ impl Session {
             f.output,
             now_ms,
         );
+        let (backend, limits) = self.sessions.read(|s| {
+            (
+                s.other_backend(&t.hub_id, &t.session_id)
+                    .map(|(_, name)| name),
+                s.limits_line(&t.hub_id, &t.session_id),
+            )
+        });
+        if let Some(name) = backend {
+            run = match run.is_empty() {
+                true => name,
+                false => format!("{name} · {run}"),
+            };
+        }
+        // A backend with limits of its own shows them where the plan's share goes.
+        let plan = match limits.is_empty() {
+            true => plan,
+            false => vec![limits, String::new()],
+        };
         let tone = match f.context.as_ref().map(crate::usage_text::context_level) {
             Some(crate::usage_text::Level::Critical) => LabelTone::Destructive,
             Some(crate::usage_text::Level::Warning) => LabelTone::Warning,
@@ -1550,7 +1594,22 @@ impl Session {
         took
     }
 
+    /// Whether the shown conversation takes typed text: an agent's only with `notes`.
+    fn box_offered(&self) -> bool {
+        self.sessions.revision().get();
+        let agent = self.agent.get();
+        match self.open.get() {
+            Some(t) if agent.is_some() => self
+                .sessions
+                .read(|s| s.capabilities(&t.hub_id, &t.session_id).notes),
+            _ => true,
+        }
+    }
+
     pub fn focus_prompt(&self) {
+        if !untracked(|| self.box_offered()) && untracked(|| self.card.get()).is_none() {
+            return;
+        }
         if untracked(|| self.open.get()).is_none() {
             return;
         }
@@ -1642,11 +1701,15 @@ impl Session {
                 .next()
                 .unwrap_or_default()
                 .to_string();
+            let backend = s
+                .other_backend(&t.hub_id, &t.session_id)
+                .map(|(id, _)| id.to_string());
             Some(PlusTarget {
                 hub: t.hub_id.clone(),
                 root,
                 path,
-                model: o.default_model.clone(),
+                model: backends::offer(o, backend.as_deref()).default_model,
+                backend,
                 name,
             })
         })
@@ -1663,7 +1726,15 @@ impl Session {
         if self.prompt.act(&t, None, Action::Stop)
             && let Some(starter) = self.starter.get()
         {
-            starter.send_start(&plus.hub, &plus.root, &plus.path, plus.model, None, None);
+            starter.send_start(
+                &plus.hub,
+                &plus.root,
+                &plus.path,
+                plus.model,
+                None,
+                None,
+                plus.backend,
+            );
         }
     }
 
@@ -1868,6 +1939,10 @@ impl Session {
             derived(move || this.place_facts())
         };
         let images_of = state(Some(self.clone()));
+        let box_offered = {
+            let this = this.clone();
+            derived(move || this.box_offered())
+        };
         let rows = self.rows;
         let following = self.following;
         let selected = self.selected;
@@ -1946,6 +2021,12 @@ impl Session {
         effect(move || {
             if !box_focused.get() {
                 dismissed.set(None);
+            }
+        });
+        // A box taken off the screen says nothing of losing the keyboard.
+        effect(move || {
+            if !box_offered.get() {
+                box_focused.set(false);
             }
         });
         let card_focused = self.card_focused;
@@ -2145,7 +2226,7 @@ impl Session {
                         each _, c in card.get().into_iter().collect::<Vec<_>>() key = c.key.clone() {
                             { answer_host.get().expect("the screen handle is set").card_view(&c) }
                         },
-                        if card.get().is_none() {
+                        if card.get().is_none() && box_offered.get() {
                         box {
                             ref: prompt_wrap,
                             style: group(),
@@ -2558,8 +2639,11 @@ impl ImageCtx {
             ImageSource::Prompt { .. } => "image",
             ImageSource::Tool { .. } => "tool_image",
         };
-        self.sessions
-            .read(|s| s.features(&self.hub).iter().any(|f| f == feature))
+        self.sessions.read(|s| {
+            let taken = !matches!(source, ImageSource::Tool { .. })
+                || s.capabilities(&self.hub, &self.session_id).tool_images;
+            taken && s.features(&self.hub).iter().any(|f| f == feature)
+        })
     }
 
     fn state(&self, source: &ImageSource, want: &Want) -> ImageState {
@@ -2769,6 +2853,8 @@ struct PlusTarget {
     root: String,
     path: String,
     model: Option<String>,
+    /// The ended session's, when it isn't Claude.
+    backend: Option<String>,
     name: String,
 }
 
