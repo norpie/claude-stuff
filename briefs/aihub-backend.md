@@ -330,3 +330,19 @@ does 8 (runs).
   - The fourth prompt, after a resume in a new hub: Codex still knew the word in the file.
   - Seen, left: an interrupted command goes on in Codex and shows as running until it is over (known from stage 1). A client that fetched
     the start options while Codex couldn't start keeps the empty model list until it asks again.
+- **Live run, the phone** (Note20, from 06:02; the test hub by `adb reverse tcp:47899`). Read before: `screen_off_timeout` 600000, `zen_mode` 1, no
+  `adb reverse`, a hub "narr" of someone else's paired (left alone). **Changed for the run: the app's `POST_NOTIFICATIONS` was
+  `granted=false`, flags `USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED`; granted at 06:05, revoked at 06:09 (flags as before).**
+  **Codex runs there: 1 session, 2 prompts** (gpt-5.6-luna, low), so 2 sessions and 6 prompts in all, and the text of one refusal.
+  - Works: pairing; the start card with Backend chips and Codex's nine models wrapped inside it; start; the header's `Codex · model ·
+    effort`; plan limits and context; an approval shown whole on its card, allowed (the command ran), and another refused with
+    "Refuse and stop" (nothing written, the turn interrupted); its notification, posted with the app in the background, has the
+    full text and no buttons; the effort switch; end; the project page's past list, marked `Codex ·`; one tap there resumes with
+    the whole history.
+  - Seen, left: the board's "Waiting on you" row cuts the approval's text after two lines; the card has all of it.
+  - `adb shell input text` puts spaces after `?` and `.` (the file came out as `three.`): the phone's keyboard, not the app.
+  - Put back at 06:09: the hub removed from the app, no `adb reverse`, `screen_off_timeout` and `zen_mode` as read. The app on
+    the Note20 is this branch's build.
+- **An APK build failed once** (05:5x to 06:01): Gradle rewrote Tauri's `mobile/android/build` in the shared cargo registry while the
+  barcode plugin's build script copied it, so `InvalidCommandException.class` was missing. No other build ran. The same command
+  passed the second time. Not looked into further.
