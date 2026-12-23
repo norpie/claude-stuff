@@ -1827,6 +1827,7 @@ async fn start_hub_with(auto_trust: bool, hello_timeout: Duration) -> StartHub {
             usage: Default::default(),
             locks: Default::default(),
             images_dir: None,
+            backends: Vec::new(),
         },
     )
     .await
@@ -2303,6 +2304,7 @@ async fn usage_reaches_clients_on_login_and_on_each_change_of_state_json() {
             projects_dir: None,
             start: Default::default(),
             images_dir: None,
+            backends: Vec::new(),
             locks: Default::default(),
             usage: UsageConfig {
                 dir: Some(usage.clone()),
@@ -3894,6 +3896,7 @@ async fn locks_reach_clients_on_login_and_on_each_change_of_the_records() {
             projects_dir: None,
             start: Default::default(),
             images_dir: None,
+            backends: Vec::new(),
             usage: Default::default(),
             locks: LocksConfig {
                 dir: Some(locks.clone()),

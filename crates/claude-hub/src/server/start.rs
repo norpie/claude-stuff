@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::backend::{Launch, Launched, Progress, claude};
+use super::held;
 use crate::protocol::{FolderCreated, FolderListing, StartInfo, StartOptions, StartStatus};
 
 use super::{Shared, folders, now_ms};
@@ -299,12 +300,14 @@ async fn run(sh: Arc<Shared>, start: StartInfo) {
         .resume
         .as_deref()
         .is_some_and(|resumed| sh.state().live_sessions().any(|(live, _)| live == resumed));
-    let Some(backend) = sh.backend(claude::ID) else {
+    let asked = start.backend.as_deref().unwrap_or(claude::ID);
+    let Some(backend) = sh.backend(asked).cloned() else {
         return fail(&sh, &id, "unknown_backend", None);
     };
+    let resumed = start.resume.is_some();
     let launch = Launch {
         start_id: id.clone(),
-        folder,
+        folder: folder.clone(),
         root,
         model: start.model,
         agent: start.agent,
@@ -317,6 +320,10 @@ async fn run(sh: Arc<Shared>, start: StartInfo) {
     };
     match backend.launch(launch, &progress).await {
         Ok(Launched::Announced) => {}
+        Ok(Launched::Held(session)) => {
+            progress.session(&session.session_id);
+            held::start(&sh, backend, *session, held::Place { folder, resumed });
+        }
         Err(e) => fail(&sh, &id, e.reason, e.output),
     }
 }

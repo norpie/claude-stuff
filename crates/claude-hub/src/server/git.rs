@@ -244,6 +244,39 @@ pub fn top(cwd: &Path) -> Result<PathBuf, GitError> {
     Ok(PathBuf::from(top))
 }
 
+/// What a session in a folder says of its repository.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Identity {
+    /// The work tree's top; for a linked worktree, the main checkout's.
+    pub root: Option<String>,
+    /// `origin`'s url.
+    pub remote: Option<String>,
+    pub branch: Option<String>,
+}
+
+/// Runs git, blocking. Nothing is set outside a repository.
+pub fn identity(folder: &Path) -> Identity {
+    let Ok(top) = top(folder) else {
+        return Identity::default();
+    };
+    let line = |args: &[&str]| {
+        let out = run(folder, args, 64 * 1024).ok()?;
+        let line = text(&out.stdout).trim_end_matches('\n').to_string();
+        (out.status.success() && !line.is_empty()).then_some(line)
+    };
+    let common = line(&["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    let main = common
+        .as_deref()
+        .map(Path::new)
+        .filter(|c| c.file_name().is_some_and(|n| n == ".git"))
+        .and_then(Path::parent);
+    Identity {
+        root: Some(main.unwrap_or(&top).display().to_string()),
+        remote: line(&["config", "--get", "remote.origin.url"]),
+        branch: line(&["symbolic-ref", "--short", "--quiet", "HEAD"]),
+    }
+}
+
 // ---- refs and the log ----
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1688,5 +1721,24 @@ u UU N... 1 2 3 4 h1 h2 h3 conflict.txt\0\
             run(&d.path().join("nope"), &["status"], 10).unwrap_err(),
             GitError::NoRepo
         );
+    }
+
+    #[test]
+    fn a_linked_worktree_is_named_by_its_main_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().canonicalize().unwrap().join("main");
+        fs::create_dir_all(main.join("sub")).unwrap();
+        g(&main, &["init", "-q", "-b", "trunk"]);
+        g(&main, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        g(&main, &["remote", "add", "origin", "git@host:a/b.git"]);
+        g(&main, &["worktree", "add", "-q", "-b", "side", "../linked"]);
+        let here = identity(&main.join("sub"));
+        assert_eq!(here.root.as_deref(), main.to_str());
+        assert_eq!(here.branch.as_deref(), Some("trunk"));
+        assert_eq!(here.remote.as_deref(), Some("git@host:a/b.git"));
+        let linked = identity(&main.join("../linked"));
+        assert_eq!(linked.root.as_deref(), main.to_str());
+        assert_eq!(linked.branch.as_deref(), Some("side"));
+        assert_eq!(identity(dir.path()), Identity::default());
     }
 }

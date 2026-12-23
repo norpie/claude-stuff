@@ -35,6 +35,7 @@ pub mod devices;
 mod exit;
 pub mod folders;
 pub mod git;
+mod held;
 pub mod images;
 pub mod locks;
 mod picker;
@@ -65,6 +66,8 @@ const TITLES_EVERY: Duration = Duration::from_secs(10);
 const ADDRESSES_EVERY: Duration = Duration::from_secs(60);
 /// How long `Handle::stop` waits for client connections to close.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
+/// How long `Handle::stop` waits for the held sessions' drivers, and for each backend's shutdown.
+const BACKEND_WAIT: Duration = Duration::from_secs(5);
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:47810";
 pub const DEFAULT_PAIR_TTL: Duration = Duration::from_secs(300);
@@ -106,12 +109,16 @@ impl Handle {
     /// A connection that outlives the wait no longer writes the client list, and a write already
     /// under way is waited for, so the next hub on the state directory has the file to itself.
     pub async fn stop(self) {
+        held::stop(&self.shared, BACKEND_WAIT).await;
         let _ = self.shutdown.send(true);
         for task in &self.tasks {
             task.abort();
         }
         for task in self.tasks {
             let _ = task.await;
+        }
+        for backend in &self.shared.backends {
+            let _ = tokio::time::timeout(BACKEND_WAIT, backend.shutdown()).await;
         }
         let _ = tokio::time::timeout(CLOSE_WAIT, self.shutdown.closed()).await;
         self.shared.devices().close();
@@ -151,6 +158,10 @@ struct Shared {
     claude: Claude,
     /// Every backend, Claude first.
     backends: Vec<Arc<dyn Backend>>,
+    /// One task per held session.
+    drivers: Mutex<Vec<JoinHandle<()>>>,
+    /// Set once the hub stops; the drivers hold the receivers.
+    stopping: watch::Sender<bool>,
     poll_hold: Duration,
     hub: HubInfo,
     fingerprint: Fingerprint,
@@ -224,6 +235,10 @@ impl Shared {
         self.connected
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn drivers(&self) -> MutexGuard<'_, Vec<JoinHandle<()>>> {
+        self.drivers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn backend(&self, id: &str) -> Option<&Arc<dyn Backend>> {
@@ -368,6 +383,7 @@ pub async fn serve_with_projects(
             usage: UsageConfig::default(),
             locks: LocksConfig::default(),
             images_dir,
+            backends: Vec::new(),
         },
     )
     .await
@@ -385,6 +401,8 @@ pub struct Options {
     pub locks: LocksConfig,
     /// Where a prompt's images are written; none: [`images::default_dir`], beside the mod socket.
     pub images_dir: Option<PathBuf>,
+    /// The backends beside Claude.
+    pub backends: Vec<Arc<dyn Backend>>,
 }
 
 /// [`serve`] with the options a plain [`Config`] doesn't carry.
@@ -395,6 +413,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         usage,
         locks,
         images_dir,
+        backends,
     } = options;
     let images_dir =
         images_dir.unwrap_or_else(|| images::default_dir(&config.socket, &config.state_dir));
@@ -436,6 +455,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
                 "queue_files",
                 "git",
                 "set_model",
+                "backends",
             ]
             .map(String::from)
             .to_vec();
@@ -464,7 +484,11 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     let shared = Arc::new(Shared {
         state: Mutex::new(state),
         tx: broadcast::channel(BROADCAST_CAPACITY).0,
-        backends: vec![Arc::new(claude.clone())],
+        backends: std::iter::once(Arc::new(claude.clone()) as Arc<dyn Backend>)
+            .chain(backends)
+            .collect(),
+        drivers: Mutex::new(Vec::new()),
+        stopping: watch::channel(false).0,
         claude,
         poll_hold: config.poll_hold,
         hub,

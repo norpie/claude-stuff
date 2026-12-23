@@ -342,6 +342,7 @@ async fn starts_hub(machine: &str, hello_timeout: Duration, two_roots: bool) -> 
             start,
             usage: Default::default(),
             images_dir: None,
+            backends: Vec::new(),
             locks: Default::default(),
         },
     )
@@ -642,6 +643,7 @@ async fn start_usage(
                 ..UsageConfig::default()
             },
             images_dir: None,
+            backends: Vec::new(),
             locks: Default::default(),
         },
     )
@@ -704,6 +706,7 @@ pub async fn start_with_locks(machine: &str) -> (TempHub, PathBuf, PathBuf) {
             start: Default::default(),
             usage: Default::default(),
             images_dir: None,
+            backends: Vec::new(),
             locks: LocksConfig {
                 dir: Some(locks.clone()),
                 sessions_dir: Some(sessions.clone()),

@@ -750,6 +750,7 @@ async fn start_hub_with_root(dir: &Path) -> (Hub, PathBuf, PathBuf) {
             usage: Default::default(),
             locks: Default::default(),
             images_dir: None,
+            backends: Vec::new(),
         },
     )
     .await
@@ -1055,6 +1056,7 @@ async fn usage_is_kept_per_hub_and_the_reading_is_shown_once() {
             projects_dir: None,
             start: Default::default(),
             images_dir: None,
+            backends: Vec::new(),
             locks: Default::default(),
             usage: UsageConfig {
                 dir: Some(usage_dir.clone()),
@@ -1965,6 +1967,7 @@ async fn locks_from_two_hubs_reach_the_view() {
             projects_dir: None,
             start: Default::default(),
             images_dir: None,
+            backends: Vec::new(),
             usage: Default::default(),
             locks: LocksConfig {
                 dir: Some(locks.clone()),

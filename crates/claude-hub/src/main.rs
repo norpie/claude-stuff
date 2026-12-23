@@ -205,6 +205,7 @@ async fn main() -> anyhow::Result<()> {
                     usage,
                     locks,
                     images_dir: None,
+                    backends: Vec::new(),
                 },
             )
             .await?;

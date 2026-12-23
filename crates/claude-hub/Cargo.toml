@@ -55,5 +55,9 @@ tokio = { workspace = true, features = ["io-util", "test-util"] }
 name = "serve"
 required-features = ["server"]
 
+[[test]]
+name = "held"
+required-features = ["server"]
+
 [lints]
 workspace = true
