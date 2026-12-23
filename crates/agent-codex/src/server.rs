@@ -135,6 +135,7 @@ pub struct StartOptions {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub approvals: Option<Approvals>,
+    /// Set at a start, Codex may add the folder to its config as trusted (0.174.0).
     pub sandbox: Option<Sandbox>,
 }
 
