@@ -57,6 +57,9 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     webView.addJavascriptInterface(hardwareEnter, "HardwareEnter")
+    // Otherwise the WebView moves the focus to the page's first element (Back) each time it is asked
+    // for focus outside touch mode, as when a physical keyboard connects or goes.
+    webView.settings.setNeedInitialFocus(false)
   }
 
   private companion object {
