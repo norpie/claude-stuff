@@ -7,7 +7,7 @@ import type { Running, Task, Windows } from '../types'
 
 type Any = any
 
-const MOD_VERSION = '0.18.0'
+const MOD_VERSION = '0.18.1'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -222,17 +222,22 @@ function foldedPromptText(e: Any): string | undefined {
   return undefined
 }
 
+// Claude Code drops this attribute from a queued message by the time it folds the message into the turn.
+function withoutHopChain(text: string): string {
+  return text.replace(/^(\s*<cross-session-message\b[^>]*?)\s+hop-chain="[^"]*"/, '$1')
+}
+
 // A queued text folded into its turn leaves the queue with a second `queue` row that nothing tells apart
 // from the first. The same text queued again while one waits is dropped too: it shows when it is delivered.
 function repeatsQueued(e: Any): boolean {
   const folded = foldedPromptText(e)
   if (folded !== undefined) {
-    S.queuedTexts.set(folded, 'folded')
+    S.queuedTexts.set(withoutHopChain(folded), 'folded')
     return false
   }
   if (e.door !== 'queue') return false
   const content = e.message?.content
-  const text = typeof content === 'string' ? content : resultText(content)
+  const text = withoutHopChain(typeof content === 'string' ? content : resultText(content))
   const state = S.queuedTexts.get(text)
   if (state === undefined) S.queuedTexts.set(text, 'waiting')
   if (state === 'folded') S.queuedTexts.delete(text)
