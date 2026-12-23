@@ -7,6 +7,8 @@ use claude_hub::protocol::{
 };
 use serde::Serialize;
 
+use crate::backends;
+
 /// This app's starts kept per hub, the oldest dropped first.
 const KEPT: usize = 16;
 
@@ -360,6 +362,10 @@ impl Starts {
         let mut again = Vec::new();
         for start in &mut self.list {
             if start.settled() {
+                // A session that isn't Claude's ended with the hub that ran it.
+                start.lost |= start.run_id.as_deref() != Some(run_id)
+                    && start.state() == StartState::Ready
+                    && backends::other(start.backend.as_deref()).is_some();
                 continue;
             }
             if start.run_id.as_deref() == Some(run_id) {
@@ -409,6 +415,30 @@ impl Starts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ready_start_is_lost_with_the_hub_that_ran_its_session() {
+        let mut starts = Starts::default();
+        starts.set_run("one");
+        for (id, backend) in [("codex", Some("codex")), ("claude", None)] {
+            starts.sending(id, "/r", "p", None, None, None, 1);
+            if let Some(backend) = backend {
+                starts.on_backend(id, backend);
+            }
+            starts.apply(&info(id, StartStatus::Ready, 2));
+        }
+        let states = |starts: &Starts| -> Vec<StartState> {
+            starts
+                .views("h", |_| false)
+                .into_iter()
+                .map(|v| v.state)
+                .collect()
+        };
+        assert!(starts.logged_in("one").is_empty());
+        assert_eq!(states(&starts), [StartState::Ready, StartState::Ready]);
+        assert!(starts.logged_in("two").is_empty());
+        assert_eq!(states(&starts), [StartState::Lost, StartState::Ready]);
+    }
 
     fn info(id: &str, status: StartStatus, updated_ms: u64) -> StartInfo {
         StartInfo {
