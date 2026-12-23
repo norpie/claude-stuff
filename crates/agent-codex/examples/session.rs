@@ -283,13 +283,18 @@ fn by_turn(rows: &[Row]) -> Vec<TurnRows<'_>> {
     turns
 }
 
-async fn history(app: &AppServer, run: &mut Run) -> Result<()> {
-    run.drain();
-    let thread = run.session.thread_id().to_string();
+/// The id of a row's call when it has no result yet, as a command an interrupt left running.
+fn open_call<'a>(rows: &[Row], row: &'a Row) -> Option<&'a str> {
+    let result = format!("{}/result", row.uuid);
+    let call = matches!(row.blocks.first(), Some(Block::ToolUse { .. }));
+    (call && !rows.iter().any(|r| r.uuid == result)).then_some(row.uuid.as_str())
+}
+
+async fn paged(app: &AppServer, thread: &str) -> Result<Vec<Row>> {
     let mut history: Vec<Row> = Vec::new();
     let mut before = None::<String>;
     loop {
-        let page = app.history(&thread, before.as_deref(), PAGE).await?;
+        let page = app.history(thread, before.as_deref(), PAGE).await?;
         println!(
             "history before {before:?}: {:?}, start {}",
             page.rows.iter().map(|r| &r.uuid).collect::<Vec<_>>(),
@@ -307,7 +312,16 @@ async fn history(app: &AppServer, run: &mut Run) -> Result<()> {
         }
         ensure!(before.is_some(), "an empty page that isn't the start");
     }
-    let (live, paged) = (by_turn(&run.rows), by_turn(&history));
+    Ok(history)
+}
+
+async fn history(app: &AppServer, run: &mut Run) -> Result<()> {
+    run.drain();
+    let history = paged(app, run.session.thread_id()).await?;
+    // Codex files a command when it ends.
+    let mut live = run.rows.clone();
+    live.retain(|r| open_call(&run.rows, r).is_none());
+    let (live, paged) = (by_turn(&live), by_turn(&history));
     if live != paged {
         println!("live: {live:#?}");
         println!("history: {paged:#?}");
@@ -434,7 +448,17 @@ async fn stages(args: &Args, server: &mut Option<AppServer>, report: &mut Report
             run.session
                 .prompt("Reply with one word: back.", &[])
                 .await?;
-            run.turn_end("completed").await
+            run.turn_end("completed").await?;
+            // The shutdown ended the interrupted command.
+            let history = paged(&app, &thread).await?;
+            for id in run.rows.iter().filter_map(|r| open_call(&run.rows, r)) {
+                let result = format!("{id}/result");
+                ensure!(
+                    history.iter().any(|r| r.uuid == result),
+                    "no result of {id} after the shutdown"
+                );
+            }
+            Ok(())
         })
         .await;
     report.count(&run);
