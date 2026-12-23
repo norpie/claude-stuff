@@ -7,7 +7,7 @@ bump its version), `docs/code.md` (their lines), this brief. Not `crates/claude-
 
 ## Where it stands
 
-06:33: both causes found with a probe (Findings); Steps written, step 1 next.
+06:39: step 1 is in and step 2 passed (mod 0.18.0 sends each queued text once, checked live); step 3 (history) is with the coder.
 
 ## What has to exist
 
@@ -90,3 +90,16 @@ and state directory, Claude Code 2.1.337, haiku.
 - In 900 recent transcripts the folded lines of main conversations are task notices (360), peer messages (38), hub prompts (13) and typed
   ones (7). Agents' files have 2,300 task notices, 198 `coordinator` and 158 peer messages: none has a live row in the agent's
   conversation, so history leaves them out too (open).
+
+### Step 2, live, 06:33 to 06:39
+
+- The first run showed no `delivery` row for the agent's message and the notice: when the attachment carries `toolsUsedDelta`, its
+  first text block is a reminder of the tools used, and the text is in a later one. Step 1's spec said "first text block"; the mod now
+  looks through every block. It also takes the outermost tag, so a message that quotes a notice keeps its own text.
+- Second run (session `9933e893`): PEACH (an agent's message), the task's notice, LIME (typed): one `queue` row each, then `delivery` with
+  the uuid of the transcript's attachment line. LIME typed twice before the tool result: one `queue` row and two `delivery` rows, which
+  the clients show as two prompts. KIWI (hub): one `delivery` row. QUINCE (dequeued): `queue`, then `prompt`. POPPED (taken back): one
+  `queue` row.
+- The fixtures `midturn.jsonl` and `midturn-live.json` are that session's first turn up to the reply after LIME: the user, assistant,
+  queue-operation and `queued_command` lines, and the `total_tokens_reminder` attachments as lines that must stay out.
+- A restarted hub gets no rows back from a running session (no backfill), so its clients read everything from the history pages.
