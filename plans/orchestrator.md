@@ -58,9 +58,9 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
    per hub (machine), run in `~/.claude/orchestrator/` (its data directory) with `--agent orchestrator`. Started
    from a client, not by the hub on its own; it stays until ended. The hub refuses a second while one runs, marks
    it in the session list (`SessionInfo`), and starts it outside the usual roots. Brief: `briefs/done/orchestrator-hub.md`.
-7. **The pinned row in the app and the TUI.** Each hub's orchestrator at the top of the session list, styled
+7. **The pinned row in the app and the TUI** (done, 6367566). Each hub's orchestrator at the top of the session list, styled
    apart from the other sessions; with none running, the row says so and starts one. Checked on the Note20.
-   Look point: the user looks at the row before stage 8 builds on it. Brief: `briefs/orchestrator-row.md`.
+   Look point: the user looks at the row before stage 8 builds on it. Brief: `briefs/done/orchestrator-row.md`.
 8. **A long-lived orchestrator.** `ORCHESTRATOR.md` and its agent for a session started from the row: what it
    does when started (the table, `workflow-projects`, what is ready), its check-in timer only while leads it
    started run, and its reports in the review queue.
@@ -86,3 +86,4 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
 - 2026-12-23 14:24 The user made the orchestrator a permanent feature: one session per machine, pinned at the top of the session list in the app and TUI, started from its row, run in its data directory. Stages 6-8 added; stage 6 started (`briefs/orchestrator-hub.md`).
 - 2026-12-23 14:26 Stage 4 landed (ac064ef): `workflow-lead start <repo> --slots N [--dry-run]`, refusing on a draft table, no free slot, a session in the repo, a launch in the last 30 min or an untrusted folder; one live start in a scratch repo. Open: only a fake `claude` tried on the default tmux server; two first starts at once can fail one; `land-test.sh` failed once on a late "Killed sleep" line (`briefs/done/orchestrator-lead.md`).
 - 2026-12-23 14:50 Stage 6 landed (dac9fe5): `ClientMsg::StartOrchestrator`, `SessionInfo.role`, hub feature `orchestrator`; the hub starts it in `orchestrator_dir`, refuses a second with `running`, knows it by folder and agent across restarts. Live on a temp hub: ready in 4 s, a second refused, refused after a restart. Open: a start left at the trust dialog (`auto_trust = false`) isn't counted, so a second could start. Stage 7 started (`briefs/orchestrator-row.md`).
+- 2026-12-23 15:16 Stage 7 landed (6367566): each hub's orchestrator as a `◆` row in the accent colour at the top of the board in the app and the TUI, out of the list and counts; not running, Enter or a tap asks before starting. Live against a temp hub in the TUI and on the Note20 (upright and wide); screenshots in `briefs/done/orchestrator-row-shots/`. Open: failure messages, a `running` answer and two hubs untried live; the desktop window not opened. Look point: stage 8 waits for the user's look (review item `orchestrator-row`).

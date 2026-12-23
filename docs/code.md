@@ -451,6 +451,7 @@
     the process, "Open the app to answer"); `MainActivity` asks `POST_NOTIFICATIONS` once; the manifest's
     permission and receiver.
 - `crates/claude-transcript/`: what a client shows of a session, shared by `claude-app` and `claude-tui` (lib; depends on `claude-hub` without its `server` feature). `CommandState` (in `src/lib.rs`, with `From<CommandStatus>`), and the modules moved out of `claude-app` unchanged:
+  - `src/orchestrator.rs`: the machine's orchestrator row (`orchestrator` stage 7): which session is the running orchestrator of a hub, and whether a hub offers one; `starts.rs` sends `ClientMsg::StartOrchestrator`. The app pins it in `ui/board.js` (`start_orchestrator` command in `src/lib.rs`, `src/hubs.rs`), the TUI in `src/board.rs` and `side_ui.rs`, both kept out of the ordinary list and counts and asking before a start.
   - `src/commands.rs`: each session's commands (this app's from sending, every client's from
     `ServerMsg::Command`), their place among a conversation's items, the resend of unacknowledged ones after a
     reconnect. `check_prompt` (image limits), `check_text`, `prompt_row_text`, `waiting_prompts`. `place` also
