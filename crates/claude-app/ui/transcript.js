@@ -469,7 +469,7 @@ const Transcript = (() => {
   }
 
   function speakerTag(from) {
-    if (from.kind === "session") return [h("span", { class: "a-type session" }, from.name || "session")];
+    if (from.kind === "session") return [h("span", { class: "a-type peer" }, from.name || "session")];
     return [
       h("span", { class: "a-type" }, from.kind === "lead" ? "lead" : from.agent_type || "agent"),
       from.description ? h("span", { class: "a-desc" }, from.description) : null,
