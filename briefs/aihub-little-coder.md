@@ -12,6 +12,9 @@ the spec; each says when it is done.
 
 The lead, 04:49: stage 2's protocol crate lands with the rest of stage 2, later. `agent-pi` keeps depending on `claude-hub` for
 `protocol`. It is to fit the trait of `worktree-aihub-backend:briefs/aihub-backend.md`, steps 2 and 3; what that needs is under step 2.
+The lead agreed to these changes to that trait and passed them to its worker, so `agent-pi` counts on them: a session's own slash commands are
+merged with the driver's and a listed `/word` is sent as a prompt; `AgentEvent::Replaced { session_id }`; an abort and answers overtake a
+command under way. Whether `interrupt` returns the dropped prompts there is that worker's call; here it does.
 
 ## What has to exist
 
