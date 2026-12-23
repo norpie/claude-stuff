@@ -6,9 +6,8 @@ lines and Left open in `plans/polish.md`. Not `crates/claude-hub/` or `plugins/`
 
 ## Where it stands
 
-Causes of 2 to 5 known from reading (Findings); steps written 06:28. Item 1's cause is still to be found on the
-Note20. A coder builds step 1; the rest is the worker's. A probe APK (webview devtools on, `claude-app-apk --features
-tauri/devtools`) is building into this worktree's `target/`.
+All five items are fixed and committed (06:38), the app ones checked on the Note20. The phone is as it was found, with the
+branch's plain APK installed; the temp hub is stopped. Left: landing, and what "Open" at the end lists.
 
 ## What has to exist
 
@@ -99,3 +98,32 @@ runs, and step 4 is finding a cause, so they stay with the worker.
 - 06:36 **Item 2 reproduced**: on a fresh start Back goes from `#queue` to home, then leaves. After `wm density 380`, after
   setting it back, and after a font scale of 1.15, the first Back leaves the app with `#queue` still open. (Navigation driven from
   devtools must carry a user gesture, or the webview skips the entry and Back leaves even on a fresh start.)
+- 06:33 **Item 2 fixed** (step 3): with `handleBackNavigation = true` the first Back goes home and the second leaves on a
+  fresh start, after density 380, after density 420 again and after font scale 1.15. The page still reloads at home when
+  the activity is recreated.
+- 06:36 **Item 1, the cause**: the WebView itself moves the focus. With `needInitialFocus` on (the default), it focuses the page's
+  first element, here Back, whenever it is asked for focus outside touch mode. The first key of a physical keyboard ends
+  touch mode, and with Samsung's keyboard the focus then jumped each time the keyboard went or came. A probe APK logging
+  Android's focus changes showed none at that moment, only the configuration change, so the jump is inside the page. That the
+  request comes from the setting is from knowledge of the WebView, borne out by the fix; its source wasn't read.
+- 06:36 **Item 1 fixed**: `setNeedInitialFocus(false)`. The run (a uinput keyboard: connect, `asd`, disconnect, connect, `f`,
+  Enter), once per build and keyboard app:
+
+  | Build | Samsung | Gboard |
+  | --- | --- | --- |
+  | before | focus on Back at the disconnect, `f` lost, Enter went back home | `asdf` sent |
+  | after | `asdf` sent, focus stays in the composer | `asdf` sent |
+- 06:37 **Items 3 and 5 on the Note20** (`briefs/polish-app-shots/`): `sendmessage.png` (the message only, and a refused send
+  marked failed), `home.png` (`3 files`, `1 file`, nothing for none), `item.png` (540x1200 and 1600x500 images whole). `run.log`
+  downloaded twice in a row, so a download whose cached copy was deleted fetches again. The cache's limit and its start-up
+  clearing are covered by unit tests only: a release build's cache folder can't be read over adb.
+- Step 1's tests in the coder's run: 829 of 829 Rust tests in the three crates, 81 of 81 node tests, lint clean.
+
+### Open
+
+- Over 100 MB of cache, a fetch may delete another file that a download running at the same time has fetched but not yet copied;
+  that download then fails and can be tapped again.
+- Android saves `run.log` as `run.log.txt`, since the hub calls it `text/plain`, while the app says "Saved to
+  Downloads/run.log". Seen in passing, not changed.
+- The user's own keyboard on the tablet wasn't tried (the simulated one only), nor the desktop window under WebKitGTK (headless
+  Chrome only).

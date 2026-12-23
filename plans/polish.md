@@ -116,15 +116,12 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 
 ## Left open
 
-- From 28: Back leaves the app after a display-size or density change recreates the activity (Wry's back
-  callback isn't registered again); from 1300 px the composer's hint and error lines lose their inset; a
+- From 28: from 1300 px the composer's hint and error lines lose their inset; a
   sideways phone with the keyboard open not tried.
-- From 29: a SendMessage to an agent still shows the tool's raw JSON `success` when opened. From 30: a session
+- From 30: a session
   with no turn since the hub started is placed by its last hello; the TUI checked by its tests only.
-- From 37: when a physical keyboard connects while the composer has the focus, the focus can jump to the Back button, so
-  letters are lost and Enter goes back (seen on the Note20 with Samsung's keyboard, without our change too). From 31:
-  the desktop usage window's chart runs over the cards under 520 px wide or at 560 px tall.
-- From `attach` (12-22): clear the app's `queue-files` cache; save a viewer image on Android (needs a native command); a queue thumbnail crops to a square, and home rows show no file count.
+- From `attach` (12-22): save a viewer image on Android (needs a native command); a downloaded `.log` gets `.txt` added
+  by Android while the app names it without.
 
 ## Log
 
@@ -166,3 +163,4 @@ The list, numbered as the user gave it. Batches are formed from it as work start
 - 2026-12-11 16:37 Items 41 and 42 from the user, to a worker (`briefs/done/polish-usage-estimate.md`). On the recorded readings a whole-percent step takes 1.00 of modelled usage (sd 0.13–0.18), and the API seems to round up.
 - 2026-12-11 16:56 Items 41 and 42 landed (7246a55..0ee7900, `briefs/done/polish-usage-estimate.md`), checked on the Note20 and, for the rest, on a temp hub or a copy of the data; the desktop window not run. The API rounds up (a 15 is above 14, at most 15; 0 until about half a percent), so `current` sits up to one below `percent`. Like for like, the backtest changes by at most 0.03. The scale is still fitted to the rounded-up readings, which shifts it by about 1%.
 - 2026-12-22 21:29 The image viewer landed (7fbca1a, `briefs/done/viewer.md`): pinch and double-tap zoom, bounded pan, back and a close button, checked on the Note20 (screenshots in `briefs/done/viewer-shots/`). Save is hidden on Android: it needs a native command to write to Downloads or open the share sheet (left open).
+- 2026-12-23 06:38 The leftovers of 28, 29, 31, 37 and `attach` fixed (`briefs/polish-app.md`, screenshots in `briefs/polish-app-shots/`), the app's checked on the Note20 against a temp hub. Back: Tauri registers its callback only on the process's first activity, so Wry's is on as well. Focus: the WebView moved it to the page's first element whenever it was asked for focus with a physical keyboard in use; turned off, and `asdf` and Enter arrive with Samsung's keyboard and Gboard. A SendMessage shows the result's message, a refused one as failed (TUI too). The desktop usage window scrolls when its content doesn't fit. `queue-files` holds 100 MB at most and drops a file once it is in Downloads; thumbnails keep the image's shape; rows show `3 files`.

@@ -49,6 +49,7 @@
     Both weekly meters carry an even-pace mark (`.meter-pace`, `evenPace`) beside the expected-at-reset tick.
     The model chart stacks `History.elsewhere` on top of the models as a hatched band (`--elsewhere`,
     `#hatch-else`), with a legend entry, a strip segment and two hover rows.
+    A window too small for the content scrolls (`.window`), without a scrollbar; the chart is at least 120 px high.
   - `src/main.rs`: the window (560 × 750, no decorations, app id `claude-usage`), the `view` command, the
     GTK DPI fallback WebKit needs on Hyprland.
   - `src/data.rs`: `claude_usage::view::load` into the page's payload, or an error the window shows.
@@ -360,6 +361,9 @@
   - `ui/percent.js`: `fmtPct`, the format of limits, forecasts, projects and models, and `fmtShare`, of a session's or an
     agent's share (`pct` and `share_pct` in `hub-protocol` are the same for the TUI and `watch`). `ui/enter.js`: what Enter does in the composer;
     `gen/android/.../HardwareEnter.kt` notes a physical keyboard's Enter for it.
+  - `src/files.rs`: names and folders of queue item files, and their cache (`<cache>/queue-files/<file id>/`): `prune` (least
+    recently used first, down to `QUEUE_CACHE_MAX`, after each fetch and at start), `clear_parts`; `queue_download` drops the
+    cached copy of what isn't shown inline.
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
     the default network, and the logcat lines (tag `claude-app`).
@@ -429,7 +433,8 @@
   - `tests/hubs.rs`: the app's hub side against a real hub on loopback; `tests/fixtures/session.jsonl` a
     recorded session's events for the transcript tests; also browsing, a folder and a start against a hub with
     a stand-in tmux.
-  - `gen/android/`: Tauri's Android project, committed. Changed from the template: `MainActivity.kt` (insets,
+  - `gen/android/`: Tauri's Android project, committed. Changed from the template: `MainActivity.kt` (insets, Back on
+    every activity through Wry's `handleBackNavigation`, `setNeedInitialFocus(false)` so the WebView leaves the focus alone,
     and requesting `ACCESS_LOCAL_NETWORK`, without which Android 17 blocks LAN connections), themes, icons,
     `gradle.properties`, the manifest's permissions, ML Kit keep rules in `app/proguard-rules.pro` (R8 broke
     the scanner). `capabilities/android.json` grants the scanner on Android only. `Notices.kt` (channels
@@ -468,7 +473,7 @@
     summaries between calls (`Item::Summary`), questions, markdown to HTML); what lies before a conversation's first kept row (`Older`), the request
     for the next older page (`ask_older`, skipping rows no transcript has), the merge of a page by uuid
     (`apply_page`); a session with no file yet (`unknown_session`) is at its start. `Speaker` and `from` on `Item::Prompt`/`Item::Report`: a subagent's
-    prompts are its supervisor's; messages between agents are prompts from their sender, shown once; a `<cross-session-message>` is a card from the sending session (`from-name`, else `session <pid>`), its queued and delivered copies shown once; an outgoing SendMessage reads `SendMessage → <who> · <summary>`; a
+    prompts are its supervisor's; messages between agents are prompts from their sender, shown once; a `<cross-session-message>` is a card from the sending session (`from-name`, else `session <pid>`), its queued and delivered copies shown once; an outgoing SendMessage reads `SendMessage → <who> · <summary>`, its result as the `message` in its JSON (`send_message_result`); a
     sub-subagent's notice copied into the main queue is left out. `Item::Tool.images` (`ToolImage`: index, label), fetched with the
     `tool_image` command (`hubs.rs`, `starts.rs` `Want::ToolImage`). `Item::Slash`: a command row or a typed
     `/name args` line in the main conversation, with `via` once a sent command marks it. Queue rows are counted
