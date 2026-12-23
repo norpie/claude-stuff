@@ -27,6 +27,8 @@
     `predict/promo.rs`: `PROMOTIONS`, the spans in which usage counts at a fraction toward the limits (add the next
     one there); `Weights::weigh_at` applies the factor by minute, the profile and intensity use unweighted demand
     (`Usage::demand_between_s`), and `project` applies each step's factor.
+    `Params::spread` is one standard deviation a whole window ahead; `deviation` scales it by the square root of
+    the time left, for `Forecast.spread` and the upper crossing.
     `Projection.current` is an estimate with a fraction: the API rounds up to whole percents (`shown_range`,
     `backtest::shown_percent`), and `level_at_last` places the last reading inside its percent by the usage since the last step.
   - `src/view.rs`: the usage window's data (`View`): hourly usage per model as percent of `weekly_all`,
@@ -737,7 +739,8 @@
   additions for this repo), `STATUS.md`, `plans/`, `briefs/`: the working notes.
 - `workflow/`, linked as `~/.claude/workflow`: `RULES.md` (the shared rules every adopting repo's `AGENTS.md`
   imports), `LEAD.md` (the lead's shared notes), and templates for a new repo; `workflow/tools/` holds the
-  scripts packaged as `workflow-checkin`, `workflow-watch`, `workflow-lock`, `workflow-land` and `workflow-tmux`
+  scripts packaged as `workflow-checkin`, `workflow-watch`, `workflow-lock`, `workflow-land`, `workflow-tmux`,
+  `workflow-bash-hook`, `workflow-hook-stats`, `workflow-slots` and `workflow-projects`
   (`nix/claude-workflow.nix`, enabled by `programs.claude-workflow` in `nix/home-manager-workflow.nix`).
   `workflow-lock` (`lock.sh`) keeps its locks and holder files in `$XDG_RUNTIME_DIR/workflow-locks/` and takes resource names from `workflow/resources.toml`;
   it stops a run and its child processes at a time limit (20 min for `--build`, 60 otherwise, `--limit` to change);
@@ -748,6 +751,12 @@
   ends its turn or looks stuck, reading the transcript as `workflow-checkin` does.
   `workflow-tmux` (`tmux.sh`, checked by `tmux-test.sh`) is tmux for test servers: `-f /dev/null`, no `TMUX`,
   and refused without an own `-L` or `-S` socket.
+  `workflow-bash-hook` (`bash-hook.sh`, checked with `workflow-hook-stats` by `bash-hook-test.sh`) is the Bash
+  PreToolUse hook that warns on or denies commands breaking a workflow rule (modes in `hook-modes.toml`) and logs
+  each match; `workflow-hook-stats` (`hook-stats.sh`) counts that log per rule.
+  `workflow-slots` (`slots.sh`, checked by `slots-test.sh`) counts the worker slots leads share across repos (cap 8).
+  `workflow-projects` (`projects.sh`, checked by `projects-test.sh`) lists the repos using the workflow and whether
+  the orchestrator's note on each (in `~/.claude/orchestrator/`) is older than its `STATUS.md`.
 - `scripts/check`: what `workflow-land` runs here: the lint and the tests, and the nix builds and flake checks, each
   only when a file it depends on has changed.
 - `claude-config/settings.json`: the global Claude Code settings, linked from `~/.claude/settings.json`.
