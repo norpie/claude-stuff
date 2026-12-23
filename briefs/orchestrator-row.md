@@ -7,8 +7,8 @@ message the lead before working around it.
 
 ## Where it stands
 
-Step 1 (the shared helpers and the TUI) is built and reviewed: 2684a69, 045c1a8. Step 2 (the app) is with the same
-coder. Step 3, the live run, is left. The design choices are under Findings.
+Steps 1 and 2 are built and reviewed: 2684a69, 045c1a8 (the shared helpers and the TUI), da2fa52 (the app). The TUI's
+live run passed. Left: the Note20 run with its screenshots, cleaning up `/tmp/orch-row.9RXs`, and `workflow-land --check`.
 
 ## What the user wants (12-23)
 
@@ -155,7 +155,13 @@ state, sockets, tmux server and data directory, with a wrapper that points the s
   `Ended or away`. No prompt was sent. Captures: `orchestrator-row-shots/tui-1-running.webp`,
   `tui-2-not-running.webp` (the two other sessions are made-up hellos).
 
+- **The Note20** (`R5CN807MWEY`, USB). Settings as found: `screen_off_timeout` 600000, `screen_brightness` 0, `zen_mode` 1,
+  `accelerometer_rotation` 1, night mode `yes`; the app installed (05:37 today).
+
 ### Notes
+
+- **The app's empty board** says `Nothing else running.` under a running orchestrator.
+- After `no_hello` the app opens the start's progress for 2 minutes before it asks again; the TUI asks at once.
 
 - `docs/code.md` isn't in this brief's files; the new module, command and rows need lines there from the lead.
 - `workflow-notes` isn't installed on this machine, so the notes are still committed in this repo.
