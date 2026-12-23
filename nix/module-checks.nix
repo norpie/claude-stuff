@@ -65,6 +65,11 @@ let
       defaultModel = "opus";
       tmuxSession = "hub";
       claudeArgs = [ "--dangerously-skip-permissions" ];
+      codex = "/run/current-system/sw/bin/codex";
+      codexArgs = [
+        "-c"
+        "model_reasoning_effort=low"
+      ];
       autoTrust = false;
       usageDir = "~/.local/state/claude-usage";
       usageWindows = 2;
@@ -111,6 +116,11 @@ let
     default_model = "opus";
     tmux_session = "hub";
     claude_args = [ "--dangerously-skip-permissions" ];
+    codex = "/run/current-system/sw/bin/codex";
+    codex_args = [
+      "-c"
+      "model_reasoning_effort=low"
+    ];
     auto_trust = false;
     usage_dir = "~/.local/state/claude-usage";
     usage_windows = 2;

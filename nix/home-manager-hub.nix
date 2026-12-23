@@ -20,6 +20,8 @@ let
     default_model = cfg.defaultModel;
     tmux_session = cfg.tmuxSession;
     claude_args = cfg.claudeArgs;
+    codex = cfg.codex;
+    codex_args = cfg.codexArgs;
     auto_trust = cfg.autoTrust;
     usage_dir = cfg.usageDir;
     usage_windows = cfg.usageWindows;
@@ -107,6 +109,22 @@ in
         Arguments added to every `claude` the hub starts, after its own (`--session-id`,
         `--model`, `--agent`). None may hold a single quote or a backslash.
       '';
+    };
+
+    codex = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "codex";
+      description = ''
+        The codex command, run by the hub as `codex app-server` for Codex sessions, which spend
+        that account's plan. Null: no Codex.
+      '';
+    };
+
+    codexArgs = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Arguments added after `app-server`.";
     };
 
     autoTrust = lib.mkOption {
