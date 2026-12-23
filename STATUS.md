@@ -1,9 +1,10 @@
-# Status (2026-12-23 06:23)
+# Status (2026-12-23 06:24)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
+- Started 06:24: `midturn` row faults (`briefs/midturn-rows.md`) and `polish` app leftovers (`briefs/polish-app.md`).
 - `heredoc` patches A-C landed 04:15 (3c290b2, `briefs/done/heredoc-patch.md`); B (ccd12c8) is your call; needs your switch.
 - `orchestrator` stages 2-3 landed 04:17 (8e93ba2, `briefs/done/orchestrator-table.md`): the table in `~/.claude/orchestrator/` waits for your look; `workflow-projects` needs the nix rebuild.
 - `aihub` stage 1 landed 04:26 (2bc44d8, `crates/agent-codex`); stage 3 landed 05:12 (3355ef7, `crates/agent-pi`, `briefs/done/aihub-little-coder.md`).
