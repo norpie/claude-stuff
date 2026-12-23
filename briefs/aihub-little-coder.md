@@ -112,6 +112,8 @@ resumed, `steer.jsonl` (its lines 17-20 fall between the two and are in neither)
 
    Check: `workflow-lock --build nix develop -c cargo nextest run -p agent-pi`, then the lint.
 
+   Done: f8e01c7, 20 tests, reviewed. A `leaf` the file doesn't hold is `HistoryError::UnknownRow`.
+
 2. **The connection and the session.** Files: `Cargo.toml`, `src/lib.rs`, `src/wire.rs`, `src/rpc.rs`, `src/session.rs`,
    `src/pi.rs`, `tests/session.rs`, the root `Cargo.lock`. Tokio, `base64`.
    - `rpc.rs`: over any `AsyncRead`/`AsyncWrite`: commands `{"id":"<n>","type":…}`, matched to `{"type":"response","id",…}` by id;
@@ -163,7 +165,8 @@ resumed, `steer.jsonl` (its lines 17-20 fall between the two and are in neither)
      `answer(id, Answer::{Decision, Answers})`: `Accept`/`Decline` → `confirmed`; `Cancel` → `confirmed: false`, then `interrupt`;
      `Answers` → `value`, or `cancelled` when it has no answer; a `select`'s answer that isn't one of its options is
      `Error::WrongAnswer`; an unknown id `Error::UnknownRequest`. `history(before, limit)`: the current leaf from `get_entries`, then the
-     file; the entries themselves while there is no file (pi writes it at the first assistant message). `close()`: closes stdin, waits 5 s,
+     file; the entries themselves while there is no file (pi writes it at the first assistant message) or when it doesn't hold the leaf. No
+     leaf (`null`) is an empty history. `close()`: closes stdin, waits 5 s,
      then kills.
    - **A replaced session**: `/clear` answers `handled`, and the process then holds another session, with no event for it. After each
      `Handled`, and when `get_entries` doesn't know the entry asked for, ask `get_state`; another `sessionId` gives `Replaced`, then the
