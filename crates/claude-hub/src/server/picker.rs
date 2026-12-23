@@ -18,6 +18,8 @@ const PICKER_TITLE: &str = "Select model";
 const CONFIRM_TITLES: [&str; 2] = ["Switch model?", "Change effort level?"];
 const YES: &str = "Yes, switch to";
 const MORE: &str = "More models";
+/// The line claude draws above a dialog's title.
+const RULE: &str = "▔▔▔";
 /// How often the pane is looked at while the switch is unsettled.
 const WATCH_EVERY: Duration = Duration::from_millis(500);
 /// Times the hub drives a picker for one command.
@@ -48,16 +50,17 @@ pub(super) struct Picker {
     pub effort: Option<String>,
 }
 
-/// The lines under the last title among `titles`, when a footer closes them.
+/// The lines under the last title among `titles`, when a rule opens them or a footer closes them.
 fn dialog<'a>(pane: &'a str, titles: &[&str]) -> Option<Vec<&'a str>> {
     let lines: Vec<&str> = pane.lines().collect();
     let title = lines.iter().rposition(|l| titles.contains(&l.trim()))?;
     let below = lines[title + 1..].to_vec();
-    // A narrow pane wraps the footer after "Esc to".
-    below
+    // A low pane cuts the footer off, and a narrow one wraps it after "Esc to".
+    let ruled = title > 0 && lines[title - 1].starts_with(RULE);
+    let closed = below
         .iter()
-        .any(|l| l.contains("Esc to cancel") || l.trim_end().ends_with("Esc to"))
-        .then_some(below)
+        .any(|l| l.contains("Esc to cancel") || l.trim_end().ends_with("Esc to"));
+    (ruled || closed).then_some(below)
 }
 
 /// The picker as the pane shows it, or `None` without one.
@@ -304,12 +307,14 @@ pub(super) async fn switch(
         let Some(shown) = picker(&screen) else {
             continue;
         };
-        if drives >= DRIVES {
-            continue;
-        }
         drives += 1;
         picked = None;
-        match choose(&pane, shown, &wanted).await {
+        let chosen = if drives > DRIVES {
+            Err(Stop::Refuse("not_switched"))
+        } else {
+            choose(&pane, shown, &wanted).await
+        };
+        match chosen {
             Ok(chosen) => {
                 if pane.key("s").await.is_ok() {
                     eprintln!(
@@ -441,6 +446,33 @@ mod tests {
                 "Enter to collapse · Esc to cancel",
             );
         assert_eq!(picker(&expanded), read(Row::More { open: true }, None));
+    }
+
+    #[test]
+    fn a_picker_whose_footer_is_cut_off_is_read() {
+        let cut = "\
+  ⎿  Set model to Opus 4.7 for this session only with low
+     effort
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Select model
+  Your pick is the default for new sessions. For other
+  models, use --model.
+
+  ❯ 1.  Default (recommended)  Opus 5.5
+    2.  Opus 5.5               For complex work and
+                               everyday tasks
+    ↓ 14 more
+
+
+
+  Best for everyday, complex tasks
+
+  ○ Low effort ←/→ to adjust
+";
+        assert_eq!(
+            picker(cut),
+            read(model("Default (recommended)"), Some("low"))
+        );
     }
 
     #[test]
