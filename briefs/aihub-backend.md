@@ -10,7 +10,7 @@ little-coder adapter there; tell the lead before the protocol move lands so that
 
 ## Where it stands
 
-Started 04:39, built and run live by 06:20. All steps are done: the protocol crate, the trait with Claude, the driver for held
+Started 04:39, built and run live by 06:18. All steps are done: the protocol crate, the trait with Claude, the driver for held
 sessions, Codex, the TUI, the app, approvals read in full, and little-coder. The live runs (TUI, Note20) are in Findings.
 What is open is in "Left open" at the end.
 
