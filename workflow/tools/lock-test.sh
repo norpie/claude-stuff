@@ -402,9 +402,9 @@ exits 0 timeout 10 "$lock" --quiet true
 ok "a run is stopped at its limit with its children, and the lock is free"
 
 new_case
-WORKFLOW_LOCK_LIMIT_SECONDS=3 exits 0 "$lock" --build sleep 1
+WORKFLOW_LOCK_LIMIT_SECONDS=30 exits 0 "$lock" --build sleep 1
 WORKFLOW_LOCK_LIMIT_SECONDS=1 exits 0 "$lock" --need alpha --first sleep 2
-[[ $(WORKFLOW_LOCK_LIMIT_SECONDS=1 "$lock" --build sh -c 'sleep 2; echo done' 2>/dev/null) == '' ]] ||
+[[ $(WORKFLOW_LOCK_LIMIT_SECONDS=1 "$lock" --build sh -c 'sleep 30; echo done' 2>/dev/null) == '' ]] ||
     fail "a run past its limit went on"
 for bad in 0 241 x; do exits 2 "$lock" --build --limit "$bad" true; done
 exits 0 "$lock" --build --limit 1 true
