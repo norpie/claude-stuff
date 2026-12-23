@@ -7,8 +7,8 @@ message the lead before working around it.
 
 ## Where it stands
 
-Steps 1 and 2 are built and reviewed: 2684a69, 045c1a8 (the shared helpers and the TUI), da2fa52 (the app). The TUI's
-live run passed. Left: the Note20 run with its screenshots, cleaning up `/tmp/orch-row.9RXs`, and `workflow-land --check`.
+Built, reviewed and run live in the TUI and on the Note20 (12-23). It waits for the user's look at the screenshots, listed
+under "Live run", before stage 8 builds on it.
 
 ## What the user wants (12-23)
 
@@ -156,7 +156,21 @@ state, sockets, tmux server and data directory, with a wrapper that points the s
   `tui-2-not-running.webp` (the two other sessions are made-up hellos).
 
 - **The Note20** (`R5CN807MWEY`, USB). Settings as found: `screen_off_timeout` 600000, `screen_brightness` 0, `zen_mode` 1,
-  `accelerometer_rotation` 1, night mode `yes`; the app installed (05:37 today).
+  `accelerometer_rotation` 1, `user_rotation` 0, night mode `yes`; the app installed (05:37 today).
+- **The app on the Note20 (15:08 to 15:13), passed**, against the same hub. The row said `not running · tap to start it`;
+  Cancel started nothing; Start showed the progress and then the transcript (Opus 5.6). Home then showed the row `idle`,
+  outside the count. A tap on it opened the session, End ended it, and the row went back to not running. Sideways, with
+  another session open beside the list, a start from the row opened the transcript, and one Back returned home.
+- **Found and fixed:** the question's box touched the card's lower edge (its margin collapsed out of the card).
+- **For the user's look**, in `orchestrator-row-shots/`: `app-1-not-running.webp`, `app-2-question.webp`,
+  `app-3-starting.webp`, `app-4-running.webp`, `app-5-running-light.webp`, `app-6-wide.webp` (four steps), and the TUI's two.
+- **Afterwards:** the hub, both tmux servers and the temp directory are gone; the phone's settings read as found, its
+  pairing with the temp hub and the port are removed, and this branch's APK is still installed. An older test's pairing,
+  `narr`, was there before and is untouched. `~/.claude.json` gained one trust entry, `/tmp/orch-row.9RXs/data`, left there.
+  No prompt was sent in any of the three sessions.
+- **Not tried live:** the failure texts, a start answered `running`, and two hubs at once (tests cover the states; the
+  app's texts for them were only seen in a browser with made-up data). The desktop window wasn't opened; it is the same
+  page as the sideways phone.
 
 ### Notes
 
