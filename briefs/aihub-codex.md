@@ -78,6 +78,13 @@ What Codex did (0.174.0, stdio, one JSON object per line, no `"jsonrpc"` field):
 - **Trust**: `thread/start` with `cwd` and a `sandbox` can add the folder to `~/.codex/config.toml` as trusted. It did
   in two starts and not in two others; why is unknown. Without `sandbox`, and on a resume, it didn't. The entry
   the runs left was removed; the file is as it was.
+- **Stray directories**: while a command runs in the `workspace-write` sandbox, Codex makes empty `.git`, `.agents`,
+  `.codex` (and in the cwd `.aws`) in each writable root that lacks them. They stayed behind after the command that was
+  interrupted while running (04:00:50, the example's first run). `/tmp` is a writable root by default whatever the cwd,
+  so `/tmp/.git` was made too, and it broke a `claude-notify` test in another landing. The cwd was
+  `/tmp/aihub-codex/scratch2`. Run the example with `--config sandbox_workspace_write.exclude_slash_tmp=true` (not
+  tried yet) and a directory outside `/tmp`. For stage 2: an interrupt in a folder that isn't a git repo can leave an
+  empty `.git` there.
 - Reasoning items, questions, permission requests and MCP calls weren't seen; their conversion follows the schema
   (`codex app-server generate-ts --experimental --out <dir>`; a copy is in `/tmp/aihub-codex/ts`).
 
