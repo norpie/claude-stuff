@@ -1055,32 +1055,42 @@ fn call_item(
                 row.agent_id.clone(),
             )
         }
-        _ => Item::Tool {
-            id: id.to_string(),
-            at_ms: row.at_ms,
-            name: tool_name(name),
-            target: if name == "SendMessage" {
-                send_message_target(input, cx).unwrap_or_else(|| target(name, input, cx.cwd))
-            } else {
-                target(name, input, cx.cwd)
-            },
-            input: if name == "SendMessage"
-                && let Some(message) = str_field(input, "message")
-            {
-                message
-            } else {
-                input_text(name, input)
-            },
-            output: result.map(|(text, _, _)| text.to_string()),
-            state,
-            truncated: result.is_some_and(|(_, _, t)| t),
-            images: if name == "SendUserFile" {
-                sent_image_labels(input)
-            } else {
-                let file = str_field(input, "file_path");
-                result_image_labels(result_images, file.as_deref())
-            },
-        },
+        _ => {
+            let sent = result
+                .filter(|_| name == "SendMessage")
+                .and_then(|(text, _, _)| send_message_result(text));
+            let (output, state) = match sent {
+                Some((message, true)) => (Some(message), state),
+                Some((message, false)) => (Some(message), ToolState::Failed),
+                None => (result.map(|(text, _, _)| text.to_string()), state),
+            };
+            Item::Tool {
+                id: id.to_string(),
+                at_ms: row.at_ms,
+                name: tool_name(name),
+                target: if name == "SendMessage" {
+                    send_message_target(input, cx).unwrap_or_else(|| target(name, input, cx.cwd))
+                } else {
+                    target(name, input, cx.cwd)
+                },
+                input: if name == "SendMessage"
+                    && let Some(message) = str_field(input, "message")
+                {
+                    message
+                } else {
+                    input_text(name, input)
+                },
+                output,
+                state,
+                truncated: result.is_some_and(|(_, _, t)| t),
+                images: if name == "SendUserFile" {
+                    sent_image_labels(input)
+                } else {
+                    let file = str_field(input, "file_path");
+                    result_image_labels(result_images, file.as_deref())
+                },
+            }
+        }
     }
 }
 
@@ -1294,6 +1304,13 @@ fn send_message_target(input: &Value, cx: &Context<'_>) -> Option<String> {
         None => format!("→ {who}"),
     };
     Some(first_line(&line, TARGET_CHARS))
+}
+
+/// The `message` of a `SendMessage` result's JSON, and whether the send worked.
+fn send_message_result(text: &str) -> Option<(String, bool)> {
+    let result: Value = serde_json::from_str(text).ok()?;
+    let sent = !matches!(result.get("success"), Some(Value::Bool(false)));
+    Some((str_field(&result, "message")?, sent))
 }
 
 fn str_field(value: &Value, key: &str) -> Option<String> {
@@ -2446,5 +2463,55 @@ mod tests {
         let (by_name, input) = send_message_tool(&f, json!({"to": "builder", "message": "m"}));
         assert_eq!(by_name, "→ worker · Build");
         assert_eq!(input, "m");
+    }
+
+    fn send_message_output(result_text: &str) -> (Option<String>, ToolState) {
+        let c = conversation(vec![
+            row(
+                "a",
+                Role::Assistant,
+                vec![call(
+                    "t1",
+                    "SendMessage",
+                    json!({"to": "p", "message": "m"}),
+                )],
+            ),
+            row("r", Role::User, vec![result("t1", result_text, false)]),
+        ]);
+        match items(&c, None, &Fixture::new().cx()).remove(0) {
+            Item::Tool { output, state, .. } => (output, state),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_send_message_result_shows_its_message() {
+        let shapes = [
+            json!({"success": true, "message": "Sent.", "resumedAgentId": "a1", "pin": {}}),
+            json!({"success": true, "message": "Sent.", "pin": {}}),
+            json!({"success": true, "message": "Sent."}),
+            json!({"success": true, "message": "Sent.", "msg_id": "m1"}),
+        ];
+        for shape in shapes {
+            assert_eq!(
+                send_message_output(&shape.to_string()),
+                (Some("Sent.".into()), ToolState::Ok)
+            );
+        }
+        let failed = json!({"success": false, "message": "No such agent."});
+        assert_eq!(
+            send_message_output(&failed.to_string()),
+            (Some("No such agent.".into()), ToolState::Failed)
+        );
+    }
+
+    #[test]
+    fn a_send_message_result_without_a_message_stays_as_it_is() {
+        for text in ["no such tool", r#"{"success":false}"#, r#"["message"]"#] {
+            assert_eq!(
+                send_message_output(text),
+                (Some(text.into()), ToolState::Ok)
+            );
+        }
     }
 }
