@@ -10,7 +10,7 @@ little-coder adapter there; tell the lead before the protocol move lands so that
 
 ## Where it stands
 
-Not started (04:42).
+Started 04:39. Step 1 (the protocol crate) in progress; steps 2 on are being specified.
 
 ## What has to exist
 
@@ -44,5 +44,14 @@ command running.
 Write your Steps before code; coders build them. `workflow-land --check` before reporting.
 
 ## Steps
+
+1. **The protocol crate.** Files: `crates/hub-protocol/` (new: `Cargo.toml`, `src/lib.rs`), `crates/claude-hub/` (`Cargo.toml`,
+   `src/lib.rs`, `src/protocol.rs` gone), `crates/agent-codex/` (its `Cargo.toml` and `use` lines), `Cargo.lock`,
+   `nix/claude-hub.nix` and `nix/claude-tui.nix` (their source lists name each path dependency), `docs/code.md`.
+   - `git mv crates/claude-hub/src/protocol.rs crates/hub-protocol/src/lib.rs`, unchanged; it needs `serde` and `serde_json` only.
+   - `claude-hub` has `pub use hub_protocol as protocol;`, so `claude_hub::protocol::…` and `crate::protocol::…` stay.
+   - `agent-codex` depends on `hub-protocol` instead of `claude-hub`.
+   Check: `workflow-land --check` (lint, all tests, the flake checks, which build both nix packages).
+   Built by the worker: a move and a few manifest lines.
 
 ## Findings
