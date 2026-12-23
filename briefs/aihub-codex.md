@@ -7,7 +7,8 @@ the `commands` worker is changing it; read it only.
 
 ## Where it stands
 
-Not started (03:40).
+03:40: Codex's `app-server` recorded in two short real sessions (Findings); fixtures committed; the Steps below
+are written, nothing is built yet.
 
 ## What has to exist
 
@@ -31,3 +32,160 @@ A real Codex session spends the user's OpenAI plan: keep runs short and few, and
 Write your Steps before code; coders build them.
 
 ## Findings
+
+Real sessions so far: **2** (both `gpt-6-luna`, effort `low`, 7 turns and 1 compaction in all; the first used
+107k tokens, nearly all cached, and both limit windows still read 0% after it). They are one thread,
+`01a2a089-d249-7fd1-93ea-3ca30782add4`, in `/tmp/aihub-codex/scratch`. The probes and raw recordings are in
+`/tmp/aihub-codex/` (`probe.py`, `probe2.py`, `rec/`), the fixtures made from them in
+`crates/agent-codex/tests/fixtures/` (`session.jsonl`, `agents.jsonl`: lines `{"dir":"in|out","msg":…}`, account
+data and noise removed). `~/.codex/config.toml` was unchanged by either run. The user's `rea` MCP server was
+switched off for them with `-c mcp_servers.rea.enabled=false`.
+
+What Codex did (0.174.0, stdio, one JSON object per line, no `"jsonrpc"` field):
+
+- **Handshake**: `initialize` with `capabilities.experimentalApi`, then the notification `initialized`. Closing
+  stdin ends the server with exit 0.
+- **A turn**: `turn/start` answers at once with the turn's id; then `turn/started`, `item/started` and
+  `item/completed` per item, `thread/tokenUsage/updated` after each response, `turn/completed` with `status`
+  `completed`, `interrupted` or `failed`.
+- **A prompt during a turn**: `turn/start` itself steers a running turn and answers with the running turn's id.
+  `turn/steer` needs the turn's id and fails with `no active turn to steer` (-32600) when it has just ended, so
+  the adapter uses `turn/start` for both and has no race.
+- **Interrupt**: `turn/interrupt` answers once the turn is stopped; with none running it fails with `no active
+  turn to interrupt`. A command waiting for approval at that moment ends `declined`.
+- **Items**: the ids are the same live and in history, so a row can be named after its item. A tool call is one
+  item that starts and completes, where the hub has two rows (`tool_use`, `tool_result`). Commands arrive wrapped
+  in `<shell> -lc '<command>'`. An added file's `diff` is its whole content; an updated file's is unified hunks.
+- **Approvals** (`item/commandExecution/requestApproval`, `item/fileChange/requestApproval`) carry `itemId` but,
+  for a file change, not the change: that is in the `item/started` just before. `availableDecisions` listed
+  `accept`, a rule amendment and `cancel`; `decline` wasn't listed and worked. `serverRequest/resolved` follows
+  every answer.
+- **Subagents**: no `thread/started` for them. The parent gets a `subAgentActivity` item (`started`, later
+  `completed`, with `agentThreadId` and `agentPath` `/root/run_ls`), and the child thread's events and approval
+  requests come on the same connection under its own thread id. The child's prompt isn't shown.
+- **Model**: an unknown model is accepted by `turn/start` and fails the turn with `modelNotFound`. The setting is
+  documented as holding for later turns too, so the adapter checks names against `model/list` first.
+- **Compaction** is a turn of its own with one `contextCompaction` item; the usage after it has the new size in
+  `last.totalTokens`.
+- **Resume** works in the same process and in a new one, and keeps model and effort. An unknown id fails with
+  `no rollout found for thread id …`.
+- **Usage**: `account/rateLimits/read` gives percent used and reset time for a 5-hour and a weekly window. For
+  spend there are tokens per thread and percent per account, nothing that ties the two.
+- Reasoning items, questions, permission requests and MCP calls weren't seen; their conversion follows the schema
+  (`codex app-server generate-ts --experimental --out <dir>`; a copy is in `/tmp/aihub-codex/ts`).
+
+## Steps
+
+The crate is `crates/agent-codex` (library `agent_codex`), with `edition.workspace` and `[lints] workspace`. It
+depends on `claude-hub` with `default-features = false`, for `protocol`. All paths below are in the crate unless
+they name the root.
+
+1. **Wire types and conversion.** Files: `Cargo.toml`, `src/lib.rs`, `src/wire.rs`, `src/convert.rs`,
+   `tests/convert.rs`, the root `Cargo.lock`. No process, no async.
+   - `wire.rs`: serde types for the parts read (camelCase, `default` on every field that may be missing, unknown
+     fields ignored): `Thread`, `Turn`, `TurnError`, `Item` (the flat object: `id`, `startedAtMs`,
+     `completedAtMs` and a kind by `type`, with an `Unknown` fallback that keeps the type's name), `TokenUsage`,
+     `RateLimits`, `Model`, and the params of the notifications used below.
+   - Row ids: `<turn id>/<item id>` for a message or a call, `<turn id>/<item id>/result` for its result,
+     `<turn id>/end` for the notice of an interrupted or failed turn. History and live give the same ids.
+   - `item_rows(item, turn_id, agent_id, phase, door) -> Vec<Row>`, `phase` being `Started`, `Completed` or
+     `Whole` (history: call and result together). Messages and reasoning give a row only at `Completed`/`Whole`; a
+     call gives its `tool_use` row (assistant) at `Started` and its `tool_result` row (user) at `Completed`.
+     `at_ms`: the item's start for a message or call, its completion for a result.
+
+     | Item | Row |
+     | --- | --- |
+     | `userMessage` | user, `Text`: the text parts joined by newlines, then a line `[Image: <path>]` per `localImage`, `[Image]` for other images |
+     | `agentMessage`, `plan` | assistant, `Text` |
+     | `reasoning` | assistant, `Thinking` with the summary parts joined by a blank line, `None` when empty |
+     | `commandExecution` | `Bash` `{command}`, unwrapped. Result: the output, after a line `Exit code N` when N isn't 0; `Declined` for a declined one; `is_error` for `failed`, `declined` or a non-zero code |
+     | `fileChange` | a `tool_use` block per change, in one row, ids `<item id>`, then `<item id>#1`…: `add` is `Write` `{file_path, content}`; `update` is `Edit` `{file_path, old_string, new_string}` from the hunks' removed and added lines (no context lines, hunks joined by newlines), with `move_path` when set; `delete` is `Delete` `{file_path}`. A result block per call, all in one row: empty text, or `Declined`/`Failed` with `is_error` |
+     | `mcpToolCall` | `mcp__<server>__<tool>` with `arguments`. Result: the text parts of `result.content`, images as `ResultImage` (media type, decoded size), or the error's message with `is_error` |
+     | `dynamicToolCall` | `<namespace>__<tool>` or `<tool>` with `arguments`. Result: `contentItems`' text; `is_error` when `success` is false |
+     | `webSearch` | `WebSearch` `{query}`, an empty result |
+     | `imageView` | `Read` `{file_path}`, an empty result |
+     | `subAgentActivity` `started` | `Agent` `{description, subagent_type: "default", run_in_background: true}`, the description being the last part of `agentPath`; the result `Async agent launched`. Other kinds: no row |
+     | `collabAgentToolCall` | the tool's name with `{prompt, agents}` where present; an empty result, `is_error` when failed |
+     | `contextCompaction` | user, `Text`: `This session is being continued from a previous conversation` (the clients show it as "Compacted") |
+     | `hookPrompt` | nothing |
+     | anything else | assistant, `Other {kind}`, at `Completed`/`Whole` |
+
+   - Texts are cut at 8000 UTF-16 units (`truncated` set) and strings in inputs at 2000, as the hub's
+     `history.rs` does.
+   - `unwrap_shell(command)`: the script of `<path>/<sh|bash|zsh|fish> -lc <one shell-quoted word>` (or `-c`),
+     else the command as it is. It handles single quotes, double quotes, backslashes and `'\''`.
+   - `turn_end_rows(turn, agent_id, door)`: for `interrupted` a user row `[Request interrupted by user]`; for
+     `failed` a user row `<local-command-stderr>message</local-command-stderr>`. The clients show both as notices.
+   - `agent_info(item, parent)`: an `AgentInfo` from `subAgentActivity`: the id is the child's thread, `agent_type`
+     `default`, name and description as above, the model, and the status: `started` and `interacted` give
+     `running`, `completed` gives `completed`, `interrupted` gives `killed`.
+   - `context(usage) -> ContextInfo` from `last.totalTokens` and `modelContextWindow`.
+   - `turn_reason(status)`: `completed`, `aborted` (the hub sends no turn notice for that word) or `failed`.
+   - `tests/convert.rs` runs both fixtures' items through it. In full (ids, roles, blocks, order): the first turn
+     of `session.jsonl`; the `Edit`, the agent and the refused command of `agents.jsonl`; the interrupted, failed
+     and compaction turns. `thread/turns/list`'s reply in `session.jsonl`, converted as `Whole` in time order,
+     gives the same rows as the live items (door and `at_ms` aside; compare as sets, since a call's result can come
+     after a later item live). Unit cases for each kind the fixtures lack, `unwrap_shell`, and the cuts.
+
+   Check: `workflow-lock --build nix develop -c cargo nextest run -p agent-codex`, then the lint.
+
+2. **The connection and the session.** Files: `Cargo.toml`, `src/lib.rs`, `src/rpc.rs`, `src/server.rs`,
+   `src/session.rs`, `tests/session.rs`, the root `Cargo.lock`. Tokio.
+   - `rpc.rs`: a client over any `AsyncRead`/`AsyncWrite`: numbered calls, one writer, and one reader task that
+     hands replies to their callers and everything else to a handler, in arrival order. A closed stream fails every
+     pending call. A line that isn't JSON is skipped with a `tracing` warning. Errors keep the server's code and
+     message.
+   - `server.rs`: `AppServer`, cheap to clone.
+     - `spawn(&ServerConfig { program, args })`, by default `codex` and `["app-server"]`, with `kill_on_drop` and
+       stderr to `tracing`; `connect(reader, writer)` for tests. Both do the handshake, as client `agent-codex`.
+     - `start(StartOptions { cwd, model, effort, approvals, sandbox })` and `resume(thread_id, StartOptions)` give
+       `(Session, mpsc::UnboundedReceiver<Event>)`. An option left `None` isn't sent, so the user's config holds.
+       The effort goes in `config.model_reasoning_effort`. Resume sends `excludeTurns: true`. The reader task
+       registers the thread's route as it handles the reply, before the next line, so no event is lost.
+     - `models()` (all pages), `limits()`, `threads(cwd, limit)` (id, title: `name`, else `preview`; cwd, model,
+       times), `history(thread_id, before: Option<&str>, limit) -> Page { rows, start }`, and `shutdown()`, which
+       closes stdin and waits 5 s for the exit, then kills.
+     - `history` reads `thread/turns/list` with `itemsView: "full"`, newest first, 20 turns a page. Rows come back
+       oldest first with door `history`. `before` names a row; its turn is the part before the first `/`. The
+       cursor of the page each turn was seen in is kept, so the next page starts there; a turn not kept is looked
+       for from the newest page. An unknown row is `HistoryError::UnknownRow`.
+     - Routing is by `threadId`. A `subAgentActivity` item adds a route for `agentThreadId` to the same session,
+       with that thread as the rows' `agent_id`. Notifications for a thread with no route are dropped; a server
+       request for one, or of a kind not handled, gets the error -32601.
+   - `session.rs`: `Session` (clone), with `thread_id()`; `prompt(text, images: &[PathBuf]) -> Prompted { turn_id,
+     steered }` (`turn/start`; `steered` when the id is the running turn's); `interrupt() -> bool` (false when
+     nothing ran); `set_model` and `set_effort` (`thread/settings/update` after checking `model/list`; an unknown
+     name is an error that lists the known ones); `compact()`; `rename()`; `answer(request_id, Answer)`; `close()`
+     (`thread/unsubscribe`).
+   - `Event`: `Hub(ModEvent)` (rows, agents, turns, agent reports), `Context { agent_id, context }`,
+     `Settings { model, effort }`, `Name(Option<String>)`, `Approval(Approval)`, `Question { id, agent_id,
+     questions }`, `RequestClosed { id }` (settled without our answer), `Limits(Limits)`, `Closed { reason }` (the
+     server went away). A finished subagent gives an `AgentReport` as well as its `Agent`.
+   - `Approval { id, agent_id, item_id, reason, what, decisions }`. `what` is `Command { command, cwd }`,
+     `FileChange { changes }` (from the item that started) or `Permissions { permissions }`. `decisions` are of
+     `Accept`, `AcceptForSession`, `Decline` and `Cancel` (decline and stop the turn), the session one only when
+     offered, or for a file change or permissions. Accepted permissions are granted as asked, for the turn or the
+     session; declined ones get `{}`. `item/tool/requestUserInput` becomes `Question` with the hub's `Question`
+     type and is answered with the hub's `Answers`, keyed back to Codex's question ids.
+     `mcpServer/elicitation/request` is answered with `decline`.
+   - `tests/session.rs`: a fake server on `tokio::io::duplex` that plays fixture lines: start, prompt, an approval
+     accepted and one declined, a steer, an interrupt with and without a turn, an approval closed by the server, a
+     subagent's rows and approval, an unknown model refused with no settings call sent, history over three pages
+     using the kept cursor, an unknown row, an unknown request answered -32601, the stream closing mid-call.
+
+   Check: as step 1.
+
+3. **A real session.** Files: `Cargo.toml`, `examples/session.rs`, the root `Cargo.lock`. `session <dir>
+   [--model M]` starts in the directory with approvals `untrusted`, prompts a command that needs approval and
+   accepts it, steers a running turn, interrupts one, sets the effort, compacts, pages the history two rows at a
+   time and compares it with the live rows, reads the limits, shuts down, resumes in a new process and prompts once
+   more. It prints each event as a line and exits non-zero when a stage doesn't give what it should. The coder
+   builds it and does **not** run it. Check: it compiles, the lint. The worker then runs it once in a scratch
+   directory on `gpt-6-luna`.
+
+4. **Notes** (the worker): the trait on paper (below), `docs/code.md`, the log line in `plans/aihub.md`.
+
+5. **little-coder**, if time is left, after a spec of its own here.
+
+Who builds: a `coder` builds 1, 2 and the example of 3, since each is a settled spec. The real run and 4 stay
+with the worker, being runs and judgment.
