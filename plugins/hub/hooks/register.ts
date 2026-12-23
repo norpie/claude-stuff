@@ -7,7 +7,7 @@ import type { Running, Task, Windows } from '../types'
 
 type Any = any
 
-const MOD_VERSION = '0.17.0'
+const MOD_VERSION = '0.18.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -203,14 +203,35 @@ function commandRecordBlocks(role: unknown, content: Any[]): Any[] | undefined {
   return line ? [{ type: 'text', ...cut(line, TEXT_MAX) }] : undefined
 }
 
-// A plugin's prompt folded into the running turn (`wait: false`) comes only as a `queued_command`
-// attachment, its text inside the reminder's wording (2.1.337). A typed one also comes as rows through the
-// `queue` door, so it is left out here.
+// A text queued during a turn and folded into it (a typed or plugin prompt, a task's notice, another
+// agent's message) is delivered as a `queued_command` attachment, inside the reminder's wording (2.1.337).
+// Its uuid is the transcript line's, which the `queue` rows' aren't.
 function foldedPromptText(e: Any): string | undefined {
   const m = e.message
-  if (m.name !== 'queued_command' || e.origin?.kind !== 'plugin' || !Array.isArray(m.content)) return undefined
-  const text = String(m.content[0]?.text ?? '')
-  return /while you were working:\n([\s\S]*?)\n\nThis is how Claude Code surfaces/.exec(text)?.[1]
+  if (e.agentId || m.name !== 'queued_command' || !Array.isArray(m.content)) return undefined
+  const text = String(m.content.find((b: Any) => b?.type === 'text')?.text ?? '')
+  return (
+    /The user sent a new message while you were working:\n([\s\S]*?)\n\nThis is how Claude Code surfaces/.exec(text)?.[1] ??
+    /<task-notification>[\s\S]*<\/task-notification>/.exec(text)?.[0] ??
+    /<(agent-message|cross-session-message)\b[^>]*>[\s\S]*<\/\1>/.exec(text)?.[0]
+  )
+}
+
+// A queued text folded into its turn leaves the queue with a second `queue` row that nothing tells apart
+// from the first. The same text queued again while one waits is dropped too: it shows when it is delivered.
+function repeatsQueued(e: Any): boolean {
+  const folded = foldedPromptText(e)
+  if (folded !== undefined) {
+    S.queuedTexts.set(folded, 'folded')
+    return false
+  }
+  if (e.door !== 'queue') return false
+  const content = e.message?.content
+  const text = typeof content === 'string' ? content : resultText(content)
+  const state = S.queuedTexts.get(text)
+  if (state === undefined) S.queuedTexts.set(text, 'waiting')
+  if (state === 'folded') S.queuedTexts.delete(text)
+  return state !== undefined
 }
 
 function convertAppended(e: Any): Any | undefined {
@@ -478,6 +499,8 @@ const S = {
   clearedAgents: new Set<string>(),
   // Agents with an open turn.
   agentTurns: new Set<string>(),
+  // Texts queued or folded since the main loop's last turn.start.
+  queuedTexts: new Map<string, 'waiting' | 'folded'>(),
   // Prompts submitted for the hub whose turn hasn't started yet.
   waiting: [] as { commandId: string; text: string }[],
   commandsTaken: new Set<string>(),
@@ -1494,7 +1517,7 @@ export const register: Register = on => {
       noteBackgroundTasks(e as Any)
       noteTaskEnds($, e as Any)
       const row = convertAppended(e as Any)
-      if (row) enqueue($, row)
+      if (row && !repeatsQueued(e as Any)) enqueue($, row)
     })
     return next(e)
   })
@@ -1507,6 +1530,7 @@ export const register: Register = on => {
       if (ev.agentId !== undefined) S.agentTurns.add(ev.agentId)
       if (ev.agentId === undefined) {
         S.bashTasks.clear()
+        S.queuedTexts.clear()
         S.mainTurn = ev.turnId
         $.clock.after(0, () => void cronSweep($))
         if (S.waiting.length > 0) promptStarted($, String(ev.text ?? ''))
