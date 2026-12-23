@@ -276,7 +276,7 @@ pub(super) async fn run(sh: Arc<Shared>, usage_dir: Option<PathBuf>, every: Dura
         tick.tick().await;
         let wanted = sh.state().spend_targets();
         let targets: Vec<Target> = {
-            let known = sh.transcripts();
+            let known = sh.claude.transcripts();
             wanted
                 .into_iter()
                 .map(|(session_id, live, agents)| Target {
@@ -290,7 +290,7 @@ pub(super) async fn run(sh: Arc<Shared>, usage_dir: Option<PathBuf>, every: Dura
         let worker = sh.clone();
         let dir = usage_dir.clone();
         let (back, figures) = tokio::task::spawn_blocking(move || {
-            let figures = spender.tick(Some(&dir), worker.projects_dir.as_deref(), &targets);
+            let figures = spender.tick(Some(&dir), worker.claude.projects_dir(), &targets);
             (spender, figures)
         })
         .await

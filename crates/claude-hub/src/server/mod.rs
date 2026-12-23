@@ -19,12 +19,14 @@ use serde::de::DeserializeOwned;
 use tokio::net::{TcpListener, UnixListener, UnixStream};
 use tokio::sync::{Notify, broadcast, watch};
 
+use self::backend::claude::{self, Claude};
 use self::devices::Devices;
 use self::tls::HubKeys;
 use tokio::task::JoinHandle;
 
 pub mod addresses;
 mod admin;
+mod backend;
 mod clients;
 pub mod config;
 pub mod ctl;
@@ -47,16 +49,14 @@ use self::locks::LocksConfig;
 use self::queue::{Post, Queue};
 use self::start::{StartConfig, Starts};
 use self::usage::UsageConfig;
-use crate::history::{self, Anchors};
 use crate::pairing::Fingerprint;
 use crate::protocol::{
-    Action, AskReply, AskRequest, AskStatus, Block, CommandInfo, CommandStatus, Event, EventBatch,
-    Hello, HubInfo, LocksInfo, ModEvent, ModReply, NotifyReply, NotifyRequest, QuestionReply,
+    Action, AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello,
+    HubInfo, LocksInfo, ModEvent, ModReply, NotifyReply, NotifyRequest, QuestionReply,
     QuestionRequest, QueueItem, QueueKind, QueueProject, ReviewAction, ReviewReply, ReviewRequest,
-    Role, ServerMsg, StartInfo, UsageInfo,
+    ServerMsg, StartInfo, UsageInfo,
 };
 use crate::state::{Numbered, State};
-use crate::title::TitleReader;
 
 const BROADCAST_CAPACITY: usize = 256;
 const SWEEP_EVERY: Duration = Duration::from_secs(5);
@@ -147,7 +147,7 @@ fn short(id: &str) -> &str {
 struct Shared {
     state: Mutex<State>,
     tx: broadcast::Sender<Numbered>,
-    titles: Mutex<HashMap<String, TitleReader>>,
+    claude: Claude,
     poll_hold: Duration,
     hub: HubInfo,
     fingerprint: Fingerprint,
@@ -170,15 +170,8 @@ struct Shared {
     commands_tx: broadcast::Sender<CommandInfo>,
     /// Woken whenever a command is waiting for a mod, so held polls look again.
     commands_ready: Notify,
-    /// Each session's transcript file, from its hellos or found under `projects_dir`.
-    transcripts: Mutex<HashMap<String, PathBuf>>,
-    /// Where Claude Code keeps transcripts, one folder per project.
-    projects_dir: Option<PathBuf>,
     /// Where prompts' images are written.
     images_dir: PathBuf,
-    anchors: Mutex<Anchors>,
-    /// Past sessions read from `projects_dir`.
-    projects: Mutex<projects::Cache>,
     start: StartConfig,
     starts: Mutex<Starts>,
     /// Start changes, to every client; outside the numbered events.
@@ -230,24 +223,6 @@ impl Shared {
         self.connected
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn titles(&self) -> MutexGuard<'_, HashMap<String, TitleReader>> {
-        self.titles.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn transcripts(&self) -> MutexGuard<'_, HashMap<String, PathBuf>> {
-        self.transcripts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn anchors(&self) -> MutexGuard<'_, Anchors> {
-        self.anchors.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn projects(&self) -> MutexGuard<'_, projects::Cache> {
-        self.projects.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn starts(&self) -> MutexGuard<'_, Starts> {
@@ -329,7 +304,7 @@ impl Shared {
             match &event.1 {
                 Event::SessionRemoved { session_id } => {
                     eprintln!("session {} removed", short(session_id));
-                    self.titles().remove(session_id);
+                    self.claude.forget_title(session_id);
                 }
                 Event::QuestionOpened(q) => eprintln!(
                     "question {} opened in {}",
@@ -482,7 +457,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     let shared = Arc::new(Shared {
         state: Mutex::new(state),
         tx: broadcast::channel(BROADCAST_CAPACITY).0,
-        titles: Mutex::new(HashMap::new()),
+        claude: Claude::new(projects_dir),
         poll_hold: config.poll_hold,
         hub,
         fingerprint: keys.fingerprint,
@@ -499,11 +474,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         answered: Notify::new(),
         commands_tx: broadcast::channel(BROADCAST_CAPACITY).0,
         commands_ready: Notify::new(),
-        transcripts: Mutex::new(HashMap::new()),
-        projects_dir,
         images_dir,
-        anchors: Mutex::new(Anchors::default()),
-        projects: Mutex::new(projects::Cache::default()),
         start,
         starts: Mutex::new(Starts::default()),
         starts_tx: broadcast::channel(BROADCAST_CAPACITY).0,
@@ -615,11 +586,7 @@ async fn mod_hello(
     let id = hello.session_id.clone();
     let pane = hello.tmux_pane.clone();
     if let Some(path) = &hello.transcript_path {
-        sh.transcripts().insert(id.clone(), PathBuf::from(path));
-        let mut titles = sh.titles();
-        if titles.get(&id).is_none_or(|r| r.path() != Path::new(path)) {
-            titles.insert(id.clone(), TitleReader::new(path));
-        }
+        sh.claude.transcript(&id, path);
     }
     let mut state = sh.state();
     let out = state.hello(hello, now_ms());
@@ -642,45 +609,16 @@ async fn mod_hello(
     Ok(reply(true))
 }
 
-/// A row the mod read back when it loaded and that came without blocks: the API it reads leaves
-/// thinking out, and with it the summaries.
-fn is_bare(event: &ModEvent) -> bool {
-    matches!(event, ModEvent::Row(r)
-        if r.door == "backfill" && r.role == Role::Assistant && r.blocks.is_empty())
-}
-
-/// Gives bare rows their blocks from the transcript. Those it can't find stay as they are.
-fn fill_bare_rows(sh: &Shared, batch: &mut EventBatch) {
-    let mut pages: HashMap<Option<String>, HashMap<String, Vec<Block>>> = HashMap::new();
-    for event in batch.events.iter_mut().filter(|e| is_bare(e)) {
-        let ModEvent::Row(row) = event else { continue };
-        let page = pages.entry(row.agent_id.clone()).or_insert_with(|| {
-            let agent = row.agent_id.as_deref();
-            clients::conversation_file(sh, &batch.session_id, agent)
-                .ok()
-                .and_then(|path| {
-                    let limit = history::DEFAULT_LIMIT;
-                    sh.anchors().page(&path, agent, None, limit).ok()
-                })
-                .map(|page| page.rows.into_iter().map(|r| (r.uuid, r.blocks)).collect())
-                .unwrap_or_default()
-        });
-        if let Some(blocks) = page.remove(&row.uuid) {
-            row.blocks = blocks;
-        }
-    }
-}
-
 async fn mod_events(
     AxumState(sh): AxumState<Arc<Shared>>,
     body: Bytes,
 ) -> Result<Json<ModReply>, ApiError> {
     let mut batch: EventBatch = parse(&body)?;
     let id = batch.session_id.clone();
-    if batch.events.iter().any(is_bare) {
+    if batch.events.iter().any(claude::is_bare) {
         let worker = sh.clone();
         batch = tokio::task::spawn_blocking(move || {
-            fill_bare_rows(&worker, &mut batch);
+            worker.claude.fill_bare_rows(&mut batch);
             batch
         })
         .await
@@ -695,7 +633,7 @@ async fn mod_events(
         Ok(out) => {
             if let Some(reason) = ended {
                 eprintln!("end {} ({})", short(&id), reason.as_deref().unwrap_or("-"));
-                sh.titles().remove(&id);
+                sh.claude.forget_title(&id);
             }
             sh.publish(out);
             sh.publish_commands(&mut state);
@@ -1101,18 +1039,9 @@ async fn titles_loop(sh: Arc<Shared>) {
     loop {
         tick.tick().await;
         let worker = sh.clone();
-        let found = tokio::task::spawn_blocking(move || {
-            let mut titles = worker.titles();
-            titles
-                .iter_mut()
-                .filter_map(|(id, reader)| {
-                    let title = reader.poll().ok().flatten()?.to_string();
-                    Some((id.clone(), title))
-                })
-                .collect::<Vec<_>>()
-        })
-        .await
-        .unwrap_or_default();
+        let found = tokio::task::spawn_blocking(move || worker.claude.poll_titles())
+            .await
+            .unwrap_or_default();
         let mut state = sh.state();
         for (id, title) in found {
             if let Some(out) = state.set_name(&id, Some(title)) {

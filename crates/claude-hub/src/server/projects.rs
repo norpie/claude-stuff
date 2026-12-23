@@ -224,13 +224,6 @@ fn board(sh: &Shared) -> Vec<(String, String)> {
         .collect()
 }
 
-fn found(sh: &Shared) -> Vec<Found> {
-    match &sh.projects_dir {
-        Some(dir) => sh.projects().scan(dir),
-        None => Vec::new(),
-    }
-}
-
 /// Answers `ClientMsg::Projects`; reads the disk.
 pub(super) fn list(sh: &Shared) -> ProjectList {
     let cfg = &sh.start;
@@ -249,7 +242,7 @@ pub(super) fn list(sh: &Shared) -> ProjectList {
             .clone()
     };
     let mut groups: HashMap<Place, KnownProject> = HashMap::new();
-    for f in found(sh) {
+    for f in sh.claude.found() {
         let Some(at) = place_of(&f.cwd) else { continue };
         let entry = groups.entry(at.clone()).or_insert_with(|| {
             let name =
@@ -305,7 +298,7 @@ pub(super) fn sessions(sh: &Shared, root: String, path: String) -> ProjectSessio
     };
     let live: HashSet<String> = board(sh).into_iter().map(|(id, _)| id).collect();
     let mut canonical: HashMap<String, bool> = HashMap::new();
-    let mut here = found(sh);
+    let mut here = sh.claude.found();
     here.retain(|f| {
         *canonical
             .entry(f.cwd.clone())
@@ -332,21 +325,7 @@ pub(super) fn sessions(sh: &Shared, root: String, path: String) -> ProjectSessio
 /// A resume start's check, on a blocking thread: `id` has a transcript whose `cwd` is `folder`
 /// (`bad_resume`) and isn't on the board (`live`).
 pub(super) fn check_resume(sh: &Shared, folder: &Path, id: &str) -> Result<(), &'static str> {
-    if !history::is_plain_id(id) {
-        return Err("bad_resume");
-    }
-    let known = sh.transcripts().get(id).cloned().filter(|p| p.is_file());
-    let path = known
-        .or_else(|| {
-            sh.projects_dir
-                .as_deref()
-                .and_then(|dir| history::find_transcript(dir, id))
-        })
-        .ok_or("bad_resume")?;
-    let cwd = read_cwd(&path).ok_or("bad_resume")?;
-    if Path::new(&cwd).canonicalize().ok().as_deref() != Some(folder) {
-        return Err("bad_resume");
-    }
+    sh.claude.check_resume(folder, id)?;
     if board(sh).iter().any(|(live, _)| live == id) {
         return Err("live");
     }

@@ -3,7 +3,7 @@
 //! nothing within `Config::first_message_timeout`.
 
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 use super::devices::Refusal;
 use super::git::{self, GitError};
 use super::{Shared, images, now_ms, projects, queue_files, short, start};
-use crate::history::{self, HistoryError, Page};
+use crate::history::{self, Page};
 use crate::protocol::{
     Action, ClientMsg, CommandInfo, CommandStatus, GitCommitInfo, GitDiffRef, GitDiffText,
     GitLogPage, GitStatusInfo, HistoryPage, ImageData, QueueAnswer, QueueKind, QueueList,
@@ -505,7 +505,9 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
         Ok(ClientMsg::ToolImage(tool)) => {
             later.blocking(sh, move |sh| {
                 let began = std::time::Instant::now();
-                let found = conversation_file(sh, &tool.session_id, tool.agent_id.as_deref())
+                let found = sh
+                    .claude
+                    .conversation_file(&tool.session_id, tool.agent_id.as_deref())
                     .and_then(|path| {
                         history::tool_image(&path, &tool.tool_use_id, tool.index as usize)
                     });
@@ -789,7 +791,8 @@ async fn history_page(
     let (sid, aid, bef) = (session_id.clone(), agent_id.clone(), before.clone());
     let began = std::time::Instant::now();
     let read = tokio::task::spawn_blocking(move || {
-        read_history(&sh, &sid, aid.as_deref(), bef.as_deref(), limit)
+        sh.claude
+            .read_history(&sid, aid.as_deref(), bef.as_deref(), limit)
     })
     .await
     .unwrap_or(Err("read_failed"));
@@ -979,61 +982,6 @@ fn git_diff(sh: &Shared, req: GitDiffRef) -> ServerMsg {
         binary: false,
         reason: Some(reason.to_string()),
     }))
-}
-
-/// Runs on a blocking thread: finds the conversation's file and reads the page from it.
-fn read_history(
-    sh: &Shared,
-    session_id: &str,
-    agent_id: Option<&str>,
-    before: Option<&str>,
-    limit: usize,
-) -> Result<Page, &'static str> {
-    let path = conversation_file(sh, session_id, agent_id)?;
-    sh.anchors()
-        .page(&path, agent_id, before, limit)
-        .map_err(|e| match e {
-            HistoryError::UnknownRow => "unknown_row",
-            HistoryError::Io(err) => {
-                eprintln!("can't read {}: {err}", path.display());
-                "read_failed"
-            }
-        })
-}
-
-/// Runs on a blocking thread: the transcript file of a session, or of one of its agents.
-pub(super) fn conversation_file(
-    sh: &Shared,
-    session_id: &str,
-    agent_id: Option<&str>,
-) -> Result<PathBuf, &'static str> {
-    if !history::is_plain_id(session_id) || agent_id.is_some_and(|a| !history::is_plain_id(a)) {
-        return Err("bad_request");
-    }
-    let known = sh
-        .transcripts()
-        .get(session_id)
-        .cloned()
-        .filter(|p| p.is_file());
-    let main = match known {
-        Some(path) => path,
-        None => {
-            let found = sh
-                .projects_dir
-                .as_deref()
-                .and_then(|dir| history::find_transcript(dir, session_id))
-                .ok_or("unknown_session")?;
-            sh.transcripts()
-                .insert(session_id.to_string(), found.clone());
-            found
-        }
-    };
-    match agent_id {
-        None => Ok(main),
-        Some(agent) => history::agent_path(&main, agent)
-            .filter(|p| p.is_file())
-            .ok_or("unknown_agent"),
-    }
 }
 
 fn command(
