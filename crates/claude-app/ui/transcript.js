@@ -119,34 +119,33 @@ const Transcript = (() => {
     offsetsStale = true;
   }
 
+  // Holds item `id` where it is on screen through a `render`.
+  function pinOn(id) {
+    computeOffsets();
+    const index = items.findIndex((x) => x.id === id);
+    return index < 0 ? null : { id, index, within: scroller.scrollTop - list.offsetTop - offsets[index] };
+  }
+
   function toggleRun(it) {
     const open = !it.open;
     runOpen.set(it.id, open);
-    let pin = null;
-    if (items.length) {
-      computeOffsets();
-      const y = scroller.scrollTop - list.offsetTop;
-      const i = items.findIndex((x) => x.id === it.id);
-      if (i >= 0) pin = { id: it.id, index: i, within: y - offsets[i] };
-    }
+    const pin = pinOn(it.id);
     rebuild();
-    if (pin) {
-      pin.index = items.findIndex((x) => x.id === pin.id);
-      if (pin.index < 0) pin = null;
-    }
-    render(false, pin);
+    if (pin) pin.index = items.findIndex((x) => x.id === pin.id);
+    render(false, pin && pin.index >= 0 ? pin : null);
   }
 
   function toggleFold(it) {
+    const pin = pinOn(it.id);
     if (expanded.has(it.id)) expanded.delete(it.id); else expanded.add(it.id);
     measured.delete(it.id);
     nodes.delete(it.id);
-    const i = items.findIndex((x) => x.id === it.id);
-    if (i >= 0) {
-      heights[i] = estimate(it);
+    if (pin) {
+      heights[pin.index] = estimate(it);
       offsetsStale = true;
     }
-    render();
+    render(false, pin);
+    stick = atBottom();
   }
 
   function computeOffsets() {
