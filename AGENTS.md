@@ -1,16 +1,12 @@
 # claude: working notes for agents
 
-@~/.claude/workflow/RULES.md
-
 This repo holds a personal Claude Code setup and a Rust workspace in `crates/`: `claude-usage` (a daemon that
 records Claude plan usage and predicts when each limit runs out, with a waybar module and an MCP server) and
 `claude-notify` (notifications and questions to the user's phone through ntfy). Both are packaged with nix.
-The setup is `claude-config/` (linked into `~/.claude`) and `workflow/`: the shared workflow rules imported
-above, the lead's shared notes and the templates for a repo that adopts the workflow.
+The setup is `claude-config/` (linked into `~/.claude`) and `workflow/`: the shared workflow rules (imported
+by the global `CLAUDE.md`), the lead's shared notes and the templates for a repo that adopts the workflow.
 
-Read first, in this order: `STATUS.md` (where things stand), the active milestones' files in `plans/` (their
-stages and log), and `docs/code.md` (where things are in the code; the code map). `README.md` is the design.
-Briefs and the findings written into them are in `briefs/`: open ones there, finished ones in `briefs/done/`.
+`docs/code.md` is the code map (where things are in the code), and `README.md` is the design.
 
 ## Commands
 
