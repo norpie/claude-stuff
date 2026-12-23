@@ -226,8 +226,10 @@ test("a switch sends only what changed", () => {
   const change = (pick, extra) => plain(Agents.modelChange(switchable(extra), { model: null, effort: null, ...pick }));
   assert.equal(change({}), null);
   assert.equal(change({ model: "claude-opus-5-6", effort: "high" }), null);
-  assert.deepEqual(change({ model: "claude-sonnet-5", effort: "high" }), { type: "set_model", model: "claude-sonnet-5" });
   assert.deepEqual(change({ effort: "low" }), { type: "set_model", effort: "low" });
+  assert.deepEqual(change({ model: "claude-sonnet-5" }), { type: "set_model", model: "claude-sonnet-5" });
+  assert.deepEqual(change({ model: "claude-sonnet-5", effort: "high" }), { type: "set_model", model: "claude-sonnet-5", effort: "high" },
+    "the new model has its own effort");
   assert.deepEqual(change({ effort: "high" }, { effort: null }), { type: "set_model", effort: "high" });
 });
 

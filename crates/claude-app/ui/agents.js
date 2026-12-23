@@ -238,11 +238,12 @@ const Agents = (() => {
   const modelLine = (s) => [s.model_label, s.model_label && s.effort].filter(Boolean).join(" · ");
 
   // The set_model action for what was picked and differs from what runs; null when nothing does.
+  // Each model has its own effort, so one picked along with a new model is always sent.
   // A pick is a model's id or an effort level, null where nothing was picked.
   function modelChange(s, pick) {
     const model = pick.model && (s.controls.models.find((m) => m.id === pick.model) || {}).label !== s.model_label
       ? pick.model : null;
-    const effort = pick.effort && pick.effort !== s.effort ? pick.effort : null;
+    const effort = pick.effort && (model || pick.effort !== s.effort) ? pick.effort : null;
     if (!model && !effort) return null;
     return { type: "set_model", ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
   }

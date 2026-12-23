@@ -1218,11 +1218,12 @@ const Transcript = (() => {
       return h("button", { class: `q-opt single${on ? " on" : ""}`, "aria-pressed": String(on), onclick: choose("model", m.id) },
         h("span", { class: "q-mark" }), h("span", { class: "q-label" }, m.label));
     });
+    const change = Agents.modelChange(s, pick);
+    const effort = pick.effort || (change && change.model ? null : s.effort);
     const efforts = s.controls.efforts.map((level) => {
-      const on = level === (pick.effort || s.effort);
+      const on = level === effort;
       return h("button", { class: `q-opt-btn${on ? " on" : ""}`, "aria-pressed": String(on), onclick: choose("effort", level) }, level);
     });
-    const change = Agents.modelChange(s, pick);
     picker.el.replaceChildren(h("div", { class: "m-card", role: "dialog", "aria-label": "Model and effort" },
       h("div", {}, h("h2", { class: "c-q" }, "Model"), h("p", { class: "q-hint" }, "This session only")),
       h("div", { class: "m-models" }, models),
