@@ -5,8 +5,8 @@ Role: worker. Branch: `worktree-tui-start-nix` from `main`. Files it may touch: 
 
 ## Where it stands
 
-Cause found and fixed in `crates/claude-tui` (`nav::steady`, used by the start form). Steps 1 to 3 are done but for
-the three nix runs, recorded at the end of Findings.
+Done, ready to land. Cause found and fixed in `crates/claude-tui` (`nav::steady`, used by the start form). The nix check passed three
+times in a row; what is open is at the end of Findings.
 
 ## Symptom
 
@@ -69,6 +69,7 @@ Who builds: the worker itself. It is a search for a cause, and the fix is expect
   conditions (backends, models fit, agents) use it. Its test makes the write inside the condition's compute, so it
   doesn't depend on timing: with `derived` the content is built twice, with `steady` once.
 - After the fix, the same release run: 100 of 100 iterations passed.
+- The nix check, built anew each time: 634 of 634 passed at 14:30, 14:33 and 14:36.
 - Open: other views branch on a derived in the same way (`screen_kind` in `ui.rs`, `has_session` and `list_shown` in
   `session_ui.rs`, `has_rows` in several lists). They weren't checked for lost focus. A fix in tuidom would cover all of
   them and make `steady` unnecessary.
