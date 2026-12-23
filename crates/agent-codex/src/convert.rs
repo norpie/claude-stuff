@@ -1,7 +1,7 @@
 //! Codex's items and turns as the hub's rows. Live notifications and history give the same row
 //! ids.
 
-use claude_hub::protocol::{AgentInfo, Block, ContextInfo, ResultImage, Role, Row};
+use hub_protocol::{AgentInfo, Block, ContextInfo, ResultImage, Role, Row};
 use serde_json::{Map, Value, json};
 
 use crate::wire::{

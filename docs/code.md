@@ -93,7 +93,7 @@
     `CronList` (`cronSweep`), and sends whole lists as `ModEvent::Tasks` and `Crons`; `SessionInfo.tasks`/`crons` have them
     while the session is connected and not ended (`state.rs` `sync_running`). `claude-transcript/src/running.rs` words a
     cron's schedule, and the TUI draws both in `running_ui.rs`. An agent's compaction point is `agentWindow`, as in self-compact.
-  - `src/protocol.rs`: the wire types (mod side: `Hello`, `EventBatch`, `ModEvent`, `Row`, `AgentInfo`;
+  - `crates/hub-protocol` (`src/lib.rs`), re-exported as `claude_hub::protocol`: the wire types (mod side: `Hello`, `EventBatch`, `ModEvent`, `Row`, `AgentInfo`;
     client side: `ServerMsg`, `Event`, `SessionState`), shared with the app. `ContextInfo` (tokens, window,
     compaction point) on `AgentInfo`, `SessionInfo` and `EventBatch.context`; `TokenUsage` per agent;
     `ModEvent::Unknown` keeps a later mod's batches readable. Also `Projects`/`ProjectSessions` (`ProjectList`, `KnownProject`,
@@ -199,7 +199,7 @@
     sends only a change; after the login's `Usage`. Feature `locks`; off in test hubs unless `Options.locks` is set.
   - `src/server/spend.rs`: every 10 s (`UsageConfig.spend_every`) each session's and agent's spend from its
     transcripts (`Spender`), sent through `State::set_spend` (`spend_targets` lists the files);
-    `protocol.rs` `Spend`, `ScopedSpend`, `SpendInfo` (`own`, `total` with everything under it),
+    the protocol's `Spend`, `ScopedSpend`, `SpendInfo` (`own`, `total` with everything under it),
     `SessionInfo.spend`, `Agent.spend`; `watch` prints `spend <total>% (own <own>%)`. Figures go out to three
     significant figures (0 means no tokens). An ended session's files are read until `SETTLE` (60 s) after its
     end, and again if it comes back live.
@@ -343,7 +343,7 @@
     `groups` (the Running and Scheduled cards on the agents screen); `running.css` is its look. `SessionView.tasks` and
     `.crons` (`CronView`) in `board.rs` are empty unless the hub is reachable and the session live.
   - `ui/percent.js`: `fmtPct`, the format of limits, forecasts, projects and models, and `fmtShare`, of a session's or an
-    agent's share (`pct` and `share_pct` in the hub's `protocol.rs` are the same for the TUI and `watch`). `ui/enter.js`: what Enter does in the composer;
+    agent's share (`pct` and `share_pct` in `hub-protocol` are the same for the TUI and `watch`). `ui/enter.js`: what Enter does in the composer;
     `gen/android/.../HardwareEnter.kt` notes a physical keyboard's Enter for it.
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of

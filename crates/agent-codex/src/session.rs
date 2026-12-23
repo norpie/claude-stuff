@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use claude_hub::protocol::{Answers, ContextInfo, ModEvent, Question};
+use hub_protocol::{Answers, ContextInfo, ModEvent, Question};
 use serde_json::{Map, Value, json};
 
 use crate::rpc::RpcError;

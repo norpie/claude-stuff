@@ -5,7 +5,7 @@ use agent_codex::wire::{
     Item, ItemKind, ItemNotification, Model, RateLimits, Thread, TokenUsageNotification, Turn,
     TurnNotification, TurnStatus,
 };
-use claude_hub::protocol::{Block, ResultImage, Role, Row};
+use hub_protocol::{Block, ResultImage, Role, Row};
 use serde_json::{Value, json};
 
 const DOOR: &str = "codex";

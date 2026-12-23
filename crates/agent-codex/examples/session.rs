@@ -8,7 +8,7 @@ use std::time::Duration;
 use agent_codex::server::{AppServer, Approvals, Sandbox, ServerConfig, StartOptions};
 use agent_codex::session::{Answer, Approval, Decision, Event, Session, What};
 use anyhow::{Context, Result, bail, ensure};
-use claude_hub::protocol::{Block, ModEvent, Role, Row};
+use hub_protocol::{Block, ModEvent, Role, Row};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const DEFAULT_MODEL: &str = "gpt-6-luna";

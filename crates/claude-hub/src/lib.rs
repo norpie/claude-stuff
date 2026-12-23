@@ -4,7 +4,7 @@ pub mod client;
 #[cfg(feature = "server")]
 pub mod history;
 pub mod pairing;
-pub mod protocol;
+pub use hub_protocol as protocol;
 #[cfg(feature = "server")]
 pub mod server;
 #[cfg(feature = "server")]

@@ -7,7 +7,7 @@ use std::time::Duration;
 use agent_codex::rpc::RpcError;
 use agent_codex::server::{AppServer, Approvals, Error, HistoryError, ServerConfig, StartOptions};
 use agent_codex::session::{Answer, Approval, Decision, Event, Prompted, Session, What};
-use claude_hub::protocol::{Answers, ModEvent, Row};
+use hub_protocol::{Answers, ModEvent, Row};
 use serde_json::{Value, json};
 use tokio::io::{
     AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,

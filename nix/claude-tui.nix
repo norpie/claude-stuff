@@ -16,6 +16,7 @@ rustPlatform.buildRustPackage {
       "claude-hub"
       "claude-transcript"
       "claude-usage"
+      "hub-protocol"
     ];
   };
 

@@ -29,6 +29,7 @@ axum = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
 claude-usage = { path = "../claude-usage", optional = true }
 futures-util.workspace = true
+hub-protocol = { path = "../hub-protocol" }
 if-addrs = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
 notify = { workspace = true, optional = true }

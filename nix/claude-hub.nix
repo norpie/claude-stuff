@@ -14,6 +14,7 @@ rustPlatform.buildRustPackage {
     crates = [
       "claude-hub"
       "claude-usage"
+      "hub-protocol"
     ];
   };
 
