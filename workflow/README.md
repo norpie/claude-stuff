@@ -21,6 +21,7 @@ Problems that stay stuck go to an investigator on Opus, and to one on Fable when
 | `claude-config/hooks/spawn-helpers-only.sh` | `~/.claude/hooks` (linked) | Set as a PreToolUse hook in the worker, investigator and strategist definitions: they may start only `coder`, `reader` and `explorer`. Frontmatter hooks run only once the folder is trusted, and not in `claude -p` |
 | `claude-config/skills/reflect/` | `~/.claude/skills/reflect` (linked) | `/reflect`: reviews a past session from its logs and proposes rule changes |
 | `claude-config/skills/install-workflow/` | `~/.claude/skills/install-workflow` (linked) | `/install-workflow`: installs the workflow in a repo, converts an old copy to the import, or reports drift (`check.py`) |
+| `claude-config/skills/frontend-design/` | `~/.claude/skills/frontend-design` (linked) | design standards that agents load themselves for frontend work |
 | `tools/seed-build.sh` | `tools/` (optional) | Copies the main checkout's build output into a new worktree by reflink |
 | `tools/checkin.sh` | `workflow-checkin` on PATH | The lead's check-in: files two worktrees both changed, worktrees and `worktree-*` branches already in `main`, free disk; prints nothing when all is well |
 | `tools/lock.sh` | `workflow-lock` on PATH | Runs a command holding the machine, shared (`--build`) or alone (`--quiet`, `--load`), or a named resource (`--need <name>`), across all repos; see `workflow-lock --help`. Without options it holds the repo's own lock |

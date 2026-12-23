@@ -49,7 +49,7 @@ MOVED = ("STATUS.md", "plans", "briefs", "LEAD.md")
 
 def user_findings():
     out = []
-    for name in ("agents", "hooks", "workflow", "skills/reflect", "skills/install-workflow", "skills/audit-rules"):
+    for name in ("agents", "hooks", "workflow", "skills/reflect", "skills/install-workflow", "skills/audit-rules", "skills/frontend-design"):
         if not (CLAUDE / name).exists():
             out.append(f"user ~/.claude/{name} is missing (link it from ~/repos/claude)")
     try:
