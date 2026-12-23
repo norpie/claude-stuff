@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 /// Shown notifications kept, the oldest dropped first.
 const KEPT: usize = 200;
 
+/// The longest question a notification answers.
+const MAX_ANSWERED_TEXT: usize = 300;
 /// The most answer buttons Android shows on a notification.
 const MAX_BUTTONS: usize = 3;
 
@@ -104,7 +106,10 @@ pub fn post_of(hub_id: &str, machine: &str, n: &Notification) -> Post {
         link.push_str(&q.question_id);
         question_id = Some(q.question_id.clone());
         let count = q.options.len();
-        if !q.multi_select && (1..=MAX_BUTTONS).contains(&count) {
+        // Android may cut a long text without a sign, and an approval is allowed by what it
+        // says: such a question is answered in its card.
+        let whole = !n.text.contains('\n') && n.text.chars().count() <= MAX_ANSWERED_TEXT;
+        if whole && !q.multi_select && (1..=MAX_BUTTONS).contains(&count) {
             buttons = q.options.clone();
             reply = count < MAX_BUTTONS;
         }
@@ -653,6 +658,24 @@ mod tests {
         let a = s.apply("h", "m", &other, Some("s1"), &mut |_| false);
         assert_eq!(posted(&a), ["h/o"]);
         assert!(a.opened.is_empty());
+    }
+
+    #[test]
+    fn a_text_android_may_cut_is_not_answered_from_the_notification() {
+        let answers = |text: String| {
+            let mut n = question("n", "s", &["Allow", "Refuse"], false);
+            n.text = text;
+            let p = post_of("h", "m", &n);
+            assert_eq!(p.question_id.as_deref(), Some("q-n"));
+            (p.buttons.len(), p.reply)
+        };
+        assert_eq!(
+            answers("Run this command?\n\nrm -rf target\n\nin /work".into()),
+            (0, false)
+        );
+        assert_eq!(answers("é".repeat(301)), (0, false));
+        assert_eq!(answers("é".repeat(300)), (2, true));
+        assert_eq!(answers("Which colour?".into()), (2, true));
     }
 
     #[test]
