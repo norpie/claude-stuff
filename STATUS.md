@@ -1,4 +1,4 @@
-# Status (2026-12-23 04:31)
+# Status (2026-12-23 04:33)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
@@ -7,7 +7,7 @@
 - `heredoc` patches A-C landed 04:15 (3c290b2, `briefs/done/heredoc-patch.md`); B (ccd12c8) is your call; needs your switch.
 - `orchestrator` stages 2-3 landed 04:17 (8e93ba2, `briefs/done/orchestrator-table.md`): the table in `~/.claude/orchestrator/` waits for your look; `workflow-projects` needs the nix rebuild.
 - `aihub` stage 1 landed 04:26 (2bc44d8, `crates/agent-codex`); stage 3, little-coder, started 04:31 (`briefs/aihub-little-coder.md`).
-- `flakes` landing (`briefs/flakes.md`).
+- `flakes` landed 04:29 (d003fba, `briefs/done/flakes.md`): the hub's restart and login fixes need the hub redeployed; the week's count runs to 12-30.
 - `commands` started 03:42 (`briefs/commands.md`).
 - `attach` landed 21:42 and closed (de8c5a0, `plans/attach.md`): needs the deploy, then the first real post; the APK for your devices is building.
 - `polish`: the image viewer landed 21:29 (7fbca1a, `briefs/done/viewer.md`); left open: save on Android needs a native command. Needs your deploy of the app.
