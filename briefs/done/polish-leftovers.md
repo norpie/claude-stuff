@@ -65,7 +65,7 @@ Write your Steps before code; coders build them. `workflow-land --check` before 
    events, `document.activeElement`, Android's focused view) and an `adb shell uinput` keyboard; then the fix, written here
    before it is built. Check: with the composer focused, connect the keyboard and type: every letter arrives and Enter
    sends, with Samsung's keyboard and Gboard.
-5. **The Note20 run** of the final APK for all of it (temp hub, screenshots in `briefs/polish-app-shots/`), then
+5. **The Note20 run** of the final APK for all of it (temp hub, screenshots in `briefs/done/polish-leftovers-shots/`), then
    `docs/code.md`, `plans/polish.md` (Left open, log), `workflow-land --check`.
 
 Who builds: step 1 goes to a `coder`, being code with tests in several files. Steps 2 and 3 are a few lines each and mostly
@@ -113,7 +113,7 @@ runs, and step 4 is finding a cause, so they stay with the worker.
   | --- | --- | --- |
   | before | focus on Back at the disconnect, `f` lost, Enter went back home | `asdf` sent |
   | after | `asdf` sent, focus stays in the composer | `asdf` sent |
-- 06:37 **Items 3 and 5 on the Note20** (`briefs/polish-app-shots/`): `sendmessage.png` (the message only, and a refused send
+- 06:37 **Items 3 and 5 on the Note20** (`briefs/done/polish-leftovers-shots/`): `sendmessage.png` (the message only, and a refused send
   marked failed), `home.png` (`3 files`, `1 file`, nothing for none), `item.png` (540x1200 and 1600x500 images whole). `run.log`
   downloaded twice in a row, so a download whose cached copy was deleted fetches again. The cache's limit and its start-up
   clearing are covered by unit tests only: a release build's cache folder can't be read over adb.
