@@ -7,7 +7,7 @@ message the lead before working around it.
 
 ## Where it stands
 
-Not started.
+Spec written (12-23, 14:58; see Steps). Step 1 is with a coder; the design choices are under Findings.
 
 ## What the user wants (12-23)
 
@@ -49,4 +49,93 @@ entry and the app and TUI sections), then the session lists: `crates/claude-app/
 The user looks at the row before stage 8 builds on it, so the screenshots are part of the deliverable. Commit, run
 `workflow-land --check`, then report.
 
+## Steps
+
+**1. The shared helpers and the TUI.** Files: `crates/claude-transcript/src/{lib,starts,orchestrator}.rs`,
+`crates/claude-tui/src/{board,side_ui,session_ui,start_ui,sessions,keys,palette}.rs`, `crates/claude-tui/src/style.rs` if a
+style is missing, `crates/claude-tui/tests/` (`starts.rs`, `common/mod.rs`, or a new `orchestrator.rs`), and in
+`crates/claude-app/` only what a new `StartView` field needs to compile.
+
+- `claude-transcript/src/orchestrator.rs`: `offered(features: &[String]) -> bool` (`orchestrator` is among them);
+  `running<'a>(impl Iterator<Item = &'a SessionInfo>) -> Option<&'a SessionInfo>`: marked `SessionRole::Orchestrator`,
+  `connected`, `ended` empty; of several, the earliest `first_seen_ms`, then the smaller id;
+  `off_the_list(info, row: Option<&str>) -> bool`: a marked session that is the row's own (`row` is its id), or has
+  ended or isn't connected. A second running one is not off the list: it shows as an ordinary session, so that it
+  can be seen and ended. Callers use both only for a hub that offers the feature; on any other, a marked session is
+  an ordinary one.
+- `Starts::sending_orchestrator(start_id, now_ms) -> ClientMsg` sends `ClientMsg::StartOrchestrator`; a resend after a
+  reconnect sends the same message with the same id. `StartView.orchestrator: bool`; its `root` is the hub's once it
+  has answered, `agent` is `orchestrator`. `failed` with `running` counts as settled.
+- `Board` (TUI) keeps each hub's features (from `Welcome` and `Snapshot`). `Board::orchestrators() ->
+  Vec<OrchestratorRow { hub_id, machine, connected (the hub), session: Option<SessionRow> }>`, one per hub that offers
+  it, by machine then id. `rows()`, `gone()` and `ended_count()` leave out the sessions off the list.
+- The side list starts with the orchestrators, above the starts and the projects: `Entry::Orchestrator { hub_id,
+  row: Option<Box<SessionRow>>, tag, .. }` with key `EntryKey::Orchestrator(hub_id)`, drawn as `◆`, a space, the state's
+  mark (`mark_of` when running, a spinner while starting, a muted `○` when not), a space and `Orchestrator`. The `◆` and
+  the name are in `--primary`, the name bold; the machine's tag stands right-aligned as on a session.
+  - Running: under it the same detail and agent lines as a session (`live_lines`); Enter or a click opens it.
+  - Otherwise `Entry::OrchestratorNote { hub_id, line, text, failed }` under it, one entry per line, the text wrapped at
+    words to the detail lines' room: `not running · enter starts it`; `unreachable` when the hub isn't connected; the
+    latest orchestrator start's `state_text` while it is on its way (for `START_SHOWN_MS`) or has failed (for
+    `FAILED_SHOWN_MS`, in the destructive colour); `running · not connected yet` for `failed` with `running` whose
+    session isn't on the board. A start that is `ready` or `running` and on the board, or lost, says nothing: the row
+    goes by the session alone. For this row `unknown_agent` reads `No orchestrator agent on this machine`.
+  - Orchestrator starts make no `Entry::Start`. In the start screen's list their place reads `orchestrator`.
+- Activating a row that isn't running (its note too) asks first: `Confirm::StartOrchestrator` in the session screen's
+  dialog, title `Start the orchestrator?`, message `A session starts on <machine>.`, label `Start`, not destructive,
+  working with no session open. `y` or the button sends it, `n`, Esc and an Enter in passing don't (the dialog's focus
+  starts on Cancel). While one is on its way, or waits at the trust prompt, activating does nothing. With the hub not
+  connected it is a toast (`Not sent`, `machine offline`), without a dialog.
+- `Starter::send_orchestrator(hub)`: a fresh `tui-start-…` id, followed like the others: its session opens once ready
+  and on the board. `failed` with `running`: no failure toast; the named session opens once it is on the board.
+- The first selection stays the first ordinary session; without one, the first row. Opening the orchestrator from
+  elsewhere selects its row. `[`/`]` and the palette's sessions include the running orchestrators, first, called
+  `Orchestrator`. The empty middle counts a running orchestrator as a session; the facts line doesn't.
+- Tests: `orchestrator.rs` (the pick, off the list, the `Other` role); `starts.rs` (the message, the resend, `running`
+  settled); board (kept out of rows, gone and the ended count; a second running one listed; a hub without the feature
+  lists a marked session as usual and has no row); entries (first of all, above starts; every state's note; two hubs by
+  machine with their tags); end to end on the temp hub with an `orchestrator_dir`: the row not running, Enter then Enter
+  sends nothing, Enter then `y` sends it and the session opens at its hello, its row then without the note; one that
+  runs already while this client's start is answered `running`: that session opens; no row on a hub without the
+  directory.
+
+Check: the lint command and `cargo nextest run -p claude-transcript -p claude-tui -p claude-app`.
+
+**2. The app.** Files: `crates/claude-app/src/{board,hubs,lib,starts}.rs`, `crates/claude-app/ui/{app,board,start}.js`,
+`ui/style.css`, `crates/claude-app/tests/{hubs.rs,board.test.mjs}`.
+
+- `BoardView.orchestrators: Vec<OrchestratorView { hub_id, machine, live (the hub is connected), session_id: Option }>`,
+  one per hub that offers it, in the machines' order. `SessionView.orchestrator: bool` for a session off the list; those
+  stay in `BoardView.sessions` (links and transcripts look there).
+- `Hubs::start_orchestrator(hub_id) -> Result<String>` beside `start_session_on`, and the command `start_orchestrator`.
+- `ui/board.js`: `ordinary(sessions)` (without `orchestrator`), and `orchestrator(o, board, now)` giving the row's state:
+  `{ kind: "running", session }`, `{ kind: "starting" | "trust" | "waiting" | "failed", start }`, `{ kind: "offline" }` or
+  `{ kind: "off" }`, by the same rules and times as step 1. The board, its count, `Ended or away` and the empty text use
+  `ordinary`; orchestrator starts make no start card.
+- `renderBoard` puts one card per orchestrator first in `#board`, before the empty text too: class `orch`, a filled
+  `--accent-soft` panel with an `--accent` edge on the left, `◆ Orchestrator` in the accent colour, the state on the right
+  as on a session, the machine and the note under it, and when running the session's name, open questions and agents. No
+  other session looks like that. Light and dark.
+- A tap: running opens the transcript; starting, trust and waiting open the start's progress; offline does nothing;
+  off or failed opens a question inside the card (`Start the orchestrator on <machine>?`, `Start` and `Cancel`, styled as
+  `c-confirm`), kept across re-renders. `Start` disables itself, calls the command and pushes `#start/<hub>/<id>` (from
+  the side pane of a wide window, home first, as `new-open` does); a refusal by the command shows as text in the card.
+- `start.js`: the progress of an orchestrator's start is headed `Orchestrator`, its last button says `Back`;
+  `unknown_agent` reads as in step 1; `running` opens the session once it is on the board, and until then reads
+  `It runs already; waiting for it to connect`, not as an error.
+- Tests: `hubs.rs` against its temp hub (the row, no row without the feature, the message sent, `running` naming the
+  session) and the views; `board.test.mjs` (each state, `ordinary`).
+
+Check: the lint command, `cargo nextest run -p claude-app`, `node --test crates/claude-app/tests/*.test.mjs`.
+
+**3. Live run and screenshots**, as "What to build" 5 says, and `workflow-land --check`.
+
+Steps 1 and 2 go to a `coder`, as they are code to a written spec; step 3 stays with the worker, being a run.
+
 ## Findings
+
+- **All orchestrator rows come first**, by machine, since both lists are grouped by project.
+- **A second running orchestrator stays in the ordinary list.** Stage 6 leaves one way to get two (a start left at the
+  trust dialog, then another). Hiding the second would leave a session running that nobody sees.
+- `docs/code.md` isn't in this brief's files; the new module, command and rows need lines there from the lead.
+- `workflow-notes` isn't installed on this machine, so the notes are still committed in this repo.
