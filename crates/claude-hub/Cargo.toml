@@ -7,6 +7,7 @@ edition.workspace = true
 default = ["server"]
 # The hub itself and the watch client; without it the library is the client part (protocol, pairing).
 server = [
+    "dep:async-trait",
     "dep:axum",
     "dep:clap",
     "dep:claude-usage",
@@ -25,6 +26,7 @@ required-features = ["server"]
 
 [dependencies]
 anyhow.workspace = true
+async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
 claude-usage = { path = "../claude-usage", optional = true }

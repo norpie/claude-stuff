@@ -17,6 +17,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
+use super::backend::claude;
 use super::devices::Refusal;
 use super::git::{self, GitError};
 use super::{Shared, images, now_ms, projects, queue_files, short, start};
@@ -457,12 +458,16 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
             start::request(sh, asked, device_name).map(ServerMsg::Start)
         }
         Ok(ClientMsg::Projects) => {
-            later.blocking(sh, |sh| ServerMsg::Projects(projects::list(sh)));
+            later.run(sh, |sh| async move {
+                projects::list(sh).await.map(ServerMsg::Projects)
+            });
             None
         }
         Ok(ClientMsg::ProjectSessions { root, path }) => {
-            later.blocking(sh, move |sh| {
-                ServerMsg::ProjectSessions(projects::sessions(sh, root, path))
+            later.run(sh, |sh| async move {
+                projects::sessions(sh, root, path)
+                    .await
+                    .map(ServerMsg::ProjectSessions)
             });
             None
         }
@@ -503,14 +508,12 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
             None
         }
         Ok(ClientMsg::ToolImage(tool)) => {
-            later.blocking(sh, move |sh| {
+            later.run(sh, |sh| async move {
                 let began = std::time::Instant::now();
-                let found = sh
-                    .claude
-                    .conversation_file(&tool.session_id, tool.agent_id.as_deref())
-                    .and_then(|path| {
-                        history::tool_image(&path, &tool.tool_use_id, tool.index as usize)
-                    });
+                let found = match sh.backend(claude::ID) {
+                    Some(backend) => backend.tool_image(&tool).await,
+                    None => Err("unknown_session"),
+                };
                 let took = began.elapsed().as_millis();
                 let what = format!(
                     "tool image {}{} {}[{}]",
@@ -532,13 +535,13 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
                         (None, None, Some(reason.to_string()))
                     }
                 };
-                ServerMsg::Image(ImageData {
+                Some(ServerMsg::Image(ImageData {
                     path: String::new(),
                     media_type,
                     data,
                     reason,
                     tool: Some(tool),
-                })
+                }))
             });
             None
         }
@@ -756,6 +759,24 @@ impl Later {
         });
     }
 
+    /// Runs `answer` as one of the connection's reads and sends its result, if it has one.
+    fn run<F>(&self, sh: &Arc<Shared>, answer: impl FnOnce(Arc<Shared>) -> F + Send + 'static)
+    where
+        F: Future<Output = Option<ServerMsg>> + Send,
+    {
+        let sh = sh.clone();
+        let replies = self.replies.clone();
+        let reads = self.reads.clone();
+        tokio::spawn(async move {
+            let Ok(_permit) = reads.acquire_owned().await else {
+                return;
+            };
+            if let Some(msg) = answer(sh).await {
+                let _ = replies.send(msg).await;
+            }
+        });
+    }
+
     /// Runs `answer` on a blocking thread, as one of the connection's reads, and sends its result.
     fn blocking(
         &self,
@@ -788,14 +809,15 @@ async fn history_page(
     let limit = limit.map_or(history::DEFAULT_LIMIT, |l| {
         (l as usize).clamp(1, history::MAX_LIMIT)
     });
-    let (sid, aid, bef) = (session_id.clone(), agent_id.clone(), before.clone());
     let began = std::time::Instant::now();
-    let read = tokio::task::spawn_blocking(move || {
-        sh.claude
-            .read_history(&sid, aid.as_deref(), bef.as_deref(), limit)
-    })
-    .await
-    .unwrap_or(Err("read_failed"));
+    let read = match sh.backend(claude::ID) {
+        Some(backend) => {
+            backend
+                .history(&session_id, agent_id.as_deref(), before.as_deref(), limit)
+                .await
+        }
+        None => Err("unknown_session"),
+    };
     let took = began.elapsed().as_millis();
     let what = format!(
         "history {}{} before {}",

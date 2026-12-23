@@ -1,15 +1,17 @@
-//! Known projects and past sessions, read from the transcripts under Claude Code's projects
-//! folder, and the checks a resume start makes against them.
+//! Known projects and past sessions, over every backend's, and reading Claude's from the
+//! transcripts under Claude Code's projects folder.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
 
 use super::Shared;
+use super::backend::Past;
 use super::start::StartConfig;
 use crate::history;
 use crate::protocol::{KnownProject, PastSession, ProjectList, ProjectSessions};
@@ -38,16 +40,6 @@ struct FileInfo {
     prompt: Option<String>,
     custom: Option<String>,
     ai: Option<String>,
-}
-
-/// A transcript that has a `cwd` and a user prompt.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Found {
-    pub session_id: String,
-    pub cwd: String,
-    /// The custom or AI title, else the first prompt's first line.
-    pub title: String,
-    pub last_ms: u64,
 }
 
 impl FileInfo {
@@ -125,7 +117,7 @@ impl Cache {
     /// Every top-level transcript under `dir` (`<dir>/<project>/<id>.jsonl`; subagent files in
     /// the per-session folders are skipped) that has a `cwd` and a user prompt. Reads the files
     /// that are new or changed: call it on a blocking thread.
-    pub fn scan(&mut self, dir: &Path) -> Vec<Found> {
+    pub fn scan(&mut self, dir: &Path) -> Vec<Past> {
         let mut seen = HashSet::new();
         let mut found = Vec::new();
         let projects = std::fs::read_dir(dir).into_iter().flatten().flatten();
@@ -166,7 +158,7 @@ impl Cache {
                 let (Some(cwd), Some(prompt)) = (&info.cwd, &info.prompt) else {
                     continue;
                 };
-                found.push(Found {
+                found.push(Past {
                     session_id: id,
                     cwd: cwd.clone(),
                     title: info
@@ -224,15 +216,35 @@ fn board(sh: &Shared) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Answers `ClientMsg::Projects`; reads the disk.
-pub(super) fn list(sh: &Shared) -> ProjectList {
-    let cfg = &sh.start;
-    if cfg.roots.is_empty() {
-        return ProjectList {
+/// Every backend's past sessions.
+async fn past(sh: &Shared) -> Vec<Past> {
+    let mut all = Vec::new();
+    for backend in &sh.backends {
+        match backend.past().await {
+            Ok(past) => all.extend(past),
+            Err(e) => eprintln!("can't list {}'s past sessions: {e}", backend.name()),
+        }
+    }
+    all
+}
+
+/// Answers `ClientMsg::Projects`; `None` when the grouping died.
+pub(super) async fn list(sh: Arc<Shared>) -> Option<ProjectList> {
+    if sh.start.roots.is_empty() {
+        return Some(ProjectList {
             projects: Vec::new(),
             reason: Some("off".to_string()),
-        };
+        });
     }
+    let found = past(&sh).await;
+    tokio::task::spawn_blocking(move || group(&sh, found))
+        .await
+        .ok()
+}
+
+/// Runs on a blocking thread: the past sessions by the folder under a root they ran in.
+fn group(sh: &Shared, found: Vec<Past>) -> ProjectList {
+    let cfg = &sh.start;
     let roots = canonical_roots(cfg);
     let mut places: HashMap<String, Option<Place>> = HashMap::new();
     let mut place_of = |cwd: &str| {
@@ -242,7 +254,7 @@ pub(super) fn list(sh: &Shared) -> ProjectList {
             .clone()
     };
     let mut groups: HashMap<Place, KnownProject> = HashMap::new();
-    for f in sh.claude.found() {
+    for f in found {
         let Some(at) = place_of(&f.cwd) else { continue };
         let entry = groups.entry(at.clone()).or_insert_with(|| {
             let name =
@@ -281,24 +293,45 @@ pub(super) fn list(sh: &Shared) -> ProjectList {
     }
 }
 
-/// Answers `ClientMsg::ProjectSessions`; reads the disk.
-pub(super) fn sessions(sh: &Shared, root: String, path: String) -> ProjectSessions {
+/// Answers `ClientMsg::ProjectSessions`; `None` when a read of the disk died.
+pub(super) async fn sessions(
+    sh: Arc<Shared>,
+    root: String,
+    path: String,
+) -> Option<ProjectSessions> {
     let mut out = ProjectSessions {
         root,
         path,
         sessions: Vec::new(),
         reason: None,
     };
-    let folder = match sh.start.folder(&out.root, &out.path) {
+    let cfg = sh.start.clone();
+    let (root, path) = (out.root.clone(), out.path.clone());
+    let folder = tokio::task::spawn_blocking(move || cfg.folder(&root, &path))
+        .await
+        .ok()?;
+    let folder = match folder {
         Ok((folder, _)) => folder,
         Err(reason) => {
             out.reason = Some(reason.to_string());
-            return out;
+            return Some(out);
         }
     };
+    let found = past(&sh).await;
+    tokio::task::spawn_blocking(move || in_folder(&sh, &folder, found, out))
+        .await
+        .ok()
+}
+
+/// Runs on a blocking thread: the past sessions that ran in `folder`, newest first.
+fn in_folder(
+    sh: &Shared,
+    folder: &Path,
+    mut here: Vec<Past>,
+    mut out: ProjectSessions,
+) -> ProjectSessions {
     let live: HashSet<String> = board(sh).into_iter().map(|(id, _)| id).collect();
     let mut canonical: HashMap<String, bool> = HashMap::new();
-    let mut here = sh.claude.found();
     here.retain(|f| {
         *canonical
             .entry(f.cwd.clone())
@@ -320,16 +353,6 @@ pub(super) fn sessions(sh: &Shared, root: String, path: String) -> ProjectSessio
         })
         .collect();
     out
-}
-
-/// A resume start's check, on a blocking thread: `id` has a transcript whose `cwd` is `folder`
-/// (`bad_resume`) and isn't on the board (`live`).
-pub(super) fn check_resume(sh: &Shared, folder: &Path, id: &str) -> Result<(), &'static str> {
-    sh.claude.check_resume(folder, id)?;
-    if board(sh).iter().any(|(live, _)| live == id) {
-        return Err("live");
-    }
-    Ok(())
 }
 
 #[cfg(test)]

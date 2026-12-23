@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crate::protocol::{CommandStatus, EFFORTS, model_label};
 
-use super::start::{CURSOR, REDRAW, Tmux};
+use super::backend::claude::{CURSOR, REDRAW, Tmux};
 use super::{Shared, exit, now_ms, short};
 
 /// The picker's title, in claude 2.1.337, as are the other words below.

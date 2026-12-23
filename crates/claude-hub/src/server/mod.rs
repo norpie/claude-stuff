@@ -19,6 +19,7 @@ use serde::de::DeserializeOwned;
 use tokio::net::{TcpListener, UnixListener, UnixStream};
 use tokio::sync::{Notify, broadcast, watch};
 
+use self::backend::Backend;
 use self::backend::claude::{self, Claude};
 use self::devices::Devices;
 use self::tls::HubKeys;
@@ -26,7 +27,7 @@ use tokio::task::JoinHandle;
 
 pub mod addresses;
 mod admin;
-mod backend;
+pub mod backend;
 mod clients;
 pub mod config;
 pub mod ctl;
@@ -51,10 +52,10 @@ use self::start::{StartConfig, Starts};
 use self::usage::UsageConfig;
 use crate::pairing::Fingerprint;
 use crate::protocol::{
-    Action, AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello,
-    HubInfo, LocksInfo, ModEvent, ModReply, NotifyReply, NotifyRequest, QuestionReply,
-    QuestionRequest, QueueItem, QueueKind, QueueProject, ReviewAction, ReviewReply, ReviewRequest,
-    ServerMsg, StartInfo, UsageInfo,
+    AskReply, AskRequest, AskStatus, CommandInfo, CommandStatus, Event, EventBatch, Hello, HubInfo,
+    LocksInfo, ModEvent, ModReply, NotifyReply, NotifyRequest, QuestionReply, QuestionRequest,
+    QueueItem, QueueKind, QueueProject, ReviewAction, ReviewReply, ReviewRequest, ServerMsg,
+    StartInfo, UsageInfo,
 };
 use crate::state::{Numbered, State};
 
@@ -148,6 +149,8 @@ struct Shared {
     state: Mutex<State>,
     tx: broadcast::Sender<Numbered>,
     claude: Claude,
+    /// Every backend, Claude first.
+    backends: Vec<Arc<dyn Backend>>,
     poll_hold: Duration,
     hub: HubInfo,
     fingerprint: Fingerprint,
@@ -172,12 +175,10 @@ struct Shared {
     commands_ready: Notify,
     /// Where prompts' images are written.
     images_dir: PathBuf,
-    start: StartConfig,
+    start: Arc<StartConfig>,
     starts: Mutex<Starts>,
     /// Start changes, to every client; outside the numbered events.
     starts_tx: broadcast::Sender<StartInfo>,
-    /// Held while a start runs tmux.
-    launching: tokio::sync::Mutex<()>,
     /// The latest usage reading, to every client.
     usage: watch::Sender<UsageInfo>,
     /// The latest locks reading, to every client; `None` when the hub reads no locks.
@@ -223,6 +224,10 @@ impl Shared {
         self.connected
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn backend(&self, id: &str) -> Option<&Arc<dyn Backend>> {
+        self.backends.iter().find(|b| b.id() == id)
     }
 
     fn starts(&self) -> MutexGuard<'_, Starts> {
@@ -454,10 +459,13 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
             state.review_raise(&item, item.updated_ms);
         }
     }
+    let start = Arc::new(start);
+    let claude = Claude::new(start.clone(), projects_dir);
     let shared = Arc::new(Shared {
         state: Mutex::new(state),
         tx: broadcast::channel(BROADCAST_CAPACITY).0,
-        claude: Claude::new(projects_dir),
+        backends: vec![Arc::new(claude.clone())],
+        claude,
         poll_hold: config.poll_hold,
         hub,
         fingerprint: keys.fingerprint,
@@ -478,7 +486,6 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         start,
         starts: Mutex::new(Starts::default()),
         starts_tx: broadcast::channel(BROADCAST_CAPACITY).0,
-        launching: tokio::sync::Mutex::new(()),
         usage: watch::channel(first_usage).0,
         locks: watch::channel(first_locks).0,
         queue: Mutex::new(queue),
@@ -692,23 +699,7 @@ async fn mod_poll(
         };
         if !commands.is_empty() {
             for c in &commands {
-                let (sh, session, id) =
-                    (sh.clone(), guard.session_id.clone(), c.command_id.clone());
-                match &c.action {
-                    Action::Stop => {
-                        tokio::spawn(exit::answer(sh, session, id));
-                    }
-                    Action::SetModel { model, effort } => {
-                        tokio::spawn(picker::switch(
-                            sh,
-                            session,
-                            id,
-                            model.clone(),
-                            effort.clone(),
-                        ));
-                    }
-                    Action::Prompt { .. } | Action::Abort | Action::Note { .. } => {}
-                }
+                sh.claude.assist(&sh, &guard.session_id, c);
             }
             drop(guard);
             return Ok(Json(ModReply {

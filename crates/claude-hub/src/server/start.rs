@@ -1,15 +1,15 @@
-//! Starting sessions: the options from the config, the starts the hub was asked for, and `claude`
-//! typed into a new window of the hub's own tmux session.
+//! Starting sessions: the options from the config, the starts the hub was asked for, and each
+//! start's checks and progress, whichever backend launches it.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::backend::{Launch, Launched, Progress, claude};
 use crate::protocol::{FolderCreated, FolderListing, StartInfo, StartOptions, StartStatus};
 
-use super::{Shared, folders, now_ms, projects, short};
+use super::{Shared, folders, now_ms};
 
 pub const DEFAULT_MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
 /// The user's `tmux-session` picker hides sessions named `__ai_*__`.
@@ -26,22 +26,6 @@ pub const DEFAULT_SESSION_MODELS: [&str; 6] = [
 ];
 /// Starts kept for answering a repeated id.
 const KEPT: usize = 64;
-const TMUX_TIMEOUT: Duration = Duration::from_secs(10);
-/// Pane lines sent with `no_hello` and `untrusted`.
-const TAIL_LINES: usize = 15;
-/// How often a launched pane is looked at until its session says hello.
-const WATCH_EVERY: Duration = Duration::from_secs(2);
-/// In claude 2.1.332's dialog for a folder not yet trusted. A git repo isn't trusted through a
-/// trusted parent folder; a plain folder is.
-const TRUST_DIALOG: &str = "Yes, I trust this folder";
-/// The dialog's other choice, where its cursor starts; Enter there ends claude.
-const DISTRUST: &str = "No, exit";
-/// The dialog's cursor.
-pub(super) const CURSOR: char = '❯';
-/// Rounds of answering the dialog before the start is given up as `untrusted`.
-const TRUST_TRIES: u32 = 3;
-/// How long the pane gets to redraw after a key.
-pub(super) const REDRAW: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone)]
 pub struct StartConfig {
@@ -233,195 +217,6 @@ impl Starts {
     }
 }
 
-/// A random version 4 UUID, the form `claude --session-id` takes.
-pub fn new_session_id() -> anyhow::Result<String> {
-    let hex = super::devices::random_hex(16)?;
-    let mut b: Vec<char> = hex.chars().collect();
-    b[12] = '4';
-    b[16] = ['8', '9', 'a', 'b'][b[16].to_digit(16).unwrap_or(0) as usize % 4];
-    let s: String = b.into_iter().collect();
-    Ok(format!(
-        "{}-{}-{}-{}-{}",
-        &s[..8],
-        &s[8..12],
-        &s[12..16],
-        &s[16..20],
-        &s[20..]
-    ))
-}
-
-/// `word` as one word for a POSIX shell or fish: as it is when plain, else in single quotes.
-/// `None` when it has a quote, backslash or control character, which the two quote differently.
-pub fn shell_word(word: &str) -> Option<String> {
-    if !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_-./:=@+,".contains(c))
-    {
-        return Some(word.to_string());
-    }
-    if word.contains(['\'', '\\']) || word.chars().any(char::is_control) {
-        return None;
-    }
-    Some(format!("'{word}'"))
-}
-
-/// The line typed into the new pane. The shell, and with it the pane, goes once claude ends well;
-/// after a failure it stays, so its output can be read.
-pub fn claude_line(
-    cfg: &StartConfig,
-    session_id: &str,
-    resume: bool,
-    model: Option<&str>,
-    agent: Option<&str>,
-) -> Option<String> {
-    let id_flag = if resume { "--resume" } else { "--session-id" };
-    let mut words = vec![cfg.claude.as_str(), id_flag, session_id];
-    if let Some(model) = model {
-        words.extend(["--model", model]);
-    }
-    if let Some(agent) = agent {
-        words.extend(["--agent", agent]);
-    }
-    words.extend(cfg.claude_args.iter().map(String::as_str));
-    let quoted: Option<Vec<String>> = words.into_iter().map(shell_word).collect();
-    Some(format!("{} && exit", quoted?.join(" ")))
-}
-
-pub(super) struct Tmux<'a> {
-    pub cfg: &'a StartConfig,
-    /// `-S` for a session's own tmux server, over the config's.
-    pub socket: Option<&'a Path>,
-}
-
-impl Tmux<'_> {
-    /// Runs tmux and gives its output, or its error text.
-    pub(super) async fn run(&self, args: &[&str]) -> Result<String, String> {
-        self.run_in(args, false).await
-    }
-
-    /// `own_scope`: in a systemd scope of its own when the config says so, for a call that may
-    /// start the tmux server. tmux makes each pane's scope `PartOf` the unit its server runs in,
-    /// so a server in the hub's service would have every session stopped with the hub.
-    async fn run_in(&self, args: &[&str], own_scope: bool) -> Result<String, String> {
-        let mut cmd = if own_scope && self.cfg.server_scope {
-            let mut cmd = tokio::process::Command::new("systemd-run");
-            cmd.args([
-                "--user",
-                "--scope",
-                "--quiet",
-                "--collect",
-                "--description=tmux server started by claude-hub",
-            ])
-            .arg(&self.cfg.tmux);
-            cmd
-        } else {
-            tokio::process::Command::new(&self.cfg.tmux)
-        };
-        if let Some(socket) = self.socket.or(self.cfg.tmux_socket.as_deref()) {
-            cmd.arg("-S").arg(socket);
-        }
-        cmd.args(args)
-            .env_remove("TMUX")
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
-        // Under systemd there is no TERM, and a tmux server started here would give its panes
-        // what the user's tmux.conf makes of it (`default-terminal "$TERM"`: an empty one).
-        if std::env::var_os("TERM").is_none_or(|t| t.is_empty()) {
-            cmd.env("TERM", "tmux-256color");
-        }
-        let out = match tokio::time::timeout(TMUX_TIMEOUT, cmd.output()).await {
-            Ok(Ok(out)) => out,
-            Ok(Err(e)) => return Err(format!("can't run {}: {e}", self.cfg.tmux)),
-            Err(_) => return Err(format!("{} took over {TMUX_TIMEOUT:?}", self.cfg.tmux)),
-        };
-        if out.status.success() {
-            Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-        } else {
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            Err(if err.is_empty() {
-                format!("tmux {}: {}", args[0], out.status)
-            } else {
-                err
-            })
-        }
-    }
-
-    /// A new window in the hub's session (made when missing, its first window used) running the
-    /// user's shell in `dir`; the pane's id.
-    async fn window(&self, dir: &Path, name: &str) -> Result<String, String> {
-        let session = &self.cfg.tmux_session;
-        let dir = dir.to_str().ok_or("the folder's path isn't UTF-8")?;
-        let exact = format!("={session}");
-        if self.run(&["has-session", "-t", &exact]).await.is_ok() {
-            let target = format!("={session}:");
-            self.run(&[
-                "new-window",
-                "-d",
-                "-P",
-                "-F",
-                "#{pane_id}",
-                "-t",
-                &target,
-                "-c",
-                dir,
-                "-n",
-                name,
-            ])
-            .await
-        } else {
-            self.run_in(
-                &[
-                    "new-session",
-                    "-d",
-                    "-P",
-                    "-F",
-                    "#{pane_id}",
-                    "-s",
-                    session,
-                    "-c",
-                    dir,
-                    "-n",
-                    name,
-                ],
-                true,
-            )
-            .await
-        }
-    }
-
-    async fn type_line(&self, pane: &str, line: &str) -> Result<(), String> {
-        self.run(&["send-keys", "-t", pane, "-l", line]).await?;
-        self.run(&["send-keys", "-t", pane, "Enter"]).await?;
-        Ok(())
-    }
-
-    pub(super) async fn key(&self, pane: &str, key: &str) -> Result<(), String> {
-        self.run(&["send-keys", "-t", pane, key]).await.map(drop)
-    }
-
-    /// Moves the trust dialog's cursor to Yes and confirms; true once Enter went with the cursor
-    /// on Yes. Never sends Enter with the cursor anywhere else, which could end claude.
-    async fn trust(&self, pane: &str, seen: &str) -> bool {
-        let mut dialog = trust_dialog(seen);
-        if dialog == Some(Choice::No) {
-            if self.key(pane, "Down").await.is_err() {
-                return false;
-            }
-            tokio::time::sleep(REDRAW).await;
-            dialog = self.tail(pane).await.as_deref().and_then(trust_dialog);
-        }
-        dialog == Some(Choice::Yes) && self.key(pane, "Enter").await.is_ok()
-    }
-
-    /// The pane's last non-empty lines.
-    async fn tail(&self, pane: &str) -> Option<String> {
-        let text = self.run(&["capture-pane", "-p", "-t", pane]).await.ok()?;
-        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-        Some(lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n"))
-    }
-}
-
 /// What a client's `ClientMsg::Start` asked for.
 pub(super) struct Request {
     pub start_id: String,
@@ -486,218 +281,96 @@ fn fail(sh: &Shared, start_id: &str, reason: &str, output: Option<String>) {
 
 async fn run(sh: Arc<Shared>, start: StartInfo) {
     let id = start.start_id.clone();
-    let cfg = &sh.start;
     let checked = {
-        let sh = sh.clone();
+        let cfg = sh.start.clone();
         let start = start.clone();
-        tokio::task::spawn_blocking(move || check(&sh, &start))
+        tokio::task::spawn_blocking(move || check(&cfg, &start))
             .await
             .unwrap_or(Err("read_failed"))
     };
-    let (folder, model) = match checked {
+    let (folder, root) = match checked {
         Ok(found) => found,
         Err(reason) => return fail(&sh, &id, reason, None),
     };
-    let session_id = match &start.resume {
-        Some(resumed) => resumed.clone(),
-        None => match new_session_id() {
-            Ok(sid) => sid,
-            Err(e) => return fail(&sh, &id, "tmux_failed", Some(e.to_string())),
-        },
+    let live = start
+        .resume
+        .as_deref()
+        .is_some_and(|resumed| sh.state().live_sessions().any(|(live, _)| live == resumed));
+    let Some(backend) = sh.backend(claude::ID) else {
+        return fail(&sh, &id, "unknown_backend", None);
     };
-    let Some(line) = claude_line(
-        cfg,
-        &session_id,
-        start.resume.is_some(),
-        model.as_deref(),
-        start.agent.as_deref(),
-    ) else {
-        return fail(&sh, &id, "bad_start", None);
+    let launch = Launch {
+        start_id: id.clone(),
+        folder,
+        root,
+        model: start.model,
+        agent: start.agent,
+        resume: start.resume,
+        live,
     };
-    if let Some(s) = sh.starts().update(&id, now_ms(), |s| {
-        s.session_id = Some(session_id.clone());
-    }) {
-        sh.publish_start(s);
+    let progress = StartProgress {
+        sh: &sh,
+        start_id: &id,
+    };
+    match backend.launch(launch, &progress).await {
+        Ok(Launched::Announced) => {}
+        Err(e) => fail(&sh, &id, e.reason, e.output),
     }
-    let name = folder
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("claude")
-        .to_string();
-    let tmux = Tmux { cfg, socket: None };
-    let launched = {
-        // One at a time, so two starts don't both make the tmux session.
-        let _one = sh.launching.lock().await;
-        match tmux.window(&folder, &name).await {
-            Ok(pane) => tmux.type_line(&pane, &line).await.map(|()| pane),
-            Err(e) => Err(e),
+}
+
+/// Publishes what a launch tells of itself as its start's state.
+struct StartProgress<'a> {
+    sh: &'a Shared,
+    start_id: &'a str,
+}
+
+impl StartProgress<'_> {
+    fn change(&self, change: impl FnOnce(&mut StartInfo)) {
+        let changed = self.sh.starts().update(self.start_id, now_ms(), change);
+        if let Some(s) = changed {
+            self.sh.publish_start(s);
         }
-    };
-    let pane = match launched {
-        Ok(pane) => pane,
-        Err(e) => {
-            eprintln!("start {id} failed: {e}");
-            return fail(&sh, &id, "tmux_failed", Some(e));
-        }
-    };
-    eprintln!(
-        "start {id}: session {} in {} ({pane}) in {}",
-        short(&session_id),
-        cfg.tmux_session,
-        folder.display()
-    );
-    if let Some(s) = sh.starts().update(&id, now_ms(), |s| {
-        s.status = StartStatus::Launched;
-        s.tmux_pane = Some(pane.clone());
-    }) {
-        sh.publish_start(s);
     }
-    let deadline = tokio::time::Instant::now() + cfg.hello_timeout;
-    let mut trust_tries = 0;
-    loop {
-        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        tokio::time::sleep(left.min(WATCH_EVERY)).await;
-        let waiting = sh
+}
+
+impl Progress for StartProgress<'_> {
+    fn session(&self, id: &str) {
+        self.change(|s| s.session_id = Some(id.to_string()));
+    }
+
+    fn pane(&self, pane: &str) {
+        self.change(|s| {
+            s.status = StartStatus::Launched;
+            s.tmux_pane = Some(pane.to_string());
+        });
+    }
+
+    fn trusted(&self) {
+        self.change(|s| s.trusted = true);
+    }
+
+    fn waiting(&self) -> bool {
+        self.sh
             .starts()
-            .get(&id)
-            .is_some_and(|s| s.status == StartStatus::Launched);
-        if !waiting {
-            return;
-        }
-        let tail = tmux.tail(&pane).await;
-        if let Some(seen) = tail.as_deref().filter(|t| t.contains(TRUST_DIALOG)) {
-            if !cfg.auto_trust || trust_tries >= TRUST_TRIES {
-                eprintln!("start {id}: the folder isn't trusted");
-                return fail(&sh, &id, "untrusted", tail);
-            }
-            trust_tries += 1;
-            if tmux.trust(&pane, seen).await {
-                eprintln!("start {id}: trusted the folder in {pane}");
-                if let Some(s) = sh.starts().update(&id, now_ms(), |s| s.trusted = true) {
-                    sh.publish_start(s);
-                }
-            }
-            continue;
-        }
-        if left.is_zero() {
-            eprintln!("start {id}: no hello from {}", short(&session_id));
-            return fail(&sh, &id, "no_hello", tail);
-        }
+            .get(self.start_id)
+            .is_some_and(|s| s.status == StartStatus::Launched)
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Choice {
-    Yes,
-    No,
-}
-
-/// Where the trust dialog's cursor is, when the pane shows the dialog; `None` when it doesn't, or
-/// the cursor can't be told.
-fn trust_dialog(pane: &str) -> Option<Choice> {
-    let on = |choice: &str| {
-        pane.lines()
-            .any(|l| l.contains(choice) && l.trim_start().starts_with(CURSOR))
-    };
-    if !pane.contains(TRUST_DIALOG) {
-        return None;
-    }
-    match (on(TRUST_DIALOG), on(DISTRUST)) {
-        (true, false) => Some(Choice::Yes),
-        (false, true) => Some(Choice::No),
-        _ => None,
-    }
-}
-
-/// On a blocking thread: the folder, and the model the session gets.
-fn check(sh: &Shared, start: &StartInfo) -> Result<(PathBuf, Option<String>), &'static str> {
-    let cfg = &sh.start;
+/// On a blocking thread: what every backend's start needs, the folder and its canonical root.
+fn check(cfg: &StartConfig, start: &StartInfo) -> Result<(PathBuf, PathBuf), &'static str> {
     if cfg.roots.is_empty() {
         return Err("off");
     }
     if start.resume.is_some() && start.agent.is_some() {
         return Err("bad_start");
     }
-    let (folder, root) = cfg.folder(&start.root, &start.path)?;
-    let model = match &start.model {
-        Some(m) if !cfg.models.contains(m) => return Err("unknown_model"),
-        Some(m) => Some(m.clone()),
-        None => cfg.default_model.clone(),
-    };
-    if let Some(agent) = &start.agent {
-        let known = folders::agents(&folder, &root, cfg.user_agents.as_deref());
-        if !known.iter().any(|a| &a.name == agent) {
-            return Err("unknown_agent");
-        }
-    }
-    if let Some(id) = &start.resume {
-        projects::check_resume(sh, &folder, id)?;
-    }
-    Ok((folder, model))
+    cfg.folder(&start.root, &start.path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn words_are_quoted_for_both_shells_or_refused() {
-        assert_eq!(shell_word("opus").as_deref(), Some("opus"));
-        assert_eq!(
-            shell_word("/nix/store/x-claude/bin/claude").as_deref(),
-            Some("/nix/store/x-claude/bin/claude")
-        );
-        assert_eq!(
-            shell_word(r#"{"enabledPlugins":{"hub@claude-stuff":false}}"#).as_deref(),
-            Some(r#"'{"enabledPlugins":{"hub@claude-stuff":false}}'"#)
-        );
-        assert_eq!(shell_word("a b").as_deref(), Some("'a b'"));
-        assert_eq!(shell_word("$(x)").as_deref(), Some("'$(x)'"));
-        assert_eq!(shell_word("").as_deref(), Some("''"));
-        assert_eq!(shell_word("it's"), None);
-        assert_eq!(shell_word(r"a\b"), None);
-        assert_eq!(shell_word("a\nb"), None);
-    }
-
-    #[test]
-    fn the_line_names_the_session_model_agent_and_extra_arguments() {
-        let cfg = StartConfig {
-            claude_args: vec!["--settings".into(), "{\"a\":1}".into()],
-            ..StartConfig::default()
-        };
-        assert_eq!(
-            claude_line(&cfg, "u-1", false, Some("haiku"), Some("worker")).as_deref(),
-            Some(
-                "claude --session-id u-1 --model haiku --agent worker --settings '{\"a\":1}' && exit"
-            )
-        );
-        assert_eq!(
-            claude_line(&StartConfig::default(), "u-1", false, None, None).as_deref(),
-            Some("claude --session-id u-1 && exit")
-        );
-        let bad = StartConfig {
-            claude_args: vec!["it's".into()],
-            ..StartConfig::default()
-        };
-        assert_eq!(claude_line(&bad, "u", false, None, None), None);
-        assert_eq!(
-            claude_line(&StartConfig::default(), "u-1", true, Some("opus"), None).as_deref(),
-            Some("claude --resume u-1 --model opus && exit")
-        );
-    }
-
-    #[test]
-    fn session_ids_are_version_4_uuids() {
-        let id = new_session_id().unwrap();
-        let parts: Vec<&str> = id.split('-').collect();
-        assert_eq!(
-            parts.iter().map(|p| p.len()).collect::<Vec<_>>(),
-            [8, 4, 4, 4, 12]
-        );
-        assert!(parts[2].starts_with('4'));
-        assert!(parts[3].starts_with(['8', '9', 'a', 'b']));
-        assert_ne!(id, new_session_id().unwrap());
-    }
 
     fn info(id: &str, session: &str) -> StartInfo {
         StartInfo {
@@ -751,20 +424,6 @@ mod tests {
         starts.insert(info("b", "s1"));
         assert_eq!(starts.hello("s1", None, 5).unwrap().start_id, "b");
         assert_eq!(starts.hello("s1", None, 6), None);
-    }
-
-    #[test]
-    fn the_trust_dialogs_cursor_is_read_from_the_pane() {
-        let dialog = |no: &str, yes: &str| {
-            format!(
-                " Accessing workspace:\n /tmp/r/repo\n Quick safety check: Is this a project you created or one you trust?\n Security guide\n {no}No, exit\n {yes}Yes, I trust this folder\n Enter to confirm · Esc to cancel"
-            )
-        };
-        assert_eq!(trust_dialog(&dialog("❯ ", "  ")), Some(Choice::No));
-        assert_eq!(trust_dialog(&dialog("  ", "❯ ")), Some(Choice::Yes));
-        assert_eq!(trust_dialog(&dialog("  ", "  ")), None);
-        assert_eq!(trust_dialog(&dialog("❯ ", "❯ ")), None);
-        assert_eq!(trust_dialog("$ claude --session-id x\n❯ "), None);
     }
 
     #[test]

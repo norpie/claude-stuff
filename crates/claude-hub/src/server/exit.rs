@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::protocol::CommandStatus;
 use crate::state::COMMAND_RESULT_MS;
 
-use super::start::{CURSOR, REDRAW, Tmux};
+use super::backend::claude::{CURSOR, REDRAW, Tmux};
 use super::{Shared, short};
 
 /// In claude 2.1.332's exit dialog, its title and choices in order; the cursor starts on the first.
