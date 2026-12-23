@@ -144,5 +144,18 @@ Steps 1 and 2 go to a `coder`, as they are code to a written spec; step 3 stays 
   asks again, so a start left at the trust dialog can still be followed by a second.
 - `+` in the End dialog of the orchestrator offers an ordinary session in its folder when that is under the hub's roots.
   The default folder isn't. Left as it is.
+### Live run
+
+The temp hub is this branch's debug build in `/tmp/orch-row.9RXs` (`hub.sh`, `config.toml`, port 47987, `hub.pid`): its own
+state, sockets, tmux server and data directory, with a wrapper that points the session's mod at it.
+
+- **TUI (15:04 to 15:06), passed.** The row said `not running · enter starts it`. Enter asked, a second Enter cancelled and
+  nothing had started. Enter then `y` showed `waiting for Claude to start` with a spinner; the session was open within 10
+  s, and the count stayed at 0 sessions. `E` then `y` ended it, and the row went back to not running, with nothing under
+  `Ended or away`. No prompt was sent. Captures: `orchestrator-row-shots/tui-1-running.webp`,
+  `tui-2-not-running.webp` (the two other sessions are made-up hellos).
+
+### Notes
+
 - `docs/code.md` isn't in this brief's files; the new module, command and rows need lines there from the lead.
 - `workflow-notes` isn't installed on this machine, so the notes are still committed in this repo.
