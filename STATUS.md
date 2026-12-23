@@ -1,16 +1,17 @@
-# Status (2026-12-23 06:48)
+# Status (2026-12-23 14:14)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
+- Started 14:14: `tui-start-nix`, main's nix check of claude-tui fails in the start tests (`briefs/tui-start-nix.md`); `notes` stage 2 lands after it (you said land; the check fails only on this).
+- Started 14:14: `orchestrator` stage 4, `workflow-lead start` (`briefs/orchestrator-lead.md`), on your default choices; the table is agreed.
 - `polish` app leftovers landed 06:40 (2aee0b1, `briefs/done/polish-leftovers.md`): keyboard focus, Back after a display change, SendMessage rows, the desktop usage window's scroll, the queue files cache; needs your deploy of the app, TUI and desktop app.
-- `heredoc` patches A-C landed 04:15 (3c290b2, `briefs/done/heredoc-patch.md`); B (ccd12c8) is your call; needs your switch.
-- `orchestrator` stages 2-3 landed 04:17 (8e93ba2, `briefs/done/orchestrator-table.md`): the table in `~/.claude/orchestrator/` waits for your look; `workflow-projects` needs the nix rebuild.
+- `heredoc` patches A-C landed 04:15 (3c290b2, `briefs/done/heredoc-patch.md`), B kept; needs your switch.
+- `orchestrator` stages 2-3 landed 04:17 (8e93ba2, `briefs/done/orchestrator-table.md`): the table in `~/.claude/orchestrator/` agreed 14:00; `workflow-projects` needs the nix rebuild.
 - `aihub` stage 1 landed 04:26 (2bc44d8, `crates/agent-codex`); stage 3 landed 05:12 (3355ef7, `crates/agent-pi`, `briefs/done/aihub-little-coder.md`).
 - `flakes` landed 04:29 (d003fba, `briefs/done/flakes.md`): the hub's restart and login fixes need the hub redeployed; the week's count runs to 12-30.
 - `commands` stages 1-2 landed 04:36 (cce2a4a, `briefs/done/commands.md`): `/model`, `/effort`, `/goal` and 9 more from the clients; needs your deploy of the hub, plugin 0.17.0, TUI and app.
-- `notes` stage 2 built 05:27 on `worktree-notes-layout` (`briefs/notes-layout.md` there); lands after your look.
 - `aihub` stage 2 landed 06:23 (8b9aaa7, `briefs/done/aihub-backend.md`): Codex and little-coder sessions from the TUI and app; needs your deploy with `codex`/`littleCoder` set.
 - `attach` landed 21:42 and closed (de8c5a0, `plans/attach.md`): needs the deploy, then the first real post; the APK for your devices is building.
 - `polish`: the image viewer landed 21:29 (7fbca1a, `briefs/done/viewer.md`); left open: save on Android needs a native command. Needs your deploy of the app.
@@ -41,7 +42,7 @@
 
 - `attach` closed 12-22 (`plans/attach.md`)
 - `commands`, `flakes`, `aihub`, `notes`: active 12-23 (`plans/<id>.md`); `rules` draft
-- `orchestrator` slots across repos and a session that hands them out: active; stages 1-3 landed, stage 4 (the launcher) surveyed, waits on your choices (`plans/orchestrator.md`)
+- `orchestrator` slots across repos and a session that hands them out: active; stages 1-3 landed, stage 4 (the launcher) started 14:14 on your defaults (`plans/orchestrator.md`)
 - `redesign` closed 12-22 (`plans/redesign.md`)
 - `lockview` locks and landings in the app and TUI: active; stages 1–4 landed, deployed 12-22, the live run is left (`plans/lockview.md`)
 - `locks` one lock for the whole machine: active; its exit is met, the week's count is left (`plans/locks.md`)

@@ -70,3 +70,4 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
   (`briefs/orchestrator-table.md`). Not yet run as a live session.
 - 2026-12-23 04:18 Stages 2 and 3 landed (8e93ba2). Open: `more_agents_fit` is given only on spend; the table waits for the user's agreement (review item `orchestrator-table`).
 - 2026-12-23 05:34 Stage 4 surveyed (c133aa8): the hub has no start route for a local session; a tmux script is the smallest launcher. Four choices for the user before it is built.
+- 2026-12-23 14:14 The user took the defaults: the table as drafted (now `AGREED`), and for stage 4 a tmux script, bypassed permissions, the table as the go only for approved work, the user closes leads. Stage 4 started (`briefs/orchestrator-lead.md`).
