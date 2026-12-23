@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use claude_hub::protocol::{Answers, ContextInfo, ModEvent, Question, QuestionOption, Row};
+use hub_protocol::{Answers, ContextInfo, ModEvent, Question, QuestionOption, Row};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};

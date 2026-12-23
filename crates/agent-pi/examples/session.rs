@@ -9,7 +9,7 @@ use std::time::Duration;
 use agent_pi::pi::{Config, Pi, StartOptions};
 use agent_pi::session::{Answer, Decision, Event, Interrupted, Prompted, Session, When};
 use anyhow::{Context, Result, bail, ensure};
-use claude_hub::protocol::{Answers, Block, ModEvent, Question, Row};
+use hub_protocol::{Answers, Block, ModEvent, Question, Row};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const WAIT: Duration = Duration::from_secs(180);

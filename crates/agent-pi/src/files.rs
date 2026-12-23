@@ -8,7 +8,7 @@ use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use claude_hub::protocol::Row;
+use hub_protocol::Row;
 use serde::Deserialize;
 
 use crate::convert::{entry_rows, joined_texts, time_ms};

@@ -5,7 +5,7 @@ edition.workspace = true
 
 [dependencies]
 base64.workspace = true
-claude-hub = { path = "../claude-hub", default-features = false }
+hub-protocol = { path = "../hub-protocol" }
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true

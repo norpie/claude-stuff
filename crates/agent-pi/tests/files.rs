@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use agent_pi::files::{HistoryError, Image, Page, SessionFiles, history, tool_image};
-use claude_hub::protocol::{Block, Row};
+use hub_protocol::{Block, Row};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 

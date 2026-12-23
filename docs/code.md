@@ -264,7 +264,7 @@
   - `tests/fixtures/`: two recorded sessions, account data removed. `examples/session.rs` runs a real short session, which
     spends the OpenAI plan.
 - `crates/agent-pi/`: headless little-coder sessions (milestone `aihub`; lib, not used by the hub yet), over `little-coder --mode
-  rpc`'s JSON lines; written against its pi 1.10.0. Depends on `claude-hub` without its `server` feature, for the row types.
+  rpc`'s JSON lines; written against its pi 1.10.0. Depends on `hub-protocol` for the row types.
   - `src/wire.rs`: the parts of pi's messages and session entries that are read.
   - `src/convert.rs`: entries to `Row`s (`entry_rows`), tool names and inputs as the clients know them (`tool_use`),
     `slash_commands`; pure. Row ids are the entry's id, with `/result`, `/unrun` or `/end`, the same live and in history.

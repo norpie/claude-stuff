@@ -1,6 +1,6 @@
 use agent_pi::convert::{entry_rows, slash_commands, tool_use};
 use agent_pi::wire::{Entry, EntryKind, Message, Model, State, Stats};
-use claude_hub::protocol::{Block, ResultImage, Role, Row, SlashCommand};
+use hub_protocol::{Block, ResultImage, Role, Row, SlashCommand};
 use serde_json::{Value, json};
 
 const DOOR: &str = "little-coder";

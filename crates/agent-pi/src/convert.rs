@@ -1,6 +1,6 @@
 //! Pi's session entries as the hub's rows. Live entries and a session file give the same row ids.
 
-use claude_hub::protocol::{Block, ResultImage, Role, Row, SlashCommand};
+use hub_protocol::{Block, ResultImage, Role, Row, SlashCommand};
 use serde_json::{Map, Value, json};
 
 use crate::wire::{Content, Entry, EntryKind, Message, Part};

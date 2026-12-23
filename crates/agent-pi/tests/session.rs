@@ -12,7 +12,7 @@ use agent_pi::rpc::RpcError;
 use agent_pi::session::{
     Answer, Approval, Decision, Error, Event, Interrupted, Level, Prompted, Session, When,
 };
-use claude_hub::protocol::{Answers, ModEvent, Row};
+use hub_protocol::{Answers, ModEvent, Row};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{
