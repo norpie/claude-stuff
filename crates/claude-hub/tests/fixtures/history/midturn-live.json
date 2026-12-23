@@ -1,0 +1,393 @@
+[
+ {
+  "uuid": "ae28616e-fd14-43dc-8cc8-d39fa448d817",
+  "agent_id": null,
+  "at_ms": 1798000577828,
+  "role": "user",
+  "door": "prompt",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "Start one general-purpose subagent in the background with the prompt: \"Send the message PEACH to main with SendMessage, then end.\" Then run `sh ./work.sh 8` four times yourself in the foreground, one call at a time, mention each word you are sent, and say FINISHED.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "d3cea439-72ca-44b3-b5cf-e73fb9b2b7f7",
+  "agent_id": null,
+  "at_ms": 1798000578994,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01NuQikmeuGM3euDkozj9Ejj",
+    "name": "Agent",
+    "input": {
+     "description": "Send PEACH to main",
+     "prompt": "Send the message PEACH to main with SendMessage, then end.",
+     "run_in_background": "true",
+     "subagent_type": "general-purpose"
+    }
+   }
+  ]
+ },
+ {
+  "uuid": "0cf1764f-9555-4850-9098-e36fe790fd8f",
+  "agent_id": null,
+  "at_ms": 1798000579079,
+  "role": "user",
+  "door": "tool-result",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_result",
+    "tool_use_id": "toolu_01NuQikmeuGM3euDkozj9Ejj",
+    "is_error": false,
+    "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: a57f84fdecd488ac1 (internal ID - do not mention to user. Use SendMessage with to: 'a57f84fdecd488ac1', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: /tmp/claude-1000/-tmp-midturn-rows-scratch/9933e893-de65-4ac8-a209-6d41c25733a7/tasks/a57f84fdecd488ac1.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "76661f8c-fe37-495d-b2b7-da039b75c8a7",
+  "agent_id": null,
+  "at_ms": 1798000579376,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_use",
+    "id": "toolu_014kadU1NEAVNbLh5KdFVF4E",
+    "name": "Bash",
+    "input": {
+     "command": "sh ./work.sh 8",
+     "dangerouslyDisableSandbox": false,
+     "description": "Run work.sh with argument 8 (run 1 of 4)"
+    }
+   }
+  ]
+ },
+ {
+  "uuid": "a46cde3a-ece3-4dd5-a4f5-e6f6d831601f",
+  "agent_id": null,
+  "at_ms": 1798000581347,
+  "role": "user",
+  "door": "queue",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "<agent-message from=\"a57f84fdecd488ac1\">\nPEACH\n</agent-message>",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "00158d9f-d669-496b-a1bf-a6fcd770a6ca",
+  "agent_id": null,
+  "at_ms": 1798000582041,
+  "role": "user",
+  "door": "queue",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "<task-notification>\n<task-id>a57f84fdecd488ac1</task-id>\n<tool-use-id>toolu_01NuQikmeuGM3euDkozj9Ejj</tool-use-id>\n<output-file>/tmp/claude-1000/-tmp-midturn-rows-scratch/9933e893-de65-4ac8-a209-6d41c25733a7/tasks/a57f84fdecd488ac1.output</output-file>\n<status>completed</status>\n<summary>Agent \"Send PEACH to main\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>I sent \"PEACH\" to main. The message is queued for main's next turn.</result>\n<usage><subagent_tokens>15717</subagent_tokens><tool_uses>2</tool_uses><duration_ms>2983</duration_ms></usage>\n</task-notification>",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "dd5678d9-3014-4625-bade-5ef31addfa6b",
+  "agent_id": null,
+  "at_ms": 1798000587519,
+  "role": "user",
+  "door": "tool-result",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_result",
+    "tool_use_id": "toolu_014kadU1NEAVNbLh5KdFVF4E",
+    "is_error": false,
+    "text": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "1eae17c0-7f3f-4346-b5b1-eb649ab826fc",
+  "agent_id": null,
+  "at_ms": 1798000587537,
+  "role": "user",
+  "door": "delivery",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "<agent-message from=\"a57f84fdecd488ac1\">\nPEACH\n</agent-message>",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "f98587b2-b332-43c8-835b-01e08940801a",
+  "agent_id": null,
+  "at_ms": 1798000587544,
+  "role": "user",
+  "door": "delivery",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "<task-notification>\n<task-id>a57f84fdecd488ac1</task-id>\n<tool-use-id>toolu_01NuQikmeuGM3euDkozj9Ejj</tool-use-id>\n<output-file>/tmp/claude-1000/-tmp-midturn-rows-scratch/9933e893-de65-4ac8-a209-6d41c25733a7/tasks/a57f84fdecd488ac1.output</output-file>\n<status>completed</status>\n<summary>Agent \"Send PEACH to main\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>I sent \"PEACH\" to main. The message is queued for main's next turn.</result>\n<usage><subagent_tokens>15717</subagent_tokens><tool_uses>2</tool_uses><duration_ms>2983</duration_ms></usage>\n</task-notification>",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "2deec812-c9b1-4411-9fa4-48de1eee344c",
+  "agent_id": null,
+  "at_ms": 1798000588940,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "thinking"
+   }
+  ]
+ },
+ {
+  "uuid": "be2778df-1139-417e-a246-468debb3942d",
+  "agent_id": null,
+  "at_ms": 1798000589157,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "The first run printed `line 1` through `line 8`. Running the second now.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "07621c7b-75bf-406b-bf1b-67f4d644e72a",
+  "agent_id": null,
+  "at_ms": 1798000589456,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_use",
+    "id": "toolu_01EbAJBYpyXfyRosNAgi5tZ9",
+    "name": "Bash",
+    "input": {
+     "command": "sh ./work.sh 8",
+     "dangerouslyDisableSandbox": false,
+     "description": "Run work.sh with argument 8 (run 2 of 4)"
+    }
+   }
+  ]
+ },
+ {
+  "uuid": "53619700-03d0-4218-a142-0769228b68d5",
+  "agent_id": null,
+  "at_ms": 1798000597539,
+  "role": "user",
+  "door": "tool-result",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_result",
+    "tool_use_id": "toolu_01EbAJBYpyXfyRosNAgi5tZ9",
+    "is_error": false,
+    "text": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "34d9f75d-971f-4e9d-b7b5-d63d95914cbb",
+  "agent_id": null,
+  "at_ms": 1798000597555,
+  "role": "user",
+  "door": "delivery",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "The word is KIWI.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "278ae5ab-6eff-4acc-b0a4-082fcc35154d",
+  "agent_id": null,
+  "at_ms": 1798000598619,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "thinking"
+   }
+  ]
+ },
+ {
+  "uuid": "21376fdc-c511-4d69-b1f6-aa5855a6487f",
+  "agent_id": null,
+  "at_ms": 1798000598811,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "The user's message says the word is KIWI. Running the third call now.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "d62cc500-d390-47be-bac8-de2fe362eb27",
+  "agent_id": null,
+  "at_ms": 1798000599114,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_use",
+    "id": "toolu_016jiLm4t34HpiJT3PZoRAp6",
+    "name": "Bash",
+    "input": {
+     "command": "sh ./work.sh 8",
+     "dangerouslyDisableSandbox": false,
+     "description": "Run work.sh with argument 8 (run 3 of 4)"
+    }
+   }
+  ]
+ },
+ {
+  "uuid": "4786c595-6ef3-41dc-86b1-fdfafbc7ad0a",
+  "agent_id": null,
+  "at_ms": 1798000600220,
+  "role": "user",
+  "door": "queue",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "The word is LIME.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "03d5cdf5-5334-491f-bd2f-56cb3e073a7a",
+  "agent_id": null,
+  "at_ms": 1798000607183,
+  "role": "user",
+  "door": "tool-result",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "tool_result",
+    "tool_use_id": "toolu_016jiLm4t34HpiJT3PZoRAp6",
+    "is_error": false,
+    "text": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "5fd491be-73f8-46c5-a05a-3ff3eee63828",
+  "agent_id": null,
+  "at_ms": 1798000607190,
+  "role": "user",
+  "door": "delivery",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "The word is LIME.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "8c148a17-647a-4483-91ea-b1fa54c8e4c2",
+  "agent_id": null,
+  "at_ms": 1798000607195,
+  "role": "user",
+  "door": "delivery",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "The word is LIME.",
+    "truncated": false
+   }
+  ]
+ },
+ {
+  "uuid": "3e161f33-d1d1-44cc-a0b7-aca78a6bbec5",
+  "agent_id": null,
+  "at_ms": 1798000607964,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "thinking"
+   }
+  ]
+ },
+ {
+  "uuid": "e652c2f6-389b-4a59-ae22-665ae29e7160",
+  "agent_id": null,
+  "at_ms": 1798000608134,
+  "role": "assistant",
+  "door": "response",
+  "is_meta": false,
+  "name": null,
+  "blocks": [
+   {
+    "type": "text",
+    "text": "The user has now sent LIME, after KIWI. Running the fourth and last call.",
+    "truncated": false
+   }
+  ]
+ }
+]
