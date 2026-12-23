@@ -338,6 +338,69 @@ with nothing left. Stages in `orchestrator.md`.
 - Exit: a burn runs with slots counted across at least three repos and the table's order kept, and the user
   reads what it did in the review queue and calls it useful.
 
+## `flakes`: the tests that fail under load
+
+The timing faults left from `timing-tests` and `parity`: the hub-restart review test, the 300-500 ms login
+timeouts in the test hubs, the dropped-login race that can make a client pair again, and the two `claude-tui`
+`git` paging tests that take about a minute and time out at 120 s under load (`briefs/done/timing-tests.md`).
+
+- State: draft (12-23)
+- Needs: none
+- Optional: none
+- Exit: each fault is fixed or explained, and a week of landings has no rerun for any of them.
+
+## `rules`: the workflow rules after the hooks
+
+The bash hook and the other automation from the 12-15 to 12-21 reflection run in warn mode. Read what
+`workflow-hook-stats` shows, then shorten the `RULES.md` rules the hooks replace. With it: the `No such file`
+noise in `workflow-checkin`, and the `locks` count (then `locks` closes).
+
+- State: draft (12-23)
+- Needs: none
+- Optional: none
+- Exit: the rules the hooks enforce are shortened or dropped, and `locks` is closed.
+
+## `commands`: everything the terminal does, from the app and the TUI
+
+The user works from the clients and goes to tmux only for what they don't support (`/model`, `/goal`). The
+plugin passes on only eight built-ins (`plugins/hub/hooks/register.ts:53`). Every built-in of the installed
+Claude Code is sorted into: runs as is, needs an argument, or needs a client screen (a model or effort picker);
+the "Switch model?" confirm is answered, a switch doesn't write the shared `settings.json` default, and the
+clients show the current model. Named for any backend, so `aihub` reuses it (`briefs/aihub-survey.md` 4).
+
+- State: draft (12-23)
+- Needs: none
+- Optional: none
+- Exit: the user goes a week without opening a session's tmux window for a missing command.
+
+## `aihub`: Codex and little-coder sessions in the hub
+
+The hub, app and TUI drive OpenAI Codex (`codex app-server`) and little-coder (pi's `--mode rpc` or an
+extension) as well as Claude Code. Decided (user, 12-23): headless, the terminal only as a fallback, as long as
+everything needed is supported. The plugin protocol is close to agent-neutral; launching, dialog answers,
+history and spend are Claude-only (`briefs/aihub-survey.md`). The rename to `ai-hub` (514 lines in 131 files;
+the app id, state paths, keystore and nix options break a deployed install) is a stage of its own, last.
+
+- State: draft (12-23)
+- Needs: `commands`
+- Optional: none
+- Exit: the user runs a Codex and a little-coder session from the app for a day's work.
+
+## `notes`: the working notes out of the code repos
+
+Every repo's working notes (`STATUS.md`, `plans/`, `briefs/` and the like) move to one private notes repo,
+with work repos in a folder of their own and images outside git; the workflow loads in every repo without
+`/install-workflow` (a global import and session and subagent hooks); then this repo's public history is
+rewritten. Decided (user, 12-23): one notes repo; work repos under their own folder; images outside git; the
+author e-mail, username and hostnames are public on purpose and stay. Still to scrub: LAN and Tailscale
+addresses, the test phone's serial, work project names, the screenshots. Survey: `briefs/notes-survey.md`.
+
+- State: draft (12-23)
+- Needs: none
+- Optional: `orchestrator` (its data directory can live in the notes repo)
+- Exit: every repo runs from the notes repo with nothing installed in it, and this repo's public history has
+  no notes or private details.
+
 ## Later: to look into
 
 Ideas raised but not yet milestones. Each becomes one when it is taken up.
