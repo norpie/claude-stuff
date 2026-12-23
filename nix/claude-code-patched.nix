@@ -79,7 +79,7 @@ let
       count = 1;
     }
     # The worktree guard refuses an isolated agent's command that Claude Code's bash parser can't read. The
-    # hoist and length patches let more heredocs through it; each group works without the others.
+    # hoist, mask and length patches let more heredocs through it; each group works without the others.
     {
       # In `X && cat > f <<'EOF'` the parser moves the last command's redirects to the whole list, and ended
       # the new node at `> f`, which left the heredoc body outside the tree. It now ends where that command
@@ -99,6 +99,16 @@ let
       name = "hoist-not";
       old = "return u(e,\"redirected_statement\",l.startIndex,f.endIndex,[l,...a])";
       new = "return u(e,\"redirected_statement\",l.startIndex,s.endIndex,[l,...a])";
+      count = 1;
+    }
+    {
+      # The checks for brace, backslash and zsh syntax that shells split differently ran on the whole command,
+      # so a Python dict in a heredoc body was refused. They now see spaces in place of a quoted-delimiter
+      # body, which no shell expands, where `br` (the parser's own test) finds the heredoc well formed. The
+      # checks for surrogates, control characters and Unicode spaces still see the raw command.
+      name = "mask-quoted-bodies";
+      old = "if(YVt.test(e))return{kind:\"too-complex\",reason:\"Contains lone surrogate\",differential:!0};if(tgt.test(e))return{kind:\"too-complex\",reason:\"Contains control characters\",differential:!0};if(YOt.test(e))return{kind:\"too-complex\",reason:\"Contains Unicode whitespace\",differential:!0};if(Mr.test(e)&&(o?crr:Dr).test(e))return{kind:\"too-complex\",reason:\"Contains backslash-escaped whitespace\",differential:!0};if(ycs.test(e))return{kind:\"too-complex\",reason:\"Contains zsh ~[ dynamic directory syntax\",differential:!0};if(Scs.test(e))return{kind:\"too-complex\",reason:\"Contains zsh =cmd equals expansion\",differential:!0};if(sSi.test(e))return{kind:\"too-complex\",reason:\"Contains zsh <N-M> numeric-range glob\",differential:!0};if(Wr.test(cn(e)))return{kind:\"too-complex\",reason:\"Contains brace with quote character (expansion obfuscation)\",differential:!0};";
+      new = "{let q=e;if(t&&t!==bk){let b=Buffer.from(e),f=(n)=>n.children.forEach((c)=>c&&(br(c)&&/^['\"]/.test(c.children[1].text)?b.fill(32,c.children[2].startIndex,c.children[2].endIndex):f(c)));f(t);q=b.toString()}let X=YVt.test(e)?\"Contains lone surrogate\":tgt.test(e)?\"Contains control characters\":YOt.test(e)?\"Contains Unicode whitespace\":Mr.test(q)&&(o?crr:Dr).test(q)?\"Contains backslash-escaped whitespace\":ycs.test(q)?\"Contains zsh ~[ dynamic directory syntax\":Scs.test(q)?\"Contains zsh =cmd equals expansion\":sSi.test(q)?\"Contains zsh <N-M> numeric-range glob\":Wr.test(cn(q))?\"Contains brace with quote character (expansion obfuscation)\":0;if(X)return{kind:\"too-complex\",reason:X,differential:!0}}                                                                                                                                                          ";
       count = 1;
     }
     {

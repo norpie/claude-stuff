@@ -67,10 +67,13 @@ To switch before the patches are redone, put `claude-code` back in `dev.nix` for
   same after `|` or `!`). Where a list, pipeline or negation takes over its last command's redirects, the parser
   (`Ft`, `yt` and `V` in 2.1.337; search for `"redirected_statement"`) ended the new node at the last redirect,
   before the heredoc body; it now ends where the last command does.
+- `mask-quoted-bodies`: the parser's whole-command checks, such as "Contains brace with quote character", skip
+  the bodies of heredocs with a quoted delimiter, so `{'a': 1}` in one passes. The code is at the start of `Gt`
+  (2.1.337; search for the reason strings), a function every permission check runs.
 - `parse-length`: the parser reads commands of up to 50,000 characters, where it gave up at 10,000 (`Dt`).
 
-  The hoist and length patches don't depend on each other: drop one by deleting its entries. To check
-  them: a worktree-isolated subagent runs `cd x && cat > f <<'EOF'` and a
+  The hoist, mask and length patches don't depend on each other: drop one by deleting its entries. To check
+  them: a worktree-isolated subagent runs `cd x && cat > f <<'EOF'`, a quoted body holding `{'a': 1}` and a
   command over 10,000 characters, which must pass, and `echo {'a','b'}`, alone and after a quoted body, which
   must be refused.
 
