@@ -22,6 +22,7 @@ use tuidom_ui::{
     NodeRef, Signal, View, component, derived, dyn_spans, effect, fragment, node_ref, on_cleanup,
     on_mount, provide_context, state, untracked, use_context, view,
 };
+use unicode_width::UnicodeWidthStr;
 
 use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
@@ -413,6 +414,8 @@ pub struct Starter {
     /// The place the model and agent choices were last made for.
     backend_was: Arc<Mutex<usize>>,
     model_sel: Signal<usize>,
+    /// The same choice, for the list that stands in for a bar too wide for the form.
+    model_pick: Signal<Option<usize>>,
     agent_sel: Signal<Option<usize>>,
     /// Starts sent from here, to open once ready: hub and start id.
     watched: Arc<Mutex<Vec<(String, String)>>>,
@@ -464,6 +467,7 @@ impl Starter {
             backend_sel: state(0),
             backend_was: Arc::new(Mutex::new(0)),
             model_sel: state(0),
+            model_pick: state(Some(0)),
             agent_sel: state(Some(0)),
             watched: Arc::new(Mutex::new(Vec::new())),
             toasted: Arc::new(Mutex::new(Vec::new())),
@@ -483,6 +487,13 @@ impl Starter {
         effect(move || followed.follow());
         let switched = starter.clone();
         effect(move || switched.switch_backend());
+        let (sel, pick) = (starter.model_sel, starter.model_pick);
+        effect(move || pick.set(Some(sel.get())));
+        effect(move || {
+            if let Some(at) = pick.get() {
+                sel.set(at);
+            }
+        });
         let (typed, refused) = (starter.name, starter.name_error);
         effect(move || {
             typed.get();
@@ -1518,6 +1529,9 @@ impl Starter {
         };
         let backend_sel = self.backend_sel;
         let model_sel = self.model_sel;
+        let model_pick = self.model_pick;
+        let width = self.width;
+        let models_fit = derived(move || bar_fits(&models.get(), modal_width(width.get())));
         let agent_sel = self.agent_sel;
         view! {
             box {
@@ -1533,7 +1547,11 @@ impl Starter {
                 box {
                     style: field_style(),
                     Label { text: "Model".to_string(), tone: LabelTone::Muted },
-                    SegmentedControl { options: models.get(), selected: model_sel },
+                    if models_fit.get() {
+                        SegmentedControl { options: models.get(), selected: model_sel },
+                    } else {
+                        Combobox { options: models.get(), selected: model_pick },
+                    },
                 },
                 if with_agents.get() {
                     box {
@@ -1751,6 +1769,13 @@ impl Head {
             Head::Bad => destructive(),
         }
     }
+}
+
+/// Whether a bar with these choices, each with two cells of padding on both sides, fits in a form
+/// in a modal of this width.
+fn bar_fits(labels: &[String], modal: u16) -> bool {
+    let bar: usize = labels.iter().map(|l| l.width() + 4).sum();
+    bar + 6 <= usize::from(modal)
 }
 
 fn field_style() -> Style {

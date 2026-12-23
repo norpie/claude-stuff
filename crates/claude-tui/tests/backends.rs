@@ -34,6 +34,8 @@ const PNG: &[u8] = &[
 struct Script {
     /// Whether its sessions take notes and serve tool images.
     able: bool,
+    /// Its models after `gpt-a` and `gpt-b`.
+    more_models: Mutex<Vec<String>>,
     /// The folder of its past session.
     cwd: Mutex<String>,
     launches: Mutex<Vec<Launch>>,
@@ -101,7 +103,11 @@ impl Backend for Fake {
 
     async fn choices(&self) -> Result<Choices, String> {
         Ok(Choices {
-            models: vec!["gpt-a".into(), "gpt-b".into()],
+            models: ["gpt-a", "gpt-b"]
+                .map(String::from)
+                .into_iter()
+                .chain(self.0.more_models.lock().unwrap().clone())
+                .collect(),
             default_model: None,
         })
     }
@@ -263,6 +269,25 @@ async fn the_form_offers_what_the_chosen_backend_has() {
     wait_for(&mut h, "Message the session", true).await;
     let launched = script.launched();
     assert_eq!((&launched[0].model, &launched[0].agent), (&None, &None));
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn more_models_than_fit_are_a_list() {
+    let (hub, script, _dir, mut h) = board(false).await;
+    *script.more_models.lock().unwrap() = (1..9).map(|n| format!("gpt-long-{n}")).collect();
+    form(&mut h).await;
+    h.press(KeyCode::Right);
+    wait_for(&mut h, "haiku", false).await;
+    assert!(!h.screen().contains("gpt-a"), "{}", h.screen());
+    h.press(KeyCode::Tab);
+    h.press(KeyCode::Enter);
+    h.type_text("long-7");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "gpt-long-7", true).await;
+    h.press_with(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    wait_for(&mut h, "Message the session", true).await;
+    assert_eq!(script.launched()[0].model.as_deref(), Some("gpt-long-7"));
     hub.handle.stop().await;
 }
 
