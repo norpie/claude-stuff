@@ -7,7 +7,7 @@ Role: worker. Branch: `worktree-orchestrator-hub` from `main`. Files it may touc
 
 ## Where it stands
 
-The spec is under Steps; a coder builds step 1. The lead agreed (12-23) to one line,
+The spec is under Steps; step 1 is built and reviewed (0a44d25), and a coder is on step 2. The lead agreed (12-23) to one line,
 `role: None,`, in four test fixtures of `claude-tui` and `claude-app`, and nothing else there.
 
 ## What the user wants (12-23)
