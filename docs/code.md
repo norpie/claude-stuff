@@ -172,7 +172,8 @@
     `tool_image`) and `AgentSession` (a held session's calls), `Held` and its `AgentEvent`s; `Options.backends` lists
     those beside Claude. `claude.rs`: Claude Code (the tmux window, the `claude` line, the wait for the hello, its
     transcripts); its commands go through the mod. `codex.rs`: Codex through `agent-codex`, one `codex app-server` for
-    every session (config `codex`, `codex_args`). `approval.rs`: a permission request as one question; only an offered
+    every session (config `codex`, `codex_args`). `little_coder.rs`: little-coder through `agent-pi`, one process per session, past
+    sessions read from its files (config `little_coder`, `little_coder_permission_mode`). `approval.rs`: a permission request as one question; only an offered
     option's exact label allows anything.
   - `src/server/held.rs`: drives a held session, doing for it what the mod does for Claude's: hello, events, commands,
     questions, its end.
@@ -261,7 +262,8 @@
     `git-diff <session> <agent>|main <oid>|staged|unstaged|untracked <path> [<old_path>]`.
   - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket. `tests/held.rs`: the
     held sessions' driver against a scripted backend. `tests/codex.rs`: the Codex backend against a fake app server that
-    plays `agent-codex`'s fixtures.
+    plays `agent-codex`'s fixtures. `tests/little_coder.rs`: the little-coder backend against a fake pi,
+    and a shell script as a process that has to be killed.
 - `crates/agent-codex/`: headless Codex sessions (milestone `aihub`; lib, used by the hub's Codex backend), over `codex app-server`'s
   JSON lines on stdio; written against codex-cli 0.174.0. Depends on `hub-protocol` for the row types.
   - `src/wire.rs`: the parts of Codex's messages that are read; an unknown item kind keeps its name (`ItemKind::Unknown`).
@@ -276,14 +278,14 @@
     `rename`, `answer`, `close`), its `Event`s and `Approval`s.
   - `tests/fixtures/`: two recorded sessions, account data removed. `examples/session.rs` runs a real short session, which
     spends the OpenAI plan.
-- `crates/agent-pi/`: headless little-coder sessions (milestone `aihub`; lib, not used by the hub yet), over `little-coder --mode
+- `crates/agent-pi/`: headless little-coder sessions (milestone `aihub`; lib, used by the hub's little-coder backend), over `little-coder --mode
   rpc`'s JSON lines; written against its pi 1.10.0. Depends on `hub-protocol` for the row types.
   - `src/wire.rs`: the parts of pi's messages and session entries that are read.
   - `src/convert.rs`: entries to `Row`s (`entry_rows`), tool names and inputs as the clients know them (`tool_use`),
     `slash_commands`; pure. Row ids are the entry's id, with `/result`, `/unrun` or `/end`, the same live and in history.
   - `src/files.rs`: pi's session files: `SessionFiles` (`list`, `find`), `history` along a file's current branch, `tool_image`.
   - `src/rpc.rs`: commands and their responses; one reader task, `call_then` as in `agent-codex`.
-  - `src/pi.rs`: `Pi` (`start`, `resume`, `models`, `sessions`, `history`, `tool_image`), one process per session.
+  - `src/pi.rs`: `Pi` (`start`, `resume`, `ephemeral`, `models`, `sessions`, `history`, `tool_image`), one process per session.
   - `src/session.rs`: `Session` (`prompt`, `interrupt`, `set_model`, `set_effort`, `compact`, `rename`, `answer`, `history`, `close`)
     and its `Event`s. Rows come from `get_entries` after each message; an outbox of slots keeps them in order with the other
     events. `/clear` gives `Replaced`.
