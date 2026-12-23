@@ -11,7 +11,9 @@ tokio = { workspace = true, features = ["io-util", "process", "sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["io-util", "time"] }
+anyhow.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "time"] }
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
