@@ -1,6 +1,6 @@
 # Brief: `workflow-lead start`, the orchestrator's launcher (`orchestrator` stage 4)
 
-Role: worker. Branch: `worktree-orchestrator-lead` from `main`. Files it may touch: `workflow/tools/lead.sh` and
+Role: worker. Branch: `worktree-orchestrator-lead`, rebased onto `worktree-notes-layout` (55a67f2, which lands first: it changes the same nix and ORCHESTRATOR.md files). Files it may touch: `workflow/tools/lead.sh` and
 `workflow/tools/lead-test.sh` (new), `nix/claude-workflow.nix`, `nix/home-manager-workflow.nix`,
 `workflow/ORCHESTRATOR.md`, `claude-config/agents/orchestrator.md` (only if it names the launcher), this brief.
 The lead does `plans/orchestrator.md`, `STATUS.md` and `docs/code.md`.
