@@ -113,6 +113,7 @@
     Backends (hold a session other than Claude's): `StartOptions.backends` (`BackendOptions`: id, name, models, default,
     `agents`; Claude first, empty when it is alone), `Start.backend`/`StartInfo.backend`, `PastSession.backend`,
     `SessionInfo.backend`, `.capabilities` (`Capabilities`: `notes`, `tool_images`, `spend`) and `.limits` (`LimitInfo`).
+    The machine's orchestrator (`orchestrator` stage 6): `SessionInfo.role` (`SessionRole::Orchestrator`, unknown roles parse to `Other`), `ClientMsg::StartOrchestrator { start_id }` answered by `ServerMsg::Start` (`failed` with `running` names the running one), hub feature `orchestrator`. The hub side is `server/start.rs` (start in `orchestrator_dir`, default `~/.claude/orchestrator`, one at a time) and `state.rs` (the mark, by folder and `--agent orchestrator`, so it holds across a restart); nix option `orchestratorDir`.
     The review queue: `QueueItem` (`QueueKind`, `QueueProject` with `of(&SessionInfo)` (id by remote, name by folder) and `normalize_remote`,
     `project_name` (the repo's or cwd's folder, a worktree counted as its repo; the app re-exports it),
     `QueueLink`, `QueueAnswer`), `QueueList`, `QueueMark`; `ClientMsg::QueueMark`, `QueueOpened`, `QueueAnswer`;
@@ -261,7 +262,7 @@
     `history <session> [<agent>|main] [<before>|-] [<limit>]`, `roots`, `ls <root> [<path>]`,
     `mkdir <root> <path>|- <name>`, `start <root> <path>|- [<model>|-] [<agent>]`;
     `lines()` formats messages. Also `projects`, `sessions <root> <path>|-`,
-    `resume <root> <path>|- <id> [<model>]`, `slash <session>`, `image <session> <file> [<text>]`, `image-get <session> <path>`, `stop <session>`, `watch <session> [off]`,
+    `resume <root> <path>|- <id> [<model>]`, `slash <session>`, `image <session> <file> [<text>]`, `image-get <session> <path>`, `stop <session>`, `watch <session> [off]`, `orchestrator`,
     `opened <session>`, `tool-image <session> <tool_use_id> [<index>] [<agent>]`; it prints notification, withdrawn and standing lines. The
     queue: `queue`, `item`, `item removed`, `queue opened` and result lines; `seen|back|done <item>`,
     `queue-opened`, `decide <item> <text>`, `queue-file <item> <index> <out file>` (`Known::note` returns the next chunk to send; item lines list `file <n>: <name> <size>`). Git: `git-log <session> [<agent>|main] [more]`, `git-commit`, `git-status`,

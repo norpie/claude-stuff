@@ -1,11 +1,12 @@
-# Status (2026-12-23 14:40)
+# Status (2026-12-23 14:50)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
 - `tui-start-nix` landed 14:40 (7871d1e, `briefs/done/tui-start-nix.md`): the start form lost its focus when tuidom reran a block on an unchanged value; `nav::steady` fixes the form, other views unchecked (a tuidom fix would cover them).
-- Started 14:24: `orchestrator` stage 6, the machine's orchestrator session in the hub (`briefs/orchestrator-hub.md`); stage 7, its pinned row in the app and TUI, follows.
+- Started 14:50: `orchestrator` stage 7, the pinned orchestrator row in the app and TUI (`briefs/orchestrator-row.md`); a look point for you.
+- `orchestrator` stage 6 landed 14:50 (dac9fe5, `briefs/done/orchestrator-hub.md`): the hub starts one orchestrator per machine and marks it; needs the deploy.
 - `orchestrator` stage 4 landed 14:26 (ac064ef, `briefs/done/orchestrator-lead.md`): `workflow-lead start <repo>`, one live start in a scratch repo; needs your switch.
 - `notes` stage 2 landed 14:26 (ac064ef, `briefs/done/notes-layout.md`): `workflow-notes`, the global rules import and start hooks; stage 3, the migration, waits for your switch.
 - `polish` app leftovers landed 06:40 (2aee0b1, `briefs/done/polish-leftovers.md`): keyboard focus, Back after a display change, SendMessage rows, the desktop usage window's scroll, the queue files cache; needs your deploy of the app, TUI and desktop app.
@@ -44,7 +45,7 @@
 
 - `attach` closed 12-22 (`plans/attach.md`)
 - `commands`, `flakes`, `aihub`, `notes`: active 12-23 (`plans/<id>.md`); `rules` draft
-- `orchestrator` slots across repos and a session that hands them out: active; stages 1-4 landed; 6 (the hub's orchestrator session) building, 7 (its pinned row) next (`plans/orchestrator.md`)
+- `orchestrator` slots across repos and a session that hands them out: active; stages 1-4 and 6 landed; 7 (the pinned row) building, a look point (`plans/orchestrator.md`)
 - `redesign` closed 12-22 (`plans/redesign.md`)
 - `lockview` locks and landings in the app and TUI: active; stages 1–4 landed, deployed 12-22, the live run is left (`plans/lockview.md`)
 - `locks` one lock for the whole machine: active; its exit is met, the week's count is left (`plans/locks.md`)
