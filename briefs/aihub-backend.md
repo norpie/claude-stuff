@@ -10,9 +10,9 @@ little-coder adapter there; tell the lead before the protocol move lands so that
 
 ## Where it stands
 
-Started 04:39. Steps 1 to 6 (the protocol crate, the trait with Claude, the driver for held sessions, Codex, the TUI, the app)
-are done and reviewed, and the TUI's half of the live run is under way (Findings). 6b (approvals
-read in full) is done too. A coder is on step 7 (05:57); the phone's half of the live run is the worker's, meanwhile.
+Started 04:39, built and run live by 06:20. All steps are done: the protocol crate, the trait with Claude, the driver for held
+sessions, Codex, the TUI, the app, approvals read in full, and little-coder. The live runs (TUI, Note20) are in Findings.
+What is open is in "Left open" at the end.
 
 From the lead (04:50): the nix files in step 4 are approved, and Codex stays opt-in (`codex = "<program>"`). `agent-pi`
 landed at 3355ef7; this branch is rebased on it, and `agent-pi` depends on `hub-protocol` now (lint and its 37 tests pass). Its findings are in
@@ -346,3 +346,32 @@ does 8 (runs).
 - **An APK build failed once** (05:5x to 06:01): Gradle rewrote Tauri's `mobile/android/build` in the shared cargo registry while the
   barcode plugin's build script copied it, so `InvalidCommandException.class` was missing. No other build ran. The same command
   passed the second time. Not looked into further.
+- **Live run, little-coder, from the TUI** (06:12 to 06:18; `little_coder_permission_mode = "manual"`, a scratch `PI_CODING_AGENT_DIR`, the
+  engine's lock held). 1 session, 3 prompts (one of them a refusal's text).
+  - Works: its three models in the picker; start; a command's approval allowed (`five.txt` written); a write's question answered with
+    other text (nothing written, and the text went on as a prompt); context; end; the past list; a resume with the whole
+    history. Its process ends with the hub.
+  - Fixed: a TUI left open kept a hub's start options for good, so one restarted with Codex turned on would never have
+    offered it. It asks again at each connection; seen live by swapping Codex for little-coder under an open TUI. The
+    app already asks each time a machine is picked.
+  - Seen once, not explained: the answer field of "Other" had lost the keyboard after `4`, Enter, then `No, reply…` sent in one burst (so
+    `N`, `o` and `,` reached the app as keys). Tab gave it back. The same keys on the card alone, without `N` and `o`,
+    work. It may be what the coder saw once in tests.
+  - Not a fault: after a question closes, the prompt box is in vim's normal mode (`focus_normal`), so text sent at once is commands.
+  - Left outside the scratch directory: nothing. The one checkpoint in `~/.little-coder/checkpoints/` was deleted; both tools'
+    settings files are unchanged; no `/tmp/.git`, `.codex`, `.agents`.
+
+## Left open
+
+- At deploy: the hub's module needs `codex = "<program>"` and `littleCoder = "<program>"`; the user's `little-coder` wrapper accepts everything
+  unless `littleCoderPermissionMode = "manual"`.
+- Codex and little-coder sessions end when the hub restarts; they can be resumed. Claude's, in tmux, go on.
+- An interrupted Codex command goes on and shows as running until it is over.
+- The hub's notify, ask and review tools aren't offered in Codex or little-coder sessions.
+- A notification for a question of several lines or over 300 characters has no answer buttons.
+- "Refuse and stop" in little-coder drops the prompts queued in that turn without saying so. A compaction there of over 60 s shows as
+  refused while it goes on.
+- `Roots` gives Codex 5 s to start. A TUI that asked while Codex couldn't start keeps the empty list until it reconnects.
+- The hub has no `tracing` subscriber, so the adapters' own logs go nowhere.
+- `new_session_id` is in both `backend/claude.rs` and `backend/little_coder.rs`.
+- No test of a slow read of Claude's past sessions. The wheel doesn't move a tall question card in the TUI. The lost keyboard above.

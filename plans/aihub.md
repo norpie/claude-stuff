@@ -39,3 +39,5 @@ spend are Claude-only. Codex has `codex app-server`; little-coder has pi's `--mo
   model and effort, compaction, history, dialogs, `/clear`), and a real session passed every stage. The corrected table is in the brief. A timer
   in the user's `llama-server-progress` extension ends pi when `/clear` comes within 3 s of a start; not fixed.
 - 2026-12-23 05:12 Stage 3 landed (3355ef7). Stage 2 wires it in after Codex.
+- 2026-12-23 06:20 Stage 2 built: the hub runs Codex and little-coder behind a `Backend` trait beside Claude, and the TUI and the app start, drive,
+  approve and resume both. Live runs passed from the TUI (both) and the Note20 (Codex); 2 Codex sessions, 6 prompts.
