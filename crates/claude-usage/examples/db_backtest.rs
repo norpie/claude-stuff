@@ -7,6 +7,7 @@
 //! - `--half-life H`, `--prior H`: add a variant with the intensity half-life or prior set to `H`
 //!   hours (repeatable; each flag is one variant, scored beside the defaults).
 //! - `--variant H P`: add a variant with both: half-life `H` and prior `P` hours.
+//! - `--spread S`: add a variant with [`Params::spread`] set to `S` percent of the limit.
 //! - `--points`: also print every point of the default parameters.
 //!
 //! Opening the store runs its migrations, so give it a copy, never the live file: for instance
@@ -14,6 +15,10 @@
 //!
 //! A window's at-reset scores need a reading within an hour of its end; a window still running
 //! gets only the horizon scores whose outcome has been read.
+//!
+//! The "within 1 spread / 2 spreads" rows are how often the outcome was that close to the forecast,
+//! at reset per whole day left, at each horizon, and for a window still running at the last whole
+//! hour read.
 //!
 //! The outcomes are the API's readings, which round up, while the predictor's percents are estimates
 //! with a fraction: an exact forecast is half a percent under the outcome on average.
@@ -25,7 +30,7 @@ use anyhow::{Context, bail};
 use claude_usage::api::LimitKind;
 use claude_usage::daemon::HISTORY;
 use claude_usage::predict::backtest::{
-    LimitPoint, Point, Score, coverage, final_reading, reading_at, replay_limits, score,
+    Ahead, LimitPoint, Point, Score, coverage, final_reading, reading_at, replay_limits, score,
     score_by_days_left,
 };
 use claude_usage::predict::{Params, Reading, readings};
@@ -40,10 +45,19 @@ fn main() -> anyhow::Result<()> {
     let mut variants = vec![("default".to_string(), Params::default())];
     let mut print_points = false;
     while let Some(flag) = args.next() {
-        let mut hours = || -> anyhow::Result<f64> {
-            Ok(args.next().context("give a number of hours")?.parse()?)
-        };
+        let mut hours =
+            || -> anyhow::Result<f64> { Ok(args.next().context("give a number")?.parse()?) };
         match flag.as_str() {
+            "--spread" => {
+                let spread = hours()?;
+                variants.push((
+                    format!("spread {spread}"),
+                    Params {
+                        spread,
+                        ..Params::default()
+                    },
+                ));
+            }
             "--half-life" => {
                 let h = hours()?;
                 variants.push((
@@ -230,6 +244,42 @@ fn line(label: &str, s: &Score) -> String {
     )
 }
 
+fn coverage_line(label: &str, points: impl IntoIterator<Item = (f64, f64, f64)>) {
+    let c = coverage(points);
+    println!(
+        "| {label} within 1 spread / 2 spreads | {} | {:.0}% / {:.0}% | (normal: 68% / 95%) |",
+        c.points,
+        100.0 * c.within_one as f64 / c.points.max(1) as f64,
+        100.0 * c.within_two as f64 / c.points.max(1) as f64,
+    );
+}
+
+/// A forecast of the level a horizon ahead, with the outcome.
+type Scored<'a> = (&'a LimitPoint, &'a Ahead, f64);
+
+fn ahead_coverage<'a>(scored: impl IntoIterator<Item = &'a Scored<'a>>) -> Vec<(f64, f64, f64)> {
+    scored
+        .into_iter()
+        .map(|&(_, a, actual)| (a.predicted, a.spread, actual))
+        .collect()
+}
+
+fn capped(window_end: Timestamp, &(p, a, actual): &Scored) -> Point {
+    Point {
+        window_end,
+        at: p.at,
+        hours_in: 168.0 - days_left(p) * 24.0,
+        percent: p.percent,
+        predicted: a.predicted.min(100.0),
+        linear: a.linear.min(100.0),
+        actual,
+    }
+}
+
+fn whole_days_left(p: &LimitPoint) -> i64 {
+    days_left(p) as i64
+}
+
 fn report(
     limit: &str,
     window_end: Timestamp,
@@ -269,13 +319,18 @@ fn report(
                 line(&format!("at reset, {d}–{} days left", d + 1), &s)
             );
         }
-        let c = coverage(pts.iter().map(|p| (p.predicted, p.spread, actual)));
-        println!(
-            "| at reset within 1 spread / 2 spreads | {} | {:.0}% / {:.0}% | (normal: 68% / 95%) |",
-            c.points,
-            100.0 * c.within_one as f64 / c.points.max(1) as f64,
-            100.0 * c.within_two as f64 / c.points.max(1) as f64,
+        coverage_line(
+            "at reset",
+            pts.iter().map(|p| (p.predicted, p.spread, actual)),
         );
+        for (d, _) in score_by_days_left(&at_reset) {
+            coverage_line(
+                &format!("at reset, {d}–{} days left", d + 1),
+                pts.iter()
+                    .filter(|p| whole_days_left(p) == d)
+                    .map(|p| (p.predicted, p.spread, actual)),
+            );
+        }
     }
     let moves = |f: fn(&LimitPoint) -> f64| {
         let v: Vec<f64> = pts.iter().map(|p| f(p).min(100.0)).collect();
@@ -287,75 +342,65 @@ fn report(
         moves(|p| p.predicted),
         moves(|p| p.linear)
     );
-    let ahead_points = |horizon: SignedDuration, from: Timestamp| -> Vec<Point> {
+    let ahead_points = |horizon: SignedDuration, from: Timestamp| -> Vec<Scored> {
         pts.iter()
             .filter(|p| p.at >= from)
             .filter_map(|p| {
                 let a = p.ahead.iter().find(|a| a.horizon == horizon)?;
                 let actual = outcome(readings, p.at + horizon, window_end, last)?;
-                Some(Point {
-                    window_end,
-                    at: p.at,
-                    hours_in: 168.0 - days_left(p) * 24.0,
-                    percent: p.percent,
-                    predicted: a.predicted.min(100.0),
-                    linear: a.linear.min(100.0),
-                    actual,
-                })
+                Some((p, a, actual))
             })
             .collect()
+    };
+    let mae = |scored: &[Scored]| {
+        score(
+            &scored
+                .iter()
+                .map(|s| capped(window_end, s))
+                .collect::<Vec<_>>(),
+        )
     };
     let day_in = first.at + SignedDuration::from_hours(23);
     for h in HORIZONS {
         let horizon = SignedDuration::from_hours(h);
-        println!(
-            "{}",
-            line(&format!("+{h} h"), &score(&ahead_points(horizon, first.at)))
-        );
+        let all = ahead_points(horizon, first.at);
+        println!("{}", line(&format!("+{h} h"), &mae(&all)));
         println!(
             "{}",
             line(
                 &format!("+{h} h, from a day in"),
-                &score(&ahead_points(horizon, day_in))
+                &mae(&ahead_points(horizon, day_in))
             )
         );
+        coverage_line(&format!("+{h} h"), ahead_coverage(&all));
     }
     if final_reading.is_none() {
         // The window is still running: score every point a day or more before the last whole
         // hour read against the reading then.
         let target =
             Timestamp::from_second(last.as_second().div_euclid(3600) * 3600).expect("a whole hour");
-        let to_last: Vec<Point> = pts
+        let to_last: Vec<Scored> = pts
             .iter()
             .filter(|p| p.at + SignedDuration::from_hours(24) <= target)
             .filter_map(|p| {
                 let a = p.ahead.iter().find(|a| p.at + a.horizon == target)?;
-                Some(Point {
-                    window_end,
-                    at: p.at,
-                    hours_in: 168.0 - days_left(p) * 24.0,
-                    percent: p.percent,
-                    predicted: a.predicted.min(100.0),
-                    linear: a.linear.min(100.0),
-                    actual: outcome(readings, target, window_end, last)?,
-                })
+                Some((p, a, outcome(readings, target, window_end, last)?))
             })
             .collect();
-        let actual = to_last.first().map_or(f64::NAN, |p| p.actual);
-        println!(
-            "{}",
-            line(
-                &format!(
-                    "at {} ({actual:.0}%), from 24 h or more before",
-                    show(target)
-                ),
-                &score(&to_last)
-            )
+        let actual = to_last.first().map_or(f64::NAN, |&(_, _, actual)| actual);
+        let points: Vec<Point> = to_last.iter().map(|s| capped(window_end, s)).collect();
+        let label = format!(
+            "at {} ({actual:.0}%), from 24 h or more before",
+            show(target)
         );
-        for (d, s) in score_by_days_left(&to_last) {
-            println!(
-                "{}",
-                line(&format!("  {d}–{} days before the reset", d + 1), &s)
+        println!("{}", line(&label, &score(&points)));
+        coverage_line(&label, ahead_coverage(&to_last));
+        for (d, s) in score_by_days_left(&points) {
+            let label = format!("  {d}–{} days before the reset", d + 1);
+            println!("{}", line(&label, &s));
+            coverage_line(
+                &label,
+                ahead_coverage(to_last.iter().filter(|(p, _, _)| whole_days_left(p) == d)),
             );
         }
     }
