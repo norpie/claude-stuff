@@ -1,6 +1,6 @@
 //! One `codex app-server` process, holding every session.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -29,11 +29,17 @@ const LIVE_DOOR: &str = "codex";
 const HISTORY_DOOR: &str = "history";
 const TURNS_PER_PAGE: u32 = 20;
 const EXIT_WAIT: Duration = Duration::from_secs(5);
+/// How long a server that ended while starting may take to finish its stderr.
+const STDERR_WAIT: Duration = Duration::from_secs(1);
+/// The lines of stderr kept for the error of such a server.
+const STDERR_TAIL: usize = 10;
 
 #[derive(Debug)]
 pub enum Error {
     Rpc(RpcError),
     Spawn(std::io::Error),
+    /// The server ended while starting, with the last it wrote to stderr.
+    Exited(String),
     /// A reply that doesn't parse.
     Shape(serde_json::Error),
     UnknownModel {
@@ -55,6 +61,7 @@ impl fmt::Display for Error {
         match self {
             Self::Rpc(e) => e.fmt(f),
             Self::Spawn(e) => write!(f, "starting the app server failed: {e}"),
+            Self::Exited(said) => write!(f, "the app server ended while starting:\n{said}"),
             Self::Shape(e) => write!(f, "a reply of the app server doesn't parse: {e}"),
             Self::UnknownModel { name, known } => {
                 write!(f, "unknown model {name}; known: {}", known.join(", "))
@@ -643,13 +650,33 @@ impl AppServer {
         else {
             return Err(Error::Spawn(std::io::Error::other("a pipe is missing")));
         };
-        tokio::spawn(async move {
+        let tail = Arc::new(Mutex::new(VecDeque::new()));
+        let kept = tail.clone();
+        let read = tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 tracing::debug!("app server: {line}");
+                let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                if kept.len() == STDERR_TAIL {
+                    kept.pop_front();
+                }
+                kept.push_back(line);
             }
         });
-        Self::handshake(stdout, stdin, Some(child)).await
+        let opened = Self::handshake(stdout, stdin, Some(child)).await;
+        if !matches!(opened, Err(Error::Rpc(RpcError::Closed))) {
+            return opened;
+        }
+        let _ = tokio::time::timeout(STDERR_WAIT, read).await;
+        let said: Vec<String> = tail
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain(..)
+            .collect();
+        match said.is_empty() {
+            true => opened,
+            false => Err(Error::Exited(said.join("\n"))),
+        }
     }
 
     /// Speaks to a server over a stream that is already open.

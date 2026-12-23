@@ -792,3 +792,18 @@ async fn a_spawned_server_that_says_nothing_is_an_error() {
     let spawned = AppServer::spawn(&config).await;
     assert!(matches!(spawned, Err(Error::Rpc(RpcError::Closed))));
 }
+
+#[tokio::test]
+async fn a_server_that_cannot_start_says_why() {
+    let config = |script: &str| ServerConfig {
+        program: "sh".to_string(),
+        args: vec!["-c".to_string(), script.to_string()],
+    };
+    let failed = AppServer::spawn(&config("echo 'Error: a bad setting' >&2; exit 1")).await;
+    let Err(Error::Exited(said)) = failed else {
+        panic!("not an early end");
+    };
+    assert_eq!(said, "Error: a bad setting");
+    let silent = AppServer::spawn(&config("exit 1")).await;
+    assert!(matches!(silent, Err(Error::Rpc(RpcError::Closed))));
+}
