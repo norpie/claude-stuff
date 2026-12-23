@@ -89,6 +89,12 @@ fn session_summary(info: &SessionInfo) -> String {
     if !info.crons.is_empty() {
         parts.push(format!("crons {}", info.crons.len()));
     }
+    for l in &info.limits {
+        parts.push(format!("{} {:.0}%", l.label, l.percent));
+    }
+    if info.backend != "claude" {
+        parts.push(info.backend.clone());
+    }
     parts.push(format!("hellos {}", info.hellos));
     parts.join("  ")
 }
@@ -1529,9 +1535,20 @@ impl Known {
     }
 
     /// `projects`, `sessions <root> <path>|-`, `resume <root> <path>|- <id> [<model>]`, `roots`, `ls <root> [<path>]`, `mkdir <root> <path>|- <name>` or `start <root> <path>|-
-    /// [<model>|-] [<agent>]`; a root by its number or in full.
+    /// [<model>|-] [<agent>]`; a root by its number or in full. `start` and `resume` take
+    /// `--backend <id>` anywhere after the verb.
     fn parse_start(&self, verb: &str, rest: &str, start_id: &str) -> Result<ClientMsg, String> {
-        let words: Vec<&str> = rest.split_whitespace().collect();
+        let mut words: Vec<&str> = rest.split_whitespace().collect();
+        let mut backend = None;
+        if matches!(verb, "start" | "resume")
+            && let Some(at) = words.iter().position(|w| *w == "--backend")
+        {
+            let id = words
+                .get(at + 1)
+                .ok_or_else(|| "--backend takes a backend's id".to_string())?;
+            backend = Some(id.to_string());
+            words.drain(at..at + 2);
+        }
         let path = |i: usize| {
             words
                 .get(i)
@@ -1547,7 +1564,7 @@ impl Known {
                 path: path(1),
             }),
             ("resume", 3..=4) => Ok(ClientMsg::Start {
-                backend: None,
+                backend,
                 start_id: start_id.to_string(),
                 root: self.root(words[0]),
                 path: path(1),
@@ -1565,7 +1582,7 @@ impl Known {
                 name: words[2].to_string(),
             }),
             ("start", 1..=4) => Ok(ClientMsg::Start {
-                backend: None,
+                backend,
                 start_id: start_id.to_string(),
                 root: self.root(words[0]),
                 path: path(1),
@@ -2615,6 +2632,43 @@ mod tests {
         assert_eq!(id, "toolu_02xyz");
         let (id, _) = answers_of(&open, "answer abc Red");
         assert_eq!(id, "toolu_01abc");
+    }
+
+    #[test]
+    fn a_start_names_a_backend_and_its_session_shows_it_with_its_limits() {
+        let known = Known::default();
+        let started = |line: &str| match known.parse(line, "c1") {
+            Some(Ok(ClientMsg::Start {
+                backend,
+                model,
+                path,
+                ..
+            })) => (backend, model, path),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            started("start /r p --backend codex m1"),
+            (Some("codex".into()), Some("m1".into()), "p".into())
+        );
+        assert_eq!(
+            started("resume /r - id --backend codex"),
+            (Some("codex".into()), None, String::new())
+        );
+        assert_eq!(started("start /r -"), (None, None, String::new()));
+        assert!(matches!(
+            known.parse("start /r p --backend", "c1"),
+            Some(Err(_))
+        ));
+
+        let mut i = info();
+        assert!(!session_summary(&i).contains("claude  hellos"));
+        i.backend = "codex".into();
+        i.limits = vec![crate::protocol::LimitInfo {
+            label: "5h".into(),
+            percent: 12.4,
+            resets_ms: None,
+        }];
+        assert!(session_summary(&i).contains("  5h 12%  codex  hellos 2"));
     }
 
     #[test]
