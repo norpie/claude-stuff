@@ -8,7 +8,7 @@ Not `workflow/RULES.md` or `workflow/LEAD.md`: the lead edits those after.
 
 ## Where it stands
 
-Not started (03:40).
+Spec written (Steps, below); a coder builds step 1, the worker does steps 2 to 4.
 
 ## What has to exist
 
@@ -40,5 +40,35 @@ project at a surface level and hands out worker slots. Two stages:
 A session started in this repo with "read workflow/ORCHESTRATOR.md" can say what each project has ready and
 what the table says, from the data directory alone. Check that yourself with a `reader` given only
 `ORCHESTRATOR.md` and the data directory.
+
+## Steps
+
+1. **`workflow-projects`** (`workflow/tools/projects.sh`, `projects-test.sh`, `nix/claude-workflow.nix`,
+   `nix/home-manager-workflow.nix`), in the style of `slots.sh` (usage text, `die`/`bad_usage`, exit 2 on bad input):
+   - The data directory is `${WORKFLOW_ORCHESTRATOR_DIR:-$HOME/.claude/orchestrator}`. This default is the only
+     place the path is written; `workflow-projects --dir` prints it.
+   - With no argument it lists every repo using the workflow: a directory under `${WORKFLOW_REPOS_DIR:-$HOME/repos}`
+     with a `STATUS.md` and an `AGENTS.md` that contains `workflow/RULES.md`, or with a `STATUS.md` and a note in
+     `projects/` (keyboard has no import line). `find -maxdepth 4`, not following symlinks, pruning hidden
+     directories, `node_modules` and `target`.
+   - One line per repo, sorted by path: `<state>  <repo path>  status <local YYYY-MM-DD HH:MM>  read <same, or never>`.
+     The state is `new` (no `projects/<basename>.md`), `changed` (`STATUS.md` modified at or after the note's
+     minute) or `current`. The note's time is its line `Read: YYYY-MM-DD HH:MM` (local time); a note without a
+     valid one counts as `changed`, read `never`.
+   - A note whose repo wasn't found prints `gone  <note path>`. It writes nothing. A missing data directory
+     makes every repo `new`.
+   - Test: own temp directories, never the real ones: each of the four states, a missing or invalid `Read:` line,
+     a repo without the import and without a note left out, a symlinked repo and a `.claude/worktrees/x` copy
+     left out, a repo at depth 3 (`a/b/repo`), `--dir`, a missing data directory, a bad argument.
+   - Packaged and tested in the package build as `workflow-slots` is.
+   Check: shellcheck clean, and `workflow-lock --build nix build --no-link -L .#claude-workflow`.
+2. **The data directory** (outside git): `projects/<repo>.md` and `table.md`, from each `STATUS.md`. The files
+   total 40 KB, so the worker reads them itself this time. Check: `projects.sh` shows every repo `current`.
+3. **`workflow/ORCHESTRATOR.md`** (under 80 lines) and **`claude-config/agents/orchestrator.md`**.
+   Check: a `reader` given only `ORCHESTRATOR.md` and the data directory says what each project has ready and
+   what the table says; its answers compared with the `STATUS.md` files.
+4. The log line in `plans/orchestrator.md`, Findings, `workflow-land --check`.
+
+Who builds: step 1 is a script with a test, so a `coder` builds it; steps 2 to 4 are notes and stay with the worker.
 
 ## Findings
