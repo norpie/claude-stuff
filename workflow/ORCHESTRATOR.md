@@ -60,6 +60,13 @@ gets it from them. Don't poll. While a lead it started runs, a 15-minute timer (
 `workflow-slots status`, `ListAgents` and `review list`; delete it once none of its leads runs, so an idle orchestrator
 costs nothing.
 
+## Idle leads and the disk (user, 12-23)
+
+- **Idle leads**: a lead about to sit idle longer than the prompt cache lasts (about 50 minutes) is told to run
+  `mcp__self-compact__compact`, so its next wake-up doesn't pay for a full context at the uncached rate.
+- **The disk**: check free space every so often (`df -h ~/repos`). As it nears full, ask the leads to run `cargo clean`
+  in finished worktrees and whether any worktrees were left open.
+
 ## Reports
 
 The user reads the review queue, not this session's scrollback. Post under keys starting `orch-`, one per subject:
