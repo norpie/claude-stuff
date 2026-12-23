@@ -1,4 +1,4 @@
-# Status (2026-12-22 21:42)
+# Status (2026-12-23 03:11)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
@@ -13,7 +13,7 @@
 
 - Workflow automation from the 12-15 to 12-21 reflection (23:05): `land-wait`, `bash-hook` (warn mode), `checkin-holder` landed (`briefs/done/`); deployed and registered in `settings.json` 12-22 (warn mode); next: report `workflow-hook-stats` after a few days, then shorten the `RULES.md` rules the hook replaces.
 
-- `orchestrator` started 14:07: stage 1 `workflow-slots` landed (763a2e5, needs the nix rebuild; `briefs/done/slots.md`); stage 2 next; the reset burn plan waits on your pass through the `reset-<repo>` review items (`plans/orchestrator.md`).
+- `orchestrator` started 14:07: stage 1 `workflow-slots` landed (763a2e5, needs the nix rebuild; `briefs/done/slots.md`); stage 2 next, changed 12-23: the table and project notes in the orchestrator's own data directory, each repo's `STATUS.md` as its ready signal (`plans/orchestrator.md`).
 
 - `locks` stage 4, FIFO waiters, landed (d932629; needs the nix rebuild, `briefs/done/lock-fifo.md`).
 

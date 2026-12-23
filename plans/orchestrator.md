@@ -29,6 +29,11 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
    table, posting to the review queue. Hooks and tools start in warn mode, as the bash hook did.
 5. **Default until decided: who sets the per-repo cap.** The cap is the daemon's `more_agents_fit`, less load
    and disk, split by the priority table.
+6. **The ready signal is each repo's `STATUS.md` (user, 12-23).** Every repo has its milestones planned ahead,
+   and one `reader` over its `STATUS.md` finds them. No per-repo ready file.
+7. **Its own data directory (user, 12-23).** The orchestrator keeps its state in a directory of its own: the
+   priority table, and a surface-level note per project (path, what it is, its milestones and when they were
+   last read). Default until decided: `~/.claude/orchestrator/`, outside git.
 
 ## Stages
 
@@ -36,8 +41,9 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
    `status`, with holders recorded per repo and session, dead holders dropped, the cap from a settings file
    with the daemon's advice as an optional input. Warn mode first: a lead that skips it isn't blocked.
    `workflow-checkin` prints the slots a lead holds. Brief: `briefs/done/slots.md`.
-2. **The ready signal and the table.** A file per repo with the lead's ready briefs and running workers, and the
-   priority table. Read by the orchestrator, written by the lead's check-in.
+2. **The data directory and the table.** The orchestrator's directory (decision 7) with the priority table and
+   one note per project, refreshed by a `reader` over each repo's `STATUS.md` (decision 6). Running workers
+   come from `workflow-slots status`.
 3. **The orchestrator's rules and agent.** `workflow/ORCHESTRATOR.md` (short) and an agent definition. Run by
    hand for the reset burn: the user and the lead of this repo fix the table and the lead acts as the
    orchestrator with `workflow-slots`.
@@ -56,3 +62,5 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
   owner pid and start ticks, cap 8 by default, warn log) and checkin's two `slots:` lines; tested in the
   package build and used for real by two shells. `--wait` isn't fair to a waiter (`briefs/done/slots.md`).
 - 2026-12-22 14:17 Landed (763a2e5). Open: `--wait` favours a holder that releases and retakes; reading the cap from the daemon needs a `claude-usage advice --json`.
+- 2026-12-23 03:11 Stage 2 changed on the user's word: the ready signal is each repo's `STATUS.md`, and the
+  table and project notes live in the orchestrator's own data directory. Stages 3-5 agreed as written.
