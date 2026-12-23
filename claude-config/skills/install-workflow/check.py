@@ -5,11 +5,15 @@ Usage: python3 -I check.py [--approve-import] <repo>
 With `--approve-import` it first marks the import from outside the repo as approved in `~/.claude.json`, so the
 repo's first session doesn't stop to ask.
 
+A repo's notes are in its folder of the notes repo (found with `workflow-notes dir`) or, until it moves, in the repo
+itself. A moved repo needs no import line and no templates, and its notes have to have left the code repo.
+
 Prints one line per finding, `<kind> <what>`, and nothing when the install is complete and in sync. The kinds:
 `user` (the machine's setup), `approve` (the import not yet approved for the repo), `missing` (a file or line the repo lacks,
 among them `scripts/check` and the `workflow-land` rows of `AGENTS.md`), `convert` (a copy of the workflow
-from before the import, or a `scripts/up.sh` to rename to `scripts/up`), `placeholder` (a template `<...>` still unfilled), `override` (a project agent with
-the name of a shared one), `drift` (a repo file that differs from its template).
+from before the import, notes left in the code repo of a moved one, or a `scripts/up.sh` to rename to `scripts/up`),
+`placeholder` (a template `<...>` still unfilled), `override` (a project agent with the name of a shared one), `drift`
+(a repo file that differs from its template).
 """
 
 import json
@@ -27,11 +31,7 @@ APPROVED = "hasClaudeMdExternalIncludesApproved"
 CLAUDE = HOME / ".claude"
 WORKFLOW = CLAUDE / "workflow"
 IMPORT = "@~/.claude/workflow/RULES.md"
-ENV = {
-    "BASH_MAX_TIMEOUT_MS": "2700000",
-    "BASH_DEFAULT_TIMEOUT_MS": "120000",
-    "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2",
-}
+ENV = {"CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2"}
 # Headings of the shared rules: a repo's AGENTS.md with one of these still holds a copy of them.
 SHARED_HEADINGS = (
     "## Plans and status",
@@ -43,7 +43,8 @@ SHARED_HEADINGS = (
 )
 # Copies the repo kept from before the tools were packaged.
 OLD_TOOLS = {"tools/checkin.sh": "workflow-checkin", "tools/lock.sh": "workflow-lock"}
-NOTES = ("AGENTS.md", "LEAD.md")
+# What a moved repo must no longer hold.
+MOVED = ("STATUS.md", "plans", "briefs", "LEAD.md")
 
 
 def user_findings():
@@ -59,6 +60,12 @@ def user_findings():
     for key, want in ENV.items():
         if env.get(key) != want:
             out.append(f"user settings env {key} is {env.get(key)!r}, want {want!r}")
+    try:
+        imported = IMPORT in (CLAUDE / "CLAUDE.md").read_text()
+    except OSError:
+        imported = False
+    if not imported:
+        out.append(f"user ~/.claude/CLAUDE.md lacks the import line {IMPORT}")
     for tool in ("workflow-checkin", "workflow-lock", "workflow-land"):
         if shutil.which(tool) is None:
             out.append(f"user {tool} not on PATH (programs.claude-workflow.enable in home-manager)")
@@ -81,6 +88,22 @@ def approve_import(repo):
     os.replace(tmp, STATE)
 
 
+def notes_folder(repo):
+    """The repo's notes folder, the repo itself while it holds its own notes, or None with neither."""
+    script = WORKFLOW / "tools/notes.sh"
+    if not script.exists():
+        sys.exit(f"{script} is missing: link ~/repos/claude/workflow to ~/.claude/workflow first")
+    found = subprocess.run(["bash", str(script), "dir", str(repo)], capture_output=True, text=True)
+    folder = Path(found.stdout.rstrip("\n")) if found.returncode == 0 else None
+    # A main checkout has a .git and a project's folder in the notes repo has none.
+    if folder and not (folder / ".git").exists():
+        return folder
+    # Notes without the import line still count, so that the line is asked for.
+    if folder or (repo / "STATUS.md").exists() or (repo / "plans").exists():
+        return repo
+    return None
+
+
 def import_findings(repo):
     agents = repo / "AGENTS.md"
     if not (agents.exists() and IMPORT in agents.read_text()):
@@ -98,8 +121,9 @@ def placeholders(template_text):
     return set(re.findall(r"<[^<>`\n]{3,}>", template_text)) - {"<name>", "<item>", "<crate>", "<port>", "<branch>"}
 
 
-def repo_findings(repo):
+def repo_findings(repo, notes):
     out = []
+    moved = notes is not None and notes != repo
     agents = repo / "AGENTS.md"
     claude = repo / "CLAUDE.md"
     if not agents.exists():
@@ -109,8 +133,10 @@ def repo_findings(repo):
             out.append("missing AGENTS.md")
     else:
         text = agents.read_text()
-        if IMPORT not in text:
+        if notes == repo and IMPORT not in text:
             out.append(f"missing AGENTS.md lacks the import line {IMPORT}")
+        if moved and IMPORT in text:
+            out.append("convert AGENTS.md still has the import line")
         for h in SHARED_HEADINGS:
             if re.search(rf"^{re.escape(h)}\s*$", text, re.M):
                 out.append(f"convert AGENTS.md still has the shared section '{h}'")
@@ -120,17 +146,27 @@ def repo_findings(repo):
             out.append("missing AGENTS.md doesn't name workflow-land (rows for --check and landing a branch)")
         if not (claude.is_symlink() and os.readlink(claude) == "AGENTS.md"):
             out.append("missing CLAUDE.md is not a link to AGENTS.md")
-    lead = repo / "LEAD.md"
+    lead = (notes or repo) / "LEAD.md"
     if lead.exists() and re.search(r"^## (Check-ins|Landing branches|How many agents)\s*$", lead.read_text(), re.M):
         out.append("convert LEAD.md still has sections of the shared LEAD.md")
 
-    for rel in ("STATUS.md", "plans/PLAN.md", "plans/TEMPLATE.md", "briefs/TEMPLATE.md", "briefs/done"):
-        if not (repo / rel).exists():
-            out.append(f"missing {rel}")
-    for rel in ("plans/TEMPLATE.md", "briefs/TEMPLATE.md"):
-        mine, theirs = repo / rel, WORKFLOW / rel
-        if mine.exists() and mine.read_text() != theirs.read_text():
-            out.append(f"drift {rel} differs from ~/.claude/workflow/{rel}")
+    if notes is None:
+        out.append("missing notes folder (workflow-notes init)")
+    elif moved:
+        for rel in ("STATUS.md", "plans/PLAN.md", "briefs/done"):
+            if not (notes / rel).exists():
+                out.append(f"missing {rel} in {notes}")
+        for rel in MOVED:
+            if (repo / rel).exists():
+                out.append(f"convert {rel} is still in the code repo; its place is {notes}")
+    else:
+        for rel in ("STATUS.md", "plans/PLAN.md", "plans/TEMPLATE.md", "briefs/TEMPLATE.md", "briefs/done"):
+            if not (repo / rel).exists():
+                out.append(f"missing {rel}")
+        for rel in ("plans/TEMPLATE.md", "briefs/TEMPLATE.md"):
+            mine, theirs = repo / rel, WORKFLOW / rel
+            if mine.exists() and mine.read_text() != theirs.read_text():
+                out.append(f"drift {rel} differs from ~/.claude/workflow/{rel}")
 
     check = repo / "scripts/check"
     if not check.exists():
@@ -157,9 +193,9 @@ def repo_findings(repo):
     for rel, tool in OLD_TOOLS.items():
         if (repo / rel).exists():
             out.append(f"convert {rel} is a copy of {tool}")
-        for note in NOTES:
-            if (repo / note).exists() and rel in (repo / note).read_text():
-                out.append(f"convert {note} names {rel}; use {tool}")
+        for note in (agents, lead):
+            if note.exists() and rel in note.read_text():
+                out.append(f"convert {note.name} names {rel}; use {tool}")
     return out
 
 
@@ -174,7 +210,9 @@ def main():
         sys.exit("~/.claude/workflow/RULES.md is missing: link ~/repos/claude/workflow to ~/.claude/workflow first")
     if approve:
         approve_import(repo)
-    for line in user_findings() + repo_findings(repo) + import_findings(repo):
+    notes = notes_folder(repo)
+    approval = import_findings(repo) if notes in (repo, None) else []
+    for line in user_findings() + repo_findings(repo, notes) + approval:
         print(line)
 
 
