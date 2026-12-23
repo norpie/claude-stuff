@@ -7,7 +7,7 @@ import type { Running, Task, Windows } from '../types'
 
 type Any = any
 
-const MOD_VERSION = '0.19.0'
+const MOD_VERSION = '0.20.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -506,6 +506,7 @@ const S = {
   helloOwed: true,
   lastHelloId: '',
   lastBranch: undefined as string | undefined,
+  lastCwd: undefined as string | undefined,
   // The main conversation's model and effort as the hub was last told them. The effort is unknown
   // after a switch until a turn ends.
   model: undefined as string | undefined,
@@ -586,25 +587,32 @@ async function post($: EngineInterface, path: string, body: unknown): Promise<An
   return JSON.parse(res.text)
 }
 
-async function detectBranch($: EngineInterface): Promise<string | undefined> {
+// The project is the repo the session started in (or was moved to by `/cd` or a worktree): a shell `cd` changes
+// `$.session.cwd()` and `$.session.repo()`, but not `$.session.root()`.
+async function detectPlace($: EngineInterface) {
   const cwd = await attempt(() => $.session.cwd())
-  if (!cwd) return undefined
-  const copy = await attempt(() => $.vcs.detect({ path: cwd }))
-  return copy?.branch ?? undefined
+  const root = await attempt(() => $.session.root())
+  const here = cwd ? await attempt(() => $.vcs.detect({ path: cwd })) : undefined
+  const started = root && root !== cwd ? await attempt(() => $.vcs.detect({ path: root })) : here
+  const project = started ?? here
+  const repoRoot = project ? (project.mainRoot ?? project.root) : undefined
+  const copy = here && (here.mainRoot ?? here.root) === repoRoot ? here : project
+  return { cwd, root, repoRoot, remote: project?.remote ?? undefined, branch: copy?.branch ?? undefined }
 }
 
 async function buildHello($: EngineInterface, id: string) {
-  const cwd = await attempt(() => $.session.cwd())
-  const repo = await attempt(() => $.session.repo())
+  const place = await detectPlace($)
   const info = await attempt(() => $.session.info())
-  S.lastBranch = await detectBranch($)
+  S.lastBranch = place.branch
+  S.lastCwd = place.cwd
   const model = await attempt(() => $.session.model())
   S.model = model ?? S.model
   return {
     session_id: id,
-    cwd: cwd ?? '',
-    repo_root: repo?.root,
-    repo_remote: repo?.remote ?? undefined,
+    cwd: place.cwd ?? '',
+    start_dir: place.root,
+    repo_root: place.repoRoot,
+    repo_remote: place.remote,
     branch: S.lastBranch,
     tmux_pane: await attempt(() => $.env.get('TMUX_PANE')),
     tmux: await attempt(() => $.env.get('TMUX')),
@@ -1041,10 +1049,10 @@ function touch($: EngineInterface) {
   $.clock.after(0, () => void begin($))
 }
 
-async function checkBranch($: EngineInterface) {
+async function checkPlace($: EngineInterface) {
   if (S.disabled) return
-  const branch = await detectBranch($)
-  if (branch !== S.lastBranch) {
+  const { branch, cwd } = await detectPlace($)
+  if (branch !== S.lastBranch || cwd !== S.lastCwd) {
     S.helloOwed = true
     scheduleFlush($, 0)
   }
@@ -1667,7 +1675,7 @@ export const register: Register = on => {
       if (!ev.agentId) {
         if (S.mainTurn === ev.turnId) S.mainTurn = undefined
         S.turnEnds.get(ev.turnId)?.()
-        $.clock.after(0, () => void checkBranch($))
+        $.clock.after(0, () => void checkPlace($))
         $.clock.after(0, () => void slashSweep($))
         $.clock.after(0, () => void cronSweep($))
         $.clock.after(0, () => void readCompact($))
