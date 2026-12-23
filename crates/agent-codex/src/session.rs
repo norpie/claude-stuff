@@ -94,14 +94,19 @@ pub(crate) struct Waiting {
 pub(crate) enum Asks {
     Command(Vec<Decision>),
     FileChange(Vec<Decision>),
-    Permissions(Value),
+    Permissions {
+        asked: Value,
+        /// The turn that asked, which may be a subagent's.
+        thread_id: String,
+        turn_id: String,
+    },
     /// Each question's id and text.
     Questions(Vec<(String, String)>),
 }
 
 impl Waiting {
-    /// The response's result, and whether the turn is to be interrupted after it.
-    fn response(&self, answer: &Answer) -> Result<(Value, bool), Error> {
+    /// The response's result, and the thread and turn to interrupt after it.
+    fn response(&self, answer: &Answer) -> Result<(Value, Option<(String, String)>), Error> {
         match (&self.asks, answer) {
             (Asks::Command(offered) | Asks::FileChange(offered), Answer::Decision(decision)) => {
                 if !offered.contains(decision) {
@@ -113,9 +118,16 @@ impl Waiting {
                     Decision::Decline => "decline",
                     Decision::Cancel => "cancel",
                 };
-                Ok((json!({ "decision": decision }), false))
+                Ok((json!({ "decision": decision }), None))
             }
-            (Asks::Permissions(asked), Answer::Decision(decision)) => {
+            (
+                Asks::Permissions {
+                    asked,
+                    thread_id,
+                    turn_id,
+                },
+                Answer::Decision(decision),
+            ) => {
                 let granted: Map<String, Value> = match decision {
                     Decision::Accept | Decision::AcceptForSession => asked
                         .as_object()
@@ -131,7 +143,9 @@ impl Waiting {
                     _ => "turn",
                 };
                 let result = json!({ "permissions": granted, "scope": scope });
-                Ok((result, *decision == Decision::Cancel))
+                let interrupt =
+                    (*decision == Decision::Cancel).then(|| (thread_id.clone(), turn_id.clone()));
+                Ok((result, interrupt))
             }
             (Asks::Questions(questions), Answer::Answers(answers)) => {
                 let answers: Map<String, Value> = questions
@@ -141,7 +155,7 @@ impl Waiting {
                         Some((id.clone(), json!({ "answers": [answer] })))
                     })
                     .collect();
-                Ok((json!({ "answers": answers }), false))
+                Ok((json!({ "answers": answers }), None))
             }
             _ => Err(Error::WrongAnswer),
         }
@@ -193,7 +207,11 @@ impl Session {
         let Some(turn_id) = self.server.state().lock().active_turn(&self.thread_id) else {
             return Ok(false);
         };
-        let params = json!({ "threadId": self.thread_id, "turnId": turn_id });
+        self.interrupt_turn(&self.thread_id, &turn_id).await
+    }
+
+    async fn interrupt_turn(&self, thread_id: &str, turn_id: &str) -> Result<bool, Error> {
+        let params = json!({ "threadId": thread_id, "turnId": turn_id });
         match self.server.rpc().call("turn/interrupt", params).await {
             Ok(_) => Ok(true),
             // The turn ended first.
@@ -284,8 +302,8 @@ impl Session {
             (request, result, interrupt)
         };
         self.server.rpc().respond(&request, Ok(result))?;
-        if interrupt {
-            self.interrupt().await?;
+        if let Some((thread_id, turn_id)) = interrupt {
+            self.interrupt_turn(&thread_id, &turn_id).await?;
         }
         Ok(())
     }

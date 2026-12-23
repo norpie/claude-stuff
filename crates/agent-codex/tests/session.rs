@@ -679,6 +679,42 @@ async fn questions_and_permissions() {
 }
 
 #[tokio::test]
+async fn cancelling_a_subagents_permissions_interrupts_its_turn() {
+    let (app, mut fake) = connect().await;
+    let (session, mut events) = start(&app, &mut fake).await;
+    prompt(&session, &mut fake, SESSION, 13).await;
+    fake.send(
+        &json!({"method": "item/started", "params": {"threadId": THREAD, "turnId": "t",
+        "item": {"type": "subAgentActivity", "id": "a", "kind": "started",
+                 "agentThreadId": CHILD, "agentPath": "/root/c"}}}),
+    )
+    .await;
+    fake.send(
+        &json!({"id": 4, "method": "item/permissions/requestApproval",
+        "params": {"threadId": CHILD, "turnId": "child-turn", "itemId": "i",
+                   "permissions": {"network": {"enabled": true}}}}),
+    )
+    .await;
+    let (_, permissions) = approval(&mut events).await;
+    assert_eq!(permissions.agent_id.as_deref(), Some(CHILD));
+    let server = async {
+        assert_eq!(
+            fake.recv().await,
+            json!({"id": 4, "result": {"permissions": {}, "scope": "turn"}})
+        );
+        let request = fake.expect("turn/interrupt").await;
+        assert_eq!(
+            request["params"],
+            json!({"threadId": CHILD, "turnId": "child-turn"})
+        );
+        fake.reply(&request, json!({})).await;
+    };
+    let answer = Answer::Decision(Decision::Cancel);
+    let (cancelled, ()) = tokio::join!(session.answer(&permissions.id, answer), server);
+    cancelled.unwrap();
+}
+
+#[tokio::test]
 async fn requests_not_handled_are_refused() {
     let (app, mut fake) = connect().await;
     let (_session, mut events) = start(&app, &mut fake).await;

@@ -400,7 +400,11 @@ impl State {
                 What::Permissions {
                     permissions: params.permissions.clone(),
                 },
-                Asks::Permissions(params.permissions),
+                Asks::Permissions {
+                    asked: params.permissions,
+                    thread_id: params.thread_id,
+                    turn_id: params.turn_id,
+                },
             ),
         };
         let key = request_key(id);

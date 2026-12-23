@@ -361,6 +361,7 @@ pub struct ResolvedNotification {
 #[serde(default, rename_all = "camelCase")]
 pub struct ApprovalRequest {
     pub thread_id: String,
+    pub turn_id: String,
     pub item_id: String,
     pub reason: Option<String>,
     pub command: Option<String>,
