@@ -10,8 +10,8 @@ little-coder adapter there; tell the lead before the protocol move lands so that
 
 ## Where it stands
 
-Started 04:39. Steps 1 to 5 (the protocol crate, the trait with Claude, the driver for held sessions, Codex, the TUI) are done
-and reviewed; a coder is on step 6, the app (05:45).
+Started 04:39. Steps 1 to 6 (the protocol crate, the trait with Claude, the driver for held sessions, Codex, the TUI, the app)
+are done and reviewed, and the TUI's half of the live run is under way (Findings). A coder is on 6b, then step 7.
 
 From the lead (04:50): the nix files in step 4 are approved, and Codex stays opt-in (`codex = "<program>"`). `agent-pi`
 landed at 3355ef7; this branch is rebased on it, and `agent-pi` depends on `hub-protocol` now (lint and its 37 tests pass). Its findings are in
@@ -266,6 +266,16 @@ The shape, corrected from the paper (`briefs/done/aihub-codex.md`) where the cod
    in the start card and the project page, the backend in the transcript's header and on past sessions, the limits in the
    session's panel, no note box without `notes`, no image fetch without `tool_images`, the reasons.
    Check: the Node tests, `cargo nextest run -p claude-app`, lint.
+   Built (88e40b0, c7f7763, 34c9666), reviewed: 1664 workspace tests, 80 Node tests and `workflow-land --check` pass (the coder's run).
+
+6b. **An approval is read in full before it is allowed.** Found in step 6. Files: `crates/claude-tui/src/question_ui.rs` and its tests,
+   `crates/claude-app/src/` where the notification's `buttons` and `reply` are chosen and its tests, `crates/agent-pi/examples/`.
+   - The TUI's card keeps the question's line breaks and leading spaces, and breaks a word wider than the card. When the card is taller
+     than the screen allows, the text scrolls or says that there is more, and the options stay in view.
+   - The app's notification offers no answer buttons and no reply for a question with a line break or over 300 characters: Android may cut
+     that text without a sign. Tapping it opens the card. One-line questions, as Claude's mostly are, stay as they are.
+   - `agent-pi`'s example is renamed `pi_session`: cargo warns that it and `agent-codex`'s `session` write the same file.
+   Check: `cargo nextest run -p claude-tui -p claude-app -p agent-pi`, lint.
 
 7. **little-coder behind it.** Added to the stage by the lead at 05:20, if time allows, else left open. Files: `crates/claude-hub/`
    (`Cargo.toml`: `agent-pi` in `server`; `src/server/backend/{little_coder.rs,mod.rs}`, `src/server/config.rs`, `src/main.rs`,
@@ -297,3 +307,16 @@ does 8 (runs).
 - 2026-12-23, from the little-coder worker through the lead, before step 3 was built: pi has its own slash commands, can replace the
   session under the same process, holds a prompt's reply until an extension command ends, and drops queued prompts at an
   interrupt. All four went into step 3 (`Replaced`, `Interrupted`, the merged slash list, aborts and answers that overtake).
+- **Live run, the TUI, from 05:45** (a test hub in `target/live/`: `hub.sh <config>` restarts it, `hub.log`; the TUI in `workflow-tmux -L aihub`).
+  Codex with `approval_policy="on-request"`, `sandbox_mode="read-only"`, low effort. **Codex runs so far: 1 session, 4 turns** (three
+  prompts, and one sent by a refusal's text, which may have steered the running turn instead).
+  - Works: start, name after the first prompt, model, effort, context and limits shown; an approval allowed (the file was written) and one
+    answered with other text (not written, and the text answered as a prompt); model and effort switch; interrupt; end; the past list; a
+    resume with the whole history on the switched model. `~/.codex/config.toml` is unchanged (sha256 4dc5bfbb…, copy in `/tmp/aihub-w/`).
+  - Fixed: Codex's own words when it can't start were lost ("connection closed"); now the toast and the start list have them. This Codex
+    refuses `approval_policy="untrusted"`.
+  - Fixed: the 10 s limit on past sessions also held for Claude, whose first read of the user's 7.4 GB takes longer (debug build), so
+    the hub listed none of its sessions. The limit is now for the other backends only. There is no test of a slow Claude read.
+  - Fixed: a stop the user asked for ended as `closed`, since Codex's events end before its `close` answers; now `exit`.
+  - Seen, left: an interrupted command goes on in Codex and shows as running until it is over (known from stage 1). A client that fetched
+    the start options while Codex couldn't start keeps the empty model list until it asks again.
