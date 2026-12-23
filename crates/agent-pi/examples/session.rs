@@ -15,6 +15,9 @@ use tokio::sync::mpsc::UnboundedReceiver;
 const WAIT: Duration = Duration::from_secs(180);
 /// Time for an approved command to start.
 const SETTLE: Duration = Duration::from_secs(1);
+/// An extension's timers of up to 3 s after its start may end pi when the session was replaced
+/// before they fire.
+const TIMERS: Duration = Duration::from_secs(4);
 const PAGE: usize = 2;
 const LINE_MAX: usize = 300;
 
@@ -204,6 +207,18 @@ impl Run {
             {
                 return Ok(());
             }
+        }
+    }
+
+    /// Closes the session and prints what still comes, up to the reason pi went away.
+    async fn wind_up(&mut self) {
+        self.session.close().await;
+        while let Ok(Some(event)) = tokio::time::timeout(SETTLE * 2, self.events.recv()).await {
+            if let Event::Closed { reason } = event {
+                println!("pi went away: {reason}");
+                return;
+            }
+            self.seen(&event);
         }
     }
 
@@ -474,6 +489,7 @@ async fn last_prompt(run: &mut Run, old: &[Row]) -> Result<()> {
 }
 
 async fn clear(run: &mut Run) -> Result<()> {
+    tokio::time::sleep(TIMERS).await;
     let old = run.session.session_id();
     let prompted = run.session.prompt("/clear", &[], When::Steer).await?;
     ensure!(prompted == Prompted::Handled, "`/clear` was {prompted:?}");
@@ -484,9 +500,12 @@ async fn clear(run: &mut Run) -> Result<()> {
                 run.session.session_id() == session_id,
                 "the session still has the old id"
             );
-            return Ok(());
+            break;
         }
     }
+    tokio::time::sleep(TIMERS).await;
+    run.session.stats().await.context("after `/clear`")?;
+    Ok(())
 }
 
 /// The stages that passed, and what they leave for the totals.
@@ -573,6 +592,9 @@ async fn stages(args: &Args, open: &mut Option<Session>, report: &mut Report) ->
     }
     .await;
     report.count(&run);
+    if result.is_err() {
+        run.wind_up().await;
+    }
     result?;
 
     let id = run.session.session_id();
@@ -605,6 +627,9 @@ async fn stages(args: &Args, open: &mut Option<Session>, report: &mut Report) ->
         .await?;
     let result = report.stage("clear", clear(&mut run)).await;
     report.count(&run);
+    if result.is_err() {
+        run.wind_up().await;
+    }
     result
 }
 
