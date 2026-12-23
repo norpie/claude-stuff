@@ -147,13 +147,13 @@ commit() {
     [[ -n $message ]] || bad_usage "commit needs -m <message>"
     ((${#paths[@]})) || bad_usage "commit needs the files to commit"
     locate .
-    [[ $state != unmoved ]] ||
-        die "this repo's notes are still in it: commit them with git commit on your branch"
     [[ -e $notes/.git ]] || die "no notes repo ($notes)"
     for path in "${paths[@]}"; do
         [[ -n $path ]] || die "empty path"
         full=$path
         if [[ $path != /* ]]; then
+            [[ $state != unmoved ]] ||
+                die "this repo's notes are still in it: commit them with git commit on your branch"
             [[ $state == moved ]] || die "no notes folder here to take $path from; give its full path"
             full=$folder/$path
         fi

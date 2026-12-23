@@ -172,6 +172,9 @@ expect "a deleted file" "$(files_of)" "D	alpha/briefs/a.md"
 git -C "$notes" rm -q alpha/briefs/other.md
 in_dir "$repos/alpha" commit -m staged-gone briefs/other.md >/dev/null
 expect "a staged removal" "$(files_of)" "D	alpha/briefs/other.md"
+echo far >"$brief/far.md"
+in_dir "$tmp/old-worktree" commit -m far "$brief/far.md" >/dev/null
+expect "a full path from an unmoved repo" "$(files_of)" "A	alpha/briefs/far.md"
 ok "commit"
 
 echo pending >"$brief/pending.md"
@@ -187,7 +190,6 @@ refused 2 "needs a message" "$a" commit briefs/pending.md -m
 refused 2 "files to commit" "$a" commit -m x
 refused 2 "unknown option" "$a" commit -a -m x
 refused 2 "still in it" "$repos/old" commit -m x briefs/pending.md
-refused 2 "still in it" "$tmp/old-worktree" commit -m x "$brief/pending.md"
 refused 2 "give its full path" "$tmp" commit -m x briefs/pending.md
 refused 2 "outside the notes repo" "$a" commit -m x briefs/pending.md "$tmp/gitconfig"
 refused 2 "outside the notes repo" "$a" commit -m x ../../../gitconfig
