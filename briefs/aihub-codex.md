@@ -7,8 +7,8 @@ the `commands` worker is changing it; read it only.
 
 ## Where it stands
 
-03:40: Codex's `app-server` recorded in two short real sessions (Findings); fixtures committed; the Steps below
-are written, nothing is built yet.
+Codex's `app-server` is recorded in two short real sessions (Findings) and the trait is written on paper. Step 1
+(the conversion) is built; step 2 (the connection and session) is with the coder. Steps 3 and 4 follow.
 
 ## What has to exist
 
@@ -74,6 +74,83 @@ What Codex did (0.174.0, stdio, one JSON object per line, no `"jsonrpc"` field):
 - Reasoning items, questions, permission requests and MCP calls weren't seen; their conversion follows the schema
   (`codex app-server generate-ts --experimental --out <dir>`; a copy is in `/tmp/aihub-codex/ts`).
 
+## The trait, on paper (for stage 2)
+
+Two seams, as the survey suggested. The hub's state keeps taking `ModEvent`s, whoever makes them.
+
+```rust
+/// Host side, one per kind of agent: works without a running session.
+#[async_trait]
+trait Backend {
+    fn id(&self) -> &'static str;                 // "claude", "codex", "little-coder"
+    fn capabilities(&self) -> Capabilities;       // what clients show or hide
+    async fn choices(&self, folder: &Path) -> Result<Choices>;        // models, efforts, agents
+    async fn launch(&self, start: Launch) -> Result<Launched>;        // new, or resume by id
+    async fn past(&self, folder: Option<&Path>, limit: usize) -> Result<Vec<PastSession>>;
+    async fn history(&self, conversation: &Conversation, before: Option<&str>, limit: usize)
+        -> Result<Page, HistoryError>;
+    async fn tool_image(&self, conversation: &Conversation, call: &str, index: u32) -> Result<Image>;
+    async fn limits(&self) -> Result<Option<Limits>>;                 // None: no plan limits
+    async fn spend(&self, session: &str) -> Result<Option<SpendInfo>>; // None: not known
+}
+
+enum Launched {
+    /// The session will say hello on /mod by itself (Claude's mod, in tmux).
+    Announces { session_id: String, pane: String },
+    /// The hub holds the session: its events come here and its commands go to the handle.
+    Held { session_id: String, session: Box<dyn AgentSession>, events: UnboundedReceiver<AgentEvent> },
+}
+
+/// Per session, for the ones the hub holds. The Claude mod is the other implementation, over /mod/*.
+#[async_trait]
+trait AgentSession {
+    async fn prompt(&self, text: &str, images: &[PathBuf]) -> Result<Prompted>; // Started, Steered, Queued
+    async fn interrupt(&self) -> Result<bool>;
+    async fn note(&self, agent: &str, text: &str) -> Result<()>;    // capability
+    async fn set_model(&self, model: &str) -> Result<()>;
+    async fn set_effort(&self, effort: &str) -> Result<()>;
+    async fn compact(&self) -> Result<()>;
+    async fn rename(&self, name: &str) -> Result<()>;
+    async fn answer(&self, request: &str, answer: Answer) -> Result<()>;
+    async fn close(&self) -> Result<()>;
+}
+```
+
+Checked against the three:
+
+| Point | Claude (mod) | Codex (recorded) | little-coder (pi's docs and types, not run) |
+| --- | --- | --- | --- |
+| Who names the session | the hub, before launch | Codex, in `thread/start`'s reply | either: `--session-id`, or `get_state` |
+| Processes | one per session, in tmux | one `app-server` for all sessions, and for `models`, `past`, `history` with none open | one per session; `past` and history of a closed one need the session files |
+| Prompt during a turn | queued | `turn/start` steers; `thread/queue/add` queues | `prompt` with `streamingBehavior` `steer` or `followUp`, an error without it |
+| Interrupt | `$.turn.abort` | `turn/interrupt` with the turn's id | `abort`; queued messages then go on unless `clear_queue` goes first |
+| Model | the `commands` milestone's work | by name; an unknown one is accepted and fails the next turn | `set_model` with provider **and** id, refused when unknown |
+| Effort | the same | one list per model | `set_thinking_level`, `get_available_thinking_levels` |
+| Turn's end | `turn_end` | `turn/completed` | `agent_settled`, not `agent_end` or `turn_end` |
+| Row ids | the transcript's uuid | item ids, the same live and in history | `message_end` carries no entry id: read `get_entries` `since` the last one |
+| History | JSONL, read backwards | `thread/turns/list`, by cursor | `get_entries` when open, else the tree in the file, along the current branch |
+| Approvals | none | server requests, answered by id | `extension_ui_request` `confirm`/`select`; may time out by itself |
+| Questions | `AskUserQuestion` | `item/tool/requestUserInput` (behind a flag) | `select`, `input`, `editor`: one question each |
+| Subagents | agents with transcripts | threads of their own on the same connection; history works by their id | child processes, not visible |
+| Limits | `claude-usage` | percent and reset time, 5 hours and weekly | none (local models) |
+| Spend per session | percent of the weekly limits | tokens only | tokens and cost |
+| notify, ask, review | the plugin's tools | `dynamicTools` at `thread/start` only; an MCP server also covers resumed threads | an extension |
+
+What follows for stage 2:
+
+1. `claude-hub` can't depend on `agent-codex` while that depends on `claude-hub` for `protocol`: cargo refuses the
+   cycle. The first step is to move `protocol.rs` to a crate of its own, which `claude-hub` re-exports.
+2. The session id must be allowed to come after the launch: `StartInfo.session_id` is set from `Launched`.
+3. `SessionInfo` and `Hello` need `backend`, `capabilities` and `effort`; and the clients a view for an approval,
+   which today has no wire type. An approval can go over the wire as an `OpenQuestion` with its decisions as options
+   until then.
+4. Interrupts, errors and compaction have no row of their own. The adapter sends the marker texts Claude writes, which
+   the clients already turn into notices; an explicit row kind would replace them.
+5. A held session dies with the hub's process, so a hub restart (each deploy) would end a running turn. `codex
+   app-server --listen unix://PATH` in its own unit, reached through `codex app-server proxy --sock PATH`, would keep it
+   alive; whether a client that comes back gets the running turn and its open approvals isn't tested.
+6. Defaults for approvals and sandbox come from the user's Codex config when the start leaves them out.
+
 ## Steps
 
 The crate is `crates/agent-codex` (library `agent_codex`), with `edition.workspace` and `[lints] workspace`. It
@@ -129,7 +206,9 @@ they name the root.
 
    Check: `workflow-lock --build nix develop -c cargo nextest run -p agent-codex`, then the lint.
 
-2. **The connection and the session.** Files: `Cargo.toml`, `src/lib.rs`, `src/rpc.rs`, `src/server.rs`,
+   Done: 8a5c040, 12 tests, reviewed.
+
+2. **The connection and the session.** Files: `Cargo.toml`, `src/lib.rs`, `src/wire.rs` (more params), `src/rpc.rs`, `src/server.rs`,
    `src/session.rs`, `tests/session.rs`, the root `Cargo.lock`. Tokio.
    - `rpc.rs`: a client over any `AsyncRead`/`AsyncWrite`: numbered calls, one writer, and one reader task that
      hands replies to their callers and everything else to a handler, in arrival order. A closed stream fails every
@@ -148,7 +227,9 @@ they name the root.
      - `history` reads `thread/turns/list` with `itemsView: "full"`, newest first, 20 turns a page. Rows come back
        oldest first with door `history`. `before` names a row; its turn is the part before the first `/`. The
        cursor of the page each turn was seen in is kept, so the next page starts there; a turn not kept is looked
-       for from the newest page. An unknown row is `HistoryError::UnknownRow`.
+       for from the newest page. An unknown row is `HistoryError::UnknownRow`. In a turn still `inProgress`, an item
+       without `completedAtMs` is converted as `Started`, so a running call has no result yet; the other items as
+       `Whole`. A turn's `turn_end_rows` follow its items. `start` is true when no row comes before the first.
      - Routing is by `threadId`. A `subAgentActivity` item adds a route for `agentThreadId` to the same session,
        with that thread as the rows' `agent_id`. Notifications for a thread with no route are dropped; a server
        request for one, or of a kind not handled, gets the error -32601.
