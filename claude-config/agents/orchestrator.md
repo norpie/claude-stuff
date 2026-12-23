@@ -9,7 +9,7 @@ autoCompactWindow: 350000
 effort: medium
 ---
 
-Read `AGENTS.md` and the shared rules it imports (`~/.claude/workflow/RULES.md`), then
+Read `AGENTS.md` and the shared rules (`~/.claude/workflow/RULES.md`), then
 `~/.claude/workflow/ORCHESTRATOR.md`; their rules bind you. Then do the steps under its "At the start".
 
 You talk to the user and to the repos' leads. Answer what a project has ready, or who should get a slot, from your data

@@ -29,3 +29,7 @@
   in a wrapper for a nix package, `command -v` and `readlink -f` for a binary, the package manager for the
   rest. Failing that, search only the few directories the file could be in. (claude, 12-09: a lead ran
   `find /` for the Claude Code plugin API's type file.)
+
+# The lead-and-workers workflow
+
+@~/.claude/workflow/RULES.md

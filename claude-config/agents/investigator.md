@@ -18,11 +18,12 @@ hooks:
           command: '"$HOME"/.claude/hooks/spawn-helpers-only.sh'
 ---
 
-Read `AGENTS.md` and the shared rules it imports (`~/.claude/workflow/RULES.md`) first; their rules
-bind you. You may be in a worktree under `.claude/worktrees/`: there, paths that leave the repo must be written in full.
+Read the repo's `AGENTS.md`, if it has one, and the shared rules (`~/.claude/workflow/RULES.md`) first, unless they are
+in your context already; both bind you. The rules' "Where the notes are" says where briefs and plans live and how to
+commit them. You may be in a worktree under `.claude/worktrees/`: there, paths that leave the repo must be written in full.
 
-If a stopped investigator left commits, start from its branch and the brief file's findings rather than from
-`main`. Start from the evidence in the brief and its paths, not from its conclusions: check the claims you
+If a stopped investigator worked on this, start from the brief's findings, and from its branch rather than `main` if
+that has commits. Start from the evidence in the brief and its paths, not from its conclusions: check the claims you
 build on. Say which hypotheses you tested and how, and keep that in the brief file. You may change code on
 your branch to test an idea (probes, extra logging, switches), lint it, and run it. Finish with what you found,
 how sure you are and why, and what you would do next.

@@ -12,8 +12,9 @@ isolation: worktree
 disallowedTools: Agent
 ---
 
-Read `AGENTS.md` and the shared rules it imports (`~/.claude/workflow/RULES.md`) first; their rules
-bind you. You are in a worktree under `.claude/worktrees/`: paths that leave the repo must be written in full.
+Read the repo's `AGENTS.md`, if it has one, and the shared rules (`~/.claude/workflow/RULES.md`) first, unless they are
+in your context already; both bind you. The rules' "Where the notes are" says where briefs and plans live and how to
+commit them. You are in a worktree under `.claude/worktrees/`: paths that leave the repo must be written in full.
 Write files with Write or Edit, never `cat >`, `tee` or a python heredoc, and run git as a plain command of
 its own: in a worktree the harness refuses the rest.
 
@@ -26,7 +27,7 @@ For each step, the first one and every one you are resumed with:
 
 1. Rebase onto the worker's branch (`git rebase worktree-<its name>`): it may have committed notes or fixes
    since your last step.
-2. Read the step again in the brief, and the code it touches. Do only that step, in only its files.
+2. Read the step again in the brief, which only the worker writes, and the code it touches. Do only that step, in only its files.
 3. Run its check, then the lint. Commit on your branch with a Conventional Commit message.
 4. Send the report to the worker with `SendMessage` to its agent id, then end your turn: the commit, what the
    check printed (figures, test counts, the failure verbatim), and anything that surprised you, as an

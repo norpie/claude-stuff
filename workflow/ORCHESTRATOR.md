@@ -13,8 +13,8 @@ command isn't installed yet). It is outside git and holds private details: copy 
 ## At the start
 
 1. Read `table.md` and the notes in `projects/`. They are enough to say what each project has ready.
-2. `workflow-projects` compares them with the repos: `current`, `changed` (its `STATUS.md` is newer than the
-   note), `new` (no note) or `gone` (a note without a repo).
+2. `workflow-projects` compares them with the repos: `current`, `changed` (its `STATUS.md`, in the folder
+   `workflow-notes dir <repo>` prints, is newer than the note), `new` (no note) or `gone` (a note without a repo).
 3. For each `changed` or `new` one, start a `reader` on that `STATUS.md` alone and rewrite the note from its answer,
    in the same shape, with `Read: YYYY-MM-DD HH:MM` set to when the reading began. Do it again before handing out slots.
    Ask the user about a `gone` one.

@@ -7,7 +7,7 @@ argument-hint: "[which rules: shared, project or both; a start date for the logs
 
 Audit the workflow's rules against the session logs of the current repo. The rules are the shared ones
 (`/home/norpie/repos/claude/workflow/RULES.md` and `/home/norpie/repos/claude/workflow/LEAD.md`, linked under
-`~/.claude/workflow/`) and the repo's own (`AGENTS.md`, and its `LEAD.md` if it has one). `$ARGUMENTS` may
+`~/.claude/workflow/`) and the repo's own (`AGENTS.md`, and the `LEAD.md` in the folder `workflow-notes dir <repo>` prints, if any). `$ARGUMENTS` may
 narrow that to one set, or give the date the logs are read from; with neither, audit all of them over the last
 two weeks of logs.
 

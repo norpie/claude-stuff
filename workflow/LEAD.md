@@ -1,7 +1,7 @@
 # Lead and workers: the lead's notes
 
-The lead is the session that talks to the user. It reads this after `AGENTS.md` and the shared rules it imports,
-which bind it too, and then the repo's own `LEAD.md` if there is one, which adds to this and wins where they
+The lead is the session that talks to the user. It reads this after `AGENTS.md` and the shared rules, which bind it
+too, and then the project's own `LEAD.md` if its notes folder has one, which adds to this and wins where they
 differ. This file is shared by every repo that uses the workflow: it lives in
 `/home/norpie/repos/claude/workflow/LEAD.md`, linked as `~/.claude/workflow/LEAD.md`. The lead talks to the
 user, owns `main` and the shared notes (`STATUS.md`, `plans/`, the code map `AGENTS.md` names), and lands branches.
@@ -59,8 +59,8 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   stays where it is. If the session does end up in a worktree, Claude Code's notice says not to `cd` to the repository
   root. That is meant for workers: go back and land the branch, and never hand a landing to the user. (xr and seer,
   12-11: two leads asked the user to run `workflow-land` after such a `cd`.)
-- Notes and agent definitions may go straight to `main`. The brief's move to `briefs/done/`, the status and the
-  milestone's log are the lead's, after the landing; a parked brief stays in `briefs/`.
+- Agent definitions, and the notes of a repo that still holds its own, may go straight to `main`. The brief's move to
+  `briefs/done/`, the status and the milestone's log are the lead's, after the landing; a parked brief stays in `briefs/`.
 - **A landing that affects the copy the lead keeps running** is followed by `scripts/up`, where the repo has one. Ask
   first if the user is looking at that copy and wait for a yes (no answer is not one), and leave it alone while
   `STATUS.md` says a run there must not be disturbed. (ky-components, 12-12 17:49: a restart on "you didn't object"
@@ -98,7 +98,7 @@ defined in `~/.claude/agents/` with their model, effort and isolation, so spawni
 | Findings that need judgment, with no code changed: surveys, tracing how something works, fault-finding reviews, web research, bulk sorting or marking | `explorer` (Sonnet; `model: opus` when the reasoning is hard, as in reverse engineering) |
 | A written spec: a worker's Steps, or the lead's test to a spec, mechanical change, notes from a finished investigation, diff check against a list | `coder` (Sonnet) |
 | A planned stage: implementation with its tests in a worktree | `worker` |
-| Something that isn't going well (the signs are in `AGENTS.md`), or a design question with no clear answer | `investigator` (Opus, xhigh); with `model: fable` and `effort: high` once an investigator has come back without an answer on it, or when the user asks |
+| Something that isn't going well (the signs are in `RULES.md`), or a design question with no clear answer | `investigator` (Opus, xhigh); with `model: fable` and `effort: high` once an investigator has come back without an answer on it, or when the user asks |
 | What to do next, from the state and history, with no runs: a choice between directions, a milestone's end, or several merged items that haven't moved whatever the plan measures progress by | `strategist` (Fable, read-only); with `model: opus` and `effort: xhigh` once Fable's budget has run out |
 
 - **Work goes to a role by its kind**, not by which model has usage left: spending the strongest model on
@@ -131,15 +131,17 @@ defined in `~/.claude/agents/` with their model, effort and isolation, so spawni
   at high effort; max is for when a previous strategy proved wrong. (tandem: one run at max effort cost about
   7% of the weekly limit.)
 - **Stuck work** goes to the `investigator`, the lead's own included: when the lead sees a sign (listed in
-  `AGENTS.md`) it writes the brief instead of trying one more run or fix, and checks the write-up and commits
+  `RULES.md`) it writes the brief instead of trying one more run or fix, and checks the write-up and commits
   that come back before acting on them.
 - **Investigator checkpoints**: at about 3 hours or 20 runs on one problem, an investigator commits where things
   stand in its brief and reports; the lead decides whether it goes on, is narrowed, or is parked.
 
-A brief is a file in `briefs/` (`briefs/TEMPLATE.md`): the symptom, the evidence with paths, what was ruled out
-and how, and what a good answer looks like. Its result comes back as a write-up in the same file and commits
-on its branch. The lead checks them before acting. Once the work is finished and landed, the lead moves the
-brief to `briefs/done/` with `git mv` and fixes the paths that point to it.
+A brief is a file in `briefs/` (from `~/.claude/workflow/briefs/TEMPLATE.md`): the symptom, the evidence with paths,
+what was ruled out and how, and what a good answer looks like. The lead commits it and starts the agent with its full
+path; from then on the agent writes it, and the lead sends messages instead. The result comes back as a write-up in
+the same file and code commits on the branch; the lead checks both before acting. Once the work has landed, the lead
+moves the brief to `briefs/done/`, commits both paths (`workflow-notes commit` takes the old one too) and fixes the
+paths that point to it.
 
 ## How many agents
 

@@ -15,8 +15,9 @@ hooks:
           command: '"$HOME"/.claude/hooks/spawn-helpers-only.sh'
 ---
 
-Read `AGENTS.md` and the shared rules it imports (`~/.claude/workflow/RULES.md`) first; their rules
-bind you. You may be in a worktree under `.claude/worktrees/`: there, paths that leave the repo must be written in full.
+Read the repo's `AGENTS.md`, if it has one, and the shared rules (`~/.claude/workflow/RULES.md`) first, unless they are
+in your context already; both bind you. The rules' "Where the notes are" says where briefs and plans live and how to
+commit them. You may be in a worktree under `.claude/worktrees/`: there, paths that leave the repo must be written in full.
 Write files with Write or Edit, never `cat >`, `tee` or a python heredoc, and run git as a plain command of
 its own: in a worktree the harness refuses the rest.
 
@@ -26,7 +27,7 @@ test sessions) by the PID you saved when starting it, then check `ps -eo pid,cmd
 directories. Before changing a setting on a shared device (a screen timeout, do-not-disturb, an app's
 permission), read and record its value in the brief, and set it back before reporting. (claude, 12-04 and
 12-05: two workers reported nothing running and left a temp server up; another set the test phone's screen
-timeout without recording the old value, so it couldn't be restored.) Commit in logical pieces on your branch. Lint before each commit. Message the lead
+timeout without recording the old value, so it couldn't be restored.) Commit code in logical pieces on your branch. Lint before each commit. Message the lead
 with `SendMessage` to `main`. Finish
 with a short report: what works, the commits, the tests and runs and their results, and what is still open.
 
@@ -49,8 +50,8 @@ output; ky-components, 12-10: seven fault-fixing workers made 9 to 24 edits each
 With a coder: start one (`subagent_type: coder`) with the brief's path, your branch, your agent id (the
 `agent-<id>` in your worktree's path, without `agent-`) and step 1, and resume the
 same coder (`SendMessage`) with each next step, so it keeps its worktree and build. After each step, review its
-diff and check, fast-forward your branch to the coder's, and only then commit your notes on the step, since the
-coder rebases onto your branch before the next one. When a result surprises you, find the cause yourself rather
+diff and check, and fast-forward your branch to the coder's. Where the notes are still in the code repo, commit your
+notes on the step only after that, since the coder rebases onto your branch before the next one. When a result surprises you, find the cause yourself rather
 than asking the coder why, then correct the step in the brief and resend it, or take it over. Remove the coder's
 worktree and branch when the stage is done. The coder's finish notice repeats the report it sent you, so after a
 step's review, end your turn only after a `SendMessage` with the next step in that same turn, or once the stage
@@ -66,6 +67,6 @@ the lead says it's stopped. Stop the watch before the coder is stopped for any o
 harness dropped a coder's call that would have stopped its test server; its worker waited on that server's PID
 and sat idle 21 minutes, until the lead's check-in.)
 
-Commit the brief's findings and notes before `workflow-land --check`: any commit after it, notes included, makes
-the landing run the whole check again. (seer, 12-11: five checks were rerun for a notes commit, about 15 minutes
+Commit the brief's findings and notes before `workflow-land --check`: where the notes are in the code repo, any commit
+after it, notes included, makes the landing run the whole check again. (seer, 12-11: five checks were rerun for a notes commit, about 15 minutes
 of build-lock time.)

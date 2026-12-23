@@ -5,8 +5,8 @@ disable-model-invocation: true
 argument-hint: "[time window or session, e.g. 'last night 23:00-10:00']"
 ---
 
-Reflect on how the workflow in `AGENTS.md`, the shared rules it imports (`~/.claude/workflow/RULES.md`) and the
-lead's notes (`~/.claude/workflow/LEAD.md`, and the repo's `LEAD.md` if it has one) worked during a past session: what the lead delegated, how the
+Reflect on how the workflow in `AGENTS.md`, the shared rules (`~/.claude/workflow/RULES.md`) and the
+lead's notes (`~/.claude/workflow/LEAD.md`, and the project's `LEAD.md` in the folder `workflow-notes dir <repo>` prints, if it has one) worked during a past session: what the lead delegated, how the
 agents did, where time and the lead's context went, and which rules should change. The user names the window
 in `$ARGUMENTS`; if they don't, take the most recent long session other than this one and say which one you
 took.
@@ -53,7 +53,7 @@ Label each proposed rule (a new one, a change, or one to drop) **shared** or **p
   lead acts on it, whichever repo the session was in. Word it so any repo would recognise the failure, and tag
   its incident with the project and date: `(tandem, 11-30: ...)`.
 - **Project**: it names this repo's files, commands, devices, crates or data, or the failure can't happen
-  elsewhere. It goes to the reviewed repo's `AGENTS.md`, or its `LEAD.md` when only the lead acts on it.
+  elsewhere. It goes to the reviewed repo's `AGENTS.md`, or the project's `LEAD.md` when only the lead acts on it.
 
 When unsure, say so and give the project label: a project rule can be moved up later, while a shared one
 spreads a repo's quirk to every repo.

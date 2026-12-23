@@ -1,15 +1,16 @@
 ---
 name: install-workflow
-description: Installs the lead-and-workers workflow in the current repo, or converts a repo's old copy of it to import the shared rules, or reports drift in an installed one. Run only when the user asks for it.
+description: Sets up what the lead-and-workers workflow needs from a repo (its notes folder, AGENTS.md's commands, scripts/check), or converts a repo's old copy of the rules, or reports drift in an installed one. Run only when the user asks for it.
 disable-model-invocation: true
 argument-hint: "[repo path; defaults to the current repo]"
 ---
 
 Install the lead-and-workers workflow in a repo: the repo in `$ARGUMENTS`, or the current one. The shared parts
-live once in `/home/norpie/repos/claude` and are linked into `~/.claude`: the rules every repo imports
-(`~/.claude/workflow/RULES.md`), the lead's notes (`~/.claude/workflow/LEAD.md`), the roles (`~/.claude/agents`),
-the spawn hook and the skills. A repo gets only its own part: `AGENTS.md` starting with the import, and its
-notes directories. Read `~/.claude/workflow/README.md` and `RULES.md` before starting.
+live once in `/home/norpie/repos/claude` and are linked into `~/.claude`: the rules every session loads through the
+global `CLAUDE.md` (`~/.claude/workflow/RULES.md`), the lead's notes (`~/.claude/workflow/LEAD.md`), the roles (`~/.claude/agents`),
+the hooks and the skills. A repo gets only its own part: `AGENTS.md`, `scripts/check` and its notes folder
+(`RULES.md`, "Where the notes are"). A repo whose notes are still in it also keeps the import line in `AGENTS.md`; moving
+its notes out is the `notes` milestone's migration, not this skill's work. Read `~/.claude/workflow/README.md` and `RULES.md` before starting.
 
 Run it on the main checkout, on `main`, with a clean tree for the files it touches; if it isn't, say so and stop.
 
@@ -25,7 +26,7 @@ when all is installed and in sync. The kinds are explained at the top of the scr
   don't edit them from here.
 - **No `AGENTS.md` and no `CLAUDE.md` of its own**: a fresh install, section 2.
 - **`convert` lines**: a copy from before the import, section 3.
-- **An `approve` line**: once the repo's `AGENTS.md` has the import, run the script again with
+- **An `approve` line** (a repo that holds its own notes): run the script again with
   `--approve-import`. It records the approval in `~/.claude.json`, so the repo's first session doesn't stop on
   the dialog for imports from outside the repo.
 - **Only `missing`, `placeholder`, `override` or `drift` lines** on an installed repo: report them and offer to
@@ -33,11 +34,9 @@ when all is installed and in sync. The kinds are explained at the top of the scr
 
 ## 2. Fresh install
 
-Copy from `~/.claude/workflow/` what the repo doesn't have: `AGENTS.md`, `STATUS.md`, `plans/PLAN.md`,
-`plans/TEMPLATE.md`, `briefs/TEMPLATE.md`, and an empty `briefs/done/` (with a `.gitkeep`). Link `CLAUDE.md` to
-`AGENTS.md` (`ln -s AGENTS.md CLAUDE.md`). Add `/.claude/worktrees/` to `.gitignore`. Never overwrite a file
-that exists. `STATUS.md` gets the time from `date '+%Y-%m-%d %H:%M'` and its sections empty, and `plans/PLAN.md`
-keeps its introduction with no milestone entries: the template's examples are for the shape only.
+Run `workflow-notes init <repo>`: it makes and commits the notes folder, with an empty `STATUS.md` and `plans/PLAN.md`,
+and has git ignore `.claude/worktrees/`. Copy `~/.claude/workflow/AGENTS.md` into the repo and link `CLAUDE.md` to it
+(`ln -s AGENTS.md CLAUDE.md`). Never overwrite a file that exists.
 
 Then fill `AGENTS.md`'s placeholders. Find what you can and ask only for the rest:
 
@@ -97,8 +96,8 @@ other rule.
      **project** (it stays in the repo's file) or **drop**. Ask in `AskUserQuestion` calls of up to four
      questions, each naming the rule, quoting the two versions short, and saying which you'd pick and why; the
      user's answers are final.
-3. Write the repo's `AGENTS.md` in the template's shape (`~/.claude/workflow/AGENTS.md`): title, import line,
-   project paragraph, read-first, commands, project rules, shared resources. Its `LEAD.md` keeps only what is the
+3. Write the repo's `AGENTS.md` in the template's shape (`~/.claude/workflow/AGENTS.md`): title, the line
+   `@~/.claude/workflow/RULES.md` as long as the repo holds its own notes, project paragraph, read-first, commands, project rules, shared resources. The project's `LEAD.md` keeps only what is the
    repo's own, with a first line saying it adds to `~/.claude/workflow/LEAD.md`; if nothing is left, delete it.
 4. Project agents under `.claude/agents/` that `check.py` reports as `override`: show the user the diff against
    the shared one (`diff ~/.claude/agents/<name>.md .claude/agents/<name>.md`) and ask per agent: drop it (the

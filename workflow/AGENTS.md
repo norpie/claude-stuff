@@ -1,12 +1,9 @@
 # <project>: working notes for agents
 
-@~/.claude/workflow/RULES.md
-
 <One paragraph: what the project is and does.>
 
-Read first, in this order: `STATUS.md` (where things stand), the active milestones' files in `plans/` (their
-stages and log), and `<docs/code.md>` (where things are in the code; the code map). `README.md` is the design.
-Briefs and the findings written into them are in `briefs/`: open ones there, finished ones in `briefs/done/`.
+Read first, in this order: `STATUS.md` (where things stand) and the active milestones' files in `plans/`, both in the
+project's notes folder, then `<docs/code.md>` (where things are in the code; the code map). `README.md` is the design.
 
 ## Commands
 
