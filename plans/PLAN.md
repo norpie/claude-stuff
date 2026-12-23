@@ -382,8 +382,8 @@ history and spend are Claude-only (`briefs/aihub-survey.md`). The rename to `ai-
 the app id, state paths, keystore and nix options break a deployed install) is a stage of its own, last.
 
 - State: active (12-23)
-- Needs: none (the hub's side waits for `commands`)
-- Optional: `commands`
+- Needs: none
+- Optional: `commands` (landed 12-23)
 - Exit: the user runs a Codex and a little-coder session from the app for a day's work.
 
 ## `notes`: the working notes out of the code repos
