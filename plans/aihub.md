@@ -18,11 +18,14 @@ spend are Claude-only. Codex has `codex app-server`; little-coder has pi's `--mo
 ## Stages
 
 1. **A headless Codex adapter** in its own crate, and the backend trait on paper (done, 2bc44d8; `briefs/done/aihub-codex.md`).
-2. **The hub's backend trait**, with Claude behind it, then Codex (after `commands`; `briefs/aihub-backend.md`).
+2. **The hub's backend trait**, with Claude behind it, then Codex (done, 8b9aaa7; `briefs/done/aihub-backend.md`).
 3. **little-coder**: `crates/agent-pi`, the same shape (done, 3355ef7; `briefs/done/aihub-little-coder.md`).
 4. **The rename.**
 
 ## Left open
+
+- From stage 2 (`briefs/done/aihub-backend.md`, Left open): held sessions end at a hub restart (resumable); an
+  interrupted Codex command runs on; no notify/ask/review tools in held sessions; little-coder not run from the app.
 
 - The user's `llama-server-progress` extension kills pi on a `/clear` within 3 s of a start (`briefs/done/aihub-little-coder.md`); in their `little-coder-extensions` repo, review item `llama-progress-clear`.
 
@@ -41,3 +44,4 @@ spend are Claude-only. Codex has `codex app-server`; little-coder has pi's `--mo
 - 2026-12-23 05:12 Stage 3 landed (3355ef7). Stage 2 wires it in after Codex.
 - 2026-12-23 06:18 Stage 2 built: the hub runs Codex and little-coder behind a `Backend` trait beside Claude, and the TUI and the app start, drive,
   approve and resume both. Live runs passed from the TUI (both) and the Note20 (Codex); 2 Codex sessions, 6 prompts.
+- 2026-12-23 06:23 Stage 2 landed (8b9aaa7). Waits on the user's deploy with `codex` and `littleCoder` set. Stage 4, the rename, is last.

@@ -1,4 +1,4 @@
-# Status (2026-12-23 05:27)
+# Status (2026-12-23 06:23)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
@@ -10,7 +10,7 @@
 - `flakes` landed 04:29 (d003fba, `briefs/done/flakes.md`): the hub's restart and login fixes need the hub redeployed; the week's count runs to 12-30.
 - `commands` stages 1-2 landed 04:36 (cce2a4a, `briefs/done/commands.md`): `/model`, `/effort`, `/goal` and 9 more from the clients; needs your deploy of the hub, plugin 0.17.0, TUI and app.
 - `notes` stage 2 built 05:27 on `worktree-notes-layout` (`briefs/notes-layout.md` there); lands after your look.
-- `aihub` stage 2, the hub's backend trait, started 04:42 (`briefs/aihub-backend.md`).
+- `aihub` stage 2 landed 06:23 (8b9aaa7, `briefs/done/aihub-backend.md`): Codex and little-coder sessions from the TUI and app; needs your deploy with `codex`/`littleCoder` set.
 - `attach` landed 21:42 and closed (de8c5a0, `plans/attach.md`): needs the deploy, then the first real post; the APK for your devices is building.
 - `polish`: the image viewer landed 21:29 (7fbca1a, `briefs/done/viewer.md`); left open: save on Android needs a native command. Needs your deploy of the app.
 - `usage` stage 9 landed: `usage_now`'s spend/normal/hold answer, on jupiter since 12-10 (`briefs/done/usage-advice.md`).
