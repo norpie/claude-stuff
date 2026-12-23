@@ -761,6 +761,23 @@ async fn an_interrupt_gives_back_the_prompts_as_they_were_given() {
 }
 
 #[tokio::test]
+async fn an_interrupt_cancels_a_dialog_of_an_idle_session() {
+    let (session, mut events, mut fake) = open("session-main.jsonl", 2).await;
+    fake.send(&line(DIALOGS, 55)).await;
+    fake.until(&mut events, is_approval).await;
+    let take = async {
+        let abort = take_interrupt(&mut fake).await;
+        let response = fake.expect("extension_ui_response").await;
+        assert_eq!(response["cancelled"], true);
+        fake.reply(&abort, Value::Null).await;
+    };
+    let (interrupted, ()) = tokio::join!(session.interrupt(), take);
+    assert_eq!(interrupted.unwrap(), stopped());
+    fake.until(&mut events, is_closed_request).await;
+    assert_eq!(session.interrupt().await.unwrap(), Interrupted::NotBusy);
+}
+
+#[tokio::test]
 async fn an_interrupt_its_caller_gave_up_still_aborts() {
     let (session, mut events, mut fake) = open("session-main.jsonl", 2).await;
     fake.send(&json!({ "type": "agent_start" })).await;

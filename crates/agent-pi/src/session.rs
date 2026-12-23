@@ -122,7 +122,7 @@ pub enum Prompted {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Interrupted {
-    /// Neither a turn nor a compaction was running.
+    /// No turn or compaction was running, and no dialog was open.
     NotBusy,
     Stopped {
         /// The queued prompts that won't be sent, as `prompt` was given them.
@@ -1046,11 +1046,16 @@ impl Session {
         })
     }
 
-    /// Stops the running turn or compaction and drops the queued prompts.
+    /// Stops the running turn or compaction, or the command waiting on a dialog, and drops the
+    /// queued prompts.
     pub async fn interrupt(&self) -> Result<Interrupted, Error> {
         {
             let state = self.state();
-            if state.turn.is_none() && !state.starting && !state.compacting {
+            if state.turn.is_none()
+                && !state.starting
+                && !state.compacting
+                && state.dialogs.is_empty()
+            {
                 return Ok(Interrupted::NotBusy);
             }
         }
