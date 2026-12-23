@@ -56,12 +56,18 @@ gets it from them. Don't poll: a 15-minute timer, as in `LEAD.md`, while leads r
 
 ## A lead's life
 
-- **Starting one** needs ready work, a free slot, the user's go for that repo (an agreed table gives the order; it is a go
-  only if the user said so) and no lead there already (`ListAgents`). Starting one unattended isn't built or checked
-  (stage 4), so the user does it: give them, in chat or as an `action`, the directory and the first prompt, for a
-  terminal (`cd <path> && claude`) or the hub's new-session screen:
-  `You are the lead of this repo. Read AGENTS.md, ~/.claude/workflow/LEAD.md and STATUS.md. Start with <work>. Take N
-  slots first (workflow-slots take N); release each as its worker finishes.`
+- **Starting one** needs ready work, a free slot, the user's go and no lead there already. An agreed table is the go for
+  work the repo has already approved, and for nothing else; a repo the table doesn't rank needs the user to name it.
+  1. `usage_now` isn't `hold`: the script can't check that.
+  2. `workflow-lead start <repo> --slots N --dry-run` prints its checks (table agreed, a free slot, no session in the
+     repo, no launch of it in the last 30 minutes, folder trusted) and what it would type. Where the command isn't
+     installed yet: `nix shell .#claude-workflow -c workflow-lead ...` in the claude repo.
+  3. The same without `--dry-run`. The lead runs in a window of tmux session `__ai_leads__`, with permissions bypassed,
+     and takes its slots itself: look for it in `ListAgents` and `workflow-slots status`.
+
+  A start that is refused or fails is reported to the user with what the script printed, and not tried again until its
+  cause is known. The script refuses the claude repo while any session runs there, this one included, so the user starts
+  that lead.
 - **It stays** while its repo has queued work or running workers. One repo has one lead, whatever the number of its
   milestones.
 - **Closing one**: when both are gone, ask it to bring `STATUS.md` up to date, delete its timer, run `workflow-slots
