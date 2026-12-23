@@ -105,9 +105,14 @@ impl Pi {
         self.spawn(args, Some(&cwd)).await
     }
 
+    /// A process that keeps no session.
+    pub async fn ephemeral(&self) -> Result<(Session, UnboundedReceiver<Event>), Error> {
+        self.spawn(vec!["--no-session".to_string()], None).await
+    }
+
     /// The models of a process that keeps no session.
     pub async fn models(&self) -> Result<Vec<Model>, Error> {
-        let (session, _events) = self.spawn(vec!["--no-session".to_string()], None).await?;
+        let (session, _events) = self.ephemeral().await?;
         let models = session.models().await;
         session.close().await;
         models
