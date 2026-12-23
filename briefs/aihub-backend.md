@@ -10,7 +10,10 @@ little-coder adapter there; tell the lead before the protocol move lands so that
 
 ## Where it stands
 
-Started 04:39. Step 1 (the protocol crate) is done and checked (04:48, 4ccea7e), ready to land by itself; a coder builds steps 2 to 6.
+Started 04:39. Step 1 (the protocol crate) is done and checked (04:48, 4ccea7e); it lands with the rest of the stage. A coder builds steps 2 to 6.
+
+From the lead (04:50): the nix files in step 4 are approved, and Codex stays opt-in (`codex = "<program>"`). If `agent-pi` lands on `main`
+first, this branch switches its dependency from `claude-hub` to `hub-protocol` when it rebases.
 
 ## What has to exist
 
