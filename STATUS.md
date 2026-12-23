@@ -4,6 +4,7 @@
 
 ## In progress
 
+- `heredoc` patch started 04:20 (`briefs/heredoc-patch.md`, survey `briefs/heredoc-refusals.md`).
 - Started 03:42 on the user's go: `orchestrator` stages 2-3 (`briefs/orchestrator-table.md`), `commands`
   (`briefs/commands.md`), `flakes` (`briefs/flakes.md`), `aihub` stage 1 (`briefs/aihub-codex.md`), `notes`
   stage 1 (`briefs/notes-commit.md`).
