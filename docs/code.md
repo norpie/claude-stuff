@@ -96,6 +96,9 @@
   Mod 0.19.0: the orchestrator's `peer` tool (`mcp__hub__peer`: list, send), registered only where `agentType` is
   `orchestrator` (`registerPeerTool`), posting to `/mod/peer`; a command with `from_peer` is submitted without `asUser` and
   runs no slash command; `unframed` takes Claude Code's plugin frame off a peer's message in the rows.
+  Mod 0.20.0: the repo root and remote in the hello come from where the session started (`$.session.root()`, in
+  `detectPlace`), so a shell `cd` doesn't change its project; `start_dir` sends that folder, which the hub checks for the
+  orchestrator's role, and a changed `cwd` sends a new hello at the turn's end (`checkPlace`).
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`: the `compact` tool, the `context` tool (the caller's tokens, window and compaction point; a subagent's from `$.agent.list()`, its point worked out by `agentWindow` from the windows set at the session's start, kept in `$.state`), the `rename` tool (`/rename` at the turn's end, kept over an interruption), and the main session's nudge to compact past `NUDGE_AT` (150k, then every 50k), appended at `turn.complete`. A hooks module must not pass `$` to a nested function or call `$.env.get` with a non-literal name, or Claude Code silently skips it.
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
