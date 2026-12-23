@@ -10,6 +10,9 @@ and not `crates/agent-codex/`: read them only. Nothing in `~/repos/little-coder`
 Started 04:27. What pi does is recorded (Findings; the fixtures are in `crates/agent-pi/tests/fixtures/`) and the Steps are
 the spec; each says when it is done.
 
+The lead, during step 1: stage 2 moves `protocol.rs` out of `claude-hub` into a crate of its own. Until the lead says it has landed,
+`agent-pi` depends on `claude-hub` as `agent-codex` does; then rebase onto `main` and depend on the new crate instead.
+
 ## What has to exist
 
 Read `plans/aihub.md`, `briefs/aihub-survey.md` section 3, `briefs/done/aihub-codex.md` (the trait and its table, the
