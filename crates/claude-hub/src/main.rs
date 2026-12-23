@@ -1,9 +1,12 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{Context, anyhow, bail};
 use clap::{Parser, Subcommand};
 use claude_hub::pairing::Pairing;
+use claude_hub::server::backend::Backend;
+use claude_hub::server::backend::codex::Codex;
 use claude_hub::server::config::{FileConfig, default_config_path, default_state_dir};
 use claude_hub::server::start::{default_user_agents, under_systemd};
 use claude_hub::server::{
@@ -166,6 +169,10 @@ async fn main() -> anyhow::Result<()> {
             let mut start = file.start_config(home.as_deref())?;
             start.user_agents = default_user_agents();
             start.server_scope = under_systemd();
+            let mut backends: Vec<Arc<dyn Backend>> = Vec::new();
+            if let Some(codex) = file.codex_config() {
+                backends.push(Arc::new(Codex::new(codex)));
+            }
             let usage =
                 file.usage_config(home.as_deref(), claude_usage::store::default_state_dir())?;
             let locks = file.locks_config(
@@ -205,7 +212,7 @@ async fn main() -> anyhow::Result<()> {
                     usage,
                     locks,
                     images_dir: None,
-                    backends: Vec::new(),
+                    backends,
                 },
             )
             .await?;

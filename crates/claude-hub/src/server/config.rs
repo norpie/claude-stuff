@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use agent_codex::server::ServerConfig;
 use anyhow::Context;
 use serde::Deserialize;
 
@@ -43,6 +44,10 @@ pub struct FileConfig {
     pub claude_args: Vec<String>,
     /// Answer claude's trust dialog in sessions the hub starts under its roots (default true).
     pub auto_trust: Option<bool>,
+    /// The codex command; set: the hub offers Codex sessions.
+    pub codex: Option<String>,
+    /// Arguments added after `app-server`.
+    pub codex_args: Vec<String>,
     /// The `claude-usage` daemon's state directory (default the daemon's own:
     /// `$XDG_STATE_HOME/claude-usage`, else `~/.local/state/claude-usage`).
     pub usage_dir: Option<String>,
@@ -169,6 +174,15 @@ impl FileConfig {
             auto_trust: self.auto_trust.unwrap_or(defaults.auto_trust),
             ..defaults
         })
+    }
+
+    /// How to start Codex's app server; `None`: no Codex, which would start a process and spend
+    /// another plan.
+    pub fn codex_config(&self) -> Option<ServerConfig> {
+        let program = self.codex.clone()?;
+        let mut args = vec!["app-server".to_string()];
+        args.extend(self.codex_args.iter().cloned());
+        Some(ServerConfig { program, args })
     }
 
     /// Where usage is read, `~/` expanded under `home`; `default_dir` when the file names none.
@@ -301,6 +315,22 @@ mod tests {
         assert!(start.auto_trust);
         let off = FileConfig::parse("auto_trust = false").unwrap();
         assert!(!off.start_config(None).unwrap().auto_trust);
+    }
+
+    #[test]
+    fn codex_is_on_only_when_its_program_is_named() {
+        assert!(FileConfig::default().codex_config().is_none());
+        let args_alone = FileConfig::parse("codex_args = [\"-c\", \"a=1\"]").unwrap();
+        assert!(args_alone.codex_config().is_none());
+        let on = FileConfig::parse("codex = \"/bin/codex\"").unwrap();
+        let server = on.codex_config().unwrap();
+        assert_eq!(server.program, "/bin/codex");
+        assert_eq!(server.args, ["app-server"]);
+        let with = FileConfig::parse("codex = \"codex\"\ncodex_args = [\"-c\", \"a=1\"]").unwrap();
+        assert_eq!(
+            with.codex_config().unwrap().args,
+            ["app-server", "-c", "a=1"]
+        );
     }
 
     #[test]

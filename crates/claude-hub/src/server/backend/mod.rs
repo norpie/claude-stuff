@@ -12,7 +12,9 @@ use crate::protocol::{
     Answers, Capabilities, ContextInfo, Controls, LimitInfo, ModEvent, Question, ToolImageRef,
 };
 
+mod approval;
 pub(super) mod claude;
+pub mod codex;
 
 #[async_trait]
 pub trait Backend: Send + Sync {

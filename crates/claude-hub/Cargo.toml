@@ -7,6 +7,7 @@ edition.workspace = true
 default = ["server"]
 # The hub itself and the watch client; without it the library is the client part (protocol, pairing).
 server = [
+    "dep:agent-codex",
     "dep:async-trait",
     "dep:axum",
     "dep:clap",
@@ -25,6 +26,7 @@ path = "src/main.rs"
 required-features = ["server"]
 
 [dependencies]
+agent-codex = { path = "../agent-codex", optional = true }
 anyhow.workspace = true
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
@@ -53,6 +55,10 @@ tokio = { workspace = true, features = ["io-util", "test-util"] }
 
 [[test]]
 name = "serve"
+required-features = ["server"]
+
+[[test]]
+name = "codex"
 required-features = ["server"]
 
 [[test]]

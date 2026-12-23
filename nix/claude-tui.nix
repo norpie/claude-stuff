@@ -12,6 +12,7 @@ rustPlatform.buildRustPackage {
   src = import ./workspace-src.nix {
     inherit lib;
     crates = [
+      "agent-codex"
       "claude-tui"
       "claude-hub"
       "claude-transcript"

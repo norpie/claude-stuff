@@ -623,6 +623,7 @@ dependencies = [
 name = "claude-hub"
 version = "0.1.0"
 dependencies = [
+ "agent-codex",
  "anyhow",
  "async-trait",
  "axum",
