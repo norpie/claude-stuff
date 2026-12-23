@@ -1,7 +1,8 @@
 mod common;
 
+use std::io::Write as _;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use claude_tui::{hubs, ui};
@@ -222,16 +223,37 @@ async fn the_log_fits_80_columns() {
     assert!(screen.contains("feature work"), "{screen}");
 }
 
-/// `n` commits on main, `commit 01` the oldest.
+/// `n` commits on main, `commit 01` the oldest. Made by one `git fast-import`: three processes per
+/// commit took over a minute on a loaded machine.
 fn long_repo(n: u64) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
     git(p, 0, &["init", "-q", "-b", "main"]);
+    let mut stream = String::new();
     for i in 1..=n {
-        write(p, "a.txt", &format!("{i}\n"));
-        git(p, i, &["add", "."]);
-        git(p, i, &["commit", "-q", "-m", &format!("commit {i:02}")]);
+        let message = format!("commit {i:02}\n");
+        let text = format!("{i}\n");
+        stream += &format!(
+            "commit refs/heads/main\ncommitter Ann <ann@x> {} +0000\ndata {}\n{message}\
+             M 100644 inline a.txt\ndata {}\n{text}\n",
+            1_600_000_000 + i * 60,
+            message.len(),
+            text.len(),
+        );
     }
+    let mut import = Command::new("git")
+        .args(["fast-import", "--quiet"])
+        .current_dir(p)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = import.stdin.take().unwrap();
+    stdin.write_all(stream.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(import.wait().unwrap().success());
+    git(p, 0, &["reset", "-q", "--hard"]);
     dir
 }
 
