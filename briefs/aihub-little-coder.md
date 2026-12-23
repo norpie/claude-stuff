@@ -200,7 +200,19 @@ resumed, `steer.jsonl` (its lines 17-20 fall between the two and are in neither)
 
    Check: as step 1.
 
-3. **A real session.** Files: `Cargo.toml`, `examples/session.rs`, the root `Cargo.lock`. `session <dir> [--agent-dir D]`, with
+   Done: f306b78, 36 tests (the coder's run), reviewed. As built: `get_entries` is also asked at a fresh start, since `--session-id` may name
+   an existing session; a `Context` can come after the next response's row; a dialog the new session opens before a `/clear` is noticed is
+   closed with the old ones. `session.rs` has its own paging over entries in memory, beside the one in `files.rs`.
+
+3. **A real session.** Files: `Cargo.toml`, `examples/session.rs`, `src/session.rs` and `tests/session.rs` for the first item, the root
+   `Cargo.lock`.
+   - First, a commit of its own: `interrupt` counts an open dialog as busy too. An extension command holds its prompt's reply until its
+     dialog is answered, with no turn running, and the user's stop must end that. Test: an idle session with a dialog open gives
+     `Stopped`, and the dialog is `cancelled`.
+   - The example also calls `Pi::models`, `sessions` (in the directory), `history` of the closed session (the same rows as the live
+     ones) before the resume, and ends with a `/clear`, which must give `Replaced`. No old row may come after the resume.
+
+   `session <dir> [--agent-dir D]`, with
    `LITTLE_CODER_PERMISSION_MODE=manual` and `PI_OFFLINE=1`: a prompt that writes a file and runs a command, both approved; one refused; a steer and
    a follow-up during a `sleep 4`; an interrupt with a dialog open and one of a running command; the effort set to another of `efforts()`
    and back; a compaction; the history two rows at a time compared with the live rows; the stats; `close` in the middle of a `sleep 60`;
