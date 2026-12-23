@@ -7,8 +7,9 @@ Role: worker. Branch: `worktree-orchestrator-hub` from `main`. Files it may touc
 
 ## Where it stands
 
-The spec is under Steps; step 1 is built and reviewed (0a44d25), and a coder is on step 2. The lead agreed (12-23) to one line,
-`role: None,`, in four test fixtures of `claude-tui` and `claude-app`, and nothing else there.
+Built, reviewed and run live (12-23): steps 1 to 3 are done, on `worktree-orchestrator-hub`. For stage 7, read "For the
+clients" under Findings. The lead agreed to one line, `role: None,`, in four test fixtures of `claude-tui` and
+`claude-app`; nothing else changed there.
 
 ## What the user wants (12-23)
 
@@ -115,3 +116,44 @@ Steps 1 and 2 go to a `coder`, as they are code to a written spec; step 3 stays 
   restart and a `/clear` (which changes the id), and a session started by hand gets it too.
 - `SessionInfo` is built field by field in test fixtures of `claude-tui` and `claude-app`, so a new field needs a line
   there. The lead agreed to those four lines.
+
+### For the clients (stage 7)
+
+- **Show the row** when `HubInfo.features` has `orchestrator` (from `Welcome` or `Snapshot`). An older hub, or one with
+  no `roots`, lacks it.
+- **The session** is the one with `SessionInfo.role == Some(SessionRole::Orchestrator)`, `ended` empty and `connected`.
+  An ended one keeps its mark until the hub drops it an hour later, so there can be several marked: take the running
+  one. A role from a newer hub parses to `Other`: treat it as an ordinary session.
+- **Start it** with `ClientMsg::StartOrchestrator { start_id }`. The answer is the usual `ServerMsg::Start`, with `root`
+  the directory, an empty `path` and `agent` `orchestrator`. The same `start_id` again gives that start's state, so a
+  second try needs a new id.
+- **`failed` with `running`**: `session_id` is the one that runs; open it. It may not be on the board yet, just after a
+  hub restart. A request made while another client's start is under way stays `starting` until that one has settled (up
+  to 90 s), then gets `running`, or starts one itself if the first failed.
+- `unknown_agent` means the machine has no `~/.claude/agents/orchestrator.md`; `off`, no roots.
+
+### Choices and limits
+
+- The hub's `default_model` isn't given to the orchestrator, so the model in its agent file holds.
+- A start left at claude's trust dialog (`untrusted`) isn't counted as running: a second start then makes a second
+  pane, and answering both dialogs would give two orchestrators. The hub answers the dialog itself by default.
+- Inside "running", a live process counts only with `--agent orchestrator` in its arguments. One resumed by hand
+  without it is known only once its hello has reached the hub.
+
+### Live run (14:40 to 14:42)
+
+A temp hub of the debug build with its own config, port, socket, tmux server and data directory, driven by
+`claude-hub watch`:
+
+- The start made the directory (0700), answered the trust dialog and was `ready` in 4 s; the session was marked
+  `orchestrator` and ran the agent's Opus 5.6, though the hub's `default_model` was haiku.
+- A second request failed with `running` and the session's id.
+- The hub restarted: a request 1 s before the session's hello was refused with the same id, from its process alone; the
+  session was then marked again.
+- Ended with `stop`. One prompt was sent ("ok"), 0.004% of the week.
+- Found and fixed: `watch` didn't advance its id after `orchestrator`, so a second one repeated the first's id.
+
+Removed afterwards: the processes, the temp directory and the session's transcript folder. Left: the trust entry
+`/tmp/orch-hub.FQ1m/data` in `~/.claude.json`, since running sessions write that file and an edit could lose theirs.
+
+Not in this brief's files: `docs/code.md` doesn't list the `watch` verb `orchestrator`, the feature or the new types.
