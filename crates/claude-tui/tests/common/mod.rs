@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use claude_hub::server::{Config, Handle, serve_with_projects};
+use claude_hub::server::{Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, Handle, serve_with_projects};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -36,7 +36,7 @@ pub async fn start(machine: &str) -> TempHub {
         addresses: vec!["127.0.0.1".into()],
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
-        first_message_timeout: Duration::from_millis(300),
+        first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
     };
     let handle = serve_with_projects(config, Some(projects)).await.unwrap();
     TempHub {
@@ -319,7 +319,7 @@ async fn starts_hub(machine: &str, hello_timeout: Duration, two_roots: bool) -> 
         addresses: vec!["127.0.0.1".into()],
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
-        first_message_timeout: Duration::from_millis(300),
+        first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
     };
     let start = StartConfig {
         roots: if two_roots {
@@ -629,7 +629,7 @@ async fn start_usage(
         addresses: vec!["127.0.0.1".into()],
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
-        first_message_timeout: Duration::from_millis(300),
+        first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
     };
     let handle = serve_with(
         config,
@@ -695,7 +695,7 @@ pub async fn start_with_locks(machine: &str) -> (TempHub, PathBuf, PathBuf) {
         addresses: vec!["127.0.0.1".into()],
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
-        first_message_timeout: Duration::from_millis(300),
+        first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
     };
     let handle = serve_with(
         config,

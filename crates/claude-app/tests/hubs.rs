@@ -731,7 +731,7 @@ async fn start_hub_with_root(dir: &Path) -> (Hub, PathBuf, PathBuf) {
         addresses: vec!["127.0.0.1".into()],
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
-        first_message_timeout: Duration::from_millis(500),
+        first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
     };
     let start = StartConfig {
         roots: vec![root.clone()],
