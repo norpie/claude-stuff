@@ -29,6 +29,8 @@ pub struct FileConfig {
     pub roots: Vec<String>,
     /// Where the orchestrator's session runs (default `~/.claude/orchestrator`).
     pub orchestrator_dir: Option<String>,
+    /// The machines whose hubs `peer add` may pair with, by machine name.
+    pub peers: Vec<String>,
     /// The models a client may pick; empty: `opus`, `sonnet`, `haiku`.
     pub models: Vec<String>,
     /// The model of a start that names none; unset: claude's own default.

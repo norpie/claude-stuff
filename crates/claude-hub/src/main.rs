@@ -9,11 +9,12 @@ use claude_hub::server::backend::Backend;
 use claude_hub::server::backend::codex::Codex;
 use claude_hub::server::backend::little_coder::LittleCoder;
 use claude_hub::server::config::{FileConfig, default_config_path, default_state_dir};
+use claude_hub::server::peers::PeersConfig;
 use claude_hub::server::start::{default_user_agents, under_systemd};
 use claude_hub::server::{
     Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, DEFAULT_LISTEN, DEFAULT_PAIR_TTL, DEFAULT_POLL_HOLD,
     DEFAULT_REFUSE_DELAY, Options, ctl, default_machine, default_projects_dir, default_socket,
-    now_ms, serve_with,
+    now_ms, serve_with_peers,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -74,6 +75,13 @@ enum Command {
         #[command(subcommand)]
         action: Option<ClientsAction>,
     },
+    /// The other machines whose orchestrators this one can reach.
+    Peer {
+        #[arg(long)]
+        mod_socket: Option<PathBuf>,
+        #[command(subcommand)]
+        action: PeerCommand,
+    },
     /// Print the board and then every event from a hub it is paired with.
     Watch {
         /// The payload `claude-hub pair` printed; pairs and saves the credentials.
@@ -89,6 +97,14 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum PeerCommand {
+    /// Pair with another machine's hub, listed in `peers`, with what its `pair --peer` printed.
+    Add { payload: String },
+    /// Every peer and whether it is connected.
+    List,
 }
 
 #[derive(Subcommand)]
@@ -145,6 +161,20 @@ async fn main() -> anyhow::Result<()> {
                         bail!("{} was already gone", row.name);
                     }
                     println!("revoked {} ({})", row.name, row.id);
+                }
+            }
+            Ok(())
+        }
+        Command::Peer { mod_socket, action } => {
+            let socket = local_socket(mod_socket)?;
+            match action {
+                PeerCommand::Add { payload } => {
+                    println!("added {}", ctl::peer_add(&socket, &payload).await?);
+                }
+                PeerCommand::List => {
+                    for line in ctl::peers_lines(&ctl::peers(&socket).await?) {
+                        println!("{line}");
+                    }
                 }
             }
             Ok(())
@@ -211,7 +241,7 @@ async fn main() -> anyhow::Result<()> {
                 addresses
             };
             let socket = local_socket(mod_socket)?;
-            let handle = serve_with(
+            let handle = serve_with_peers(
                 Config {
                     socket,
                     listen,
@@ -230,6 +260,10 @@ async fn main() -> anyhow::Result<()> {
                     locks,
                     images_dir: None,
                     backends,
+                },
+                PeersConfig {
+                    names: file.peers,
+                    ..PeersConfig::default()
                 },
             )
             .await?;

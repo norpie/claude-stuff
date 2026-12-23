@@ -38,6 +38,7 @@ pub mod git;
 mod held;
 pub mod images;
 pub mod locks;
+pub mod peers;
 mod picker;
 pub mod projects;
 pub mod queue;
@@ -48,6 +49,7 @@ pub mod tls;
 pub mod usage;
 
 use self::locks::LocksConfig;
+use self::peers::{Peers, PeersConfig};
 use self::queue::{Post, Queue};
 use self::start::{StartConfig, Starts};
 use self::usage::UsageConfig;
@@ -110,6 +112,7 @@ impl Handle {
     /// under way is waited for, so the next hub on the state directory has the file to itself.
     pub async fn stop(self) {
         held::stop(&self.shared, BACKEND_WAIT).await;
+        self.shared.peers.stop().await;
         let _ = self.shutdown.send(true);
         for task in &self.tasks {
             task.abort();
@@ -205,6 +208,7 @@ struct Shared {
     watches_path: PathBuf,
     /// `ServerMsg::QueueChanged`, to every client; sent with both locks held.
     queue_tx: broadcast::Sender<ServerMsg>,
+    peers: Peers,
 }
 
 impl Shared {
@@ -433,6 +437,15 @@ pub struct Options {
 
 /// [`serve`] with the options a plain [`Config`] doesn't carry.
 pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Handle> {
+    serve_with_peers(config, options, PeersConfig::default()).await
+}
+
+/// [`serve_with`] with the machines this hub may dial.
+pub async fn serve_with_peers(
+    config: Config,
+    options: Options,
+    peers: PeersConfig,
+) -> anyhow::Result<Handle> {
     let Options {
         projects_dir,
         start,
@@ -446,6 +459,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     images::cleanup(&images_dir, std::time::SystemTime::now(), images::KEEP);
     let keys = HubKeys::load_or_create(&config.state_dir, &config.machine)?;
     let tls = keys.server_config()?;
+    let peers = Peers::new(peers, config.state_dir.join("peers"))?;
     let devices_path = config.state_dir.join("clients.json");
     let devices = Devices::load(&devices_path)?;
     let queue_path = config.state_dir.join("queue.json");
@@ -548,6 +562,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         queue_files_dir,
         watches_path,
         queue_tx: broadcast::channel(BROADCAST_CAPACITY).0,
+        peers,
     });
     eprintln!("mod socket {}", config.socket.display());
     eprintln!(
@@ -566,6 +581,8 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         .route("/admin/pair", post(admin::pair))
         .route("/admin/clients", get(admin::clients))
         .route("/admin/revoke", post(admin::revoke))
+        .route("/admin/peer", get(admin::peer_list).post(admin::peer_add))
+        .route("/mod/peer", post(peers::mod_peer))
         .with_state(shared.clone());
 
     let (shutdown, closing) = watch::channel(false);
@@ -593,6 +610,8 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         tasks.push(tokio::spawn(locks::run(locks, shared.clone())));
     }
     tasks.push(tokio::spawn(titles_loop(shared.clone())));
+    tasks.push(tokio::spawn(peers::watch_orchestrator(shared.clone())));
+    peers::start(&shared);
 
     Ok(Handle {
         addr,

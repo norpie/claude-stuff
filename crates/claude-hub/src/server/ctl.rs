@@ -1,4 +1,4 @@
-//! What the CLI's `pair` and `clients` need: a small client for the admin routes on the local
+//! What the CLI's `pair`, `clients` and `peer` need: a small client for the admin routes on the local
 //! socket, the pairing QR code and the clients table.
 
 use std::path::Path;
@@ -12,6 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 use super::devices::DeviceKind;
+use crate::protocol::{PeerInfo, PeerStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PairReply {
@@ -33,13 +34,27 @@ pub struct ClientRow {
     pub connected: u32,
 }
 
-/// One request with `Connection: close`. A status other than 200 is an error carrying the body.
+/// One request. A status other than 200 is an error carrying the body.
 async fn request(
     socket: &Path,
     method: &str,
     path: &str,
     body: Option<Value>,
 ) -> anyhow::Result<Value> {
+    let (status, body) = exchange(socket, method, path, body).await?;
+    if status != 200 {
+        bail!("the hub answered {status}: {}", body.trim());
+    }
+    serde_json::from_str(&body).context("the hub's answer isn't JSON")
+}
+
+/// One request with `Connection: close`: the status and the body.
+async fn exchange(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> anyhow::Result<(u16, String)> {
     let body = body.map(|b| b.to_string()).unwrap_or_default();
     let request = format!(
         "{method} {path} HTTP/1.1\r\nHost: hub\r\nContent-Type: application/json\r\n\
@@ -64,10 +79,53 @@ async fn request(
         .nth(1)
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| anyhow!("the hub's answer has no status"))?;
-    if status != 200 {
-        bail!("the hub answered {status}: {}", body.trim());
+    Ok((status, body.to_string()))
+}
+
+/// A peer route's answer: a refusal is the hub's own message.
+async fn peer_request(socket: &Path, method: &str, body: Option<Value>) -> anyhow::Result<Value> {
+    match exchange(socket, method, "/admin/peer", body).await? {
+        (200, body) => serde_json::from_str(&body).context("the hub's answer isn't JSON"),
+        (404, _) => bail!("the running hub doesn't know peers: restart it and try again"),
+        (_, body) => bail!("{}", body.trim()),
     }
-    serde_json::from_str(body).context("the hub's answer isn't JSON")
+}
+
+/// Returns the name of the machine added.
+pub async fn peer_add(socket: &Path, payload: &str) -> anyhow::Result<String> {
+    let reply = peer_request(socket, "POST", Some(json!({ "payload": payload }))).await?;
+    serde_json::from_value(reply["peer"].clone()).context("unexpected peer answer")
+}
+
+pub async fn peers(socket: &Path) -> anyhow::Result<Vec<PeerInfo>> {
+    let reply = peer_request(socket, "GET", None).await?;
+    serde_json::from_value(reply["peers"].clone()).context("unexpected peers answer")
+}
+
+/// The `peer list` listing, a line per peer.
+pub fn peers_lines(peers: &[PeerInfo]) -> Vec<String> {
+    if peers.is_empty() {
+        return vec!["no peers".to_string()];
+    }
+    peers
+        .iter()
+        .map(|p| {
+            let status = match p.status {
+                PeerStatus::Connected => "connected",
+                PeerStatus::Unreachable => "unreachable",
+                PeerStatus::Refused => "refused (pair again)",
+                PeerStatus::NotPaired => "not paired",
+            };
+            let mut line = format!("{} {status}", p.name);
+            if p.orchestrator {
+                line.push_str(", orchestrator running");
+            }
+            if let Some(error) = &p.error {
+                line.push_str(&format!(": {error}"));
+            }
+            line
+        })
+        .collect()
 }
 
 pub async fn pair(socket: &Path, ttl_s: Option<u64>, peer: bool) -> anyhow::Result<PairReply> {

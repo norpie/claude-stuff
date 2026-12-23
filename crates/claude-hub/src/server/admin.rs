@@ -1,4 +1,4 @@
-//! The admin routes on the local socket: `pair`, `clients` and `revoke`. The daemon owns all
+//! The admin routes on the local socket: `pair`, `clients`, `revoke` and `peer`. The daemon owns all
 //! credential state; the CLI only asks.
 
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::devices::DeviceKind;
-use super::{ApiError, Shared, now_ms, parse, short};
+use super::{ApiError, Shared, now_ms, parse, peers, short};
 use crate::pairing::Pairing;
 
 #[derive(Deserialize, Default)]
@@ -26,6 +26,26 @@ struct PairRequest {
 #[derive(Deserialize)]
 struct RevokeRequest {
     id: String,
+}
+
+#[derive(Deserialize)]
+struct PeerAddRequest {
+    payload: String,
+}
+
+pub(super) async fn peer_add(
+    AxumState(sh): AxumState<Arc<Shared>>,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let request: PeerAddRequest = parse(&body)?;
+    match peers::add(&sh, &request.payload).await {
+        Ok(name) => Ok(Json(json!({ "peer": name }))),
+        Err(e) => Err((StatusCode::CONFLICT, e.to_string())),
+    }
+}
+
+pub(super) async fn peer_list(AxumState(sh): AxumState<Arc<Shared>>) -> Json<Value> {
+    Json(json!({ "peers": peers::list(&sh) }))
 }
 
 fn failed(e: impl std::fmt::Display) -> ApiError {

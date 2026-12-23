@@ -4580,6 +4580,14 @@ async fn silent(ws: &mut Ws) {
     assert!(got.is_err(), "{got:?}");
 }
 
+/// What a peer gets first after its `Welcome`, from a hub with no orchestrator.
+async fn greeted(ws: &mut Ws) {
+    let frame = PeerFrame::State {
+        orchestrator: false,
+    };
+    assert_eq!(next_any(ws).await, ServerMsg::Peer { frame });
+}
+
 fn peer_message(text: &str) -> ClientMsg {
     ClientMsg::Peer {
         frame: PeerFrame::Message {
@@ -4597,6 +4605,7 @@ async fn a_peer_gets_the_welcome_and_its_messages_do_nothing() {
         .await
         .unwrap();
     let mut peer = connection.ws;
+    greeted(&mut peer).await;
 
     post(
         &hub.socket,
@@ -4685,6 +4694,7 @@ async fn a_peer_gets_the_welcome_and_its_messages_do_nothing() {
     let token = creds.token;
     send(&mut ws, &ClientMsg::Auth { token, resume }).await;
     assert!(matches!(next_any(&mut ws).await, ServerMsg::Welcome { .. }));
+    greeted(&mut ws).await;
     silent(&mut ws).await;
     hub.handle.stop().await;
 }
@@ -4733,10 +4743,12 @@ async fn a_peer_is_revoked_or_replaced_and_its_name_is_a_machine_name() {
         .await
         .unwrap();
     let mut first = first.ws;
+    greeted(&mut first).await;
     let (new, second) = client::pair(&peer_pairing(&hub).await, "mars")
         .await
         .unwrap();
     let mut second = second.ws;
+    greeted(&mut second).await;
     assert_eq!(refused(&next_any(&mut first).await), "revoked");
     silent(&mut second).await;
 

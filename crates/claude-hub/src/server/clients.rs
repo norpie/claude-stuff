@@ -11,6 +11,7 @@ use futures_util::future::join_all;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, broadcast, mpsc, watch};
+use tokio::time::Instant;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 use tokio_tungstenite::WebSocketStream;
@@ -21,7 +22,7 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 use super::backend::{Choices, claude};
 use super::devices::{DeviceKind, Refusal};
 use super::git::{self, GitError};
-use super::{Shared, images, now_ms, projects, queue_files, short, start};
+use super::{Shared, images, now_ms, peers, projects, queue_files, short, start};
 use crate::history::{self, Page};
 use crate::protocol::{
     Action, BackendOptions, ClientMsg, CommandInfo, CommandStatus, GitCommitInfo, GitDiffRef,
@@ -1233,7 +1234,11 @@ async fn session(
     if kind == DeviceKind::Peer {
         if send(&mut ws, &welcome).await {
             eprintln!("peer connected {} ({name}) {addr}", short(&device_id));
-            peer_session(&mut ws, &sh, &device_id, &mut closing, &mut revoked).await;
+            let device = Device {
+                id: &device_id,
+                name: &name,
+            };
+            peer_session(&mut ws, &sh, &device, &mut closing, &mut revoked).await;
         }
         drop(guard);
         return;
@@ -1409,27 +1414,53 @@ fn revokes(
     }
 }
 
-/// A peer's connection after its `Welcome`. It is held open and nothing it sends is read as a
-/// client's message.
+/// A peer's connection after its `Welcome`: a link that carries `Peer` frames. Nothing else it
+/// sends is read.
 async fn peer_session(
     ws: &mut Ws,
-    sh: &Shared,
-    device_id: &str,
+    sh: &Arc<Shared>,
+    device: &Device<'_>,
     closing: &mut watch::Receiver<bool>,
     revoked: &mut broadcast::Receiver<String>,
 ) {
+    let (outgoing, mut frames) = mpsc::unbounded_channel();
+    let link = peers::open(
+        sh,
+        device.name,
+        Box::new(move |frame| {
+            let _ = outgoing.send(frame);
+        }),
+    );
+    // A sleeping machine closes nothing, so silence ends the link; its pings count.
+    let mut heard = Instant::now();
     loop {
         tokio::select! {
             incoming = ws.next() => {
-                if matches!(incoming, None | Some(Err(_)) | Some(Ok(Message::Close(_)))) {
+                heard = Instant::now();
+                match incoming {
+                    None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
+                    Some(Ok(Message::Text(text))) => {
+                        if let Ok(ClientMsg::Peer { frame }) = serde_json::from_str(text.as_str()) {
+                            link.received(frame);
+                        }
+                    }
+                    Some(Ok(_)) => {}
+                }
+            }
+            Some(frame) = frames.recv() => {
+                if !send(ws, &ServerMsg::Peer { frame }).await {
                     return;
                 }
+            }
+            () = tokio::time::sleep_until(heard + sh.peers.config.silence) => {
+                eprintln!("peer {} silent", device.name);
+                return;
             }
             true = stopping(closing) => {
                 let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
                 return;
             }
-            gone = revoked.recv() => match revokes(sh, gone, device_id) {
+            gone = revoked.recv() => match revokes(sh, gone, device.id) {
                 Some(true) => {
                     refuse(ws, "revoked").await;
                     return;

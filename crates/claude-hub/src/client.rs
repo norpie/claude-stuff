@@ -479,6 +479,12 @@ impl Client {
         self.queue.clear();
     }
 
+    /// Forgets the messages from [`Client::outbox`] that haven't gone out, for a sender that has
+    /// already counted them as failed.
+    pub fn clear_outbox(&mut self) {
+        while self.outgoing.try_recv().is_ok() {}
+    }
+
     fn lost(&mut self, error: impl Into<String>) -> Update {
         self.ws = None;
         self.queue.clear();
