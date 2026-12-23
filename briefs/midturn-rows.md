@@ -7,7 +7,9 @@ bump its version), `docs/code.md` (their lines), this brief. Not `crates/claude-
 
 ## Where it stands
 
-06:39: step 1 is in and step 2 passed (mod 0.18.0 sends each queued text once, checked live); step 3 (history) is with the coder.
+Built and checked live (06:44); `workflow-land --check` is what's left. A prompt typed mid-turn shows once in the hub, live and after a
+reload, and folded prompts are in the history pages (mod 0.18.0). It needs the hub redeployed and the mod updated. One hole is
+left: "Open" at the end.
 
 ## What has to exist
 
@@ -103,3 +105,24 @@ and state directory, Claude Code 2.1.337, haiku.
 - The fixtures `midturn.jsonl` and `midturn-live.json` are that session's first turn up to the reply after LIME: the user, assistant,
   queue-operation and `queued_command` lines, and the `total_tokens_reminder` attachments as lines that must stay out.
 - A restarted hub gets no rows back from a running session (no backfill), so its clients read everything from the history pages.
+
+### Step 4, live, 06:42 to 06:44
+
+This branch's hub, mod and TUI. LIME typed in the terminal and KIWI sent from the TUI during one turn of four Bash calls. The TUI showed each
+once, at the same place, in all four cases: live; the TUI restarted; the hub restarted under it; the TUI restarted after that, with the
+19 rows read from the transcript. Only the "from tui@..." label of the hub's prompt is gone after a hub restart, as for any prompt.
+
+Step 3's tests: 491 passed in `claude-hub` and `claude-transcript`; the four new history tests fail without the `row_from_line` change.
+
+### Open
+
+- **Resuming a session** (and by the same path a reload of the mod): the mod sends the last 20 rows from `$.session.messages`, which leaves
+  folded prompts out, and clients page only before the oldest of those. So a prompt folded within those 20 rows is missing: LIME and KIWI
+  both were after `claude --resume`. The hub could add them where it fills the bare rows (`fill_bare_rows` in
+  `server/backend/claude.rs`), from the transcript between two of the rows sent. Not built: it isn't in this brief's items.
+- **A prompt taken back with Up** still shows, once (twice before), though it was never sent: nothing in the event says it was taken back.
+  If another queued prompt started a turn in between, it still shows twice.
+- **Agents' own conversations** show no folded message or notice, live or in history, as before.
+- The live text is cut from Claude Code's wording (2.1.337). If that changes, the `delivery` row goes missing live; history reads the bare
+  text and isn't affected.
+- History puts a folded prompt where it was delivered, but its time is when it was typed.
