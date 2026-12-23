@@ -251,7 +251,7 @@ binary, not run, because it signs in or out, spends money, posts something or st
   queue before it ran", and later ones throw "the session was stopped and nobody has sent input since" until a prompt
   is typed. Both reach the client as the refusal's reason.
 
-### The live run (04:12 to 04:28)
+### The live run (04:13 to 04:26)
 
 The sandbox above with the debug hub of this branch, sonnet and haiku, commands sent by `claude-hub watch`. The scratch
 `settings.json` had the same checksum after every run.
