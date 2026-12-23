@@ -55,10 +55,6 @@ pub enum DeviceKind {
 }
 
 impl DeviceKind {
-    fn is_client(&self) -> bool {
-        *self == DeviceKind::Client
-    }
-
     pub fn as_str(self) -> &'static str {
         match self {
             DeviceKind::Client => "client",
@@ -85,13 +81,18 @@ pub struct Device {
     /// SHA-256 of the token the client last proved it holds, as hex.
     pub current: String,
     pub pending: Option<String>,
-    #[serde(default, skip_serializing_if = "DeviceKind::is_client")]
+    /// Not written: the list the device is saved in says it.
+    #[serde(default, skip_serializing)]
     pub kind: DeviceKind,
 }
 
 #[derive(Serialize, Deserialize, Default)]
 struct File {
     devices: Vec<Device>,
+    /// A list of its own, so that a hub from before peers doesn't know their tokens: among
+    /// `devices` it would take one for a client's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    peers: Vec<Device>,
 }
 
 pub struct Devices {
@@ -168,6 +169,12 @@ impl Devices {
                 let file: File = serde_json::from_slice(&bytes)
                     .with_context(|| format!("bad {}", path.display()))?;
                 devices.devices = file.devices;
+                devices
+                    .devices
+                    .extend(file.peers.into_iter().map(|d| Device {
+                        kind: DeviceKind::Peer,
+                        ..d
+                    }));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e).with_context(|| format!("can't read {}", path.display())),
@@ -184,9 +191,12 @@ impl Devices {
         if self.closed {
             bail!("the hub has stopped");
         }
-        let file = serde_json::to_vec_pretty(&File {
-            devices: self.devices.clone(),
-        })?;
+        let (peers, devices) = self
+            .devices
+            .iter()
+            .cloned()
+            .partition(|d| d.kind == DeviceKind::Peer);
+        let file = serde_json::to_vec_pretty(&File { devices, peers })?;
         write_atomic(path, &file, 0o600)
     }
 
@@ -515,13 +525,47 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         // A client is written as it was before there were kinds, and a file from then loads.
         assert!(file["devices"][0].get("kind").is_none());
-        assert_eq!(file["devices"][1]["kind"], "peer");
-        file["devices"].as_array_mut().unwrap().truncate(1);
+        assert!(file["peers"][0].get("kind").is_none());
+        file.as_object_mut().unwrap().remove("peers");
         std::fs::write(&path, file.to_string()).unwrap();
         assert_eq!(
             Devices::load(&path).unwrap().list()[0].kind,
             DeviceKind::Client
         );
+    }
+
+    #[test]
+    fn a_hub_from_before_peers_does_not_know_a_peers_token() {
+        // `clients.json` as the hubs before peers read and write it.
+        #[derive(Serialize, Deserialize)]
+        struct OldDevice {
+            id: String,
+            name: String,
+            paired_ms: u64,
+            last_seen_ms: u64,
+            last_addr: String,
+            current: String,
+            pending: Option<String>,
+        }
+        #[derive(Serialize, Deserialize)]
+        struct OldFile {
+            devices: Vec<OldDevice>,
+        }
+
+        let mut d = Devices::new();
+        let phone = pair_as(&mut d, DeviceKind::Client, "phone").unwrap();
+        let (code, _) = d.new_code(DeviceKind::Peer, TTL, 0).unwrap();
+        let (_, token) = d.pair(&code, "mars", "a", 1).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clients.json");
+        d.save(&path).unwrap();
+
+        let old: OldFile = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let ids: Vec<&str> = old.devices.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, [&phone]);
+        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let mut back = Devices::load(&path).unwrap();
+        assert_eq!(back.auth(&token, 1, "a", 2).unwrap_err(), Refusal::BadToken);
     }
 
     #[test]
