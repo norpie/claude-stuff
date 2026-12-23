@@ -91,6 +91,7 @@ Shared shapes. Names are backend-neutral: `aihub`'s adapters carry out the same 
      and capture once more: the row and the effort must still read as chosen, else drive again. Put the key and
      capture behind a small trait or closure so that a test can drive `choose` against a fake pane: rows found below
      and above the start, one under More, a late redraw, and no Enter on a model row in any of them.
+   - 1b built (ac8e3f0), reviewed; the coder's `cargo nextest run -p claude-hub` passed 387 of 387.
 2. **Mod** (`plugins/hub/hooks/register.ts`, `MOD_VERSION` 0.17.0).
    - Hello: `set_model: true`, `effort: S.effort`.
    - `classic.PostModelSwitch`: enqueue `{type:'model', model: e.to_model, effort: null, at_ms}`. `classic.Stop`:
@@ -105,6 +106,8 @@ Shared shapes. Names are backend-neutral: `aihub`'s adapters carry out the same 
      queued command runs at once. `$.command.run` waits for an idle session, which a goal in progress never reaches.
    - Constraints of the mod loader: event names are string literals, `$` is passed only to functions declared at the
      top of the file. Check: the live run in step 5.
+   - Built (be1918e), reviewed by reading; not run until step 5. Added to the spec: the mod takes the effort as unknown
+     after any switch until a turn ends, since each model has its own.
 3. **App** (`crates/claude-app/src/{board,hubs,lib}.rs`, `ui/{transcript,agents,app}.js`, `ui/style.css`,
    `crates/claude-transcript/src/commands.rs`, `tests/`).
    - The session view gets `model_label`, `effort`, `controls` (models as `{ id, label }`). The transcript's header
