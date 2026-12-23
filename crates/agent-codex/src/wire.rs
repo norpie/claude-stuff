@@ -294,3 +294,101 @@ pub struct TokenUsageNotification {
     pub turn_id: String,
     pub token_usage: TokenUsage,
 }
+
+/// The reply to `thread/start` and `thread/resume`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ThreadReply {
+    pub thread: Thread,
+    pub model: String,
+    pub reasoning_effort: Option<String>,
+}
+
+/// The reply to `turn/start`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct TurnReply {
+    pub turn: Turn,
+}
+
+/// A page of `model/list`, `thread/list` or `thread/turns/list`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page<T> {
+    pub data: Vec<T>,
+    #[serde(default)]
+    pub next_cursor: Option<String>,
+}
+
+/// The reply to `account/rateLimits/read`, and the params of `account/rateLimits/updated`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RateLimitsMessage {
+    pub rate_limits: RateLimits,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SettingsNotification {
+    pub thread_id: String,
+    pub thread_settings: ThreadSettings,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ThreadSettings {
+    pub model: String,
+    pub effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NameNotification {
+    pub thread_id: String,
+    pub thread_name: Option<String>,
+}
+
+/// `serverRequest/resolved`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ResolvedNotification {
+    pub thread_id: String,
+    pub request_id: Value,
+}
+
+/// The params of the three `requestApproval` requests, each with its own fields.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ApprovalRequest {
+    pub thread_id: String,
+    pub item_id: String,
+    pub reason: Option<String>,
+    pub command: Option<String>,
+    pub cwd: Option<String>,
+    pub available_decisions: Option<Vec<Value>>,
+    pub permissions: Value,
+}
+
+/// `item/tool/requestUserInput`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UserInputRequest {
+    pub thread_id: String,
+    pub questions: Vec<UserInputQuestion>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UserInputQuestion {
+    pub id: String,
+    pub header: String,
+    pub question: String,
+    pub options: Option<Vec<UserInputOption>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UserInputOption {
+    pub label: String,
+    pub description: Option<String>,
+}
