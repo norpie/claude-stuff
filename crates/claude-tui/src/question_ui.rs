@@ -2,6 +2,8 @@
 //! of its own, so the session view and the review tab both mount it.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use claude_hub::protocol::Answers;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -9,7 +11,7 @@ use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::style::Style;
 use tuidom_components::{TextInput, TextInputProps};
 use tuidom_ui::{Callback, Signal, View, component, node_ref, on_mount, state, untracked, view};
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::answer::{AnswerForm, Step, answer_of};
 use crate::nav;
@@ -37,6 +39,46 @@ fn wrap_words(text: &str, width: usize) -> Vec<String> {
     }
     if !line.is_empty() {
         out.push(line);
+    }
+    out
+}
+
+/// A question's text in lines of at most `width` cells. Its line breaks and spaces stay, since
+/// an approval's command is read from it: a long line breaks at a space where it has one, else
+/// inside the word.
+fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(8);
+    let mut out = Vec::new();
+    for source in text.replace('\t', "    ").lines() {
+        let mut rest = source;
+        loop {
+            let mut used = 0;
+            let fits = rest
+                .char_indices()
+                .find(|(_, c)| {
+                    used += c.width().unwrap_or(0);
+                    used > width
+                })
+                .map(|(at, _)| at);
+            let Some(end) = fits else {
+                out.push(rest.to_string());
+                break;
+            };
+            // The space at the break is the one thing left out; indentation is no break.
+            let indent = rest.len() - rest.trim_start_matches(' ').len();
+            let space = rest[..end + usize::from(rest[end..].starts_with(' '))]
+                .rfind(' ')
+                .filter(|at| *at > indent);
+            let (line, next) = match space {
+                Some(at) => (&rest[..at], &rest[at + 1..]),
+                None => rest.split_at(end),
+            };
+            out.push(line.to_string());
+            rest = next;
+            if rest.is_empty() {
+                break;
+            }
+        }
     }
     out
 }
@@ -90,9 +132,30 @@ struct Card {
     other: Signal<String>,
     on_change: Callback<AnswerForm>,
     on_send: Callback<Answers>,
+    /// The first line of the question shown, when the card is too low for all of it, with the
+    /// page it was scrolled on.
+    scroll: Signal<(usize, usize)>,
+    /// How many of its lines the last draw showed, and the last line it could start on.
+    window: Arc<(AtomicUsize, AtomicUsize)>,
 }
 
 impl Card {
+    /// Moves the question's text by what is on screen, towards its end or its start.
+    fn scroll_by(&self, down: bool) {
+        let (show, last) = (
+            self.window.0.load(Ordering::Relaxed),
+            self.window.1.load(Ordering::Relaxed),
+        );
+        let page = untracked(|| self.form.get()).page();
+        let (on, at) = untracked(|| self.scroll.get());
+        let at = if on == page { at.min(last) } else { 0 };
+        let next = match down {
+            true => (at + show).min(last),
+            false => at.saturating_sub(show),
+        };
+        self.scroll.set((page, next));
+    }
+
     /// Carries out what a key's step asks for.
     fn follow(&self, step: Step) {
         match step {
@@ -146,6 +209,8 @@ pub fn QuestionCard(
         other: state(String::new()),
         on_change,
         on_send,
+        scroll: state((0, 0)),
+        window: Arc::default(),
     };
     let width = state(40usize);
     let root = node_ref();
@@ -180,7 +245,7 @@ pub fn QuestionCard(
             on_key_press: move |ev| {
                 key_press(ev, &key_card, escapes, &on_escape, focus_card);
             },
-            { card_body(&body_card, width.get(), &asker.get(), &note.get(), note_error.get(), confirm.clone()) },
+            { card_body(&body_card, (width.get(), max_rows.get()), &asker.get(), &note.get(), note_error.get(), confirm.clone()) },
         }
     }
 }
@@ -228,6 +293,10 @@ fn key_press(
         return;
     }
     match ev.code {
+        KeyCode::PageDown | KeyCode::PageUp => {
+            stop(ev);
+            card.scroll_by(ev.code == KeyCode::PageDown);
+        }
         KeyCode::Char(c @ '1'..='9') => {
             stop(ev);
             let idx = usize::from(c as u8 - b'1');
@@ -285,7 +354,7 @@ fn key_press(
 
 fn card_body(
     card: &Card,
-    width: usize,
+    (width, max_rows): (usize, u16),
     asker: &str,
     note: &str,
     note_error: bool,
@@ -337,11 +406,10 @@ fn card_body(
     let mut hints: Vec<(&str, &str)>;
     let top;
     let multi = page < n && questions[page].multi_select;
+    let mut asked: Vec<String> = Vec::new();
     if page < n {
         let question = &questions[page];
-        for line in wrap_words(&question.question, inner) {
-            lines.push((line, bold()));
-        }
+        asked = wrap_text(&question.question, inner);
         let hi = form.highlight(page);
         let other = question.options.len();
         for (i, option) in question
@@ -435,6 +503,25 @@ fn card_body(
         })
         .into_iter()
         .collect();
+    // The options stay in view: a question too long for the card shows a part of its text.
+    let others =
+        lines.len() + options.len() + preview.len() + footer.len() + usize::from(typing) + 1;
+    let room = usize::from(max_rows).saturating_sub(others);
+    if max_rows > 0 && asked.len() > room {
+        let show = room.saturating_sub(1).max(1);
+        let last = asked.len() - show;
+        card.window.0.store(show, Ordering::Relaxed);
+        card.window.1.store(last, Ordering::Relaxed);
+        let (on, at) = card.scroll.get();
+        let at = if on == page { at.min(last) } else { 0 };
+        let of = asked.len();
+        let more = format!("lines {}-{} of {of} · pgup pgdn", at + 1, at + show);
+        lines.extend(asked.drain(at..at + show).map(|l| (l, bold())));
+        lines.push((more, warning()));
+    } else {
+        card.window.1.store(0, Ordering::Relaxed);
+        lines.extend(asked.into_iter().map(|l| (l, bold())));
+    }
     let confirm = state(confirm);
     view! {
         box {
@@ -522,6 +609,89 @@ mod tests {
             }
         });
         (h, sent)
+    }
+
+    /// An approval as the hub words it.
+    fn approval() -> Question {
+        let long = format!("--include={}", "x".repeat(200));
+        let text = format!(
+            "Run this command?\n\nfor f in *; do\n    rm  \"$f\" {long}\ndone\n\nin /work/alpha\n\n\
+             Reason: cleaning up"
+        );
+        question(
+            &text,
+            "Approval",
+            false,
+            &["Allow", "Refuse", "Refuse and stop"],
+        )
+    }
+
+    fn mount_low(q: Question, width: u16, height: u16, max_rows: u16) -> Harness {
+        let form = AnswerForm::new(&[q]);
+        Harness::new(width, height, move || {
+            view! {
+                QuestionCard {
+                    form: form.clone(),
+                    on_change: Callback::default(),
+                    on_send: Callback::default(),
+                    max_rows: max_rows,
+                    grab: true,
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn an_approval_keeps_its_lines_and_breaks_a_long_word() {
+        for width in [80, 170] {
+            let mut h = mount_low(approval(), width, 40, 30);
+            let screen = h.screen();
+            assert!(screen.contains("    rm  \"$f\""), "{width}:\n{screen}");
+            let rows: Vec<&str> = screen.lines().map(str::trim_end).collect();
+            let at = |needle: &str| {
+                rows.iter()
+                    .position(|r| r.ends_with(needle))
+                    .unwrap_or_else(|| panic!("{needle} at {width}:\n{screen}"))
+            };
+            assert!(
+                at("Run this command?") + 2 == at("for f in *; do"),
+                "{screen}"
+            );
+            assert!(at("for f in *; do") < at("done"), "{screen}");
+            assert!(at("done") < at("in /work/alpha"), "{screen}");
+            assert!(at("in /work/alpha") < at("Reason: cleaning up"), "{screen}");
+            assert_eq!(screen.matches('x').count(), 200, "{width}:\n{screen}");
+            assert!(!screen.contains("pgdn"), "{screen}");
+        }
+    }
+
+    #[test]
+    fn a_long_approval_scrolls_and_its_options_stay() {
+        let mut h = mount_low(approval(), 80, 12, 10);
+        let screen = h.screen();
+        for shown in ["Run this command?", "1 Allow", "3 Refuse and stop", "pgdn"] {
+            assert!(screen.contains(shown), "{shown}:\n{screen}");
+        }
+        assert!(!screen.contains("Reason:"), "{screen}");
+        for _ in 0..8 {
+            h.press(KeyCode::PageDown);
+        }
+        let screen = h.screen();
+        assert!(screen.contains("Reason: cleaning up"), "{screen}");
+        assert!(screen.contains("3 Refuse and stop"), "{screen}");
+        assert!(!screen.contains("Run this command?"), "{screen}");
+        for _ in 0..8 {
+            h.press(KeyCode::PageUp);
+        }
+        assert!(h.screen().contains("Run this command?"), "{}", h.screen());
+    }
+
+    #[test]
+    fn wrapping_leaves_out_only_the_space_it_breaks_at() {
+        assert_eq!(wrap_text("aaaa bbbb cccc", 9), ["aaaa bbbb", "cccc"]);
+        assert_eq!(wrap_text("a  b\n\n  c", 20), ["a  b", "", "  c"]);
+        assert_eq!(wrap_text("    abcdefghij", 8), ["    abcd", "efghij"]);
+        assert_eq!(wrap_text("abcdefgh ij", 8), ["abcdefgh", "ij"]);
     }
 
     #[test]
