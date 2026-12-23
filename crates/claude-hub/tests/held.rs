@@ -185,6 +185,9 @@ impl Backend for Fake {
         _before: Option<&str>,
         _limit: usize,
     ) -> Result<Page, &'static str> {
+        if session_id == "slow" {
+            std::future::pending::<()>().await;
+        }
         if session_id == "nowhere" {
             return Err("unknown_session");
         }
@@ -753,6 +756,22 @@ async fn a_resume_starts_with_its_rows_without_repeating_them() {
     assert_eq!(client.row().await, "u1");
     assert_eq!(client.row().await, "u2");
     assert_eq!(client.row().await, "u3");
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_history_that_never_answers_does_not_hold_the_commands_back() {
+    let mut hub = hub().await;
+    let mut client = Client::new(&hub).await;
+    client.start(&hub, "s", Some("slow")).await;
+    client.command("slow", "p1", prompt("go")).await;
+    client
+        .wait(|m| matches!(m, ServerMsg::Command(c) if c.command_id == "p1").then_some(()))
+        .await;
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(10)).await;
+    tokio::time::resume();
+    assert_eq!(hub.called().await, r#"slow prompt "go" images 0"#);
     hub.handle.stop().await;
 }
 

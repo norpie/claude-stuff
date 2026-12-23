@@ -24,6 +24,9 @@ use crate::state::Hold;
 
 /// How long a call to the session may take, a prompt's aside.
 const CALL_WAIT: Duration = Duration::from_secs(60);
+/// How long a resumed session's history read may take: commands wait for it, and the sweep refuses
+/// one left untaken for 30 s.
+const RESUME_WAIT: Duration = Duration::from_secs(10);
 /// A prompt not taken by then is reported `queued`, which the sweep leaves alone.
 const QUEUED_AFTER: Duration = Duration::from_secs(2);
 /// Rows a resumed session starts with.
@@ -353,7 +356,7 @@ impl Driver {
     /// A resumed session's last rows, before anything it says.
     async fn backfill(&self, backend: &dyn Backend) {
         let read = backend.history(&self.id, None, None, RESUME_ROWS.min(history::MAX_LIMIT));
-        let page = tokio::time::timeout(CALL_WAIT, read)
+        let page = tokio::time::timeout(RESUME_WAIT, read)
             .await
             .unwrap_or(Err("no_result"));
         match page {
