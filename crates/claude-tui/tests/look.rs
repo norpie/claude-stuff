@@ -563,6 +563,14 @@ async fn item_heights_match_the_model_before_and_after_a_tool_expands() {
     assert!(h.screen().contains("and a second line"), "{}", h.screen());
 }
 
+/// The processor time this thread has used, which other programs' load doesn't add to. The harness
+/// draws on the thread that calls it.
+fn thread_time() -> Duration {
+    let stat = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap();
+    let on_cpu = stat.split_whitespace().next().unwrap();
+    Duration::from_nanos(on_cpu.parse().unwrap())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_transcript_fills_and_scrolls_quickly() {
     let hub = common::start("testbox").await;
@@ -583,10 +591,10 @@ async fn a_long_transcript_fills_and_scrolls_quickly() {
     let fill = start.elapsed();
     let mut worst = Duration::ZERO;
     for _ in 0..10 {
-        let tick = Instant::now();
+        let before = thread_time();
         h.scroll(70, 8, 1);
         h.screen();
-        worst = worst.max(tick.elapsed());
+        worst = worst.max(thread_time() - before);
     }
     eprintln!(
         "900 lines: Enter returned after {pressed:?}, the last row was on screen after {fill:?}, worst wheel tick {worst:?}"
