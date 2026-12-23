@@ -14,6 +14,10 @@ import androidx.core.view.WindowInsetsCompat
 class MainActivity : TauriActivity() {
   private val hardwareEnter = HardwareEnter()
 
+  // Tauri handles Back for the process's first activity only; a display size or font size change
+  // makes a new one. Wry registers its handler on each.
+  override val handleBackNavigation: Boolean = true
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
