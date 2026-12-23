@@ -1269,6 +1269,7 @@ mod tests {
             backend: None,
             hub_id: "h".into(),
             start_id: id.into(),
+            orchestrator: false,
             root: "/home/u/repos".into(),
             path: "claude/".into(),
             model: None,

@@ -198,6 +198,8 @@ pub enum StartState {
 #[derive(Debug, Clone)]
 struct OwnStart {
     start_id: String,
+    /// Sent as `StartOrchestrator`, which names no folder.
+    orchestrator: bool,
     root: String,
     path: String,
     model: Option<String>,
@@ -242,6 +244,11 @@ impl OwnStart {
     }
 
     fn msg(&self) -> ClientMsg {
+        if self.orchestrator {
+            return ClientMsg::StartOrchestrator {
+                start_id: self.start_id.clone(),
+            };
+        }
         ClientMsg::Start {
             backend: self.backend.clone(),
             start_id: self.start_id.clone(),
@@ -259,6 +266,9 @@ impl OwnStart {
 pub struct StartView {
     pub hub_id: String,
     pub start_id: String,
+    /// A start of the machine's orchestrator.
+    pub orchestrator: bool,
+    /// An orchestrator's is empty until the hub has answered.
     pub root: String,
     pub path: String,
     pub model: Option<String>,
@@ -299,8 +309,9 @@ impl Starts {
         resume: Option<String>,
         now_ms: u64,
     ) -> ClientMsg {
-        let start = OwnStart {
+        self.add(OwnStart {
             start_id: start_id.to_string(),
+            orchestrator: false,
             root: root.to_string(),
             path: path.to_string(),
             model,
@@ -311,7 +322,28 @@ impl Starts {
             run_id: self.run_id.clone(),
             info: None,
             lost: false,
-        };
+        })
+    }
+
+    /// Notes a start of the orchestrator about to be sent and returns its message.
+    pub fn sending_orchestrator(&mut self, start_id: &str, now_ms: u64) -> ClientMsg {
+        self.add(OwnStart {
+            start_id: start_id.to_string(),
+            orchestrator: true,
+            root: String::new(),
+            path: String::new(),
+            model: None,
+            agent: Some("orchestrator".to_string()),
+            resume: None,
+            backend: None,
+            sent_ms: now_ms,
+            run_id: self.run_id.clone(),
+            info: None,
+            lost: false,
+        })
+    }
+
+    fn add(&mut self, start: OwnStart) -> ClientMsg {
         let msg = start.msg();
         self.list.push(start);
         while self.list.len() > KEPT {
@@ -392,7 +424,10 @@ impl Starts {
                 StartView {
                     hub_id: hub_id.to_string(),
                     start_id: s.start_id.clone(),
-                    root: s.root.clone(),
+                    orchestrator: s.orchestrator,
+                    root: info
+                        .filter(|_| s.orchestrator)
+                        .map_or_else(|| s.root.clone(), |i| i.root.clone()),
                     path: s.path.clone(),
                     model: s.model.clone(),
                     agent: s.agent.clone(),
@@ -554,6 +589,32 @@ mod tests {
         // One sent to the new run is sent again to it.
         starts.sending("new", "/r", "", None, None, None, 3);
         assert_eq!(ids(starts.logged_in("run2")), ["new"]);
+    }
+
+    #[test]
+    fn an_orchestrator_start_is_sent_again_as_itself_and_running_settles_it() {
+        let mut starts = Starts::default();
+        starts.set_run("run1");
+        let msg = starts.sending_orchestrator("o1", 1);
+        let wanted = ClientMsg::StartOrchestrator {
+            start_id: "o1".into(),
+        };
+        assert_eq!(msg, wanted);
+        let view = &starts.views("h", |_| false)[0];
+        assert!(view.orchestrator);
+        assert_eq!(
+            (view.root.as_str(), view.agent.as_deref()),
+            ("", Some("orchestrator"))
+        );
+        assert_eq!(starts.logged_in("run1"), [wanted]);
+
+        starts.apply(&failed("o1", "running", 2));
+        let view = &starts.views("h", |_| false)[0];
+        assert_eq!(view.root, "/r", "the hub's");
+        assert_eq!(view.session_id.as_deref(), Some("sess-o1"));
+        assert!(starts.logged_in("run1").is_empty(), "settled");
+        assert!(starts.logged_in("run2").is_empty());
+        assert_eq!(states(&starts), [StartState::Failed]);
     }
 
     #[test]

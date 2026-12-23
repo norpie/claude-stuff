@@ -1886,6 +1886,7 @@ mod tests {
             backend: None,
             hub_id: "h".into(),
             start_id: "s".into(),
+            orchestrator: false,
             root: "/r".into(),
             path: String::new(),
             model: None,

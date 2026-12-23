@@ -4,6 +4,7 @@
 pub mod backends;
 pub mod commands;
 pub mod git;
+pub mod orchestrator;
 pub mod order;
 pub mod queue;
 pub mod running;
