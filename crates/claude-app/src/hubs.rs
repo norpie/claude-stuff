@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::SystemTime;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
@@ -1045,7 +1046,8 @@ impl Hubs {
     }
 
     /// Fetches a queue item's file into `dest_dir/<file id>/<name>`, chunk after chunk. A file
-    /// already there with the full size is returned as it is.
+    /// already there with the full size is returned as it is. `dest_dir` is kept within
+    /// `QUEUE_CACHE_MAX`, apart from the file just fetched.
     pub async fn queue_file(
         &self,
         hub_id: &str,
@@ -1068,6 +1070,11 @@ impl Hubs {
             size: file.size,
         };
         if std::fs::metadata(&target).is_ok_and(|m| m.is_file() && m.len() == file.size) {
+            // The mtime is what `prune` goes by.
+            let _ = std::fs::File::options()
+                .write(true)
+                .open(&target)
+                .and_then(|f| f.set_modified(SystemTime::now()));
             return Ok(saved);
         }
         std::fs::create_dir_all(&folder).context("can't make the folder for the file")?;
@@ -1122,6 +1129,7 @@ impl Hubs {
             let _ = std::fs::remove_file(&part);
             return Err(e);
         }
+        crate::files::prune(dest_dir, crate::files::QUEUE_CACHE_MAX, Some(&folder));
         Ok(saved)
     }
 

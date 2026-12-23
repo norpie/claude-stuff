@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use claude_app_lib::hubs::{
     BoardView, Choice, Hubs, ItemOut, Status, TranscriptDelta, TranscriptKey,
@@ -2135,17 +2135,24 @@ async fn files_of_a_queue_item_are_fetched_in_chunks_and_cached() {
         .collect();
     assert!(parts.is_empty());
 
-    let before = std::fs::metadata(&first.path).unwrap().modified().unwrap();
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    // Other bytes of the same length show that the cached file isn't fetched again.
+    let other = vec![7u8; big.len()];
+    std::fs::write(&first.path, &other).unwrap();
+    let hour = Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&first.path)
+        .unwrap()
+        .set_modified(SystemTime::now() - hour)
+        .unwrap();
     let again = hubs
         .queue_file(&hub_id, &item_id, 0, out.path())
         .await
         .unwrap();
     assert_eq!(again, first);
-    assert_eq!(
-        std::fs::metadata(&again.path).unwrap().modified().unwrap(),
-        before
-    );
+    assert_eq!(std::fs::read(&again.path).unwrap(), other);
+    let used = std::fs::metadata(&again.path).unwrap().modified().unwrap();
+    assert!(used.elapsed().unwrap_or_default() < hour / 2);
 
     assert!(
         hubs.queue_file(&hub_id, &item_id, 2, out.path())

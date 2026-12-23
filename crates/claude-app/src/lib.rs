@@ -285,7 +285,7 @@ async fn queue_image(
 }
 
 /// Saves a file attached to a queue item to Downloads; an APK also opens the installer. Returns
-/// what the page should say.
+/// what the page should say. Its cached copy goes, unless the item shows it as an image.
 #[tauri::command]
 async fn queue_download(
     app: tauri::AppHandle,
@@ -299,20 +299,26 @@ async fn queue_download(
         .queue_file(&hub_id, &item_id, index, &queue_files_dir(&app)?)
         .await
         .map_err(|e| format!("{e:#}"))?;
-    if cfg!(target_os = "android") {
+    let said = if cfg!(target_os = "android") {
         let install = saved.media_type == APK;
         notifier::save(&app, &saved.path, &saved.name, &saved.media_type, install).await?;
-        return Ok(if install {
+        if install {
             "Opening the installer".to_string()
         } else {
             format!("Saved to Downloads/{}", saved.name)
-        });
+        }
+    } else {
+        let dir = files::downloads_dir().ok_or("no Downloads folder")?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let target = files::unique_path(&dir, &saved.name);
+        std::fs::copy(&saved.path, &target).map_err(|e| e.to_string())?;
+        format!("Saved to {}", target.display())
+    };
+    let shown_inline = saved.media_type.starts_with("image/") && saved.size <= MAX_QUEUE_IMAGE;
+    if !shown_inline && let Some(folder) = saved.path.parent() {
+        let _ = std::fs::remove_dir_all(folder);
     }
-    let dir = files::downloads_dir().ok_or("no Downloads folder")?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let target = files::unique_path(&dir, &saved.name);
-    std::fs::copy(&saved.path, &target).map_err(|e| e.to_string())?;
-    Ok(format!("Saved to {}", target.display()))
+    Ok(said)
 }
 
 /// A page of the session's (or an agent's) repo log; `more` asks the next one of the open log.
@@ -497,6 +503,11 @@ pub fn run() {
                 hubs::local_zone_name()
             ));
             app.manage(dictation::for_app(app.handle(), &data_dir));
+            // Before any hub starts, so that no fetch is writing a part.
+            if let Ok(dir) = queue_files_dir(app.handle()) {
+                files::clear_parts(&dir);
+                files::prune(&dir, files::QUEUE_CACHE_MAX, None);
+            }
             let hubs = Hubs::new(hubs::hubs_dir(&data_dir), hubs::device_name());
             app.manage(Arc::clone(&hubs));
             listen_for_links(app)?;
