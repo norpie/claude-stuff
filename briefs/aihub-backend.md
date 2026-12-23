@@ -10,7 +10,8 @@ little-coder adapter there; tell the lead before the protocol move lands so that
 
 ## Where it stands
 
-Started 04:39. Steps 1 (the protocol crate) and 2 (the trait, Claude behind it) are done and reviewed; a coder is on step 3.
+Started 04:39. Steps 1 (the protocol crate), 2 (the trait, Claude behind it) and 3 (the driver for
+held sessions, with a fake backend) are done and reviewed; a coder is on step 4 (05:12).
 
 From the lead (04:50): the nix files in step 4 are approved, and Codex stays opt-in (`codex = "<program>"`). If `agent-pi` lands on `main`
 first, this branch switches its dependency from `claude-hub` to `hub-protocol` when it rebases.
@@ -207,10 +208,16 @@ The shape, corrected from the paper (`briefs/done/aihub-codex.md`) where the cod
      `Roots`, `Projects`, `History` over two backends; a hub with Claude alone sends the same `Roots` as before. Protocol
      tests: an old hub's `SessionInfo` parses with every capability true.
    Check: `cargo nextest run --workspace`, lint.
+   Built, reviewed: all 1603 workspace tests pass (the coder's run), no assertion changed. Ends are `exit` (a stop),
+   `closed`, `hub_stopped` or the backend's words. `Handle::stop` gives the drivers 5 s, then each backend's `shutdown` 5 s.
+   Untested: the 60 s `no_result`, and the time limits of `choices` and `past`.
 
 4. **Codex behind it.** Files: `crates/claude-hub/` (`Cargo.toml`: `agent-codex` in `server`; `src/server/backend/codex.rs`,
    `src/server/config.rs`, `src/main.rs`, `tests/codex.rs`), `crates/agent-codex/` where named, `Cargo.lock`,
-   `nix/claude-hub.nix`, `nix/claude-tui.nix`, `nix/home-manager-hub.nix`, `nix/module-checks.nix`.
+   `nix/claude-hub.nix`, `nix/claude-tui.nix`, `nix/home-manager-hub.nix`, `nix/module-checks.nix`; `src/server/held.rs` and `tests/held.rs` for the first item.
+   - First, a commit of its own: a resumed session's commands aren't taken while its history is read, and the sweep refuses
+     an untaken one after 30 s. That read gets its own limit of 10 s instead of `CALL_WAIT`. Test: a history that never
+     answers, a prompt sent meanwhile still reaches the session (tokio's paused clock if the harness allows it).
    - `Codex::new(ServerConfig)`, and `Codex::with_connect(…)` taking a function that gives an `AppServer`, for tests over a
      duplex stream. One `AppServer` for all sessions, started at the first use and again once closed
      (`AppServer::is_closed`, new). `shutdown` ends it.
