@@ -93,6 +93,9 @@
   message) is sent as that row, and each queued text's `queue` row goes once (`repeatsQueued`, `S.queuedTexts`,
   cleared at the main loop's `turn.start`): the second one, sent as the text leaves the queue, is dropped.
   Mod 0.18.1: the two are matched without a cross-session message's `hop-chain` (`withoutHopChain`), which the second lacks.
+  Mod 0.19.0: the orchestrator's `peer` tool (`mcp__hub__peer`: list, send), registered only where `agentType` is
+  `orchestrator` (`registerPeerTool`), posting to `/mod/peer`; a command with `from_peer` is submitted without `asUser` and
+  runs no slash command; `unframed` takes Claude Code's plugin frame off a peer's message in the rows.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`: the `compact` tool, the `context` tool (the caller's tokens, window and compaction point; a subagent's from `$.agent.list()`, its point worked out by `agentWindow` from the windows set at the session's start, kept in `$.state`), the `rename` tool (`/rename` at the turn's end, kept over an interruption), and the main session's nudge to compact past `NUDGE_AT` (150k, then every 50k), appended at `turn.complete`. A hooks module must not pass `$` to a nested function or call `$.env.get` with a non-literal name, or Claude Code silently skips it.
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
@@ -155,7 +158,7 @@
     `Welcome` replaces the saved one); keepalive in `next` (ping after 10 s of silence, dropped after 15 s more).
   - `src/server/mod.rs`: `serve(Config)`: the mod's HTTP router on a Unix socket (`/mod/hello`, `/mod/events`,
     `/mod/poll` held 25 s, `/mod/ask` held up to the same and woken by any closed question, `/mod/question` (a detached question,
-    answered at once), `/mod/notify`); `watches.json` in the state dir (`save_watches`, `load_watches`), the client
+    answered at once), `/mod/notify`, `/mod/peer`); `watches.json` in the state dir (`save_watches`, `load_watches`), the client
     listener, sweep and title timers; the address list refreshed every 60 s and sent in `Welcome`;
     `Handle::stop` closes client connections; each session's transcript path from its hellos (kept after
     it ends), `serve_with_projects` (`serve` uses `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`). `/mod/poll` answers at once with pending commands
@@ -240,9 +243,14 @@
     each but `QueueOpened` answered by `QueueResult`; `Queue` after `Watching` in the catch-up and after a lag,
     `QueueChanged` forwarded. The four git messages on blocking threads (`git_read`: the folder from the state, then
     `git::top`).
-  - `src/server/admin.rs`: `/admin/pair`, `/admin/clients`, `/admin/revoke` on the local socket;
-    `src/server/ctl.rs` the CLI side of `pair` and `clients` (requests, table, QR text).
-  - `src/server/devices.rs`: devices, pairing codes and token rotation; `clients.json`.
+  - `src/server/admin.rs`: `/admin/pair`, `/admin/clients`, `/admin/revoke`, `/admin/peer` (list, add) on the local socket;
+    `src/server/ctl.rs` the CLI side of `pair`, `clients` and `peer` (requests, table, QR text).
+  - `src/server/devices.rs`: devices, pairing codes and token rotation; `clients.json`. A device's kind is `client` or
+    `peer` (another machine's hub, from `pair --peer`), saved in its own `peers` list so an older hub doesn't take it for a
+    client; `clients.rs` sends a peer to `peer_session`, which carries only `Peer` frames.
+  - `src/server/peers.rs`: the links with other machines' hubs and the orchestrator messages over them: the dial tasks
+    (config `peers`, credentials in `<state>/peers/`), `add`, `list`, `send`, delivery to this machine's orchestrator
+    (`State::peer_message`, wrapped by `state::peer_text`), `mod_peer`; time limits in `PeersConfig` (`serve_with_peers`).
   - `src/server/tls.rs`: the hub's certificate, key and id in the state dir.
   - `src/server/addresses.rs`: configured or detected addresses (LAN, then Tailscale).
   - `src/server/config.rs`: `config.toml` (also the start keys, `FileConfig::start_config`, and `auto_trust`, `usage_dir`, `usage_windows`, `locks_dir`), state dir
@@ -268,7 +276,8 @@
     queue: `queue`, `item`, `item removed`, `queue opened` and result lines; `seen|back|done <item>`,
     `queue-opened`, `decide <item> <text>`, `queue-file <item> <index> <out file>` (`Known::note` returns the next chunk to send; item lines list `file <n>: <name> <size>`). Git: `git-log <session> [<agent>|main] [more]`, `git-commit`, `git-status`,
     `git-diff <session> <agent>|main <oid>|staged|unstaged|untracked <path> [<old_path>]`.
-  - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket. `tests/held.rs`: the
+  - `tests/serve.rs`: a hub on a temp socket and port 0, driven over raw HTTP and a WebSocket. `tests/peers.rs`: two such
+    hubs as peers, with scripted mods. `tests/held.rs`: the
     held sessions' driver against a scripted backend. `tests/codex.rs`: the Codex backend against a fake app server that
     plays `agent-codex`'s fixtures. `tests/little_coder.rs`: the little-coder backend against a fake pi,
     and a shell script as a process that has to be killed.

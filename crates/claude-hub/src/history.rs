@@ -446,14 +446,23 @@ pub fn row_from_line(line: &[u8], agent_id: Option<&str>) -> Option<Row> {
     let blocks = match content {
         Some(Value::String(text)) if kind == "user" => {
             vec![text_block(
-                &typed_command(text).unwrap_or_else(|| text.clone()),
+                &typed_command(text).unwrap_or_else(|| unframed(text).to_string()),
             )]
         }
         Some(Value::String(text)) => vec![text_block(text)],
         Some(Value::Array(blocks)) if kind == "user" && command_record(blocks).is_some() => {
             vec![text_block(&command_record(blocks).unwrap_or_default())]
         }
-        Some(Value::Array(blocks)) => blocks.iter().map(convert_block).collect(),
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            // The frame comes off before the text is cut, which would take its end.
+            .map(|b| match b.get("text").and_then(Value::as_str) {
+                Some(text) if kind == "user" && b.get("type") == Some(&"text".into()) => {
+                    text_block(unframed(text))
+                }
+                _ => convert_block(b),
+            })
+            .collect(),
         _ => Vec::new(),
     };
     Some(Row {
@@ -468,24 +477,44 @@ pub fn row_from_line(line: &[u8], agent_id: Option<&str>) -> Option<Row> {
     })
 }
 
+/// How a peer orchestrator's message begins, as the hub writes it.
+const PEER_TAG: &str = "<peer-orchestrator-message ";
+
+/// A peer orchestrator's message without the frame Claude Code puts around a prompt a plugin submits
+/// (2.1.337); any other text as it is. Mirrors `unframed` in `plugins/hub/hooks/register.ts`.
+fn unframed(text: &str) -> &str {
+    [
+        "The hub plugin sent a message:\n",
+        "The hub plugin sent a message while you were working:\n",
+    ]
+    .iter()
+    .find_map(|head| text.strip_prefix(head))
+    .filter(|rest| rest.starts_with(PEER_TAG))
+    .and_then(|rest| rest.rsplit_once("\n\nThis is how Claude Code surfaces"))
+    .map_or(text, |(held, _)| held)
+}
+
 /// The text of a `queued_command` attachment that the mod sends as a row: a prompt, a task's notice or
-/// another session's message folded into a running turn.
+/// another session's or machine's message folded into a running turn.
 fn folded_prompt(attachment: &Value) -> Option<String> {
     if attachment.get("type")?.as_str()? != "queued_command" {
         return None;
     }
     let origin = attachment.get("origin");
+    let text = result_text(attachment.get("prompt"));
+    let text = unframed(&text);
     let shown = match origin.and_then(|o| o.get("kind")).and_then(Value::as_str) {
         Some("task-notification" | "peer") => true,
-        Some("plugin") => origin?.get("asUser") == Some(&Value::Bool(true)),
+        Some("plugin") => {
+            let plugin = origin?;
+            plugin.get("asUser") == Some(&Value::Bool(true))
+                || (plugin.get("name").and_then(Value::as_str) == Some("hub")
+                    && text.starts_with(PEER_TAG))
+        }
         Some("human") => !truthy(attachment.get("isMeta")),
         _ => origin.is_none() && !truthy(attachment.get("isMeta")),
     };
-    if !shown {
-        return None;
-    }
-    let text = result_text(attachment.get("prompt"));
-    (!text.is_empty()).then_some(text)
+    (shown && !text.is_empty()).then(|| text.to_string())
 }
 
 /// The typed line of a command a plugin ran: its row has the record in a first text block and the
@@ -870,6 +899,66 @@ mod tests {
         notice["isSidechain"] = json!(true);
         assert!(row(&notice, Some("a")).is_none());
         assert!(row(&notice, None).is_none());
+    }
+
+    const PEER: &str = "<peer-orchestrator-message from=\"mars\">\nhi\n\
+                        </peer-orchestrator-message>\nThis is from the orchestrator on mars.";
+
+    fn framed(plugin: &str, held: &str, folded: bool) -> String {
+        let while_working = if folded {
+            " while you were working"
+        } else {
+            ""
+        };
+        format!(
+            "The {plugin} plugin sent a message{while_working}:\n{held}\n\n\
+             This is how Claude Code surfaces a prompt a plugin submits."
+        )
+    }
+
+    fn blocks_of(line: &Value) -> Option<Vec<Block>> {
+        row_from_line(line.to_string().as_bytes(), None).map(|r| r.blocks)
+    }
+
+    fn user_line(content: Value) -> Value {
+        json!({"type": "user", "uuid": "p", "message": {"role": "user", "content": content}})
+    }
+
+    #[test]
+    fn a_peers_message_that_started_a_turn_loses_the_frame() {
+        let text = framed("hub", PEER, false);
+        let held = Some(vec![text_block(PEER)]);
+        assert_eq!(blocks_of(&user_line(json!(text))), held);
+        assert_eq!(
+            blocks_of(&user_line(json!([{"type": "text", "text": text}]))),
+            held
+        );
+    }
+
+    #[test]
+    fn a_folded_peers_message_is_a_row() {
+        let hub = Some(json!({"kind": "plugin", "name": "hub"}));
+        for prompt in [PEER.to_string(), framed("hub", PEER, true)] {
+            assert_eq!(
+                blocks_of(&folded(hub.clone(), json!(prompt))),
+                Some(vec![text_block(PEER)])
+            );
+        }
+        let other = Some(json!({"kind": "plugin", "name": "other"}));
+        assert_eq!(blocks_of(&folded(other, json!(PEER))), None);
+    }
+
+    #[test]
+    fn another_plugins_message_stays_as_it_is() {
+        for text in [
+            framed("other", PEER, false),
+            framed("hub", "[game] Joined.", false),
+        ] {
+            assert_eq!(
+                blocks_of(&user_line(json!(text.clone()))),
+                Some(vec![text_block(&text)])
+            );
+        }
     }
 
     fn main_file() -> PathBuf {

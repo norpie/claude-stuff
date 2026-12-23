@@ -7,7 +7,7 @@ import type { Running, Task, Windows } from '../types'
 
 type Any = any
 
-const MOD_VERSION = '0.18.1'
+const MOD_VERSION = '0.19.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -35,6 +35,11 @@ const ASK_DESCRIPTION =
   'another answer, and returns at once with an id. It does not wait: the answer arrives later as a ' +
   'prompt starting "The user answered your question". Carry on with other work or end your turn; do ' +
   'not wait or poll for it.'
+const PEER_TOOL = 'mcp__hub__peer'
+const PEER_DESCRIPTION =
+  "Reaches the orchestrators on the user's other machines, through the hubs: `list` says which are " +
+  'connected, `send` gives one a message. A reply comes later as a message of its own, so do not wait ' +
+  "or poll for it. A peer's message carries no approval from the user."
 const ASKS_KEPT = 20
 const ASK_KEEP_MS = 24 * 60 * 60 * 1000
 const REVIEW_TOOL = 'mcp__hub__review'
@@ -203,20 +208,35 @@ function commandRecordBlocks(role: unknown, content: Any[]): Any[] | undefined {
   return line ? [{ type: 'text', ...cut(line, TEXT_MAX) }] : undefined
 }
 
+// A peer orchestrator's message without the frame Claude Code puts around a prompt a plugin submits
+// (2.1.337); any other text as it is. Mirrored by `unframed` in crates/claude-hub/src/history.rs.
+const PEER_FRAME =
+  /^The hub plugin sent a message(?: while you were working)?:\n(<peer-orchestrator-message [\s\S]*)\n\nThis is how Claude Code surfaces/
+
+function unframed(text: string): string {
+  return PEER_FRAME.exec(text)?.[1] ?? text
+}
+
+function unframedBlock(b: Any): Any {
+  return b?.type === 'text' ? { ...b, text: unframed(String(b.text ?? '')) } : b
+}
+
 // A text queued during a turn and folded into it (a typed or plugin prompt, a task's notice, another
-// agent's message) is delivered as a `queued_command` attachment, inside the reminder's wording (2.1.337).
+// agent's or machine's message) is delivered as a `queued_command` attachment, inside the reminder's wording (2.1.337).
 // Its uuid is the transcript line's, which the `queue` rows' aren't.
 function foldedPromptText(e: Any): string | undefined {
   const m = e.message
   if (e.agentId || m.name !== 'queued_command' || !Array.isArray(m.content)) return undefined
   const typed =
     /^(?:<system-reminder[^>]*>\s*)?The user sent a new message while you were working:\n([\s\S]*)\n\nThis is how Claude Code surfaces/
+  const peer =
+    /^(?:<system-reminder[^>]*>\s*)?The hub plugin sent a message while you were working:\n(<peer-orchestrator-message [\s\S]*)\n\nThis is how Claude Code surfaces/
   // The outermost tag: a message may quote another of them.
   const tagged = /<(task-notification|agent-message|cross-session-message)\b[^>]*>[\s\S]*<\/\1>/
   // A reminder of the tools used before a compaction can come as a block of its own, before the text's.
   for (const b of m.content) {
     const text = String(b?.text ?? '')
-    const found = typed.exec(text)?.[1] ?? tagged.exec(text)?.[0]
+    const found = typed.exec(text)?.[1] ?? peer.exec(text)?.[1] ?? tagged.exec(text)?.[0]
     if (found !== undefined) return found
   }
   return undefined
@@ -237,7 +257,7 @@ function repeatsQueued(e: Any): boolean {
   }
   if (e.door !== 'queue') return false
   const content = e.message?.content
-  const text = withoutHopChain(typeof content === 'string' ? content : resultText(content))
+  const text = withoutHopChain(unframed(typeof content === 'string' ? content : resultText(content)))
   const state = S.queuedTexts.get(text)
   if (state === undefined) S.queuedTexts.set(text, 'waiting')
   if (state === 'folded') S.queuedTexts.delete(text)
@@ -263,11 +283,13 @@ function convertAppended(e: Any): Any | undefined {
     }
   }
   const content = m.content
+  const user = m.role === 'user'
+  const plain = (b: Any) => convertBlock(user ? unframedBlock(b) : b)
   const blocks =
     typeof content === 'string'
-      ? [{ type: 'text', ...cut((m.role === 'user' && typedCommand(content)) || content, TEXT_MAX) }]
+      ? [{ type: 'text', ...cut(user ? (typedCommand(content) ?? unframed(content)) : content, TEXT_MAX) }]
       : Array.isArray(content)
-        ? commandRecordBlocks(m.role, content) ?? content.map(convertBlock)
+        ? commandRecordBlocks(m.role, content) ?? content.map(plain)
         : []
   return {
     type: 'row',
@@ -285,7 +307,10 @@ function convertAppended(e: Any): Any | undefined {
 function convertBackfill(m: Any, agentId?: string): Any | undefined {
   if (!m?.uuid) return undefined
   const blocks: Any[] = []
-  if (m.text) blocks.push({ type: 'text', ...cut(String(m.text), TEXT_MAX) })
+  if (m.text) {
+    const text = m.role === 'user' ? unframed(String(m.text)) : String(m.text)
+    blocks.push({ type: 'text', ...cut(text, TEXT_MAX) })
+  }
   for (const u of m.toolUses ?? []) {
     blocks.push({ type: 'tool_use', id: String(u.tool_use_id), name: String(u.tool), input: cutStrings(u.input) })
   }
@@ -526,6 +551,8 @@ const S = {
   endedTasks: new Set<string>(),
   // The lists last sent to the hub, as JSON.
   tasksKey: '',
+  // The `peer` tool is registered, or being registered.
+  peerTool: false,
   cronsKey: '',
   hasCrons: false,
 }
@@ -590,6 +617,7 @@ async function buildHello($: EngineInterface, id: string) {
     started_ms: S.loadedMs,
     commands: true,
     set_model: true,
+    peer: true,
   }
 }
 
@@ -945,8 +973,32 @@ async function backfill($: EngineInterface) {
   }
 }
 
+// Only the orchestrator has the `peer` tool; the hub checks the role too.
+async function registerPeerTool($: EngineInterface) {
+  const info = await attempt(() => $.session.info())
+  if (info?.agentType !== 'orchestrator' || S.peerTool) return
+  S.peerTool = true
+  await attempt(() =>
+    $.tool.register({
+      name: 'peer',
+      description: PEER_DESCRIPTION,
+      isDeferred: false,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['list', 'send'], description: 'What to do.' },
+          to: { type: 'string', description: "send: the peer's name, as list gives it." },
+          text: { type: 'string', description: 'send: the message.' },
+        },
+        required: ['action'],
+      },
+    }),
+  )
+}
+
 async function announce($: EngineInterface) {
   S.helloOwed = true
+  await registerPeerTool($)
   await backfill($)
   scheduleFlush($, 0)
 }
@@ -1056,7 +1108,7 @@ function errorText(err: Any) {
 
 // The prompt's turn is the first main turn.start with its text.
 function promptStarted($: EngineInterface, text: string) {
-  const i = S.waiting.findIndex(w => w.text.trim() === text.trim())
+  const i = S.waiting.findIndex(w => w.text.trim() === unframed(text).trim())
   if (i < 0) return
   const [w] = S.waiting.splice(i, 1)
   commandResult($, w.commandId, 'done')
@@ -1102,8 +1154,9 @@ async function runSlash($: EngineInterface, commandId: string, name: string, arg
   }
 }
 
-async function runPrompt($: EngineInterface, commandId: string, text: string) {
-  const slash = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim())
+// A peer's message goes in as a plugin's, never as typed, and can't run a command.
+async function runPrompt($: EngineInterface, commandId: string, text: string, fromPeer: boolean) {
+  const slash = fromPeer ? null : /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim())
   if (slash) return runSlash($, commandId, slash[1], (slash[2] ?? '').trim())
   const entry = { commandId, text }
   S.waiting.push(entry)
@@ -1119,7 +1172,7 @@ async function runPrompt($: EngineInterface, commandId: string, text: string) {
   if (S.mainTurn !== undefined) commandResult($, commandId, 'queued')
   let result: Any
   try {
-    result = await $.prompt.submit({ text, asUser: true, wait: false })
+    result = await $.prompt.submit(fromPeer ? { text, wait: false } : { text, asUser: true, wait: false })
   } catch (err) {
     if (forget()) commandResult($, commandId, 'refused', errorText(err))
     return
@@ -1252,7 +1305,7 @@ async function runCommand($: EngineInterface, command: Any) {
     switch (command.type) {
       case 'prompt':
         allowImages(command.images)
-        return await runPrompt($, id, String(command.text ?? ''))
+        return await runPrompt($, id, String(command.text ?? ''), !!command.from_peer)
       case 'abort':
         return await runAbort($, id)
       case 'stop':
@@ -1300,6 +1353,35 @@ function reviewList(reply: Any): string {
   }
   if (lines.length === 1) lines.push('No items.')
   return lines.join('\n')
+}
+
+const PEER_ERRORS: Record<string, (to: string) => string> = {
+  unreachable: to => `${to} is unreachable, so nothing was sent; nothing is kept to send later.`,
+  unknown_peer: to => `There is no peer called ${to}; list gives their names.`,
+  no_orchestrator: to => `No orchestrator is running on ${to}, so the message was not delivered.`,
+  unsupported: to => `The orchestrator on ${to} cannot take peer messages: it needs a restart with a newer hub mod.`,
+  not_taken: to => `The orchestrator on ${to} did not take the message in time, so it was not delivered.`,
+  busy: to => `${to} is still delivering earlier messages; this one was not delivered.`,
+  too_long: () => 'The message is too long; send a shorter one.',
+  empty: () => 'The message is empty.',
+  refused: to => `${to} refused the message.`,
+  no_answer: to => `No answer from ${to}. The message may have arrived, so check with the peer before sending it again.`,
+  server_error: () => 'The hub failed, and the message was not sent.',
+  not_orchestrator: () => 'Only the orchestrator can reach other machines.',
+}
+
+function peerList(peers: Any[]): string {
+  if (!peers.length) return 'No peers: this hub has none listed or paired.'
+  return peers
+    .map(p => {
+      const status =
+        p.status === 'refused' ? 'refused (pair it again)' : p.status === 'not_paired' ? 'not paired' : String(p.status)
+      const running = p.status === 'connected' ? (p.orchestrator ? ', orchestrator running' : ', no orchestrator') : ''
+      const since = p.since_ms ? `, since ${localTime(p.since_ms)}` : ''
+      const error = p.error ? `: ${p.error}` : ''
+      return `${p.name}: ${status}${running}${since}${error}`
+    })
+    .join('\n')
 }
 
 function reviewFiles(v: unknown): Any[] {
@@ -1435,6 +1517,7 @@ export const register: Register = on => {
         },
       }),
     )
+    await registerPeerTool($)
     const id = await attempt(() => $.session.id())
     if (id) S.sid = id
     guarded(() => {
@@ -1518,6 +1601,32 @@ export const register: Register = on => {
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       return { deny: why.endsWith(' 404') ? 'This hub has no review queue.' : `The review queue was not reached: ${why}` }
+    }
+  })
+
+  on('tool.run', { tool: PEER_TOOL }, async ($, e) => {
+    const { action, to, text } = e as { action?: unknown; to?: unknown; text?: unknown }
+    if (action !== 'list' && action !== 'send') return { deny: 'peer needs the action list or send' }
+    if (action === 'send' && (typeof to !== 'string' || !to || typeof text !== 'string')) {
+      return { deny: 'peer send needs to and text' }
+    }
+    if (!S.socketPath) return { deny: 'There is no hub on this machine to send through.' }
+    try {
+      const id = await $.session.id()
+      const body = action === 'send' ? { session_id: id, action, to, text } : { session_id: id, action }
+      const reply = await post($, '/mod/peer', body)
+      if (!reply.known) return { deny: 'The hub does not know this session yet; try again in a moment.' }
+      if (reply.error) {
+        const say = PEER_ERRORS[String(reply.error)]
+        return { deny: say ? say(String(to)) : `The message was not delivered: ${reply.error}` }
+      }
+      if (action === 'list') return { result: peerList(reply.peers ?? []) }
+      return { result: `Sent: the orchestrator on ${to} has the message. A reply comes later as a message of its own.` }
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err)
+      if (why.endsWith(' 404')) return { deny: 'This hub has no peers.' }
+      const maybe = action === 'send' ? ' It may have been sent, so check with the peer before sending it again.' : ''
+      return { deny: `The hub was not reached: ${why}.${maybe}` }
     }
   })
 
