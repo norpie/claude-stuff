@@ -7,7 +7,8 @@ message the lead before working around it.
 
 ## Where it stands
 
-Spec written (12-23, 14:58; see Steps). Step 1 is with a coder; the design choices are under Findings.
+Step 1 (the shared helpers and the TUI) is built and reviewed: 2684a69, 045c1a8. Step 2 (the app) is with the same
+coder. Step 3, the live run, is left. The design choices are under Findings.
 
 ## What the user wants (12-23)
 
@@ -137,5 +138,11 @@ Steps 1 and 2 go to a `coder`, as they are code to a written spec; step 3 stays 
 - **All orchestrator rows come first**, by machine, since both lists are grouped by project.
 - **A second running orchestrator stays in the ordinary list.** Stage 6 leaves one way to get two (a start left at the
   trust dialog, then another). Hiding the second would leave a session running that nobody sees.
+- **The TUI's first selection.** A hub names its features before its sessions, so the orchestrator's row would be picked
+  first and kept. A selection made before any session is listed moves to the first one, unless the user has moved.
+- **A start holds the row only while its note shows** (10 minutes on its way, 2 at the trust prompt). After that Enter
+  asks again, so a start left at the trust dialog can still be followed by a second.
+- `+` in the End dialog of the orchestrator offers an ordinary session in its folder when that is under the hub's roots.
+  The default folder isn't. Left as it is.
 - `docs/code.md` isn't in this brief's files; the new module, command and rows need lines there from the lead.
 - `workflow-notes` isn't installed on this machine, so the notes are still committed in this repo.
