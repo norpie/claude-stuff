@@ -7,7 +7,7 @@ import type { Running, Task, Windows } from '../types'
 
 type Any = any
 
-const MOD_VERSION = '0.16.0'
+const MOD_VERSION = '0.17.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -48,9 +48,18 @@ const REVIEW_DESCRIPTION =
   'show in the item, other files download to the phone, and an APK opens the installer. A post ' +
   'replaces the item\'s files, so post them again with every update that should keep them. Only the ' +
   'lead posts: workers report to the lead.'
+// Built-ins that open a panel when bare, and run to the end with an argument.
+const NEEDS_ARGUMENT = new Set(['goal', 'subtask', 'export', 'config'])
 // Built-in commands that run to the end from a phone; the other built-ins open panels or dialogs
 // in the terminal, or end the session. Bundled skills are `builtin` too and are let through by name.
-const PHONE_BUILTINS = new Set(['clear', 'compact', 'context', 'init', 'code-review', 'security-review', 'recap', 'rename'])
+const PHONE_BUILTINS = new Set([
+  'clear', 'compact', 'context', 'init', 'code-review', 'security-review', 'recap', 'rename', 'color', 'list-agents',
+  'output-style', 'reload-plugins', 'reload-skills', 'insights', 'statusline', 'team-onboarding', ...NEEDS_ARGUMENT,
+])
+// The arguments that make `/goal` drop the goal.
+const GOAL_CLEARS = new Set(['clear', 'stop', 'off', 'reset', 'none', 'cancel'])
+// The clients switch these with their own picker (`set_model`).
+const PICKER_COMMANDS = new Set(['model', 'effort'])
 // Commands that run from a phone but do nothing there (they toggle a terminal panel), whatever their source.
 const TERMINAL_ONLY = new Set(['diff'])
 
@@ -440,6 +449,10 @@ const S = {
   helloOwed: true,
   lastHelloId: '',
   lastBranch: undefined as string | undefined,
+  // The main conversation's model and effort as the hub was last told them. The effort is unknown
+  // after a switch until a turn ends.
+  model: undefined as string | undefined,
+  effort: undefined as string | undefined,
   flushScheduled: false,
   inFlight: false,
   backoffMs: 0,
@@ -524,6 +537,8 @@ async function buildHello($: EngineInterface, id: string) {
   const repo = await attempt(() => $.session.repo())
   const info = await attempt(() => $.session.info())
   S.lastBranch = await detectBranch($)
+  const model = await attempt(() => $.session.model())
+  S.model = model ?? S.model
   return {
     session_id: id,
     cwd: cwd ?? '',
@@ -533,13 +548,27 @@ async function buildHello($: EngineInterface, id: string) {
     tmux_pane: await attempt(() => $.env.get('TMUX_PANE')),
     tmux: await attempt(() => $.env.get('TMUX')),
     transcript_path: info?.transcriptPath || undefined,
-    model: await attempt(() => $.session.model()),
+    model,
+    effort: S.effort,
     agent_type: info?.agentType,
     mod_version: MOD_VERSION,
     cleared_from: S.clearedFrom && S.clearedFrom !== id ? S.clearedFrom : undefined,
     started_ms: S.loadedMs,
     commands: true,
+    set_model: true,
   }
+}
+
+function sendModel($: EngineInterface, model: string | null, effort: string | null) {
+  enqueue($, { type: 'model', model, effort, at_ms: Date.now() })
+}
+
+// A switch `classic.PostModelSwitch` didn't report shows at the turn's end.
+async function modelSweep($: EngineInterface) {
+  const model = await attempt(() => $.session.model())
+  if (!model || model === S.model) return
+  S.model = model
+  sendModel($, model, null)
 }
 
 async function sendHello($: EngineInterface, id: string) {
@@ -1002,17 +1031,33 @@ function promptStarted($: EngineInterface, text: string) {
 // `$.prompt.submit` refuses a text that begins with `/`: a command runs through `$.command.run`,
 // which resolves as its turn starts.
 async function runSlash($: EngineInterface, commandId: string, name: string, args: string) {
-  if (!S.slashNames.has(name)) {
-    commandResult($, commandId, 'refused', 'unknown_command')
+  const refusal = PICKER_COMMANDS.has(name)
+    ? 'use_picker'
+    : NEEDS_ARGUMENT.has(name) && !args
+      ? 'needs_argument'
+      : S.slashNames.has(name)
+        ? undefined
+        : 'unknown_command'
+  if (refusal) {
+    commandResult($, commandId, 'refused', refusal)
     return
   }
-  if (S.mainTurn !== undefined) commandResult($, commandId, 'queued')
+  const turnId = S.mainTurn
+  if (turnId !== undefined) commandResult($, commandId, 'queued')
   // `/clear` ends the session before the run resolves, and the hub settles open commands at the end:
   // the session.end hook reports it done first.
   const mine = name === 'clear' ? { commandId } : undefined
   if (mine) S.clearRun = mine
   try {
-    await $.command.run({ command: name, args })
+    const run = $.command.run({ command: name, args })
+    // A goal in progress never lets the session go idle, which the run waits for: the turn is
+    // aborted so the queued command runs.
+    if (turnId !== undefined && name === 'goal' && GOAL_CLEARS.has(args.toLowerCase())) {
+      // Handled by the await below; until then a rejection would count as unhandled.
+      run.catch(() => {})
+      await attempt(() => abortTurn($, turnId))
+    }
+    await run
     if (mine && S.clearRun !== mine) return
     commandResult($, commandId, 'done')
   } catch (err) {
@@ -1120,6 +1165,19 @@ async function runStop($: EngineInterface, commandId: string) {
   }
 }
 
+// Opens claude's `/model` picker, which the hub drives in the pane; the run resolves when it closes.
+async function runSetModel($: EngineInterface, commandId: string, model: string | undefined) {
+  if (S.mainTurn !== undefined) commandResult($, commandId, 'queued')
+  await $.command.run({ command: 'model', args: '' })
+  // The hub may have switched it: the next turn's end reports whatever it is then.
+  S.effort = undefined
+  if (model && modelId(await $.session.model()) !== modelId(model)) {
+    commandResult($, commandId, 'refused', 'not_switched')
+    return
+  }
+  commandResult($, commandId, 'done')
+}
+
 async function runNote($: EngineInterface, commandId: string, agentId: string, text: string) {
   try {
     const result: Any = await $.session.append({
@@ -1154,6 +1212,8 @@ async function runCommand($: EngineInterface, command: Any) {
         return await runAbort($, id)
       case 'stop':
         return await runStop($, id)
+      case 'set_model':
+        return await runSetModel($, id, typeof command.model === 'string' ? command.model : undefined)
       case 'note':
         return await runNote($, id, String(command.agent_id ?? ''), String(command.text ?? ''))
       default:
@@ -1456,6 +1516,7 @@ export const register: Register = on => {
         $.clock.after(0, () => void slashSweep($))
         $.clock.after(0, () => void cronSweep($))
         $.clock.after(0, () => void readCompact($))
+        $.clock.after(0, () => void modelSweep($))
       }
     })
     // An agent can leave `$.agent.list()` right after its last turn: send its final figures first.
@@ -1467,6 +1528,24 @@ export const register: Register = on => {
     guarded(() => {
       touch($)
       reconcileTasks($, (e as Any).background_tasks)
+      const effort = (e as Any).effort?.level
+      if (typeof effort === 'string' && effort !== S.effort) {
+        S.effort = effort
+        sendModel($, null, effort)
+      }
+    })
+    return next(e)
+  })
+
+  on('classic.PostModelSwitch', async ($, e, next) => {
+    guarded(() => {
+      touch($)
+      const model = (e as Any).to_model
+      if (typeof model !== 'string' || !model) return
+      S.model = model
+      // Each model has its own effort.
+      S.effort = undefined
+      sendModel($, model, null)
     })
     return next(e)
   })
