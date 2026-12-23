@@ -1,10 +1,10 @@
-# Status (2026-12-23 14:26)
+# Status (2026-12-23 14:40)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- Started 14:14: `tui-start-nix`, main's nix check of claude-tui fails in the start tests (`briefs/tui-start-nix.md`).
+- `tui-start-nix` landed 14:40 (7871d1e, `briefs/done/tui-start-nix.md`): the start form lost its focus when tuidom reran a block on an unchanged value; `nav::steady` fixes the form, other views unchecked (a tuidom fix would cover them).
 - Started 14:24: `orchestrator` stage 6, the machine's orchestrator session in the hub (`briefs/orchestrator-hub.md`); stage 7, its pinned row in the app and TUI, follows.
 - `orchestrator` stage 4 landed 14:26 (ac064ef, `briefs/done/orchestrator-lead.md`): `workflow-lead start <repo>`, one live start in a scratch repo; needs your switch.
 - `notes` stage 2 landed 14:26 (ac064ef, `briefs/done/notes-layout.md`): `workflow-notes`, the global rules import and start hooks; stage 3, the migration, waits for your switch.
