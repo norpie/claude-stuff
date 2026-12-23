@@ -1,4 +1,4 @@
-# Status (2026-12-23 15:20)
+# Status (2026-12-23 15:29)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
@@ -7,7 +7,7 @@
 - `tui-start-nix` landed 14:40 (7871d1e, `briefs/done/tui-start-nix.md`): the start form lost its focus when tuidom reran a block on an unchanged value; `nav::steady` fixes the form, other views unchecked (a tuidom fix would cover them).
 - `orchestrator` stages 6-8 done 15:20 (fe9180c; `briefs/done/orchestrator-row.md`): one orchestrator per machine, pinned at the top of the app and TUI, with rules for a long-lived session; needs the deploy, then a first real start from the row.
 - `orchestrator` stage 4 landed 14:26 (ac064ef, `briefs/done/orchestrator-lead.md`): `workflow-lead start <repo>`, one live start in a scratch repo; needs your switch.
-- `notes` stage 2 landed 14:26 (ac064ef, `briefs/done/notes-layout.md`): `workflow-notes`, the global rules import and start hooks; stage 3, the migration, waits for your switch.
+- Started 15:29: `notes` stage 3, the migration of every repo's notes into `~/repos/notes` (`briefs/notes-migrate.md`); repos with a session or unlanded branches are skipped.
 - `polish` app leftovers landed 06:40 (2aee0b1, `briefs/done/polish-leftovers.md`): keyboard focus, Back after a display change, SendMessage rows, the desktop usage window's scroll, the queue files cache; needs your deploy of the app, TUI and desktop app.
 - `heredoc` patches A-C landed 04:15 (3c290b2, `briefs/done/heredoc-patch.md`), B kept; needs your switch.
 - `orchestrator` stages 2-3 landed 04:17 (8e93ba2, `briefs/done/orchestrator-table.md`): the table in `~/.claude/orchestrator/` agreed 14:00; `workflow-projects` needs the nix rebuild.
