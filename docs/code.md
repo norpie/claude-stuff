@@ -249,7 +249,7 @@
     Rows the mod reads back at its start come without them, so `fill_bare_rows` in `server/mod.rs` takes
     those from the transcript.
     Older rows on demand: a transcript line as the row the mod sends (`row_from_line`, the
-    mod's `convertAppended` in Rust), pages read backwards from the end or from a row (`Anchors` keeps where
+    mod's `convertAppended` in Rust; a main conversation's `queued_command` attachment is a folded prompt's row), pages read backwards from the end or from a row (`Anchors` keeps where
     pages' rows are, per file), `find_transcript` under the projects folder, `agent_path` for a subagent's
     file. `tests/fixtures/history/` a recorded session's files and its live rows. `typed_command` takes a command record's tags in either order; a
     record row is its typed line alone.

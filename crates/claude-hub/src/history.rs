@@ -382,7 +382,8 @@ fn top_level_uuid(line: &[u8]) -> Option<String> {
 }
 
 /// One transcript line as the row the mod sends for it live, or `None` when it isn't a row of this
-/// conversation. Mirrors `convertAppended` in `plugins/hub/hooks/register.ts`.
+/// conversation. Mirrors `convertAppended` in `plugins/hub/hooks/register.ts`; a folded prompt is only
+/// taken for the main conversation, as the mod sends no row for an agent's.
 pub fn row_from_line(line: &[u8], agent_id: Option<&str>) -> Option<Row> {
     if !line.windows(7).any(|w| w == b"\"uuid\":") {
         return None;
@@ -390,7 +391,7 @@ pub fn row_from_line(line: &[u8], agent_id: Option<&str>) -> Option<Row> {
     let v: Value = serde_json::from_slice(line).ok()?;
     let o = v.as_object()?;
     let kind = o.get("type")?.as_str()?;
-    if !matches!(kind, "user" | "assistant" | "system") {
+    if !matches!(kind, "user" | "assistant" | "system" | "attachment") {
         return None;
     }
     let uuid = o.get("uuid")?.as_str()?.to_string();
@@ -401,6 +402,26 @@ pub fn row_from_line(line: &[u8], agent_id: Option<&str>) -> Option<Row> {
         }
         Some(want) if line_agent.is_some_and(|a| a != want) => return None,
         _ => {}
+    }
+    let at_ms = o
+        .get("timestamp")
+        .and_then(Value::as_str)
+        .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+        .map_or(0, |t| t.as_millisecond().max(0) as u64);
+    if kind == "attachment" {
+        if agent_id.is_some() {
+            return None;
+        }
+        return Some(Row {
+            uuid,
+            agent_id: None,
+            at_ms,
+            role: Role::User,
+            door: DOOR.to_string(),
+            is_meta: false,
+            name: None,
+            blocks: vec![text_block(&folded_prompt(o.get("attachment")?)?)],
+        });
     }
     let message = o.get("message").and_then(Value::as_object);
     let (role, name, content) = match message {
@@ -435,11 +456,6 @@ pub fn row_from_line(line: &[u8], agent_id: Option<&str>) -> Option<Row> {
         Some(Value::Array(blocks)) => blocks.iter().map(convert_block).collect(),
         _ => Vec::new(),
     };
-    let at_ms = o
-        .get("timestamp")
-        .and_then(Value::as_str)
-        .and_then(|t| t.parse::<jiff::Timestamp>().ok())
-        .map_or(0, |t| t.as_millisecond().max(0) as u64);
     Some(Row {
         uuid,
         agent_id: agent_id.map(String::from),
@@ -450,6 +466,26 @@ pub fn row_from_line(line: &[u8], agent_id: Option<&str>) -> Option<Row> {
         name,
         blocks,
     })
+}
+
+/// The text of a `queued_command` attachment that the mod sends as a row: a prompt, a task's notice or
+/// another session's message folded into a running turn.
+fn folded_prompt(attachment: &Value) -> Option<String> {
+    if attachment.get("type")?.as_str()? != "queued_command" {
+        return None;
+    }
+    let origin = attachment.get("origin");
+    let shown = match origin.and_then(|o| o.get("kind")).and_then(Value::as_str) {
+        Some("task-notification" | "peer") => true,
+        Some("plugin") => origin?.get("asUser") == Some(&Value::Bool(true)),
+        Some("human") => !truthy(attachment.get("isMeta")),
+        _ => origin.is_none() && !truthy(attachment.get("isMeta")),
+    };
+    if !shown {
+        return None;
+    }
+    let text = result_text(attachment.get("prompt"));
+    (!text.is_empty()).then_some(text)
 }
 
 /// The typed line of a command a plugin ran: its row has the record in a first text block and the
@@ -710,6 +746,14 @@ mod tests {
 
     /// Equal but for `door` and `at_ms`, and the page's `at_ms` at most a second before the live one.
     fn same_rows(page: &[Row], live: &[Row]) {
+        same_rows_at_any_time(page, live);
+        for (p, l) in page.iter().zip(live) {
+            assert!(l.at_ms >= p.at_ms && l.at_ms - p.at_ms < 1000, "{}", p.uuid);
+        }
+    }
+
+    /// Equal but for `door` and `at_ms`: a folded line has the time its prompt was typed.
+    fn same_rows_at_any_time(page: &[Row], live: &[Row]) {
         let strip = |rows: &[Row]| -> Vec<Row> {
             rows.iter()
                 .map(|r| Row {
@@ -720,10 +764,112 @@ mod tests {
                 .collect()
         };
         assert_eq!(strip(page), strip(live));
-        for (p, l) in page.iter().zip(live) {
-            assert_eq!(p.door, DOOR);
-            assert!(l.at_ms >= p.at_ms && l.at_ms - p.at_ms < 1000, "{}", p.uuid);
+        assert!(page.iter().all(|p| p.door == DOOR));
+    }
+
+    /// The rows the mod sent live in the turn with folded prompts, `queue` ones left out.
+    fn midturn_rows() -> Vec<Row> {
+        let text = std::fs::read_to_string(fixtures().join("midturn-live.json")).unwrap();
+        let rows: Vec<Row> = serde_json::from_str(&text).unwrap();
+        rows.into_iter().filter(|r| r.door != "queue").collect()
+    }
+
+    fn midturn_file() -> PathBuf {
+        fixtures().join("midturn.jsonl")
+    }
+
+    #[test]
+    fn a_page_holds_the_folded_prompts_the_mod_sent_live() {
+        let page = Anchors::default()
+            .page(&midturn_file(), None, None, 100)
+            .unwrap();
+        assert!(page.start);
+        same_rows_at_any_time(&page.rows, &midturn_rows());
+    }
+
+    #[test]
+    fn paging_back_over_folded_prompts_gives_every_row_once() {
+        let live = midturn_rows();
+        for cached in [true, false] {
+            let mut anchors = Anchors::default();
+            let mut rows: Vec<Row> = Vec::new();
+            let mut before: Option<String> = None;
+            loop {
+                if !cached {
+                    anchors = Anchors::default();
+                }
+                let page = anchors
+                    .page(&midturn_file(), None, before.as_deref(), 2)
+                    .unwrap();
+                assert!(page.rows.len() == 2 || page.start);
+                rows.splice(0..0, page.rows);
+                if page.start {
+                    break;
+                }
+                before = Some(rows[0].uuid.clone());
+            }
+            same_rows_at_any_time(&rows, &live);
         }
+    }
+
+    #[test]
+    fn a_page_before_a_folded_row_starts_just_before_it() {
+        let live = midturn_rows();
+        let folded: Vec<usize> = (0..live.len())
+            .filter(|&i| live[i].door == "delivery")
+            .collect();
+        assert!(!folded.is_empty());
+        for i in folded {
+            let page = Anchors::default()
+                .page(&midturn_file(), None, Some(&live[i].uuid), 3)
+                .unwrap();
+            same_rows_at_any_time(&page.rows, &live[i - 3..i]);
+        }
+    }
+
+    fn folded(origin: Option<Value>, prompt: Value) -> Value {
+        let mut attachment = json!({"type": "queued_command", "prompt": prompt});
+        if let Some(origin) = origin {
+            attachment["origin"] = origin;
+        }
+        json!({"type": "attachment", "uuid": "x", "timestamp": "2026-12-03T19:17:05.875Z",
+               "attachment": attachment})
+    }
+
+    #[test]
+    fn which_folded_lines_are_rows() {
+        let row = |v: &Value, agent: Option<&str>| row_from_line(v.to_string().as_bytes(), agent);
+        let texts = |v: &Value| row(v, None).map(|r| r.blocks);
+        let image = json!({"type": "image",
+                           "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}});
+        let pasted = json!([{"type": "text", "text": "look"}, image]);
+        let human = Some(json!({"kind": "human"}));
+        assert_eq!(
+            texts(&folded(human.clone(), pasted)),
+            Some(vec![text_block("look")])
+        );
+        assert_eq!(
+            texts(&folded(None, json!("hi"))),
+            Some(vec![text_block("hi")])
+        );
+
+        for origin in [
+            json!({"kind": "coordinator"}),
+            json!({"kind": "plugin", "name": "hub"}),
+        ] {
+            assert!(row(&folded(Some(origin), json!("hi")), None).is_none());
+        }
+        let mut meta = folded(human.clone(), json!("hi"));
+        meta["attachment"]["isMeta"] = json!(true);
+        assert!(row(&meta, None).is_none());
+        assert!(row(&folded(human, json!([])), None).is_none());
+
+        let mut notice = folded(Some(json!({"kind": "task-notification"})), json!("done"));
+        assert!(row(&notice, None).is_some());
+        notice["agentId"] = json!("a");
+        notice["isSidechain"] = json!(true);
+        assert!(row(&notice, Some("a")).is_none());
+        assert!(row(&notice, None).is_none());
     }
 
     fn main_file() -> PathBuf {
