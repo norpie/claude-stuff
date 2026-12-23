@@ -475,6 +475,9 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
             if locks.dir.is_some() {
                 features.push("locks".to_string());
             }
+            if start.orchestrator_dir.is_some() && !start.roots.is_empty() {
+                features.push("orchestrator".to_string());
+            }
             features
         },
     };
@@ -484,6 +487,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
     let mut state = State::new(hub.clone());
     state.restore_watches(load_watches(&watches_path));
     state.set_session_models(start.session_models.clone());
+    state.set_orchestrator_dir(start.orchestrator_dir.clone());
     for item in queue.items() {
         let open = matches!(item.kind, QueueKind::Decision | QueueKind::Problem)
             && item.seen_ms.is_none()

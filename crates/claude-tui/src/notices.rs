@@ -76,6 +76,7 @@ mod tests {
                 backend: "claude".into(),
                 capabilities: Default::default(),
                 limits: Vec::new(),
+                role: None,
                 session_id: id.into(),
                 machine: "m".into(),
                 cwd: "/w".into(),

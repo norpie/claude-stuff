@@ -733,6 +733,18 @@ pub struct SessionInfo {
     /// The plan limits the session's backend reports itself; Claude's are in `UsageInfo`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<LimitInfo>,
+    /// Set on a session that isn't an ordinary one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<SessionRole>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionRole {
+    /// The machine's orchestrator: clients show it apart from the other sessions.
+    Orchestrator,
+    #[serde(other)]
+    Other,
 }
 
 /// What a notification is about.
@@ -1483,7 +1495,8 @@ pub struct StartInfo {
     /// error in `output`), `untrusted` (claude asks in its pane whether to trust the folder and
     /// the hub didn't answer it; answered there, the start turns `ready`) or `no_hello` (no hello
     /// in time); for the last two `output` has the pane's last lines. `unknown_backend`, and
-    /// `launch_failed` with the backend's words in `output`.
+    /// `launch_failed` with the backend's words in `output`. `running` (an orchestrator runs
+    /// already, and `session_id` is that session's).
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
@@ -1598,6 +1611,10 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backend: Option<String>,
     },
+    /// After the login: starts the machine's orchestrator session. `start_id` as for `Start`. The
+    /// hub answers with `ServerMsg::Start`. Only for a hub with the feature `orchestrator`; an
+    /// older one ignores it.
+    StartOrchestrator { start_id: String },
     /// After the login: asks for the folders with past sessions. The hub answers with
     /// `ServerMsg::Projects`.
     Projects,
@@ -2243,6 +2260,7 @@ mod tests {
             active_ms: None,
             tasks: Vec::new(),
             crons: Vec::new(),
+            role: None,
         }
     }
 
@@ -2569,6 +2587,46 @@ mod tests {
             let back: ClientMsg = serde_json::from_str(&text).unwrap();
             assert_eq!(msg, back, "{text}");
         }
+    }
+
+    #[test]
+    fn a_session_role_is_optional_both_ways() {
+        let mut value = serde_json::to_value(info()).unwrap();
+        assert!(value.get("role").is_none());
+        let plain: SessionInfo = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(plain.role, None);
+
+        value["role"] = json!("later_role");
+        let later: SessionInfo = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(later.role, Some(SessionRole::Other));
+
+        let marked = SessionInfo {
+            role: Some(SessionRole::Orchestrator),
+            ..info()
+        };
+        let value = serde_json::to_value(&marked).unwrap();
+        assert_eq!(value["role"], "orchestrator");
+        assert_eq!(
+            serde_json::from_value::<SessionInfo>(value.clone()).unwrap(),
+            marked
+        );
+
+        #[derive(Deserialize)]
+        struct OldSessionInfo {
+            session_id: String,
+        }
+        let old: OldSessionInfo = serde_json::from_value(value).unwrap();
+        assert_eq!(old.session_id, "s1");
+    }
+
+    #[test]
+    fn a_start_orchestrator_on_the_wire() {
+        let msg = ClientMsg::StartOrchestrator {
+            start_id: "c1".into(),
+        };
+        let value = json!({"type": "start_orchestrator", "start_id": "c1"});
+        assert_eq!(serde_json::to_value(&msg).unwrap(), value);
+        assert_eq!(serde_json::from_value::<ClientMsg>(value).unwrap(), msg);
     }
 
     #[test]

@@ -216,6 +216,7 @@ fn log_in(sh: &Shared, first: ClientMsg, connection: u64, addr: &str) -> Result<
         | ClientMsg::Folder { .. }
         | ClientMsg::CreateFolder { .. }
         | ClientMsg::Start { .. }
+        | ClientMsg::StartOrchestrator { .. }
         | ClientMsg::Projects
         | ClientMsg::ProjectSessions { .. }
         | ClientMsg::SlashCommands { .. }
@@ -471,6 +472,9 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
             };
             start::request(sh, asked, device_name).map(ServerMsg::Start)
         }
+        Ok(ClientMsg::StartOrchestrator { start_id }) => Some(ServerMsg::Start(
+            start::request_orchestrator(start_id, device_name),
+        )),
         Ok(ClientMsg::Projects) => {
             later.run(sh, |sh| async move {
                 projects::list(sh).await.map(ServerMsg::Projects)
@@ -1159,6 +1163,7 @@ async fn session(
         | ClientMsg::Folder { .. }
         | ClientMsg::CreateFolder { .. }
         | ClientMsg::Start { .. }
+        | ClientMsg::StartOrchestrator { .. }
         | ClientMsg::Projects
         | ClientMsg::ProjectSessions { .. }
         | ClientMsg::SlashCommands { .. }

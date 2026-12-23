@@ -32,6 +32,8 @@ const KEPT: usize = 64;
 pub struct StartConfig {
     /// Absolute; empty turns starting off.
     pub roots: Vec<PathBuf>,
+    /// Where the orchestrator's session runs; none: the hub has no orchestrator.
+    pub orchestrator_dir: Option<PathBuf>,
     pub models: Vec<String>,
     pub default_model: Option<String>,
     /// The model ids a running session may be switched to.
@@ -62,6 +64,7 @@ impl Default for StartConfig {
     fn default() -> StartConfig {
         StartConfig {
             roots: Vec::new(),
+            orchestrator_dir: None,
             models: DEFAULT_MODELS.map(String::from).to_vec(),
             default_model: None,
             session_models: DEFAULT_SESSION_MODELS.map(String::from).to_vec(),
@@ -228,6 +231,29 @@ pub(super) struct Request {
     pub agent: Option<String>,
     pub resume: Option<String>,
     pub backend: Option<String>,
+}
+
+/// `ClientMsg::StartOrchestrator`: the hub can't start it yet.
+pub(super) fn request_orchestrator(start_id: String, device_name: &str) -> StartInfo {
+    let now = now_ms();
+    StartInfo {
+        backend: None,
+        start_id,
+        root: String::new(),
+        path: String::new(),
+        model: None,
+        agent: Some("orchestrator".to_string()),
+        resume: None,
+        status: StartStatus::Failed,
+        session_id: None,
+        tmux_pane: None,
+        reason: Some("off".to_string()),
+        output: None,
+        trusted: false,
+        by: Some(device_name.to_string()),
+        sent_ms: now,
+        updated_ms: now,
+    }
 }
 
 /// A start request after the login: a repeated id gets the start's state back; a new one is

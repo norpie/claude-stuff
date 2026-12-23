@@ -1008,6 +1008,7 @@ mod tests {
             backend: "claude".into(),
             capabilities: Default::default(),
             limits: Vec::new(),
+            role: None,
             session_id: id.into(),
             machine: "jupiter".into(),
             cwd: "/home/u/repos/claude/crates".into(),

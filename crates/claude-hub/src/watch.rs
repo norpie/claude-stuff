@@ -18,8 +18,8 @@ use crate::protocol::{
     GitFile, GitLogPage, GitRefKind, GitStatusInfo, HistoryPage, HubInfo, LockRun, LocksInfo,
     Notification, OpenQuestion, ProjectList, ProjectSessions, PromptImage, Question,
     QuestionOutcome, QueueFileChunk, QueueItem, QueueKind, QueueMark, ServerMsg, SessionInfo,
-    SessionState, SlashCommandList, SpendInfo, StartInfo, StartOptions, StartStatus, ToolImageRef,
-    UsageInfo, pct, share_pct,
+    SessionRole, SessionState, SlashCommandList, SpendInfo, StartInfo, StartOptions, StartStatus,
+    ToolImageRef, UsageInfo, pct, share_pct,
 };
 
 const ROW_TEXT_CHARS: usize = 100;
@@ -94,6 +94,9 @@ fn session_summary(info: &SessionInfo) -> String {
     }
     if info.backend != "claude" {
         parts.push(info.backend.clone());
+    }
+    if info.role == Some(SessionRole::Orchestrator) {
+        parts.push("orchestrator".into());
     }
     parts.push(format!("hellos {}", info.hellos));
     parts.join("  ")
@@ -1508,7 +1511,8 @@ impl Known {
                     _ => Err("usage: decide <item> <text>".to_string()),
                 });
             }
-            "roots" | "ls" | "mkdir" | "start" | "projects" | "sessions" | "resume" => {
+            "roots" | "ls" | "mkdir" | "start" | "projects" | "sessions" | "resume"
+            | "orchestrator" => {
                 return Some(self.parse_start(verb, rest, command_id));
             }
             _ => {}
@@ -1534,7 +1538,7 @@ impl Known {
             .unwrap_or_else(|| given.to_string())
     }
 
-    /// `projects`, `sessions <root> <path>|-`, `resume <root> <path>|- <id> [<model>]`, `roots`, `ls <root> [<path>]`, `mkdir <root> <path>|- <name>` or `start <root> <path>|-
+    /// `orchestrator`, `projects`, `sessions <root> <path>|-`, `resume <root> <path>|- <id> [<model>]`, `roots`, `ls <root> [<path>]`, `mkdir <root> <path>|- <name>` or `start <root> <path>|-
     /// [<model>|-] [<agent>]`; a root by its number or in full. `start` and `resume` take
     /// `--backend <id>` anywhere after the verb.
     fn parse_start(&self, verb: &str, rest: &str, start_id: &str) -> Result<ClientMsg, String> {
@@ -1559,6 +1563,9 @@ impl Known {
         match (verb, words.len()) {
             ("roots", 0) => Ok(ClientMsg::Roots),
             ("projects", 0) => Ok(ClientMsg::Projects),
+            ("orchestrator", 0) => Ok(ClientMsg::StartOrchestrator {
+                start_id: start_id.to_string(),
+            }),
             ("sessions", 1..=2) => Ok(ClientMsg::ProjectSessions {
                 root: self.root(words[0]),
                 path: path(1),
@@ -1592,6 +1599,7 @@ impl Known {
             }),
             ("roots", _) => Err("usage: roots".to_string()),
             ("projects", _) => Err("usage: projects".to_string()),
+            ("orchestrator", _) => Err("usage: orchestrator".to_string()),
             ("sessions", _) => Err("usage: sessions <root> <path>|-".to_string()),
             ("resume", _) => Err("usage: resume <root> <path>|- <id> [<model>]".to_string()),
             ("ls", _) => Err("usage: ls <root> [<path>]".to_string()),
@@ -2108,6 +2116,7 @@ mod tests {
             active_ms: None,
             tasks: Vec::new(),
             crons: Vec::new(),
+            role: None,
         }
     }
 
@@ -2632,6 +2641,26 @@ mod tests {
         assert_eq!(id, "toolu_02xyz");
         let (id, _) = answers_of(&open, "answer abc Red");
         assert_eq!(id, "toolu_01abc");
+    }
+
+    #[test]
+    fn the_orchestrator_is_asked_for_and_shown() {
+        let known = Known::default();
+        assert_eq!(
+            known.parse("orchestrator", "c1"),
+            Some(Ok(ClientMsg::StartOrchestrator {
+                start_id: "c1".into()
+            }))
+        );
+        assert_eq!(
+            known.parse("orchestrator x", "c1"),
+            Some(Err("usage: orchestrator".into()))
+        );
+
+        let mut i = info();
+        assert!(!session_summary(&i).contains("orchestrator"));
+        i.role = Some(SessionRole::Orchestrator);
+        assert!(session_summary(&i).contains("  orchestrator  hellos 2"));
     }
 
     #[test]

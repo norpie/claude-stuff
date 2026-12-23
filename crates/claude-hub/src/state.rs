@@ -1,9 +1,11 @@
 //! The hub's state: sessions, their agents and rows, and the buffer of numbered events.
 //!
-//! No I/O and no clock: every method that depends on time takes `now_ms`. Methods return the events
-//! they produced, already numbered and in the buffer, so the server can broadcast exactly those.
+//! No clock: every method that depends on time takes `now_ms`. The only I/O is resolving paths to
+//! mark the orchestrator's session. Methods return the events they produced, already numbered and in
+//! the buffer, so the server can broadcast exactly those.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 
 use crate::protocol::{
     Action, Agent, AgentInfo, Answers, AskRequest, AskStatus, BackgroundTask, Block, Capabilities,
@@ -11,7 +13,7 @@ use crate::protocol::{
     HubInfo, LimitInfo, ModCommand, ModEvent, Notification, NotificationKind, NotificationQuestion,
     OpenQuestion, Question, QuestionOption, QuestionOutcome, QuestionReply, QuestionRequest,
     QuestionSide, QueueItem, QueueKind, QueueProject, Role, Row, ServerMsg, SessionInfo,
-    SessionState, SlashCommand, SpendInfo,
+    SessionRole, SessionState, SlashCommand, SpendInfo,
 };
 
 pub const ROWS_PER_CONVERSATION: usize = 200;
@@ -211,10 +213,21 @@ pub struct State {
     reviews: Vec<Notification>,
     /// The models a session that can switch is offered.
     session_models: Vec<String>,
+    /// Where the orchestrator's session runs.
+    orchestrator_dir: Option<PathBuf>,
 }
 
 fn cut(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
+}
+
+/// Whether `cwd` is `dir` or inside it, as written or once both are resolved on disk.
+pub(crate) fn within(cwd: &Path, dir: &Path) -> bool {
+    cwd.starts_with(dir)
+        || matches!(
+            (cwd.canonicalize(), dir.canonicalize()),
+            (Ok(cwd), Ok(dir)) if cwd.starts_with(&dir)
+        )
 }
 
 /// The session's name, else the last part of its folder.
@@ -881,11 +894,16 @@ impl State {
             watches_dirty: false,
             reviews: Vec::new(),
             session_models: Vec::new(),
+            orchestrator_dir: None,
         }
     }
 
     pub fn set_session_models(&mut self, models: Vec<String>) {
         self.session_models = models;
+    }
+
+    pub fn set_orchestrator_dir(&mut self, dir: Option<PathBuf>) {
+        self.orchestrator_dir = dir;
     }
 
     /// The sequence number of the last event made (0 before any).
@@ -929,6 +947,7 @@ impl State {
                     active_ms: None,
                     tasks: Vec::new(),
                     crons: Vec::new(),
+                    role: None,
                 },
                 agents: BTreeMap::new(),
                 rings: HashMap::new(),
@@ -972,6 +991,13 @@ impl State {
         info.tmux = hello.tmux;
         info.model = hello.model.or(info.model.take());
         info.agent_type = hello.agent_type.or(info.agent_type.take());
+        let orchestrator = info.backend == "claude"
+            && info.agent_type.as_deref() == Some("orchestrator")
+            && self
+                .orchestrator_dir
+                .as_deref()
+                .is_some_and(|dir| within(Path::new(&info.cwd), dir));
+        info.role = orchestrator.then_some(SessionRole::Orchestrator);
         info.cleared_from = hello.cleared_from.or(info.cleared_from.take());
         info.last_hello_ms = now;
         info.hellos += 1;
@@ -2281,6 +2307,49 @@ mod tests {
         };
         st.apply(batch("s1", vec![end]), 3).unwrap();
         assert!(st.session_info("s1").unwrap().controls.is_none());
+    }
+
+    fn role_in(
+        st: &mut State,
+        cwd: &Path,
+        agent: &str,
+        backend: Option<&str>,
+    ) -> Option<SessionRole> {
+        st.hello(
+            Hello {
+                cwd: cwd.display().to_string(),
+                agent_type: Some(agent.into()),
+                backend: backend.map(Into::into),
+                ..hello("o1")
+            },
+            1,
+        );
+        st.session_info("o1").unwrap().role
+    }
+
+    #[test]
+    fn the_orchestrator_is_marked_by_its_directory_and_agent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("orchestrator");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        let marked = Some(SessionRole::Orchestrator);
+
+        let mut st = state();
+        assert_eq!(role_in(&mut st, &dir, "orchestrator", None), None);
+        st.set_orchestrator_dir(Some(dir.clone()));
+        for cwd in [&dir, &dir.join("sub"), &link, &link.join("sub")] {
+            assert_eq!(role_in(&mut st, cwd, "orchestrator", None), marked);
+        }
+        assert_eq!(role_in(&mut st, &dir, "worker", None), None);
+        assert_eq!(role_in(&mut st, tmp.path(), "orchestrator", None), None);
+        let beside = tmp.path().join("orchestrator-2");
+        assert_eq!(role_in(&mut st, &beside, "orchestrator", None), None);
+        assert_eq!(role_in(&mut st, &dir, "orchestrator", Some("codex")), None);
+
+        st.set_orchestrator_dir(Some(link.clone()));
+        assert_eq!(role_in(&mut st, &dir, "orchestrator", None), marked);
     }
 
     #[test]
