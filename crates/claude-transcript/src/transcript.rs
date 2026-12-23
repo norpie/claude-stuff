@@ -835,27 +835,25 @@ fn slash_item(id: String, at_ms: u64, name: &str, args: &str) -> Item {
 }
 
 /// A message queued while the model was busy (a prompt, a task's notification) is appended again
-/// when it is delivered, under another uuid. Each queue row is counted and shows; a later row of
-/// another door takes one off and is that queue row's delivered copy, so it is left out.
-fn shows(queued: &mut HashMap<String, usize>, key: String, row: &Row) -> bool {
+/// when it is delivered, under another uuid. Each queue row waits under its key; a later row of
+/// another door is the delivered copy of the oldest one waiting, whose uuid this takes and returns.
+fn delivered_copy_of(
+    queued: &mut HashMap<String, VecDeque<String>>,
+    key: String,
+    row: &Row,
+) -> Option<String> {
     if row.door == "queue" {
-        *queued.entry(key).or_default() += 1;
-        return true;
+        queued.entry(key).or_default().push_back(row.uuid.clone());
+        return None;
     }
-    match queued.get_mut(&key) {
-        Some(n) if *n > 0 => {
-            *n -= 1;
-            false
-        }
-        _ => true,
-    }
+    queued.get_mut(&key)?.pop_front()
 }
 
 fn user_items(
     row: &Row,
     conversation: Option<&str>,
     out: &mut Vec<Item>,
-    queued: &mut HashMap<String, usize>,
+    queued: &mut HashMap<String, VecDeque<String>>,
     cx: &Context<'_>,
 ) {
     let text: Vec<&str> = row
@@ -877,8 +875,13 @@ fn user_items(
     if is_message(row)
         && let Some((from, body)) = parse_message(trimmed)
     {
-        if body.is_empty() || !shows(queued, format!("message:{from:?}:{body}"), row) {
+        if body.is_empty() {
             return;
+        }
+        // The card stands where the session received the message, under the id history has.
+        if let Some(uuid) = delivered_copy_of(queued, format!("message:{from:?}:{body}"), row) {
+            let waiting = format!("{uuid}:0");
+            out.retain(|item| item.id() != waiting);
         }
         out.push(Item::Prompt {
             id: format!("{}:0", row.uuid),
@@ -898,11 +901,11 @@ fn user_items(
     let shown = if Notification::parse(trimmed).is_some() {
         let seen = queued.contains_key(trimmed);
         if row.door == "queue" {
-            queued.insert(trimmed.to_string(), 1);
+            queued.entry(trimmed.to_string()).or_default();
         }
         !seen
     } else {
-        shows(queued, trimmed.to_string(), row)
+        delivered_copy_of(queued, trimmed.to_string(), row).is_none()
     };
     if !shown {
         return;
@@ -2422,6 +2425,59 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].0, "hello");
         assert_eq!(got[0].1.name.as_deref(), Some("peer-a"));
+    }
+
+    /// A message that arrives while a Bash call runs: its `queue` row, the call, the result and the
+    /// `delivery` row, which lacks the queue row's `hop-chain`.
+    fn folded_mid_turn() -> Vec<Row> {
+        let sent = |hop: &str| {
+            let attrs =
+                format!("from=\"{SESSION_FROM}\"{hop} from-name=\"peer-a\" from-mode=\"bypass\"");
+            from_session("The build is done.", &attrs)
+        };
+        let mut delivery = typed("d", "delivery", &sent(""));
+        delivery.is_meta = true;
+        vec![
+            typed(
+                "q",
+                "queue",
+                &sent(" hop-chain=\"0123456789abcdef01234567\""),
+            ),
+            row(
+                "a",
+                Role::Assistant,
+                vec![call("t1", "Bash", json!({"command": "true"}))],
+            ),
+            row("r", Role::User, vec![result("t1", "", false)]),
+            delivery,
+        ]
+    }
+
+    fn ids(rows: Vec<Row>) -> Vec<String> {
+        let f = Fixture::new();
+        items(&conversation(rows), None, &f.cx())
+            .iter()
+            .map(|i| i.id().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_message_folded_mid_turn_stands_where_it_was_delivered() {
+        assert_eq!(ids(folded_mid_turn()), ["t1", "d:0"]);
+    }
+
+    #[test]
+    fn a_folded_message_from_history_has_the_same_card_at_the_same_place() {
+        let mut rows = folded_mid_turn();
+        rows.remove(0);
+        assert_eq!(ids(rows), ["t1", "d:0"]);
+    }
+
+    #[test]
+    fn a_waiting_message_shows_at_its_queue_row() {
+        let mut rows = folded_mid_turn();
+        rows.pop();
+        assert_eq!(ids(rows), ["q:0", "t1"]);
     }
 
     #[test]

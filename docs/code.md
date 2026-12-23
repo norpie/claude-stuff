@@ -481,11 +481,12 @@
     summaries between calls (`Item::Summary`), questions, markdown to HTML); what lies before a conversation's first kept row (`Older`), the request
     for the next older page (`ask_older`, skipping rows no transcript has), the merge of a page by uuid
     (`apply_page`); a session with no file yet (`unknown_session`) is at its start. `Speaker` and `from` on `Item::Prompt`/`Item::Report`: a subagent's
-    prompts are its supervisor's; messages between agents are prompts from their sender, shown once; a `<cross-session-message>` is a card from the sending session (`from-name`, else `session <pid>`), its queued and delivered copies shown once; an outgoing SendMessage reads `SendMessage → <who> · <summary>`, its result as the `message` in its JSON (`send_message_result`); a
+    prompts are its supervisor's; messages between agents are prompts from their sender, shown once; a `<cross-session-message>` is a card from the sending session (`from-name`, else `session <pid>`), its queued and delivered copies shown once, where it was delivered; an outgoing SendMessage reads `SendMessage → <who> · <summary>`, its result as the `message` in its JSON (`send_message_result`); a
     sub-subagent's notice copied into the main queue is left out. `Item::Tool.images` (`ToolImage`: index, label), fetched with the
     `tool_image` command (`hubs.rs`, `starts.rs` `Want::ToolImage`). `Item::Slash`: a command row or a typed
-    `/name args` line in the main conversation, with `via` once a sent command marks it. Queue rows are counted
-    per text and each delivered copy takes one off (`shows`), so a real repeat shows; a `<task-notification>`
+    `/name args` line in the main conversation, with `via` once a sent command marks it. Each delivered
+    copy pairs with the oldest queue row of its text still waiting (`delivered_copy_of`), so a real repeat shows:
+    a typed prompt stays at its queue row, a message's card moves to the delivered copy; a `<task-notification>`
     repeat is always dropped.
 - `crates/claude-tui/`: the terminal client (milestone `tui`), binary `claude-tui [--dir <hubs dir>]` with
   `pair '<payload>' [--name]` and `hubs`; with no subcommand, the session screen (three columns). Built on tuidom (git dependency
