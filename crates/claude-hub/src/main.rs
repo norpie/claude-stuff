@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use claude_hub::pairing::Pairing;
 use claude_hub::server::backend::Backend;
 use claude_hub::server::backend::codex::Codex;
+use claude_hub::server::backend::little_coder::LittleCoder;
 use claude_hub::server::config::{FileConfig, default_config_path, default_state_dir};
 use claude_hub::server::start::{default_user_agents, under_systemd};
 use claude_hub::server::{
@@ -172,6 +173,9 @@ async fn main() -> anyhow::Result<()> {
             let mut backends: Vec<Arc<dyn Backend>> = Vec::new();
             if let Some(codex) = file.codex_config() {
                 backends.push(Arc::new(Codex::new(codex)));
+            }
+            if let Some(config) = file.little_coder_config() {
+                backends.push(Arc::new(LittleCoder::new(config)));
             }
             let usage =
                 file.usage_config(home.as_deref(), claude_usage::store::default_state_dir())?;

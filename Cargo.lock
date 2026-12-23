@@ -624,6 +624,7 @@ name = "claude-hub"
 version = "0.1.0"
 dependencies = [
  "agent-codex",
+ "agent-pi",
  "anyhow",
  "async-trait",
  "axum",

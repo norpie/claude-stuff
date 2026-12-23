@@ -15,6 +15,7 @@ use crate::protocol::{
 mod approval;
 pub(super) mod claude;
 pub mod codex;
+pub mod little_coder;
 
 #[async_trait]
 pub trait Backend: Send + Sync {

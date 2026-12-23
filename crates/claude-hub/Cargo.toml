@@ -8,6 +8,7 @@ default = ["server"]
 # The hub itself and the watch client; without it the library is the client part (protocol, pairing).
 server = [
     "dep:agent-codex",
+    "dep:agent-pi",
     "dep:async-trait",
     "dep:axum",
     "dep:clap",
@@ -27,6 +28,7 @@ required-features = ["server"]
 
 [dependencies]
 agent-codex = { path = "../agent-codex", optional = true }
+agent-pi = { path = "../agent-pi", optional = true }
 anyhow.workspace = true
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
@@ -63,6 +65,10 @@ required-features = ["server"]
 
 [[test]]
 name = "held"
+required-features = ["server"]
+
+[[test]]
+name = "little_coder"
 required-features = ["server"]
 
 [lints]

@@ -13,6 +13,7 @@ rustPlatform.buildRustPackage {
     inherit lib;
     crates = [
       "agent-codex"
+      "agent-pi"
       "claude-hub"
       "claude-usage"
       "hub-protocol"

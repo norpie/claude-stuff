@@ -7,6 +7,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use agent_codex::server::ServerConfig;
+use agent_pi::pi::Config as PiConfig;
 use anyhow::Context;
 use serde::Deserialize;
 
@@ -48,6 +49,10 @@ pub struct FileConfig {
     pub codex: Option<String>,
     /// Arguments added after `app-server`.
     pub codex_args: Vec<String>,
+    /// The little-coder command; set: the hub offers little-coder sessions.
+    pub little_coder: Option<String>,
+    /// Passed to it as `LITTLE_CODER_PERMISSION_MODE`; unset, its own setting decides.
+    pub little_coder_permission_mode: Option<String>,
     /// The `claude-usage` daemon's state directory (default the daemon's own:
     /// `$XDG_STATE_HOME/claude-usage`, else `~/.local/state/claude-usage`).
     pub usage_dir: Option<String>,
@@ -185,6 +190,19 @@ impl FileConfig {
         Some(ServerConfig { program, args })
     }
 
+    /// How to start a little-coder session's process; `None`: no little-coder.
+    pub fn little_coder_config(&self) -> Option<PiConfig> {
+        let mode = self.little_coder_permission_mode.clone();
+        Some(PiConfig {
+            program: self.little_coder.clone()?,
+            env: mode
+                .map(|mode| ("LITTLE_CODER_PERMISSION_MODE".to_string(), mode))
+                .into_iter()
+                .collect(),
+            ..PiConfig::default()
+        })
+    }
+
     /// Where usage is read, `~/` expanded under `home`; `default_dir` when the file names none.
     pub fn usage_config(
         &self,
@@ -315,6 +333,24 @@ mod tests {
         assert!(start.auto_trust);
         let off = FileConfig::parse("auto_trust = false").unwrap();
         assert!(!off.start_config(None).unwrap().auto_trust);
+    }
+
+    #[test]
+    fn little_coder_is_on_only_when_its_program_is_named() {
+        assert!(FileConfig::default().little_coder_config().is_none());
+        let mode_alone = FileConfig::parse("little_coder_permission_mode = \"manual\"").unwrap();
+        assert!(mode_alone.little_coder_config().is_none());
+        let on = FileConfig::parse("little_coder = \"/bin/lc\"").unwrap();
+        let config = on.little_coder_config().unwrap();
+        assert_eq!(config.program, "/bin/lc");
+        assert_eq!(config.args, ["--mode", "rpc"]);
+        assert!(config.env.is_empty() && config.agent_dir.is_none());
+        let with = "little_coder = \"lc\"\nlittle_coder_permission_mode = \"manual\"";
+        let config = FileConfig::parse(with).unwrap().little_coder_config();
+        assert_eq!(
+            config.unwrap().env,
+            [("LITTLE_CODER_PERMISSION_MODE".into(), "manual".into())]
+        );
     }
 
     #[test]
