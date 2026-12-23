@@ -469,12 +469,14 @@ fn handle(sh: &Arc<Shared>, text: &str, device: &Device<'_>, later: &Later) -> O
                 agent,
                 resume,
                 backend,
+                orchestrator: false,
             };
             start::request(sh, asked, device_name).map(ServerMsg::Start)
         }
-        Ok(ClientMsg::StartOrchestrator { start_id }) => Some(ServerMsg::Start(
-            start::request_orchestrator(start_id, device_name),
-        )),
+        Ok(ClientMsg::StartOrchestrator { start_id }) => {
+            let asked = start::Request::orchestrator(&sh.start, start_id);
+            start::request(sh, asked, device_name).map(ServerMsg::Start)
+        }
         Ok(ClientMsg::Projects) => {
             later.run(sh, |sh| async move {
                 projects::list(sh).await.map(ServerMsg::Projects)

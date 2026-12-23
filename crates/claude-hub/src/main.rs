@@ -169,6 +169,7 @@ async fn main() -> anyhow::Result<()> {
             let home = std::env::var_os("HOME").map(PathBuf::from);
             let mut start = file.start_config(home.as_deref())?;
             start.user_agents = default_user_agents();
+            start.sessions_dir = claude_hub::server::locks::default_sessions_dir();
             start.server_scope = under_systemd();
             let mut backends: Vec<Arc<dyn Backend>> = Vec::new();
             if let Some(codex) = file.codex_config() {

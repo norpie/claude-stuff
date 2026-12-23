@@ -262,6 +262,27 @@ fn session_id_of(sessions_dir: &Path, pid: u32) -> Option<Option<String>> {
     Some(id)
 }
 
+/// The claude sessions with a file in `sessions_dir` whose process still runs: (pid, session id).
+pub fn running_sessions(sessions_dir: &Path) -> Vec<(u32, String)> {
+    let Ok(entries) = std::fs::read_dir(sessions_dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let pid: u32 = name.to_str()?.strip_suffix(".json")?.parse().ok()?;
+            let text = std::fs::read_to_string(entry.path()).ok()?;
+            let file: serde_json::Value = serde_json::from_str(&text).ok()?;
+            // A file left behind may name a pid that another process has since taken.
+            if file["procStart"].as_str()? != start_ticks(pid)? {
+                return None;
+            }
+            Some((pid, file["sessionId"].as_str()?.to_string()))
+        })
+        .collect()
+}
+
 /// The hub session a record belongs to: by the nearest process above it that is a claude
 /// session, else by the record's session text as an id, else as a name only one session has.
 fn link(pid: u32, session: &str, sessions_dir: Option<&Path>, known: &Known) -> Option<String> {
@@ -980,6 +1001,22 @@ mod tests {
         assert_eq!(linked("sid-2", Some(sessions.path())), by_ancestry);
         assert_eq!(linked("alone", None), Some("sid-3".to_string()));
         assert_eq!(linked("twin", None), None);
+    }
+
+    #[test]
+    fn running_sessions_are_the_files_of_live_processes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut children = Children(Vec::new());
+        let file = |pid: u32, start: &str, session: &str| {
+            let text = serde_json::json!({"sessionId": session, "procStart": start});
+            std::fs::write(dir.path().join(format!("{pid}.json")), text.to_string()).unwrap();
+        };
+        let (live, reused, dead) = (children.spawn(), children.spawn(), children.spawn());
+        file(live, &start_ticks(live).unwrap(), "live");
+        file(reused, "1", "reused");
+        file(dead, &start_ticks(dead).unwrap(), "dead");
+        children.kill(dead);
+        assert_eq!(running_sessions(dir.path()), [(live, "live".to_string())]);
     }
 
     #[test]

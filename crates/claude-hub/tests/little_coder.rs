@@ -228,6 +228,7 @@ fn a_launch(resume: Option<&str>) -> Launch {
         root: PathBuf::from("/somewhere"),
         model: None,
         agent: None,
+        agent_model: false,
         resume: resume.map(Into::into),
         live: false,
     }

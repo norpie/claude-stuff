@@ -27,6 +27,8 @@ pub struct FileConfig {
     pub state_dir: Option<PathBuf>,
     /// Folders sessions may be started under; `~/` is the home folder. None: starting is off.
     pub roots: Vec<String>,
+    /// Where the orchestrator's session runs (default `~/.claude/orchestrator`).
+    pub orchestrator_dir: Option<String>,
     /// The models a client may pick; empty: `opus`, `sonnet`, `haiku`.
     pub models: Vec<String>,
     /// The model of a start that names none; unset: claude's own default.
@@ -43,7 +45,7 @@ pub struct FileConfig {
     pub claude: Option<String>,
     /// Arguments added after the hub's own on every started `claude`.
     pub claude_args: Vec<String>,
-    /// Answer claude's trust dialog in sessions the hub starts under its roots (default true).
+    /// Answer claude's trust dialog in sessions the hub starts (default true).
     pub auto_trust: Option<bool>,
     /// The codex command; set: the hub offers Codex sessions.
     pub codex: Option<String>,
@@ -164,6 +166,12 @@ impl FileConfig {
                 defaults.models
             } else {
                 self.models.clone()
+            },
+            orchestrator_dir: match &self.orchestrator_dir {
+                Some(d) => Some(path(d)?),
+                None => home
+                    .filter(|h| !h.as_os_str().is_empty())
+                    .map(|h| h.join(".claude/orchestrator")),
             },
             default_model: self.default_model.clone(),
             session_models: if self.session_models.is_empty() {
@@ -333,6 +341,32 @@ mod tests {
         assert!(start.auto_trust);
         let off = FileConfig::parse("auto_trust = false").unwrap();
         assert!(!off.start_config(None).unwrap().auto_trust);
+    }
+
+    #[test]
+    fn the_orchestrator_dir_is_the_key_or_under_home() {
+        let home = Some(Path::new("/home/u"));
+        let dir = |text: &str, home| {
+            FileConfig::parse(text)
+                .unwrap()
+                .start_config(home)
+                .map(|start| start.orchestrator_dir)
+        };
+        assert_eq!(
+            dir("", home).unwrap(),
+            Some(PathBuf::from("/home/u/.claude/orchestrator"))
+        );
+        assert_eq!(dir("", None).unwrap(), None);
+        assert_eq!(dir("", Some(Path::new(""))).unwrap(), None);
+        assert_eq!(
+            dir("orchestrator_dir = \"~/o\"", home).unwrap(),
+            Some(PathBuf::from("/home/u/o"))
+        );
+        assert_eq!(
+            dir("orchestrator_dir = \"/srv/o\"", None).unwrap(),
+            Some(PathBuf::from("/srv/o"))
+        );
+        assert!(dir("orchestrator_dir = \"o\"", home).is_err());
     }
 
     #[test]

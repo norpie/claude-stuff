@@ -188,6 +188,8 @@ struct Shared {
     images_dir: PathBuf,
     start: Arc<StartConfig>,
     starts: Mutex<Starts>,
+    /// Held from an orchestrator start's look for a running one until its launch has ended.
+    orchestrating: tokio::sync::Mutex<()>,
     /// Start changes, to every client; outside the numbered events.
     starts_tx: broadcast::Sender<StartInfo>,
     /// The latest usage reading, to every client.
@@ -526,6 +528,7 @@ pub async fn serve_with(config: Config, options: Options) -> anyhow::Result<Hand
         images_dir,
         start,
         starts: Mutex::new(Starts::default()),
+        orchestrating: Default::default(),
         starts_tx: broadcast::channel(BROADCAST_CAPACITY).0,
         usage: watch::channel(first_usage).0,
         locks: watch::channel(first_locks).0,

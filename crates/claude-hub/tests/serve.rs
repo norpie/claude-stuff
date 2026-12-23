@@ -5,10 +5,11 @@ use claude_hub::client::{self, Client, Credentials, Update, Ws};
 use claude_hub::pairing::{Fingerprint, Pairing};
 use claude_hub::protocol::{
     Action, ClientMsg, CommandInfo, CommandStatus, Event, FolderListing, GitDiffRef, GitDiffSource,
-    HistoryPage, QuestionOutcome, Resume, ServerMsg, StartInfo, StartStatus,
+    HistoryPage, QuestionOutcome, Resume, ServerMsg, SessionRole, StartInfo, StartStatus,
 };
+use claude_hub::server::start::StartConfig;
 use claude_hub::server::{
-    Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, Handle, serve, serve_with_projects,
+    Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, Handle, Options, serve, serve_with, serve_with_projects,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -1786,8 +1787,16 @@ async fn start_hub() -> StartHub {
 }
 
 async fn start_hub_with(auto_trust: bool, hello_timeout: Duration) -> StartHub {
-    use claude_hub::server::start::StartConfig;
-    use claude_hub::server::{Options, serve_with};
+    start_hub_from(auto_trust, hello_timeout, |_, _| {}).await.0
+}
+
+/// [`start_hub_with`] with `edit` changing the start config, given the test's folder; also returns
+/// that config, for a restart.
+async fn start_hub_from(
+    auto_trust: bool,
+    hello_timeout: Duration,
+    edit: impl FnOnce(&mut StartConfig, &Path),
+) -> (StartHub, StartConfig) {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = tempfile::tempdir().unwrap();
@@ -1809,7 +1818,7 @@ async fn start_hub_with(auto_trust: bool, hello_timeout: Duration) -> StartHub {
 
     let socket = dir.path().join("mod.sock");
     let state_dir = dir.path().join("state");
-    let start = StartConfig {
+    let mut start = StartConfig {
         roots: vec![root.clone()],
         models: vec!["opus".into(), "haiku".into()],
         tmux: tmux.display().to_string(),
@@ -1819,20 +1828,9 @@ async fn start_hub_with(auto_trust: bool, hello_timeout: Duration) -> StartHub {
         auto_trust,
         ..StartConfig::default()
     };
-    let handle = serve_with(
-        config(&socket, &state_dir, Duration::from_secs(1)),
-        Options {
-            projects_dir: Some(dir.path().join("projects")),
-            start,
-            usage: Default::default(),
-            locks: Default::default(),
-            images_dir: None,
-            backends: Vec::new(),
-        },
-    )
-    .await
-    .unwrap();
-    StartHub {
+    edit(&mut start, dir.path());
+    let handle = serve_start(dir.path(), &socket, &state_dir, start.clone()).await;
+    let hub = StartHub {
         hub: Hub {
             handle,
             socket,
@@ -1841,7 +1839,316 @@ async fn start_hub_with(auto_trust: bool, hello_timeout: Duration) -> StartHub {
         },
         root: root.canonicalize().unwrap(),
         tools,
+    };
+    (hub, start)
+}
+
+async fn serve_start(dir: &Path, socket: &Path, state_dir: &Path, start: StartConfig) -> Handle {
+    let options = Options {
+        projects_dir: Some(dir.join("projects")),
+        start,
+        usage: Default::default(),
+        locks: Default::default(),
+        images_dir: None,
+        backends: Vec::new(),
+    };
+    serve_with(config(socket, state_dir, Duration::from_secs(1)), options)
+        .await
+        .unwrap()
+}
+
+/// An orchestrator in `orchestrator` under the test's folder, its agent among the user's, and a
+/// `default_model` that it must not get.
+fn orchestrator_config(start: &mut StartConfig, dir: &Path) {
+    let agents = dir.join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        agents.join("orchestrator.md"),
+        "---\nname: orchestrator\ndescription: Orchestrates.\n---\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("sessions")).unwrap();
+    start.orchestrator_dir = Some(dir.join("orchestrator"));
+    start.sessions_dir = Some(dir.join("sessions"));
+    start.user_agents = Some(agents);
+    start.default_model = Some("opus".into());
+}
+
+async fn orchestrator_hub(hello_timeout: Duration) -> (StartHub, StartConfig) {
+    start_hub_from(false, hello_timeout, orchestrator_config).await
+}
+
+fn orchestrator_msg(id: &str) -> ClientMsg {
+    ClientMsg::StartOrchestrator {
+        start_id: id.into(),
     }
+}
+
+/// The hello of the orchestrator's session in the hub's test folder.
+fn orchestrator_hello(start: &StartConfig, session_id: &str) -> Value {
+    let dir = start.orchestrator_dir.as_ref().unwrap();
+    let mut said = hello(session_id);
+    said["cwd"] = json!(dir.canonicalize().unwrap().display().to_string());
+    said["agent_type"] = json!("orchestrator");
+    said["tmux_pane"] = json!("%7");
+    said
+}
+
+async fn next_status(ws: &mut Ws, id: &str, status: StartStatus) -> StartInfo {
+    next_where(ws, |m| match m {
+        ServerMsg::Start(s) if s.start_id == id && s.status == status => Some(s),
+        _ => None,
+    })
+    .await
+}
+
+/// The pane's lines that typed a command.
+fn typed(tools: &Path) -> Vec<String> {
+    std::fs::read_to_string(tools.join("tmux.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.starts_with("send-keys -t %7 -l ") || l.starts_with("send-keys -t %8 -l "))
+        .map(str::to_string)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_orchestrator_starts_in_its_directory_once() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (StartHub { hub, tools, .. }, start) = orchestrator_hub(Duration::from_secs(10)).await;
+    let mut ws = connect(&hub).await;
+    let dir = start.orchestrator_dir.clone().unwrap();
+    assert!(!dir.exists());
+
+    send(&mut ws, &orchestrator_msg("o1")).await;
+    let first = next_start(&mut ws, "o1").await;
+    assert_eq!(first.status, StartStatus::Starting);
+    assert_eq!(
+        (first.root, first.path.as_str(), first.agent.as_deref()),
+        (dir.display().to_string(), "", Some("orchestrator"))
+    );
+    assert_eq!(first.model, None);
+    let launched = next_status(&mut ws, "o1", StartStatus::Launched).await;
+    let session_id = launched.session_id.unwrap();
+    assert_eq!(
+        std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    let folder = dir.canonicalize().unwrap().display().to_string();
+    let log = std::fs::read_to_string(tools.join("tmux.log")).unwrap();
+    assert!(log.contains(&format!("-s hub-test -c {folder} -n orchestrator\n")));
+    assert_eq!(
+        typed(&tools),
+        [format!(
+            "send-keys -t %7 -l claude --session-id {session_id} --agent orchestrator --settings '{{\"x\":false}}' && exit"
+        )]
+    );
+
+    post(
+        &hub.socket,
+        "/mod/hello",
+        orchestrator_hello(&start, &session_id),
+        true,
+    )
+    .await;
+    // The session's event and the start's change travel apart, in either order.
+    let (mut role, mut ready) = (None, false);
+    while role.is_none() || !ready {
+        match next_msg(&mut ws).await {
+            ServerMsg::Event {
+                event: Event::SessionUpdated(info),
+                ..
+            } => role = info.role,
+            ServerMsg::Start(s) => ready = s.status == StartStatus::Ready,
+            _ => {}
+        }
+    }
+    assert_eq!(role, Some(SessionRole::Orchestrator));
+
+    send(&mut ws, &orchestrator_msg("o2")).await;
+    let refused = failed_start(&mut ws, "o2").await;
+    assert_eq!(refused.reason.as_deref(), Some("running"));
+    assert_eq!(refused.session_id.as_deref(), Some(session_id.as_str()));
+    // The running session's next hello must not turn the refused start ready.
+    post(
+        &hub.socket,
+        "/mod/hello",
+        orchestrator_hello(&start, &session_id),
+        true,
+    )
+    .await;
+    send(&mut ws, &orchestrator_msg("o2")).await;
+    assert_eq!(next_start(&mut ws, "o2").await.status, StartStatus::Failed);
+    assert_eq!(typed(&tools).len(), 1);
+
+    let end = json!({"session_id": session_id, "events": [{"type": "end", "at_ms": 1}]});
+    post(&hub.socket, "/mod/events", end, true).await;
+    send(&mut ws, &orchestrator_msg("o3")).await;
+    let again = next_status(&mut ws, "o3", StartStatus::Launched).await;
+    assert_ne!(again.session_id.as_deref(), Some(session_id.as_str()));
+    assert_eq!(typed(&tools).len(), 2);
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn two_clients_asking_for_the_orchestrator_at_once_get_one_session() {
+    let (StartHub { hub, tools, .. }, start) = orchestrator_hub(Duration::from_secs(10)).await;
+    let mut first = connect(&hub).await;
+    let mut second = connect(&hub).await;
+    send(&mut first, &orchestrator_msg("o1")).await;
+    send(&mut second, &orchestrator_msg("o2")).await;
+    // Whichever the hub took first launches; the other waits for it.
+    let launched = next_where(&mut first, |m| match m {
+        ServerMsg::Start(s) if s.status == StartStatus::Launched => Some(s),
+        _ => None,
+    })
+    .await;
+    let waiting = if launched.start_id == "o1" {
+        "o2"
+    } else {
+        "o1"
+    };
+    let session_id = launched.session_id.unwrap();
+    post(
+        &hub.socket,
+        "/mod/hello",
+        orchestrator_hello(&start, &session_id),
+        true,
+    )
+    .await;
+    let refused = failed_start(&mut second, waiting).await;
+    assert_eq!(refused.reason.as_deref(), Some("running"));
+    assert_eq!(refused.session_id, Some(session_id));
+    assert_eq!(typed(&tools).len(), 1);
+    let log = std::fs::read_to_string(tools.join("tmux.log")).unwrap();
+    assert_eq!(log.lines().filter(|l| l.starts_with("new-")).count(), 1);
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_waiting_orchestrator_start_launches_when_the_first_failed() {
+    let (StartHub { hub, tools, .. }, _) = orchestrator_hub(Duration::from_millis(200)).await;
+    let mut ws = connect(&hub).await;
+    send(&mut ws, &orchestrator_msg("o1")).await;
+    next_status(&mut ws, "o1", StartStatus::Launched).await;
+    send(&mut ws, &orchestrator_msg("o2")).await;
+    assert_eq!(
+        next_start(&mut ws, "o2").await.status,
+        StartStatus::Starting
+    );
+    let failed = failed_start(&mut ws, "o1").await;
+    assert_eq!(failed.reason.as_deref(), Some("no_hello"));
+    next_status(&mut ws, "o2", StartStatus::Launched).await;
+    assert_eq!(typed(&tools).len(), 2);
+    hub.handle.stop().await;
+}
+
+/// Kills and reaps the child, also when an assert fails.
+struct Reaped(std::process::Child);
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[tokio::test]
+async fn a_restarted_hub_knows_the_orchestrator_by_its_hello_or_its_process() {
+    let (StartHub { hub, tools, .. }, start) = orchestrator_hub(Duration::from_secs(10)).await;
+    let dir = start.orchestrator_dir.clone().unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    // Started by hand: the hub made no start for it.
+    post(
+        &hub.socket,
+        "/mod/hello",
+        orchestrator_hello(&start, "orch-1"),
+        true,
+    )
+    .await;
+    let Hub {
+        handle,
+        socket,
+        state_dir,
+        _dir,
+    } = hub;
+    handle.stop().await;
+    let handle = serve_start(_dir.path(), &socket, &state_dir, start.clone()).await;
+    let hub = Hub {
+        handle,
+        socket,
+        state_dir,
+        _dir,
+    };
+
+    // Before any hello, only the process shows it.
+    let child = std::process::Command::new("sh")
+        .args(["-c", "read x", "sh", "--agent", "orchestrator"])
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let child = Reaped(child);
+    let pid = child.0.id();
+    let file = json!({
+        "sessionId": "orch-1",
+        "procStart": claude_hub::server::locks::start_ticks(pid).unwrap(),
+    });
+    let sessions = start.sessions_dir.clone().unwrap();
+    std::fs::write(sessions.join(format!("{pid}.json")), file.to_string()).unwrap();
+    let mut ws = connect(&hub).await;
+    send(&mut ws, &orchestrator_msg("o1")).await;
+    let refused = failed_start(&mut ws, "o1").await;
+    assert_eq!(refused.reason.as_deref(), Some("running"));
+    assert_eq!(refused.session_id.as_deref(), Some("orch-1"));
+    assert!(typed(&tools).is_empty());
+
+    post(
+        &hub.socket,
+        "/mod/hello",
+        orchestrator_hello(&start, "orch-1"),
+        true,
+    )
+    .await;
+    let info = next_where(&mut ws, |m| match m {
+        ServerMsg::Event {
+            event: Event::SessionUpdated(info),
+            ..
+        } => Some(info),
+        _ => None,
+    })
+    .await;
+    assert_eq!(info.role, Some(SessionRole::Orchestrator));
+    let end = json!({"session_id": "orch-1", "events": [{"type": "end", "at_ms": 1}]});
+    post(&hub.socket, "/mod/events", end, true).await;
+    // Ended on the board, so its process, still there, no longer counts.
+    send(&mut ws, &orchestrator_msg("o2")).await;
+    next_status(&mut ws, "o2", StartStatus::Launched).await;
+    drop(child);
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_hub_without_roots_has_no_orchestrator() {
+    let (StartHub { hub, tools, .. }, _) =
+        start_hub_from(false, Duration::from_millis(200), |start, dir| {
+            orchestrator_config(start, dir);
+            start.roots.clear();
+        })
+        .await;
+    let (_, mut connection) = pair_device(&hub, "test").await;
+    assert!(!connection.hub.features.iter().any(|f| f == "orchestrator"));
+    send(&mut connection.ws, &orchestrator_msg("o1")).await;
+    let failed = failed_start(&mut connection.ws, "o1").await;
+    assert_eq!(failed.reason.as_deref(), Some("off"));
+    assert!(typed(&tools).is_empty());
+    hub.handle.stop().await;
+
+    let (StartHub { hub, .. }, _) = orchestrator_hub(Duration::from_millis(200)).await;
+    let (_, connection) = pair_device(&hub, "test").await;
+    assert!(connection.hub.features.iter().any(|f| f == "orchestrator"));
+    hub.handle.stop().await;
 }
 
 /// The next message that `pick` takes, skipping others.

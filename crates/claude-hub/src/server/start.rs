@@ -6,9 +6,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::backend::{Launch, Launched, Progress, claude};
-use super::held;
-use crate::protocol::{FolderCreated, FolderListing, StartInfo, StartOptions, StartStatus};
+use super::backend::{Backend, Launch, Launched, Progress, claude};
+use super::config::ensure_private_dir;
+use super::{held, locks};
+use crate::protocol::{
+    FolderCreated, FolderListing, SessionRole, StartInfo, StartOptions, StartStatus,
+};
+use crate::state::within;
 
 use super::{Shared, folders, now_ms};
 
@@ -25,6 +29,10 @@ pub const DEFAULT_SESSION_MODELS: [&str; 6] = [
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
 ];
+/// The orchestrator's agent type.
+const ORCHESTRATOR: &str = "orchestrator";
+/// The reason of a start refused because the orchestrator runs already.
+const RUNNING: &str = "running";
 /// Starts kept for answering a repeated id.
 const KEPT: usize = 64;
 
@@ -44,14 +52,17 @@ pub struct StartConfig {
     pub tmux: String,
     pub claude: String,
     pub claude_args: Vec<String>,
+    /// Where Claude Code keeps a file per running session, which shows an orchestrator that runs
+    /// but isn't on the board.
+    pub sessions_dir: Option<PathBuf>,
     /// The user's agents (`$CLAUDE_CONFIG_DIR/agents` or `~/.claude/agents`).
     pub user_agents: Option<PathBuf>,
     pub hello_timeout: Duration,
     /// Make the tmux session through `systemd-run --user --scope`, so a tmux server it starts
     /// isn't in the hub's unit (see [`under_systemd`]).
     pub server_scope: bool,
-    /// Answer claude's trust dialog in the sessions the hub starts (decision 14). They are all
-    /// under a root, which the user chose to start sessions in.
+    /// Answer claude's trust dialog in the sessions the hub starts (decision 14): under a root,
+    /// which the user chose to start sessions in, or in `orchestrator_dir`.
     pub auto_trust: bool,
 }
 
@@ -73,6 +84,7 @@ impl Default for StartConfig {
             tmux: "tmux".to_string(),
             claude: "claude".to_string(),
             claude_args: Vec::new(),
+            sessions_dir: None,
             user_agents: None,
             hello_timeout: DEFAULT_HELLO_TIMEOUT,
             server_scope: false,
@@ -192,8 +204,11 @@ impl Starts {
         now: u64,
     ) -> Option<StartInfo> {
         // A resumed session's id is also in its earlier starts: the newest unfinished one.
+        // One refused as `running` names a session it didn't start.
         let start = self.list.iter_mut().rev().find(|s| {
-            s.session_id.as_deref() == Some(session_id) && s.status != StartStatus::Ready
+            s.session_id.as_deref() == Some(session_id)
+                && s.status != StartStatus::Ready
+                && s.reason.as_deref() != Some(RUNNING)
         })?;
         start.status = StartStatus::Ready;
         start.reason = None;
@@ -231,28 +246,23 @@ pub(super) struct Request {
     pub agent: Option<String>,
     pub resume: Option<String>,
     pub backend: Option<String>,
+    /// `ClientMsg::StartOrchestrator`, which names no folder.
+    pub orchestrator: bool,
 }
 
-/// `ClientMsg::StartOrchestrator`: the hub can't start it yet.
-pub(super) fn request_orchestrator(start_id: String, device_name: &str) -> StartInfo {
-    let now = now_ms();
-    StartInfo {
-        backend: None,
-        start_id,
-        root: String::new(),
-        path: String::new(),
-        model: None,
-        agent: Some("orchestrator".to_string()),
-        resume: None,
-        status: StartStatus::Failed,
-        session_id: None,
-        tmux_pane: None,
-        reason: Some("off".to_string()),
-        output: None,
-        trusted: false,
-        by: Some(device_name.to_string()),
-        sent_ms: now,
-        updated_ms: now,
+impl Request {
+    pub(super) fn orchestrator(cfg: &StartConfig, start_id: String) -> Request {
+        let dir = cfg.orchestrator_dir.as_deref();
+        Request {
+            start_id,
+            root: dir.map_or_else(String::new, |d| d.display().to_string()),
+            path: String::new(),
+            model: None,
+            agent: Some(ORCHESTRATOR.to_string()),
+            resume: None,
+            backend: None,
+            orchestrator: true,
+        }
     }
 }
 
@@ -260,6 +270,7 @@ pub(super) fn request_orchestrator(start_id: String, device_name: &str) -> Start
 /// checked and run in the background, its changes going to every client.
 pub(super) fn request(sh: &Arc<Shared>, asked: Request, device_name: &str) -> Option<StartInfo> {
     let now = now_ms();
+    let orchestrator = asked.orchestrator;
     let start_id = asked.start_id;
     let mut start = StartInfo {
         backend: asked.backend.filter(|b| b != claude::ID),
@@ -293,7 +304,13 @@ pub(super) fn request(sh: &Arc<Shared>, asked: Request, device_name: &str) -> Op
     }
     sh.publish_start(start.clone());
     let sh = sh.clone();
-    tokio::spawn(async move { run(sh, start).await });
+    tokio::spawn(async move {
+        if orchestrator {
+            run_orchestrator(sh, start).await;
+        } else {
+            run(sh, start).await;
+        }
+    });
     None
 }
 
@@ -330,27 +347,140 @@ async fn run(sh: Arc<Shared>, start: StartInfo) {
     let Some(backend) = sh.backend(asked).cloned() else {
         return fail(&sh, &id, "unknown_backend", None);
     };
-    let resumed = start.resume.is_some();
     let launch = Launch {
-        start_id: id.clone(),
-        folder: folder.clone(),
+        start_id: id,
+        folder,
         root,
         model: start.model,
         agent: start.agent,
+        agent_model: false,
         resume: start.resume,
         live,
     };
-    let progress = StartProgress {
-        sh: &sh,
-        start_id: &id,
+    launch_with(&sh, backend, launch).await;
+}
+
+/// Holds `Shared::orchestrating` until the launch has ended, so of two requests the second sees
+/// what became of the first.
+async fn run_orchestrator(sh: Arc<Shared>, start: StartInfo) {
+    let id = start.start_id;
+    let Some(dir) = sh
+        .start
+        .orchestrator_dir
+        .clone()
+        .filter(|_| !sh.start.roots.is_empty())
+    else {
+        return fail(&sh, &id, "off", None);
     };
+    let _one = sh.orchestrating.lock().await;
+    if let Some(session_id) = running_orchestrator(&sh, &dir).await {
+        return fail_running(&sh, &id, session_id);
+    }
+    let made = tokio::task::spawn_blocking(move || orchestrator_folder(&dir))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+    let folder = match made {
+        Ok(folder) => folder,
+        Err(e) => return fail(&sh, &id, "launch_failed", Some(e)),
+    };
+    let Some(backend) = sh.backend(claude::ID).cloned() else {
+        return fail(&sh, &id, "unknown_backend", None);
+    };
+    let launch = Launch {
+        start_id: id,
+        folder: folder.clone(),
+        root: folder,
+        model: None,
+        agent: start.agent,
+        agent_model: true,
+        resume: None,
+        live: false,
+    };
+    launch_with(&sh, backend, launch).await;
+}
+
+async fn launch_with(sh: &Arc<Shared>, backend: Arc<dyn Backend>, launch: Launch) {
+    let id = launch.start_id.clone();
+    let folder = launch.folder.clone();
+    let resumed = launch.resume.is_some();
+    let progress = StartProgress { sh, start_id: &id };
     match backend.launch(launch, &progress).await {
         Ok(Launched::Announced) => {}
         Ok(Launched::Held(session)) => {
             progress.session(&session.session_id);
-            held::start(&sh, backend, *session, held::Place { folder, resumed });
+            held::start(sh, backend, *session, held::Place { folder, resumed });
         }
-        Err(e) => fail(&sh, &id, e.reason, e.output),
+        Err(e) => fail(sh, &id, e.reason, e.output),
+    }
+}
+
+/// The orchestrator's session that runs now: the one on the board, else one a live process has
+/// (a hub just restarted, a lost connection, a hello that came too late).
+async fn running_orchestrator(sh: &Shared, dir: &Path) -> Option<String> {
+    let on_board = {
+        let state = sh.state();
+        state
+            .live_sessions()
+            .map(|(id, _)| id)
+            .find(|id| {
+                state
+                    .session_info(id)
+                    .is_some_and(|i| i.connected && i.role == Some(SessionRole::Orchestrator))
+            })
+            .map(str::to_string)
+    };
+    if on_board.is_some() {
+        return on_board;
+    }
+    let sessions = sh.start.sessions_dir.clone()?;
+    let dir = dir.to_path_buf();
+    let found = tokio::task::spawn_blocking(move || orchestrator_processes(&sessions, &dir))
+        .await
+        .unwrap_or_default();
+    let state = sh.state();
+    found
+        .into_iter()
+        .find(|id| !state.session_info(id).is_some_and(|i| i.ended.is_some()))
+}
+
+/// The sessions of the live `claude --agent orchestrator` processes in `dir`; reads the disk.
+fn orchestrator_processes(sessions_dir: &Path, dir: &Path) -> Vec<String> {
+    locks::running_sessions(sessions_dir)
+        .into_iter()
+        .filter(|(pid, _)| {
+            std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| runs_orchestrator(&c))
+                && std::fs::read_link(format!("/proc/{pid}/cwd")).is_ok_and(|cwd| within(&cwd, dir))
+        })
+        .map(|(_, session)| session)
+        .collect()
+}
+
+/// Whether a `/proc/<pid>/cmdline` names the orchestrator agent.
+fn runs_orchestrator(cmdline: &[u8]) -> bool {
+    let args: Vec<&[u8]> = cmdline.split(|b| *b == 0).collect();
+    args.contains(&b"--agent=orchestrator".as_slice())
+        || args
+            .windows(2)
+            .any(|w| w[0] == b"--agent" && w[1] == ORCHESTRATOR.as_bytes())
+}
+
+/// The canonical directory, made private when it is missing; an existing one keeps its mode.
+fn orchestrator_folder(dir: &Path) -> Result<PathBuf, String> {
+    if !dir.is_dir() {
+        ensure_private_dir(dir).map_err(|e| format!("{e:#}"))?;
+    }
+    dir.canonicalize()
+        .map_err(|e| format!("can't resolve {}: {e}", dir.display()))
+}
+
+fn fail_running(sh: &Shared, start_id: &str, session_id: String) {
+    let changed = sh.starts().update(start_id, now_ms(), |s| {
+        s.status = StartStatus::Failed;
+        s.reason = Some(RUNNING.to_string());
+        s.session_id = Some(session_id);
+    });
+    if let Some(s) = changed {
+        sh.publish_start(s);
     }
 }
 
@@ -472,6 +602,23 @@ mod tests {
         assert!(starts.get("0").is_none());
         assert!(starts.get("3").is_some());
         assert!(starts.get(&(KEPT + 2).to_string()).is_some());
+    }
+
+    #[test]
+    fn the_orchestrator_agent_is_matched_as_whole_arguments() {
+        let runs = |args: &[&str]| runs_orchestrator(args.join("\0").as_bytes());
+        assert!(runs(&[
+            "claude",
+            "--agent",
+            "orchestrator",
+            "--verbose",
+            ""
+        ]));
+        assert!(runs(&["claude", "--agent=orchestrator", ""]));
+        assert!(!runs(&["claude", "--agent", "orchestrator-2", ""]));
+        assert!(!runs(&["claude", "--agent=orchestrator-2", ""]));
+        assert!(!runs(&["claude", "orchestrator", "--agent", ""]));
+        assert!(!runs(&["sh", "-c", "claude --agent orchestrator", ""]));
     }
 
     #[test]

@@ -153,6 +153,7 @@ impl Claude {
         let model = match &launch.model {
             Some(m) if !cfg.models.contains(m) => return Err("unknown_model"),
             Some(m) => Some(m.clone()),
+            None if launch.agent_model => None,
             None => cfg.default_model.clone(),
         };
         if let Some(agent) = &launch.agent {

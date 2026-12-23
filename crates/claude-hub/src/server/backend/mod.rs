@@ -61,6 +61,8 @@ pub struct Launch {
     pub root: PathBuf,
     pub model: Option<String>,
     pub agent: Option<String>,
+    /// Give no model, the hub's default either, so the agent's own holds.
+    pub agent_model: bool,
     pub resume: Option<String>,
     /// The session to resume is on the board.
     pub live: bool,
