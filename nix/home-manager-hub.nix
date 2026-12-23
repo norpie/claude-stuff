@@ -16,6 +16,7 @@ let
       addresses
       roots
       models
+      peers
       ;
     orchestrator_dir = cfg.orchestratorDir;
     default_model = cfg.defaultModel;
@@ -86,6 +87,17 @@ in
       description = ''
         The folder the machine's orchestrator session runs in: absolute or `~/`; made when
         missing. It needs `roots` to be set. Null: `~/.claude/orchestrator`.
+      '';
+    };
+
+    peers = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "jupiter" ];
+      description = ''
+        The machine names of the other hubs this one may dial, so that the two machines'
+        orchestrators can message each other. Each is paired once with `claude-hub peer add`, with
+        what `claude-hub pair --peer` printed there. Only the dialling machine lists the other.
       '';
     };
 

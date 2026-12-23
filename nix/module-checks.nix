@@ -59,6 +59,7 @@ let
       ];
       roots = [ "~/repos" ];
       orchestratorDir = "~/notes/orchestrator";
+      peers = [ "mars" ];
       models = [
         "opus"
         "haiku"
@@ -113,6 +114,7 @@ let
     ];
     roots = [ "~/repos" ];
     orchestrator_dir = "~/notes/orchestrator";
+    peers = [ "mars" ];
     models = [
       "opus"
       "haiku"
