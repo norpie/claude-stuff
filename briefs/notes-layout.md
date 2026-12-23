@@ -8,7 +8,7 @@ workers are in the hub there. Nothing outside this worktree: no `~/repos/notes`,
 
 ## Where it stands
 
-The layout (item 1) is written below, for the user's look (05:06). Steps and code follow.
+The layout (item 1) is written below, for the user's look, and reported to the lead (05:03). The build follows the Steps.
 
 ## What has to exist
 
@@ -134,5 +134,86 @@ first, as `workflow-notes` and the new `workflow-projects` come with the nix pac
    settings alone; the alternative is `~/repos/notes` in `additionalDirectories`.
 
 ## Steps
+
+Common to steps 1-3: the notes root is `${WORKFLOW_NOTES_DIR:-$HOME/repos/notes}`, the repos root
+`${WORKFLOW_REPOS_DIR:-$HOME/repos}`. A repo's **main checkout** is the parent of `git rev-parse
+--path-format=absolute --git-common-dir` when that ends in `/.git`, else `--show-toplevel`. It has **moved** when it
+lies under the repos root (compare real paths) and `<notes root>/<its path under the repos root>/STATUS.md` is a file.
+It is **unmoved** when not moved, and its main checkout has a `STATUS.md` and an `AGENTS.md` naming `workflow/RULES.md`.
+Scripts follow the style of their neighbours (`projects.sh`, `projects-test.sh`): `set -euo pipefail`, `--help`, messages
+as `workflow-notes: ...` on stderr, usage errors exit 2, sparse comments, shellcheck clean (the nix build runs it).
+
+1. **`workflow-notes`**. Files: `workflow/tools/notes.sh`, `workflow/tools/notes-test.sh` (new), `nix/claude-workflow.nix`,
+   `nix/home-manager-workflow.nix` (its description lists the commands).
+   - `workflow-notes dir [<path>]` (default: the current directory) prints the notes folder of the repo holding
+     `<path>`: moved, the folder in the notes repo; unmoved, the main checkout; otherwise nothing on stdout, a message
+     and exit 1. For a path inside the notes root, it is the nearest folder upwards, below the root, with a `STATUS.md`.
+   - `workflow-notes commit -m <message> <path>...` commits exactly those files in the notes repo. Relative paths are
+     taken from the project's folder (`dir`); absolute ones may be anywhere in the notes root. Refused with exit 2 and
+     nothing staged: no message, no paths, an unmoved repo (say its notes are committed with `git commit` on the branch),
+     a path outside the notes root (`..` included), a directory, a path that neither exists nor is tracked, a path git
+     ignores (say that `files/` and images stay outside git). A deleted tracked file is a valid path. Under an exclusive
+     `flock` on `<notes root>/.git/workflow-notes.lock` (wait 30 seconds, then exit 1 with a message) it runs `git add -A
+     -- <paths>` and `git commit -q -m <message> -- <paths>`, with paths taken literally (`GIT_LITERAL_PATHSPECS=1`).
+     Nothing changed in the paths: a message and exit 1. Prints `<short sha> <message>` on success. Files staged by
+     someone else stay staged and out of the commit.
+   - `workflow-notes init [<path>]` starts the notes folder of a repo that has none. Refused with exit 2: outside the repos
+     root, already moved, or the main checkout has a `STATUS.md` or `plans/` (say the migration moves those). Makes the
+     notes repo if absent (`git init -b main`, a `.gitignore` with `files/` and `*.png *.jpg *.jpeg *.gif *.webp *.bmp
+     *.mp4 *.webm`, one per line, committed). Writes `STATUS.md` (the headings of `workflow/STATUS.md` with the time from
+     `date`, no comment and no entries), `plans/PLAN.md` (the introduction of `workflow/plans/PLAN.md`, no milestones) and
+     `briefs/done/.gitkeep`, then commits them as `docs(<basename>): start the notes`, through the same lock. When git
+     doesn't ignore `.claude/worktrees/x` in the main checkout, appends `/.claude/worktrees/` to `info/exclude` in its
+     common git directory. Prints the folder.
+   - `workflow-notes hook` reads a `SessionStart` or `SubagentStart` hook's JSON on stdin (`cwd`, `hook_event_name`) and, for a
+     moved repo only, prints `{hookSpecificOutput: {hookEventName, additionalContext}}` with the text below. Anything else,
+     bad input and every error included: no output, exit 0. Text, with `<dir>` the full folder and `<name>` its basename:
+     `This project's notes are in <dir>, outside the code repo. STATUS.md, plans/, briefs/ and LEAD.md in the rules, the agent
+     definitions, briefs and messages mean the ones there. Write them by full path, and commit each change with
+     workflow-notes commit -m "docs(<name>): ..." <paths relative to that folder>. Images, recordings and dumps go in its
+     files/<brief>/, which git ignores.` Then, each only when it holds: ` It has a LEAD.md, which the lead reads after the
+     shared one.`; ` Read its PRIVATE.md before starting: details that must not go into the code repo.`; ` The code repo has no
+     AGENTS.md: take its commands from the build files and your brief; the lead writes one before starting a worker.`
+     (`AGENTS.md` or `CLAUDE.md` in the main checkout counts as having one.)
+   - It has to run both as the nix package and as `bash ~/.claude/workflow/tools/notes.sh`.
+   - Test, in temporary roots only and with a git identity of its own: each point above; `dir` from a subfolder, a worktree
+     of the code repo and a symlink to it; two repos of the same basename at different paths; 20 `commit` runs started at
+     once on different files, giving 20 commits of one file each. Added to `postBuild` beside the others.
+   - Check: `workflow-lock --build nix build --no-link -L .#claude-workflow`.
+2. **The readers**. Files: `workflow/tools/projects.sh`, `projects-test.sh`, `checkin.sh`, `checkin-test.sh`,
+   `nix/claude-workflow.nix`.
+   - `workflow-projects` also lists moved repos: each `STATUS.md` in the notes root whose path has a `.git` under the repos
+     root, same depth limit, status time from the notes one. A repo found both ways is listed once, as moved. No other
+     output changes, and nothing changes when the notes root doesn't exist. `--help` says so.
+   - `workflow-checkin`: in a moved repo (`workflow-notes dir` gives something other than the main checkout; the package gets
+     `workflow-notes` as it does `workflow-slots`; silent without it), one line for files in the project's folder that git
+     sees as changed, new or deleted and that weren't written in the last 30 minutes (a deleted one counts at once):
+     `notes: uncommitted in <folder>: <up to 5 files>[ and N more]; commit them with workflow-notes commit`. Update the header
+     comment.
+   - Check: the same nix build, with new cases in both tests for a moved repo; the existing cases unchanged.
+3. **The hooks and the install check**. Files: `claude-config/settings.json`, `claude-config/hooks/after-compact.sh`,
+   `claude-config/skills/install-workflow/check.py`.
+   - `settings.json`: `bash "$HOME"/.claude/workflow/tools/notes.sh hook` on `SessionStart` (an entry with no matcher, beside
+     the `compact` one) and on `SubagentStart`. By path, not by command name, since this file is live before the user's
+     next deploy.
+   - `after-compact.sh`: also speaks in a moved repo, found with `notes.sh dir` by the same path.
+   - `check.py`: for a moved repo, look for `STATUS.md`, `plans/PLAN.md` and `briefs/done` in the notes folder, expect no import
+     line, no `plans/TEMPLATE.md` or `briefs/TEMPLATE.md`, no import approval, and report `convert` for any of `STATUS.md`,
+     `plans`, `briefs`, `LEAD.md` still in the code repo; an unmoved repo is checked as before. Drop the two `BASH_*` entries
+     from `ENV` (the settings no longer set them). Report `user` when the global `CLAUDE.md` lacks the import. Update the
+     docstring.
+   - Check: `python3 -I check.py` on a moved and an unmoved scratch repo under `/tmp` with a `HOME` of its own; `after-compact.sh`
+     fed JSON for both and for a plain repo; `jq . settings.json`.
+4. **The text**. Files: `claude-config/CLAUDE.md`, `workflow/*.md`, `workflow/plans/`, `workflow/briefs/`,
+   `claude-config/agents/`, `claude-config/skills/*/SKILL.md`. The import, where notes are, who commits them and how, what
+   applies in a plain repo, the template without its import. Check: `RULES.md` within 180 lines, `LEAD.md` within 200; every
+   mention of a notes path read again for both kinds of repo.
+5. **Live**, no repo files but this brief: Claude Code with a `HOME` and `CLAUDE_CONFIG_DIR` of its own under `/tmp` and a
+   local stub of the Messages API that records each request (the rig of `briefs/done/session-running.md`). A session start and
+   a subagent start in a moved, an unmoved and a plain repo: `RULES.md` is in each request exactly once, the hook's text only
+   in the moved repo's. `workflow-land`, `workflow-checkin` and `workflow-projects` in the moved and unmoved one.
+
+Who builds: 1-3 a `coder`, as they are code to a spec. 4 stays with me, since the wording of rules is the design, and runs
+beside 1-3 as it shares no files with them. 5 stays with me as it is runs.
 
 ## Findings
