@@ -135,7 +135,7 @@ git_common() { # <directory>
 
 check_session() {
     local json ours theirs cwd who real found=''
-    if ! json=$(claude agents --json 9>&-) ||
+    if ! json=$(timeout 30 claude agents --json 9>&-) ||
         ! jq -e 'type == "array" and all(.[]; type == "object" and (.cwd | type) == "string" and .cwd != "")' \
             <<<"$json" >/dev/null 2>&1; then
         refuse "session: claude agents --json gave no session list"
@@ -212,7 +212,7 @@ open_window() { # <window name>; prints the pane's id
 
 listed() { # <session id>
     local json
-    json=$(claude agents --json 2>/dev/null) || return 1
+    json=$(timeout 30 claude agents --json 2>/dev/null) || return 1
     jq -e --arg id "$1" 'any(.[]; .sessionId == $id)' <<<"$json" >/dev/null 2>&1
 }
 
