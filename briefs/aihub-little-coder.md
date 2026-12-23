@@ -14,7 +14,8 @@ The lead, 04:49: stage 2's protocol crate lands with the rest of stage 2, later.
 `protocol`. It is to fit the trait of `worktree-aihub-backend:briefs/aihub-backend.md`, steps 2 and 3; what that needs is under step 2.
 The lead agreed to these changes to that trait and passed them to its worker, so `agent-pi` counts on them: a session's own slash commands are
 merged with the driver's and a listed `/word` is sent as a prompt; `AgentEvent::Replaced { session_id }`; an abort and answers overtake a
-command under way. Whether `interrupt` returns the dropped prompts there is that worker's call; here it does.
+command under way; `interrupt` says `NotBusy` or `Stopped { dropped }`, with the texts as the hub sent them. They are specced in that
+brief's step 3, not built yet.
 
 ## What has to exist
 
@@ -177,10 +178,18 @@ resumed, `steer.jsonl` (its lines 17-20 fall between the two and are in neither)
    - **To fit the hub's trait** (the hub wraps this crate; nothing here implements it):
      - The first events of a start or a resume are `Settings`, `Name` when the session has one, then `SlashCommands`, as `agent-codex` sends
        its `Settings`: the hub's `Held` is filled from them.
-     - The hub gives each command 60 s and carries out one at a time, so it will stop waiting for a `compact` or a `/command` that
-       takes long. Every `Session` call can therefore be dropped midway: what has to follow a reply (the `get_state` after `handled`, the
+     - The hub gives each command but a prompt 60 s, so it will stop waiting for a `compact` that takes long, and it calls `interrupt` and
+       `answer` while a prompt is under way. Calls must work side by side, and each can be dropped midway: what has to follow a reply (the `get_state` after `handled`, the
        sync after `set_model`, the end of the auto-cancelling of dialogs after `abort`) happens in the reader task, not in the caller's future.
        Test it: a prompt answered `handled` after its caller gave up still gives `Replaced`.
+     - `Replaced` starts the session afresh in the hub: before it, each open dialog gets its `RequestClosed`; after it come the new
+       session's `Settings`, `Name` when it has one and `SlashCommands`, then its rows. The turn state starts anew too.
+     - `interrupt() -> Interrupted::{NotBusy, Stopped { dropped: Vec<String> }}`, in place of the struct above; a compaction counts as
+       busy. The `dropped` texts are the ones `prompt` was given, since the hub matches them with its prompts, while `clear_queue` returns
+       what pi queued: a skill or template is expanded in it. So when a prompt is answered `queued`, pair its text with the last text of its list in
+       the `queue_update` that came just before the reply; on `clear_queue`, give the paired text. A returned text without a pair
+       (an extension's own) is left out. The pairs are dropped at `agent_settled`, not at a `queue_update`: `clear_queue` sends an empty one
+       before its reply. Test it with an expanded text and with the same text queued twice.
    - `tests/session.rs`: a fake pi on `tokio::io::duplex`. It plays a recording's events; at each played `message_end` (and
      `compaction_end`) the next entry of the session file is stored after the event is sent, and `get_entries` answers from what is
      stored. Cases: `main.jsonl` with its approvals, the write's `select` among them, one accepted, one declined, giving the rows
