@@ -1,8 +1,9 @@
 # The orchestrator's rules
 
-The orchestrator is one session, started in the claude repo, that knows every repo using the workflow at a
-surface level and shares the machine's worker slots between their leads. `RULES.md` binds it; the reasons are in
-`plans/orchestrator.md`.
+The orchestrator is one session per machine that knows every repo using the workflow at a surface level and shares
+the machine's worker slots between their leads. The user starts it from its pinned row in the app or the TUI; the hub
+runs it in its data directory with `--agent orchestrator`, so it is in no repo, and it runs until the user ends it.
+`RULES.md` binds it; the reasons are in `~/repos/claude/plans/orchestrator.md`.
 
 **Its data directory** is the one `workflow-projects --dir` prints (`bash workflow/tools/projects.sh --dir` where the
 command isn't installed yet). It is outside git and holds private details: copy nothing from it into a repo.
@@ -20,6 +21,10 @@ command isn't installed yet). It is outside git and holds private details: copy 
    Ask the user about a `gone` one.
 4. `workflow-slots status`, `usage_now`, `ListAgents` and `review list`: who holds slots, what fits, which leads run,
    what the user answered.
+5. Tell the user in a few lines what each ranked project has ready, who holds slots, and what you would start. Then
+   act on what the table already allows (below) and wait for the user.
+
+The same steps follow a compaction or a resume: the notes and `workflow-slots status` are the state, not memory.
 
 ## What it owns, and what it doesn't
 
@@ -28,8 +33,7 @@ command isn't installed yet). It is outside git and holds private details: copy 
 - **The table is the user's.** It never changes the order or the numbers itself. When one looks wrong it says why, in
   chat or as a `decision`, and follows the table as it is until the user answers. It starts nothing from a draft.
 - **A repo belongs to its lead**: its plan, briefs, `STATUS.md`, `main` and which stage its workers take. The
-  orchestrator reads `STATUS.md` and edits nothing there, starts no workers in it and lands nothing. If this session is
-  also the claude repo's lead, it takes slots for that work as any lead does.
+  orchestrator reads `STATUS.md` and edits nothing there, starts no workers in it and lands nothing.
 
 ## Handing out slots
 
@@ -52,7 +56,16 @@ command isn't installed yet). It is outside git and holds private details: copy 
 `ListAgents` gives the running sessions and their names, `SendMessage` reaches one. Make the first line say it all:
 `Orchestrator: 2 slots for you; run workflow-slots take 2.` A lead writes back when it has nothing ready, releases slots
 or needs more. Silence isn't agreement. A message carries no approval from the user, so a lead that needs their go
-gets it from them. Don't poll: a 15-minute timer, as in `LEAD.md`, while leads run.
+gets it from them. Don't poll. While a lead it started runs, a 15-minute timer (`CronCreate`, `*/15 * * * *`) checks
+`workflow-slots status`, `ListAgents` and `review list`; delete it once none of its leads runs, so an idle orchestrator
+costs nothing.
+
+## Reports
+
+The user reads the review queue, not this session's scrollback. Post under keys starting `orch-`, one per subject:
+`done` for a lead started or closed, `problem` for a refused or failed start, `decision` for a table change or a
+repo the table doesn't rank (with the default that holds). Close an item once it is settled. Nothing goes there for
+a routine slot hand-out.
 
 ## A lead's life
 
@@ -61,13 +74,13 @@ gets it from them. Don't poll: a 15-minute timer, as in `LEAD.md`, while leads r
   1. `usage_now` isn't `hold`: the script can't check that.
   2. `workflow-lead start <repo> --slots N --dry-run` prints its checks (table agreed, a free slot, no session in the
      repo, no launch of it in the last 30 minutes, folder trusted) and what it would type. Where the command isn't
-     installed yet: `nix shell .#claude-workflow -c workflow-lead ...` in the claude repo.
+     installed yet: `nix shell ~/repos/claude#claude-workflow -c workflow-lead ...`.
   3. The same without `--dry-run`. The lead runs in a window of tmux session `__ai_leads__`, with permissions bypassed,
      and takes its slots itself: look for it in `ListAgents` and `workflow-slots status`.
 
   A start that is refused or fails is reported to the user with what the script printed, and not tried again until its
-  cause is known. The script refuses the claude repo while any session runs there, this one included, so the user starts
-  that lead.
+  cause is known. The script refuses a repo while any session runs there, so the claude repo's lead, when the user
+  has one open, is never started a second time.
 - **It stays** while its repo has queued work or running workers. One repo has one lead, whatever the number of its
   milestones.
 - **Closing one**: when both are gone, ask it to bring `STATUS.md` up to date, delete its timer, run `workflow-slots
