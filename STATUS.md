@@ -1,10 +1,9 @@
-# Status (2026-12-23 06:40)
+# Status (2026-12-23 06:48)
 
 <!-- Finished, Problems and Waiting on you are items in the review queue (RULES.md). -->
 
 ## In progress
 
-- Started 06:24: `midturn` row faults (`briefs/midturn-rows.md`).
 - `polish` app leftovers landed 06:40 (2aee0b1, `briefs/done/polish-leftovers.md`): keyboard focus, Back after a display change, SendMessage rows, the desktop usage window's scroll, the queue files cache; needs your deploy of the app, TUI and desktop app.
 - `heredoc` patches A-C landed 04:15 (3c290b2, `briefs/done/heredoc-patch.md`); B (ccd12c8) is your call; needs your switch.
 - `orchestrator` stages 2-3 landed 04:17 (8e93ba2, `briefs/done/orchestrator-table.md`): the table in `~/.claude/orchestrator/` waits for your look; `workflow-projects` needs the nix rebuild.
@@ -30,7 +29,7 @@
 
 ## Next
 
-- `midturn` landed (31b1de5, mod 0.15.0): hub prompts reach a running turn. Left open: `history.rs` `row_from_line` skips the folded prompt's attachment row, and a typed prompt shows twice in the hub (`briefs/done/midturn-prompts.md`).
+- `midturn` row faults landed 06:48 (9136e89, mod 0.18.0, `briefs/done/midturn-rows.md`): no doubled typed prompts, folded prompts in history; needs the hub and mod deployed. Left open: a resumed session's last 20 rows lack folded prompts (fill in `fill_bare_rows`?).
 - `usage` stage 4: the spread landed 04:00 (8d1db2f, `briefs/usage-spread.md`), needs the daemon rebuilt; the 12 h prior lost; rerun after D ends 12-23 23:00Z.
 - (in `flakes`) `timing-tests` follow-up: `claude-app::hubs a_hub_restart_neither_reposts_nor_cancels_a_standing_review` failed once under load (`plans/parity.md` 16:03), the 300–500 ms login timeout in the other test hubs, and the dropped-login race that may force a client to pair again, and two `claude-tui::git` paging tests that take about a minute and time out at 120 s under load (`briefs/done/timing-tests.md`).
 - `polish` 43 and 44 landed (8a01bd8): 44 caps the hub's login snapshot at 2 MiB of rows; needs your switch (`briefs/done/polish-44.md`).

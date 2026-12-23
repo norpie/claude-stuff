@@ -12,6 +12,8 @@ prompt the host kept out (a turn whose prompt named a skill) ran after the turn 
 Open: a typed mid-turn prompt shows twice in the hub (before this change too); the hub's history pages
 (`row_from_line` in `crates/`) skip attachment lines, so a folded hub prompt's row is missing from pages read
 back from the transcript.
+Both fixed 12-23 06:48 (9136e89, mod 0.18.0, `briefs/done/midturn-rows.md`); a resumed session's last 20 rows
+still lack folded prompts, left open there.
 
 Investigation's summary (12:23):
 Answered; no binary patch needed. `$.prompt.submit({ text, asUser: true, wait: false })` already sends a
