@@ -7,7 +7,8 @@ The lead does `plans/orchestrator.md`, `STATUS.md` and `docs/code.md`.
 
 ## Where it stands
 
-14:20: spec written (Steps below), nothing built yet. A coder builds step 1; the worker does 2 to 4.
+14:24: steps 1 to 3 are done, and the live start worked. What is left is landing, after `worktree-notes-layout`. Results and
+what is open are at the end of Findings.
 
 ## The user's choices (12-23, taken as the defaults)
 
@@ -120,3 +121,26 @@ the worker does them.
   starts the claude repo's lead.
 - `workflow-projects`, `workflow-notes` and `workflow-lead` are not on the system's `PATH` until the user switches; until then
   they run from `nix shell .#claude-workflow`.
+
+### Results (12-23, 14:21)
+
+- Dry runs from the built package: claude refused on the lead's session and nothing else; media and coexist passed all
+  five checks. No state directory was made.
+- Real start in `/tmp/orchestrator-lead/scratch`, on socket `orch-lead`: refused on trust alone before the entry was added,
+  then `started lead-scratch`. The session was in `claude agents --json` with its name and id, had taken the prompt and
+  answered "ready". No `CLAUDE*` variable of the caller reached it. A second start was refused by both the
+  session and the launch record. `/exit` closed the session, the window and the server.
+- Removed after: the repo, its trust key (projects 153, 154, 153), the launch record's directory, the socket. The
+  transcript stays in `~/.claude/projects/-tmp-orchestrator-lead-scratch/`.
+
+### Open
+
+- `land-test.sh` failed once in the coder's first build of the package and passed on the same tree next time: "the last line
+  isn't a verdict matching 'NOT LANDED one (exit 143): stopped.*'", because bash's notice `10072 Killed  sleep "$poll"`
+  came after the verdict. This branch doesn't touch `land.sh` or its test. Not looked into.
+- Two starts at the same moment while `__ai_leads__` doesn't exist can both try to create it. One fails, and its repo waits
+  out the 30 minutes.
+- A tmux server started by the script (when the user has none) keeps the package's tools at the front of its `PATH`.
+- The 30 s wait for the lock isn't tested, nor whether a session still at the trust dialog is listed: an untrusted repo
+  is refused before that.
+- The start on the user's default tmux server is only tested with the fake `claude`, on a default socket of the test's own.
