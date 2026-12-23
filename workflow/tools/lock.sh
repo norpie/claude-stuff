@@ -159,6 +159,14 @@ describe_self() {
         repo=$(basename "${common%/.git}")
         top=$(git rev-parse --show-toplevel 2>/dev/null) || top=''
         [[ -z $top || $top == "${common%/.git}" ]] || repo+=" (worktree $(basename "$top"))"
+        # A run started in the notes repo belongs to the project whose folder (the one with a STATUS.md) holds it.
+        local notes dir
+        notes=$(realpath -m -- "${WORKFLOW_NOTES_DIR:-$HOME/repos/notes}")
+        if [[ ${common%/.git} == "$notes" ]]; then
+            dir=$(realpath -- "$PWD")
+            while [[ $dir == "$notes"/* && ! -e $dir/STATUS.md ]]; do dir=${dir%/*}; done
+            [[ $dir == "$notes"/* ]] && repo="${dir#"$notes"/} (notes)"
+        fi
     else
         repo=$PWD
     fi
