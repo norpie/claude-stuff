@@ -37,5 +37,8 @@ Briefs are committed on code branches today. `~/repos/nix` pins this repo by com
   checkout and in a worktree of it, with `git -C` or `cd ... &&` in one command. Untested: other permission
   modes than bypass, and a repo under the home directory.
 - 2026-12-23 05:00 Stage 2 started (`briefs/notes-layout.md`); its landing waits for the user's look at the layout.
+- 2026-12-23 05:20 Stage 2 built and tested on `worktree-notes-layout`: notes in `~/repos/notes/<the repo's path under ~/repos>/`,
+  the rules imported globally, a session and subagent hook naming the folder, `workflow-notes` to commit there. The landing
+  waits for the user's look; the migration also waits for their deploy, for that command.
 - 2026-12-23 05:27 Stage 2 built on `worktree-notes-layout` (313a658, check passed): `workflow-notes` (dir, commit, init, hook), the global import and start hooks, tools and rules for moved and unmoved repos. Held for the user's look (review item `notes-layout`).
 - 2026-12-23 14:14 The user said land it, with the defaults (plain repos stay plain, no backup, permissions untouched). Two landings failed in the nix check of claude-tui, which fails on `main` alone too (`briefs/tui-start-nix.md`); it lands once that is fixed.

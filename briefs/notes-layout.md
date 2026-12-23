@@ -8,7 +8,10 @@ workers are in the hub there. Nothing outside this worktree: no `~/repos/notes`,
 
 ## Where it stands
 
-The layout (item 1) is written below, for the user's look, and reported to the lead (05:03). The build follows the Steps.
+Built and tested on `worktree-notes-layout`; every step is done. The landing waits for the user's answer on the layout
+(posted to their queue with the three defaults below). After it lands, the migration needs the user's deploy first:
+`workflow-notes` and the new `workflow-projects` and `workflow-checkin` come with the nix package. The rules and hooks are
+live at once, through the links in `~/.claude`.
 
 ## What has to exist
 
@@ -217,3 +220,28 @@ Who builds: 1-3 a `coder`, as they are code to a spec. 4 stays with me, since th
 beside 1-3 as it shares no files with them. 5 stays with me as it is runs.
 
 ## Findings
+
+- **Commits**: `workflow-notes` cb1fb95 and 05a34d8; the readers 1c64331; the hooks b836c0a; `check.py` a4ca164; the text in
+  "load the rules everywhere and keep notes in their own repo".
+- **Live** (step 5; Claude Code 2.1.337 with its own `HOME` and a stub of the Messages API logging each request). Counts are
+  copies per request, the same in the main session and in a `coder` started from it, which ran in a worktree:
+
+  | Repo | `RULES.md` | `AGENTS.md` | hook text |
+  | --- | --- | --- | --- |
+  | moved | 1 | 1 | 1 |
+  | unmoved (its `AGENTS.md` still imports the rules) | 1 | 1 | 0 |
+  | plain | 1 | 1 | 0 |
+
+  Also right for a `reader` in the moved repo. A session in no repo has the rules once (run before the hooks were in the
+  settings). Not run live: a real compaction (`after-compact.sh` was fed JSON only), and any permission mode but bypass.
+- **Tools** (the nix package, same scratch repos): in both, `workflow-land --check` and a landing passed and
+  `workflow-projects` listed the repo. In the moved one, a notes commit after the check didn't make the landing check
+  again, and `workflow-checkin` named a brief left uncommitted for 40 minutes. In the unmoved one, `workflow-notes commit`
+  with a relative path is refused and names `git commit`.
+- **Budgets**: `RULES.md` 180 lines, `LEAD.md` 197. To make room in `RULES.md`, wording was shortened throughout; one bullet
+  went as a separate rule (read-only analysis goes to a `reader` or `explorer`) and is now a clause of "Delegating from a
+  worker".
+- **For the migration**: `.gitignore`'s `files/` matches a folder of that name anywhere in the notes repo, so a code repo
+  whose path has a `files` folder in it couldn't have notes. None does today. `workflow-notes init` makes the notes repo with
+  its `.gitignore` when there is none; it refuses a repo that still holds notes. A repo counts as moved as soon as its
+  `STATUS.md` is in the notes repo, so that file goes last.
