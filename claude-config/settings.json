@@ -54,6 +54,24 @@
             "command": "\"$HOME\"/.claude/hooks/after-compact.sh"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME\"/.claude/workflow/tools/notes.sh hook"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME\"/.claude/workflow/tools/notes.sh hook"
+          }
+        ]
       }
     ],
     "PreToolUse": [
