@@ -201,8 +201,8 @@ html.scanning .screen { display: none; }
 .t-title h1 { font: 500 20px/1.15 var(--serif); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t-sub { color: var(--ink-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t-bar .state { margin-left: 0; }
-.t-model { display: block; max-width: 100%; margin-top: 3px; padding: 2px 9px; overflow: hidden; text-overflow: ellipsis;
-  white-space: nowrap; border: 1px solid var(--rule); border-radius: 8px; background: transparent; color: var(--ink-2); font-size: 12.5px; }
+/* Runs under the buttons beside the title, whose column is too narrow for it on a phone. */
+.t-model { display: block; position: relative; width: max-content; margin-top: 8px; padding: 2px 9px; white-space: nowrap; border: 1px solid var(--rule); border-radius: 8px; background: transparent; color: var(--ink-2); font-size: 12.5px; }
 .t-model:disabled { border-color: transparent; padding-left: 0; cursor: default; }
 .model-panel { position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column; justify-content: flex-end;
   align-items: center; background: rgba(0,0,0,.45); }
