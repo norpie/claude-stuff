@@ -41,10 +41,10 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
    `status`, with holders recorded per repo and session, dead holders dropped, the cap from a settings file
    with the daemon's advice as an optional input. Warn mode first: a lead that skips it isn't blocked.
    `workflow-checkin` prints the slots a lead holds. Brief: `briefs/done/slots.md`.
-2. **The data directory and the table.** The orchestrator's directory (decision 7) with the priority table and
+2. **The data directory and the table** (done, 8e93ba2). The orchestrator's directory (decision 7) with the priority table and
    one note per project, refreshed by a `reader` over each repo's `STATUS.md` (decision 6). Running workers
    come from `workflow-slots status`.
-3. **The orchestrator's rules and agent.** `workflow/ORCHESTRATOR.md` (short) and an agent definition. Run by
+3. **The orchestrator's rules and agent** (done, 8e93ba2). `workflow/ORCHESTRATOR.md` (short) and an agent definition. Run by
    hand for the reset burn: the user and the lead of this repo fix the table and the lead acts as the
    orchestrator with `workflow-slots`.
 4. **The launcher.** Start a lead in a repo through the hub's start-session path, unattended. Unchecked: whether
@@ -67,3 +67,4 @@ the repo with the highest priority, and starts a lead in a repo that has ready w
 - 2026-12-23 03:41 Stages 2 and 3 built on `worktree-orchestrator-table`: the data directory (23 notes, a draft table for
   the user to agree), `workflow-projects` (which notes are out of date), `workflow/ORCHESTRATOR.md` and the agent
   (`briefs/orchestrator-table.md`). Not yet run as a live session.
+- 2026-12-23 04:18 Stages 2 and 3 landed (8e93ba2). Open: `more_agents_fit` is given only on spend; the table waits for the user's agreement (review item `orchestrator-table`).
