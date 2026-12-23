@@ -1,6 +1,6 @@
 # The lead-and-workers workflow's shared commands: `workflow-checkin`, `workflow-watch`, `workflow-lock`, `workflow-land`,
-# `workflow-tmux`, `workflow-bash-hook`, `workflow-hook-stats`, `workflow-slots`, `workflow-projects`
-# and `workflow-notes`.
+# `workflow-tmux`, `workflow-bash-hook`, `workflow-hook-stats`, `workflow-slots`, `workflow-projects`,
+# `workflow-notes` and `workflow-lead`.
 {
   lib,
   stdenv,
@@ -47,6 +47,16 @@ let
     runtimeInputs = inputs;
     text = builtins.readFile ../workflow/tools/slots.sh;
   };
+  workflowProjects = writeShellApplication {
+    name = "workflow-projects";
+    runtimeInputs = inputs;
+    text = builtins.readFile ../workflow/tools/projects.sh;
+  };
+  workflowTmux = writeShellApplication {
+    name = "workflow-tmux";
+    runtimeInputs = inputs;
+    text = builtins.readFile ../workflow/tools/tmux.sh;
+  };
   workflowNotes = writeShellApplication {
     name = "workflow-notes";
     runtimeInputs = inputs;
@@ -75,11 +85,7 @@ symlinkJoin {
     })
     (withTools "workflow-lock" ../workflow/tools/lock.sh)
     (withTools "workflow-land" ../workflow/tools/land.sh)
-    (writeShellApplication {
-      name = "workflow-tmux";
-      runtimeInputs = inputs;
-      text = builtins.readFile ../workflow/tools/tmux.sh;
-    })
+    workflowTmux
     (writeShellApplication {
       name = "workflow-bash-hook";
       runtimeInputs = inputs;
@@ -91,12 +97,18 @@ symlinkJoin {
       text = builtins.readFile ../workflow/tools/hook-stats.sh;
     })
     workflowSlots
-    (writeShellApplication {
-      name = "workflow-projects";
-      runtimeInputs = inputs;
-      text = builtins.readFile ../workflow/tools/projects.sh;
-    })
+    workflowProjects
     workflowNotes
+    # `claude` comes from the caller's PATH.
+    (writeShellApplication {
+      name = "workflow-lead";
+      runtimeInputs = inputs ++ [
+        workflowProjects
+        workflowSlots
+        workflowTmux
+      ];
+      text = builtins.readFile ../workflow/tools/lead.sh;
+    })
   ];
   # `--load` isn't checked here: the sandbox has no systemd.
   postBuild = lib.optionalString stdenv.hostPlatform.isLinux ''
@@ -110,5 +122,6 @@ symlinkJoin {
     ${lib.getExe bash} ${../workflow/tools/slots-test.sh} $out/bin/workflow-slots
     ${lib.getExe bash} ${../workflow/tools/projects-test.sh} $out/bin/workflow-projects
     ${lib.getExe bash} ${../workflow/tools/notes-test.sh} $out/bin/workflow-notes ${../workflow}/tools/notes.sh
+    ${lib.getExe bash} ${../workflow/tools/lead-test.sh} $out/bin/workflow-lead
   '';
 }
