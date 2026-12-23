@@ -248,7 +248,7 @@ function renderBoard() {
       h("button", { class: "primary", onclick: () => { location.hash = "#pair"; } }, "Pair a machine")));
   } else if (!running.length && !starting.length) {
     parts.push(h("div", { class: "empty-board" },
-      h("p", { class: "lead" }, "Nothing running."),
+      h("p", { class: "lead" }, board.orchestrators.some((o) => o.session_id) ? "Nothing else running." : "Nothing running."),
       h("button", { class: "primary", onclick: () => NewSession.push("#new") }, "Start a session")));
   } else {
     if (starting.length) parts.push(h("div", { class: "sessions" }, starting.map(startCard)));
