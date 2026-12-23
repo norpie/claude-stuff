@@ -123,6 +123,7 @@ entry() { # <entry as JSON, without its timestamp> [date]
     jq -c --arg at "$(date -u -d "${2-now}" +%FT%T.123Z)" '. + {timestamp: $at}' <<<"$1" >>"$transcript"
 }
 says_text() { entry '{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}'; }
+prompt_snapshot() { entry '{"type":"attachment","attachment":{"type":"prompt_snapshot"}}'; }
 calls_tool() { entry '{"type":"assistant","message":{"stop_reason":"tool_use","content":[]}}'; }
 tool_result() { entry "{\"type\":\"user\",\"message\":{\"content\":[]},\"toolUseResult\":$1}" "${2-now}"; }
 notice() { # <task> <what it says>
@@ -269,6 +270,29 @@ entry '{"type":"user","message":{"content":[{"type":"tool_result","content":"The
 refused 4 'agent x1 is still working' one
 entry '{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}'
 agent_ended "an agent stopped by the lead has ended"
+
+new_agent
+says_text
+prompt_snapshot
+agent_ended "an agent has ended when a prompt snapshot follows its last message"
+
+new_agent
+says_text
+prompt_snapshot
+entry '{"type":"user","message":{"content":"one more thing"}}'
+refused 4 'agent x1 is still working' one
+prompt_snapshot
+refused 4 'agent x1 is still working' one
+says_text
+entry '{"type":"attachment","attachment":{"type":"queued_command","prompt":"one more thing"}}'
+prompt_snapshot
+refused 4 'agent x1 is still working' one
+says_text
+echo '{"type":"assistant","message":{"stop_reason":"end_tu' >>"$transcript"
+prompt_snapshot
+refused 4 'agent x1 is still working' one
+says_text
+agent_ended "a prompt snapshot hides neither a new prompt nor a damaged line"
 
 new_agent
 tool_result '{"backgroundTaskId":"b1"}'

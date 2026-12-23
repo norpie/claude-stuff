@@ -37,6 +37,7 @@ entry() { # <entry as JSON, without its timestamp> [date]
     jq -c --arg at "$(date -u -d "${2-now}" +%FT%T.123Z)" '. + {timestamp: $at}' <<<"$1" >>"$transcript"
 }
 says_text() { entry '{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}'; }
+prompt_snapshot() { entry '{"type":"attachment","attachment":{"type":"prompt_snapshot"}}'; }
 calls_tool() { entry '{"type":"assistant","message":{"stop_reason":"tool_use","content":[]}}'; }
 tool_result() { entry "{\"type\":\"user\",\"message\":{\"content\":[]},\"toolUseResult\":$1}" "${2-now}"; }
 new_agent() { # <id> <minutes since its last write>
@@ -105,6 +106,22 @@ aged stuck 30
 reports stuck 'working, no transcript write for 30 min' "an agent working with no write for 20 minutes is reported"
 aged stuck 5
 silent stuck "an agent working with a recent write isn't"
+
+new_agent snapshot
+says_text
+prompt_snapshot
+aged snapshot 30
+silent snapshot "an agent has ended when a prompt snapshot follows its last message"
+entry '{"type":"user","message":{"content":"one more thing"}}'
+prompt_snapshot
+aged snapshot 30
+reports snapshot 'working, no transcript write for 30 min' "a prompt snapshot doesn't hide a new prompt"
+says_text
+entry '{"type":"attachment","attachment":{"type":"queued_command","prompt":"one more thing"}}'
+prompt_snapshot
+aged snapshot 30
+reports snapshot 'working, no transcript write for 30 min' "a prompt snapshot doesn't hide a queued prompt"
+rm "$projects/agent-snapshot.jsonl"
 
 new_agent killed
 calls_tool

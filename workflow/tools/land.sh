@@ -246,7 +246,8 @@ find_worktree() { # <branch>; sets worktree, lock_reason and locked
 # Says what an agent is doing, or returns 1 when its transcript shows that it has ended. The tasks it started and
 # stopped are read from the fields Claude Code records, since a transcript can quote another one's text. A task
 # stopped with TaskStop and a Monitor that reached its timeout get no notification with a final status. An agent
-# the lead stopped ends on the harness's "[Request interrupted by user...]" row instead of an end_turn.
+# the lead stopped ends on the harness's "[Request interrupted by user...]" row instead of an end_turn. Claude Code can
+# write a prompt_snapshot after the last message; any other row there counts as work.
 agent_busy() { # <agent id>
     local transcript state
     transcript=$(find "$HOME/.claude/projects" -path "*/subagents/agent-$1.jsonl" -printf '%T@ %p\n' 2>/dev/null |
@@ -259,7 +260,8 @@ agent_busy() { # <agent id>
     # (an api-request-blob) or the raw text of the damaged line still shows the task ended. A damaged line can run on
     # into the next entry, so only its text before any tool call or result counts.
     state=$(jq -nRr '
-        [inputs] | (.[-1] | fromjson? // null) as $last
+        [inputs] | (first(reverse[] | (fromjson? | objects) // null
+                | select(.type != "attachment" or .attachment.type != "prompt_snapshot")) // null) as $last
         | map(fromjson?) as $entries | map(select([fromjson?] == [])) as $damaged
         | [$entries[] | select(.type == "user") | (.timestamp // "") as $at | .toolUseResult | objects
             | .backgroundTaskId, (select(.isAsync == true) | .agentId),

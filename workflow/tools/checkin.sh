@@ -103,7 +103,10 @@ while IFS= read -r log; do
                 | scan("<task-notification>(?:\\s|\\\\n)*<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)"))
             | .[0]] as $ended
         | $started - $stopped - $ended | unique | join(" ")' "$log" 2>/dev/null || true)
-    if tail -n 1 "$log" | jq -e 'select(.type == "assistant" and .message.stop_reason == "end_turn")' >/dev/null 2>&1; then
+    # As in `agent_busy`, a prompt_snapshot after the last message is passed over.
+    if jq -nRe '[inputs] | first(reverse[] | (fromjson? | objects) // null
+            | select(.type != "attachment" or .attachment.type != "prompt_snapshot"))
+        | .type == "assistant" and .message.stop_reason == "end_turn"' "$log" >/dev/null 2>&1; then
         if [[ -n $pending ]]; then
             agents_busy=1
             ((idle < 45)) || say "agent: $what has waited on its own background work ($pending) for ${idle} min"
