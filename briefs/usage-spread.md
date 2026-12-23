@@ -6,8 +6,14 @@ predictor in `src/predict*` and its tests, `examples/`), `briefs/usage-spread.md
 
 ## Where it stands
 
-03:40, 12-23: the prior is measured (not a win, default stays) and the spread's form is chosen from the recorded
-points (Findings). Building it is Steps 1 and 2; the last check is step 3.
+Done, 03:55 on 12-23 (steps 1 to 3; Findings has the numbers).
+
+- The 12 h prior doesn't win on C and D, so the default stays at 24 h.
+- The spread is now 31 points times the square root of the share of the window left. At reset it covers 68% / 96%
+  within 1 / 2 spreads over A, B and C, against 52% / 80% before. It was fitted on those windows; the test on data no
+  fit has seen is D at its reset.
+- Stage 4's exit is not met in full: Findings, 4.
+- Open: rerun once D has ended (12-23 23:00Z), with the command at the end. The daemon needs a rebuild and restart.
 
 ## What has to exist
 
@@ -98,3 +104,47 @@ Fitted without the window it is scored on, within 1 / 2:
 | A | 13.8 | 93 / 99 | 92 / 100 |
 | B | 9.7 | 41 / 92 | 48 / 71 |
 | C | 11.5 | 43 / 98 | 89 / 99 |
+
+**3. The spread, after** (`038e5cd`, `de2e040`; the error rows are identical to before, as only the spread changed).
+Default parameters, within 1 / 2 spreads:
+
+| limit, window | at reset, before | at reset | +6 h | +24 h |
+|---|---|---|---|---|
+| all A | 61 / 80 | 93 / 100 | 71 / 98 | 71 / 90 |
+| all B | 46 / 57 | 45 / 100 | 97 / 100 | 98 / 100 |
+| all C | 31 / 61 | 43 / 99 | 88 / 100 | 85 / 100 |
+| all D | - | - | 96 / 100 | 98 / 100 |
+| Fable A | 78 / 86 | 84 / 100 | 66 / 81 | 42 / 83 |
+| Fable B | 1 / 99 | 54 / 76 | 99 / 100 | 83 / 100 |
+| Fable C | 97 / 98 | 90 / 100 | 100 / 100 | 100 / 100 |
+| Fable D | - | - | 100 / 100 | 100 / 100 |
+
+The mean at reset is 68 / 96, by construction. Window by window it is uneven: in B and C the all-models outcome was mostly
+between one and two spreads away, with nothing within one spread at 0 to 3 days left in B, because the error there is a
+steady underestimate, which a spread can't fix. D, which no fit saw, was covered 100 / 100 (all) and 99 / 100 (Fable)
+for the forecasts of 12-23 01:00Z made a day or more before: wide enough, and wider than that window needed. It
+is also too wide at +6 h and +24 h in most windows, which only affects the upper crossing's time.
+
+The wider spread shows in what people read: `could reach 100% around ...` in the waybar tooltip and
+`reaches_100_at_upper` in `usage_now` will appear more often. The advice doesn't use the spread. The chart in
+`crates/claude-tui/src/usage_chart.rs` needs no change (read, not run): it keeps its band between the current percent
+and 100, and draws the edges as straight lines.
+
+**4. Stage 4's exit** ("better than linear on the API samples"), MAE predictor / linear:
+
+| | A | B | C | D so far |
+|---|---|---|---|---|
+| all, at reset | 7.7 / 7.7 | 13.2 / 10.1 | 22.4 / 27.7 | 7.0 / 14.5 (at 12-23 01:00Z) |
+| all, +24 h | 10.2 / 21.1 | 4.2 / 9.0 | 5.5 / 7.2 | 5.0 / 6.9 |
+| Fable, at reset | 6.5 / 1.9 | 30.7 / 31.9 | 11.9 / 4.1 | 9.0 / 1.0 (at 12-23 01:00Z) |
+| Fable, +24 h | 14.5 / 14.5 | 7.7 / 14.0 | 3.5 / 0.6 | 2.8 / 0.0 |
+
+Not met in full. All models: met at +6 h and +24 h in all four windows; at reset one tie, one loss, one win, and
+ahead in D so far. Fable: it loses to linear at every horizon in C and D, where Fable was hardly used and the
+forecast keeps expecting it, so the earlier "met at +6 h and +24 h" no longer holds for it.
+
+**Rerun after 12-23 23:00Z**, on a fresh copy made as in `briefs/usage-backtest.md`:
+
+```
+nix develop -c cargo run --release -p claude-usage --example db_backtest -- <copy> --prior 12
+```

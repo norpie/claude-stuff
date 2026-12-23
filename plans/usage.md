@@ -66,7 +66,8 @@ Per limit, from the samples and the token history:
 3. Intensity: how the current window compares with the profile so far, weighted toward recent days, so a
    quiet start followed by heavy use raises the forecast instead of averaging it away.
 4. Project to the reset: expected percent at reset, and the time it crosses 100% if it does, with a spread
-   from the past weeks' residuals. Also a budget: percent per remaining day that lands at 100%.
+   that grows with the square root of the time left (fitted on the recorded windows). Also a
+   budget: percent per remaining day that lands at 100%.
 
 9. **A blocked scoped limit (default, 2026-11-29).** While a scoped limit (Fable) is at 100%, the
    projection of the limits that contain it (`weekly_all`) leaves that model's usage out of the forecast
@@ -112,10 +113,10 @@ Per limit, from the samples and the token history:
    - [x] Limit resets used mid-window (weekly and Fable) handled, and deployed
    - [x] Checked on a real reset (weekly, 2026-11-29 23:52Z: detected, both limits zeroed)
    - [x] A scoped limit without past windows forecasts from the weekly profile (deployed on jupiter)
-   - [ ] The backtest beats the linear pace on the recorded API samples (does at +6 h and +24 h, not at reset;
-     window C, ending 12-16 23:00Z, tests a 12 h prior)
-   - [ ] A spread that covers the outcome as often as it claims (all models in window B: 47% within one spread,
-     59% within two)
+   - [ ] The backtest beats the linear pace on the recorded API samples (all models: at +6 h and +24 h in
+     every window, at reset in one of three; Fable: behind in the last two windows. The 12 h prior didn't win)
+   - [x] A spread that covers the outcome as often as it claims (68% / 96% within 1 / 2 over windows A to C, which it
+     was fitted on; to check on window D after 12-23 23:00Z)
    - [x] The scale fit no longer runs low and calls local usage "elsewhere" (`briefs/done/usage-scale-low.md`)
    - [x] (not needed: window B's forecasts ran low, log 12-10) A forecast a burst doesn't inflate: intensity damped over short bursts, or aware of hours the user is
      away, so one busy evening doesn't read as the week's pace (12-04 01:41 said 107%, 10:51 said 88% with
@@ -343,3 +344,4 @@ Per limit, from the samples and the token history:
 - 2026-12-10 15:40 Stage 9 landed (`a8335d4`..`a857f83`, `briefs/done/usage-advice.md`); 1195 tests pass. An agent-hour costs 0.24% of the week with leads counted (0.35 counted subagents only); `LEAD.md` corrected. Replay of 12-09: `spend` from 12:00 to 22:20, then `normal` to the reset, with the week ending at 99%. Hourly from 11-30, every `hold` fell in the new week's first day (12-03 02:00 to 12-04 02:00) and was a false alarm. Four changes to the rule are with the user; the thresholds stay as given until then.
 - 2026-12-10 15:44 The user took all four changes to the rule (decision 12). Replayed: 12-09 is `spend` from 12:00 to the reset, and of the 25 hourly `hold`s since 11-30 three are left, 12-04 00:00 to 02:00, just past the first 24 hours.
 - 2026-12-21 21:43 Promotion spans (`briefs/usage-promo.md`, branch `worktree-usage-promo`): tokens in the holiday span (12-21 19:00Z to 01-04 00:00Z) count half (`predict/promo.rs`, `Weights::weigh_at`); the profile and intensity measure unweighted demand and each projected hour is converted at its factor. `weekly_all` at 12-21 20:28Z on a database copy: 87.8% at reset against 102.4% without the span; scale 0.0483 against 0.0482. 1480 tests pass.
+- 2026-12-23 03:55 The 12 h prior and the spread (`briefs/usage-spread.md`, `038e5cd`, `de2e040`). On windows C and D the 12 h prior is worse than the default on all models (C at reset 23.8 against 22.4, D so far 8.8 against 7.0) and better on Fable (7.3 against 11.9, 6.1 against 9.0): default unchanged. The spread is now 31 points × √(share of the window left) in place of past windows' relative errors, and covers 68% / 96% within 1 / 2 at reset over A, B and C against 52% / 80% before; fitted without C, it covers C's all models 43% / 98%. D's forecasts so far fall within it 99 to 100% of the time. Exit not met in full: at reset, MAE predictor / linear, C is 22.4 / 27.7 on all models and 11.9 / 4.1 on Fable, and Fable also loses at +6 h and +24 h in C and D, where it was hardly used. Rerun when D has ended (12-23 23:00Z). Needs a daemon rebuild and restart.
