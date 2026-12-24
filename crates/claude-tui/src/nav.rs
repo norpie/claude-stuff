@@ -49,7 +49,7 @@ pub fn focus_wrapped(wrapper: NodeRef) {
 
 /// A condition for an `if` or `match` in a view whose content can hold the focus.
 ///
-/// tuidom (5dfa1ae) can rerun a block that reads a derived although the derived's value stayed the
+/// tuidom (1be553f) can rerun a block that reads a derived although the derived's value stayed the
 /// same, when another thread writes one of its sources during a flush. The block then builds its
 /// content anew and the focus in it is lost. A signal reruns its readers only on a new value.
 pub fn steady<T, F>(compute: F) -> Signal<T>
