@@ -221,17 +221,24 @@ done
 # A hold of the machine or with `--first` whose processes have used no CPU for 10 minutes is flagged; a plain `--need`
 # hold is left alone, since a device can sit idle while a person uses it. The CPU time of the pid's process tree is
 # kept in $XDG_RUNTIME_DIR/workflow-checkin/cpu.<pid>.<start ticks> with the time it was first seen at that value.
+# A tree with a nix client counts the nix daemon's processes too, as builds run under those.
 state=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/workflow-checkin
 checked=()
 for pid in "${!hold_mtime[@]}"; do
     [[ -z ${hold_waits[$pid]-} && ( -n ${hold_machine[$pid]-} || -n ${hold_first[$pid]-} ) ]] && checked+=("$pid")
 done
 if ((${#checked[@]} > 0)); then
-    declare -A cpu_of=() kids=()
+    declare -A cpu_of=() kids=() nix_client=()
+    daemons=()
     for stat_file in /proc/[0-9]*/stat; do
         { stat=$(<"$stat_file"); } 2>/dev/null || continue
         p=${stat_file#/proc/}
         p=${p%/stat}
+        case $stat in
+            *'(nix) '*) nix_client[$p]=1 ;;
+            *'(nix-daemon) '*) daemons+=("$p") ;;
+            *) ;;
+        esac
         stat=${stat##*) }
         # shellcheck disable=SC2086
         set -- $stat
@@ -242,10 +249,14 @@ if ((${#checked[@]} > 0)); then
     for pid in "${checked[@]}"; do
         total=0
         queue=("$pid")
+        declare -A counted=()
         while ((${#queue[@]} > 0)); do
             p=${queue[0]}
             queue=("${queue[@]:1}")
+            [[ -z ${counted[$p]-} ]] || continue
+            counted[$p]=1
             total=$((total + ${cpu_of[$p]-0}))
+            [[ -z ${nix_client[$p]-} ]] || queue+=("${daemons[@]}")
             # shellcheck disable=SC2206
             queue+=(${kids[$p]-})
         done

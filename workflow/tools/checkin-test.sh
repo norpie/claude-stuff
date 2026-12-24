@@ -316,6 +316,28 @@ hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 5 "--first --need=gpu pyt
 echo "$cpu $(($(date +%s) - 660))" >"$sfile"
 hung_report | grep -q "pid $holder holds gpu and .* for 11 min: .*; stop it with kill $holder\$" || fail "an idle --first hold is flagged, got: $(lock_report)"
 ok "an idle --first hold is flagged"
+rm -f "$locks"/*.holder
+mkdir "$tmp/nixes"
+printf '#!%s\nsleep 600 &\necho $! >"$1"\nwait\n' "$BASH" >"$tmp/nixes/nix"
+printf '#!%s\n(until [[ -e $1 ]]; do :; done)\n:\n' "$BASH" >"$tmp/nixes/nix-daemon"
+chmod +x "$tmp"/nixes/*
+"$tmp/nixes/nix-daemon" "$tmp/nixes/stop" &
+"$tmp/nixes/nix" "$tmp/nixes/sleep" &
+client=$!
+until [[ -s $tmp/nixes/sleep ]]; do sleep 0.1; done
+client_ticks=$(sed 's/.*) //' "/proc/$client/stat" | cut -d ' ' -f 20)
+hold "machine.lock.$client.holder" "$client" "$client_ticks" 5 "--build nix build "
+lock_report >/dev/null
+read -r cpu _ <"$state/cpu.$client.$client_ticks"
+echo "$cpu $(($(date +%s) - 660))" >"$state/cpu.$client.$client_ticks"
+sleep 0.5
+[[ -z $(hung_report) ]] || fail "a nix build the daemon works on isn't flagged, got: $(hung_report)"
+touch "$tmp/nixes/stop"
+kill -KILL "$client" "$(<"$tmp/nixes/sleep")"
+rm -f "$locks"/*.holder
+hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 5 "--first --need=gpu python bench.py "
+lock_report >/dev/null
+ok "a nix build isn't flagged while the daemon's processes use CPU"
 touch "$state/cpu.999999.1"
 lock_report >/dev/null
 [[ ! -e $state/cpu.999999.1 && -e $sfile ]] || fail "state of a process that ended is removed"
