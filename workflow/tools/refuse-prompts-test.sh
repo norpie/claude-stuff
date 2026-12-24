@@ -95,7 +95,8 @@ silent 'tool_name not a string' "$(input Bash 'rm x' '.tool_name = 5')"
 if [[ -n $src ]]; then
     mkdir "$tmp/nojq"
     for t in mkdir cat git basename dirname; do ln -s "$(command -v "$t")" "$tmp/nojq/$t"; done
-    out=$(input Bash 'rm x' | PATH=$tmp/nojq "$BASH" "$src") || fail "no jq: exit status $?"
+    # A here-string: the hook exits without reading its input, which would break a pipe's writer.
+    out=$(PATH=$tmp/nojq "$BASH" "$src" <<<"$(input Bash 'rm x')") || fail "no jq: exit status $?"
     [[ -z $out ]] || fail "no jq: printed $out"
     ok "no jq leaves the prompt"
 fi
