@@ -98,7 +98,8 @@
   runs no slash command; `unframed` takes Claude Code's plugin frame off a peer's message in the rows.
   Mod 0.20.0: the repo root and remote in the hello come from where the session started (`$.session.root()`, in
   `detectPlace`), so a shell `cd` doesn't change its project; `start_dir` sends that folder, which the hub checks for the
-  orchestrator's role, and a changed `cwd` sends a new hello at the turn's end (`checkPlace`).
+  orchestrator's role, and a changed `cwd` sends a new hello at the turn's end (`checkPlace`). The orchestrator's folder is
+  in no repo, so the hub (`State::hello`) takes that folder, and not the repo its shell is in, for its project.
   Mod 0.21.0: refuses a main conversation's agent with `isolation: "worktree"` while the shell is in another repo than
   the session's (`vcs.isolate`, `foreignCopy`), where its copy would be made; whatever it can't tell, it lets through.
   Mod 0.22.0: drops the check-in timer's prompt (`CHECKINS`, `prompt.submit`, `idleCheckin`) when
@@ -790,8 +791,10 @@
   PreToolUse hook that warns on or denies commands breaking a workflow rule (modes in `hook-modes.toml`) and logs
   each match; `workflow-hook-stats` (`hook-stats.sh`) counts that log per rule. Its `lead-worktree-cd` rule denies
   by default a `cd` that would leave a main session's shell in a worktree, which Claude Code then takes for the
-  session's own folder. Its `bare-cat` rule denies by default a top-level `cat` with no file and no pipe, redirect
-  or heredoc on its input, which waits for input that never comes; `cdprog` answers both rules in one run.
+  session's own folder. Its `lead-notes-cd` rule denies one into the notes repo (`WORKFLOW_NOTES_DIR`, a working
+  directory of every session), where the session's next agent would get its worktree. Its `bare-cat` rule denies
+  by default a top-level `cat` with no file and no pipe, redirect or heredoc on its input, which waits for input that
+  never comes; `cdprog` answers all three in one run.
   `workflow-refuse-prompts` (`refuse-prompts.sh`, checked by `refuse-prompts-test.sh`) is the PermissionRequest hook
   that denies, under `bypassPermissions` only, a call that would wait at a permission prompt, says how to send it
   again, and logs it to the same file as rule `permission-prompt`.
