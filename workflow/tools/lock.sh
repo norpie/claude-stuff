@@ -16,6 +16,7 @@ Usage: workflow-lock [options] <command> [args]
 
 While builds run or wait, --quiet and --load runs let them go first until 20 minutes after the last such run
 ended; then all that wait run one after another, starting for at most 10 minutes before the builds go again.
+While 4 builds or more run, further ones start one at a time, and only while CPU pressure is low.
 A run is stopped at its limit, 20 minutes for --build and 60 otherwise; a --first run has none unless given one.
 The lock ends with the command, and background processes the command leaves don't keep it.
 Without options the command holds its repo's own lock, kept for repos that still use it.
@@ -155,9 +156,15 @@ if [[ $mode != load ]]; then
     ((limit_seconds == 0)) || limit_seconds=${WORKFLOW_LOCK_LIMIT_SECONDS:-$limit_seconds}
 fi
 
-# The periods can be set for the tests.
+# The periods, the pacing and the pressure file can be set for the tests.
 batch_every=$((${WORKFLOW_LOCK_BATCH_EVERY:-1200} * 100))
 batch_length=$((${WORKFLOW_LOCK_BATCH_SECONDS:-600} * 100))
+pace_free=${WORKFLOW_LOCK_PACE_FREE:-4}
+pace_apart=$((${WORKFLOW_LOCK_PACE_SECONDS:-10} * 100))
+pace_pressure=${WORKFLOW_LOCK_PACE_PRESSURE:-40}
+pace_longest=$((${WORKFLOW_LOCK_PACE_LONGEST:-600} * 100))
+pace_late=$((${WORKFLOW_LOCK_PACE_LATE_SECONDS:-180} * 100))
+pressure_file=${WORKFLOW_LOCK_PRESSURE_FILE:-/proc/pressure/cpu}
 
 describe_self() {
     local repo session common top
@@ -471,12 +478,36 @@ find_joining() {
     done
 }
 
+# The whole percent of the last 10 and 60 s in which some task waited for a CPU, or nothing if that can't be told.
+pressure10='' pressure60=''
+read_pressure() {
+    local line='' percent='([0-9]{1,3})(\.[0-9]+)?'
+    pressure10='' pressure60=''
+    { read -r line <"$pressure_file"; } 2>/dev/null || true
+    [[ $line =~ ^some\ avg10=$percent\ avg60=$percent(\ |$) ]] || return 0
+    pressure10=$((10#${BASH_REMATCH[1]})) pressure60=$((10#${BASH_REMATCH[3]}))
+}
+
+# Whether a build may start beside those that run: freely up to pace_free of them, beyond that only the first in
+# line, apart from the last start and while both pressure figures are low, as the 10 s one alone can fall for a minute
+# on a loaded machine. One held for pace_longest goes despite the pressure.
+paced_since=''
+pace_allows() { # <builds running> <0-based place in line>
+    (($2 >= pace_free - $1)) || return 0
+    read_pressure
+    [[ -n $pressure10 ]] || return 0
+    [[ -n $paced_since ]] || paced_since=$now
+    (($2 == 0)) || return 1
+    ((now - last_build >= pace_apart && pressure10 < pace_pressure && pressure60 < pace_pressure)) ||
+        ((now - paced_since >= pace_longest && now - last_build >= pace_late))
+}
+
 # Whether this run may try for the machine now, and if not, why: `reason` names the case, `detail` ends the message
 # and `place` is this run's, smaller being better. `open` says that a batch is going on.
 open='' reason='' detail='' place=0
 machine_state() {
     local i file fields due='' alone_held='' builds=0 builds_waiting=0 first_alone='' mine='' alone_ahead=0
-    local alone_waiting=0 entry pids=' '
+    local alone_waiting=0 entry pids=' ' build_place=0
     can_go='' next_ticket='' open='' reason='' detail='' place=0
     read_state
     if ((batch_start > 0 && now - batch_start < batch_length)); then open=1; fi
@@ -490,7 +521,10 @@ machine_state() {
     # for such a run; nor does such a copy's build pass a run of this one, so it isn't counted as waiting behind one.
     for ((i = 0; i < ${#live_tickets[@]}; i++)); do
         file=${live_tickets[i]}
-        [[ $file != "$ticket_file" ]] || mine=$i
+        if [[ $file == "$ticket_file" ]]; then
+            mine=$i
+            build_place=$builds_waiting
+        fi
         if [[ ${live_kinds[i]} == alone && -n ${live_new[i]} ]]; then
             [[ -n $first_alone ]] || first_alone=$i
             [[ -n $mine ]] || alone_ahead=$((alone_ahead + 1))
@@ -530,9 +564,17 @@ machine_state() {
             [[ -n $next_ticket ]] || next_ticket=${entry#* }
         done
         if [[ -z $alone_held && (-z $first_alone || -z $open$due) ]] && ((${#joining[@]} == 0)); then
-            can_go=1
+            if pace_allows "$builds" "$build_place"; then
+                can_go=1
+                return 0
+            fi
+            place=$((build_place + 1))
+            reason=pace
+            detail=" ($(ordinal "$place") build in line); $builds builds run, and more start one at a time"
+            detail+=" while CPU pressure ($pressure10% over 10 s, $pressure60% over 60 s) is under $pace_pressure%"
             return 0
         fi
+        paced_since=''
         place=$((alone_waiting + ${alone_held:-0}))
         reason=behind
         detail=", behind $place run(s) that take it alone"

@@ -12,7 +12,10 @@ tmp=$(mktemp -d)
 real_runtime=${XDG_RUNTIME_DIR-}
 export XDG_RUNTIME_DIR=$tmp/run WORKFLOW_RESOURCES=$tmp/resources.toml HOME=$tmp/home T=$tmp
 unset WORKFLOW_LOCKS RESOURCE_LOCKED CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_LOCK_LOAD_SECONDS \
-    WORKFLOW_LOCK_LIMIT_SECONDS WORKFLOW_LOCK_BATCH_EVERY WORKFLOW_LOCK_BATCH_SECONDS
+    WORKFLOW_LOCK_LIMIT_SECONDS WORKFLOW_LOCK_BATCH_EVERY WORKFLOW_LOCK_BATCH_SECONDS WORKFLOW_LOCK_PACE_FREE \
+    WORKFLOW_LOCK_PACE_SECONDS WORKFLOW_LOCK_PACE_PRESSURE WORKFLOW_LOCK_PACE_LONGEST WORKFLOW_LOCK_PACE_LATE_SECONDS
+# No pacing until a case asks for it: the machine's own pressure must not decide what starts.
+export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure
 mkdir "$tmp/run" "$tmp/home"
 printf '[%s]\ndescription = "x"\n' alpha beta >"$WORKFLOW_RESOURCES"
 cd "$tmp"
@@ -61,6 +64,8 @@ exits() { # <status> <command...>
 # Says it started, then runs until it is let go.
 cat >"$tmp/hold" <<'EOF'
 #!/bin/sh
+read -r up _ </proc/uptime
+echo "$up" >"$T/$1.at"
 echo "$1" >>"$T/order"
 echo $$ >"$T/$1.pid"
 until [ -e "$T/go.$1" ] || [ -e "$T/stop" ]; do sleep 0.05; done
@@ -92,7 +97,7 @@ waits() {
 }
 new_case() {
     wait
-    rm -f -- "$tmp"/go.* "$tmp"/*.err "$tmp"/*.pid "$tmp/run/workflow-locks/machine.state"
+    rm -f -- "$tmp"/go.* "$tmp"/*.err "$tmp"/*.pid "$tmp"/*.at "$tmp/run/workflow-locks/machine.state"
     : >"$tmp/order"
     ! matches "$tmp/run/workflow-locks/*.holder" || fail "holder files left behind"
     ! matches "$tmp/run/workflow-locks/*.waiter" || fail "waiter files left behind"
@@ -725,6 +730,138 @@ exits 0 timeout 60 "$lock" --build true
 rm -- "$state"
 exits 0 timeout 60 "$lock" --quiet true
 ok "a garbage or missing machine.state is read as no history"
+
+pressure() { # <avg10> [avg60]
+    echo "some avg10=$1 avg60=${2-$1} avg300=0.00 total=0" >"$tmp/pressure.new"
+    mv "$tmp/pressure.new" "$tmp/pressure"
+}
+centiseconds() { # <file with an uptime>
+    local up
+    read -r up _ <"$1"
+    echo $((10#${up/./}))
+}
+# The builds named started in that order, each a while after the one before and no faster than one per <seconds>
+# from <since>. A command notes its own start some time after the lock let it go, hence 2 s off each gap.
+paced() { # <since> <seconds> <names...>
+    local since=$1 apart=$2 name at last='' count=0
+    shift 2
+    [[ " $(paste -sd ' ' "$tmp/order") " == *" $* "* ]] || fail "$* didn't start in that order"
+    for name in "$@"; do
+        at=$(centiseconds "$tmp/$name.at")
+        [[ -z $last ]] || ((at - last >= (apart - 2) * 100)) || fail "$name started $((at - last)) cs after the one before"
+        last=$at
+        count=$((count + 1))
+    done
+    ((last - since >= (count - 1) * apart * 100)) || fail "$count builds started within $((last - since)) cs"
+}
+
+new_case
+export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/pressure WORKFLOW_LOCK_PACE_SECONDS=5
+pressure 83.85
+start q --quiet
+running q
+line_up --build -- b1 b2 b3 b4 b5 b6 b7 b8 b9 b10
+go q
+eventually "four builds start" served 5
+sleep 6
+[[ $(tail -n +2 "$tmp/order" | sort | paste -sd ' ') == 'b1 b2 b3 b4' ]] ||
+    fail "at high pressure these started: $(paste -sd ' ' "$tmp/order")"
+eventually "b5 says what it waits for" says b5 \
+    '(1st build in line); 4 builds run, and more start one at a time while CPU pressure (83% over 10 s, 83% over 60 s) is under 40%'
+says b10 'build in line)' || fail "b10 doesn't say its place"
+ok "of ten builds behind a quiet run, four start at high pressure"
+
+read -r since _ </proc/uptime
+echo "$since" >"$tmp/since"
+pressure 10.00
+for name in b5 b6 b7 b8 b9 b10; do running "$name"; done
+paced "$(centiseconds "$tmp/since")" 5 b5 b6 b7 b8 b9 b10
+let_all_go b1 b2 b3 b4 b5 b6 b7 b8 b9 b10
+ended q b1 b2 b3 b4 b5 b6 b7 b8 b9 b10
+ok "at low pressure the rest start in order, apart"
+
+new_case
+pressure 90.00
+for name in b1 b2 b3 b4; do
+    start "$name" --build
+    running "$name"
+done
+line_up --build -- b5 b6 b7
+sleep 6
+! started b5 || fail "a fifth build started at high pressure"
+read -r since _ </proc/uptime
+echo "$since" >"$tmp/since"
+pressure 0.00
+for name in b5 b6 b7; do running "$name"; done
+paced "$(centiseconds "$tmp/since")" 5 b5 b6 b7
+let_all_go b1 b2 b3 b4 b5 b6 b7
+ended b1 b2 b3 b4 b5 b6 b7
+ok "with no quiet run about, builds past the fourth wait and then start apart"
+
+# The late spacing has to fit the queueing of six builds, so that all are held too long before the first may go.
+new_case
+pressure 5.00 60.00
+for name in b1 b2 b3 b4; do
+    start "$name" --build
+    running "$name"
+done
+start b5 --build
+waits b5
+eventually "b5 names both figures" says b5 '(5% over 10 s, 60% over 60 s) is under 40%'
+sleep 6
+! started b5 || fail "a fifth build started with the 60 s figure high"
+pressure 5.00 10.00
+running b5
+let_all_go b1 b2 b3 b4 b5
+ended b1 b2 b3 b4 b5
+ok "a build waits while either pressure figure is high"
+
+export WORKFLOW_LOCK_PACE_FREE=1 WORKFLOW_LOCK_PACE_LONGEST=3 WORKFLOW_LOCK_PACE_LATE_SECONDS=15
+new_case
+pressure 90.00
+start b1 --build
+running b1
+line_up --build -- b2 b3 b4 b5 b6 b7
+[[ $(wc -l <"$tmp/order") == 1 ]] || fail "queueing took longer than the late spacing"
+for name in b2 b3 b4 b5 b6 b7; do running "$name"; done
+paced "$(centiseconds "$tmp/b1.at")" 15 b2 b3 b4 b5 b6 b7
+order b1 b2 b3 b4 b5 b6 b7
+let_all_go b1 b2 b3 b4 b5 b6 b7
+ended b1 b2 b3 b4 b5 b6 b7
+ok "builds held too long by the pressure start one at a time, oldest first"
+unset WORKFLOW_LOCK_PACE_LONGEST WORKFLOW_LOCK_PACE_LATE_SECONDS
+
+new_case
+for content in missing 'full avg10=99.00 avg60=99.00' 'some avg10=x avg60=99.00' 'some avg10=99.00' ''; do
+    rm -f -- "$tmp/pressure"
+    [[ $content == missing ]] || echo "$content" >"$tmp/pressure"
+    new_case
+    for name in b1 b2 b3; do
+        start "$name" --build
+        running "$name"
+    done
+    let_all_go b1 b2 b3
+    ended b1 b2 b3
+done
+ok "a pressure file that is missing or can't be parsed means no pacing"
+
+new_case
+export WORKFLOW_LOCK_PACE_SECONDS=1
+pressure 90.00
+start b1 --build
+running b1
+line_up --build -- b2 b3
+kill -KILL "${pid[b2]}"
+wait "${pid[b2]}" 2>/dev/null || true
+waits b3
+pressure 0.00
+running b3
+let_all_go b1 b3
+ended b1 b3
+rm -f -- "$tmp"/run/workflow-locks/*."${pid[b2]}".waiter
+ok "a killed build at the head of the line doesn't hold the others"
+unset WORKFLOW_LOCK_PACE_FREE WORKFLOW_LOCK_PACE_SECONDS
+export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure
 
 if [[ -n $old_lock ]]; then
     new_case
