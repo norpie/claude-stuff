@@ -14,9 +14,8 @@ use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::{FlexDirection, Length, Overflow, Style};
 use tuidom_components::{
-    Button, ButtonProps, Combobox, ComboboxProps, FileEntry, FilePicker, FilePickerProps,
-    FilePickerRef, FileSource, Label, LabelProps, LabelTone, List, ListProps, Modal, ModalProps,
-    PickMode, SegmentedControl, SegmentedControlProps, TextInput, TextInputProps, file_picker_ref,
+    Button, Combobox, FileEntry, FilePicker, FilePickerRef, FileSource, Label, LabelTone, List,
+    Modal, PickMode, SegmentedControl, TextInput, file_picker_ref,
 };
 use tuidom_ui::{
     NodeRef, Signal, View, component, derived, dyn_spans, effect, fragment, node_ref, on_cleanup,
@@ -1525,7 +1524,7 @@ impl Starter {
                     mode: PickMode::Folder,
                     source: source.clone(),
                     selected: Some(selected),
-                    handle: Some(folders),
+                    picker_ref: Some(folders),
                     keep_root: true,
                     on_pick: move |picked: PathBuf| {
                         handle.get().expect("the start handle is set").pick(&picked)
@@ -1741,11 +1740,11 @@ impl Starter {
                         },
                     },
                     match bar_kind.get() {
-                        0 => { hints(0) },
-                        1 => { hints(1) },
-                        2 => { hints(2) },
-                        3 => { hints(3) },
-                        _ => { hints(4) },
+                        0 => { { hints(0) } },
+                        1 => { { hints(1) } },
+                        2 => { { hints(2) } },
+                        3 => { { hints(3) } },
+                        _ => { { hints(4) } },
                     },
                 },
             }

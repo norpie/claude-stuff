@@ -6,10 +6,7 @@ use tuidom::style::{
     AlignItems, BackgroundClip, Color, EdgeInsets, FlexDirection, FlexGap, FlexWrap,
     JustifyContent, Length, Overflow, ScrollbarCharset, ScrollbarShow, Sides, Style, TextWrap,
 };
-use tuidom_components::{
-    Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, LabelTone, StatusBar, StatusBarProps,
-    accent_bar,
-};
+use tuidom_components::{Fact, FactLine, KeyHint, LabelTone, StatusBar, accent_bar};
 use tuidom_ui::{View, state, view};
 
 /// Width of the left column, padding included.
@@ -344,6 +341,7 @@ pub fn tone_variable(tone: LabelTone) -> &'static str {
         LabelTone::Success => SUCCESS,
         LabelTone::Warning => WARNING,
         LabelTone::Destructive => DESTRUCTIVE,
+        _ => FOREGROUND,
     }
 }
 

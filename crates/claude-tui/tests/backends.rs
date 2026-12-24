@@ -19,7 +19,7 @@ use futures_util::stream::{self, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tuidom::event::{KeyCode, KeyModifiers};
-use tuidom::terminal::{Graphics, TerminalInfo};
+use tuidom::terminal::TerminalInfo;
 use tuidom_ui::testing::Harness;
 
 const PNG: &[u8] = &[
@@ -393,13 +393,9 @@ async fn a_tools_image_is_not_asked_for_without_tool_images() {
 
 async fn tools_image(able: bool) {
     let (hub, script, _dir, mut h) = session(able).await;
-    h.runtime().set_terminal_info(TerminalInfo {
-        graphics: Graphics {
-            sixel: true,
-            ..Default::default()
-        },
-        ..Default::default()
-    });
+    let mut info = TerminalInfo::default();
+    info.graphics.sixel = true;
+    h.runtime().set_terminal_info(info);
     script.event(
         json!({"type": "row", "uuid": "t1", "at_ms": 3, "role": "assistant",
             "door": "stream", "blocks": [{"type": "tool_use", "id": "toolu_read", "name": "Read",

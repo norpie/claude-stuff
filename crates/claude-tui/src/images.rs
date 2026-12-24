@@ -477,16 +477,13 @@ mod tests {
     ];
 
     fn info(g: Graphics, tmux: bool) -> TerminalInfo {
-        let mut i = TerminalInfo {
-            graphics: g,
-            ..Default::default()
-        };
+        let mut i = TerminalInfo::default();
+        i.graphics = g;
         if tmux {
-            i.multiplexer = Some(tuidom::terminal::Multiplexer {
-                kind: tuidom::terminal::MultiplexerKind::Tmux,
-                version: None,
-                passthrough: true,
-            });
+            let mut mux =
+                tuidom::terminal::Multiplexer::new(tuidom::terminal::MultiplexerKind::Tmux);
+            mux.passthrough = true;
+            i.multiplexer = Some(mux);
         }
         i
     }
@@ -497,18 +494,21 @@ mod tests {
 
     #[test]
     fn mode_follows_the_auto_rule() {
-        let sixel = Graphics {
-            sixel: true,
-            ..Default::default()
+        let sixel = {
+            let mut g = Graphics::default();
+            g.sixel = true;
+            g
         };
-        let iterm = Graphics {
-            iterm2: true,
-            ..Default::default()
+        let iterm = {
+            let mut g = Graphics::default();
+            g.iterm2 = true;
+            g
         };
-        let placeholders = Graphics {
-            placeholders: true,
-            kitty: true,
-            ..Default::default()
+        let placeholders = {
+            let mut g = Graphics::default();
+            g.placeholders = true;
+            g.kitty = true;
+            g
         };
         assert_eq!(mode_for(None, None), Mode::Chip);
         assert_eq!(
@@ -527,9 +527,10 @@ mod tests {
     #[test]
     fn setting_forces_the_mode() {
         let sixel = info(
-            Graphics {
-                sixel: true,
-                ..Default::default()
+            {
+                let mut g = Graphics::default();
+                g.sixel = true;
+                g
             },
             false,
         );

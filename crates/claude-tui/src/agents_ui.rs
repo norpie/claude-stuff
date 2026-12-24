@@ -36,7 +36,7 @@ pub fn agent_of(node: &str) -> Option<Option<String>> {
 
 fn mark(busy: bool, tone: LabelTone) -> TreeMark {
     if busy {
-        TreeMark::Spinner
+        TreeMark::Spinner(LabelTone::Accent)
     } else {
         TreeMark::text("●", tone)
     }
@@ -403,14 +403,14 @@ mod tests {
         let main = &tree[0];
         // Agents are live and no turn runs in main: the accent dot, not the warning one.
         assert_eq!(main.mark, TreeMark::text("●", LabelTone::Accent));
-        assert_eq!(main.children[0].mark, TreeMark::Spinner);
+        assert_eq!(main.children[0].mark, TreeMark::Spinner(LabelTone::Accent));
         assert_eq!(main.children[1].mark, TreeMark::text("●", LabelTone::Muted));
         let alone = nodes(&sample()[..1], State::Idle, 40);
         assert_eq!(alone[0].mark, TreeMark::text("●", LabelTone::Muted));
         let waiting = nodes(&sample()[..1], State::Waiting, 40);
         assert_eq!(waiting[0].mark, TreeMark::text("●", LabelTone::Warning));
         let busy = nodes(&[row(None, 0, true, false, false)], State::Busy, 40);
-        assert_eq!(busy[0].mark, TreeMark::Spinner);
+        assert_eq!(busy[0].mark, TreeMark::Spinner(LabelTone::Accent));
     }
 
     #[test]
@@ -428,7 +428,10 @@ mod tests {
         assert_eq!(a.mark, TreeMark::text("●", LabelTone::Accent));
         assert_eq!(ids(&a.children), ["b"]);
         assert_eq!(ids(&a.children[0].children), ["c"]);
-        assert_eq!(a.children[0].children[0].mark, TreeMark::Spinner);
+        assert_eq!(
+            a.children[0].children[0].mark,
+            TreeMark::Spinner(LabelTone::Accent)
+        );
         assert_eq!(ids(&tree[0].children), ["a"]);
     }
 

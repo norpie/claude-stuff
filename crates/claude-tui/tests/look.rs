@@ -410,7 +410,7 @@ async fn the_wheel_scrolls_the_transcript_and_leaves_following() {
         h.screen()
     );
     let before = h.screen();
-    h.scroll(70, 8, 3);
+    h.wheel(70, 8, 3);
     let after = h.screen();
     eprintln!("after a wheel up:\n{after}");
     assert_ne!(pane_rows(&before), pane_rows(&after));
@@ -420,7 +420,7 @@ async fn the_wheel_scrolls_the_transcript_and_leaves_following() {
         !row.contains("following") && row.contains("line "),
         "{row:?}"
     );
-    h.scroll(70, 8, -100);
+    h.wheel(70, 8, -100);
     assert!(
         footer_row(&h.screen()).contains("following"),
         "{}",
@@ -431,7 +431,7 @@ async fn the_wheel_scrolls_the_transcript_and_leaves_following() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_reply_leaves_a_scrolled_up_view_alone_and_shows_at_the_end() {
     let (hub, _dir, mut h) = long_session(80, 1).await;
-    h.scroll(70, 8, 5);
+    h.wheel(70, 8, 5);
     let screen = h.screen();
     let top = top_row(&screen);
     hub.events("s1", replies(80, 1, 1)).await;
@@ -439,7 +439,7 @@ async fn a_new_reply_leaves_a_scrolled_up_view_alone_and_shows_at_the_end() {
     assert_eq!(top_row(&h.screen()), top);
     assert!(!h.screen().contains("reply number 80"));
 
-    h.scroll(70, 8, -200);
+    h.wheel(70, 8, -200);
     assert!(footer_row(&h.screen()).contains("following"));
     hub.events("s1", replies(81, 1, 1)).await;
     wait_for(&mut h, "reply number 81", true).await;
@@ -548,8 +548,8 @@ async fn item_heights_match_the_model_before_and_after_a_tool_expands() {
         h.type_text("k");
         h.type_text("G");
         let by_model = h.screen();
-        h.scroll(70, 8, 3);
-        h.scroll(70, 8, -300);
+        h.wheel(70, 8, 3);
+        h.wheel(70, 8, -300);
         let by_layout = h.screen();
         assert_eq!(
             pane_rows(&by_model),
@@ -593,7 +593,7 @@ async fn a_long_transcript_fills_and_scrolls_quickly() {
     let mut worst = Duration::ZERO;
     for _ in 0..10 {
         let before = thread_time();
-        h.scroll(70, 8, 1);
+        h.wheel(70, 8, 1);
         h.screen();
         worst = worst.max(thread_time() - before);
     }
@@ -761,7 +761,7 @@ fn styles(h: &mut Harness, width: u16, height: u16) -> String {
     for y in 0..i32::from(height) {
         let mut runs: Vec<(i32, i32, String)> = Vec::new();
         for x in 0..i32::from(width) {
-            let c = h.runtime().get_cell(x, y).unwrap();
+            let c = h.runtime().cell(x, y).unwrap();
             let flags: String = [
                 (c.bold, 'b'),
                 (c.italic, 'i'),

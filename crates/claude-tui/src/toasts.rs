@@ -35,11 +35,7 @@ impl Toasts {
     }
 
     fn show(&self, title: &str, description: &str, tone: Tone) {
-        let toast = Toast {
-            title: title.to_string(),
-            description: description.to_string(),
-            tone,
-        };
+        let toast = Toast::new(title).description(description).tone(tone);
         // `show` reads a counter: inside an effect that would make the effect depend on it.
         untracked(|| {
             if let Some(handle) = self.handle.get() {

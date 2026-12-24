@@ -6,10 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use jiff::tz::TimeZone;
 use tuidom::style::{FlexDirection, Length, Overflow, Style};
-use tuidom_components::{
-    FactLine, FactLineProps, Label, LabelProps, LabelTone, List, ListProps, ProgressBar,
-    ProgressBarProps, Spinner, SpinnerProps, Tone,
-};
+use tuidom_components::{FactLine, Label, LabelTone, List, ProgressBar, Spinner, Tone};
 use tuidom_ui::{
     Callback, Derived, Signal, View, derived, effect, on_mount, state, untracked, view,
 };

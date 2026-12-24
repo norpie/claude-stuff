@@ -10,11 +10,9 @@ use jiff::tz::TimeZone;
 use tuidom::spans::Span;
 use tuidom::style::{Length, Style};
 use tuidom_components::{
-    BarShown, CommandPalette, CommandPaletteProps, ConfirmDialog, ConfirmDialogProps, Drawer,
-    DrawerProps, Edge, Fact, FactLine, FactLineProps, KeyHint, KeyHintProps, Label, LabelProps,
-    LabelTone, List, ListProps, Modal, ModalProps, ProgressBar, ProgressBarProps, Spinner,
-    SpinnerProps, StatusBar, StatusBarProps, TextArea, TextAreaProps, Theme, Toaster, ToasterProps,
-    Tone, Tree, TreeMark, TreeNode, TreeProps, install_theme, use_toaster,
+    BarShown, CommandPalette, ConfirmDialog, Drawer, DrawerEdge, Fact, FactLine, KeyHint, Label,
+    LabelTone, List, Modal, ProgressBar, Spinner, StatusBar, TextArea, Theme, Toaster, Tone, Tree,
+    TreeMark, TreeNode, install_theme, use_toaster,
 };
 use tuidom_ui::{
     Callback, View, component, derived, effect, fragment, node_ref, state, untracked, use_document,
@@ -23,14 +21,11 @@ use tuidom_ui::{
 
 use crate::data::{Demo, FRESH, Session, Standing, Status};
 use crate::keys::{self, Action, Confirm, Overlay, Screen, Settled, Started, Tab, Ui};
-use crate::overlays::{DrawerBody, DrawerBodyProps, StartBody, StartBodyProps};
+use crate::overlays::{DrawerBody, StartBody};
 use crate::palette;
-use crate::question::{Qn, QuestionCard, QuestionCardProps, qns};
+use crate::question::{Qn, QuestionCard, qns};
 use crate::style::{self, LEFT, RIGHT, WIDE};
-use crate::views::{
-    GitView, GitViewProps, HubsView, HubsViewProps, KeysView, KeysViewProps, LocksView,
-    LocksViewProps, ProjectsView, ProjectsViewProps, UsageView, UsageViewProps,
-};
+use crate::views::{GitView, HubsView, KeysView, LocksView, ProjectsView, UsageView};
 
 const CONTEXT_WINDOW_K: u32 = 200;
 
@@ -173,7 +168,7 @@ fn Home() -> View {
             },
             Drawer {
                 open: drawer_open,
-                edge: Edge::Right,
+                edge: DrawerEdge::Right,
                 size: drawer_size(width.get()),
                 title: "Inbox".to_string(),
                 on_dismiss: move |_| ui.overlay.set(Overlay::None),
@@ -916,7 +911,7 @@ fn agent_nodes(ui: &Ui, i: usize) -> Vec<TreeNode> {
     let session = &demo.sessions[i];
     let mut main = TreeNode::new("main", session.name);
     main.mark = match ui.status(i) {
-        Status::Running => TreeMark::Spinner,
+        Status::Running => TreeMark::Spinner(LabelTone::Accent),
         Status::Waiting => TreeMark::text("?", LabelTone::Warning),
         Status::Idle => TreeMark::text("●", LabelTone::Success),
         Status::Ended => TreeMark::text("○", LabelTone::Muted),
@@ -927,7 +922,7 @@ fn agent_nodes(ui: &Ui, i: usize) -> Vec<TreeNode> {
         node.mark = if agent.asking && ui.open_in(i) > 0 {
             TreeMark::text("?", LabelTone::Warning)
         } else if agent.running {
-            TreeMark::Spinner
+            TreeMark::Spinner(LabelTone::Accent)
         } else {
             TreeMark::text("●", LabelTone::Muted)
         };

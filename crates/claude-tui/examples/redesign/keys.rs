@@ -226,10 +226,7 @@ impl Ui {
 
     pub fn toast(&self, text: &str) {
         if let Some(toaster) = self.toaster {
-            toaster.show(Toast {
-                title: text.to_string(),
-                ..Toast::default()
-            });
+            toaster.show(Toast::new(text));
         }
     }
 }

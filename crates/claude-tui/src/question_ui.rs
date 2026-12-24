@@ -9,7 +9,7 @@ use claude_hub::protocol::Answers;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use tuidom::style::Style;
-use tuidom_components::{TextInput, TextInputProps};
+use tuidom_components::TextInput;
 use tuidom_ui::{Callback, Signal, View, component, node_ref, on_mount, state, untracked, view};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 

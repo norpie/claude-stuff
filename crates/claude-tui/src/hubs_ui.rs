@@ -7,10 +7,7 @@ use claude_hub::client::Credentials;
 use jiff::tz::TimeZone;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::style::{Length, Style};
-use tuidom_components::{
-    Column, ConfirmDialog, ConfirmDialogProps, LabelTone, Modal, ModalProps, Table, TableProps,
-    TextInput, TextInputProps,
-};
+use tuidom_components::{Column, ConfirmDialog, LabelTone, Modal, Table, TextInput};
 use tuidom_ui::{NodeRef, Signal, View, derived, node_ref, on_mount, state, untracked, view};
 
 use crate::board::HubStatus;
@@ -374,8 +371,8 @@ impl HubsScreen {
                 style: main_column(),
                 { full_header("Hubs", facts.get()) },
                 match has_rows.get() {
-                    true => { table() },
-                    false => { empty() },
+                    true => { { table() } },
+                    false => { { empty() } },
                 },
                 { full_footer(HINTS, true) },
                 Modal {

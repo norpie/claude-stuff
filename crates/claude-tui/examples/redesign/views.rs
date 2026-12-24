@@ -3,10 +3,7 @@
 use std::sync::Mutex;
 
 use tuidom::event::KeyCode;
-use tuidom_components::{
-    Column, LabelTone, Modal, ModalProps, ProgressBar, ProgressBarProps, Table, TableProps, Tabs,
-    TabsProps, TextInput, TextInputProps, Tone,
-};
+use tuidom_components::{Column, LabelTone, Modal, ProgressBar, Table, Tabs, TextInput, Tone};
 use tuidom_ui::{Callback, Signal, View, component, node_ref, state, view};
 
 use crate::data::Session;

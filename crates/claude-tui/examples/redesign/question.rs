@@ -5,7 +5,7 @@ use claude_hub::protocol::Question;
 use claude_tui::nav;
 use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom::style::{BackgroundClip, Color, EdgeInsets, Style};
-use tuidom_components::{TextInput, TextInputProps, accent_bar};
+use tuidom_components::{TextInput, accent_bar};
 use tuidom_ui::{
     Callback, Signal, View, component, node_ref, on_cleanup, on_mount, state, untracked, view,
 };

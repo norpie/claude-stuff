@@ -14,13 +14,9 @@ use jiff::tz::TimeZone;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::{Length, Style};
-use tuidom_components::{
-    CodeView, CodeViewProps, Column, Fact, FactLine, FactLineProps, Label, LabelProps, LabelTone,
-    Table, TableProps, Tabs, TabsProps,
-};
+use tuidom_components::{CodeView, Column, Fact, FactLine, Label, LabelTone, Table, Tabs};
 use tuidom_ui::{
-    NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_mount, state,
-    untracked, view,
+    NodeRef, Signal, View, derived, dyn_spans, effect, node_ref, on_mount, state, untracked, view,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -922,8 +918,8 @@ impl GitScreen {
         let handle = state(Some(this.clone()));
         view! {
             match message.get() {
-                Some(msg) => { Self::message_view(msg.clone()) },
-                None => { handle.get().expect("the git handle is set").log_table() },
+                Some(msg) => { { Self::message_view(msg.clone()) } },
+                None => { { handle.get().expect("the git handle is set").log_table() } },
             }
         }
     }
@@ -983,13 +979,15 @@ impl GitScreen {
         let handle = state(Some(this.clone()));
         view! {
             match loaded.get() {
-                None => { Self::message_view(Msg::Note(String::new())) },
-                Some(Err(msg)) => { Self::message_view(msg.clone()) },
+                None => { { Self::message_view(Msg::Note(String::new())) } },
+                Some(Err(msg)) => { { Self::message_view(msg.clone()) } },
                 Some(Ok((facts, rows))) => {
-                    handle
-                        .get()
-                        .expect("the git handle is set")
-                        .changes_ready(facts.clone(), rows.clone())
+                    {
+                        handle
+                            .get()
+                            .expect("the git handle is set")
+                            .changes_ready(facts.clone(), rows.clone())
+                    }
                 },
             }
         }
@@ -1060,13 +1058,15 @@ impl GitScreen {
         let handle = state(Some(this.clone()));
         view! {
             match loaded.get() {
-                None => { Self::message_view(Msg::Note(String::new())) },
-                Some(Err(msg)) => { Self::message_view(msg.clone()) },
+                None => { { Self::message_view(Msg::Note(String::new())) } },
+                Some(Err(msg)) => { { Self::message_view(msg.clone()) } },
                 Some(Ok(info)) => {
-                    handle
-                        .get()
-                        .expect("the git handle is set")
-                        .commit_ready(info.clone())
+                    {
+                        handle
+                            .get()
+                            .expect("the git handle is set")
+                            .commit_ready(info.clone())
+                    }
                 },
             }
         }
@@ -1183,9 +1183,9 @@ impl GitScreen {
                     text(title.clone()) { style: bold() },
                 },
                 match loaded.get() {
-                    None => { Self::message_view(Msg::Note(String::new())) },
-                    Some(Err(msg)) => { Self::message_view(msg.clone()) },
-                    Some(Ok(lines)) => { diff_code(lines.clone(), wrap_on, width) },
+                    None => { { Self::message_view(Msg::Note(String::new())) } },
+                    Some(Err(msg)) => { { Self::message_view(msg.clone()) } },
+                    Some(Ok(lines)) => { { diff_code(lines.clone(), wrap_on, width) } },
                 },
             }
         }
@@ -1223,8 +1223,8 @@ impl GitScreen {
                 style: main_column(),
                 { full_header("Git", facts.get()) },
                 match blocked.get() {
-                    Some(text) => { Self::message_view(Msg::Failed(text.clone())) },
-                    None => { host.get().expect("the git handle is set").body() },
+                    Some(text) => { { Self::message_view(Msg::Failed(text.clone())) } },
+                    None => { { host.get().expect("the git handle is set").body() } },
                 },
                 { full_footer(hints(hints_kind.get()), true) },
             }
@@ -1240,31 +1240,27 @@ impl GitScreen {
         let host = state(Some(this.clone()));
         view! {
             match kind.get() {
-                    0 => {
-                        view! {
-                            Tabs {
-                                tabs: vec!["Log".to_string(), "Changes".to_string()],
-                                selected: tab,
-                                style: grow(),
-                                match tab.get() {
-                                    0 => { host.get().expect("the git handle is set").log_view() },
-                                    _ => { host.get().expect("the git handle is set").changes_view() },
-                                },
-                            }
-                        }
+                0 => Tabs {
+                    tabs: vec!["Log".to_string(), "Changes".to_string()],
+                    selected: tab,
+                    style: grow(),
+                    match tab.get() {
+                        0 => { { host.get().expect("the git handle is set").log_view() } },
+                        _ => { { host.get().expect("the git handle is set").changes_view() } },
                     },
-                    1 => {
-                        match level.get() {
-                            Level::Commit(oid) => { host.get().expect("the git handle is set").commit_view(oid) },
-                            _ => { fragment(Vec::new()) },
-                        }
-                    },
-                    _ => {
-                        match level.get() {
-                            Level::Diff(d) => { host.get().expect("the git handle is set").diff_view(d) },
-                            _ => { fragment(Vec::new()) },
-                        }
-                    },
+                },
+                1 => {
+                    match level.get() {
+                        Level::Commit(oid) => { { host.get().expect("the git handle is set").commit_view(oid.clone()) } },
+                        _ => {},
+                    }
+                },
+                _ => {
+                    match level.get() {
+                        Level::Diff(d) => { { host.get().expect("the git handle is set").diff_view(d.clone()) } },
+                        _ => {},
+                    }
+                },
             }
         }
     }

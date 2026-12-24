@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use claude_hub::protocol::NotificationKind;
 use tuidom::event::KeyEvent;
-use tuidom_components::{Fact, LabelTone, List, ListProps};
+use tuidom_components::{Fact, LabelTone, List};
 use tuidom_ui::{
     Callback, NodeRef, Signal, View, batch, derived, effect, node_ref, on_mount, state, untracked,
     view,
@@ -249,8 +249,8 @@ impl NoticesScreen {
             box {
                 style: grow(),
                 match has_rows.get() {
-                    true => { list() },
-                    false => { empty("No notifications", None) },
+                    true => { { list() } },
+                    false => { { empty("No notifications", None) } },
                 },
             }
         }

@@ -2,7 +2,7 @@
 
 use tuidom::event::KeyEvent;
 
-use tuidom_components::{Fact, List, ListProps};
+use tuidom_components::{Fact, List};
 use tuidom_ui::{Callback, NodeRef, Signal, View, derived, node_ref, on_mount, state, view};
 
 use crate::drawer_ui::{fit, fit_facts, row2};
@@ -192,8 +192,8 @@ impl Inbox {
             box {
                 style: grow(),
                 match has_rows.get() {
-                    true => { list() },
-                    false => { empty("No open questions", None) },
+                    true => { { list() } },
+                    false => { { empty("No open questions", None) } },
                 },
             }
         }

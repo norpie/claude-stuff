@@ -10,7 +10,7 @@ pub fn within(doc: &Document, node: NodeId, ancestor: NodeId) -> bool {
         if id == ancestor {
             return true;
         }
-        at = doc.get_node(id).and_then(|n| n.parent);
+        at = doc.node(id).and_then(|n| n.parent);
     }
     false
 }
@@ -22,7 +22,7 @@ pub fn focus_in(doc: &Document, wrapper: NodeId) -> bool {
         if doc.is_focusable(id).unwrap_or(false) && doc.focus(id).is_ok() {
             return true;
         }
-        if let Some(node) = doc.get_node(id) {
+        if let Some(node) = doc.node(id) {
             stack.extend(node.children.iter().rev());
         }
     }
@@ -32,7 +32,7 @@ pub fn focus_in(doc: &Document, wrapper: NodeId) -> bool {
 /// The focusable component (a list, table or tree) directly under `wrapper`.
 fn frame_under(doc: &Document, wrapper: NodeRef) -> Option<NodeId> {
     let node = wrapper.node()?;
-    doc.get_node(node)?
+    doc.node(node)?
         .children
         .into_iter()
         .find(|c| doc.is_focusable(*c).unwrap_or(false))

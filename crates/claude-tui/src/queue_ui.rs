@@ -10,9 +10,7 @@ use claude_transcript::queue::ItemView;
 use claude_transcript::starts::Want;
 use tuidom::event::{KeyCode, KeyEvent};
 
-use tuidom_components::{
-    Fact, FactLine, FactLineProps, Label, LabelProps, LabelTone, List, ListProps,
-};
+use tuidom_components::{Fact, FactLine, Label, LabelTone, List};
 use tuidom_ui::{
     Callback, NodeRef, Signal, View, derived, effect, fragment, node_ref, on_mount, state,
     untracked, view,
@@ -26,7 +24,7 @@ use crate::hubs::{self, Links, SharedSessions};
 use crate::images::human_size;
 use crate::inbox_ui::age_text;
 use crate::nav;
-use crate::question_ui::{QuestionCard, QuestionCardProps};
+use crate::question_ui::QuestionCard;
 use crate::requests::Reply;
 use crate::start_ui::Starter;
 use crate::style::{destructive, empty, faint, group, grow, indented, muted, row, warning};
@@ -1074,8 +1072,8 @@ impl Queue {
             box {
                 style: grow(),
                 match has_rows.get() {
-                    true => { list() },
-                    false => { empty("Nothing to review", None) },
+                    true => { { list() } },
+                    false => { { empty("Nothing to review", None) } },
                 },
                 each _, id in card_id.get().into_iter().collect::<Vec<_>>() key = id.clone() {
                     { host.get().expect("the queue handle is set").card_view(&id) }

@@ -291,7 +291,7 @@ async fn the_log_asks_the_next_page_when_the_view_reaches_the_end() {
     let start = Instant::now();
     while !h.screen().contains("commit 01") {
         assert!(start.elapsed() < Duration::from_secs(30), "{}", h.screen());
-        h.scroll(60, 12, -3);
+        h.wheel(60, 12, -3);
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(!h.screen().contains("commit 130"));

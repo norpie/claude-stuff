@@ -18,10 +18,9 @@ use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::Span;
 use tuidom::style::{FlexDirection, Length, Overflow, Style};
 use tuidom_components::{
-    BarShown, ConfirmDialog, ConfirmDialogProps, Fact, FactLine, FactLineProps, Hints, KeyHint,
-    KeyHintProps, Label, LabelProps, LabelTone, MenuItem, SnakeSpinner, SnakeSpinnerProps, Spinner,
-    SpinnerProps, StatusBar, StatusBarProps, SuggestionKeys, Suggestions, SuggestionsProps,
-    TextArea, TextAreaProps, Tree, TreeNode, TreeProps, VimMode,
+    BarShown, ConfirmDialog, Fact, FactLine, KeyHint, Label, LabelTone, MenuItem, SnakeSpinner,
+    Spinner, StatusBar, SuggestionHints, SuggestionKeys, Suggestions, TextArea, Tree, TreeNode,
+    VimMode,
 };
 use tuidom_ui::{
     Callback, NodeRef, Signal, View, component, derived, dyn_spans, effect, fragment, node_ref,
@@ -37,7 +36,7 @@ use crate::images::{self, ImageSource, Mode, State as ImageState};
 use crate::model_menu::{self, Current};
 use crate::nav;
 use crate::prompt_ui::{Menu, PromptBox};
-use crate::question_ui::{QuestionCard, QuestionCardProps};
+use crate::question_ui::QuestionCard;
 use crate::render::{RowImage, item_images, sent_text};
 use crate::requests::Reply;
 use crate::running_ui::{Line, heading as running_heading, running_lines, scheduled_lines, strip};
@@ -1274,6 +1273,7 @@ impl Session {
             VimMode::Insert => "insert",
             VimMode::Visual => "visual",
             VimMode::VisualLine => "visual line",
+            _ => "normal",
         }));
         if let Some(fact) = menu.fact() {
             rest.push(Fact::new(fact));
@@ -2298,12 +2298,12 @@ impl Session {
                                 items: menu_items.get(),
                                 query: query.get(),
                                 open: menu_open.get(),
-                                hints: Hints::Descriptions,
+                                hints: SuggestionHints::Descriptions,
                                 max_width: Some(main_width.get()),
                                 keys: Some(menu_keys()),
                                 anchor: prompt_wrap,
                                 input: prompt_wrap,
-                                on_choose: move |i: usize| {
+                                on_select: move |i: usize| {
                                     answer_host
                                         .get()
                                         .expect("the screen handle is set")
@@ -2339,8 +2339,8 @@ impl Session {
                     { right() },
                 },
                 match has_session.get() {
-                    true => { middle() },
-                    false => { empty_pane() },
+                    true => { { middle() } },
+                    false => { { empty_pane() } },
                 },
                 if right_beside.get() {
                     { right() },
@@ -2789,8 +2789,8 @@ fn image_block(ctx: ImageCtx, block: Block) -> View {
             style: image_wrap(rows, card),
             on_click: open,
             match picture.get() {
-                Some(data) => { picture_view(data.clone(), rows, indent) },
-                None => { chip_view(chip) },
+                Some(data) => { { picture_view(data.clone(), rows, indent) } },
+                None => { { chip_view(chip) } },
             },
         }
     }

@@ -3,7 +3,7 @@
 
 use claude_hub::protocol::{LockRun, ordinal};
 use tuidom::style::Style;
-use tuidom_components::{Fact, LabelTone, List, ListProps};
+use tuidom_components::{Fact, LabelTone, List};
 use tuidom_ui::{
     Callback, NodeRef, Signal, View, derived, node_ref, on_mount, state, untracked, view,
 };
@@ -538,9 +538,9 @@ impl LocksScreen {
                 box {
                     style: grow(),
                     match shown.get() {
-                        0 => { empty("No paired hub reports its locks", None) },
-                        1 => { empty("No locks held and no landings running", None) },
-                        _ => { list() },
+                        0 => { { empty("No paired hub reports its locks", None) } },
+                        1 => { { empty("No locks held and no landings running", None) } },
+                        _ => { { list() } },
                     },
                 },
                 { full_footer(&[("enter", "open session")], true) },

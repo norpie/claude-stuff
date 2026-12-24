@@ -6,15 +6,14 @@ use claude_transcript::transcript::{Item, QuestionState};
 use claude_tui::nav;
 use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom_components::{
-    Button, ButtonProps, ButtonVariant, Combobox, ComboboxProps, Fact, FactLine, FactLineProps,
-    LabelTone, List, ListProps, SegmentedControl, SegmentedControlProps, Tabs, TabsProps,
-    TextInput, TextInputProps,
+    Button, ButtonVariant, Combobox, Fact, FactLine, LabelTone, List, SegmentedControl, Tabs,
+    TextInput,
 };
 use tuidom_ui::{Callback, View, component, effect, node_ref, on_mount, state, untracked, view};
 
 use crate::data::{Demo, Folder, NoticeKind, Standing, age};
 use crate::keys::{self, Action, Overlay, Started, Tab, Ui};
-use crate::question::{Qn, QuestionCard, QuestionCardProps};
+use crate::question::{Qn, QuestionCard};
 use crate::style;
 
 /// One line of a list in the drawer: a title over its facts.

@@ -6,8 +6,7 @@ use std::sync::Arc;
 use jiff::tz::TimeZone;
 use tuidom::event::{KeyCode, KeyModifiers};
 use tuidom_components::{
-    CommandPalette, CommandPaletteProps, Fact, LabelTone, ListKeys, MenuItem, Theme, Toaster,
-    ToasterProps, install_theme,
+    CommandPalette, Fact, LabelTone, ListKeys, MenuItem, Theme, Toaster, install_theme,
 };
 use tuidom_ui::{
     Callback, View, derived, effect, on_cleanup, provide_context, state, untracked, use_document,
@@ -18,7 +17,7 @@ use unicode_width::UnicodeWidthChar;
 use crate::board::{HubStatus, State};
 use crate::drawer_ui;
 use crate::git_ui::{self, GitScreen};
-use crate::help_ui::{KeysView, KeysViewProps};
+use crate::help_ui::KeysView;
 use crate::hubs::{self, Links};
 use crate::hubs_ui::HubsScreen;
 use crate::inbox_ui::{Inbox, questions_text};
@@ -33,7 +32,7 @@ use crate::session_ui::Session;
 use crate::side_ui::Side;
 use crate::start_ui::Starter;
 use crate::style::column;
-use crate::toasts::{Toasts, ToastsFill, ToastsFillProps};
+use crate::toasts::{Toasts, ToastsFill};
 use crate::usage_ui::UsageScreen;
 
 /// `text` cut to `width` display cells (with an ellipsis when it was longer) and padded to it.
@@ -409,13 +408,13 @@ pub fn root_paged(dir: PathBuf, git_page: u32) -> View {
                 hubs_width.set(ev.width);
             },
             match screen_kind.get() {
-                4 => { projects_screen.get().expect("the projects handle is set").view() },
-                7 => { git_screen.get().expect("the git handle is set").view() },
-                8 => { usage_screen.get().expect("the usage handle is set").view() },
-                9 => { hubs_view.get().expect("the hubs handle is set").view() },
-                10 => { locks_screen.get().expect("the locks handle is set").view() },
+                4 => { { projects_screen.get().expect("the projects handle is set").view() } },
+                7 => { { git_screen.get().expect("the git handle is set").view() } },
+                8 => { { usage_screen.get().expect("the usage handle is set").view() } },
+                9 => { { hubs_view.get().expect("the hubs handle is set").view() } },
+                10 => { { locks_screen.get().expect("the locks handle is set").view() } },
                 11 => KeysView {},
-                _ => { screen.get().expect("the screen handle is set").view(side_view.get().expect("the side handle is set")) },
+                _ => { { screen.get().expect("the screen handle is set").view(side_view.get().expect("the side handle is set")) } },
             },
             { start_screen.get().expect("the start handle is set").view() },
             CommandPalette {

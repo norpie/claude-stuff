@@ -137,6 +137,7 @@ pub fn tone_variable(tone: LabelTone) -> &'static str {
         LabelTone::Success => "--success",
         LabelTone::Warning => "--warning",
         LabelTone::Destructive => "--destructive",
+        _ => "--foreground",
     }
 }
 

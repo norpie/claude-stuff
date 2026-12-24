@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use claude_tui::{hubs, ui};
 use serde_json::json;
 use tuidom::event::KeyCode;
-use tuidom::terminal::{Graphics, TerminalInfo};
+use tuidom::terminal::TerminalInfo;
 use tuidom_ui::testing::Harness;
 
 const WIDTH: u16 = 120;
@@ -167,13 +167,9 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 fn sixel() -> TerminalInfo {
-    TerminalInfo {
-        graphics: Graphics {
-            sixel: true,
-            ..Default::default()
-        },
-        ..Default::default()
-    }
+    let mut info = TerminalInfo::default();
+    info.graphics.sixel = true;
+    info
 }
 
 #[tokio::test(flavor = "multi_thread")]

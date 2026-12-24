@@ -2,9 +2,7 @@
 
 use tuidom::event::{KeyCode, KeyEvent};
 use tuidom::style::Style;
-use tuidom_components::{
-    Drawer, DrawerProps, Edge, Fact, FactLine, FactLineProps, Tabs, TabsProps,
-};
+use tuidom_components::{Drawer, DrawerEdge, Fact, FactLine, Tabs};
 use tuidom_ui::{Signal, View, component, derived, effect, state, untracked, view};
 
 use crate::overlay::{Layers, Overlay, Tab};
@@ -33,13 +31,13 @@ pub fn hints(tab: Tab) -> &'static [(&'static str, &'static str)] {
     match tab {
         Tab::Review => &[
             ("enter", "open"),
-            ("h l", "tabs"),
+            ("h l", "tab"),
             ("s", "seen"),
             ("b", "back"),
             ("d", "done"),
             ("esc", "close"),
         ],
-        _ => &[("enter", "open"), ("h l", "tabs"), ("esc", "close")],
+        _ => &[("enter", "open"), ("h l", "tab"), ("esc", "close")],
     }
 }
 
@@ -111,7 +109,7 @@ pub fn view(layers: &Layers, width: Signal<u16>) -> View {
     view! {
         Drawer {
             open: open,
-            edge: Edge::Right,
+            edge: DrawerEdge::Right,
             size: style::drawer_size(width.get()),
             title: "Inbox".to_string(),
             on_dismiss: move |_| close.close_overlay(),
@@ -175,9 +173,9 @@ fn DrawerBody(layers: Signal<Option<Layers>>) -> View {
                 box {
                     style: grow(),
                     match tab.get() {
-                        0 => { handle.get().expect("set").inbox.pane() },
-                        1 => { handle.get().expect("set").queue.pane() },
-                        _ => { handle.get().expect("set").notices.pane() },
+                        0 => { { handle.get().expect("set").inbox.pane() } },
+                        1 => { { handle.get().expect("set").queue.pane() } },
+                        _ => { { handle.get().expect("set").notices.pane() } },
                     },
                     if !answering.get() {
                         { style::hint_bar(hint.get()) },

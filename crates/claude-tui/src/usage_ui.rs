@@ -10,10 +10,7 @@ use tuidom::canvas::{CanvasBuffer, CanvasStyle};
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::style::{Color, FlexDirection, Length, ResolvedColor, Style};
 use tuidom::{Document, NodeId};
-use tuidom_components::{
-    Column, Label, LabelProps, LabelTone, Scrollable, ScrollableProps, Table, TableProps,
-    use_palette,
-};
+use tuidom_components::{Column, Label, LabelTone, Scrollable, Table, use_palette};
 use tuidom_ui::{NodeRef, Signal, View, derived, node_ref, on_mount, state, view};
 
 use crate::hubs::{self, SharedSessions};
@@ -316,40 +313,38 @@ impl UsageScreen {
                     ref: wrap,
                     style: grow(),
                     match nothing.get() {
-                        true => { style::empty_lines(said.get(), None) },
-                        false => { view! {
-                    Scrollable {
-                        style: grow(),
-                        box {
-                            style: group(),
-                            each i, block in blocks.get() key = block_key(i, &block) {
-                                { block_view(block.clone(), cursor, plot, tz.get().unwrap_or(TimeZone::UTC)) }
-                            },
-                            if has_rows.get() {
-                                box {
-                                    style: group(),
-                                    text("Sessions by share of the week") { style: bold() },
+                        true => { { style::empty_lines(said.get(), None) } },
+                        false => Scrollable {
+                            style: grow(),
+                            box {
+                                style: group(),
+                                each i, block in blocks.get() key = block_key(i, &block) {
+                                    { block_view(block.clone(), cursor, plot, tz.get().unwrap_or(TimeZone::UTC)) }
+                                },
+                                if has_rows.get() {
                                     box {
-                                        style: table_box(count.get()),
-                                        Table {
-                                            columns: spend_columns(),
-                                            count: count.get(),
-                                            cell: move |(row, column): (usize, usize)| {
-                                                rows.with(|r| {
-                                                    r.get(row)
-                                                        .map(|r| spend_cell(r, column))
-                                                        .unwrap_or_default()
-                                                })
+                                        style: group(),
+                                        text("Sessions by share of the week") { style: bold() },
+                                        box {
+                                            style: table_box(count.get()),
+                                            Table {
+                                                columns: spend_columns(),
+                                                count: count.get(),
+                                                cell: move |(row, column): (usize, usize)| {
+                                                    rows.with(|r| {
+                                                        r.get(row)
+                                                            .map(|r| spend_cell(r, column))
+                                                            .unwrap_or_default()
+                                                    })
+                                                },
+                                                selected: selected,
+                                                style: grow(),
                                             },
-                                            selected: selected,
-                                            style: grow(),
                                         },
                                     },
                                 },
                             },
                         },
-                    }
-                        } },
                     },
                 },
                 { full_footer(HINTS, true) },
@@ -528,7 +523,10 @@ struct Colors {
 impl Colors {
     fn at(canvas: NodeRef) -> Option<Colors> {
         let (doc, node) = (canvas.document()?, canvas.node()?);
-        let foreground = doc.resolve_color(node, &Color::CurrentFg).ok().flatten()?;
+        let foreground = doc
+            .resolve_color(node, &Color::current_fg())
+            .ok()
+            .flatten()?;
         Some(Colors {
             doc,
             node,
@@ -573,11 +571,9 @@ fn meter_view(l: Option<LimitText>) -> View {
                         Paint::Foreground => colors.get(style::FOREGROUND),
                     };
                     for (x, c) in meter_cells(usize::from(width), &l).iter().enumerate() {
-                        let style = CanvasStyle {
-                            fg: Some(paint(c.fg)),
-                            bg: Some(paint(c.bg)),
-                            ..CanvasStyle::default()
-                        };
+                        let style = CanvasStyle::default()
+                            .fg(paint(c.fg).into())
+                            .bg(paint(c.bg).into());
                         buffer.set(x as u16, 0, &c.ch.to_string(), style);
                     }
                 }
@@ -647,11 +643,9 @@ fn chart_view(
                                 if cell.ch == ' ' && cell.bg.is_none() {
                                     continue;
                                 }
-                                let style = CanvasStyle {
-                                    fg: Some(colors.get(ink_var(cell.ink))),
-                                    bg: cell.bg.map(|b| colors.get(ink_var(b))),
-                                    ..CanvasStyle::default()
-                                };
+                                let mut style = CanvasStyle::default()
+                                    .fg(colors.get(ink_var(cell.ink)).into());
+                                style.bg = cell.bg.map(|b| colors.get(ink_var(b)).into());
                                 buffer.set(x as u16, y as u16, &cell.ch.to_string(), style);
                             }
                         }

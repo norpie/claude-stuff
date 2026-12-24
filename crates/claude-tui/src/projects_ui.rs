@@ -6,7 +6,7 @@ use claude_transcript::backends;
 use claude_transcript::starts::Want;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use tuidom_components::{Column, Fact, LabelTone, Table, TableProps};
+use tuidom_components::{Column, Fact, LabelTone, Table};
 use tuidom_ui::{NodeRef, Signal, View, derived, effect, node_ref, on_mount, state, view};
 
 use crate::board::HubStatus;
@@ -610,8 +610,8 @@ impl Projects {
             box {
                 style: grow(),
                 match at_list.get() {
-                    true => { handle.get().expect("the projects handle is set").projects_table() },
-                    false => { handle.get().expect("the projects handle is set").pasts_table() },
+                    true => { { handle.get().expect("the projects handle is set").projects_table() } },
+                    false => { { handle.get().expect("the projects handle is set").pasts_table() } },
                 },
             }
         }
@@ -673,12 +673,12 @@ impl Projects {
                     },
                 },
                 match has_rows.get() {
-                    true => { handle.get().expect("the projects handle is set").table_area() },
-                    false => { handle.get().expect("the projects handle is set").empty_area() },
+                    true => { { handle.get().expect("the projects handle is set").table_area() } },
+                    false => { { handle.get().expect("the projects handle is set").empty_area() } },
                 },
                 match at_list.get() {
-                    true => { project_bar(true) },
-                    false => { project_bar(false) },
+                    true => { { project_bar(true) } },
+                    false => { { project_bar(false) } },
                 },
             }
         }
