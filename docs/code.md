@@ -438,7 +438,7 @@
     (`.u-left`/`.u-right`, `display: contents` on phones), fits a phone held sideways (`max-height: 500px`)
     and caps the transcript at 820 px from 1300 px wide;
     `transcript.js` the transcript screen (virtual list, question forms, the composer for prompts
-    and notes with images (picker, paste, scaled to 1568 px, JPEG 0.85) and the slash menu, abort with its confirmation, the model and effort panel (also on `/model` or `/effort`; `modelChange` in `agents.js`; `app.js` draws its button in the header), command items, older pages asked for near the top with the view held
+    and notes with images (picker, paste, scaled to 1568 px, JPEG 0.85) and the slash menu, abort with its confirmation, the model and effort panel (also on `/model` or `/effort`, which head the slash menu while the session can switch, `tests/slash.test.mjs`; `modelChange` in `agents.js`; `app.js` draws its button in the header), command items, older pages asked for near the top with the view held
     still as they land; messages from agents, sessions and the lead and agents' reports start folded to one line,
     the rules in `ui/folds.js`, `tests/folds.test.mjs`); `start.js` the new-session screens (`#new` machines, roots with a Projects card, a folder with the model,
     agent, start and new-folder forms; `#new/<hub>/p/<root>/<path>` a project: Continue, past sessions, a live
@@ -607,8 +607,8 @@
     `cell_text`; Enter opens it in its transcript through `Session::show_question`), `age_text`,
     `questions_text` (the board title's count).
   - `src/model_menu.rs`: pure; the model and effort menu (`m`, palette `Model and effort`, or `/model`, `/effort` in the box): `change` (what a pick sends), `model_rows`, `effort_rows`; `session_ui.rs` `open_models` and `ui.rs`'s two `CommandPalette`s show them.
-  - `src/slash_menu.rs`: pure; the `/` menu: `query_of` (the text after `/` while it has no space) and
-    `items_for(commands)` (each command as a `MenuItem`, `/name` with the first line of its description and its
+  - `src/slash_menu.rs`: pure; the `/` menu: `query_of` (the text after `/` while it has no space),
+    `with_pickers` (`/model` and `/effort` first, while the session can switch) and `items_for(commands)` (each command as a `MenuItem`, `/name` with the first line of its description and its
     origin as the hint). `Suggestions` (`SuggestionHints::Descriptions`, `max_width` the box's width, `menu_keys` in
     `session_ui.rs`: Up/Ctrl-p, Down/Ctrl-n, Enter/Tab, Esc) ranks them by label and description and cuts them.
   - `src/footer.rs`: pure, measured in cells (`unicode-width`, as tuidom lays text out); `fit_ranked(facts, ranks,
