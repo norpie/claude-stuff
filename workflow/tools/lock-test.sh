@@ -15,7 +15,7 @@ export XDG_RUNTIME_DIR=$tmp/run WORKFLOW_RESOURCES=$tmp/resources.toml HOME=$tmp
 unset WORKFLOW_LOCKS RESOURCE_LOCKED CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_LOCK_LOAD_SECONDS \
     WORKFLOW_LOCK_LIMIT_SECONDS WORKFLOW_LOCK_BATCH_EVERY WORKFLOW_LOCK_BATCH_SECONDS WORKFLOW_LOCK_PACE_FREE \
     WORKFLOW_LOCK_PACE_SECONDS WORKFLOW_LOCK_PACE_PRESSURE WORKFLOW_LOCK_PACE_LONGEST WORKFLOW_LOCK_PACE_LATE_SECONDS \
-    WORKFLOW_LOCK_MEMORY_MB WORKFLOW_LAND_PLACE WORKFLOW_LOCK_PACE_CALM WORKFLOW_LOCK_PACE_BURST_BUILDS
+    WORKFLOW_LOCK_MEMORY_MB WORKFLOW_LAND_PLACE WORKFLOW_LOCK_PACE_CALM WORKFLOW_LOCK_PACE_BURST_BUILDS NIX_CONFIG
 # Only the cases of bursts have them; the others count on the usual spacing.
 export WORKFLOW_LOCK_PACE_BURST=0
 # No pacing until a case asks for it: the machine's own pressure must not decide what starts.
@@ -1475,6 +1475,29 @@ EOF
     unset WORKFLOW_LOCK_BATCH_EVERY WORKFLOW_LOCK_BATCH_SECONDS
     ok "old and new runs mixed all finish, and no quiet run overlaps anything"
 fi
+
+new_case
+show='printf %s "${NIX_CONFIG-unset}"'
+capped=$'cores = 6\nmax-jobs = 2'
+theirs=$'cores = 3\nextra-substituters = $HOME  a b\n'
+got=$("$lock" --build sh -c "$show")
+[[ $got == "$capped" ]] || fail "a build's NIX_CONFIG is '$got'"
+# The x keeps the command substitution from dropping the value's last newline.
+got=$(NIX_CONFIG=$theirs "$lock" --build sh -c "$show; echo x")
+[[ $got == "$capped"$'\n'"$theirs"x ]] || fail "with the caller's settings it is '$got'"
+got=$("$lock" --build "$lock" --build sh -c "$show")
+[[ $got == "$capped" ]] || fail "a build inside a build has '$got'"
+got=$("$lock" --quiet "$lock" --build sh -c "$show")
+[[ $got == unset ]] || fail "a build inside a quiet run has '$got'"
+for options in --quiet '--need alpha'; do
+    # shellcheck disable=SC2086
+    got=$("$lock" $options sh -c "$show")
+    [[ $got == unset ]] || fail "$options sets NIX_CONFIG to '$got'"
+    # shellcheck disable=SC2086
+    got=$(NIX_CONFIG='cores = 3' "$lock" $options sh -c "$show")
+    [[ $got == 'cores = 3' ]] || fail "$options changes NIX_CONFIG to '$got'"
+done
+ok "a --build run caps nix, the caller's settings come after, and other runs keep theirs"
 
 if command -v git >/dev/null; then
     new_case

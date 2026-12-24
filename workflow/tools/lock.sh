@@ -24,6 +24,7 @@ A build of a workflow-land landing's check queues where the landing started, bef
 A run is stopped at its limit, 20 minutes for --build and 60 otherwise; one with --first and --need has none unless
 given one.
 A run and all its processes get 32 GB of memory, without swap, and one that passes it is killed.
+A --build run's NIX_CONFIG starts with cores = 6 and max-jobs = 2; the caller's own settings follow and win.
 The lock ends with the command, and background processes the command leaves don't keep it.
 Without options the command holds its repo's own lock, kept for repos that still use it.
 EOF
@@ -889,6 +890,8 @@ launch() {
     (
         for fd in "${fds[@]}"; do exec {fd}>&-; done
         export WORKFLOW_LOCKS=${entries% } PATH=$command_path
+        # The queue counts a nix build as one build, however many compilers it runs.
+        [[ $mode != build ]] || export NIX_CONFIG=$'cores = 6\nmax-jobs = 2'${NIX_CONFIG+$'\n'$NIX_CONFIG}
         exec "$env_bin" --default-signal=INT,QUIT "$setpriv_bin" --pdeathsig TERM -- "${prefix[@]}" "$@"
     ) <&0 &
     child=$! phase=running
