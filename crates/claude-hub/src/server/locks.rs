@@ -97,9 +97,10 @@ enum Kind {
     Ticket,
 }
 
-/// `lock.sh`'s figures: the builds that start freely, how long a batch of runs that take the machine
-/// alone goes on, and how long after one the next is due. Times are centiseconds of uptime.
+/// The builds that start freely, for a `lock.sh` that doesn't write `machine.free`.
 const FREE_BUILDS: usize = 6;
+/// `lock.sh`'s figures: how long a batch of runs that take the machine alone goes on, and how long
+/// after one the next is due. Times are centiseconds of uptime.
 const BATCH_LENGTH: u64 = 600 * 100;
 const BATCH_EVERY: u64 = 1200 * 100;
 
@@ -433,7 +434,13 @@ pub fn load(dir: &Path, machine: &str, sessions_dir: Option<&Path>, known: &Know
                 let builds = holders
                     .iter()
                     .filter(|h| h.mode.as_deref() == Some("build"));
-                machine_order(queue, &gate, alone_turn(dir), builds.count())
+                machine_order(
+                    queue,
+                    &gate,
+                    alone_turn(dir),
+                    builds.count(),
+                    free_builds(dir),
+                )
             } else {
                 ticket_order(queue)
             };
@@ -501,6 +508,13 @@ fn alone_turn(dir: &Path) -> bool {
     open || due
 }
 
+/// The builds that start freely on this machine, as the last run to queue for it left them.
+fn free_builds(dir: &Path) -> usize {
+    let text = std::fs::read_to_string(dir.join("machine.free")).unwrap_or_default();
+    let line = text.lines().next().unwrap_or_default();
+    line.trim().parse().unwrap_or(FREE_BUILDS)
+}
+
 /// Which of the machine's waiting tickets, in ticket order, starts next.
 fn next_start(
     left: &[(Ticket, LockRun)],
@@ -542,8 +556,9 @@ fn machine_order(
     gate: &HashSet<u32>,
     mut alone_first: bool,
     running_builds: usize,
+    free_builds: usize,
 ) -> Vec<LockRun> {
-    let mut free = FREE_BUILDS.saturating_sub(running_builds);
+    let mut free = free_builds.saturating_sub(running_builds);
     let mut out: Vec<LockRun> = Vec::with_capacity(left.len());
     let mut last_freely = false;
     while !left.is_empty() {
@@ -553,7 +568,7 @@ fn machine_order(
         if ticket.is_build() {
             free = free.saturating_sub(1);
         } else {
-            free = FREE_BUILDS;
+            free = free_builds;
             // It opens a batch, unless it only held the gate.
             alone_first |= ticket.new && !gate.contains(&run.pid);
         }
@@ -1196,6 +1211,42 @@ mod tests {
                 assert_eq!(order(d), apart, "{running} running");
             }
         }
+    }
+
+    #[test]
+    fn the_free_builds_are_those_the_lock_wrote() {
+        let mut kids = Children(vec![]);
+        let (dir, p) = queue(&mut kids, &["build"; 5]);
+        let d = dir.path();
+        write(d, "machine.free", &["2"]);
+        let expected = [
+            (p[0], 1, true),
+            (p[1], 1, true),
+            (p[2], 3, false),
+            (p[3], 4, false),
+            (p[4], 5, false),
+        ];
+        assert_eq!(order(d), expected);
+
+        let (dir, p) = queue(&mut kids, &["alone", "build", "build", "build"]);
+        let d = dir.path();
+        write(d, "machine.free", &["2"]);
+        let first = kids.spawn();
+        ticket(d, "machine", 0, 5, first, "build", T);
+        let expected = [
+            (first, 1, false),
+            (p[0], 2, false),
+            (p[1], 3, true),
+            (p[2], 3, true),
+            (p[3], 5, false),
+        ];
+        assert_eq!(order(d), expected, "an alone run between builds");
+
+        let (dir, _) = queue(&mut kids, &["build"; 7]);
+        let d = dir.path();
+        write(d, "machine.free", &["two"]);
+        let places: Vec<u32> = order(d).iter().map(|w| w.1).collect();
+        assert_eq!(places, [1, 1, 1, 1, 1, 1, 7]);
     }
 
     #[test]
