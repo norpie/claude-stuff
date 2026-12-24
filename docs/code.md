@@ -204,7 +204,10 @@
     the user's shell, so the pane closes when claude ends well and stays after a failure; then waiting for the hello: `ready`, `untrusted` from the trust dialog, or
     `no_hello`), `Starts` (the last 64); answers the trust dialog in its own starts (`auto_trust`: Down,
     look again, Enter only on Yes). Under systemd the tmux server is started in a scope of its own
-    (tmux makes panes `PartOf` the server's unit, so stopping the hub would kill them).
+    (tmux makes panes `PartOf` the server's unit, so stopping the hub would kill them), and each claude is typed behind
+    `systemd-run --user --scope -p OOMPolicy=continue` (`Tmux::scope_for` in `backend/claude.rs`), so that a child killed for
+    memory doesn't end the session; tried on `true` first, and left out where no scope can be made. The scope is `PartOf` the
+    tmux server's unit, as tmux's pane scopes are.
   - `src/server/exit.rs`: an end a client asked for, held at claude's exit dialog ("Background work is
     running"): when the mod takes a `Stop` on `/mod/poll`, `answer` looks at the session's pane (`tmux_pane`,
     the server's socket from its `$TMUX`) every second while the command is `delivered`, and picks "Exit and
@@ -770,6 +773,9 @@
   `workflow-bash-hook`, `workflow-refuse-prompts`, `workflow-hook-stats`, `workflow-slots`, `workflow-projects`,
   `workflow-notes`, `workflow-lead` and `workflow-overview`
   (`nix/claude-workflow.nix`, enabled by `programs.claude-workflow` in `nix/home-manager-workflow.nix`).
+  `workflow-lead` (`lead.sh`, checked by `lead-test.sh`) types its line behind the same scope as the hub (`set_prefix`).
+  `lead-test.sh <workflow-lead> oom` checks by hand, with 64 MB scopes, that the lead outlives a child killed for memory; the
+  nix build has no systemd to run it.
   `workflow-lock` (`lock.sh`) keeps its locks and holder files in `$XDG_RUNTIME_DIR/workflow-locks/` and takes resource names from `workflow/resources.toml`;
   it stops a run and its child processes at a time limit (20 min for `--build`, 60 otherwise, `--limit` to change);
   each run starts in a scope of its own (`workflow-run-<pid>-<ticks>.scope`, `workflow-load-...` for `--load`) with 32 GB of memory
