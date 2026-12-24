@@ -75,8 +75,7 @@ the user asks for planned work in it, `workflow-notes init` makes its notes fold
   lists and skipped for others. In a repo with `scripts/check`, a worker commits, then runs `workflow-land --check`,
   which picks them, before it reports.
 - **A script the workflow runs** (a queue, a lock wrapper, a check-in) is committed on a branch and used once
-  for real before it reaches `main`. (tandem, 11-30: of six script commits made straight to `main`, two fixed
-  the first; 12-02: a script needed a fix four minutes after landing.)
+  for real before it reaches `main`. (tandem, 11-30: two of six made straight to `main` fixed the first.)
 
 ## Rules
 
@@ -86,9 +85,8 @@ the user asks for planned work in it, `workflow-notes init` makes its notes fold
   empty variable or `"$(cmd)"`; a test copy of what the user runs gets its own socket and no live variables. Test
   tmux is `workflow-tmux -L <name>` (no `$TMUX` or user config), ended by `kill-server`. (nix, 12-12: `$TMUX` ended
   the user's tmux; claude, 12-13: a plugin blocked landings; image-editor, 12-19: `rm "$(…)"` hung agents 40 min.)
-- **Matching processes**: `pgrep -f` and `pkill -f` match their own shell's command line when the pattern is in
-  it, so `pkill -f` can kill the agent's own shell and a `pgrep -f` wait loop never ends. Stop a process by its PID,
-  and a waiting loop of your own by its task (TaskStop) or PID. (tandem: such a loop ran for hours after its worker.)
+- **Matching processes**: `pkill -f` can match and kill the agent's own shell, and a `pgrep -f` wait loop finds itself
+  and never ends (tandem: one ran for hours). Stop a process by its PID, and your own waiting loop by its task or PID.
 - **Leave nothing running**: before the final report, stop every background task you started (TaskStop) and
   every process you started with `&` (by its saved PID). Name in the report anything left running on purpose.
 - **No retry loops** around a command that fails: stop and read the failure, which would only repeat.
@@ -119,9 +117,11 @@ the user asks for planned work in it, `workflow-notes init` makes its notes fold
   378 and cost another repo's worker 40 minutes.)
 - **Something two sessions can't use at once** (a device, a database, a fixed port) goes through `--need <name>`, with
   the name in `~/.claude/workflow/resources.toml`. Run `AGENTS.md`'s status command first: the user may be on it.
+- **A program that may use much memory** (a benchmark, a model load) and runs outside the lock gets its own limit:
+  `systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 <command>`, or a higher figure if it needs one.
+  (constellation, 12-24: one grew to 49 GB and ended its lead.)
 - **Give the lock back between runs**: size a run to what it has to show, and release the lock while reading
-  results or waiting on a timer. Agree a hold of more than about 10 minutes with the lead first. (claude, 12-04:
-  one worker held the shared device for half an hour while two others waited.)
+  results or waiting on a timer. Agree a hold of over 10 minutes with the lead first. (claude, 12-04: one took 30.)
 - Follow only your own runs' results, so other sessions' runs don't wake you.
 
 ## Working in parallel
