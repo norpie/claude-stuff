@@ -17,6 +17,10 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   agent waiting on its own background work no longer wakes the lead, so the timer is the only regular wake
   besides final reports and messages. (claude, 12-08: once waiting notices stopped waking the lead, nothing in
   the rules said how often it should look.)
+- **The hub mod skips a check-in with nothing to say**: when that exact prompt comes from the timer, it runs
+  `workflow-checkin` first and drops the prompt if that prints nothing, or while the usage limit that ended the last
+  turn hasn't reset. It lets one through once 30 minutes have passed since the lead's last turn, so notices and review
+  answers wait at most about 52 minutes. Any other wording is never skipped, so use the prompt below word for word.
 - **Each check-in**, in order:
   1. `workflow-checkin`, acting on each line. It prints nothing when all is well; each line says what it found
      (overlapping files, low disk, a silent or overlong-waiting agent, a stopped worker whose branch isn't in
@@ -34,9 +38,8 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   it as the last step once no agents run and nothing of the lead's is queued, before any compaction. Timers
   survive a compaction but not a restart: after one, list them and make it again. (seer, 12-11: three workers
   started without a timer, and a test hung 80 minutes on the build lock until the user asked why.)
-- **Dated events get a one-shot timer** (`recurring: false`): a run to repeat after a reset, the time a long run
-  should end, a decision whose default takes effect at a set time. The event also goes in `STATUS.md`'s Next
-  with its time, so a restart can set the timer again.
+- **Dated events get a one-shot timer** (`recurring: false`): a run to repeat after a reset, a long run's expected
+  end, a default that takes effect at a set time. `STATUS.md`'s Next lists it with its time, in case of a restart.
 - **Clearing what finished agents left**: a worktree whose agent is done goes, with its branch when that is in
   `main` (`git cherry` for one merged under other commits); ask about worktrees the user made by hand. A branch
   parked on purpose is listed in `.claude/parked-branches.txt` (one per line, `#` comments), which `workflow-checkin`
