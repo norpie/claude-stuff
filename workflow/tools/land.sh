@@ -13,6 +13,9 @@ Landing rebases the branch onto main in its own worktree, runs scripts/check the
 tested commit, and removes the worktree and the branch. --check runs scripts/check on the commit and records
 that it passed, and a landing then checks only what has changed since.
 
+A check that starts while another in this repo is checking the same changes (rebased or not), more of them or
+a part of them says who is running it, on stderr, and then runs as usual.
+
 Neither runs the check when a commit not yet in main has an author or committer email ending in .invalid, as a
 test's does. A landing looks after its rebase, which writes the committer anew on the commits it rewrites.
 
@@ -59,7 +62,7 @@ say() { echo "workflow-land: $*" >&2; }
 unset WORKFLOW_LAND_PLACE
 
 command_line=$(printf '%q ' workflow-land "$@")
-log='' finished='' record='' record_head='' mode='' branch='' nowait=''
+log='' finished='' record='' record_head='' running='' mode='' branch='' nowait=''
 # The last line of stderr: how it went, in a form a grep or `tail -n 1` finds.
 verdict() { # <status> <reason> [commit]
     if [[ $1 == 0 ]]; then
@@ -93,6 +96,7 @@ on_signal() {
 on_exit() {
     local status=$?
     [[ -z $record ]] || rm -f -- "$record"
+    end_run
     if [[ -z $finished ]]; then
         say "stopped by an unexpected error (exit $status)"
         verdict "$status" "stopped by an unexpected error"
@@ -162,6 +166,51 @@ step() { # <name>
 
 short() { echo "${1:0:9}"; }
 
+# Records that this run is checking <commit>, then says which other live runs check the same changes. The record is
+# written before the others are read, so that of two runs starting together at least one sees the other. Changes are
+# compared by patch id, since a rebase gives the same work new hashes; a merge has no patch and counts by its hash.
+announce_run() { # <worktree> <commit> <branch>
+    local ids ticks kind=--check file fields theirs ours_only theirs_only who
+    ids=$({
+        git -C "$1" rev-list --no-merges "main..$2" |
+            git -C "$1" diff-tree --stdin -r -p --full-index --no-ext-diff --no-textconv |
+            git -C "$1" patch-id --verbatim | cut -d ' ' -f 1 &&
+            git -C "$1" rev-list --merges "main..$2"
+    } 2>/dev/null | sort -u) || return 0
+    [[ -n $ids ]] || return 0
+    ticks=$(start_ticks $$) || return 0
+    [[ $mode == check ]] || kind=landing
+    running=$state/running/$$
+    { printf '%s\n' "$$" "$ticks" "$kind" "$3" "$1" "$2" "$(printf '%(%F %T)T' -1)" "$ids" >"$state/running/.$$" &&
+        mv -f -- "$state/running/.$$" "$running"; } 2>/dev/null || true
+    for file in "$state"/running/*; do
+        [[ -f $file ]] || continue
+        { mapfile -t fields <"$file"; } 2>/dev/null || continue
+        ((${#fields[@]} > 7)) || continue
+        [[ ${fields[0]} =~ ^[1-9][0-9]*$ && ${fields[0]} != "$$" && ${fields[2]} =~ ^(--check|landing)$ &&
+            ${fields[5]} =~ ^[0-9a-f]+$ ]] || continue
+        ticks=$(start_ticks "${fields[0]}") || continue
+        [[ $ticks == "${fields[1]}" ]] || continue
+        theirs=$(printf '%s\n' "${fields[@]:7}")
+        ours_only=$(comm -23 <(echo "$ids") <(echo "$theirs") 2>/dev/null) || continue
+        theirs_only=$(comm -13 <(echo "$ids") <(echo "$theirs") 2>/dev/null) || continue
+        who="a ${fields[2]} of ${fields[3]} at $(short "${fields[5]}")"
+        who+=" (pid ${fields[0]}, since ${fields[6]}, in ${fields[4]})"
+        if [[ -z $ours_only && -z $theirs_only ]]; then
+            say "these commits are already being checked by $who"
+        elif [[ -z $ours_only ]]; then
+            say "these commits and more are already being checked by $who"
+        elif [[ -z $theirs_only ]]; then
+            say "this check also covers the commits being checked by $who"
+        fi
+    done
+}
+
+end_run() {
+    [[ -z $running ]] || rm -f -- "$running" 2>/dev/null || true
+    running=''
+}
+
 passed() { [[ -e $state/passed/$1 ]]; }
 
 record_pass() { # <commit>
@@ -215,6 +264,7 @@ run_check() { # <worktree> <commit> <known good commit> <name for the log>
     fi
     log=$state/logs/$(date +%Y%m%d-%H%M%S)-${4//[^a-zA-Z0-9._-]/-}-$(short "$2").log
     say "checking $(short "$2"), from $(short "$3") on (log: $log)"
+    announce_run "$1" "$2" "$4"
     # `tools` is the PATH prefix the package adds; the check gets the caller's PATH, as with workflow-lock.
     (
         cd "$1"
@@ -231,9 +281,11 @@ run_check() { # <worktree> <commit> <known good commit> <name for the log>
         done
         kill -KILL -- "-$check" 2>/dev/null || true
         check=''
+        end_run
         return 1
     fi
     check=''
+    end_run
     if [[ $status != 0 ]]; then
         failing=$(awk '/^== / { text = "" } { text = text $0 "\n" } END { printf "%s", text }' "$log")
         tail -n 60 <<<"$failing" | cut -c 1-400 >&2
@@ -247,6 +299,8 @@ state_for() { # <main checkout>
     state=${XDG_STATE_HOME:-$HOME/.local/state}/workflow-land/$(basename -- "$1")-${sum:0:8}
     mkdir -p -- "$state/logs" "$state/passed"
     find "${state:?}/logs" "${state:?}/passed" -type f -mtime +30 -delete || true
+    mkdir -p -- "$state/running" 2>/dev/null || true
+    find "${state:?}/running" -type f -mtime +30 -delete 2>/dev/null || true
 }
 
 check_here() {

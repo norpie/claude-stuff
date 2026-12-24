@@ -725,6 +725,181 @@ exits 0 one
 landed one
 ok "a test's email on a commit already in main doesn't matter"
 
+# Records of the running checks, which --check and a landing both write.
+state_dir() { echo "$tmp"/state/workflow-land/repo"$n"-*; }
+begin() { # <name> <checkout> <args...>: starts it there and waits until its check runs
+    local name=$1 dir=$2 want=1
+    shift 2
+    [[ ! -e $tmp/checks ]] || want=$(($(checks) + 1))
+    rm -f -- "$tmp/check.pid"
+    cd "$dir"
+    start "$name" "$@"
+    cd "$repo"
+    eventually "the check of $name runs" nth_check "$want"
+}
+stop_run() { # <name>
+    kill -TERM "${pid[$1]}"
+    ends "$1" 143
+}
+silent() { # <name>: nothing on stderr but what every check prints
+    ! grep -vE '^(workflow-land: (checking |CHECK PASSED |[0-9a-f]{9} passed$)|log: )' "$tmp/$1.err" >&2 || fail "$1 says more than usual"
+}
+copy_branch() { # <name> <commit>...: a worktree on main with the commits cherry-picked
+    local name=$1
+    shift
+    git -C "$repo" worktree add -q -b "$name" "$repo/.claude/worktrees/$name" main
+    git -C "$repo/.claude/worktrees/$name" cherry-pick "$@" >"$tmp/pick.out"
+}
+who() { # <kind> <branch> <name of the run>
+    echo "a $1 of $2 at $(at "$2" | cut -c 1-9) \\(pid ${pid[$3]}, since [0-9-]{10} [0-9:]{8}, in $repo/.claude/worktrees/$2\\)"
+}
+no_running() { [[ -z $(find "$(state_dir)/running" -type f) ]]; }
+
+new_repo
+touch "$tmp/hold"
+begin first "$wt" --check
+silent first
+begin second "$wt" --check
+says "these commits are already being checked by $(who --check one first)" second
+rm "$tmp/hold"
+ends first 0
+ends second 0
+verdict 'CHECK PASSED [0-9a-f]{9}' second
+no_running || fail "a passed check left its record"
+ok "a second check of the same commit says who is checking it, and passes too"
+
+new_repo
+change "$repo" notes
+copy_branch two one
+[[ $(at one) != "$(at two)" ]] || fail "the copy isn't rebased"
+touch "$tmp/hold"
+begin first "$wt" --check
+begin second "$repo/.claude/worktrees/two" --check
+says "these commits are already being checked by $(who --check one first)" second
+stop_run first
+stop_run second
+no_running || fail "a stopped check left its record"
+ok "the same work rebased onto a main that moved counts as the same"
+
+new_repo
+change "$repo" notes
+copy_branch two one
+change "$repo/.claude/worktrees/two" more
+touch "$tmp/hold"
+begin small "$wt" --check
+begin big "$repo/.claude/worktrees/two" --check
+says "this check also covers the commits being checked by $(who --check one small)" big
+stop_run small
+begin small "$wt" --check
+says "these commits and more are already being checked by $(who --check two big)" small
+stop_run small
+stop_run big
+ok "a check of more commits, or of a part of them, says which way round it is"
+
+new_repo
+copy_branch two one
+touch "$tmp/hold"
+begin check "$wt" --check
+begin land "$repo" two
+says "these commits are already being checked by $(who --check one check)" land
+stop_run check
+begin check "$wt" --check
+says "these commits are already being checked by $(who landing two land)" check
+rm "$tmp/hold"
+ends land 0
+ends check 0
+no_running || fail "a landing left its record"
+ok "a landing and a --check see each other"
+
+new_repo
+add_branch two
+touch "$tmp/hold"
+begin first "$wt" --check
+begin second "$repo/.claude/worktrees/two" --check
+silent second
+rm "$tmp/hold"
+ends first 0
+ends second 0
+ok "a check of other work says nothing"
+
+# Records made to order, under this shell's pid, from the one a real run wrote.
+new_repo
+change "$wt" more
+touch "$tmp/hold"
+begin first "$wt" --check
+mapfile -t real <"$(state_dir)/running/${pid[first]}"
+stop_run first
+rm "$tmp/hold"
+real[0]=$$ real[1]=$ticks
+[[ ${#real[@]} == 9 ]] || fail "the record of two commits has ${#real[@]} lines"
+made=$(state_dir)/running/$$
+check_again() {
+    rm -f -- "$(state_dir)/passed/$(at one)"
+    (cd "$wt" && exits 0 --check)
+}
+probe() { # <line of a record>...
+    printf '%s\n' "$@" >"$made"
+    check_again
+}
+speaks() {
+    probe "${real[@]}"
+    says "these commits are already being checked by a --check of one at .* \\(pid $$, "
+}
+mute() { # <line of a record>...
+    speaks
+    probe "$@"
+    silent land
+}
+zeros=0000000000000000000000000000000000000000
+mute "${real[0]}" 1 "${real[@]:2}"
+mute nobody "${real[@]:1}"
+mute "${real[@]:0:2}" other "${real[@]:3}"
+mute "${real[@]:0:5}" nothing "${real[@]:6}"
+mute "${real[@]:0:7}"
+mute garbage
+mute ''
+mute "${real[@]:0:7}" "$zeros"
+mute "${real[@]:0:7}" "$zeros" "${real[7]}"
+speaks
+chmod 000 "$made"
+check_again
+silent land
+rm -f -- "$made"
+ok "stale, broken, unreadable and unrelated records say nothing and the check passes"
+
+new_repo
+touch "$tmp/hold"
+begin first "$wt" --check
+first_check=$(<"$tmp/check.pid")
+begin second "$wt" --check
+says 'already being checked' second
+stop_run second
+kill -KILL "${pid[first]}"
+wait "${pid[first]}" 2>/dev/null || true
+[[ -e $(state_dir)/running/${pid[first]} ]] || fail "a killed check's record is gone"
+begin second "$wt" --check
+silent second
+rm "$tmp/hold"
+ends second 0
+eventually "the stranded check ends" gone "$first_check"
+ok "the record a killed check leaves says nothing"
+
+new_repo
+(cd "$wt" && exits 0 --check)
+rm -r -- "$(state_dir)/running"
+touch "$(state_dir)/running"
+rm -- "$(state_dir)/passed/$(at one)"
+(cd "$wt" && exits 0 --check)
+silent land
+[[ $(checks) == 2 ]] || fail "the check ran $(checks) times"
+ok "a check runs as usual when no record can be written"
+
+new_repo
+change "$wt" broken
+(cd "$wt" && exits 6 --check)
+no_running || fail "a failed check left its record"
+ok "a failed check leaves no record"
+
 [[ -z $(find "$tmp/state" -name '.*' -type f) ]] || fail "temporary records left"
 cd "$tmp"
 echo "all passed"

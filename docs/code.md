@@ -827,6 +827,7 @@
   or 30 for a quiet or load run's wait for the machine.
   `workflow-land` (`land.sh`, checked by `land-test.sh` in the same build) lands a branch; its logs and the commits
   that passed are in `$XDG_STATE_HOME/workflow-land/<repo>-<hash of its path>/`.
+  While a check runs it has a record there in `running/`, by which another one says that it covers the same patches.
   It refuses, with exit 8, commits not yet in main whose author or committer email ends in `.invalid`.
   `workflow-watch` (`watch.sh`, checked by `watch-test.sh`) is a worker's watch on its coder: it exits when the coder
   ends its turn or looks stuck, reading the transcript as `workflow-checkin` does.
