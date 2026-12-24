@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use async_trait::async_trait;
 use claude_hub::protocol::{ClientMsg, FolderListing, ServerMsg, StartOptions};
 use claude_transcript::backends;
 use claude_transcript::starts::{StartState, StartView, Want};
@@ -15,7 +14,7 @@ use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::{FlexDirection, Length, Overflow, Style};
 use tuidom_components::{
     Button, Combobox, FileEntry, FilePicker, FilePickerRef, FileSource, Label, LabelTone, List,
-    Modal, PickMode, SegmentedControl, TextInput, file_picker_ref,
+    Modal, PickMode, SegmentedControl, TextInput, async_trait, file_picker_ref,
 };
 use tuidom_ui::{
     NodeRef, Signal, View, component, derived, dyn_spans, effect, fragment, node_ref, on_cleanup,
@@ -825,8 +824,8 @@ impl Starter {
                         if let (Some(root), Want::Created { path, .. }) = (self.root.get(), &want) {
                             let parent = folder_at(&root, path);
                             self.folders.refresh(&parent);
-                            // tuidom (9b5058a) drops this for the first row: the refreshed listing
-                            // isn't in yet, and a refresh doesn't hold a pending selection.
+                            // After the refresh: the picker holds a selection the refreshed
+                            // listing doesn't have yet.
                             self.selected.set(Some(parent.join(&c.name)));
                         }
                     }
