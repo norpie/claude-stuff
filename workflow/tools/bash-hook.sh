@@ -39,198 +39,10 @@ fi
 cmd=${fields[0]:0:65536}
 session=${fields[1]} agent_id=${fields[2]} agent_type=${fields[3]} cwd=${fields[4]} background=${fields[5]}
 
-# The scanner: turns the command into one line per top-level simple command (quoted text and heredoc bodies
-# dropped, `sh -c` arguments inlined in parentheses), then tests each rule on those lines.
-read -r -d '' prog <<'AWK' || true
-function trim(x) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", x); return x }
-function tail(x) { return substr(x, length(x) - 40) }
-function is_shc(x) { return tail(x) ~ /(^|[[:space:];&|(){!\/])(sh|bash|zsh|dash)[[:space:]]+-[a-zA-Z]*c[[:space:]]+$/ }
-function addline(x) { x = trim(x); if (x != "") L[++nl] = x }
-
-function match_close(s, p, o, cl,   n, j, d, ch) {
-  n = length(s); d = 0
-  for (j = p; j <= n; j++) {
-    ch = substr(s, j, 1)
-    if (ch == o) d++
-    else if (ch == cl) { d--; if (d == 0) return j }
-  }
-  return n
-}
-
-# s[i] is a double quote. Sets dq_end (index of the closing quote), dq_kept (the expansions inside) and dq_raw.
-function dquote(s, i,   n, c, d, j, e, k, kept) {
-  n = length(s); kept = ""; j = i + 1
-  while (j <= n) {
-    c = substr(s, j, 1)
-    if (c == "\"") break
-    if (c == "\\") { j += 2; continue }
-    if (c == "$") {
-      d = substr(s, j + 1, 1)
-      if (d == "(") {
-        e = match_close(s, j + 1, "(", ")")
-        kept = kept "$(" scan(substr(s, j + 2, e - j - 2), 1) ")"
-        j = e + 1; continue
-      }
-      if (d == "{") { e = match_close(s, j + 1, "{", "}"); kept = kept substr(s, j, e - j + 1); j = e + 1; continue }
-      if (d ~ /[A-Za-z_]/) {
-        k = j + 1
-        while (k <= n && substr(s, k, 1) ~ /[A-Za-z0-9_]/) k++
-        kept = kept substr(s, j, k - j); j = k; continue
-      }
-      if (d ~ /[0-9@*#?!$-]/) { kept = kept "$" d; j += 2; continue }
-    }
-    if (c == "`") {
-      k = j + 1
-      while (k <= n && substr(s, k, 1) != "`") { if (substr(s, k, 1) == "\\") k++; k++ }
-      kept = kept substr(s, j, k - j + 1); j = k + 1; continue
-    }
-    j++
-  }
-  dq_end = j; dq_kept = kept; dq_raw = substr(s, i + 1, j - i - 1)
-}
-
-# s[i] is a newline with heredocs pending: returns the index just before the line after the last body.
-function skip_heredocs(s, i,   n, pos, h, k, ln) {
-  n = length(s); pos = i + 1
-  for (h = 1; h <= npend; h++) {
-    while (pos <= n) {
-      k = pos
-      while (k <= n && substr(s, k, 1) != "\n") k++
-      ln = substr(s, pos, k - pos); pos = k + 1
-      if (pd[h]) sub(/^\t+/, "", ln)
-      if (ln == pw[h]) break
-    }
-  }
-  npend = 0
-  return pos - 1
-}
-
-function scan(s, inl,   n, i, j, c, p, r, e, k, raw, dash, w, ch) {
-  n = length(s); r = ""
-  for (i = 1; i <= n; i++) {
-    c = substr(s, i, 1)
-    if (c == "\\") { if (substr(s, i + 1, 1) == "\n") r = r " "; i++; continue }
-    if (c == "'") {
-      j = i + 1
-      while (j <= n && substr(s, j, 1) != "'") j++
-      raw = substr(s, i + 1, j - i - 1)
-      if (is_shc(r)) r = r "(" scan(raw, 1) ")"; else r = r "''"
-      i = j; continue
-    }
-    if (c == "\"") {
-      dquote(s, i)
-      e = dq_end; raw = dq_raw; k = dq_kept
-      if (is_shc(r)) r = r "(" scan(raw, 1) ")"; else r = r "\"" k "\""
-      i = e; continue
-    }
-    if (c == "<" && substr(s, i, 3) == "<<<") { r = r "<<<"; i += 2; continue }
-    if (c == "<" && substr(s, i, 2) == "<<") {
-      k = i + 2; dash = 0
-      if (substr(s, k, 1) == "-") { dash = 1; k++ }
-      while (substr(s, k, 1) ~ /[ \t]/) k++
-      w = ""
-      while (k <= n && substr(s, k, 1) !~ /[[:space:];&|()<>]/) {
-        ch = substr(s, k, 1)
-        if (ch != "'" && ch != "\"" && ch != "\\") w = w ch
-        k++
-      }
-      npend++; pw[npend] = w; pd[npend] = dash
-      r = r " "; i = k - 1; continue
-    }
-    if (c == ";" || c == "|" || c == "&" || c == "\n") {
-      if (c == "&" && (substr(s, i - 1, 1) == ">" || substr(s, i - 1, 1) == "<" || substr(s, i + 1, 1) == ">")) { r = r c; continue }
-      if (c != "\n" && substr(s, i + 1, 1) == c) i++
-      if (inl) {
-        r = r " ; "
-        if (c == "\n" && npend > 0) i = skip_heredocs(s, i)
-      } else {
-        addline(r); r = ""
-        if (c == "\n" && npend > 0) i = skip_heredocs(s, i)
-      }
-      continue
-    }
-    if (c == "#") {
-      p = substr(s, i - 1, 1)
-      if (i == 1 || p ~ /[[:space:];&|(]/) {
-        while (i < n && substr(s, i + 1, 1) != "\n") i++
-        continue
-      }
-    }
-    r = r c
-  }
-  if (inl) return r
-  addline(r)
-  return ""
-}
-
-function rm_fires(line,   rem, a) {
-  rem = line
-  while (match(rem, RM)) {
-    a = substr(rem, RSTART + RLENGTH); rem = a
-    sub(/[;&|].*$/, "", a)
-    gsub(/[$][{][A-Za-z_][A-Za-z0-9_]*:[?][^}]*[}]/, "", a)
-    if (a ~ /[$`]/) return 1
-  }
-  return 0
-}
-
-function commit_fires(line,   a) {
-  if (!match(line, GIT)) return 0
-  a = substr(line, RSTART + RLENGTH)
-  gsub(/[$][(][^)]*[)]/, "", a)
-  sub(/[;&|].*$/, "", a)
-  if (a ~ /(^|[[:space:]])-[a-zA-Z]*a[a-zA-Z]*([[:space:]]|$)/) return 1
-  if (a ~ /(^|[[:space:]])--all([[:space:]]|$)/) return 1
-  return a !~ /(^|[[:space:]])--([[:space:]]|$)/
-}
-
-function loop_fires(v,   rem) {
-  if (v ~ /(timeout|break|exit|return|seq|[(][(]|-lt|-le|-gt|-ge|SECONDS)/) return 0
-  rem = v
-  while (match(rem, WH)) {
-    rem = substr(rem, RSTART + RLENGTH)
-    if (rem !~ /^(IFS=[^[:space:]]*[[:space:]]+)?read([[:space:]]|$)/) return 1
-  }
-  return 0
-}
-
-BEGIN {
-  while ((getline ln) > 0) src = src (got++ ? "\n" : "") ln
-  W = "(sudo|command|exec|nice|time|env|do|then|else|xargs([[:space:]]+-[^[:space:]]+)*|timeout([[:space:]]+-[^[:space:]]+)*[[:space:]]+[0-9.]+[smhd]?|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)"
-  CP = "(^|[({;&|!])[[:space:]]*(" W "[[:space:]]+)*"
-  PG = CP "(pgrep|pkill)[[:space:]]+([^;&|)]*[[:space:]])?(-[a-zA-Z0-9]*f[a-zA-Z0-9]*|--full)([[:space:])]|$)"
-  RM = CP "rm[[:space:]]+"
-  GIT = CP "git(([[:space:]]+-C[[:space:]]+[^[:space:]]+)|([[:space:]]+-c[[:space:]]+[^[:space:]]+)|([[:space:]]+--[a-z-]+(=[^[:space:]]+)?))*[[:space:]]+commit([[:space:]]|$|[)])"
-  TO = CP "timeout([[:space:]]+-[^[:space:]]+)*[[:space:]]+[0-9.]+[smhd]?([[:space:]]|$)"
-  WH = CP "(while|until)[[:space:]]+"
-  BWC = "cargo([[:space:]]+[+][^[:space:]]+)?[[:space:]]+(build|test|nextest|clippy|check)"
-  BWN = "nix[[:space:]]+(build|flake[[:space:]]+check)"
-  BWRE = "(^|[[:space:](])(" BWC "|" BWN ")([[:space:])]|$)"
-
-  scan(src, 0)
-  for (j = 1; j <= nl; j++) whole = whole (j > 1 ? " ; " : "") L[j]
-  for (j = 1; j <= nl; j++) {
-    l = L[j]
-    if (l ~ PG) f["pgrep-f"] = 1
-    if (rm_fires(l)) f["rm-subst"] = 1
-    if (commit_fires(l)) f["commit-paths"] = 1
-    if (match(l, BWRE) && substr(l, 1, RSTART - 1) !~ /workflow-lock/) f["build-no-lock"] = 1
-    if (match(l, TO)) {
-      rem = substr(l, RSTART + RLENGTH)
-      if (rem ~ BWRE || rem ~ /workflow-lock/) f["timeout-outside-lock"] = 1
-    }
-  }
-  if (loop_fires(whole)) f["loop-no-limit"] = 1
-  split("pgrep-f rm-subst commit-paths build-no-lock timeout-outside-lock loop-no-limit", ord, " ")
-  for (j = 1; j <= 6; j++) if (ord[j] in f) print ord[j]
-}
-AWK
-
-# Prints two lines for a command started in $CD_CWD: `bare-cat` if a top-level cat reads the command's own stdin,
-# else nothing; then the folder the shell is left in, taking each command to succeed, or nothing when that can't
-# be told. Prints nothing at all when the command can't be read to its end. The scanner above drops quoted text
-# and nesting, so it can't answer either.
-read -r -d '' cdprog <<'AWK' || true
+# How to skip over shell syntax, for both programs below: `s` is the command and `n` its length. Heredocs go to
+# gawk by descriptor, since bash's own `read` takes one a byte at a time.
+with_lib() {
+    "$@" 3<<'AWK'
 function at(i) { return substr(s, i, 1) }
 function is_meta(c) { return c == "" || index(" \t\n;&|()<>", c) > 0 }
 
@@ -336,7 +148,429 @@ function subst(i,   c, d, e, hw, hd) {
   bad = 1
   return n
 }
+AWK
+}
 
+# The scanner turns the command into one normalized text, in which a quoted string is part of one word with its special
+# characters encoded, and $(...), backticks and `sh -c` arguments are groups in parentheses. A walk over the text then
+# tests each rule on its simple commands, past the wrappers it knows. What it can't follow (a wrapper or variable it
+# doesn't know, a script, a heredoc body) matches nothing.
+#
+# Codes in the text: \001 N \002 the group N, \003 before an expansion in double quotes, \005 the & of a redirection,
+# \006 &&, \010 ||, \016 to \035 the encoded characters, \036 $$, \037 a command substitution inside ${...}.
+scan_rules() {
+    CD_CWD=$cwd gawk -f /dev/fd/3 -f /dev/fd/4 4<<'AWK'
+function enc(x,   i, m, c, r) {
+  if (x !~ /[[:space:];|&()<>`$"'\\#]/) return x
+  m = length(x)
+  if (m > 2000) m = 2000
+  for (i = 1; i <= m; i++) { c = substr(x, i, 1); r = r ((c in code) ? code[c] : c) }
+  return r
+}
+function dec(x,   i, m, c, r) {
+  m = length(x)
+  for (i = 1; i <= m; i++) { c = substr(x, i, 1); r = r ((c in char) ? char[c] : c) }
+  return r
+}
+function is_shc(r) {
+  return substr(r, length(r) - 60) ~ /(^|[[:space:];&|(){!\/])(sh|bash|zsh|dash)([[:space:]]+-[^[:space:]]+)*[[:space:]]+-[a-zA-Z]*c[[:space:]]+$/
+}
+# i is at a "$": returns the text for the expansion and leaves the index of its last character in dol_end.
+function expansion(i, mark,   d, e, x) {
+  d = at(i + 1); dol_end = i + 1
+  if (d == "$") return "\036"
+  if (d == "(") {
+    if ((e = arith(i + 1))) { dol_end = e; return "_" }
+    e = subst(i + 1)
+    x = "$(" scan(i + 2, e - 1) ")"
+    dol_end = e
+    return x
+  }
+  if (d == "{") {
+    dol_end = e = brace(i + 1); x = substr(s, i, e - i + 1)
+    if (x ~ /^[$][{][A-Za-z_][A-Za-z0-9_]*(\[[@*]\])?[}]$/) return mark x
+    if (x ~ /^[$][{][A-Za-z_][A-Za-z0-9_]*:[?]/) return "_"
+    return x ~ /[$][(]|`/ ? "${\037}" : "${_}"
+  }
+  if (d ~ /[A-Za-z_]/) {
+    for (e = i + 1; e < n && at(e + 1) ~ /[A-Za-z0-9_]/; e++) ;
+    dol_end = e
+    return mark substr(s, i, e - i + 1)
+  }
+  if (d != "" && index("0123456789@*#?!-", d)) return "$" (d == "#" ? "_" : d)
+  dol_end = i
+  return code["$"]
+}
+function dquoted(i, b,   c, d, r) {
+  for (; i <= b; i++) {
+    c = at(i)
+    if (c == "\\") {
+      d = at(++i)
+      if (d != "" && index("$`\"\\", d)) r = r code[d]
+      else if (d != "\n") r = r code["\\"] enc(d)
+    } else if (c == "$") { r = r expansion(i, "\003"); i = dol_end }
+    else if (c == "`") { d = backtick(i); r = r "$(" scan(i + 1, d - 1) ")"; i = d }
+    else r = r ((c in code) ? code[c] : c)
+  }
+  return r == "" ? "''" : r
+}
+function scan(i, b,   first, n0, c, d, e, r, hw, hd) {
+  first = i; n0 = n; n = b; hw[0] = 0
+  for (; i <= n; i++) {
+    c = at(i); d = i < n ? at(i + 1) : ""
+    if (c == "\\") { if (d != "\n") r = r enc(d); i++ }
+    else if (c == "'") {
+      e = squote(i)
+      if (is_shc(r)) r = r "(" scan(i + 1, e - 1) ")"
+      else r = r (e == i + 1 ? "''" : enc(substr(s, i + 1, e - i - 1)))
+      i = e
+    } else if (c == "\"") {
+      e = skipdq(i)
+      if (is_shc(r)) r = r "(" scan(i + 1, e - 1) ")"
+      else r = r dquoted(i + 1, e - 1)
+      i = e
+    } else if (c == "$" && d == "'") { e = ansi(i + 1); r = r enc(substr(s, i + 2, e - i - 2)); i = e }
+    else if (c == "$" && d == "\"") continue
+    else if (c == "$") { r = r expansion(i, ""); i = dol_end }
+    else if (c == "`") { e = backtick(i); r = r "$(" scan(i + 1, e - 1) ")"; i = e }
+    else if (c == "(" && (e = arith(i))) { r = r "_"; i = e }
+    else if (c == "<" && substr(s, i, 3) == "<<<") { r = r "<<<"; i += 2 }
+    else if (c == "<" && d == "<") { i = heredoc(i, hw, hd); r = r " " }
+    else if (c == "&" && (d == ">" || (i > first && at(i - 1) ~ /[<>]/))) r = r "\005"
+    else if (c == "&" && d == "&") { r = r " \006 "; i++ }
+    else if (c == "|" && d == "|") { r = r " \010 "; i++ }
+    else if (c == "|" && i > first && at(i - 1) == ">") continue
+    else if (c == "|") { r = r " | "; if (d == "&") i++ }
+    else if (c == "&") r = r " & "
+    else if (c == ";" || c == "\n") { r = r " ; "; if (c == "\n" && hw[0]) i = bodies(i, hw, hd) }
+    else if (c == "#" && (i == first || at(i - 1) ~ /[[:space:];&|(]/)) { while (i < n && at(i + 1) != "\n") i++ }
+    else r = r c
+  }
+  n = n0
+  return r
+}
+
+function expand(w, quoted,   r, x, v, tok) {
+  while (match(w, /\003?[$]([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*(\[[@*]\])?[}])/)) {
+    x = v = tok = substr(w, RSTART, RLENGTH); r = r substr(w, 1, RSTART - 1); w = substr(w, RSTART + RLENGTH)
+    gsub(/[^A-Za-z0-9_]/, "", x)
+    if (x in val) {
+      v = val[x]
+      if (quoted || (tok ~ /^\003/ && tok !~ /\[/)) gsub(/ /, code[" "], v)
+      else gsub(code[" "] "|" code["\n"], " ", v)
+    }
+    r = r v
+  }
+  return r w
+}
+function words(x, W,   R, V, m, i, j, k, nw, w) {
+  m = split(x, R, " ")
+  for (i = 1; i <= m; i++) {
+    if (R[i] !~ /[$][A-Za-z_{]/) { W[++nw] = R[i]; continue }
+    w = expand(R[i], R[i] ~ ASSIGN)
+    k = split(w, V, " ")
+    for (j = 1; j <= k; j++) W[++nw] = V[j]
+  }
+  return nw
+}
+
+# val holds the text the command gives a variable, tmpdir marks one set by mktemp, and found one with pgrep -f's output.
+function forget(name) { delete val[name]; delete tmpdir[name]; delete found[name] }
+function name_of(w) { sub(/[+]?=.*/, "", w); return w }
+function group_of(w) { sub(/^[^\001]*\001/, "", w); sub(/\002.*/, "", w); return w }
+# The substitutions in the words of an assignment are walked before this, which is where found is set.
+function assign(w,   name, v) {
+  name = name_of(w); v = w; sub(/^[^=]*=/, "", v)
+  delete val[name]; delete tmpdir[name]
+  if (w ~ /^[^=]*[+]=/ || v == "" || v == "''") return
+  if (v !~ /\001/) { val[name] = v; return }
+  if (v ~ /^\001[0-9]+\002$/ && G[group_of(v)] !~ /\001|[(]/) val[name] = G[group_of(v)]
+  else if (v ~ /^[$]\001[0-9]+\002$/ && G[group_of(v)] ~ MKTEMP) tmpdir[name] = 1
+}
+
+# The folder a path names when the shell is in dir, or "" when that can't be told.
+function resolve(x) {
+  if (x ~ /^\003?[$][A-Za-z_{]/) {
+    sub(/^\003?[$][{]?/, "", x); sub(/[^A-Za-z0-9_].*/, "", x)
+    return x in tmpdir ? "/tmp/_" : ""
+  }
+  if (x ~ /^[$]\001/) return G[group_of(x)] ~ MKTEMP ? "/tmp/_" : ""
+  if (x == "" || x ~ /^[$~-]/) return ""
+  return x ~ /^\// ? x : dir == "" ? "" : dir "/" x
+}
+function in_tmp(d) {
+  while (sub(/\/[^\/]+\/\.\.(\/|$)/, "/", d)) ;
+  return d ~ /^\/tmp(\/|$)/
+}
+
+function skip_options(W, k, nw, valued) {
+  for (; k <= nw && W[k] ~ /^-/; k++) {
+    if (W[k] == "--") return k + 1
+    if (W[k] ~ /^--(signal|kill-after|unit|property|slice|setenv|working-directory|adjustment)$/) k++
+    else if (length(W[k]) == 2 && index(valued, substr(W[k], 2))) k++
+  }
+  return k
+}
+# k is after `workflow-lock`: returns the index of its command, and sets lock_mode when it asks for the machine.
+function skip_lock(W, k, nw) {
+  lock_mode = 0
+  for (; k <= nw && W[k] ~ /^--/; k++) {
+    if (W[k] ~ /^--(build|quiet|load)$/) lock_mode = 1
+    else if (W[k] ~ /^--(need|limit|memory-limit)$/) k++
+  }
+  return k
+}
+# A command under a timeout that may be a wrapper script around workflow-lock.
+function check_timed(W, k, nw) {
+  if (W[k] ~ /(grep|rg|ps|echo|printf|cat|man|which)$/) return
+  while (++k <= nw) if (W[k] == "workflow-lock") {
+    skip_lock(W, k + 1, nw)
+    if (lock_mode) f["timeout-outside-lock"] = 1
+  }
+}
+
+function is_redirection(w) { return w ~ /^[0-9]*\005?[<>]/ }
+function is_build(W, k, nw,   verb, here, other) {
+  if (W[k] == "cargo") {
+    if (W[++k] ~ /^[+]/) k++
+    k = skip_options(W, k, nw, "")
+    if (W[k] !~ /^(build|test|nextest|clippy|check)$/) return 0
+    if (W[k] == "nextest") {
+      k = skip_options(W, k + 1, nw, "")
+      if (W[k] !~ /^(run|list|archive)$/) return 0
+    }
+    for (; k <= nw && W[k] != "--"; k++) if (W[k] ~ /^(--version|-V|--help|-h)$/) return 0
+    return 1
+  }
+  k = skip_options(W, k + 1, nw, "")
+  verb = W[k]
+  if (verb == "flake") verb = verb " " W[++k]
+  if (verb != "build" && verb != "flake check") return 0
+  # What it builds: something here (also when it names nothing), or only things from elsewhere, which a cache has.
+  while (++k <= nw) {
+    if (W[k] ~ /^(--dry-run|--no-build|--help|--version|--expr)$/) return 0
+    if (W[k] ~ /^(--option|--override-input|--arg|--argstr)$/) k += 2
+    else if (W[k] ~ /^(-f|--file)$/) { here = 1; k++ }
+    else if (W[k] ~ /^(-o|-j|--out-link|--profile|--max-jobs|--cores|--system|--store|--eval-store|--builders|--log-format|--inputs-from|--update-input)$/) k++
+    else if (is_redirection(W[k])) { if (W[k] ~ /[<>]$/) k++ }
+    else if (W[k] ~ /^-/) continue
+    else if (W[k] ~ /^([.#\/]|path:|self#|git[+]file:)/ && W[k] !~ /^\/nix\/store\//) here = 1
+    else other = 1
+  }
+  return here || !other
+}
+
+function check_rm(W, k, nw) {
+  while (++k <= nw) {
+    if (is_redirection(W[k])) { if (W[k] ~ /[<>]$/) k++ }
+    else if (W[k] ~ /[$]\001|\037/) f["rm-subst"] = 1
+    else if (W[k] ~ /[$]/) f["rm-var"] = 1
+  }
+}
+
+function check_git(W, k, nw,   d, all, fine) {
+  d = dir
+  while (++k <= nw && W[k] ~ /^-/) {
+    if (W[k] == "-C") { d = resolve(W[++k]); if (d == "") d = dir }
+    else if (W[k] == "-c") k++
+  }
+  if (W[k] == "apply") while (++k <= nw) if (W[k] == "--cached") staged = 1
+  if (W[k] != "commit") return
+  while (++k <= nw) {
+    if (W[k] == "--") { fine = 1; break }
+    if (W[k] == "--all" || W[k] ~ /^-[a-zA-Z]*a[a-zA-Z]*$/) all = 1
+    if (W[k] ~ /^--(amend|fixup|pathspec-from-file)(=|$)/) fine = 1
+    if (W[k] ~ /^-[a-zA-Z]*[mFCct]$/) k++
+  }
+  if ((all || !(fine || staged)) && !in_tmp(d)) f["commit-paths"] = 1
+}
+
+# Whether the pattern matches the command line of the shell that runs this command.
+function matches_self(pat, exact, nocase,   t) {
+  if (pat ~ /[$\001\036\037]/) return 0
+  pat = dec(pat); t = "/bin/bash -c eval '" s "' < /dev/null"
+  if (exact) pat = "^(" pat ")$"
+  if (nocase) { pat = tolower(pat); t = tolower(t) }
+  return t ~ pat
+}
+function check_pgrep(W, k, nw, S, P, i, use,   kills, full, exact, nocase, newest, list, file, pat, has, m, j, R) {
+  kills = W[k] == "pkill"
+  while (++k <= nw) {
+    if (is_redirection(W[k])) {
+      m = W[k]
+      if (m ~ /[<>]$/) m = m W[++k]
+      if (m ~ /^(1|\005)?>/ && m !~ />(\005|\/dev\/)/) file = 1
+    } else if (W[k] == "--full") full = 1
+    else if (W[k] == "--exact") exact = 1
+    else if (W[k] == "--ignore-case") nocase = 1
+    else if (W[k] == "--newest") newest = 1
+    else if (W[k] ~ /^--parent/) return
+    else if (W[k] == "--") { if (!has && k < nw) { pat = W[++k]; has = 1 } }
+    else if (W[k] ~ /^--(signal|euid|uid|group|pgroup|session|terminal|delimiter)$/) k++
+    else if (W[k] ~ /^-[a-zA-Z0-9]+$/) {
+      if (W[k] ~ /P/) return
+      if (W[k] ~ /f/) full = 1
+      if (W[k] ~ /x/) exact = 1
+      if (W[k] ~ /i/) nocase = 1
+      if (W[k] ~ /n/) newest = 1
+      if (W[k] ~ /[alc]/) list = 1
+      if (W[k] ~ /[uUgGstdFO]$/) k++
+    } else if (W[k] !~ /^-/ && !has) { pat = W[k]; has = 1 }
+  }
+  if (!full) return
+  if (kills) { f["pgrep-f"] = 1; return }
+  if (!has || own_pid_checked || !matches_self(pat, exact, nocase)) return
+  for (j = i; P[j] == "|"; j++) {
+    if (S[j + 1] ~ /grep[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[a-zA-Z]*v/) return
+    if (S[j + 1] ~ /(^|[[:space:]])kill([[:space:]]|$)/) use = "wait"
+    if (S[j + 1] ~ /^[[:space:]]*tee([[:space:]]|$)/) file = 1
+    if (match(S[j + 1], /(^|[[:space:]])read[[:space:]]/)) {
+      m = split(substr(S[j + 1], RSTART + RLENGTH), R, " ")
+      for (; m; m--) if (R[m] ~ /^[A-Za-z_]/) found[R[m]] = 1
+    }
+  }
+  if ((P[j] == "\006" || P[j] == "\010") && S[j + 1] ~ /^[[:space:]]*break([[:space:]]|$)/) use = "wait"
+  if (use ~ /^var /) found[substr(use, 5)] = 1
+  if (use == "wait" || (file && !list && !newest)) f["pgrep-f"] = 1
+}
+# A kill of, or wait on, a variable that holds pgrep -f's output.
+function check_found(W, k, nw,   name, w) {
+  name = W[k]
+  while (++k <= nw) if ((name != "tail" || W[k] ~ /^--pid=/) && match(W[k], /[$][{]?[A-Za-z_][A-Za-z0-9_]*/)) {
+    w = substr(W[k], RSTART, RLENGTH); gsub(/[${]/, "", w)
+    if (w in found) f["pgrep-f"] = 1
+  }
+}
+
+# The substitutions in a word. They run before the command, outside its wrappers.
+function groups(w, lock, timed, use,   id) {
+  while (match(w, /[$<>]\001[0-9]+\002/)) {
+    id = substr(w, RSTART + 2, RLENGTH - 3); w = substr(w, RSTART + RLENGTH)
+    walk(G[id], lock, timed, use)
+  }
+}
+
+# Command i of the list S, with the separator after it in P. lock: under a lock; timed: under a timeout; use: what
+# becomes of the output, "wait" for a wait or a kill and "var NAME" for a variable.
+function simple(S, P, i, lock, timed, use,   W, nw, k, j, w, name, target, lock0, timed0) {
+  nw = words(S[i], W)
+  lock0 = lock; timed0 = timed
+  for (k = 1; k <= nw; ) {
+    w = W[k]
+    if (w == "while" || w == "until") { cond = 1; k++ }
+    else if (w == "do") { cond = 0; k++ }
+    else if (w ~ /^(then|else|elif|if|!|[{])$/ || w ~ /^[A-Za-z_][A-Za-z0-9_-]*\001[0-9]+\002$/) k++
+    else if (w == "function") k += 2
+    else if (w ~ /^\001[0-9]+\002$/) { walk(G[group_of(w)], lock, timed, cond ? "wait" : use); return }
+    else if (w ~ ASSIGN) {
+      for (j = k; j <= nw && W[j] ~ ASSIGN; j++) {
+        w = name_of(W[j]); delete found[w]
+        groups(W[j], lock0, timed0, cond ? "wait" : "var " w)
+      }
+      if (j > nw) { for (; k <= nw; k++) assign(W[k]); return }
+      k = j
+    }
+    else if (w == "timeout") { k = skip_options(W, k + 1, nw, "ks") + 1; timed = 1 }
+    else if (w == "flock") k = skip_options(W, k + 1, nw, "wE") + 1
+    else if (w == "taskset") k = skip_options(W, k + 1, nw, "") + 1
+    else if (w == "workflow-lock") {
+      k = skip_lock(W, k + 1, nw)
+      if (lock_mode && timed) f["timeout-outside-lock"] = 1
+      lock = 1; timed = 0
+    }
+    else if (w in WRAPPER) k = skip_options(W, k + 1, nw, WRAPPER[w])
+    else if (w == "nix" && W[k + 1] ~ /^(develop|shell)$/) {
+      for (j = k + 2; j <= nw && W[j] !~ /^(-c|--command)$/; j++) ;
+      if (j > nw) break
+      k = j + 1
+    }
+    else break
+  }
+  if (k > nw) return
+  name = W[k]
+  if (name ~ /^(.*\/)?(sh|bash|zsh|dash)$/) {
+    for (j = k + 1; j <= nw && W[j] ~ /^-/; j++) ;
+    if (W[j] ~ /^\001[0-9]+\002$/ && W[j - 1] ~ /^-[a-zA-Z]*c$/) {
+      walk(G[group_of(W[j])], lock, timed, cond ? "wait" : use)
+      return
+    }
+  }
+  if (timed) check_timed(W, k, nw)
+  if (name ~ /^(for|select)$/) { target = W[k + 1]; forget(target) }
+  for (j = k; j <= nw; j++) if (W[j] ~ /\001/) {
+    if (cond || name ~ /^(kill|wait)$/ || W[j] ~ /^--pid=/) w = "wait"
+    else if (target != "") w = "var " target
+    else if (W[j] ~ ASSIGN && name ~ /^(export|local|declare|readonly|typeset)$/) { w = name_of(W[j]); delete found[w]; w = "var " w }
+    else w = ""
+    groups(W[j], lock0, timed0, w)
+  }
+  if (name == "rm") check_rm(W, k, nw)
+  else if (name == "git") check_git(W, k, nw)
+  else if (name ~ /^p(grep|kill)$/) check_pgrep(W, k, nw, S, P, i, cond ? "wait" : use)
+  else if (name ~ /^(cargo|nix)$/) { if (!lock && is_build(W, k, nw)) f["build-no-lock"] = 1 }
+  else if (name ~ /^(kill|wait|tail)$/) check_found(W, k, nw)
+  else if (name ~ /^(cd|pushd)$/) dir = resolve(W[skip_options(W, k + 1, nw, "")])
+  else if (name ~ /^(export|local|declare|readonly|typeset)$/) { while (++k <= nw) if (W[k] ~ ASSIGN) assign(W[k]) }
+  else if (name ~ /^(read|unset)$/) {
+    # After a pipe, check_pgrep may have marked these.
+    while (++k <= nw) if (i > 1 && P[i - 1] == "|") delete val[W[k]]; else forget(W[k])
+  }
+}
+
+function walk(t, lock, timed, use,   S, P, cnt, seg, ch, d, i, dir0, cond0, rest, id) {
+  dir0 = dir; cond0 = cond; cond = 0
+  t = t " ;"
+  while (match(t, /[;|&()\006\010]/)) {
+    ch = substr(t, RSTART, 1); seg = seg substr(t, 1, RSTART - 1); t = substr(t, RSTART + 1)
+    if (ch == "(") {
+      d = 1; rest = t; i = 0
+      while (d && match(rest, /[()]/)) {
+        d += substr(rest, RSTART, 1) == "(" ? 1 : -1
+        i += RSTART; rest = substr(rest, RSTART + 1)
+      }
+      if (d) break
+      id = ++ngroups; G[id] = substr(t, 1, i - 1); t = rest
+      seg = seg "\001" id "\002"
+    } else if (ch == ")") seg = ""  # a case pattern
+    else {
+      if (seg ~ /[^[:space:]]/) { S[++cnt] = seg; P[cnt] = ch }
+      seg = ""
+    }
+  }
+  for (i = 1; i <= cnt; i++) simple(S, P, i, lock, timed, use)
+  dir = dir0; cond = cond0
+}
+
+BEGIN {
+  while ((getline ln) > 0) s = s (got++ ? "\n" : "") ln
+  gsub(/[\001-\010\016-\037]/, "_", s)
+  n = length(s)
+  split("\n,\t, ,;,|,&,(,),<,>,`,$,\",',\\,#", special, ",")
+  for (i = 1; i <= 16; i++) { code[special[i]] = sprintf("%c", 13 + i); char[sprintf("%c", 13 + i)] = special[i] }
+  ASSIGN = "^[A-Za-z_][A-Za-z0-9_]*[+]?="
+  MKTEMP = "^[[:space:]]*mktemp([[:space:]]|$)"
+  # Commands that run the rest of their words, with the short options that take a value.
+  WRAPPER["sudo"] = "ugh"; WRAPPER["command"] = ""; WRAPPER["exec"] = "a"; WRAPPER["nohup"] = ""; WRAPPER["setsid"] = ""
+  WRAPPER["builtin"] = ""; WRAPPER["nice"] = "n"; WRAPPER["ionice"] = "cn"; WRAPPER["env"] = "uC"; WRAPPER["time"] = "fo"
+  WRAPPER["stdbuf"] = "ioe"; WRAPPER["xargs"] = "IndPLsa"; WRAPPER["systemd-run"] = "pu"
+  text = scan(1, n)
+  # An unfinished command isn't one, or was misread, unless it was cut at the length limit.
+  if (bad && n < 65536) exit
+  own_pid_checked = text ~ /(=|-ne|-eq|-[a-zA-Z]*v[a-zA-Z]*)[[:space:]]*\036/
+  dir = ENVIRON["CD_CWD"]
+  walk(text, 0, 0, "")
+  m = split("pgrep-f rm-subst rm-var commit-paths build-no-lock timeout-outside-lock", ord, " ")
+  for (i = 1; i <= m; i++) if (ord[i] in f) print ord[i]
+}
+AWK
+}
+
+# Prints two lines for a command started in $CD_CWD: `bare-cat` if a top-level cat reads the command's own stdin,
+# else nothing; then the folder the shell is left in, taking each command to succeed, or nothing when that can't
+# be told. Prints nothing at all when the command can't be read to its end. The scanner above drops
+# quoting, so it can't answer either.
+follow_cd() {
+    CD_CWD=$cwd gawk -f /dev/fd/3 -f /dev/fd/4 4<<'AWK'
 # The word being read: w, with unk set when its value can't be told and quo when any of it was quoted.
 function add(c) { inword = 1; w = w c }
 function opaque() { inword = 1; unk = 1 }
@@ -616,6 +850,7 @@ BEGIN {
   print cur
 }
 AWK
+}
 
 # Claude Code takes a worktree that a main session's shell stays in for the session's own folder, and only one
 # inside the session's working directories keeps the shell.
@@ -652,7 +887,11 @@ bare_cat_wanted() {
     [[ $cmd =~ (^|[^A-Za-z0-9_-])cat($|[^A-Za-z0-9_-]) ]]
 }
 
-rules=$(printf '%s' "$cmd" | gawk "$prog" 2>/dev/null) || rules=
+rules=
+# Every rule needs one of these words.
+if [[ $cmd =~ (^|[^A-Za-z0-9_-])rm($|[^A-Za-z0-9_-]) || $cmd =~ (commit|pgrep|pkill|cargo|nix|workflow-lock) ]]; then
+    rules=$(printf '%s' "$cmd" | with_lib scan_rules 2>/dev/null) || rules=
+fi
 want_cd=0 want_notes=0 want_cat=0
 if lasting_cd; then
     if lead_cd_wanted; then want_cd=1; fi
@@ -660,7 +899,7 @@ if lasting_cd; then
 fi
 if bare_cat_wanted; then want_cat=1; fi
 if ((want_cd || want_notes || want_cat)); then
-    answer=$(printf '%s' "$cmd" | CD_CWD=$cwd gawk "$cdprog" 2>/dev/null) || answer=
+    answer=$(printf '%s' "$cmd" | with_lib follow_cd 2>/dev/null) || answer=
     end=
     [[ $answer != *$'\n'* ]] || end=${answer#*$'\n'}
     if ((want_cat)) && [[ ${answer%%$'\n'*} == bare-cat ]]; then
@@ -678,11 +917,11 @@ fi
 # shellcheck disable=SC2016
 declare -A msg=(
     [pgrep-f]="pgrep -f and pkill -f match their own shell's command line; stop or wait on a process by the PID you saved."
-    [rm-subst]='rm with a command substitution or an unchecked variable can delete the wrong thing or hang; use literal paths or "${DIR:?}".'
+    [rm-subst]='rm with $(...) or backticks can delete the wrong thing or hang; use literal paths or "${DIR:?}".'
+    [rm-var]='rm with a variable that this command does not set to a literal path can delete the wrong thing; use literal paths or "${DIR:?}".'
     [commit-paths]="commit with explicit paths: git commit -m '…' -- <paths>, never -a."
     [build-no-lock]="builds and tests run through workflow-lock --build <command>."
-    [timeout-outside-lock]="use workflow-lock --build --limit <minutes> <command> rather than timeout around a build or test."
-    [loop-no-limit]="this loop has no timeout, counter or break; bound it (timeout N, a counter, a break)."
+    [timeout-outside-lock]="a timeout around workflow-lock also counts the wait for the lock; use workflow-lock --build --limit <minutes> <command>, or put the timeout inside the lock."
     [bare-cat]="cat without a file waits for input that never comes, which can hang the command for minutes; leave it out."
     [lead-worktree-cd]="a cd that lasts makes Claude Code take the worktree for this session's own folder, tell it not to go back, and workflow-land refuse; write git -C <worktree> ..., or (cd <worktree> && ...) in parentheses."
     [lead-notes-cd]="a cd that lasts moves this session into the notes repo, where its next agent's worktree would be made; workflow-notes commit needs no cd (paths relative to the project's notes folder, or full ones), and anything else can run as (cd <notes folder> && ...) in parentheses."

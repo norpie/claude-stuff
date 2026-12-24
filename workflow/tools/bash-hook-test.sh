@@ -26,10 +26,10 @@ fail() {
 ok() { echo "ok: $*"; }
 
 # run <command> [cwd]: runs the hook on a command; the output is in $tmp/out, the rules matched in $rules.
-# RUN_AGENT sets the call's agent_id and RUN_BG its run_in_background.
+# RUN_AGENT sets the call's agent_id and RUN_BG its run_in_background, RUN_CWD its folder.
 run() {
     : >"$log" 2>/dev/null || true
-    jq -nc --arg c "$1" --arg d "${2:-$tmp}" --arg a "${RUN_AGENT:-}" --arg bg "${RUN_BG:-}" '
+    jq -nc --arg c "$1" --arg d "${2:-${RUN_CWD:-$tmp}}" --arg a "${RUN_AGENT:-}" --arg bg "${RUN_BG:-}" '
         {tool_input: ({command: $c} + if $bg == "" then {} else {run_in_background: true} end),
          session_id: "s1", cwd: $d} + if $a == "" then {} else {agent_id: $a} end' |
         hook_run >"$tmp/out"
@@ -64,42 +64,82 @@ none() { # <command...>: no rule matches and nothing is printed
 
 heredoc=$'git commit -F - -- a <<\'EOF\'\nuse pkill -f here\nrm $x\nEOF'
 
-fires pgrep-f 'pgrep -f foo' 'pkill -f "x y"' 'pkill -9 -fx wait' 'while true; do pgrep -af x && break; done' \
-    'timeout 5 pgrep -f x' 'sudo pkill --full x' 'cd /tmp && pgrep -f x' "sh -c 'pkill -f x'"
+fires pgrep-f 'pkill -f "x y"' 'pkill -9 -fx wait' 'sudo pkill --full x' "sh -c 'pkill -f x'" 'cd /tmp && pkill -f x' \
+    'timeout 5 pkill -f x' 'until ! pgrep -f x; do sleep 1; done' 'while pgrep -f x >/dev/null; do sleep 1; done' \
+    "until ! pgrep -x -f '.*/probe.sh.*' >/dev/null; do sleep 3; done" 'while [ -n "$(pgrep -f x)" ]; do sleep 1; done' \
+    "while kill -0 \"\$(pgrep -f -o 'run -p tui')\" 2>/dev/null; do sleep 3; done" 'while true; do pgrep -af x || break; sleep 1; done' \
+    'kill $(pgrep -f x)' 'kill `pgrep -f x`' 'pgrep -f x | xargs -r kill' 'pgrep -f x | head -1 | xargs kill -9' \
+    'p=$(pgrep -f x); kill "$p"' 'p=$(pgrep -f x | head -1); echo "$p"; while kill -0 $p; do sleep 1; done' \
+    'for p in $(pgrep -f x); do kill $p; done' 'pgrep -f x | while read -r p; do kill "$p"; done' \
+    'tail --pid=$(pgrep -f x) -f /dev/null' 'pgrep -f "w.py serve" | tee w.pid' 'pgrep -f x > w.pid' \
+    'N=x; until ! pgrep -f "$N"; do sleep 1; done' "bash -c 'until ! pgrep -f x; do sleep 1; done'"
 silent pgrep-f 'pgrep foo' 'pkill -x foo' 'git commit -m "fix pgrep -f use" -- a.sh' 'echo "pkill -f"' \
-    'grep -f pat file' "git commit -m 'pgrep -f' -- a" "$heredoc" 'echo pgrep -f x'
+    'grep -f pat file' "git commit -m 'pgrep -f' -- a" "$heredoc" 'echo pgrep -f x' 'pgrep -f foo' 'pgrep -af "a b" | grep -v pgrep' \
+    'pgrep -af x; ls' 'pgrep -f x >/dev/null && echo up' 'pgrep -af x > list.txt' 'p=$(pgrep -f x); echo "$p"' \
+    'while ls; do pgrep -af x; sleep 5; done' "until ! pgrep -f '[c]ache-probe'; do sleep 1; done" \
+    "while pgrep -f '^/nix/store/x'; do sleep 1; done" "p=\$(pgrep -fx 'bash /tmp/run.sh'); kill \$p" \
+    'for p in $(pgrep -f x); do [ "$p" != $$ ] && kill $p; done' 'while pgrep -x x; do sleep 1; done' \
+    'p=$(pgrep -f x); p=$(cat w.pid); kill $p' 'nohup ./srv & sleep 1; pgrep -n -f srv > w.pid' "ssh host 'pkill -f x'" \
+    'pkill -P 12 -f x' 'while pgrep -f "$UNKNOWN"; do sleep 1; done' 'rg "pkill -f|pgrep -f" .'
 
-fires rm-subst 'rm -rf "$(cat dir)"' 'rm $f' 'rm -rf "$DIR"' 'kill $(cat pid); rm -rf "$(cat dir)"' \
-    'rm -f `cat x`' 'rm "${DIR}/x"' 'rm -rf "${DIR:-x}"' 'for f in a; do rm $f; done'
-silent rm-subst 'rm -rf "${DIR:?}"' 'rm -rf "${tmp:?}/x"' 'git rm $f' 'rm -rf /tmp/literal' 'ls "$(pwd)"' \
-    'echo rm $f' 'rm -f a b' "$heredoc"
+fires rm-subst 'rm -rf "$(cat dir)"' 'kill $(cat pid); rm -rf "$(cat dir)"' 'rm -f `cat x`' 'rm "`cat x`"' 'rm $(ls | head)' \
+    'rm "a/$(basename "$x")"' '(cd x && rm $(cat l))' "sh -c 'rm \$(cat l)'" 'rm "${DIR:-$(pwd)}"' 'x=$(rm $(cat l))'
+silent rm-subst 'rm -rf "${DIR:?}"' 'git rm $(cat l)' 'ls "$(pwd)"' 'rm $f' 'rm -f a b' 'echo "rm $(cat l)"' "$heredoc" \
+    'rm a; ls $(pwd)' 'rm f$((i + 1))' 'rm a >"$(date).log"' "git commit -m 'rm \$(x)' -- a" "docker exec c sh -c 'rm \$(cat l)'" \
+    'rm x # $(cat l)' 'rm "a\$(b)"' "rm 'a\$(b)'"
+fires rm-var 'rm $f' 'rm -rf "$DIR"' 'rm "${DIR}/x"' 'rm -rf "${DIR:-x}"' 'for f in a; do rm $f; done' 'rm $1' \
+    'F=$X/y; rm $F' 'F=; rm -rf "$F/x"' 'd=$(mktemp -d) && rm -r "$d"' 'F=/a; read F; rm $F' 'rm -rf $F; F=/a' 'F=/a rm $F'
+silent rm-var 'rm -rf "${DIR:?}"' 'rm -rf "${tmp:?}/x"' 'git rm $f' 'rm -rf /tmp/literal' 'ls "$(pwd)"' \
+    'echo rm $f' 'rm -f a b' "$heredoc" 'rm "$(cat f)"' 'F=/a/b; rm -rf $F/work "$F"/c "${F}/d"' 'rm -f /tmp/x-$$.sh' \
+    'D=/tmp/x.$$; ls; rm -r "$D"' 'export F="/a b"; rm "$F"' 'A=/a; B=$A/b; rm $B' 'rm a >"$log"'
 
+export RUN_CWD=/work/repo
 fires commit-paths 'git commit -am x' 'git commit -m x' 'git commit -a -m x' 'git -C d commit -m x' \
-    'git commit --all -m x' 'git commit -m "x" && ls'
+    'git commit --all -m x' 'git commit -m "x" && ls' 'git commit -a --amend' 'git commit -a --fixup HEAD' \
+    'git commit -m x; git apply --cached p' 'git apply p; git commit -m x' 'git apply --cached p && git commit -am x' \
+    '(cd /tmp/x && ls); git commit -m x' 'cd /tmp/../work && git commit -m x' 'git commit -m "$(cat <<E'$'\nx\nE\n)"'
 silent commit-paths 'git commit -m x -- a b' 'git status' 'git commit -m "x" -- a.sh' 'git -C d commit -m x -- p' \
-    'git log --amend' "$heredoc" 'echo git commit -am x'
+    'git log --amend' "$heredoc" 'echo git commit -am x' 'git commit --amend --no-edit' 'git commit --amend -m "a -a b"' \
+    'git commit --fixup HEAD~1' 'git commit --fixup=abc' 'git apply --cached p.diff && git commit -m x' \
+    'cd /tmp/x && git commit -m x' 'git -C /tmp/x commit -am x' 'git -C "/tmp/x" commit -m x' 'd=/tmp/x; cd $d/r; git commit -m x' \
+    'd=$(mktemp -d); cd "$d"; git init -q; git commit -m x' 'cd "$(mktemp -d)" && git commit --allow-empty -m x'
+RUN_CWD=/tmp/x silent commit-paths 'git commit -m x' 'git commit -am x'
+unset RUN_CWD
 
 fires build-no-lock 'cargo build' 'cd x && cargo build' "nix develop -c sh -c 'cargo test'" 'nix build .#x' \
-    'cargo +nightly clippy' 'nix flake check' 'nix develop -c cargo nextest run' 'workflow-lock --build true; cargo test'
+    'cargo +nightly clippy' 'nix flake check' 'nix develop -c cargo nextest run' 'workflow-lock --build true; cargo test' \
+    'nix build' 'nix build ".#x" 2>&1 | tail' 'p=$(nix build --no-link --print-out-paths .#default)' 'timeout 60 cargo test' \
+    "nix develop -c sh -c 'cargo fmt --all --check && cargo clippy -p x'" 'RUST_LOG=x cargo test' 'cargo nextest list' \
+    'cargo test -- --help' 'nix build nixpkgs#jq; cargo check' "sh -c 'workflow-lock --build true; cargo test'" \
+    'nix build nixpkgs#jq .#x' 'C="cargo test"; $C' 'if cargo check; then ls; fi' 'cargo --version; cargo build'
 silent build-no-lock 'workflow-lock --build nix develop -c cargo build' \
     "workflow-lock --build nix develop -c sh -c 'cargo fmt --all --check && cargo clippy'" \
     'workflow-lock --build cargo test' 'cargo fmt --all --check' 'cargo run -p x' 'echo "cargo build"' \
-    'workflow-tmux -L t new -d' 'git commit -m "cargo build" -- a'
+    'workflow-tmux -L t new -d' 'git commit -m "cargo build" -- a' 'L="workflow-lock --build nix develop -c"; $L cargo build' \
+    "L='/usr/bin/env workflow-lock --build'; cd x; \"\$L\" cargo test; \$L sh -c 'cargo build && cargo test'" \
+    'L=(workflow-lock --build nix develop -c); "${L[@]}" cargo test' 'nix build --dry-run .#x' 'nix build .#x --dry-run 2>&1 | tail' \
+    'cargo nextest --version' 'nix develop -c cargo nextest show-config test-groups' 'cargo clippy --version' 'cargo test --help' \
+    'nix build --no-link --print-out-paths nixpkgs#imagemagick' "nix build 'nixpkgs#jq'" 'P=$(nix build --no-link nixpkgs#jq | tail -1)' \
+    'nix build /nix/store/abc-x' 'nix build --expr "(import <nixpkgs> {}).jq.src"' 'nix flake show' \
+    "scripts/gpu 120 nix develop -c sh -c 'cargo test -p engine'" '/work/repo/scripts/gpu 120 cargo test' 'ssh host cargo build' \
+    '$WRAP cargo build' 'b() { workflow-lock --build "$@"; }; b cargo test' 'grep -rn cargo test docs' \
+    'workflow-lock --need note20 cargo test'
 
-fires timeout-outside-lock 'timeout 60 cargo test' 'timeout 600 workflow-lock --build cargo build' \
-    'timeout -k 5 60 nix build .#x' 'timeout 30s cargo clippy'
-silent timeout-outside-lock 'timeout 5 sleep 1' 'workflow-lock --build --limit 5 cargo test' \
-    "timeout 600 bash -c 'until [ -e f ]; do sleep 1; done'" 'cargo test'
+fires timeout-outside-lock 'timeout 600 workflow-lock --build cargo build' 'timeout -k 5 60 workflow-lock --quiet nix build .#x' \
+    'timeout 30s workflow-lock --need gpu --load x' 'X=1 timeout 170 bash two.sh workflow-lock --build nix develop -c true' \
+    'cd x && timeout 9 workflow-lock --limit 5 --build cargo test' 'L="workflow-lock --build"; timeout 60 $L cargo test' \
+    "timeout 600 sh -c 'cd x && workflow-lock --build cargo test'" 'timeout "$T" workflow-lock --build cargo test'
+silent timeout-outside-lock 'timeout 5 sleep 1' 'workflow-lock --build --limit 5 cargo test' 'timeout 60 cargo test' \
+    "timeout 600 bash -c 'until [ -e f ]; do sleep 1; done'" 'cargo test' 'workflow-lock --build timeout 300 cargo test' \
+    "workflow-lock --build nix develop -c sh -c 'cargo fmt --all && timeout 300 cargo test -p x'" 'timeout 5 workflow-lock --status' \
+    'timeout 60 workflow-lock --need note20 adb install --quiet' 'timeout 60 nix build --dry-run .#x' \
+    'timeout 5 grep "workflow-lock --build" f' 'timeout 5 grep -c x /run/workflow-locks/m; workflow-lock --build true' \
+    'timeout 5 sleep 1 | cat; workflow-lock --build cargo test' 'timeout 170 bash lock-test.sh ./bin/workflow-lock'
 run 'timeout 60 cargo test'
-[[ $rules == "build-no-lock timeout-outside-lock" ]] || fail "timeout 60 cargo test: rules: $rules"
+[[ $rules == build-no-lock ]] || fail "timeout 60 cargo test: rules: $rules"
 
-fires loop-no-limit 'until [ -e f ]; do sleep 1; done' 'while true; do sleep 1; done' \
-    'until grep -q x f; do sleep 2; done' 'while ! [ -e f ]; do sleep 1; done'
-silent loop-no-limit 'while read -r l; do echo "$l"; done < f' 'while IFS= read -r l; do :; done' \
-    "timeout 600 bash -c 'until [ -e f ]; do sleep 1; done'" \
-    'until [ -e f ]; do sleep 1; [ "$i" -gt 5 ] && break; done' 'for i in 1 2 3; do echo "$i"; done' \
-    'while [ "$i" -lt 5 ]; do i=$((i + 1)); done'
-none 'ls -la' 'echo hello' 'git status'
+none 'until [ -e f ]; do sleep 1; done' 'while true; do sleep 1; done' 'ls -la' 'echo hello' 'git status' \
+    'echo "pkill -f x' 'x=$((1 << 2)); echo $x' 'case $x in a) ls ;; esac'
 
 # lead-worktree-cd. The folders needn't exist.
 R=$tmp/repo
@@ -155,7 +195,7 @@ run "cd $W" "$R"
 [[ $(jq -r '.hookSpecificOutput | [.permissionDecision, .permissionDecisionReason] | join("|")' "$tmp/out") == deny\|'workflow-bash-hook [lead-worktree-cd]: a cd that lasts'*'in parentheses.' ]] ||
     fail "lead-worktree-cd deny output: $(cat "$tmp/out")"
 [[ $(jq -r '[.rule, .mode] | join(":")' "$log") == lead-worktree-cd:deny ]] || fail "lead-worktree-cd log: $(cat "$log")"
-run "pgrep -f x; cd $W" "$R"
+run "pkill -f x; cd $W" "$R"
 [[ $(jq -r '[.rule, .mode] | join(":")' "$log" | paste -sd' ') == 'pgrep-f:warn lead-worktree-cd:deny' ]] ||
     fail "lead-worktree-cd beside a warn rule: $(cat "$log")"
 jq -e '.hookSpecificOutput.permissionDecisionReason | test("pgrep-f") and test("lead-worktree-cd")' "$tmp/out" >/dev/null ||
@@ -237,7 +277,7 @@ ok "bare-cat denies by default, can warn, and is logged beside lead-worktree-cd"
 # A heredoc inside a quoted command substitution is a message, not code.
 msgcommit=$'git commit -m "$(cat <<\'EOF\'\nfix; pkill -f x\nEOF\n)" -- a'
 none "$msgcommit"
-run "${msgcommit/-m/-am}"
+run "${msgcommit/-m/-am}" /work/repo
 [[ $rules == commit-paths ]] || fail "heredoc message with -am: rules: ${rules:-none}"
 run 'rm -rf "$(cat dir)"'
 [[ $rules == rm-subst ]] || fail "rm in a command substitution: rules: ${rules:-none}"
@@ -247,10 +287,10 @@ ok "heredoc bodies inside a quoted command substitution are skipped"
 git init -q "$tmp/scratch"
 git -C "$tmp/scratch" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
 git -C "$tmp/scratch" worktree add -q "$tmp/wt"
-jq -nc --arg d "$tmp/wt" '{tool_input: {command: "pgrep -f x"}, session_id: "S", agent_id: "A", agent_type: "worker", cwd: $d}' |
+jq -nc --arg d "$tmp/wt" '{tool_input: {command: "pkill -f x"}, session_id: "S", agent_id: "A", agent_type: "worker", cwd: $d}' |
     hook_run >"$tmp/out"
 line=$(tail -n 1 "$log")
-[[ $(jq -r '[.rule, .mode, .session, .agent_id, .agent_type, .cwd, .repo, .command] | join("|")' <<<"$line") == "pgrep-f|warn|S|A|worker|$tmp/wt|scratch|pgrep -f x" ]] ||
+[[ $(jq -r '[.rule, .mode, .session, .agent_id, .agent_type, .cwd, .repo, .command] | join("|")' <<<"$line") == "pgrep-f|warn|S|A|worker|$tmp/wt|scratch|pkill -f x" ]] ||
     fail "log line: $line"
 jq -e '.time | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")' <<<"$line" >/dev/null || fail "log time: $line"
 ok "log line fields, repo from a worktree"
@@ -260,44 +300,44 @@ git init -q "$notes"
 mkdir -p "$notes/group/app/plans" "$notes/other"
 touch "$notes/group/app/STATUS.md"
 for pair in "group/app:app" "group/app/plans:app" "other:notes" ".:notes"; do
-    run 'pgrep -f x' "$notes/${pair%:*}"
+    run 'pkill -f x' "$notes/${pair%:*}"
     [[ $(tail -n 1 "$log" | jq -r .repo) == "${pair#*:}" ]] || fail "repo in ${pair%:*}: $(tail -n 1 "$log")"
 done
 ok "a notes folder counts as its code repo"
 
-run 'pgrep -f x'
+run 'pkill -f x'
 line=$(tail -n 1 "$log")
 [[ $(jq -c '[.agent_id, .agent_type, .repo]' <<<"$line") == '[null,null,"'"$(basename "$tmp")"'"]' ]] || fail "log line without agent: $line"
 ok "log line without agent fields"
 
 long=$(printf 'x%.0s' $(seq 400))
-run "pgrep -f $long"
+run "pkill -f $long"
 [[ $(jq -r '.command | length' "$log") == 300 ]] || fail "command not cut to 300"
 ok "command cut to 300 characters"
 
 # The output forms.
-run 'pgrep -f x'
+run 'pkill -f x'
 got=$(jq -r '.hookSpecificOutput | [.hookEventName, (.permissionDecision // "none"), .additionalContext] | join("|")' "$tmp/out")
 want="PreToolUse|none|workflow-bash-hook [pgrep-f]: pgrep -f and pkill -f match their own shell's command line; stop or wait on a process by the PID you saved. (warning only; logged)"
 [[ $got == "$want" ]] || fail "warn output: $(cat "$tmp/out")"
 ok "warn output"
 
 mkdir -p "$HOME/.claude/workflow"
-printf '# modes\npgrep-f = "deny"  # strict\nrm-subst = "warn"\nbuild-no-lock = "maybe"\n' >"$HOME/.claude/workflow/hook-modes.toml"
+printf '# modes\npgrep-f = "deny"  # strict\nloop-no-limit = "deny"\nrm-var = "warn"\nbuild-no-lock = "maybe"\n' >"$HOME/.claude/workflow/hook-modes.toml"
 run 'pkill -f x; rm $f; cargo build'
-[[ $(jq -r '.hookSpecificOutput | [.permissionDecision, .permissionDecisionReason] | join("|")' "$tmp/out") == deny\|*'[pgrep-f]'*'[rm-subst]'* ]] ||
+[[ $(jq -r '.hookSpecificOutput | [.permissionDecision, .permissionDecisionReason] | join("|")' "$tmp/out") == deny\|*'[pgrep-f]'*'[rm-var]'* ]] ||
     fail "deny output: $(cat "$tmp/out")"
-[[ $(jq -r '[.rule, .mode] | join(":")' "$log" | paste -sd' ') == 'pgrep-f:deny rm-subst:warn build-no-lock:warn' ]] || fail "modes in log: $(cat "$log")"
+[[ $(jq -r '[.rule, .mode] | join(":")' "$log" | paste -sd' ') == 'pgrep-f:deny rm-var:warn build-no-lock:warn' ]] || fail "modes in log: $(cat "$log")"
 run 'rm $f'
 jq -e '.hookSpecificOutput | has("permissionDecision") | not' "$tmp/out" >/dev/null || fail "warn rule beside a deny rule: $(cat "$tmp/out")"
 WORKFLOW_HOOK_MODES=$tmp/other.toml
 export WORKFLOW_HOOK_MODES
-printf 'rm-subst = "deny"\n' >"$WORKFLOW_HOOK_MODES"
+printf 'rm-var = "deny"\n' >"$WORKFLOW_HOOK_MODES"
 run 'rm $f'
 [[ $(jq -r '.hookSpecificOutput.permissionDecision' "$tmp/out") == deny ]] || fail "WORKFLOW_HOOK_MODES: $(cat "$tmp/out")"
 unset WORKFLOW_HOOK_MODES
 rm -f "$HOME/.claude/workflow/hook-modes.toml"
-ok "deny mode for one rule while another stays warn"
+ok "deny mode for one rule while another stays warn, and a removed rule in the mode file"
 
 # Failure paths.
 broken() { # <label> <stdin text>
@@ -317,7 +357,7 @@ if [[ -n $src ]]; then
     mkdir "$tmp/nojq"
     for t in date mkdir cat git gawk basename dirname paste; do ln -s "$(command -v "$t")" "$tmp/nojq/$t"; done
     : >"$log"
-    out=$(echo '{"tool_input":{"command":"pgrep -f x"}}' | PATH=$tmp/nojq "$BASH" "$src") || fail "no jq: exit status $?"
+    out=$(echo '{"tool_input":{"command":"pkill -f x"}}' | PATH=$tmp/nojq "$BASH" "$src") || fail "no jq: exit status $?"
     [[ -z $out ]] || fail "no jq: printed $out"
     grep -q '"reason":"jq missing"' "$log" || fail "no jq: log: $(cat "$log")"
     ok "no jq allows and logs"
