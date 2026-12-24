@@ -16,6 +16,7 @@ pub mod starts;
 
 pub use claude_transcript::{slash, transcript};
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -299,7 +300,7 @@ const APK: &str = "application/vnd.android.package-archive";
 const NOTICE_TICK: Duration = Duration::from_millis(250);
 
 fn emit_download(app: &tauri::AppHandle, view: Option<DownloadView>) {
-    if let Some(view) = view {
+    if let Some(view) = view.filter(|v| v.key.is_listed()) {
         let _ = app.emit("download", view);
     }
 }
@@ -340,14 +341,26 @@ async fn queue_download(
         emit_download(&app, downloads.saving(&key));
         save_download(&app, &hubs, &saved).await
     };
+    run_download(&app, &downloads, &key, &file.media_type, work).await
+}
+
+/// Runs a started download's `work` to its end, drawing its notification meanwhile. `work`
+/// returns what the page should say and, on Android, the file as it was saved.
+async fn run_download(
+    app: &tauri::AppHandle,
+    downloads: &Downloads,
+    key: &downloads::Key,
+    media_type: &str,
+    work: impl Future<Output = Result<(String, Option<notifier::Saved>), String>>,
+) -> Result<String, String> {
     tokio::pin!(work);
     let mut tick = tokio::time::interval(NOTICE_TICK);
     let result = loop {
         tokio::select! {
             result = &mut work => break result,
             _ = tick.tick() => {
-                if let Some(notice) = downloads.notice(&key, Instant::now()) {
-                    notifier::download(&app, &notice).await;
+                if let Some(notice) = downloads.notice(key, Instant::now()) {
+                    notifier::download(app, &notice).await;
                 }
             }
         }
@@ -357,11 +370,51 @@ async fn queue_download(
         Ok((said, saved)) => (Ok(said), saved),
         Err(e) => (Err(e), None),
     };
-    emit_download(&app, downloads.finish(&key, result.clone()));
-    if let Some(notice) = downloads.end_notice(&key, saved, &file.media_type) {
-        notifier::download(&app, &notice).await;
+    emit_download(app, downloads.finish(key, result.clone()));
+    if let Some(notice) = downloads.end_notice(key, saved, media_type) {
+        notifier::download(app, &notice).await;
     }
     result
+}
+
+/// Saves the image the viewer shows, a `data:` URL, to Downloads with the progress and
+/// notification of a download. Returns what the page should say. Android only.
+#[tauri::command]
+async fn save_image(
+    app: tauri::AppHandle,
+    downloads: State<'_, Arc<Downloads>>,
+    name: String,
+    url: String,
+) -> Result<String, String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (media_type, bytes) = files::image_data(&url)?;
+    let name = files::image_name(&name, media_type);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let folder = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("viewer-images")
+        .join(n.to_string());
+    let key = downloads::Key::image(n);
+    let size = bytes.len() as u64;
+    if !downloads.start(key.clone(), name.clone(), size, Instant::now()) {
+        return Err("that image is already saving".into());
+    }
+
+    // Nothing here may return early: whatever `work` ends with has to reach `finish`.
+    let work = async {
+        downloads.saving(&key);
+        let path = folder.join(&name);
+        let written = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, bytes));
+        let saved = match written {
+            Ok(()) => notifier::save(&app, &path, &name, media_type, false).await,
+            Err(e) => Err(e.to_string()),
+        };
+        let _ = std::fs::remove_dir_all(&folder);
+        saved.map(|stored| (format!("Saved to Downloads/{}", stored.name), Some(stored)))
+    };
+    run_download(&app, &downloads, &key, media_type, work).await
 }
 
 /// Puts a fetched file into Downloads; returns what the page should say and, on Android, the
@@ -687,6 +740,7 @@ pub fn run() {
             tool_image,
             queue_image,
             queue_download,
+            save_image,
             downloads,
             git_log,
             git_log_moved,

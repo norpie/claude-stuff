@@ -18,6 +18,8 @@ const Viewer = (() => {
 
   let nw = 0, nh = 0, fit = 1, z = 1, tx = 0, ty = 0;
   let url = "", name = "";
+  // Android's WebView drops `<a download>` clicks (no download listener), so the app saves there.
+  const onAndroid = /Android/.test(navigator.userAgent);
   const pointers = new Map(); // pointer id -> { x, y }
   let tap = null; // the gesture's first press: { x, y, t, pinched }
   let lastTap = null;
@@ -80,11 +82,11 @@ const Viewer = (() => {
     if (history.state && history.state.img) history.back(); else hide();
   }
 
-  function open(src, { label } = {}) {
+  function open(src, { label, name: fileName } = {}) {
     url = src;
-    name = label || "";
-    labelEl.textContent = name;
-    labelEl.hidden = !name;
+    name = fileName || label || "";
+    labelEl.textContent = label || "";
+    labelEl.hidden = !label;
     nw = nh = 0;
     z = 1;
     stopAnim();
@@ -103,7 +105,19 @@ const Viewer = (() => {
     if (!wasOpen) history.pushState({ ...(history.state || {}), img: true }, "");
   }
 
+  function setBusy(on) {
+    saveBtn.disabled = on;
+    saveBtn.setAttribute("aria-busy", on);
+  }
+
   function save() {
+    if (onAndroid) {
+      setBusy(true);
+      invoke("save_image", { name: name || "image", url })
+        .then((text) => toast(String(text)), (e) => toast(String(e)))
+        .finally(() => setBusy(false));
+      return;
+    }
     const a = document.createElement("a");
     a.href = url;
     a.download = name || "image.png";
@@ -137,8 +151,6 @@ const Viewer = (() => {
   bar.addEventListener("pointerdown", (e) => e.stopPropagation());
   closeBtn.addEventListener("click", close);
   saveBtn.addEventListener("click", save);
-  // Android's WebView drops `<a download>` clicks (no download listener), so the button would do nothing.
-  saveBtn.hidden = /Android/.test(navigator.userAgent);
 
   el.addEventListener("pointerdown", (e) => {
     stopAnim();

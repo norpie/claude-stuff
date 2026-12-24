@@ -399,16 +399,19 @@
   - `ui/percent.js`: `fmtPct`, the format of limits, forecasts, projects and models, and `fmtShare`, of a session's or an
     agent's share (`pct` and `share_pct` in `hub-protocol` are the same for the TUI and `watch`). `ui/enter.js`: what Enter does in the composer;
     `gen/android/.../HardwareEnter.kt` notes a physical keyboard's Enter for it.
-  - `src/files.rs`: names and folders of queue item files, and their cache (`<cache>/queue-files/<file id>/`): `prune` (least
+  - `src/files.rs`: names and folders of queue item files and of images saved from the viewer (`image_data`,
+    `image_name`), and the queue files' cache (`<cache>/queue-files/<file id>/`): `prune` (least
     recently used first, down to `QUEUE_CACHE_MAX`, after each fetch and at start), `clear_parts`; `queue_download` drops the
     cached copy of what isn't shown inline.
-  - `src/downloads.rs`: `Downloads`, the files being fetched from review items, by hub, item and file: `State` (running,
+  - `src/downloads.rs`: `Downloads`, the files being fetched from review items, by hub, item and file (and viewer images,
+    `Key::image`, which have no row on the page): `State` (running,
     saving, done, failed), the views for the page (the `downloads` command, the `download` event), and `notice`, which paces
     the notification: first after 700 ms, then every 500 ms times the downloads running, since Android drops an app's updates
     past 5 a second. In `hubs.rs`, `queue_file` reports its bytes through `progress`, and `file_part` asks for a part again
     when the connection is replaced (the app drops it on each return to the foreground), at most `PART_WAIT` (45 s) a part.
     `queue_download` in `lib.rs` fetches, saves and posts the notification; `save_download` opens the installer only with the
-    app in front, since Android drops it otherwise. The page's side is `downloadNode` (the button or its progress bar) and
+    app in front, since Android drops it otherwise. `save_image` saves the viewer's `data:` URL; both commands end in
+    `run_download`. The page's side is `downloadNode` (the button or its progress bar) and
     `paintProgress` in `ui/queue.js`, tested in `tests/queue-files.test.mjs`.
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
@@ -453,9 +456,9 @@
     deeper, back to one below, replace across); `transcript.js` speaker tags, and thumbnails (chips on a hub without
     `image`) for `[Image: <path>]` lines; the stop and End confirms; the cleared tag;
     `thumbNode`, `toolImages` (thumbnails under a tool's line, opening the viewer); `viewer.js` the full-screen
-    image viewer, `Viewer.open(url, { label })` (`#img-view`: pinch, wheel and double-tap zoom 1x to 8x, pan
+    image viewer, `Viewer.open(url, { label, name })` (`#img-view`: pinch, wheel and double-tap zoom 1x to 8x, pan
     kept within the image, a tap closes only at fit, Back/Escape/close button close it as a history step, a
-    label and a save button (`<a download>`, hidden on Android, whose WebView ignores it)); the bell (`#t-watch`,
+    label and a save button (`<a download>`; on Android, whose WebView ignores it, the `save_image` command)); the bell (`#t-watch`,
     `renderSessionControls`) watches a session for turn-end notifications. Each screen scrolls inside
     its own element, since the WebView draws a scrollbar for page scrolling.
     `queue.js` the review section on home (under the questions), swipe rows (right seen, left to the back),

@@ -373,7 +373,7 @@ html.scanning .screen { display: none; }
 .q-by { margin: 0; color: var(--ink-3); font-size: 12.5px; }
 
 .toast { position: fixed; left: 16px; right: 16px; bottom: 22px; background: var(--ink); color: var(--surface);
-  border-radius: 10px; padding: 10px 14px; font-size: 13.5px; box-shadow: 0 2px 12px rgba(0,0,0,.3); z-index: 10; }
+  border-radius: 10px; padding: 10px 14px; font-size: 13.5px; box-shadow: 0 2px 12px rgba(0,0,0,.3); z-index: 21; }
 
 /* Commands: prompts, aborts and notes sent from a client */
 .t-command { padding-top: 8px; padding-bottom: 8px; }
@@ -413,6 +413,7 @@ html.scanning .screen { display: none; }
 .iv-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .iv-save, .iv-close { flex: none; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%;
   background: transparent; color: inherit; display: flex; align-items: center; justify-content: center; }
+.iv-save[aria-busy="true"] { opacity: .4; }
 .t-end-btn, .t-cleared { flex: none; border: 1.5px solid var(--rule); border-radius: 8px; background: transparent;
   color: var(--ink-2); font-size: 12.5px; padding: 3px 9px; }
 .t-end-btn { border-color: var(--crit); color: var(--crit); }

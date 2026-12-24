@@ -1,4 +1,4 @@
-//! File names and folders for the files of queue items.
+//! File names and folders for the files of queue items and the images saved from the viewer.
 
 use std::path::{Path, PathBuf};
 
@@ -18,6 +18,45 @@ pub fn safe_name(name: &str) -> String {
     match cleaned {
         "" | "." | ".." => "file".to_string(),
         _ => cleaned.to_string(),
+    }
+}
+
+/// The media type and bytes of a `data:<type>;base64,<data>` URL that holds an image.
+pub fn image_data(url: &str) -> Result<(&str, Vec<u8>), String> {
+    use base64::Engine;
+    let (media_type, data) = url
+        .strip_prefix("data:")
+        .and_then(|rest| rest.split_once(";base64,"))
+        .ok_or("that image can't be read")?;
+    if !media_type.starts_with("image/") {
+        return Err("that isn't an image".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| "that image can't be read")?;
+    Ok((media_type, bytes))
+}
+
+/// [`safe_name`], with the type's extension unless the name ends in one of that type's.
+pub fn image_name(name: &str, media_type: &str) -> String {
+    let name = safe_name(name);
+    let extensions: &[&str] = match media_type {
+        "image/png" => &["png"],
+        "image/jpeg" => &["jpg", "jpeg"],
+        "image/gif" => &["gif"],
+        "image/webp" => &["webp"],
+        "image/svg+xml" => &["svg"],
+        "image/bmp" => &["bmp"],
+        "image/avif" => &["avif"],
+        _ => return name,
+    };
+    let named = Path::new(&name)
+        .extension()
+        .is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)));
+    if named {
+        name
+    } else {
+        format!("{name}.{}", extensions[0])
     }
 }
 
@@ -170,6 +209,37 @@ mod tests {
         assert_eq!(safe_name("."), "file");
         assert_eq!(safe_name("  "), "file");
         assert_eq!(safe_name("app.apk"), "app.apk");
+    }
+
+    #[test]
+    fn an_image_url_is_read() {
+        assert_eq!(
+            image_data("data:image/png;base64,aGk="),
+            Ok(("image/png", b"hi".to_vec()))
+        );
+        for url in [
+            "https://example.com/a.png",
+            "data:image/png,hi",
+            "data:image/png;base64,***",
+            "data:text/html;base64,aGk=",
+        ] {
+            assert!(image_data(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn an_image_is_named_for_its_type() {
+        assert_eq!(image_name("a chart", "image/png"), "a chart.png");
+        assert_eq!(image_name("shot.PNG", "image/png"), "shot.PNG");
+        assert_eq!(image_name("photo.jpeg", "image/jpeg"), "photo.jpeg");
+        assert_eq!(image_name("photo.jpg", "image/jpeg"), "photo.jpg");
+        assert_eq!(image_name("photo", "image/jpeg"), "photo.jpg");
+        assert_eq!(image_name("photo.png", "image/webp"), "photo.png.webp");
+        assert_eq!(image_name("a/b v1.2", "image/svg+xml"), "a_b v1.2.svg");
+        for ext in ["gif", "bmp", "avif"] {
+            assert_eq!(image_name("x", &format!("image/{ext}")), format!("x.{ext}"));
+        }
+        assert_eq!(image_name("x", "image/tiff"), "x");
     }
 
     #[test]

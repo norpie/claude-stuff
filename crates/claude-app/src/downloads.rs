@@ -1,4 +1,4 @@
-//! The state of the queue files being downloaded, and when the page and the notification are
+//! The state of the queue files and viewer images being saved, and when the page and the notification are
 //! told of it. No I/O and no Tauri: the caller passes the time in.
 
 use std::collections::HashMap;
@@ -26,6 +26,20 @@ pub struct Key {
 }
 
 impl Key {
+    /// The key of an image saved from the viewer, which belongs to no hub or item and has no
+    /// row on the page.
+    pub fn image(n: u64) -> Self {
+        Key {
+            hub_id: String::new(),
+            item_id: String::new(),
+            file_id: n.to_string(),
+        }
+    }
+
+    pub fn is_listed(&self) -> bool {
+        !self.hub_id.is_empty()
+    }
+
     pub fn tag(&self) -> String {
         format!("download/{}/{}/{}", self.hub_id, self.item_id, self.file_id)
     }
@@ -107,7 +121,9 @@ impl Download {
             percent: None,
             uri: None,
             mime: None,
-            link: Some(format!("claude-app://queue/{}/{}", key.hub_id, key.item_id)),
+            link: key
+                .is_listed()
+                .then(|| format!("claude-app://queue/{}/{}", key.hub_id, key.item_id)),
             first: false,
         }
     }
@@ -188,7 +204,11 @@ impl Downloads {
     }
 
     pub fn views(&self) -> Vec<DownloadView> {
-        self.lock().iter().map(|(key, d)| d.view(key)).collect()
+        self.lock()
+            .iter()
+            .filter(|(key, _)| key.is_listed())
+            .map(|(key, d)| d.view(key))
+            .collect()
     }
 
     /// The progress notification due now, if any.
@@ -401,6 +421,20 @@ mod tests {
         assert_eq!(n.state, "failed");
         assert_eq!(n.text, "Download failed: h is offline");
         assert!(d.start(key("a"), "a.bin".into(), SIZE, at(t, 1000)));
+    }
+
+    #[test]
+    fn a_viewer_image_has_a_notice_without_a_link_and_no_row() {
+        let (d, t) = started(&["a"]);
+        let image = Key::image(1);
+        assert!(d.start(image.clone(), "x.png".into(), SIZE, t));
+        assert_eq!(d.views().len(), 1);
+        let n = d.notice(&image, at(t, 700)).unwrap();
+        assert_eq!((n.tag.as_str(), n.link), ("download///1", None));
+        // It counts for the pacing of the others.
+        d.notice(&key("a"), at(t, 700)).unwrap();
+        d.got(&key("a"), 500, at(t, 800));
+        assert_eq!(d.notice(&key("a"), at(t, 1699)), None);
     }
 
     #[test]

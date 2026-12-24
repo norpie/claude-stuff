@@ -85,7 +85,8 @@ object Notices {
       if (!progress || notice.getBoolean("first")) dismissed.remove(tag)
       else if (tag in dismissed) return
     }
-    val link = notice.getString("link")
+    // An image saved from the viewer has none.
+    val link = if (notice.isNull("link")) null else notice.getString("link")
     val builder = NotificationCompat.Builder(context, DOWNLOADS)
       .setContentTitle(notice.getString("title"))
       .setContentText(notice.getString("text"))
@@ -301,8 +302,9 @@ object Notices {
 
   private fun code(tag: String, index: Int) = tag.hashCode() * 4 + index
 
-  private fun openIntent(context: Context, tag: String, link: String): PendingIntent {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
+  private fun openIntent(context: Context, tag: String, link: String?): PendingIntent {
+    val view = link?.let { Intent(Intent.ACTION_VIEW, Uri.parse(it)) }
+    val intent = (view ?: Intent(Intent.ACTION_MAIN))
       .setClass(context, MainActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     return PendingIntent.getActivity(context, code(tag, 2), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

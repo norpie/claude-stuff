@@ -264,7 +264,7 @@ const Queue = (() => {
     load.then((url) => {
       box.replaceChildren(h("img", { src: url, alt: "" }));
       box.classList.add("loaded");
-      box.onclick = () => Viewer.open(url, { label });
+      box.onclick = () => Viewer.open(url, { label, name: file.name });
     }, (e) => {
       box.classList.add("failed");
       box.replaceChildren(h("span", { class: "q-thumb-note" }, String(e)));
