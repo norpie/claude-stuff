@@ -325,6 +325,18 @@ pub enum EntryKey {
     MoreAgents(String, String),
 }
 
+impl EntryKey {
+    /// The session a line under one belongs to.
+    fn session(&self) -> Option<EntryKey> {
+        match self {
+            EntryKey::Detail(hub, id)
+            | EntryKey::Agent(hub, id, _)
+            | EntryKey::MoreAgents(hub, id) => Some(EntryKey::Session(hub.clone(), id.clone())),
+            _ => None,
+        }
+    }
+}
+
 impl Entry {
     /// Whether this is the row of that session.
     fn shows(&self, hub_id: &str, session_id: &str) -> bool {
@@ -888,9 +900,10 @@ impl Side {
         lock(&self.provisional)
     }
 
-    fn activate(&self, entries: &[Entry], at: usize) {
+    fn activate(&self, entries: &[Entry], key: &EntryKey) {
         *self.provisional() = None;
-        match entries.get(at) {
+        let find = |key: &EntryKey| entries.iter().find(|e| e.key() == *key);
+        match find(key).or_else(|| find(&key.session()?)) {
             Some(Entry::Orchestrator { row: Some(row), .. }) => {
                 self.session.show(&row.hub_id, &row.session_id, None);
             }
@@ -1091,18 +1104,30 @@ impl Side {
         let host = self.session.clone();
         on_mount(move || host.apply_pending());
         let focus = self.session.pane_signal();
-        let on_activate = {
+        // By key: `list` can have changed since the frame the user acts on, and an index would then
+        // name another row.
+        let open_key = {
             let this = this.clone();
-            move |at: usize| {
+            Callback::new(move |key: EntryKey| {
                 let entries = untracked(|| list.get());
-                this.activate(&entries, at);
-            }
+                this.activate(&entries, &key);
+            })
         };
-        let on_activate = Callback::new(on_activate);
-        let row_click = on_activate.clone();
+        let row_click = open_key.clone();
+        let on_activate = Callback::new(move |_: usize| {
+            if let Some(key) = untracked(|| selected_key.get()) {
+                open_key.call(key);
+            }
+        });
         let render = Callback::new(move |i: usize| -> View {
             let entry = list.with(|l| l.get(i).cloned());
-            let click = row_click.clone();
+            let row_click = row_click.clone();
+            let key = entry.as_ref().map(Entry::key);
+            let click = Callback::new(move |()| {
+                if let Some(key) = key.clone() {
+                    row_click.call(key);
+                }
+            });
             match entry {
                 None => view! { box { style: row_box() } },
                 Some(Entry::Orchestrator {
@@ -1120,7 +1145,7 @@ impl Side {
                     view! {
                         box {
                             style: style::row(),
-                            on_click: move |_| click.call(i),
+                            on_click: move |_| click.call(()),
                             text("◆ ") { style: accent() },
                             { mark_view(mark) },
                             text(format!(" {name}")) { style: name_style.clone() },
@@ -1133,7 +1158,7 @@ impl Side {
                     view! {
                         box {
                             style: row(),
-                            on_click: move |_| click.call(i),
+                            on_click: move |_| click.call(()),
                             text("    "),
                             text(text) { style: text_style.clone() },
                         }
@@ -1148,7 +1173,7 @@ impl Side {
                     view! {
                         box {
                             style: row(),
-                            on_click: move |_| click.call(i),
+                            on_click: move |_| click.call(()),
                             text(label.trim_end().to_string()) { style: bold() },
                         }
                     }
@@ -1176,7 +1201,7 @@ impl Side {
                     view! {
                         box {
                             style: row(),
-                            on_click: move |_| click.call(i),
+                            on_click: move |_| click.call(()),
                             text(label.trim_end().to_string()) { style: bold() },
                         }
                     }
@@ -1188,7 +1213,7 @@ impl Side {
                     view! {
                         box {
                             style: row(),
-                            on_click: move |_| click.call(i),
+                            on_click: move |_| click.call(()),
                             text("    "),
                             text(text) { style: muted() },
                             text(count) { style: warning() },
@@ -1201,7 +1226,7 @@ impl Side {
                     view! {
                         box {
                             style: row(),
-                            on_click: move |_| click.call(i),
+                            on_click: move |_| click.call(()),
                             text("    "),
                             if busy {
                                 Spinner {},
@@ -1220,7 +1245,7 @@ impl Side {
                     view! {
                         box {
                             style: row(),
-                            on_click: move |_| click.call(i),
+                            on_click: move |_| click.call(()),
                             text(more_agents_text(count)) { style: muted() },
                         }
                     }
@@ -1238,7 +1263,7 @@ impl Side {
                     view! {
                         box {
                             style: style::row(),
-                            on_click: move |_| click.call(i),
+                            on_click: move |_| click.call(()),
                             text("  "),
                             { mark_view(mark) },
                             text(format!(" {name}")) { style: label_style.clone() },
@@ -1436,6 +1461,7 @@ fn row_box() -> Style {
 mod tests {
     use claude_hub::client::Update;
     use claude_hub::protocol::{HubInfo, ServerMsg, SessionInfo, SessionState};
+    use tuidom::event::KeyCode;
     use tuidom_ui::testing::Harness;
     use tuidom_ui::use_document;
 
@@ -2128,6 +2154,67 @@ mod tests {
             Some(EntryKey::Session("h".into(), "alpha".into())),
             "{screen}"
         );
+    }
+
+    /// `shown` drawn with `alpha` selected, then `then` listed, and Enter or a click on `alpha`'s
+    /// row handled before the next frame, with the change applied to the view (`flushed`) or not.
+    /// The session it opened, if any.
+    fn opened_when_listed_late(
+        shown: Vec<SessionState>,
+        then: Vec<SessionState>,
+        flushed: bool,
+        click: bool,
+    ) -> Option<String> {
+        let (mut h, side) = mount(usize::MAX - 1, Vec::new);
+        list_sessions(&side.board, vec![session("alpha", 1)]);
+        h.press(KeyCode::Tab);
+        list_sessions(&side.board, shown);
+        let (x, heading) = h.find_text("alpha").unwrap();
+        assert_eq!(
+            selected_key(&side),
+            Some(EntryKey::Session("h".into(), "alpha".into()))
+        );
+        list_sessions(&side.board, then);
+        // Through the runtime: the harness's own actions draw a frame first.
+        if flushed {
+            h.runtime().pump();
+        }
+        if click {
+            h.runtime().simulate_click(x + 2, heading + 1);
+        } else {
+            h.runtime().simulate_key(KeyCode::Enter);
+        }
+        untracked(|| side.session.open.get()).map(|t| t.session_id)
+    }
+
+    #[tokio::test]
+    async fn a_session_listed_above_before_the_next_frame_isnt_opened_in_place_of_the_shown_one() {
+        let mut opened = Vec::new();
+        for (flushed, click) in [(false, false), (false, true), (true, false), (true, true)] {
+            let shown = vec![session("alpha", 1)];
+            let then = vec![session("alpha", 1), session("beta", 2)];
+            let id = opened_when_listed_late(shown, then, flushed, click);
+            opened.push((flushed, click, id));
+        }
+        // tuidom drops a click on a row rebuilt since the frame.
+        opened.retain(|(flushed, click, id)| match id {
+            None => !(*flushed && *click),
+            Some(id) => id != "alpha",
+        });
+        assert!(opened.is_empty(), "(flushed, click, opened): {opened:?}");
+    }
+
+    #[tokio::test]
+    async fn a_session_gone_before_the_next_frame_opens_nothing_in_its_place() {
+        let mut opened = Vec::new();
+        for (flushed, click) in [(false, false), (false, true), (true, true)] {
+            let shown = vec![session("alpha", 1), session("beta", 2)];
+            let then = vec![session("gamma", 1), session("beta", 2)];
+            let id = opened_when_listed_late(shown, then, flushed, click);
+            opened.push((flushed, click, id));
+        }
+        opened.retain(|(.., id)| id.is_some());
+        assert!(opened.is_empty(), "(flushed, click, opened): {opened:?}");
     }
 
     #[tokio::test]
