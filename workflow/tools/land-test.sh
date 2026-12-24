@@ -6,8 +6,8 @@ set -euo pipefail
 
 land=$(realpath "$1")
 tmp=$(realpath "$(mktemp -d)")
-export HOME=$tmp/home XDG_STATE_HOME=$tmp/state T=$tmp GIT_CONFIG_NOSYSTEM=1
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME CLAUDE_PID CLAUDE_CODE_SESSION_ID
+export HOME=$tmp/home XDG_STATE_HOME=$tmp/state T=$tmp GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=$tmp/home/.gitconfig
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE XDG_CONFIG_HOME CLAUDE_PID CLAUDE_CODE_SESSION_ID
 export XDG_RUNTIME_DIR=$tmp/run WORKFLOW_LAND_WAIT_SECONDS=0 WORKFLOW_LAND_POLL_SECONDS=0.1
 mkdir "$HOME" "$XDG_RUNTIME_DIR"
 git config --global user.name test
@@ -47,6 +47,7 @@ eventually() { # <what> <command...>
 cat >"$tmp/check" <<'EOF'
 #!/bin/sh
 echo "$1 $(git rev-parse HEAD)" >>"$T/checks"
+echo "${WORKFLOW_LAND_PLACE-}" >>"$T/places"
 echo "== first"
 echo "fine"
 echo "== second"
@@ -64,6 +65,7 @@ new_repo() {
     repo=$tmp/repo$n wt=$repo/.claude/worktrees/one
     rm -f -- "$tmp"/*.err "$tmp"/*.out "$tmp/hold" "$tmp/check.pid"
     : >"$tmp/checks"
+    : >"$tmp/places"
     git init -q "$repo"
     mkdir "$repo/scripts"
     cp "$tmp/check" "$repo/scripts/check"
@@ -435,11 +437,16 @@ exits 6 one
 [[ $(checks) == 2 ]] || fail "a failure was taken for a pass"
 ok "a failed check stops the landing, prints its failing part and undoes the rebase"
 
+counter() { cat "$runs_dir/machine.seq" 2>/dev/null || echo 0; }
 new_repo
 touch "$tmp/hold"
+number=$(($(counter) + 1))
 start land one
 eventually "the check runs" nth_check 1
 record_says land one checking || fail "the record of a landing that is checking is wrong"
+place=$(<"$tmp/places")
+land_ticks=$(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/${pid[land]}/stat")
+[[ $place == "${pid[land]}:$land_ticks:$number:$runs_dir" ]] || fail "the check sees the place '$place'"
 change "$repo" notes
 rm "$tmp/hold"
 ends land 0
@@ -451,6 +458,21 @@ no_record || fail "a landing left its record"
     fail "the second check doesn't build on the first"
 [[ -e notes ]] || fail "main's own change is lost"
 ok "main moving once: rebased, checked again from the first pass, and landed"
+[[ $(<"$tmp/places") == "$place"$'\n'"$place" && $(counter) == "$number" ]] ||
+    fail "the places of the two attempts are '$(<"$tmp/places")', and the counter is $(counter)"
+ok "a landing draws one place, which its check sees in both attempts"
+
+new_repo
+number=$(counter)
+(cd "$wt" && WORKFLOW_LAND_PLACE=1:2:3:x exits 0 --check)
+[[ $(wc -l <"$tmp/places") == 1 && -z $(<"$tmp/places") ]] || fail "--check passes on the place '$(<"$tmp/places")'"
+[[ $(counter) == "$number" ]] || fail "--check drew a number"
+new_repo
+XDG_RUNTIME_DIR=$tmp/none WORKFLOW_LAND_PLACE=1:2:3:x exits 0 one
+[[ $(wc -l <"$tmp/places") == 1 && -z $(<"$tmp/places") ]] ||
+    fail "without a runtime directory the check sees the place '$(<"$tmp/places")'"
+[[ $(counter) == "$number" ]] || fail "a landing without a runtime directory drew a number"
+ok "--check and a landing without a runtime directory have no place, and don't pass on an inherited one"
 
 # Moves main during every check.
 moving='main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")

@@ -19,6 +19,7 @@ Usage: workflow-lock [options] <command> [args]
 While builds run or wait, --quiet and --load runs let them go first until 20 minutes after the last such run
 ended; then all that wait run one after another, starting for at most 10 minutes before the builds go again.
 While 6 builds or more run, further ones start one at a time, and only while CPU and I/O pressure are low.
+A build of a workflow-land landing's check queues where the landing started, before builds that came later.
 A run is stopped at its limit, 20 minutes for --build and 60 otherwise; one with --first and --need has none unless
 given one.
 A run and all its processes get 32 GB of memory, without swap, and one that passes it is killed.
@@ -309,6 +310,22 @@ wait_queue() {
     child=''
 }
 
+# A landing draws a number when it starts (WORKFLOW_LAND_PLACE, see land.sh), and each of its builds queues under
+# it unless another of its runs waits there. Sets $landing_number, or returns 1 when there is none to use.
+landing_number=''
+landing_place() { # <the counter>
+    local pid started number place_dir file fields
+    IFS=: read -r pid started number place_dir <<<"${WORKFLOW_LAND_PLACE-}"
+    [[ $pid =~ ^[0-9]+$ && $number =~ ^[0-9]{1,12}$ && $place_dir == "$dir" ]] || return 1
+    is_live "$pid" "$started" || return 1
+    landing_number=$((10#$number))
+    ((landing_number <= $1)) || return 1
+    for file in "$dir"/machine.[01]"$(printf '%012d' "$landing_number")".ticket; do
+        { mapfile -t fields <"$file"; } 2>/dev/null || continue
+        ! is_live "${fields[0]-}" "${fields[1]-}" || return 1
+    done
+}
+
 # The ticket is written under the lock on the counter, so tickets appear in the order the numbers were given.
 take_ticket() { # <base> <kind> [alone]
     local base=$1 seq seq_fd class=1 file
@@ -320,8 +337,13 @@ take_ticket() { # <base> <kind> [alone]
     flock "$seq_fd"
     seq=''
     { read -r seq <"$dir/$base.seq"; } 2>/dev/null || true
-    seq=$((10#${seq:-0} + 1))
-    printf '%s\n' "$seq" >"$dir/$base.seq"
+    seq=$((10#${seq:-0}))
+    if [[ $base == machine && $ticket_kind == build && -z $first ]] && landing_place "$seq"; then
+        seq=$landing_number
+    else
+        seq=$((seq + 1))
+        printf '%s\n' "$seq" >"$dir/$base.seq"
+    fi
     file=$dir/$base.$class$(printf '%012d' "$seq").ticket
     printf '%s\n' "$description" "$(printf '%(%F %T)T' -1)" "$ticket_kind" "$version" >"$dir/.$base.$$.ticket"
     mv -f -- "$dir/.$base.$$.ticket" "$file"

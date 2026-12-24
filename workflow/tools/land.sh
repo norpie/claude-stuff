@@ -13,6 +13,9 @@ Landing rebases the branch onto main in its own worktree, runs scripts/check the
 tested commit, and removes the worktree and the branch. --check runs scripts/check on the commit and records
 that it passed, and a landing then checks only what has changed since.
 
+A landing keeps its place in workflow-lock's queue: the builds of its check go before builds that queued after
+it started.
+
 An agent that sent its report is often still ending its turn. When the agent of the worktree is still working,
 the landing waits for it to end, polling every WORKFLOW_LAND_POLL_SECONDS (default 5) for up to
 WORKFLOW_LAND_WAIT_SECONDS (a whole number, default 300; 0 waits not at all), and refuses with exit 4 if it hasn't.
@@ -47,6 +50,9 @@ EOF
 }
 
 say() { echo "workflow-land: $*" >&2; }
+
+# Only the landing that drew a place may use it.
+unset WORKFLOW_LAND_PLACE
 
 command_line=$(printf '%q ' workflow-land "$@")
 log='' finished='' record='' record_head='' mode='' branch='' nowait=''
@@ -124,6 +130,25 @@ init_record() {
         "$(printf '%(%F %T)T' -1)" "$command_line"
     record_head+=$(printf '%(%F %T)T' -1)$'\n'$branch$'\n'
     record=$runtime/workflow-locks/land.$$.run
+}
+# Draws a number from workflow-lock's queue for the machine, under which the builds of this landing's check then
+# wait (lock.sh, landing_place). Best effort: without it the landing's builds queue like any other.
+draw_place() {
+    local dir fd seq='' started
+    [[ -n $record ]] || return 0
+    dir=${record%/*}
+    started=$(start_ticks $$) || return 0
+    { exec {fd}>>"$dir/machine.seq"; } 2>/dev/null || return 0
+    if flock -w 10 "$fd"; then
+        { read -r seq <"$dir/machine.seq"; } 2>/dev/null || true
+        if [[ ${seq:=0} =~ ^[0-9]{1,12}$ ]]; then
+            seq=$((10#$seq + 1))
+            if { printf '%s\n' "$seq" >"$dir/machine.seq"; } 2>/dev/null; then
+                export WORKFLOW_LAND_PLACE=$$:$started:$seq:$dir
+            fi
+        fi
+    fi
+    exec {fd}>&-
 }
 step() { # <name>
     [[ -n $record ]] || return 0
@@ -390,6 +415,8 @@ take_landing_lock() {
         [[ $status == 0 ]] || finish 1 "couldn't take the landing lock"
     fi
     echo "$branch, pid $$" >"$state/landing"
+    # After the landing lock, so that landings queued in one repo don't collect early numbers.
+    draw_place
     step rebasing
 }
 

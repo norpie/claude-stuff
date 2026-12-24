@@ -15,7 +15,7 @@ export XDG_RUNTIME_DIR=$tmp/run WORKFLOW_RESOURCES=$tmp/resources.toml HOME=$tmp
 unset WORKFLOW_LOCKS RESOURCE_LOCKED CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_LOCK_LOAD_SECONDS \
     WORKFLOW_LOCK_LIMIT_SECONDS WORKFLOW_LOCK_BATCH_EVERY WORKFLOW_LOCK_BATCH_SECONDS WORKFLOW_LOCK_PACE_FREE \
     WORKFLOW_LOCK_PACE_SECONDS WORKFLOW_LOCK_PACE_PRESSURE WORKFLOW_LOCK_PACE_LONGEST WORKFLOW_LOCK_PACE_LATE_SECONDS \
-    WORKFLOW_LOCK_MEMORY_MB
+    WORKFLOW_LOCK_MEMORY_MB WORKFLOW_LAND_PLACE
 # No pacing until a case asks for it: the machine's own pressure must not decide what starts.
 export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure WORKFLOW_LOCK_IO_PRESSURE_FILE=$tmp/no-pressure
 mkdir "$tmp/run" "$tmp/home"
@@ -1144,6 +1144,189 @@ ended b1 b3
 rm -f -- "$tmp"/run/workflow-locks/*."${pid[b2]}".waiter
 ok "a killed build at the head of the line doesn't hold the others"
 unset WORKFLOW_LOCK_PACE_FREE WORKFLOW_LOCK_PACE_SECONDS
+export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure
+
+# A landing's place in the queue. One build runs at a time here, so each run's ticket decides the order.
+export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/pressure WORKFLOW_LOCK_PACE_FREE=1
+locks=$tmp/run/workflow-locks
+own_ticks=$(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$$/stat")
+counter() { echo $((10#$(<"$locks/machine.seq"))); }
+# Draws a number as a landing does, naming this script as the landing, and leaves the variable's value in $drawn.
+draw() {
+    local seq
+    seq=$(($(counter) + 1))
+    echo "$seq" >"$locks/machine.seq"
+    drawn=$$:$own_ticks:$seq:$locks
+}
+number_of() { # <name>: the number of its waiting machine ticket
+    local file
+    for file in "$locks"/machine.*.ticket; do
+        [[ $(sed -n 1p "$file") != "${pid[$1]}" ]] || {
+            file=${file##*/machine.?}
+            echo $((10#${file%.ticket}))
+            return
+        }
+    done
+    fail "$1 has no ticket"
+}
+waits_at() { # <name> <number>
+    waits "$1"
+    [[ $(number_of "$1") == "$2" ]] || fail "$1 waits under $(number_of "$1"), not $2"
+}
+queue() { # <name> <options...>: a build that waits
+    start "$@"
+    waits "$1"
+}
+one_by_one() { # <names...>: they run in this order, each let go after it started
+    local name
+    for name in "$@"; do
+        running "$name"
+        go "$name"
+    done
+}
+
+new_case
+pressure 90.00
+start h --build
+running h
+queue o1 --build
+draw
+number=$(counter)
+queue o2 --build
+WORKFLOW_LAND_PLACE=$$:$own_ticks:0$number:$locks queue s --build
+[[ $(number_of s) == "$number" && $(counter) == $((number + 1)) ]] ||
+    fail "s waits under $(number_of s) with the counter at $(counter), not under $number"
+go h
+one_by_one o1 s o2
+ended h o1 s o2
+order h o1 s o2
+ok "a landing's build passes builds that queued after it drew its number, and none that queued before"
+
+new_case
+start h --build
+running h
+draw
+number=$(counter)
+queue o --build
+WORKFLOW_LAND_PLACE=$drawn queue s1 --build
+WORKFLOW_LAND_PLACE=$drawn queue s2 --build
+waits_at s1 "$number"
+waits_at s2 $((number + 2))
+go h
+one_by_one s1 o s2
+ended h s1 o s2
+order h s1 o s2
+ok "two runs under one number both run, the second in a later place of its own"
+
+new_case
+start h --build
+running h
+draw
+number=$(counter)
+queue o --build
+sleep 0 &
+dead=$!
+wait "$dead"
+bad=("$dead:$own_ticks:$number:$locks" "$$:1:$number:$locks" "$$:$own_ticks:$number:$tmp/other/workflow-locks"
+    "$$:$own_ticks:999999:$locks" garbage "$$:$own_ticks:${number}x:$locks" "$$:$own_ticks:-1:$locks"
+    "$$:$own_ticks:1234567890123:$locks" ":::$locks")
+names=()
+for ((i = 0; i < ${#bad[@]}; i++)); do
+    WORKFLOW_LAND_PLACE=${bad[i]} queue "c$i" --build
+    waits_at "c$i" "$(counter)"
+    names+=("c$i")
+done
+go h
+one_by_one o "${names[@]}"
+ended h o "${names[@]}"
+order h o "${names[@]}"
+ok "a number of a dead process, of another directory, above the counter or garbled is ignored"
+
+new_case
+start h --build
+running h
+draw
+start q --quiet
+waits q
+WORKFLOW_LAND_PLACE=$drawn queue s --build
+go h
+one_by_one q s
+ended h q s
+order h q s
+ok "a due quiet run goes before a landing's waiting build"
+
+new_case
+start h --build
+running h
+draw
+first_landing=$drawn
+draw
+second_landing=$drawn
+queue o --build
+draw
+third_landing=$drawn
+WORKFLOW_LAND_PLACE=$first_landing queue a1 --build
+WORKFLOW_LAND_PLACE=$second_landing queue b1 --build
+WORKFLOW_LAND_PLACE=$third_landing queue c1 --build
+go h
+running a1
+WORKFLOW_LAND_PLACE=$first_landing queue a2 --build
+go a1
+running a2
+go a2
+running b1
+WORKFLOW_LAND_PLACE=$second_landing queue b2 --build
+go b1
+one_by_one b2 o c1
+ended h a1 a2 b1 b2 o c1
+order h a1 a2 b1 b2 o c1
+ok "a build queued after two landings runs when their steps are done, before a later landing's"
+
+if [[ -n $old_lock ]]; then
+    start_old() { # <name> <options...>
+        local name=$1
+        shift
+        env --default-signal=INT bash "$old_lock" "$@" "$tmp/hold" "$name" 2>"$tmp/$name.err" &
+        pid[$name]=$!
+    }
+    # How to start the holder, the build queued before the number is drawn, and the one queued after.
+    for copies in 'start_old start_old start_old' 'start start_old start_old' 'start_old start start_old' \
+        'start_old start_old start'; do
+        read -r holds before after <<<"$copies"
+        new_case
+        "$holds" h --build
+        running h
+        "$before" o1 --build
+        waits o1
+        draw
+        "$after" o2 --build
+        waits o2
+        WORKFLOW_LAND_PLACE=$drawn queue s --build
+        go h
+        one_by_one o1 s o2
+        ended h o1 s o2
+        order h o1 s o2
+    done
+    ok "a landing's build takes its place among builds of an older copy, waiting before and behind it"
+
+    # An older copy that knows landing places rightly uses the number, so there is nothing to show then.
+    if ! grep -q WORKFLOW_LAND_PLACE "$old_lock"; then
+        new_case
+        start h --build
+        running h
+        draw
+        queue o --build
+        WORKFLOW_LAND_PLACE=$drawn start_old x --build
+        waits x
+        waits_at x "$(counter)"
+        go h
+        one_by_one o x
+        ended h o x
+        order h o x
+        ok "an older copy ignores a landing's number"
+    fi
+fi
+unset WORKFLOW_LOCK_PACE_FREE
 export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure
 
 if [[ -n $old_lock ]]; then
