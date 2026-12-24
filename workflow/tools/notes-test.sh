@@ -209,6 +209,31 @@ expect "commits after refusals" "$(head_of)" "$before"
 expect "staged after refusals" "$(staged)" ""
 ok "commit refusals"
 
+before=$(head_of)
+GIT_AUTHOR_EMAIL=t@example.invalid refused 1 \
+    "the author's email is t@example.invalid, a test's; it comes from the environment variable GIT_AUTHOR_EMAIL" \
+    "$a" commit -m x briefs/pending.md
+GIT_COMMITTER_EMAIL=t@example.invalid refused 1 \
+    "the committer's email is t@example.invalid, a test's; it comes from the environment variable GIT_COMMITTER_EMAIL" \
+    "$a" commit -m x briefs/pending.md
+GIT_AUTHOR_EMAIL=T@EXAMPLE.INVALID refused 1 "the author's email is T@EXAMPLE.INVALID" "$a" commit -m x briefs/pending.md
+(
+    unset GIT_AUTHOR_EMAIL GIT_COMMITTER_EMAIL
+    printf '[user]\n\temail = t@example.invalid\n' >"$GIT_CONFIG_GLOBAL"
+    refused 1 "the author's email is t@example.invalid, a test's; it comes from user.email in $GIT_CONFIG_GLOBAL" \
+        "$a" commit -m x briefs/pending.md
+    printf '[user]\n\temail = t@localhost\n[committer]\n\temail = c@example.invalid\n' >"$GIT_CONFIG_GLOBAL"
+    refused 1 "it comes from committer.email in $GIT_CONFIG_GLOBAL" "$a" commit -m x briefs/pending.md
+)
+: >"$GIT_CONFIG_GLOBAL"
+expect "commits under a test's email" "$(head_of)" "$before"
+expect "staged under a test's email" "$(staged)" ""
+echo near >"$brief/near.md"
+GIT_AUTHOR_EMAIL=x@invalid.example.org GIT_COMMITTER_EMAIL=x@invalid.example.org \
+    in_dir "$a" commit -m near briefs/near.md >/dev/null
+expect "an address that only holds the word" "$(files_of)" "A	alpha/briefs/near.md"
+ok "a test's email"
+
 exec 8>"$notes/.git/workflow-notes.lock"
 flock 8
 WORKFLOW_NOTES_WAIT_SECONDS=1 refused 1 "held the notes repo" "$a" commit -m x briefs/pending.md

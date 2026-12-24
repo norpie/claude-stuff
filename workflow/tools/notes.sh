@@ -15,7 +15,8 @@ Usage: workflow-notes dir [<path>]
   dir [<path>]   print the notes folder of the repo holding <path> (default: here): in the notes repo once the
                  repo has moved there, its main checkout while its notes are in it; exit 1 when it has neither
   commit         commit exactly these files in the notes repo. Relative paths are taken from this project's
-                 folder; absolute ones may be anywhere in the notes repo
+                 folder; absolute ones may be anywhere in the notes repo. It refuses when the author's or
+                 committer's email ends in .invalid, as a test's does
   init [<path>]  start the notes folder of a repo that has none, and print it
   sync           pull and push the notes repo's main without touching uncommitted files. It stops, changing
                  nothing, on a conflict or when an incoming file has uncommitted changes. When it takes commits
@@ -127,6 +128,35 @@ print_dir() {
     echo "$folder"
 }
 
+# A test that wrote a real setting or left its variable behind.
+check_identity() {
+    local role ident email variable key setting
+    for role in author committer; do
+        # When git can't tell, the commit says why.
+        ident=$(git -C "$notes" var "GIT_${role^^}_IDENT" 2>/dev/null) || continue
+        email=${ident##*<}
+        email=${email%%>*}
+        [[ ${email,,} == *.invalid ]] || continue
+        variable=GIT_${role^^}_EMAIL
+        if [[ -n ${!variable+set} ]]; then
+            setting="the environment variable $variable"
+        else
+            key=$role.email
+            if ! setting=$(git -C "$notes" config --show-origin --get "$key"); then
+                key=user.email
+                setting=$(git -C "$notes" config --show-origin --get "$key") || key=''
+            fi
+            setting=${setting%%$'\t'*}
+            if [[ -n $key ]]; then
+                setting="$key in ${setting#file:}"
+            else
+                setting="the environment variable EMAIL"
+            fi
+        fi
+        fail "the $role's email is $email, a test's; it comes from $setting"
+    done
+}
+
 commit() {
     local message='' path full base abs rel
     local -a paths=() rels=()
@@ -183,6 +213,7 @@ commit() {
         fi
         rels+=("$rel")
     done
+    check_identity
     lock_notes
     commit_paths "$message" "${rels[@]}" || fail "nothing changed in: ${paths[*]}"
     echo "$(git -C "$notes" rev-parse --short HEAD) $message"
