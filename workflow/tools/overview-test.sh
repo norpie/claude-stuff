@@ -104,6 +104,11 @@ usage() { # <weekly percent> <its reset> [<fetched>]
             {kind: "weekly_all", group: "weekly", label: "Weekly", model: null, percent: $percent, resets_at: $resets}]},
         forecasts: {weekly_all: {pace_per_hour: 5.26}}}' >"$XDG_STATE_HOME/claude-usage/state.json"
 }
+memory() { # <pid> <parent> <VmRSS GB> <RssAnon GB> <RssShmem GB>
+    sed -i "s/) S [0-9]*/) S $2/" "$tmp/proc/$1/stat"
+    printf 'Name:\tx\nVmRSS:\t%s kB\nRssAnon:\t%s kB\nRssFile:\t0 kB\nRssShmem:\t%s kB\n' \
+        $(($3 * 1048576)) $(($4 * 1048576)) $(($5 * 1048576)) >"$tmp/proc/$1/status"
+}
 lock_record() { # <file> <pid> <options and command> <minutes ago>
     printf '%s\n' "$2" "$(awk '{ print $22 }' "$tmp/proc/$2/stat")" "media (worktree agent-abc)" "media work" "2026-03-04 11:00:00" "$3" \
         >"$XDG_RUNTIME_DIR/workflow-locks/$1"
@@ -237,8 +242,38 @@ machine 95 79 13 251
 one_new "load back to calm" 'load: 95.20 over 5 min, back from'
 machine 95 80 13 251
 one_new "CPU pressure" 'load: CPU pressure 80%'
+# A shell under session 12's process runs hog. The files process maps count in its VmRSS only.
+process 41 500 bash </dev/null
+process 40 500 hog </dev/null
+process 42 500 files </dev/null
+process 43 500 gone </dev/null
+memory 41 12 0 0 0
+memory 40 41 6 5 1
+memory 42 1 20 2 0
+ln -s "$tmp/nowhere" "$tmp/proc/43/status"
+ln -s "$HOME/work" "$tmp/proc/40/cwd"
+# A record that another process with this pid left.
+echo '{"pid": 41, "procStart": "999", "name": "stale"}' >"$HOME/.claude/sessions/41.json"
+hog='hog \(pid 40\) with 6 GB, in ~/work, session "/r/media work"'
+machine 95 80 10 251
+silent "10 GB available"
+hasnt "10 GB available, the view" "$("$overview")" 'largest process'
+machine 95 80 9 251
+has "the largest process in the view" "$("$overview")" "^  largest process: $hog\$"
+one_new "memory" "memory: 9 GB available, past the limit of 10; the largest process is $hog\$"
+machine 95 80 13 251
+silent "13 GB after 9"
+hasnt "13 GB, the view" "$("$overview")" 'largest process'
+machine 95 80 14 251
+one_new "memory back" 'memory: 14 GB available, back from past the limit of 10$'
 machine 95 80 7 251
-one_new "memory" 'memory: 7 GB available, past the limit of 8'
+rm "$tmp/proc/40/cwd"
+has "a folder that can't be read" "$("$overview")" '^  largest process: hog \(pid 40\) with 6 GB, session "/r/media work"$'
+rm "$HOME/.claude/sessions/41.json" "$tmp"/proc/4[012]/status
+got=$("$overview")
+has "no process to name" "$got" '^machine: .* 7 GB memory available'
+hasnt "no process to name" "$got" "largest process|can't be read: "
+one_new "memory with no process to name" 'memory: 7 GB available, past the limit of 10$'
 machine 95 80 7 201
 one_new "a fast fall of the disk" 'disk: 201 GB free, 50 less than at the last look'
 machine 95 80 7 152

@@ -22,6 +22,7 @@ workflow-checkin has them), 45 minutes in a hand-made flock queue or in a landin
 disk crossing a limit, either way, and 50 GB less disk; syncthing starting or stopping; commits on the notes repo's
 remote that aren't here, or here and unpushed for 45 minutes; a weekly limit passing 85, 95 or 100% or resetting;
 a part that can't be read; and 45 minutes without a --seen. Landings are only listed.
+With under 10 GB of memory available, the largest process is named, with its folder and Claude session.
 
 It changes nothing it looks at. The record is in $XDG_RUNTIME_DIR/workflow-overview.
 EOF
@@ -44,7 +45,10 @@ idle_minutes=20
 queue_minutes=45
 landing_minutes=45
 unpushed_minutes=45
+# These depend on the machine.
 disk_fall_gb=50
+memory_low_gb=10
+memory_calm_gb=14
 
 runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 state=$runtime/workflow-overview
@@ -82,7 +86,7 @@ ago() { # <seconds>
 }
 
 # A value past its limit stays "over" until it is back at the calmer figure, so hovering around the limit is one crossing.
-crossing() { # <key> <value> <limit> <calm> <words>; a limit below the calm figure is a lower one
+crossing() { # <key> <value> <limit> <calm> <words> [<more, when over>]; a limit below the calm figure is a lower one
     local over=ok
     if (($3 > $4)); then
         if (($2 >= $3)) || { (($2 >= $4)) && [[ $(seen_value "$1") == over ]]; }; then over=over; fi
@@ -90,7 +94,7 @@ crossing() { # <key> <value> <limit> <calm> <words>; a limit below the calm figu
         over=over
     fi
     if [[ $over == over ]]; then
-        fact state "$1" over "$5, past the limit of $3"
+        fact state "$1" over "$5, past the limit of $3${6-}"
     else
         fact state "$1" ok "$5, back from past the limit of $3"
     fi
@@ -313,8 +317,39 @@ print_oldest() { # <prefix> <how many> <lines starting with their age in seconds
     (($# <= most)) || echo "  $prefix$(($# - most)) more"
 }
 
+# The process with the most memory of its own: VmRSS would also count mapped files, which count as available.
+largest_process() {
+    local kb file pid comm cwd stat ticks name='' line p
+    # A process that ends while being read is left out.
+    read -r kb file < <({ grep -sHE '^(RssAnon|RssShmem):' "$proc"/[0-9]*/status /dev/null || true; } |
+        awk -F: '{ kb[$1] += $3 } END { for (f in kb) if (kb[f] > most) { most = kb[f]; top = f } if (top != "") print most, top }') || return 0
+    pid=${file%/status}
+    pid=${pid##*/}
+    { read -r comm <"$proc/$pid/comm"; } 2>/dev/null || return 0
+    line="$comm (pid $pid) with $((kb / 1048576)) GB"
+    if cwd=$(readlink "$proc/$pid/cwd" 2>/dev/null); then
+        [[ $cwd != "$HOME" && $cwd != "$HOME"/* ]] || cwd="~${cwd#"$HOME"}"
+        line+=", in $cwd"
+    fi
+    p=$pid
+    while ((p > 1)); do
+        { stat=$(<"$proc/$p/stat"); } 2>/dev/null || break
+        # shellcheck disable=SC2086
+        set -- ${stat##*) }
+        ticks=${20}
+        if [[ -f $HOME/.claude/sessions/$p.json ]] &&
+            name=$(jq -er --arg ticks "$ticks" 'select(.procStart == $ticks) | .name // ""' \
+                "$HOME/.claude/sessions/$p.json" 2>/dev/null); then
+            break
+        fi
+        p=$2
+    done
+    [[ -z $name ]] || line+=", session \"$name\""
+    printf '%s\n' "${line//$'\n'/ }"
+}
+
 part_machine() {
-    local cores one five fifteen cpu10 cpu300 available free before
+    local cores one five fifteen cpu10 cpu300 available free before largest='' more=''
     cores=$(nproc)
     read -r one five fifteen _ <"$proc/loadavg"
     read -r cpu10 cpu300 < <(sed -nE 's/^some avg10=([0-9]+).* avg300=([0-9]+).*/\1 \2/p' "$proc/pressure/cpu")
@@ -322,10 +357,15 @@ part_machine() {
     # The disk of the repos; /home, / and /nix can be one.
     free=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc '0-9')
     [[ -n $cpu300 && -n $available && -n $free ]]
+    if ((available < memory_low_gb)); then
+        largest=$(largest_process) || largest=''
+        [[ -z $largest ]] || more="; the largest process is $largest"
+    fi
     echo "machine: load $one $five $fifteen on $cores cores, CPU pressure $cpu10% now, $cpu300% over 5 min, $available GB memory available, $free GB disk free"
+    [[ -z $largest ]] || echo "  largest process: $largest"
     crossing load "${five%.*}" $((cores * 6)) $((cores * 4)) "load: $five over 5 min"
     crossing pressure "$cpu300" 80 60 "load: CPU pressure $cpu300% over 5 min"
-    crossing memory "$available" 8 12 "memory: $available GB available"
+    crossing memory "$available" "$memory_low_gb" "$memory_calm_gb" "memory: $available GB available" "$more"
     crossing disk "$free" 150 180 "disk: $free GB free"
     crossing disk-low "$free" 75 90 "disk: $free GB free"
     before=$(seen_value disk-free)
