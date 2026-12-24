@@ -7,7 +7,7 @@ import type { Running, Task, Windows } from '../types'
 
 type Any = any
 
-const MOD_VERSION = '0.20.0'
+const MOD_VERSION = '0.21.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -598,6 +598,20 @@ async function detectPlace($: EngineInterface) {
   const repoRoot = project ? (project.mainRoot ?? project.root) : undefined
   const copy = here && (here.mainRoot ?? here.root) === repoRoot ? here : project
   return { cwd, root, repoRoot, remote: project?.remote ?? undefined, branch: copy?.branch ?? undefined }
+}
+
+// An agent's worktree is made from the shell's folder, so after a `cd` into another repo it would hold none of the
+// project's code. Returns why to refuse that, or nothing when it is the project's repo or that can't be told.
+async function foreignCopy($: EngineInterface, from: string): Promise<string | undefined> {
+  const root = await attempt(() => $.session.root())
+  if (!root) return undefined
+  const project = await attempt(() => $.vcs.detect({ path: root }))
+  const there = await attempt(() => $.vcs.detect({ path: from }))
+  if (!project?.root || !there?.root) return undefined
+  const own = project.mainRoot ?? project.root
+  const repo = there.mainRoot ?? there.root
+  if (repo === own || repo.startsWith(`${own}/`)) return undefined
+  return `the shell is in ${from}, so the agent's worktree would be made in another repo (${repo}). Run cd ${root} first, then start the agent again.`
 }
 
 async function buildHello($: EngineInterface, id: string) {
@@ -1802,6 +1816,11 @@ export const register: Register = on => {
     }
     if (first.by === 'error') throw first.err
     return first.r
+  })
+
+  on('vcs.isolate', { for: 'agent' }, async ($, e, next) => {
+    const reason = e.parentAgentId ? undefined : await attempt(() => foreignCopy($, e.from))
+    return reason ? { deny: reason } : next(e)
   })
 
   // The prompt's images are files the hub wrote outside the session's folder: Claude's Read of one
