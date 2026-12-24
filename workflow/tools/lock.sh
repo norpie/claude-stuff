@@ -13,11 +13,13 @@ Usage: workflow-lock [options] <command> [args]
   --need <name>  hold a resource from ~/.claude/workflow/resources.toml; may be repeated and combined
   --first        go before everyone else waiting for the --need resources; for runs the user starts by hand
   --limit <min>  stop the command and its children after this many minutes of holding the lock (1 to 240)
+  --memory-limit <GB>  give the run this much memory instead of 32 GB (1 to 999)
 
 While builds run or wait, --quiet and --load runs let them go first until 20 minutes after the last such run
 ended; then all that wait run one after another, starting for at most 10 minutes before the builds go again.
 While 4 builds or more run, further ones start one at a time, and only while CPU pressure is low.
 A run is stopped at its limit, 20 minutes for --build and 60 otherwise; a --first run has none unless given one.
+A run and all its processes get 32 GB of memory, without swap, and one that passes it is killed.
 The lock ends with the command, and background processes the command leaves don't keep it.
 Without options the command holds its repo's own lock, kept for repos that still use it.
 EOF
@@ -64,12 +66,17 @@ if [[ $# -gt 0 && $1 != -* ]]; then
     exec "$@"
 fi
 
-mode='' first='' limit='' names=()
+mode='' first='' limit='' memory='' names=()
 while [[ $# -gt 0 ]]; do
     case $1 in
         --limit)
             [[ $# -gt 1 && $2 =~ ^[1-9][0-9]{0,2}$ && $2 -le 240 ]] || die "--limit takes 1 to 240 minutes"
             limit=$2
+            shift
+            ;;
+        --memory-limit)
+            [[ $# -gt 1 && $2 =~ ^[1-9][0-9]{0,2}$ ]] || die "--memory-limit takes 1 to 999 GB"
+            memory=$2
             shift
             ;;
         --build | --quiet | --load)
@@ -120,6 +127,8 @@ if [[ -n $held_machine ]]; then
         die "--$mode can't be taken from inside a command that holds the machine; it could wait for its own parent"
     mode=''
 fi
+[[ -z $memory || -z $held_entries || $mode == load ]] ||
+    echo "workflow-lock: inside another lock, whose memory limit holds instead of --memory-limit" >&2
 
 # `tools` is the PATH prefix the package adds for this script. The command gets the caller's PATH back, since a
 # build script that watches PATH would otherwise rebuild whenever the lock is added or dropped.
@@ -136,11 +145,12 @@ mkdir -p "$dir"
 
 env_bin=$(command -v env) setpriv_bin=$(command -v setpriv)
 ticks=$(start_ticks $$)
+systemd_run=$(command -v systemd-run) || systemd_run=''
 load_seconds=180
 if [[ $mode == load ]]; then
     load_seconds=${WORKFLOW_LOCK_LOAD_SECONDS:-180}
     [[ $load_seconds =~ ^[1-9][0-9]{0,2}$ && $load_seconds -le 180 ]] || die "a load runs for 1 to 180 seconds"
-    systemd_run=$(command -v systemd-run) || die "--load needs systemd-run"
+    [[ -n $systemd_run ]] || die "--load needs systemd-run"
 fi
 # A hung build or test holds every repo's builds behind it, and a check-in sees it only after a quarter of an hour.
 # (constellation, 12-16: a deadlocked test held the machine 31 minutes while inference and hearth waited.)
@@ -187,7 +197,8 @@ describe_self() {
     session=${session:-${CLAUDE_CODE_SESSION_ID:-none}}
     printf '%s\n' "$$" "$ticks" "$repo" "$session" "$(date '+%F %T')" "$(printf '%q ' "$@")"
 }
-description=$(describe_self ${mode:+"--$mode"} ${first:+--first} ${limit:+--limit=$limit} "${wanted[@]/#/--need=}" "$@")
+description=$(describe_self ${mode:+"--$mode"} ${first:+--first} ${limit:+--limit=$limit} "${wanted[@]/#/--need=}" \
+    ${memory:+--memory-limit=$memory} "$@")
 
 holder_files=()
 record() {
@@ -229,7 +240,7 @@ show_holders() {
     done
 }
 
-child='' phase=waiting signalled='' ticket_file='' ticket_kind='' need_ticket='' alone_mine=''
+child='' phase=waiting signalled='' got_signal='' ticket_file='' ticket_kind='' need_ticket='' alone_mine=''
 # A terminal's Ctrl-C reaches the command as well, and a second SIGINT makes some programs quit without cleaning up.
 # shellcheck disable=SC2329
 from_terminal() {
@@ -242,12 +253,12 @@ from_terminal() {
 }
 # shellcheck disable=SC2329
 on_signal() {
-    signalled=$1
+    signalled=$1 got_signal=1
     if [[ $phase == waiting ]]; then
         [[ -z $child ]] || kill -KILL "$child" 2>/dev/null || true
         trap - "$1"
         kill -s "$1" $$
-    elif [[ $1 == TERM && -n $scope ]]; then
+    elif [[ $1 == TERM && $mode == load ]]; then
         systemctl --user stop --no-block "$scope" 2>/dev/null || kill -TERM "$child" 2>/dev/null || true
     elif [[ $1 != INT && $1 != QUIT ]] || ! from_terminal; then
         kill -s "$1" "$child" 2>/dev/null || true
@@ -714,11 +725,59 @@ if [[ -n $mode ]]; then
 fi
 [[ -z $waiting_since ]] || echo "workflow-lock: started after waiting $((SECONDS - waiting_since)) s" >&2
 
-scope='' prefix=()
+# This process's cgroup, as a path below /sys/fs/cgroup.
+own_cgroup() {
+    local line
+    while read -r line; do
+        [[ $line != 0::* ]] || echo "${line#0::}"
+    done </proc/self/cgroup
+}
+# The service or scope this process is in. The user's manager itself is nothing to be part of.
+own_unit() {
+    local part parts unit=''
+    IFS=/ read -ra parts <<<"$(own_cgroup)"
+    for part in "${parts[@]}"; do
+        [[ $part != *.scope && $part != *.service || $part == user@*.service ]] || unit=$part
+    done
+    printf '%s\n' "$unit"
+}
+
+scope='' prefix=() ready_fd=''
 if [[ $mode == load ]]; then
     scope=workflow-load-$$-$ticks.scope
-    prefix=("$systemd_run" --user --scope --quiet --collect --unit="$scope"
-        -p "RuntimeMaxSec=$load_seconds" -p TimeoutStopSec=5 --)
+elif [[ -n $held_entries ]]; then
+    : # The outer run's scope holds this one.
+elif [[ -n $systemd_run && -S $runtime/systemd/private ]]; then
+    scope=workflow-run-$$-$ticks.scope
+elif [[ -n $memory ]]; then
+    echo "workflow-lock: no user systemd here, so --memory-limit can't be applied; this run has no memory limit" >&2
+fi
+if [[ -n $scope ]]; then
+    # WORKFLOW_LOCK_MEMORY_MB is for the tests.
+    memory_bytes=$((${memory:-32} << 30))
+    [[ -z ${WORKFLOW_LOCK_MEMORY_MB-} ]] || memory_bytes=$((WORKFLOW_LOCK_MEMORY_MB << 20))
+    # A load inside another lock leaves that run's cgroup for a scope of its own, and mustn't get more by it.
+    if [[ -n $held_entries ]]; then
+        outer=''
+        { read -r outer <"/sys/fs/cgroup$(own_cgroup)/memory.max"; } 2>/dev/null || true
+        if [[ $outer =~ ^[0-9]+$ ]] && ((outer < memory_bytes)); then
+            memory_bytes=$outer
+            [[ -z $memory ]] ||
+                echo "workflow-lock: inside another lock, whose memory limit holds instead of --memory-limit" >&2
+        fi
+    fi
+    # Without --expand-environment=no a scope's arguments have their $ expanded.
+    prefix=("$systemd_run" --user --scope --quiet --expand-environment=no --unit="$scope"
+        -p "MemoryMax=$memory_bytes" -p MemorySwapMax=0 -p OOMPolicy=kill)
+    unit=$(own_unit)
+    # Stopping what the lock runs in, such as the hub's service, has to stop the run too.
+    [[ -z $unit ]] || prefix+=(-p "PartOf=${unit//\\/\\\\}")
+    [[ $mode != load ]] || prefix+=(-p "RuntimeMaxSec=$load_seconds" -p TimeoutStopSec=5)
+    # systemd-run can fail before it runs anything. The line this shell writes says that it got that far.
+    exec {ready_fd}<> <(:)
+    # shellcheck disable=SC2016
+    prefix+=(-- "$BASH" -p -c 'echo >&"$1"; eval "exec $1>&-"; shift; exec "$@"' workflow-lock "$ready_fd"
+        "$setpriv_bin" --pdeathsig TERM --)
 fi
 
 tree_of() { # <pid>: it and every process under it
@@ -763,12 +822,15 @@ started=$SECONDS
 uptime_now
 limit_from=$now stop_from=0
 # Bash starts background jobs with SIGINT and SIGQUIT ignored and stdin on /dev/null, hence env and <&0.
-(
-    for fd in "${fds[@]}"; do exec {fd}>&-; done
-    export WORKFLOW_LOCKS=${entries% } PATH=$command_path
-    exec "$env_bin" --default-signal=INT,QUIT "$setpriv_bin" --pdeathsig TERM -- "${prefix[@]}" "$@"
-) <&0 &
-child=$! phase=running
+launch() {
+    (
+        for fd in "${fds[@]}"; do exec {fd}>&-; done
+        export WORKFLOW_LOCKS=${entries% } PATH=$command_path
+        exec "$env_bin" --default-signal=INT,QUIT "$setpriv_bin" --pdeathsig TERM -- "${prefix[@]}" "$@"
+    ) <&0 &
+    child=$! phase=running
+}
+launch "$@"
 ((limit_seconds == 0)) || start_timer "$limit_seconds"
 timed_out='' stop_pids=''
 while :; do
@@ -806,7 +868,16 @@ while :; do
         fi
         continue
     fi
-    [[ -n $signalled && ${ended-} != "$child" ]] || break
+    [[ -z $signalled || ${ended-} == "$child" ]] || continue
+    # A load is never run without its scope, which is what stops it.
+    if [[ -n $ready_fd && $mode != load && -z $got_signal$timed_out ]] && ((status > 0 && status <= 128)) &&
+        ! read -r -t 0 -u "$ready_fd"; then
+        echo "workflow-lock: systemd-run failed; running the command without a memory limit" >&2
+        scope='' prefix=() ready_fd=''
+        launch "$@"
+        continue
+    fi
+    break
 done
 [[ -z $timer ]] || kill "$timer" 2>/dev/null || true
 if [[ -n $timed_out ]]; then
@@ -815,11 +886,42 @@ if [[ -n $timed_out ]]; then
     status=124
 fi
 
-if [[ -n $scope ]]; then
+# Says why a run ended with 137, if its scope was killed for memory. The unit's result can be a moment behind.
+report_oom() {
+    local try key value result active peak shown
+    for ((try = 0; try < 20; try++)); do
+        result='' active='' peak=''
+        while IFS='=' read -r key value; do
+            case $key in
+                Result) result=$value ;;
+                ActiveState) active=$value ;;
+                MemoryPeak) peak=$value ;;
+                *) ;;
+            esac
+        done < <(systemctl --user show -p Result -p ActiveState -p MemoryPeak "$scope" 2>/dev/null)
+        [[ $result != oom-kill && ($active == active || $active == deactivating) ]] || break
+        sleep 0.05
+    done
+    [[ $result == oom-kill ]] || return 0
+    if [[ $peak =~ ^[0-9]+$ ]] && ((peak < memory_bytes * 99 / 100)); then
+        echo "workflow-lock: killed because the machine ran out of memory; the run's peak was $((peak >> 20)) MB" >&2
+        return 0
+    fi
+    shown="$((memory_bytes >> 20)) MB"
+    ((memory_bytes % (1 << 30) != 0)) || shown="$((memory_bytes >> 30)) GB"
+    echo "workflow-lock: killed at its memory limit of $shown; one that needs more takes --memory-limit <GB>" >&2
+}
+
+[[ -z $scope ]] || ((status != 137)) || report_oom
+if [[ -n $scope && $mode == load ]]; then
     systemctl --user stop "$scope" 2>/dev/null || true
     if ((SECONDS - started >= load_seconds)); then
         echo "workflow-lock: the load was stopped at its limit of $load_seconds s" >&2
     fi
+fi
+# A scope that failed stays listed until it is reset. A load's can also fail by its time limit.
+if [[ -n $scope ]] && { [[ $mode == load ]] || ((status == 137)); }; then
+    systemctl --user reset-failed "$scope" 2>/dev/null || true
 fi
 end_alone
 exit "$status"
