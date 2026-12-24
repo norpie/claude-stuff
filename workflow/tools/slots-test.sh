@@ -14,7 +14,7 @@ cd "$tmp"
 sleeps=()
 finish() {
     local pid
-    for pid in "${sleeps[@]}"; do kill "$pid" 2>/dev/null || true; done
+    for pid in "${sleeps[@]}"; do kill -KILL "$pid" 2>/dev/null || true; done
     rm -rf -- "${tmp:?}"
 }
 trap finish EXIT
@@ -112,7 +112,7 @@ new_owner
 dead=$owner_pid
 expect "dead holder takes" "$(run "$dead" sd "$repo_a" take 3)" 3
 expect "taken with the owner alive" "$(run "$o1" s1 "$repo_a" status --json | jq .taken)" 3
-kill "$dead"
+kill -KILL "$dead"
 wait "$dead" 2>/dev/null || true
 expect "dead holder dropped" "$(run "$o1" s1 "$repo_a" status --json | jq -c '[.taken, .free, (.holders | length)]')" "[0,4,0]"
 expect "its slots are free" "$(run "$o1" s1 "$repo_a" take 4)" 4
@@ -207,7 +207,7 @@ ok "bad arguments exit 2"
 
 new_owner
 gone=$owner_pid
-kill "$gone"
+kill -KILL "$gone"
 wait "$gone" 2>/dev/null || true
 inside=$(cd "$tmp/plain" && CLAUDE_PID=$gone CLAUDE_CODE_SESSION_ID='' "$slots" take 1 && "$slots" status --json | jq -c '[.holders[0].repo, (.holders[0].session | startswith("pid-"))]')
 expect "dead CLAUDE_PID falls back to the shell" "$inside" "1
