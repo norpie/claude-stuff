@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Checks workflow-lock against a runtime directory and resource list of its own, never the real locks.
 # Usage: lock-test.sh <workflow-lock> [load]. `load` runs only the check of --load, which needs a systemd user
-# session and keeps two cores busy for a few seconds.
+# session and keeps two cores busy for a few seconds. OLD_LOCK may name an earlier version of the script, whose
+# runs are then mixed with those of this one.
 # shellcheck disable=SC2016,SC2329
 set -euo pipefail
 
 lock=$(realpath "$1")
+old_lock=${OLD_LOCK:+$(realpath "$OLD_LOCK")}
 tmp=$(mktemp -d)
 real_runtime=${XDG_RUNTIME_DIR-}
 export XDG_RUNTIME_DIR=$tmp/run WORKFLOW_RESOURCES=$tmp/resources.toml HOME=$tmp/home T=$tmp
 unset WORKFLOW_LOCKS RESOURCE_LOCKED CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_LOCK_LOAD_SECONDS \
-    WORKFLOW_LOCK_LIMIT_SECONDS
+    WORKFLOW_LOCK_LIMIT_SECONDS WORKFLOW_LOCK_BATCH_EVERY WORKFLOW_LOCK_BATCH_SECONDS
 mkdir "$tmp/run" "$tmp/home"
 printf '[%s]\ndescription = "x"\n' alpha beta >"$WORKFLOW_RESOURCES"
 cd "$tmp"
@@ -90,7 +92,7 @@ waits() {
 }
 new_case() {
     wait
-    rm -f -- "$tmp"/go.* "$tmp"/*.err "$tmp"/*.pid
+    rm -f -- "$tmp"/go.* "$tmp"/*.err "$tmp"/*.pid "$tmp/run/workflow-locks/machine.state"
     : >"$tmp/order"
     ! matches "$tmp/run/workflow-locks/*.holder" || fail "holder files left behind"
     ! matches "$tmp/run/workflow-locks/*.waiter" || fail "waiter files left behind"
@@ -592,6 +594,180 @@ let_all_go w1 w2 w3 w4
 eventually "all five are served" served 5
 [[ -z $(grep 'in line' "$tmp/w4.err" | sort | uniq -d) ]] || fail "w4 printed a place twice"
 ok "a waiting run says its place, and again only when it moves up"
+
+ended() { # <name...>
+    local name
+    for name in "$@"; do wait "${pid[$name]}" || fail "$name failed"; done
+}
+says() { grep -q "$2" "$tmp/$1.err"; }
+quiet_once() { # <name> <options...>: a quiet run that starts and ends
+    start "$@"
+    running "$1"
+    go "$1"
+    ended "$1"
+}
+
+new_case
+quiet_once q0 --quiet
+start b1 --build
+running b1
+start q1 --quiet
+waits q1
+eventually "q1 says that builds go first" says q1 '(1st in line to have it alone); builds go first for up to 20 min'
+start b2 --build
+running b2
+go b1
+go b2
+running q1
+go q1
+ended b1 b2 q1
+order q0 b1 b2 q1
+ok "a quiet run after another lets builds go first"
+
+# The period is over after a sleep that is longer than it, whatever the load.
+for need in '' '--need alpha'; do
+    new_case
+    export WORKFLOW_LOCK_BATCH_EVERY=5
+    # shellcheck disable=SC2086
+    quiet_once q0 --quiet $need
+    start b1 --build
+    running b1
+    # shellcheck disable=SC2086
+    line_up --quiet $need -- q1 q2 q3
+    sleep 6
+    start b2 --build
+    waits b2
+    eventually "b2 says what it waits for" says b2 'behind [0-9]* run(s) that take it alone'
+    says b2 'next:.*--quiet' || fail "b2 doesn't show who is next"
+    go b1
+    running q1
+    eventually "q1 said that the builds end first" says q1 'the builds running now end first'
+    waits b2
+    go q1
+    running q2
+    waits b2
+    go q2
+    running q3
+    waits b2
+    go q3
+    running b2
+    go b2
+    ended b1 q1 q2 q3 b2
+    order q0 b1 q1 q2 q3 b2
+    unset WORKFLOW_LOCK_BATCH_EVERY
+    ok "once the period is up, the quiet runs waiting go back to back before a build ${need:+(with $need)}"
+done
+
+new_case
+export WORKFLOW_LOCK_BATCH_SECONDS=3
+start q1 --quiet
+running q1
+start q2 --quiet
+waits q2
+start b1 --build
+waits b1
+sleep 4
+go q1
+running b1
+waits q2
+go b1
+running q2
+go q2
+ended q1 q2 b1
+order q1 b1 q2
+unset WORKFLOW_LOCK_BATCH_SECONDS
+ok "past the batch's length the build goes before the next quiet run"
+
+new_case
+quiet_once q0 --quiet
+start b1 --build
+running b1
+go b1
+ended b1
+quiet_once q1 --quiet
+! says q1 waiting || fail "q1 waited with no build about"
+ok "with no build, a quiet run starts at once inside the period"
+
+for need in '' '--need alpha'; do
+    new_case
+    # shellcheck disable=SC2086
+    start q1 --quiet $need
+    running q1
+    # shellcheck disable=SC2086
+    start q2 --quiet $need
+    waits q2
+    start b1 --build
+    waits b1
+    kill -KILL "${pid[q1]}"
+    wait "${pid[q1]}" 2>/dev/null || true
+    running q2
+    waits b1
+    go q2
+    running b1
+    go b1
+    ended q2 b1
+    order q1 q2 b1
+    # A killed run leaves its records for a reader to drop.
+    rm -f -- "$tmp"/run/workflow-locks/*."${pid[q1]}".holder
+    ok "a killed quiet holder lets the batch go on ${need:+(with $need)}"
+done
+
+new_case
+state=$tmp/run/workflow-locks/machine.state
+for content in 'x y' '1 2 3' '1 2 3 4 5' '08 09 0 0' '999999999999999 999999999999999 0 0' '1 1 999999999 1' ''; do
+    echo "$content" >"$state"
+    exits 0 timeout 60 "$lock" --quiet true
+    exits 0 timeout 60 "$lock" --build true
+    grep -qE '^[0-9]+ [0-9]+ [0-9]+ [0-9]+$' "$state" || fail "the state after '$content' is $(<"$state")"
+done
+rm -- "$state"
+exits 0 timeout 60 "$lock" --build true
+rm -- "$state"
+exits 0 timeout 60 "$lock" --quiet true
+ok "a garbage or missing machine.state is read as no history"
+
+if [[ -n $old_lock ]]; then
+    new_case
+    export WORKFLOW_LOCK_BATCH_EVERY=2 WORKFLOW_LOCK_BATCH_SECONDS=3
+    : >"$tmp/log"
+    cat >"$tmp/logged" <<'EOF'
+#!/bin/sh
+echo "start $1 $2" >>"$T/log"
+sleep 0.3
+echo "end $1 $2" >>"$T/log"
+EOF
+    chmod +x "$tmp/logged"
+    runs=()
+    for i in 1 2 3; do
+        for version in old new; do
+            script=$lock
+            [[ $version == new ]] || script=$old_lock
+            for options in --build --quiet --build "--quiet --need alpha" "--need alpha --build"; do
+                kind=build
+                [[ $options != *--quiet* ]] || kind=quiet
+                # shellcheck disable=SC2086
+                timeout 300 bash "$script" $options "$tmp/logged" "$kind" "$version$i" 2>>"$tmp/mixed.err" &
+                runs+=($!)
+                sleep 0.1
+            done
+        done
+    done
+    for run in "${runs[@]}"; do wait "$run" || fail "a run of the mix ended with $?"; done
+    [[ $(grep -c '^end' "$tmp/log") == "${#runs[@]}" ]] || fail "not every command of the mix ran"
+    running_now=0 alone_now=0
+    while read -r what kind _; do
+        if [[ $what == start ]]; then
+            ((alone_now == 0)) || fail "a run started beside a quiet one"
+            [[ $kind != quiet ]] || { ((running_now == 0)) || fail "a quiet run started beside another" && alone_now=1; }
+            running_now=$((running_now + 1))
+        else
+            [[ $kind != quiet ]] || alone_now=0
+            running_now=$((running_now - 1))
+        fi
+    done <"$tmp/log"
+    unset WORKFLOW_LOCK_BATCH_EVERY WORKFLOW_LOCK_BATCH_SECONDS
+    ok "old and new runs mixed all finish, and no quiet run overlaps anything"
+fi
 
 if command -v git >/dev/null; then
     new_case

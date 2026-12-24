@@ -14,6 +14,8 @@ Usage: workflow-lock [options] <command> [args]
   --first        go before everyone else waiting for the --need resources; for runs the user starts by hand
   --limit <min>  stop the command and its children after this many minutes of holding the lock (1 to 240)
 
+While builds run or wait, --quiet and --load runs let them go first until 20 minutes after the last such run
+ended; then all that wait run one after another, starting for at most 10 minutes before the builds go again.
 A run is stopped at its limit, 20 minutes for --build and 60 otherwise; a --first run has none unless given one.
 The lock ends with the command, and background processes the command leaves don't keep it.
 Without options the command holds its repo's own lock, kept for repos that still use it.
@@ -153,6 +155,10 @@ if [[ $mode != load ]]; then
     ((limit_seconds == 0)) || limit_seconds=${WORKFLOW_LOCK_LIMIT_SECONDS:-$limit_seconds}
 fi
 
+# The periods can be set for the tests.
+batch_every=$((${WORKFLOW_LOCK_BATCH_EVERY:-1200} * 100))
+batch_length=$((${WORKFLOW_LOCK_BATCH_SECONDS:-600} * 100))
+
 describe_self() {
     local repo session common top
     if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
@@ -216,7 +222,7 @@ show_holders() {
     done
 }
 
-child='' phase=waiting signalled='' ticket_file='' ticket_kind=''
+child='' phase=waiting signalled='' ticket_file='' ticket_kind='' need_ticket='' alone_mine=''
 # A terminal's Ctrl-C reaches the command as well, and a second SIGINT makes some programs quit without cleaning up.
 # shellcheck disable=SC2329
 from_terminal() {
@@ -242,6 +248,8 @@ on_signal() {
 }
 # shellcheck disable=SC2329
 cleanup() {
+    [[ -z $alone_mine ]] || end_alone
+    [[ -z $need_ticket ]] || rm -f -- "$need_ticket"
     [[ ${#holder_files[@]} -eq 0 ]] || rm -f -- "${holder_files[@]}"
     [[ -z $waiter_file ]] || rm -f -- "$waiter_file"
     [[ -z $ticket_file ]] || rm -f -- "$ticket_file"
@@ -255,10 +263,12 @@ done
 # The waiting flock has every descriptor taken so far, so it must not outlive this process. It runs in the
 # background because bash handles a signal only after a foreground child ends.
 wait_lock() {
+    local status=0
     "$setpriv_bin" --pdeathsig KILL flock "$@" &
     child=$!
-    wait "$child"
+    wait "$child" || status=$?
     child=''
+    return "$status"
 }
 
 # A queue of tickets in front of the locks decides when a run may try for one; the flock on the lock file is still
@@ -267,7 +277,9 @@ inotify_bin=$(command -v inotifywait) || inotify_bin=''
 wait_queue() {
     if [[ -n $inotify_bin ]]; then
         # Exit 2 is its timeout, which is what finds a killed owner: it leaves no event.
-        "$setpriv_bin" --pdeathsig KILL "$inotify_bin" -qq -t 2 -e delete -e moved_from "$dir" &
+        # Only tickets and holders: the renames of machine.state and the temporary files would wake every waiter.
+        "$setpriv_bin" --pdeathsig KILL "$inotify_bin" -qq -t 2 -e delete -e moved_from \
+            --include '/[^./][^/]*\.(ticket|holder)$' "$dir" &
     else
         "$setpriv_bin" --pdeathsig KILL sleep 1 &
     fi
@@ -277,8 +289,10 @@ wait_queue() {
 }
 
 # The ticket is written under the lock on the counter, so tickets appear in the order the numbers were given.
-take_ticket() { # <base> <kind>
+take_ticket() { # <base> <kind> [alone]
     local base=$1 seq seq_fd class=1 file
+    # A 9th line marks a ticket of this version; `alone` on a name's says the run will want the machine alone.
+    local version="2${3:+ $3}"
     ticket_kind=$2
     [[ -z $first || $base != need-* ]] || class=0
     exec {seq_fd}>>"$dir/$base.seq"
@@ -288,7 +302,7 @@ take_ticket() { # <base> <kind>
     seq=$((10#${seq:-0} + 1))
     printf '%s\n' "$seq" >"$dir/$base.seq"
     file=$dir/$base.$class$(printf '%012d' "$seq").ticket
-    printf '%s\n' "$description" "$(printf '%(%F %T)T' -1)" "$ticket_kind" >"$dir/.$base.$$.ticket"
+    printf '%s\n' "$description" "$(printf '%(%F %T)T' -1)" "$ticket_kind" "$version" >"$dir/.$base.$$.ticket"
     mv -f -- "$dir/.$base.$$.ticket" "$file"
     ticket_file=$file
     exec {seq_fd}>&-
@@ -298,26 +312,37 @@ drop_ticket() {
     ticket_file=''
 }
 
-live_tickets=() live_kinds=()
+# Without a fork: every waiter checks every ticket and holder each time it wakes.
+is_live() { # <pid> <start ticks>
+    local stat='' want=$2
+    { read -r -d '' stat <"/proc/$1/stat"; } 2>/dev/null || true
+    [[ -n $stat ]] || return 1
+    stat=${stat##*) }
+    # shellcheck disable=SC2086
+    set -- $stat
+    [[ ${20} == "$want" ]]
+}
+
+live_tickets=() live_kinds=() live_new=()
 # The live tickets of a queue in the order they were taken; those whose owner is gone are removed.
 sweep_tickets() { # <base>
     local LC_COLLATE=C file fields
-    live_tickets=() live_kinds=()
+    live_tickets=() live_kinds=() live_new=()
     for file in "$dir/$1".*.ticket; do
         { mapfile -t fields <"$file"; } 2>/dev/null || continue
         [[ ${#fields[@]} -ge 8 ]] || continue
-        if [[ $(start_ticks "${fields[0]}") != "${fields[1]}" ]]; then
+        if ! is_live "${fields[0]}" "${fields[1]}"; then
             rm -f -- "$file"
             continue
         fi
         live_tickets+=("$file")
         live_kinds+=("${fields[7]}")
+        live_new+=("${fields[8]-}")
     done
 }
 
 ahead=0 can_go='' next_ticket=''
-# How many live tickets are ahead of this run's, and whether it may try now: a name needs none ahead, a build also
-# goes beside builds, and a run that takes the machine alone needs none ahead.
+# How many live tickets are ahead of this run's in a name's queue, and whether it may try now, which takes none.
 queue_state() { # <base>
     local i found=''
     sweep_tickets "$1"
@@ -329,7 +354,7 @@ queue_state() { # <base>
         fi
         ahead=$((ahead + 1))
         [[ -n $next_ticket ]] || next_ticket=${live_tickets[i]}
-        [[ $ticket_kind == build && ${live_kinds[i]} == build ]] || can_go=''
+        can_go=''
     done
     [[ -n $found ]] || die "this run's ticket $ticket_file is gone"
 }
@@ -386,12 +411,218 @@ take() { # <lock> <fd> <what to call it> [flock options]
     wait_lock "$@" "$fd"
 }
 
+# Centiseconds since boot, left in $now.
+uptime_now() {
+    local up
+    read -r up _ </proc/uptime
+    now=$((10#${up/./}))
+}
+
+# machine.state is one line: when the present batch of runs that take the machine alone began, when the last such run
+# ended, the pid of the one running and when the last build started. Times are uptime_now's and 0 is never. It is
+# written only while holding machine.gate, or machine.lock alone.
+batch_start=0 last_end=0 alone_pid=0 last_build=0
+read_state() {
+    local line='' number='(0|[1-9][0-9]{0,14})'
+    { read -r line <"$dir/machine.state"; } 2>/dev/null || true
+    batch_start=0 last_end=0 alone_pid=0 last_build=0
+    uptime_now
+    [[ $line =~ ^$number\ $number\ $number\ $number$ ]] || return 0
+    # A time still to come can't be real, and would keep a batch open for good.
+    ((BASH_REMATCH[1] <= now && BASH_REMATCH[2] <= now && BASH_REMATCH[4] <= now)) || return 0
+    read -r batch_start last_end alone_pid last_build <<<"$line"
+}
+write_state() {
+    printf '%s %s %s %s\n' "$batch_start" "$last_end" "$alone_pid" "$last_build" >"$dir/.machine.state.$$"
+    mv -f -- "$dir/.machine.state.$$" "$dir/machine.state"
+}
+end_alone() {
+    [[ -n $alone_mine ]] || return 0
+    alone_mine=''
+    read_state
+    last_end=$now alone_pid=0
+    write_state
+}
+
+# The runs that hold the names for a --quiet or --load run and are about to take their machine ticket: first in the
+# queue of their last name, which nobody else holds. Their pids and tickets.
+joining=()
+find_joining() {
+    local LC_COLLATE=C file other base pid fields held
+    joining=()
+    for file in "$dir"/need-*.ticket; do
+        { mapfile -t fields <"$file"; } 2>/dev/null || continue
+        [[ ${#fields[@]} -ge 9 && ${fields[8]} == '2 alone' ]] || continue
+        pid=${fields[0]}
+        is_live "$pid" "${fields[1]}" || continue
+        base=${file##*/}
+        base=${base%.*.ticket}
+        for other in "$dir/$base".*.ticket; do
+            { mapfile -t fields <"$other"; } 2>/dev/null || continue
+            [[ ${#fields[@]} -ge 8 ]] && is_live "${fields[0]}" "${fields[1]}" && break
+        done
+        [[ $other == "$file" ]] || continue
+        held=''
+        for other in "$dir/$base.lock".*.holder; do
+            { mapfile -t fields <"$other"; } 2>/dev/null || continue
+            [[ ${#fields[@]} -ge 6 && ${fields[0]} != "$pid" ]] && is_live "${fields[0]}" "${fields[1]}" && held=1
+        done
+        [[ -n $held ]] || joining+=("$pid $file")
+    done
+}
+
+# Whether this run may try for the machine now, and if not, why: `reason` names the case, `detail` ends the message
+# and `place` is this run's, smaller being better. `open` says that a batch is going on.
+open='' reason='' detail='' place=0
+machine_state() {
+    local i file fields due='' alone_held='' builds=0 builds_waiting=0 first_alone='' mine='' alone_ahead=0
+    local alone_waiting=0 entry pids=' '
+    can_go='' next_ticket='' open='' reason='' detail='' place=0
+    read_state
+    if ((batch_start > 0 && now - batch_start < batch_length)); then open=1; fi
+    if ((last_end == 0 || now - last_end >= batch_every)); then due=1; fi
+    # Names' tickets before the machine's, and those before the holders: a run moving on has the later record
+    # before it drops the earlier one.
+    joining=()
+    [[ -z $open || $ticket_kind != build ]] || find_joining
+    sweep_tickets machine
+    # A copy without batches lets no run take the machine alone while anyone is ahead of it, so this one doesn't wait
+    # for such a run; nor does such a copy's build pass a run of this one, so it isn't counted as waiting behind one.
+    for ((i = 0; i < ${#live_tickets[@]}; i++)); do
+        file=${live_tickets[i]}
+        [[ $file != "$ticket_file" ]] || mine=$i
+        if [[ ${live_kinds[i]} == alone && -n ${live_new[i]} ]]; then
+            [[ -n $first_alone ]] || first_alone=$i
+            [[ -n $mine ]] || alone_ahead=$((alone_ahead + 1))
+            alone_waiting=$((alone_waiting + 1))
+            { mapfile -t fields <"$file"; } 2>/dev/null && pids+="${fields[0]-} "
+        elif [[ ${live_kinds[i]} == build && (-n ${live_new[i]} || -z $first_alone) ]]; then
+            builds_waiting=$((builds_waiting + 1))
+        fi
+    done
+    [[ -n $mine ]] || die "this run's ticket $ticket_file is gone"
+    for file in "$dir"/machine.lock.*.holder; do
+        { mapfile -t fields <"$file"; } 2>/dev/null || continue
+        [[ ${#fields[@]} -ge 6 ]] || continue
+        is_live "${fields[0]}" "${fields[1]}" || continue
+        if [[ ${fields[5]} == '--build '* ]]; then builds=$((builds + 1)); else alone_held=1; fi
+    done
+
+    if [[ $ticket_kind == alone ]]; then
+        place=$((alone_ahead + 1))
+        [[ $first_alone == "$mine" ]] || next_ticket=${live_tickets[${first_alone:-$mine}]}
+        if [[ -z $alone_held && $first_alone == "$mine" ]]; then
+            if [[ -n $open || -n $due ]] || ((builds == 0 && builds_waiting == 0)); then
+                can_go=1
+                return 0
+            fi
+            reason=deferred
+            detail="; builds go first for up to $(((batch_every - (now - last_end) + 5999) / 6000)) min"
+        else
+            reason=line
+        fi
+        detail=" ($(ordinal "$place") in line to have it alone)$detail"
+    else
+        [[ -z $first_alone ]] || next_ticket=${live_tickets[first_alone]}
+        for entry in "${joining[@]}"; do
+            [[ $pids != *" ${entry%% *} "* ]] || continue
+            alone_waiting=$((alone_waiting + 1))
+            [[ -n $next_ticket ]] || next_ticket=${entry#* }
+        done
+        if [[ -z $alone_held && (-z $first_alone || -z $open$due) ]] && ((${#joining[@]} == 0)); then
+            can_go=1
+            return 0
+        fi
+        place=$((alone_waiting + ${alone_held:-0}))
+        reason=behind
+        detail=", behind $place run(s) that take it alone"
+    fi
+}
+
+said='' said_place=0
+# Prints what this run waits for when the reason changes or its place gets better.
+say_waiting() { # <reason> <place> <end of the message>
+    local fields
+    [[ -n $waiter_file ]] || write_waiter
+    if [[ -z $waiting_since ]]; then waiting_since=$SECONDS; fi
+    [[ $1 != "$said" ]] || (($2 < said_place)) || return 0
+    echo "workflow-lock: waiting for the machine$3" >&2
+    if [[ $1 != "$said" ]]; then
+        show_holders machine.lock "held by"
+        if [[ -n $next_ticket ]] && { mapfile -t fields <"$next_ticket"; } 2>/dev/null && [[ ${#fields[@]} -ge 6 ]]; then
+            echo "  next: ${fields[2]}, session \"${fields[3]}\", pid ${fields[0]}, since ${fields[4]}: ${fields[5]:0:200}" >&2
+        fi
+    fi
+    said=$1 said_place=$2
+}
+
+take_machine() {
+    local gate_fd opened
+    exec {gate_fd}>>"$dir/machine.gate" {machine_fd}>>"$dir/machine.lock"
+    want=machine.lock
+    local kind=alone
+    [[ $mode != build ]] || kind=build
+    take_ticket machine "$kind"
+    [[ -z $need_ticket ]] || rm -f -- "$need_ticket"
+    need_ticket=''
+    while :; do
+        machine_state
+        if [[ -z $can_go ]]; then
+            say_waiting "$reason" "$place" "$detail"
+            wait_queue
+            continue
+        fi
+        if ! flock -n "$gate_fd"; then
+            [[ -n $said ]] || say_waiting gate 0 ''
+            wait_lock -w 2 "$gate_fd" || continue
+        fi
+        read_state
+        if ((alone_pid != 0)) && [[ ! -d /proc/$alone_pid ]]; then
+            last_end=$now alone_pid=0
+            write_state
+        fi
+        machine_state
+        if [[ -n $can_go ]]; then
+            [[ $ticket_kind == build ]] || break
+            ! flock -n -s "$machine_fd" || break
+        fi
+        flock -u "$gate_fd"
+        wait_queue
+    done
+    if [[ $ticket_kind == alone ]]; then
+        # Holding the gate, so that no build starts while the running ones end.
+        opened=$open
+        record machine.gate
+        if ! flock -n -x "$machine_fd"; then
+            next_ticket=''
+            say_waiting drain 1 " (1st in line to have it alone); the builds running now end first"
+            wait_lock -x "$machine_fd"
+        fi
+        read_state
+        [[ -n $opened ]] || batch_start=$now
+        last_end=$now alone_pid=$$ alone_mine=1
+        write_state
+    else
+        read_state
+        batch_start=0 last_build=$now
+        write_state
+    fi
+    record machine.lock
+    drop_ticket
+    drop_waiter
+    forget machine.gate
+    exec {gate_fd}>&-
+}
+
 fds=() entries=$held_entries
 take_name() {
-    local name=$1 gate_fd lock_fd first_fd
+    local name=$1 gate_fd lock_fd first_fd alone=''
     want=need-$name.lock
     exec {lock_fd}>>"$dir/need-$name.lock" {first_fd}>>"$dir/need-$name.first"
-    take_ticket "need-$name" need
+    # A --quiet or --load run keeps the ticket of its last name until it has one for the machine, so that a batch
+    # sees it coming.
+    [[ $name != "${wanted[-1]}" || -n $first || ($mode != quiet && $mode != load) ]] || alone=alone
+    take_ticket "need-$name" need $alone
     if [[ -n $first ]]; then
         await_turn "need-$name" "$name"
         take "need-$name.first" "$first_fd" "$name, behind another --first run"
@@ -422,7 +653,12 @@ take_name() {
     fi
     exec {first_fd}>&-
     record "need-$name.lock"
-    drop_ticket
+    if [[ -n $alone ]]; then
+        need_ticket=$ticket_file
+        ticket_file=''
+    else
+        drop_ticket
+    fi
     drop_waiter
     fds+=("$lock_fd")
     entries+="$$:$ticks:$name "
@@ -430,20 +666,7 @@ take_name() {
 
 for name in "${wanted[@]}"; do take_name "$name"; done
 if [[ -n $mode ]]; then
-    exec {gate_fd}>>"$dir/machine.gate" {machine_fd}>>"$dir/machine.lock"
-    want=machine.lock
-    share=-x kind=alone
-    [[ $mode != build ]] || share=-s kind=build
-    take_ticket machine "$kind"
-    await_turn machine "the machine"
-    take machine.gate "$gate_fd" "the machine"
-    record machine.gate
-    take machine.lock "$machine_fd" "the machine" "$share"
-    record machine.lock
-    drop_ticket
-    drop_waiter
-    forget machine.gate
-    exec {gate_fd}>&-
+    take_machine
     fds+=("$machine_fd")
     entries+="$$:$ticks:machine "
 fi
@@ -484,12 +707,6 @@ start_timer() { # <seconds>
         exec "$setpriv_bin" --pdeathsig KILL sleep "$1"
     ) &
     timer=$!
-}
-# Centiseconds since boot, left in $now.
-uptime_now() {
-    local up
-    read -r up _ </proc/uptime
-    now=$((10#${up/./}))
 }
 # The timer for what is left of a period that began at <start>, at least 1 s.
 resume_timer() { # <seconds> <start>
@@ -562,4 +779,5 @@ if [[ -n $scope ]]; then
         echo "workflow-lock: the load was stopped at its limit of $load_seconds s" >&2
     fi
 fi
+end_alone
 exit "$status"
