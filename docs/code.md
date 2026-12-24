@@ -543,7 +543,7 @@
     the open session, `Mark::AgentSpinner` and the machine tag need; `entries` gives a `▾ claude  3` heading per project, folded by Enter or a click,
     and a row per session; `Mark`: a braille `Spinner` for a running turn (`Mark::AgentSpinner`, grey, when only its agents run), a `●` in a theme colour, `○` for stale,
     away or ended; the machine muted when more than one hub is paired; the open session bold; the selection is
-    kept on an entry's key and follows a session opened from elsewhere). Under the list, pinned to the bottom,
+    kept on an entry's key, which Enter and a click open by, and follows a session opened from elsewhere). Under the list, pinned to the bottom,
     the usage bars (`bars_of`: the label in 5 cells, a `ProgressBar` toned by level, the percent; one row per
     limit) and the review teaser (`teaser_of`: `To review` with the unseen count, the first unseen item, `+N
     more`, or `nothing waiting · N open`; a click opens the item (`Queue::show_item`) or the queue, through a
@@ -681,7 +681,8 @@
     device id; `columns(width)`, the status taking the room left); `p` pairs (default name
     `hubs::default_device_name(dir)`: `tui@<host>`, or `tui@<host>:<folder>` outside the default dir) from a code in a `Modal` (`hubs::pair`, `connect`, `Links::add`), `x` removes behind a
     `ConfirmDialog` (link stopped, credentials file deleted, `Board::remove_hub`, `Sessions::forget_hub`; the hub
-    keeps the device until revoked), `r` reconnects.
+    keeps the device until revoked), `r` reconnects. A pairing outlives its dialog: how it ended (`Ended`) reaches that
+    dialog only while it is open, else a failure is a toast; another may run beside it.
   - `src/render.rs`: pure; rows coloured by kind (tool calls `--chart-2`, agent tags and cards `--chart-5`,
     background notices `--chart-3`, the lead's replies plain); an `Item` as styled lines at a width (`item_lines(item, width, expanded, tz)`, every
     row the transcript pane draws, no blank line before or after): a prompt (or a prompt or note from elsewhere) is a
