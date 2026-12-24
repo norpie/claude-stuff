@@ -762,6 +762,11 @@
   (`nix/claude-workflow.nix`, enabled by `programs.claude-workflow` in `nix/home-manager-workflow.nix`).
   `workflow-lock` (`lock.sh`) keeps its locks and holder files in `$XDG_RUNTIME_DIR/workflow-locks/` and takes resource names from `workflow/resources.toml`;
   it stops a run and its child processes at a time limit (20 min for `--build`, 60 otherwise, `--limit` to change);
+  `take_machine` and `machine_state` decide the turns for the machine. While builds run or wait, `--quiet` and `--load` runs
+  let them go first until 20 min after the last such run ended, then run back to back for up to 10 min of starts
+  (`find_joining`: also those about to come from a resource's queue); beyond 4 running builds, the next in line starts 10 s
+  or more after the last and while `some avg10` and `avg60` in `/proc/pressure/cpu` are under 40 (`pace_allows`), or, after
+  10 min of waiting on that, 3 min after the last. The times are in `machine.state`; the `WORKFLOW_LOCK_*` variables change the figures for tests;
   `lock-test.sh` checks it and runs in the nix build, except for `--load`, which needs systemd.
   `workflow-land` (`land.sh`, checked by `land-test.sh` in the same build) lands a branch; its logs and the commits
   that passed are in `$XDG_STATE_HOME/workflow-land/<repo>-<hash of its path>/`.
