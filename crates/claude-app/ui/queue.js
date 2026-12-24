@@ -18,6 +18,21 @@ function fileCount(it) {
   return n === 1 ? "1 file" : `${n} files`;
 }
 
+// A download the Rust side is still working on.
+function isDownloading(d) {
+  return !!d && (d.state === "running" || d.state === "saving");
+}
+
+// Floored as in src/downloads.rs, so 100% means every byte is there.
+function downloadPercent(d) {
+  return d.size ? Math.floor(Math.min(d.got, d.size) * 100 / d.size) : 100;
+}
+
+// What a download's progress bar says: `42%`, then `Saving…`.
+function progressText(d) {
+  return d.state === "saving" ? "Saving…" : `${downloadPercent(d)}%`;
+}
+
 // Images up to this size show inline (`MAX_QUEUE_IMAGE` in src/lib.rs); the rest download.
 const QUEUE_IMAGE_MAX = 20 * 1000 * 1000;
 
@@ -230,14 +245,10 @@ const Queue = (() => {
 
   // The files of an item: thumbnails for images, rows with a Download button for the rest.
   const imageLoads = new Map(); // item key + file id -> the promise of its data: URL
-  const downloads = new Map(); // item key + file id -> { busy, note, failed }
+  const downloads = new Map(); // item key + file id -> the Rust side's view of its download
 
   const fileKey = (it, file) => `${keyOf(it)}/${file.id}`;
-
-  function redrawItem() {
-    itemDrawn = "";
-    renderItem();
-  }
+  const downloadKey = (d) => `${d.hub_id}/${d.item_id}/${d.file_id}`;
 
   function imageNode(it, file, index) {
     const label = file.label || file.name;
@@ -265,25 +276,84 @@ const Queue = (() => {
 
   function downloadNode(it, file, index) {
     const k = fileKey(it, file);
-    const state = downloads.get(k) || {};
-    const go = h("button", {
-      class: "q-opt-btn q-download", disabled: !!state.busy,
-      onclick: () => {
-        downloads.set(k, { busy: true });
-        redrawItem();
-        invoke("queue_download", { hubId: it.hub_id, itemId: it.id, index }).then(
-          (text) => { downloads.set(k, { note: String(text) }); toast(String(text)); },
-          (e) => { downloads.set(k, { note: String(e), failed: true }); toast(String(e)); },
-        ).then(redrawItem);
-      },
-    }, state.busy ? "Downloading…" : "Download");
-    return h("div", { class: "q-file", "data-file": file.id },
+    const state = downloads.get(k);
+    const busy = isDownloading(state);
+    // Sets the width, so that the button and the bar that replaces it are the same size.
+    const sizer = h("span", { class: "q-download-sizer" }, "Download");
+    const go = busy
+      ? h("div", {
+        class: "q-opt-btn q-download q-progress", role: "progressbar", tabindex: "-1",
+        "aria-label": `Downloading ${file.name}`, "aria-valuemin": 0, "aria-valuemax": 100,
+      }, h("i", { class: "q-progress-fill" }), sizer, h("span", { class: "q-progress-text" }))
+      : h("button", {
+        class: "q-opt-btn q-download",
+        onclick: () => {
+          if (!isDownloading(downloads.get(k))) downloads.delete(k);
+          invoke("queue_download", { hubId: it.hub_id, itemId: it.id, index }).then(
+            (text) => toast(String(text)),
+            (e) => {
+              toast(String(e));
+              // A download the Rust side started has told of its own end.
+              if (!downloads.has(k)) {
+                onDownload({ hub_id: it.hub_id, item_id: it.id, file_id: file.id, state: "failed", note: String(e) });
+              }
+            },
+          );
+        },
+      }, sizer, h("span", {}, "Download"));
+    const row = h("div", { class: "q-file", "data-file": file.id },
       h("div", { class: "q-file-info" },
         h("span", { class: "q-file-name" }, file.name),
         h("span", { class: "q-file-size" }, humanSize(file.size)),
         file.label ? h("span", { class: "q-file-label" }, file.label) : null,
-        state.note ? h("span", { class: `q-file-note ${state.failed ? "error" : ""}` }, state.note) : null),
+        !busy && state && state.note
+          ? h("span", { class: `q-file-note ${state.state === "failed" ? "error" : ""}` }, state.note)
+          : null),
       go);
+    if (busy) paintProgress(row, state);
+    return row;
+  }
+
+  function paintProgress(row, d) {
+    const bar = row.querySelector(".q-progress");
+    const text = progressText(d);
+    bar.querySelector(".q-progress-text").textContent = text;
+    bar.querySelector(".q-progress-fill").style.transform = `scaleX(${downloadPercent(d) / 100})`;
+    bar.setAttribute("aria-valuetext", text);
+    if (d.state === "saving") bar.removeAttribute("aria-valuenow");
+    else bar.setAttribute("aria-valuenow", downloadPercent(d));
+    row.querySelector(".q-file-size").textContent = `${humanSize(d.got)} of ${humanSize(d.size)}`;
+  }
+
+  function drawnRow(d) {
+    const item = $("item-body").querySelector(".q-item");
+    if (!item || item.dataset.item !== `${d.hub_id}/${d.item_id}`) return null;
+    return [...item.querySelectorAll(".q-file")].find((row) => row.dataset.file === d.file_id) || null;
+  }
+
+  // Bytes arriving repaint the bar; a new state replaces that file's row.
+  function onDownload(d) {
+    const k = downloadKey(d);
+    const before = downloads.get(k);
+    downloads.set(k, d);
+    const row = drawnRow(d);
+    if (!row) return;
+    if (isDownloading(d) && before && before.state === d.state) {
+      paintProgress(row, d);
+      return;
+    }
+    const it = find(d.hub_id, d.item_id);
+    const index = it ? (it.files || []).findIndex((f) => f.id === d.file_id) : -1;
+    if (index < 0) return;
+    const next = downloadNode(it, it.files[index], index);
+    const focused = row.contains(document.activeElement);
+    row.replaceWith(next);
+    if (focused) next.querySelector(".q-download").focus({ preventScroll: true });
+  }
+
+  // The downloads from before this page loaded; one heard of since is newer.
+  function loadDownloads(list) {
+    for (const d of list) if (!downloads.has(downloadKey(d))) onDownload(d);
   }
 
   function filesNode(it) {
@@ -366,6 +436,8 @@ const Queue = (() => {
     if (isOpen) {
       buttons.push(h("button", { class: "primary", id: "item-done", disabled: !!it.pending, onclick: () => { mark(it, "done"); leave(); } }, "Done"));
     }
+    const active = document.activeElement;
+    const held = active && active.matches(".q-download") ? active.closest(".q-file").dataset.file : null;
     fill($("item-body"),
       h("section", { class: "card q-item", "data-item": keyOf(it) },
         h("div", { class: "q-top" },
@@ -387,6 +459,10 @@ const Queue = (() => {
       it.kind === "decision" && !cleared ? h("section", { class: "card" }, answerForm(it)) : null,
       it.kind === "decision" && it.answer ? h("section", { class: "card" }, h("p", { class: "q-how" }, `Answered “${it.answer.text}” from ${it.answer.by}`)) : null,
       buttons.length ? h("div", { class: "q-actions", id: "item-actions" }, buttons) : null);
+    if (held) {
+      const again = $("item-body").querySelector(`.q-file[data-file="${CSS.escape(held)}"] .q-download`);
+      if (again) again.focus({ preventScroll: true });
+    }
   }
 
   // ---- drawing ----
@@ -457,5 +533,5 @@ const Queue = (() => {
     return parts.length >= 2 ? `#item/${enc(parts[0])}/${enc(parts[1])}` : "#queue";
   }
 
-  return { onBoard, tick, routed, hasItems, linkHash };
+  return { onBoard, onDownload, loadDownloads, tick, routed, hasItems, linkHash };
 })();

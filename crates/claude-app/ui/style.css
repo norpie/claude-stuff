@@ -772,8 +772,14 @@ html.scanning .screen { display: none; }
 .q-file-size, .q-file-label { font-size: 12px; color: var(--ink-3); }
 .q-file-note { font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
 .q-file-note.error { color: var(--crit); }
-.q-download { flex: none; width: auto; padding: 8px 12px; }
-.q-download:disabled { opacity: .5; }
+.q-download { flex: none; display: grid; place-items: center; width: auto; padding: 8px 12px; font-variant-numeric: tabular-nums; }
+.q-download > span { grid-area: 1 / 1; position: relative; }
+.q-download > .q-download-sizer { visibility: hidden; }
+.q-progress { position: relative; overflow: hidden; }
+.q-opt-btn.q-progress { border-color: var(--accent); }
+.q-progress-fill { position: absolute; inset: 0; background: var(--accent); opacity: var(--fill-alpha);
+  transform-origin: left; transition: transform .15s linear; }
+@media (prefers-reduced-motion: reduce) { .q-progress-fill { transition: none; } }
 .q-meta { font-size: 12.5px; color: var(--ink-3); }
 .q-pending { margin: 0; font-size: 12.5px; color: var(--accent); }
 .q-actions { display: flex; gap: 8px; }

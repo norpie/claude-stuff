@@ -713,6 +713,8 @@ invoke("usage").then((u) => { if (!usageHeard) Usage.receive(u); });
 let locksHeard = false;
 listen("locks", (e) => { locksHeard = true; Locks.receive(e.payload); });
 invoke("locks").then((l) => { if (!locksHeard) Locks.receive(l); });
+listen("download", (e) => Queue.onDownload(e.payload));
+invoke("downloads").then(Queue.loadDownloads);
 invoke("board").then((b) => { board = b; render(); });
 if (location.hash) history.replaceState(null, "", location.pathname);
 route();
