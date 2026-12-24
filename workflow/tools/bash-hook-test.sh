@@ -195,10 +195,10 @@ run "cd $W" "$R"
 [[ $(jq -r '.hookSpecificOutput | [.permissionDecision, .permissionDecisionReason] | join("|")' "$tmp/out") == deny\|'workflow-bash-hook [lead-worktree-cd]: a cd that lasts'*'in parentheses.' ]] ||
     fail "lead-worktree-cd deny output: $(cat "$tmp/out")"
 [[ $(jq -r '[.rule, .mode] | join(":")' "$log") == lead-worktree-cd:deny ]] || fail "lead-worktree-cd log: $(cat "$log")"
-run "pkill -f x; cd $W" "$R"
-[[ $(jq -r '[.rule, .mode] | join(":")' "$log" | paste -sd' ') == 'pgrep-f:warn lead-worktree-cd:deny' ]] ||
+run "rm \$f; cd $W" "$R"
+[[ $(jq -r '[.rule, .mode] | join(":")' "$log" | paste -sd' ') == 'rm-var:warn lead-worktree-cd:deny' ]] ||
     fail "lead-worktree-cd beside a warn rule: $(cat "$log")"
-jq -e '.hookSpecificOutput.permissionDecisionReason | test("pgrep-f") and test("lead-worktree-cd")' "$tmp/out" >/dev/null ||
+jq -e '.hookSpecificOutput.permissionDecisionReason | test("rm-var") and test("lead-worktree-cd")' "$tmp/out" >/dev/null ||
     fail "both rules in the denial: $(cat "$tmp/out")"
 printf 'lead-worktree-cd = "warn"\n' >"$tmp/cd.toml"
 WORKFLOW_HOOK_MODES=$tmp/cd.toml run "cd $W" "$R"
@@ -290,7 +290,7 @@ git -C "$tmp/scratch" worktree add -q "$tmp/wt"
 jq -nc --arg d "$tmp/wt" '{tool_input: {command: "pkill -f x"}, session_id: "S", agent_id: "A", agent_type: "worker", cwd: $d}' |
     hook_run >"$tmp/out"
 line=$(tail -n 1 "$log")
-[[ $(jq -r '[.rule, .mode, .session, .agent_id, .agent_type, .cwd, .repo, .command] | join("|")' <<<"$line") == "pgrep-f|warn|S|A|worker|$tmp/wt|scratch|pkill -f x" ]] ||
+[[ $(jq -r '[.rule, .mode, .session, .agent_id, .agent_type, .cwd, .repo, .command] | join("|")' <<<"$line") == "pgrep-f|deny|S|A|worker|$tmp/wt|scratch|pkill -f x" ]] ||
     fail "log line: $line"
 jq -e '.time | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")' <<<"$line" >/dev/null || fail "log time: $line"
 ok "log line fields, repo from a worktree"
@@ -316,18 +316,35 @@ run "pkill -f $long"
 ok "command cut to 300 characters"
 
 # The output forms.
-run 'pkill -f x'
+run 'rm $f'
 got=$(jq -r '.hookSpecificOutput | [.hookEventName, (.permissionDecision // "none"), .additionalContext] | join("|")' "$tmp/out")
-want="PreToolUse|none|workflow-bash-hook [pgrep-f]: pgrep -f and pkill -f match their own shell's command line; stop or wait on a process by the PID you saved. (warning only; logged)"
+want='PreToolUse|none|workflow-bash-hook [rm-var]: rm with a variable that this command does not set to a literal path can delete the wrong thing; use literal paths or "${DIR:?}". (warning only; logged)'
 [[ $got == "$want" ]] || fail "warn output: $(cat "$tmp/out")"
 ok "warn output"
 
+denies=(pgrep-f:'pkill -f x' pgrep-f:'until ! pgrep -f x; do sleep 1; done' rm-subst:'rm "$(cat f)"' rm-subst:'rm `cat f`'
+    build-no-lock:'cargo build' timeout-outside-lock:'timeout 9 workflow-lock --build cargo build')
+for pair in "${denies[@]}"; do
+    rule=${pair%%:*}
+    run "${pair#*:}"
+    [[ $(jq -r '.hookSpecificOutput | [.permissionDecision, .permissionDecisionReason] | join("|")' "$tmp/out") == "deny|workflow-bash-hook [$rule]: "* ]] ||
+        fail "$rule should deny: $(cat "$tmp/out")"
+    [[ $(jq -r '[.rule, .mode] | join(":")' "$log") == "$rule:deny" ]] || fail "$rule deny log: $(cat "$log")"
+    printf '%s = "warn"\n' "$rule" >"$tmp/warn.toml"
+    WORKFLOW_HOOK_MODES=$tmp/warn.toml run "${pair#*:}"
+    jq -e '.hookSpecificOutput | (has("permissionDecision") | not) and (.additionalContext | test("warning only"))' "$tmp/out" >/dev/null ||
+        fail "$rule warn mode: $(cat "$tmp/out")"
+done
+run 'git commit -m x' /work/repo
+jq -e '.hookSpecificOutput | has("permissionDecision") | not' "$tmp/out" >/dev/null || fail "commit-paths should warn: $(cat "$tmp/out")"
+ok "pgrep-f, rm-subst, build-no-lock and timeout-outside-lock deny by default and can warn; commit-paths warns"
+
 mkdir -p "$HOME/.claude/workflow"
-printf '# modes\npgrep-f = "deny"  # strict\nloop-no-limit = "deny"\nrm-var = "warn"\nbuild-no-lock = "maybe"\n' >"$HOME/.claude/workflow/hook-modes.toml"
-run 'pkill -f x; rm $f; cargo build'
-[[ $(jq -r '.hookSpecificOutput | [.permissionDecision, .permissionDecisionReason] | join("|")' "$tmp/out") == deny\|*'[pgrep-f]'*'[rm-var]'* ]] ||
+printf '# modes\ncommit-paths = "deny"  # strict\nloop-no-limit = "deny"\nrm-subst = "warn"\nrm-var = "maybe"\n' >"$HOME/.claude/workflow/hook-modes.toml"
+run 'git commit -m x; rm $f; rm $(cat l)' /work/repo
+[[ $(jq -r '.hookSpecificOutput | [.permissionDecision, .permissionDecisionReason] | join("|")' "$tmp/out") == deny\|*'[rm-subst]'*'[rm-var]'*'[commit-paths]'* ]] ||
     fail "deny output: $(cat "$tmp/out")"
-[[ $(jq -r '[.rule, .mode] | join(":")' "$log" | paste -sd' ') == 'pgrep-f:deny rm-var:warn build-no-lock:warn' ]] || fail "modes in log: $(cat "$log")"
+[[ $(jq -r '[.rule, .mode] | join(":")' "$log" | paste -sd' ') == 'rm-subst:warn rm-var:warn commit-paths:deny' ]] || fail "modes in log: $(cat "$log")"
 run 'rm $f'
 jq -e '.hookSpecificOutput | has("permissionDecision") | not' "$tmp/out" >/dev/null || fail "warn rule beside a deny rule: $(cat "$tmp/out")"
 WORKFLOW_HOOK_MODES=$tmp/other.toml

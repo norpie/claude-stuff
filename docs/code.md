@@ -836,12 +836,15 @@
   and refused without an own `-L` or `-S` socket.
   `workflow-bash-hook` (`bash-hook.sh`, checked with `workflow-hook-stats` by `bash-hook-test.sh`) is the Bash
   PreToolUse hook that warns on or denies commands breaking a workflow rule (modes in `hook-modes.toml`) and logs
-  each match; `workflow-hook-stats` (`hook-stats.sh`) counts that log per rule. Its `lead-worktree-cd` rule denies
+  each match; `workflow-hook-stats` (`hook-stats.sh`) counts that log per rule. `scan_rules` is an awk program that
+  walks the command's simple commands past the wrappers it knows (`nix develop -c`, `sh -c`, `timeout`, ...) and lets
+  by what it can't follow. It denies by default `pkill -f` and a wait or kill on `pgrep -f`, `rm` with a command
+  substitution, a build outside `workflow-lock` and a `timeout` around it; `commit-paths` and `rm-var` only warn. Its `lead-worktree-cd` rule denies
   by default a `cd` that would leave a main session's shell in a worktree, which Claude Code then takes for the
   session's own folder. Its `lead-notes-cd` rule denies one into the notes repo (`WORKFLOW_NOTES_DIR`, a working
   directory of every session), where the session's next agent would get its worktree. Its `bare-cat` rule denies
   by default a top-level `cat` with no file and no pipe, redirect or heredoc on its input, which waits for input that
-  never comes; `cdprog` answers all three in one run.
+  never comes; `follow_cd` answers all three in one run.
   `workflow-refuse-prompts` (`refuse-prompts.sh`, checked by `refuse-prompts-test.sh`) is the PermissionRequest hook
   that denies, under `bypassPermissions` only, a call that would wait at a permission prompt, says how to send it
   again, and logs it to the same file as rule `permission-prompt`.

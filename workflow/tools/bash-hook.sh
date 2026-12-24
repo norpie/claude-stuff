@@ -2,8 +2,8 @@
 # PreToolUse hook on Bash (workflow-bash-hook): warns, or denies, when a command matches a pattern that breaks a
 # workflow rule, and logs each match to $XDG_STATE_HOME/workflow-hooks/warnings.jsonl. Reads the hook's JSON on
 # stdin. A rule's mode (warn or deny) comes from $WORKFLOW_HOOK_MODES, default ~/.claude/workflow/hook-modes.toml,
-# lines of the form `<id> = "deny"`. Rules warn by default, except bare-cat, lead-worktree-cd and lead-notes-cd,
-# which deny unless that file says warn. Every failure path allows the command.
+# lines of the form `<id> = "warn"`. Without one, commit-paths and rm-var warn and the others deny. Every failure
+# path allows the command.
 # shellcheck disable=SC2016
 set -eEuo pipefail
 trap 'exit 0' ERR
@@ -916,20 +916,20 @@ fi
 
 # shellcheck disable=SC2016
 declare -A msg=(
-    [pgrep-f]="pgrep -f and pkill -f match their own shell's command line; stop or wait on a process by the PID you saved."
-    [rm-subst]='rm with $(...) or backticks can delete the wrong thing or hang; use literal paths or "${DIR:?}".'
+    [pgrep-f]="pkill -f can match and kill the shell that runs it, and a loop that waits on pgrep -f finds itself and never ends; stop a process, or wait on it, by the PID you saved when you started it (kill <pid>), and stop a waiting loop of your own by its task or PID."
+    [rm-subst]='rm with $(...) or backticks can delete the wrong thing or hang; write the paths out, or set a variable first and use rm -- "${DIR:?}".'
     [rm-var]='rm with a variable that this command does not set to a literal path can delete the wrong thing; use literal paths or "${DIR:?}".'
     [commit-paths]="commit with explicit paths: git commit -m '…' -- <paths>, never -a."
-    [build-no-lock]="builds and tests run through workflow-lock --build <command>."
-    [timeout-outside-lock]="a timeout around workflow-lock also counts the wait for the lock; use workflow-lock --build --limit <minutes> <command>, or put the timeout inside the lock."
+    [build-no-lock]="builds and tests run through workflow-lock --build <command>, so that a timing run can have the machine to itself."
+    [timeout-outside-lock]="a timeout around workflow-lock also counts the wait for the lock; use workflow-lock --build --limit <minutes> <command>, or put the timeout inside: workflow-lock --build timeout <seconds> <command>."
     [bare-cat]="cat without a file waits for input that never comes, which can hang the command for minutes; leave it out."
     [lead-worktree-cd]="a cd that lasts makes Claude Code take the worktree for this session's own folder, tell it not to go back, and workflow-land refuse; write git -C <worktree> ..., or (cd <worktree> && ...) in parentheses."
     [lead-notes-cd]="a cd that lasts moves this session into the notes repo, where its next agent's worktree would be made; workflow-notes commit needs no cd (paths relative to the project's notes folder, or full ones), and anything else can run as (cd <notes folder> && ...) in parentheses."
 )
 
 mode_of() {
-    local m=warn line
-    [[ $1 != bare-cat && $1 != lead-worktree-cd && $1 != lead-notes-cd ]] || m=deny
+    local m=deny line
+    [[ $1 != commit-paths && $1 != rm-var ]] || m=warn
     if [[ -r $modes ]]; then
         while IFS= read -r line || [[ -n $line ]]; do
             line=${line%%#*}
