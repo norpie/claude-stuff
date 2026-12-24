@@ -4817,9 +4817,18 @@ async fn polled(hub: &Hub, session: &str) -> Vec<Value> {
     reply["commands"].as_array().unwrap().clone()
 }
 
-/// The one prompt waiting for the session, as (command id, text).
+async fn end_session(hub: &Hub, session: &str) {
+    let end = json!({"session_id": session, "events": [{"type": "end"}]});
+    post(&hub.socket, "/mod/events", end, true).await;
+}
+
+/// The next prompt for the session, which must come alone, as (command id, text).
 async fn told_prompt(hub: &Hub, session: &str) -> (String, String) {
-    let commands = polled(hub, session).await;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut commands = polled(hub, session).await;
+    while commands.is_empty() && Instant::now() < deadline {
+        commands = polled(hub, session).await;
+    }
     assert_eq!(commands.len(), 1, "{commands:?}");
     let id = commands[0]["command_id"].as_str().unwrap();
     assert!(id.starts_with("queue-done-q"), "{id}");
@@ -4838,8 +4847,10 @@ const A_DONE: &str = "The user marked the review item a (\"title a\") done.";
 async fn done_marks_in_one_window_make_one_prompt_once() {
     use claude_hub::protocol::QueueMark;
     let (hub, mut phone) = telling_hub(TELL_AFTER, &["a", "b"]).await;
+    end_session(&hub, "sess-1").await;
     mark(&mut phone, "q1", QueueMark::Done).await;
     mark(&mut phone, "q2", QueueMark::Done).await;
+    say_hello(&hub, "sess-1").await;
     assert_eq!(
         told_prompt(&hub, "sess-1").await.1,
         "The user marked these review items done: a (\"title a\"), b (\"title b\")."
@@ -4853,11 +4864,13 @@ async fn done_marks_in_one_window_make_one_prompt_once() {
 async fn an_item_closed_or_posted_again_is_not_told() {
     use claude_hub::protocol::QueueMark;
     let (hub, mut phone) = telling_hub(TELL_AFTER, &["b", "c", "a"]).await;
+    end_session(&hub, "sess-1").await;
     for item in ["q1", "q2", "q3"] {
         mark(&mut phone, item, QueueMark::Done).await;
     }
     review(&hub, "sess-1", json!({"action": "close", "key": "b"})).await;
     post_item(&hub, "sess-1", "c", "action", "again").await;
+    say_hello(&hub, "sess-1").await;
     assert_eq!(told_prompt(&hub, "sess-1").await.1, A_DONE);
     hub.handle.stop().await;
 }
@@ -4890,6 +4903,8 @@ async fn a_mark_survives_a_restart_and_is_told_once() {
     use claude_hub::protocol::QueueMark;
     let (hub, mut phone) = telling_hub(Duration::from_secs(60), &["a"]).await;
     mark(&mut phone, "q1", QueueMark::Done).await;
+    // The hub waits out its window.
+    assert!(polled(&hub, "sess-1").await.is_empty());
     drop(phone);
     let Hub {
         handle,
