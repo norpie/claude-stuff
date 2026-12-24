@@ -15,9 +15,12 @@ export XDG_RUNTIME_DIR=$tmp/run WORKFLOW_RESOURCES=$tmp/resources.toml HOME=$tmp
 unset WORKFLOW_LOCKS RESOURCE_LOCKED CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_LOCK_LOAD_SECONDS \
     WORKFLOW_LOCK_LIMIT_SECONDS WORKFLOW_LOCK_BATCH_EVERY WORKFLOW_LOCK_BATCH_SECONDS WORKFLOW_LOCK_PACE_FREE \
     WORKFLOW_LOCK_PACE_SECONDS WORKFLOW_LOCK_PACE_PRESSURE WORKFLOW_LOCK_PACE_LONGEST WORKFLOW_LOCK_PACE_LATE_SECONDS \
-    WORKFLOW_LOCK_MEMORY_MB WORKFLOW_LAND_PLACE WORKFLOW_LOCK_PACE_CALM WORKFLOW_LOCK_PACE_BURST_BUILDS NIX_CONFIG
+    WORKFLOW_LOCK_MEMORY_MB WORKFLOW_LAND_PLACE WORKFLOW_LOCK_PACE_CALM WORKFLOW_LOCK_PACE_BURST_BUILDS NIX_CONFIG \
+    WORKFLOW_LOCK_DRAIN_SECONDS WORKFLOW_LOCK_DRAIN_AGAIN_SECONDS
 # Only the cases of bursts have them; the others count on the usual spacing.
 export WORKFLOW_LOCK_PACE_BURST=0
+# Likewise only the cases of long drains put a run off; in the others a slow machine mustn't.
+export WORKFLOW_LOCK_DRAIN_TIMES=0
 # No pacing until a case asks for it: the machine's own pressure must not decide what starts.
 export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure WORKFLOW_LOCK_IO_PRESSURE_FILE=$tmp/no-pressure
 mkdir "$tmp/run" "$tmp/home"
@@ -1432,6 +1435,235 @@ fi
 unset WORKFLOW_LOCK_PACE_FREE WORKFLOW_LOCK_PACE_SECONDS
 export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure WORKFLOW_LOCK_IO_PRESSURE_FILE=$tmp/no-pressure \
     WORKFLOW_LOCK_PACE_BURST=0
+
+# Exclusive runs that wait too long for the running builds.
+says_times() { # <name> <pattern> <count>
+    [[ $(grep -c "$2" "$tmp/$1.err") -ge $3 ]]
+}
+drains() { # <name> <count>: it has begun to wait for the running builds that many times
+    eventually "$1 drains" says_times "$1" 'waiting.*the builds running now end first' "$2"
+}
+export WORKFLOW_LOCK_DRAIN_SECONDS=3 WORKFLOW_LOCK_DRAIN_AGAIN_SECONDS=300 WORKFLOW_LOCK_DRAIN_TIMES=1
+
+new_case
+start b1 --build
+running b1
+start q --quiet
+drains q 1
+read -r since _ </proc/uptime
+echo "$since" >"$tmp/since"
+start b2 --build
+waits b2
+running b2
+(($(centiseconds "$tmp/b2.at") - $(centiseconds "$tmp/since") >= 150)) || fail "b2 didn't wait for the drain's limit"
+eventually "q says it was put off" says q \
+    'put off 1 of 1 times.*tries again at [0-9][0-9]:[0-9][0-9], or sooner if no build runs or waits'
+eventually "q's later message says so too" says q \
+    'builds go first for up to 5 min; put off 1 of 1 times to let builds go, trying again from [0-9][0-9]:[0-9][0-9]'
+grep -qE '^0 [1-9][0-9]* 0 [0-9]+$' "$tmp/run/workflow-locks/machine.state" ||
+    fail "the state after a put-off is $(<"$tmp/run/workflow-locks/machine.state")"
+not_exists "$(holder_of machine.gate q)" || fail "a put-off run still records the gate"
+waits q
+go b2
+ended b2
+waits q
+go b1
+running q
+go q
+ended b1 q
+order b1 b2 q
+ok "a long drain lets a waiting build start, and the run goes once nothing runs or waits"
+
+new_case
+export WORKFLOW_LOCK_DRAIN_AGAIN_SECONDS=3 WORKFLOW_LOCK_DRAIN_TIMES=2
+start b1 --build
+running b1
+start q --quiet
+drains q 1
+start b2 --build
+running b2
+drains q 2
+start b3 --build
+running b3
+says q 'put off 2 of 2 times' || fail "q wasn't put off a second time"
+drains q 3
+start b4 --build
+waits b4
+sleep 5
+! started b4 || fail "q was put off more often than it may be"
+! started q || fail "q started beside builds"
+let_all_go b1 b2 b3
+running q
+waits b4
+go q
+running b4
+go b4
+ended b1 b2 b3 b4 q
+order b1 b2 b3 q b4
+ok "after its last put-off a run drains until it has the machine, while builds keep coming"
+
+new_case
+export WORKFLOW_LOCK_DRAIN_AGAIN_SECONDS=300 WORKFLOW_LOCK_DRAIN_TIMES=1
+start b1 --build
+running b1
+start q --quiet
+drains q 1
+sleep 7
+! says q 'put off' || fail "q was put off with no build waiting"
+exists "$(holder_of machine.gate q)" || fail "q let go of the gate with no build waiting"
+start b2 --build
+running b2
+says q 'put off 1 of 1 times' || fail "a drain with no build waiting counted as a put-off"
+let_all_go b1 b2
+running q
+go q
+ended b1 b2 q
+ok "a run keeps the gate while no build waits, and that counts as no put-off"
+
+new_case
+start b1 --build
+running b1
+start q1 --quiet
+drains q1 1
+start q2 --quiet
+waits q2
+start b2 --build
+running b2
+! started q1 || fail "q1 started beside builds"
+waits q2
+go b2
+ended b2
+go b1
+running q1
+waits q2
+go q1
+running q2
+go q2
+ended b1 q1 q2
+order b1 b2 q1 q2
+ok "two exclusive runs keep their order when the first is put off"
+
+new_case
+export WORKFLOW_LOCK_DRAIN_SECONDS=300
+start b1 --build
+running b1
+start q --quiet
+drains q 1
+kill -TERM "${pid[q]}"
+got=0
+wait "${pid[q]}" || got=$?
+[[ $got == 143 ]] || fail "a run stopped in a drain with a limit exits $got"
+start b2 --build
+running b2
+let_all_go b1 b2
+ended b1 b2
+ok "a run stopped in a drain with a limit lets go of the gate and its place"
+
+new_case
+export WORKFLOW_LOCK_DRAIN_TIMES=0
+start b1 --build
+running b1
+start q --quiet
+drains q 1
+waits q
+for child in $(<"/proc/${pid[q]}/task/${pid[q]}/children"); do
+    [[ $(<"/proc/$child/comm") != flock ]] || kill -TERM "$child"
+done
+eventually "q ends" gone "${pid[q]}"
+got=0
+wait "${pid[q]}" || got=$?
+[[ $got != 0 ]] || fail "a run whose flock was killed exits 0"
+! started q || fail "a run whose flock was killed started its command"
+start b2 --build
+running b2
+let_all_go b1 b2
+ended b1 b2
+ok "a run whose wait for the machine is killed ends and leaves the gate free"
+export WORKFLOW_LOCK_DRAIN_TIMES=1
+export WORKFLOW_LOCK_DRAIN_SECONDS=3
+
+if [[ -n $old_lock ]]; then
+    for holds in start start_old; do
+        new_case
+        "$holds" b1 --build
+        running b1
+        start q --quiet
+        drains q 1
+        start_old o --build
+        waits o
+        running o
+        says q 'put off 1 of 1 times' || fail "o started without q being put off"
+        let_all_go b1 o
+        running q
+        go q
+        ended b1 o q
+        order b1 o q
+    done
+    ok "a waiting build of an older copy starts when an exclusive run is put off"
+
+    new_case
+    export WORKFLOW_LOCK_DRAIN_AGAIN_SECONDS=3
+    start b1 --build
+    running b1
+    start q --quiet
+    drains q 1
+    start_old old --quiet
+    waits old
+    start b2 --build
+    running b2
+    waits old
+    drains q 2
+    start b3 --build
+    waits b3
+    let_all_go b1 b2
+    running q
+    waits old
+    go q
+    running old
+    waits b3
+    go old
+    running b3
+    go b3
+    ended b1 b2 b3 q old
+    order b1 b2 q old b3
+    ok "an older copy's exclusive run behind a put-off one runs after it, while builds keep coming"
+
+    # The batch ends before the older run does, so that the builds go before the run behind it.
+    new_case
+    export WORKFLOW_LOCK_BATCH_EVERY=6 WORKFLOW_LOCK_BATCH_SECONDS=2
+    start b1 --build
+    running b1
+    WORKFLOW_LOCK_DRAIN_TIMES=0 start_old old --quiet
+    waits old
+    start q --quiet
+    waits q
+    start b2 --build
+    waits b2
+    go b1
+    running old
+    sleep 3
+    go old
+    running b2
+    drains q 1
+    start b3 --build
+    running b3
+    says q 'put off 1 of 1 times' || fail "b3 started without q being put off"
+    drains q 2
+    start b4 --build
+    waits b4
+    let_all_go b2 b3
+    running q
+    waits b4
+    go q
+    running b4
+    go b4
+    ended b1 b2 b3 b4 q old
+    order b1 old b2 b3 q b4
+    unset WORKFLOW_LOCK_BATCH_EVERY WORKFLOW_LOCK_BATCH_SECONDS
+    ok "an exclusive run behind an older copy's is put off and still runs, while builds keep coming"
+fi
+export WORKFLOW_LOCK_DRAIN_TIMES=0
+unset WORKFLOW_LOCK_DRAIN_SECONDS WORKFLOW_LOCK_DRAIN_AGAIN_SECONDS
 
 if [[ -n $old_lock ]]; then
     new_case

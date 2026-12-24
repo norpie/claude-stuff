@@ -18,6 +18,8 @@ Usage: workflow-lock [options] <command> [args]
 
 While builds run or wait, --quiet and --load runs let them go first until 20 minutes after the last such run
 ended; then all that wait run one after another, starting for at most 10 minutes before the builds go again.
+One that has waited 3 minutes for the running builds to end lets the waiting builds start and tries again 10 minutes
+later, at most 3 times.
 While 6 builds or more run, further ones start one at a time, and only while CPU and I/O pressure are low; while
 both are very low and fewer than 12 builds run, up to 3 may start within 10 s.
 A build of a workflow-land landing's check queues where the landing started, before builds that came later.
@@ -174,6 +176,13 @@ fi
 # The periods, the pacing and the pressure files can be set for the tests.
 batch_every=$((${WORKFLOW_LOCK_BATCH_EVERY:-1200} * 100))
 batch_length=$((${WORKFLOW_LOCK_BATCH_SECONDS:-600} * 100))
+# A run that takes the machine alone holds new builds back while the running ones end. Past drain_longest seconds it
+# lets the waiting ones go and is due again drain_again later, up to drain_most times.
+drain_longest=${WORKFLOW_LOCK_DRAIN_SECONDS:-180}
+drain_again=$((${WORKFLOW_LOCK_DRAIN_AGAIN_SECONDS:-600} * 100))
+drain_most=${WORKFLOW_LOCK_DRAIN_TIMES:-3}
+((drain_longest * 100 <= batch_every)) || drain_longest=$((batch_every / 100))
+((drain_again <= batch_every)) || drain_again=$batch_every
 pace_free=${WORKFLOW_LOCK_PACE_FREE:-6}
 pace_apart=$((${WORKFLOW_LOCK_PACE_SECONDS:-10} * 100))
 pace_pressure=${WORKFLOW_LOCK_PACE_PRESSURE:-60}
@@ -649,14 +658,14 @@ machine_state() {
     fi
 }
 
-said='' said_place=0
+said='' said_place=0 put_off=0 put_off_note=''
 # Prints what this run waits for when the reason changes or its place gets better.
 say_waiting() { # <reason> <place> <end of the message>
     local fields
     [[ -n $waiter_file ]] || write_waiter
     if [[ -z $waiting_since ]]; then waiting_since=$SECONDS; fi
     [[ $1 != "$said" ]] || (($2 < said_place)) || return 0
-    echo "workflow-lock: waiting for the machine$3" >&2
+    echo "workflow-lock: waiting for the machine$3$put_off_note" >&2
     if [[ $1 != "$said" ]]; then
         show_holders machine.lock "held by"
         if [[ -n $next_ticket ]] && { mapfile -t fields <"$next_ticket"; } 2>/dev/null && [[ ${#fields[@]} -ge 6 ]]; then
@@ -664,6 +673,44 @@ say_waiting() { # <reason> <place> <end of the message>
         fi
     fi
     said=$1 said_place=$2
+}
+
+# With the gate held, waits for the runs on the machine to end and sets $drained, or lets go of the gate instead, to
+# let the waiting builds start. Call it as a plain command: in a condition bash would ignore its failures.
+drained=''
+drain() {
+    local status again
+    drained=1
+    record machine.gate
+    ! flock -n -x "$machine_fd" || return 0
+    next_ticket=''
+    say_waiting drain 1 " (1st in line to have it alone); the builds running now end first"
+    while ((put_off < drain_most)); do
+        status=0
+        wait_lock -w "$drain_longest" -x "$machine_fd" || status=$?
+        ((status != 0)) || return 0
+        # 1 is flock's timeout.
+        ((status == 1)) || exit "$status"
+        sweep_tickets machine
+        # With no build waiting, letting go would only delay this run.
+        [[ " ${live_kinds[*]} " == *" build "* ]] || continue
+        read_state
+        batch_start=0 last_end=$((now - batch_every + drain_again))
+        ((last_end >= 1)) || last_end=1
+        # Before the gate is free, so that no run sees it free beside the old state.
+        write_state
+        forget machine.gate
+        flock -u "$gate_fd"
+        put_off=$((put_off + 1)) said=''
+        printf -v again '%(%H:%M)T' "$((EPOCHSECONDS + drain_again / 100))"
+        put_off_note="; put off $put_off of $drain_most times to let builds go, trying again from $again"
+        echo "workflow-lock: put off $put_off of $drain_most times, as the running builds didn't end in" \
+            "$drain_longest s; waiting builds start now, and this run tries again at $again," \
+            "or sooner if no build runs or waits" >&2
+        drained=''
+        return 0
+    done
+    wait_lock -x "$machine_fd"
 }
 
 take_machine() {
@@ -700,21 +747,20 @@ take_machine() {
         fi
         machine_state
         if [[ -n $can_go ]]; then
-            [[ $ticket_kind == build ]] || break
-            ! flock -n -s "$machine_fd" || break
+            if [[ $ticket_kind == build ]]; then
+                ! flock -n -s "$machine_fd" || break
+            else
+                # Holding the gate, so that no build starts while the running ones end.
+                opened=$open
+                drain
+                [[ -z $drained ]] || break
+                continue
+            fi
         fi
         flock -u "$gate_fd"
         wait_queue
     done
     if [[ $ticket_kind == alone ]]; then
-        # Holding the gate, so that no build starts while the running ones end.
-        opened=$open
-        record machine.gate
-        if ! flock -n -x "$machine_fd"; then
-            next_ticket=''
-            say_waiting drain 1 " (1st in line to have it alone); the builds running now end first"
-            wait_lock -x "$machine_fd"
-        fi
         read_state
         [[ -n $opened ]] || batch_start=$now
         last_end=$now alone_pid=$$ alone_mine=1
