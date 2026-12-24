@@ -305,8 +305,8 @@ fn emit_download(app: &tauri::AppHandle, view: Option<DownloadView>) {
 }
 
 /// Saves a file attached to a queue item to Downloads; an APK also opens the installer if the app
-/// is in front. Returns what the page should say. Its cached copy goes, unless the item shows it as an image. The
-/// page hears how far it is as `download` events, and Android shows a notification.
+/// is in front. Returns what the page should say. Its cached copy goes, unless the item shows it as
+/// an image. The page hears how far it is as `download` events, and Android shows a notification.
 #[tauri::command]
 async fn queue_download(
     app: tauri::AppHandle,
