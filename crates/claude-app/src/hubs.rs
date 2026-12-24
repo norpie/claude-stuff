@@ -17,8 +17,8 @@ use claude_hub::protocol::{
     SlashCommandList, StartOptions, ToolImageRef,
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 use crate::board::{self, HubBoard, HubKey, InboxItem, OlderAsk, SessionView, TranscriptHead};
@@ -37,6 +37,8 @@ const OLDER_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// How long a request for roots, a folder or a new folder waits. A hub from before starting
 /// sessions ignores them.
 const REQUEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// How long one part of a file may take, reconnects included, before the download fails.
+const PART_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
 
 /// A queue item's file fetched from a hub.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +90,8 @@ struct Hub {
     /// The last locks the hub sent; kept while it is offline.
     locks: Option<LocksInfo>,
     kick: Arc<Notify>,
+    /// Counts the connections made, for a download that has to ask again on a new one.
+    connects: watch::Sender<u64>,
     outbox: UnboundedSender<ClientMsg>,
     task: Option<JoinHandle<()>>,
     /// Tells this hub's task from one it replaced, which may still deliver an update.
@@ -933,6 +937,49 @@ impl Hubs {
         }
     }
 
+    /// [`Hubs::request`] for a part of a file, asked again when the connection is replaced: the
+    /// app drops it itself on each return to the foreground. `resume` also waits for a hub that
+    /// has gone offline.
+    async fn file_part(&self, hub_id: &str, want: Want, resume: bool) -> anyhow::Result<ServerMsg> {
+        let (mut connects, machine) = {
+            let hubs = self.lock();
+            let hub = hubs.get(hub_id).context("that machine isn't paired")?;
+            (hub.connects.subscribe(), hub.machine.clone())
+        };
+        let ask = async {
+            loop {
+                connects.borrow_and_update();
+                let error = tokio::select! {
+                    reply = self.request(hub_id, want.clone()) => match reply {
+                        Ok(msg) => return Ok(msg),
+                        Err(e) => e,
+                    },
+                    Ok(()) = connects.changed() => continue,
+                };
+                if connects.has_changed().unwrap_or(false) {
+                    continue;
+                }
+                if !resume {
+                    return Err(error);
+                }
+                let offline = self
+                    .lock()
+                    .get(hub_id)
+                    .is_none_or(|h| !matches!(h.status, Status::Connected { .. }));
+                if !offline {
+                    bail!("{machine}'s hub stopped answering; try again");
+                }
+                if connects.changed().await.is_err() {
+                    return Err(error);
+                }
+            }
+        };
+        match tokio::time::timeout(PART_WAIT, ask).await {
+            Ok(reply) => reply,
+            Err(_) => bail!("the connection to {machine} dropped; try again"),
+        }
+    }
+
     /// The hub's roots and models for starting sessions.
     pub async fn start_options(&self, hub_id: &str) -> anyhow::Result<StartOptions> {
         match self.request(hub_id, Want::Roots).await? {
@@ -1111,7 +1158,8 @@ impl Hubs {
                     index,
                     offset,
                 };
-                let ServerMsg::QueueFile(chunk) = self.request(hub_id, want).await? else {
+                let ServerMsg::QueueFile(chunk) = self.file_part(hub_id, want, offset > 0).await?
+                else {
                     bail!("unexpected answer from the hub");
                 };
                 if let Some(reason) = &chunk.reason {
@@ -1597,6 +1645,7 @@ impl Hubs {
                 usage: None,
                 locks: None,
                 kick,
+                connects: watch::Sender::new(0),
                 outbox,
                 task: Some(task),
                 generation,
@@ -1730,6 +1779,7 @@ impl Hubs {
             Update::Connected { address } => {
                 hub.status = Status::Connected { address };
                 hub.down_since_ms = None;
+                hub.connects.send_modify(|n| *n += 1);
                 for msg in hub.board.unheard_commands() {
                     let _ = hub.outbox.send(msg);
                 }

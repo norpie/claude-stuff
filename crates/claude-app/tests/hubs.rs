@@ -2298,3 +2298,65 @@ async fn files_of_a_queue_item_are_fetched_in_chunks_and_cached() {
             .is_err()
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_goes_on_after_its_connection_is_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, hubs, hub_id) = paired_with_queue(dir.path()).await;
+    post(&hub.socket, "/mod/hello", queue_hello("s1", REMOTE)).await;
+    wait_for(&hubs, "the session", |v| v.sessions.len() == 1).await;
+    let src = tempfile::tempdir().unwrap();
+    let big: Vec<u8> = (0..2_500_000).map(|i| (i % 251) as u8).collect();
+    std::fs::write(src.path().join("big.bin"), &big).unwrap();
+    let reply = post(
+        &hub.socket,
+        "/mod/review",
+        json!({"session_id": "s1", "action": "post", "key": "f", "kind": "done", "title": "files",
+               "files": [{"path": src.path().join("big.bin")}]}),
+    )
+    .await;
+    let item_id = reply["item"]["id"].as_str().unwrap().to_string();
+    wait_for(&hubs, "the item", |v| v.queue.unseen.len() == 1).await;
+
+    // The app returning to the foreground, after every part.
+    let out = tempfile::tempdir().unwrap();
+    let start = Instant::now();
+    let saved = hubs
+        .queue_file(&hub_id, &item_id, 0, out.path(), &|_| hubs.reconnect())
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&saved.path).unwrap(), big);
+    assert!(start.elapsed() < Duration::from_secs(15));
+    wait_for(&hubs, "connected again", connected).await;
+
+    // The hub going away after the first part, and coming back.
+    let addr = hub.handle.addr;
+    let hub = std::sync::Mutex::new(Some(hub));
+    let (gone, was_gone) = tokio::sync::oneshot::channel();
+    let gone = std::sync::Mutex::new(Some(gone));
+    let stop_hub = |_| {
+        let Some(hub) = hub.lock().unwrap().take() else {
+            return;
+        };
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                hub.handle.stop().await;
+                hubs.reconnect();
+                wait_for(&hubs, "the drop", |v| {
+                    matches!(v.hubs[0].status, Status::Disconnected { .. })
+                })
+                .await;
+            });
+        });
+        let _ = gone.lock().unwrap().take().unwrap().send(());
+    };
+    let out = tempfile::tempdir().unwrap();
+    let (saved, _hub) = tokio::join!(
+        hubs.queue_file(&hub_id, &item_id, 0, out.path(), &stop_hub),
+        async {
+            was_gone.await.unwrap();
+            start_hub(dir.path(), addr).await
+        }
+    );
+    assert_eq!(std::fs::read(saved.unwrap().path).unwrap(), big);
+}
