@@ -633,6 +633,10 @@ impl Session {
         let Some(target) = self.open.get() else {
             return;
         };
+        // Not laid out yet: wrapped at no width, every char would be a line.
+        if width == 0 {
+            return;
+        }
         let (items, older) = self.sessions.read(|s| {
             (
                 s.items(&target.hub_id, &target.session_id, agent.as_deref()),

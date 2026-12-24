@@ -248,7 +248,11 @@ async fn the_place_stays_whole_with_the_box_focused() {
         pair_with(dir.path(), &hub).await;
         let mut h = mount(dir.path(), width);
         wait_for(&mut h, "alpha", true).await;
+        let before = thread_time();
         h.press(KeyCode::Enter);
+        let opened = thread_time() - before;
+        eprintln!("{width} columns: opening took {opened:?} of CPU time");
+        assert!(opened < Duration::from_secs(10), "{opened:?}");
         wait_for(&mut h, "word word", true).await;
         h.press(KeyCode::Char('k'));
         wait_for(&mut h, "line ", true).await;
