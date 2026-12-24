@@ -45,7 +45,7 @@ if [[ -n $rust ]]; then
 fi
 if [[ -n $flake ]]; then
     # Builds .#claude-workflow too.
-    step "flake checks" workflow-lock --build nix flake check -L
+    step "flake checks" workflow-lock --build --limit 40 nix flake check -L
 elif [[ -n $workflow ]]; then
     step "workflow package" workflow-lock --build nix build --no-link -L .#claude-workflow
 fi
