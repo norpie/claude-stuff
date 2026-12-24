@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.os.Build
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.IOException
 import android.net.Uri
@@ -92,8 +93,9 @@ class NotifierPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   /**
-   * Copies a file into the Downloads folder and resolves `{ uri }`; with `install` it then opens
-   * the saved file, which for an APK starts the installer.
+   * Copies a file into the Downloads folder and resolves `{ uri, name }`, `name` being what
+   * MediaStore called it (a taken name gets a number); with `install` it then opens the saved
+   * file, which for an APK starts the installer.
    */
   @Command
   fun save(invoke: Invoke) {
@@ -105,7 +107,7 @@ class NotifierPlugin(private val activity: Activity) : Plugin(activity) {
     val resolver = activity.contentResolver
     val values = ContentValues().apply {
       put(MediaStore.Downloads.DISPLAY_NAME, args.name)
-      put(MediaStore.Downloads.MIME_TYPE, args.mime)
+      put(MediaStore.Downloads.MIME_TYPE, storedType(args.name))
       put(MediaStore.Downloads.IS_PENDING, 1)
     }
     var uri: Uri? = null
@@ -117,6 +119,8 @@ class NotifierPlugin(private val activity: Activity) : Plugin(activity) {
       values.clear()
       values.put(MediaStore.Downloads.IS_PENDING, 0)
       resolver.update(uri, values, null, null)
+      val name = resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)
+        ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: args.name
       if (args.install) {
         activity.startActivity(
           Intent(Intent.ACTION_VIEW)
@@ -124,7 +128,7 @@ class NotifierPlugin(private val activity: Activity) : Plugin(activity) {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         )
       }
-      invoke.resolve(JSObject().put("uri", uri.toString()))
+      invoke.resolve(JSObject().put("uri", uri.toString()).put("name", name))
     } catch (e: ActivityNotFoundException) {
       invoke.reject("no app opens that file")
     } catch (e: Exception) {
@@ -132,6 +136,14 @@ class NotifierPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.reject(e.message ?: "can't save the file")
     }
   }
+
+  /**
+   * The type to store a file under. MediaStore adds an extension to a name whose own one doesn't
+   * belong to the type (`a.log` as text/plain becomes `a.log.txt`), but none for this fallback.
+   */
+  private fun storedType(name: String): String =
+    MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+      ?: "application/octet-stream"
 
   override fun onResume() {
     handler?.send(JSObject().put("event", "foreground").put("on", true))

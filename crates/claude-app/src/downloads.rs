@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::notifier::Saved;
+
 const APK: &str = "application/vnd.android.package-archive";
 
 /// The page is told of new bytes at most this often.
@@ -218,9 +220,9 @@ impl Downloads {
         })
     }
 
-    /// The notification for a download that has finished; `uri` and `mime` are what a tap on a
-    /// saved file opens.
-    pub fn end_notice(&self, key: &Key, uri: Option<String>, mime: &str) -> Option<Notice> {
+    /// The notification for a download that has finished; a tap opens `saved` as `mime`, and its
+    /// name is the title.
+    pub fn end_notice(&self, key: &Key, saved: Option<Saved>, mime: &str) -> Option<Notice> {
         let all = self.lock();
         let d = all.get(key)?;
         match d.state {
@@ -230,11 +232,13 @@ impl Downloads {
                 } else {
                     "Saved to Downloads"
                 };
-                Some(Notice {
-                    uri,
-                    mime: Some(mime.to_string()),
-                    ..d.notice(key, "done", text.to_string())
-                })
+                let mut notice = d.notice(key, "done", text.to_string());
+                notice.mime = Some(mime.to_string());
+                if let Some(saved) = saved {
+                    notice.title = saved.name;
+                    notice.uri = Some(saved.uri);
+                }
+                Some(notice)
             }
             State::Failed => {
                 let reason = d.note.as_deref().unwrap_or_default();
@@ -400,13 +404,16 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_apk_says_to_tap() {
+    fn a_finished_download_is_named_as_it_was_saved() {
         let (d, _) = started(&["a"]);
         let view = d.finish(&key("a"), Ok("Saved".into())).unwrap();
         assert_eq!((view.got, view.state), (SIZE, State::Done));
-        let n = d
-            .end_notice(&key("a"), Some("content://x".into()), APK)
-            .unwrap();
+        let saved = Saved {
+            uri: "content://x".into(),
+            name: "a (1).apk".into(),
+        };
+        let n = d.end_notice(&key("a"), Some(saved), APK).unwrap();
+        assert_eq!(n.title, "a (1).apk");
         assert_eq!(n.text, "Saved to Downloads. Tap to install.");
         assert_eq!(n.uri.as_deref(), Some("content://x"));
         assert_eq!(n.mime.as_deref(), Some(APK));

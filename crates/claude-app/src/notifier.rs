@@ -67,15 +67,23 @@ pub async fn download<R: Runtime>(app: &AppHandle<R>, notice: &Notice) {
     let _ = (app, notice);
 }
 
+/// A file saved to Downloads, with the name Android gave it.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(Debug, serde::Deserialize)]
+pub struct Saved {
+    pub uri: String,
+    pub name: String,
+}
+
 /// Saves a file into the Downloads folder through MediaStore and, with `install`, opens it (an APK
-/// opens the installer). Returns the saved file's URI. Android only.
+/// opens the installer). Android only.
 pub async fn save<R: Runtime>(
     app: &AppHandle<R>,
     path: &std::path::Path,
     name: &str,
     mime: &str,
     install: bool,
-) -> Result<String, String> {
+) -> Result<Saved, String> {
     #[cfg(target_os = "android")]
     return android::save(app, path, name, mime, install).await;
     #[cfg(not(target_os = "android"))]
@@ -112,7 +120,7 @@ mod android {
     use tauri::plugin::{PluginApi, PluginHandle};
     use tauri::{AppHandle, Manager, Runtime};
 
-    use super::{Event, log};
+    use super::{Event, Saved, log};
     use crate::downloads::Notice;
     use crate::hubs::{Choice, Hubs};
     use crate::notifications::Change;
@@ -211,14 +219,10 @@ mod android {
         name: &str,
         mime: &str,
         install: bool,
-    ) -> Result<String, String> {
+    ) -> Result<Saved, String> {
         let notifier = app
             .try_state::<Notifier<R>>()
             .ok_or("the notifier isn't running")?;
-        #[derive(serde::Deserialize)]
-        struct Saved {
-            uri: String,
-        }
         notifier
             .0
             .run_mobile_plugin_async::<Saved>(
@@ -231,7 +235,6 @@ mod android {
                 }),
             )
             .await
-            .map(|saved| saved.uri)
             .map_err(|e| e.to_string())
     }
 

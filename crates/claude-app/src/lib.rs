@@ -353,40 +353,41 @@ async fn queue_download(
         }
     };
 
-    let (result, uri) = match result {
-        Ok((said, uri)) => (Ok(said), uri),
+    let (result, saved) = match result {
+        Ok((said, saved)) => (Ok(said), saved),
         Err(e) => (Err(e), None),
     };
     emit_download(&app, downloads.finish(&key, result.clone()));
-    if let Some(notice) = downloads.end_notice(&key, uri, &file.media_type) {
+    if let Some(notice) = downloads.end_notice(&key, saved, &file.media_type) {
         notifier::download(&app, &notice).await;
     }
     result
 }
 
 /// Puts a fetched file into Downloads; returns what the page should say and, on Android, the
-/// saved file's URI.
+/// file as it was saved.
 async fn save_download(
     app: &tauri::AppHandle,
     hubs: &Hubs,
     saved: &hubs::SavedFile,
-) -> Result<(String, Option<String>), String> {
+) -> Result<(String, Option<notifier::Saved>), String> {
     let done = if cfg!(target_os = "android") {
         let apk = saved.media_type == APK;
         // Android doesn't let an app in the background open another screen.
         let install = apk && hubs.foreground();
-        let uri = notifier::save(app, &saved.path, &saved.name, &saved.media_type, install).await?;
+        let stored =
+            notifier::save(app, &saved.path, &saved.name, &saved.media_type, install).await?;
         let said = if install {
             "Opening the installer".to_string()
         } else if apk {
             format!(
                 "Saved to Downloads/{}. Tap its notification to install.",
-                saved.name
+                stored.name
             )
         } else {
-            format!("Saved to Downloads/{}", saved.name)
+            format!("Saved to Downloads/{}", stored.name)
         };
-        (said, Some(uri))
+        (said, Some(stored))
     } else {
         let dir = files::downloads_dir().ok_or("no Downloads folder")?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
