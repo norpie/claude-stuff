@@ -82,7 +82,9 @@
           claude-usage = pkgs.callPackage ./nix/claude-usage.nix { };
           claude-notify = pkgs.callPackage ./nix/claude-notify.nix { };
           claude-hub = pkgs.callPackage ./nix/claude-hub.nix { };
-          claude-workflow = pkgs.callPackage ./nix/claude-workflow.nix { };
+          claude-workflow = pkgs.callPackage ./nix/claude-workflow.nix {
+            revision = self.rev or self.dirtyRev or "none";
+          };
           claude-tui = pkgs.callPackage ./nix/claude-tui.nix { };
           default = claude-usage;
         }

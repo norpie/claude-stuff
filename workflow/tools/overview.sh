@@ -10,7 +10,8 @@ Usage: workflow-overview [--since HH:MM]
        workflow-overview --seen [--since HH:MM]
        workflow-overview --new
 
-  (no option)  print slots, sessions, locks, load, memory, disk, landings, the notes repo, syncthing and usage
+  (no option)  print slots, sessions, locks, load, memory, disk, the installed claude tools when they differ from
+               origin/main, landings, the notes repo, syncthing and usage
   --seen       the same, after a list of what is new since the last --seen, and record it as seen.
                Only the orchestrator runs this
   --new        print only what is new since the last --seen, and nothing when nothing is; records nothing
@@ -28,6 +29,8 @@ is over 3 min and the load under 1.25 times the cores; and a quiet or load run t
 The memory limit is 16% of the machine's memory and the way back 22.4%, each to the nearest GB (10 and 14 GB of 64).
 With less than the limit available, the largest process is named, with its folder and Claude session.
 New too: /dev/shm holding 4 GB or more, until it is under 3 GB, with the largest file in it.
+New too: a system switch to another system, or to the same one while the installed claude tools differ from the claude
+repo's origin/main (as last fetched; nothing is fetched). A push that isn't switched to yet isn't news.
 
 It changes nothing it looks at. The record is in $XDG_RUNTIME_DIR/workflow-overview.
 EOF
@@ -458,6 +461,49 @@ part_machine() {
     fi
 }
 
+# How the installed claude tools differ from the pushed ones; nothing when they don't or there's nothing to compare.
+installed_words() {
+    local repo=${WORKFLOW_REPOS_DIR:-$HOME/repos}/claude installed=${WORKFLOW_OVERVIEW_INSTALLED-} pushed commit count words
+    [[ -n $installed ]] || return 0
+    pushed=$(git -C "$repo" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null) || return 0
+    [[ $installed != "$pushed" ]] || return 0
+    words="installed: the claude tools are from"
+    if [[ $installed == none ]]; then
+        words+=" a tree without a commit, origin/main is at ${pushed:0:7}"
+    else
+        commit=${installed%-dirty}
+        words+=" ${commit:0:7}"
+        [[ $installed == "$commit" ]] || words+=" with uncommitted changes"
+        words+=", origin/main is at ${pushed:0:7}"
+        if git -C "$repo" merge-base --is-ancestor "$commit" "$pushed" 2>/dev/null; then
+            count=$(git -C "$repo" rev-list --count "$commit..$pushed")
+            ((count == 0)) || words+=", $count commits newer"
+        fi
+    fi
+    echo "$words"
+}
+
+part_system() {
+    local link=${WORKFLOW_OVERVIEW_SYSTEM:-/run/current-system} words target mtime was_target was_mtime at
+    words=$(installed_words)
+    [[ -z $words ]] || echo "$words"
+    [[ -L $link ]] || return 0
+    target=$(readlink "$link")
+    # The link's own: a switch to the same system writes it again.
+    mtime=$(stat -c %Y "$link")
+    was_target=$(seen_value target)
+    was_mtime=$(seen_value mtime)
+    fact record target "$target"
+    fact record mtime "$mtime"
+    [[ -n $was_target ]] || return 0
+    at=$(date -d "@$mtime" +%H:%M)
+    if [[ $target != "$was_target" ]]; then
+        fact alarm switch "$now" "system: switched at $at (${target##*/})${words:+; $words}"
+    elif [[ $mtime != "$was_mtime" && -n $words ]]; then
+        fact alarm switch "$now" "system: switched at $at to the same system; $words"
+    fi
+}
+
 part_landings() {
     local list repo state_word lines subjects count any=''
     list=$(workflow-projects)
@@ -539,7 +585,7 @@ part_usage() {
     echo "$line"
 }
 
-parts=(machine slots leads locks landings notes services usage)
+parts=(machine system slots leads locks landings notes services usage)
 
 # How a part is run: this script again, so that `timeout` can end it with everything it started.
 if [[ ${1-} == --part ]]; then
@@ -578,7 +624,7 @@ if [[ -f $state/looked ]]; then looked=$(<"$state/looked"); fi
 [[ $looked =~ ^[0-9]+$ ]] || looked=''
 since=${since:-${looked:-$((now - 3600))}}
 # Landings aren't news, so --new has no use for them.
-if [[ $mode == new ]]; then parts=(machine slots leads locks notes services usage); fi
+if [[ $mode == new ]]; then parts=(machine system slots leads locks notes services usage); fi
 
 work=$(mktemp -d)
 trap 'rm -rf -- "${work:?}"' EXIT

@@ -13,6 +13,8 @@ export WORKFLOW_OVERVIEW_BIN=$tmp/bin WORKFLOW_OVERVIEW_PROC=$tmp/proc WORKFLOW_
 # So that a busy machine fails no part.
 export WORKFLOW_OVERVIEW_PART_SECONDS=120
 export GIT_CONFIG_GLOBAL=$tmp/gitconfig GIT_CONFIG_NOSYSTEM=1
+export WORKFLOW_OVERVIEW_SYSTEM=$tmp/system
+unset WORKFLOW_OVERVIEW_INSTALLED
 start=$(date -d '2026-03-04 12:00' +%s)
 clock() { export WORKFLOW_OVERVIEW_NOW=$((start + $1 * 60)); } # <minutes>
 
@@ -540,6 +542,67 @@ hasnt "44 minutes without a look" "$("$overview" --new)" 'last look'
 export WORKFLOW_OVERVIEW_NOW=$((looked + 45 * 60))
 has "45 minutes without a look" "$("$overview" --new)" '^the last look was 45m ago$'
 ok "the longest silence"
+
+# The switch and the installed commit.
+claude=$tmp/repos/claude
+git init -q "$claude"
+for n in 1 2 3; do commit "$claude" "$n" "feat: $n"; done
+first=$(git -C "$claude" rev-parse HEAD~2)
+third=$(git -C "$claude" rev-parse HEAD)
+pushed() { git -C "$claude" update-ref refs/remotes/origin/main "$1"; }
+pushed "$third"
+minute=200
+tick() { clock $((++minute)); }
+switch() { # <system> ; at the clock's time
+    ln -sfn "$tmp/systems/$1" "$tmp/system"
+    touch -h -d "@$WORKFLOW_OVERVIEW_NOW" "$tmp/system"
+}
+installed() { export WORKFLOW_OVERVIEW_INSTALLED=$1; }
+tick
+"$overview" --seen >/dev/null
+silent "no system link"
+hasnt "no system link, the view" "$("$overview")" 'installed:|system:'
+installed "$third"
+switch a
+"$overview" --seen >/dev/null
+silent "the first sight of the link"
+tick
+switch b
+one_new "a switch" 'system: switched at 15:22 \(b\)$'
+hasnt "installed as pushed, the view" "$("$overview")" 'installed:'
+behind="installed: the claude tools are from ${first:0:7}, origin/main is at ${third:0:7}, 2 commits newer"
+installed "$first"
+silent "behind, with no switch"
+has "behind, the view" "$("$overview")" "^$behind\$"
+tick
+switch a
+one_new "a switch while behind" "system: switched at 15:23 \(a\); $behind\$"
+tick
+switch a
+one_new "a switch to the same system while behind" "system: switched at 15:24 to the same system; $behind\$"
+installed "$third"
+tick
+switch a
+silent "a switch to the same system, installed as pushed"
+"$overview" --seen >/dev/null
+commit "$claude" 4 "feat: 4"
+fourth=$(git -C "$claude" rev-parse HEAD)
+pushed "$fourth"
+silent "a push without a switch"
+has "a push, the view" "$("$overview")" "^installed: .* from ${third:0:7}, origin/main is at ${fourth:0:7}, 1 commits newer\$"
+installed "$fourth-dirty"
+has "a dirty build" "$("$overview")" "^installed: .* from ${fourth:0:7} with uncommitted changes, origin/main is at ${fourth:0:7}\$"
+installed none
+has "a build without a commit" "$("$overview")" "^installed: the claude tools are from a tree without a commit, origin/main is at ${fourth:0:7}\$"
+installed 0123456789012345678901234567890123456789
+has "an installed commit the repo doesn't have" "$("$overview")" "^installed: .* from 0123456, origin/main is at ${fourth:0:7}\$"
+installed ''
+hasnt "no installed commit" "$("$overview")" "installed:|can't be read"
+installed "$first"
+git -C "$claude" update-ref -d refs/remotes/origin/main
+hasnt "nothing pushed to compare with" "$("$overview")" "installed:|can't be read"
+unset WORKFLOW_OVERVIEW_INSTALLED
+ok "the switch and the installed commit"
 
 for args in "--nope" "--since" "--since 25:00" "--new --seen" "--new --since 10:00"; do
     code=0
