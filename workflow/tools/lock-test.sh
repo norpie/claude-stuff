@@ -16,7 +16,9 @@ unset WORKFLOW_LOCKS RESOURCE_LOCKED CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_
     WORKFLOW_LOCK_LIMIT_SECONDS WORKFLOW_LOCK_BATCH_EVERY WORKFLOW_LOCK_BATCH_SECONDS WORKFLOW_LOCK_PACE_FREE \
     WORKFLOW_LOCK_PACE_SECONDS WORKFLOW_LOCK_PACE_PRESSURE WORKFLOW_LOCK_PACE_LONGEST WORKFLOW_LOCK_PACE_LATE_SECONDS \
     WORKFLOW_LOCK_MEMORY_MB WORKFLOW_LAND_PLACE WORKFLOW_LOCK_PACE_CALM WORKFLOW_LOCK_PACE_BURST_BUILDS NIX_CONFIG \
-    WORKFLOW_LOCK_DRAIN_SECONDS WORKFLOW_LOCK_DRAIN_AGAIN_SECONDS
+    WORKFLOW_LOCK_DRAIN_SECONDS WORKFLOW_LOCK_DRAIN_AGAIN_SECONDS WORKFLOW_LOCK_MACHINE_FILE
+# A machine of 62 GB and 24 threads, so that no case's figures depend on the one that runs them.
+export WORKFLOW_LOCK_MEMINFO=$tmp/meminfo WORKFLOW_LOCK_THREADS=24
 # Only the cases of bursts have them; the others count on the usual spacing.
 export WORKFLOW_LOCK_PACE_BURST=0
 # Likewise only the cases of long drains put a run off; in the others a slow machine mustn't.
@@ -24,6 +26,8 @@ export WORKFLOW_LOCK_DRAIN_TIMES=0
 # No pacing until a case asks for it: the machine's own pressure must not decide what starts.
 export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure WORKFLOW_LOCK_IO_PRESSURE_FILE=$tmp/no-pressure
 mkdir "$tmp/run" "$tmp/home"
+meminfo() { printf 'MemTotal:       %s kB\n' "$1" >"$tmp/meminfo"; }
+meminfo 65563104
 printf '[%s]\ndescription = "x"\n' alpha beta >"$WORKFLOW_RESOURCES"
 cd "$tmp"
 
@@ -268,6 +272,15 @@ EOF
     [[ $(<"$tmp/exits.out") == $((1 << 30)) ]] || fail "--memory-limit 1 gave $(<"$tmp/exits.out")"
     passed "--memory-limit 1 is 1 GB"
 
+    for case in 65563104:32 15900000:8; do
+        meminfo "${case%:*}"
+        WORKFLOW_LOCK_MEMORY_MB='' exits 0 locked --build sh -c "$limit_of"
+        [[ $(<"$tmp/exits.out") == $((${case#*:} << 30)) ]] ||
+            fail "a machine of ${case%:*} kB gives a run $(<"$tmp/exits.out")"
+    done
+    meminfo 65563104
+    passed "without --memory-limit a run gets the machine's figure"
+
     : >"$tmp/ran"
     exits 7 locked --build sh -c 'echo ran >>"$T/ran"; exit 7'
     [[ $(wc -l <"$tmp/ran") == 1 ]] || fail "a command that fails ran $(wc -l <"$tmp/ran") times"
@@ -367,7 +380,7 @@ EOF
     parent=workflow-lock-test-$$-${tmp##*.}.service
     systemd-run --user --collect --quiet --unit="$parent" --working-directory="$tmp" --setenv=PATH --setenv=HOME \
         --setenv=T --setenv=XDG_RUNTIME_DIR --setenv=WORKFLOW_RESOURCES --setenv=WORKFLOW_LOCK_PRESSURE_FILE --setenv=WORKFLOW_LOCK_IO_PRESSURE_FILE \
-        --setenv=WORKFLOW_LOCK_MEMORY_MB -- "$(command -v bash)" "$lock" --build "$tmp/child"
+        --setenv=WORKFLOW_LOCK_MEMORY_MB --setenv=WORKFLOW_LOCK_MEMINFO --setenv=WORKFLOW_LOCK_THREADS --"$(command -v bash)" "$lock" --build "$tmp/child"
     eventually "the command in the service runs" test -s "$tmp/child.pid"
     systemctl --user stop "$parent"
     parent=''
@@ -1761,6 +1774,126 @@ for options in --quiet '--need alpha'; do
     [[ $got == 'cores = 3' ]] || fail "$options changes NIX_CONFIG to '$got'"
 done
 ok "a --build run caps nix, the caller's settings come after, and other runs keep theirs"
+
+# The figures --help names, as "memory free burst cores jobs"; its stderr is left in help.err.
+figures() {
+    "$lock" --help >"$tmp/help.out" 2>"$tmp/help.err" || fail "--help fails"
+    sed -nE -e 's/.*this much memory instead of ([0-9]+) GB.*/\1/p' -e 's/^While ([0-9]+) or more builds.*/\1/p' \
+        -e 's/.*fewer than ([0-9]+) builds run.*/\1/p' -e 's/.*cores = ([0-9]+) and max-jobs = ([0-9]+).*/\1 \2/p' \
+        "$tmp/help.out" | paste -sd ' '
+}
+gives() { # <figures> <what they are of>
+    local got
+    got=$(figures)
+    [[ $got == "$1" ]] || fail "$2: the figures are $got, not $1"
+}
+silent() { [[ ! -s $tmp/help.err ]] || fail "$1: --help says $(<"$tmp/help.err")"; }
+new_case
+jupiter='32 6 12 6 2'
+gives "$jupiter" "62 GB and 24 threads"
+silent "no machine.toml"
+grep -q 'get 32 GB of memory' "$tmp/help.out" || fail "--help doesn't say what a run gets"
+exits 0 "$lock" --build true
+[[ ! -s $tmp/exits.err ]] || fail "a run without machine.toml says: $(<"$tmp/exits.err")"
+meminfo 15900000
+WORKFLOW_LOCK_THREADS=8 gives '8 2 4 2 2' "15 GB and 8 threads"
+[[ $(WORKFLOW_LOCK_THREADS=8 "$lock" --build sh -c "$show") == $'cores = 2\nmax-jobs = 2' ]] ||
+    fail "NIX_CONFIG doesn't follow the machine"
+meminfo 65563104
+WORKFLOW_LOCK_THREADS=1 gives '32 1 2 2 2' "1 thread"
+meminfo x
+WORKFLOW_LOCK_THREADS=x gives "$jupiter" "a machine that can't be read"
+silent "a machine that can't be read"
+meminfo 65563104
+ok "the figures follow the machine's memory and threads"
+
+machine=$tmp/home/.claude/workflow/machine.toml
+mkdir -p "${machine%/*}"
+for case in 'memory_gb:5 6 12 6 2' 'free_builds:32 5 12 6 2' 'burst_builds:32 6 5 6 2' 'nix_cores:32 6 12 5 2' \
+    'nix_jobs:32 6 12 6 5'; do
+    echo "${case%%:*} = 5" >"$machine"
+    gives "${case#*:}" "${case%%:*} alone"
+    silent "${case%%:*} alone"
+done
+printf '# mine\n\n  memory_gb=007   # GB\n\tfree_builds\t=\t3\r\nnix_jobs = 1\nfree_builds = 4\n   \nnix_cores = 999' >"$machine"
+gives '7 4 12 999 1' "comments, spacing and a last line without a newline"
+silent "comments, spacing and a last line without a newline"
+[[ $("$lock" --build sh -c "$show") == $'cores = 999\nmax-jobs = 1' ]] || fail "NIX_CONFIG doesn't follow machine.toml"
+WORKFLOW_LOCK_MACHINE_FILE=$tmp/elsewhere.toml gives "$jupiter" "a file named by the variable that is missing"
+ok "each key of machine.toml sets its own figure"
+
+bad_line() { # <what is said> <what the file has>
+    echo "$2" >"$machine"
+    gives "$jupiter" "$2"
+    [[ $(<"$tmp/help.err") == "workflow-lock: $machine: $1" ]] || fail "$2: --help says $(<"$tmp/help.err")"
+    exits 0 "$lock" --build true
+    grep -qxF "workflow-lock: $machine: $1" "$tmp/exits.err" || fail "$2: a run says $(<"$tmp/exits.err")"
+}
+for value in 0 1000 x -1 '"6"' ''; do
+    bad_line "free_builds takes 1 to 999, not '$value'; using 6" "free_builds = $value"
+done
+bad_line "unknown key 'foo'" 'foo = 1'
+# A key that bash would run if it were ever used as an array subscript.
+bad_line "unknown key 'a[\$(touch\$IFS\$T/evaluated)]'" 'a[$(touch$IFS$T/evaluated)] = 1'
+not_exists "$tmp/evaluated" || fail "a key was evaluated"
+bad_line "not \"key = number\": 'free_builds 3'" 'free_builds 3'
+bad_line "free_builds takes 1 to 999, not 'x'; using 6" $'free_builds = 3\nfree_builds = x'
+rm -- "$machine"
+mkdir "$machine"
+gives "$jupiter" "a directory"
+[[ $(<"$tmp/help.err") == "workflow-lock: $machine: not a readable file; using the defaults" ]] ||
+    fail "a directory: --help says $(<"$tmp/help.err")"
+exits 0 "$lock" --build true
+rmdir "$machine"
+ok "a bad line or file is named, the default holds and the run goes on"
+
+exits 0 "$lock" --build --memory-limit 63 true
+grep -qxF "workflow-lock: --memory-limit 63 is more than this machine's 62 GB of memory" "$tmp/exits.err" ||
+    fail "--memory-limit 63 on 62 GB says: $(<"$tmp/exits.err")"
+exits 0 "$lock" --build --memory-limit 62 true
+! grep -q "more than this machine's" "$tmp/exits.err" || fail "--memory-limit 62 on 62 GB warns"
+ok "--memory-limit above the machine's memory warns and goes on"
+
+free_now() { cat "$tmp/run/workflow-locks/machine.free"; }
+export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/pressure WORKFLOW_LOCK_PACE_SECONDS=300
+pressure 90.00
+new_case
+meminfo 15900000
+export WORKFLOW_LOCK_THREADS=8
+start b1 --build
+running b1
+start b2 --build
+running b2
+start b3 --build
+waits b3
+eventually "b3 says how many run" says b3 '2 builds run, and more start one at a time'
+[[ $(free_now) == 2 ]] || fail "machine.free has $(free_now), not 2"
+go b1
+running b3
+let_all_go b2 b3
+ended b1 b2 b3
+ok "with mars' figures two builds start at high pressure and a third waits"
+meminfo 65563104
+export WORKFLOW_LOCK_THREADS=24
+
+new_case
+echo 'free_builds = 3' >"$machine"
+export WORKFLOW_LOCK_PACE_FREE=1
+start b1 --build
+running b1
+start b2 --build
+waits b2
+[[ $(free_now) == 1 ]] || fail "machine.free has $(free_now), not 1"
+go b1
+running b2
+go b2
+ended b1 b2
+unset WORKFLOW_LOCK_PACE_FREE WORKFLOW_LOCK_PACE_SECONDS
+export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure
+exits 0 "$lock" --build true
+[[ $(free_now) == 3 ]] || fail "machine.free has $(free_now), not 3"
+rm -- "$machine"
+ok "the variable wins over machine.toml, and machine.free has the figure in use"
 
 if command -v git >/dev/null; then
     new_case

@@ -4,7 +4,8 @@
 set -euo pipefail
 
 usage() {
-    cat <<'EOF'
+    machine_limits
+    cat <<EOF
 Usage: workflow-lock [options] <command> [args]
 
   --build        hold the machine, shared with other builds
@@ -14,21 +15,24 @@ Usage: workflow-lock [options] <command> [args]
   --first        go before everyone else waiting for the --need resources, and as a --build run also for the machine,
                  whatever the pressure; only for runs the user starts by hand or is waiting for
   --limit <min>  stop the command and its children after this many minutes of holding the lock (1 to 240)
-  --memory-limit <GB>  give the run this much memory instead of 32 GB (1 to 999)
+  --memory-limit <GB>  give the run this much memory instead of $memory_gb GB (1 to 999)
 
 While builds run or wait, --quiet and --load runs let them go first until 20 minutes after the last such run
 ended; then all that wait run one after another, starting for at most 10 minutes before the builds go again.
 One that has waited 3 minutes for the running builds to end lets the waiting builds start and tries again 10 minutes
 later, at most 3 times.
-While 6 builds or more run, further ones start one at a time, and only while CPU and I/O pressure are low; while
-both are very low and fewer than 12 builds run, up to 3 may start within 10 s.
+While $free_builds or more builds run, further ones start one at a time, and only while CPU and I/O pressure are low; while
+both are very low and fewer than $burst_builds builds run, up to 3 may start within 10 s.
 A build of a workflow-land landing's check queues where the landing started, before builds that came later.
 A run is stopped at its limit, 20 minutes for --build and 60 otherwise; one with --first and --need has none unless
 given one.
-A run and all its processes get 32 GB of memory, without swap, and one that passes it is killed.
-A --build run's NIX_CONFIG starts with cores = 6 and max-jobs = 2; the caller's own settings follow and win.
+A run and all its processes get $memory_gb GB of memory, without swap, and one that passes it is killed.
+A --build run's NIX_CONFIG starts with cores = $nix_cores and max-jobs = $nix_jobs; the caller's own settings follow and win.
 The lock ends with the command, and background processes the command leaves don't keep it.
 Without options the command holds its repo's own lock, kept for repos that still use it.
+
+The figures above follow this machine's memory and threads. ~/.claude/workflow/machine.toml can set memory_gb,
+free_builds, burst_builds, nix_cores and nix_jobs, one "key = number" a line.
 EOF
 }
 
@@ -46,6 +50,64 @@ start_ticks() {
     # shellcheck disable=SC2086
     set -- $stat
     echo "${20}"
+}
+
+# The figures that depend on the machine: its memory and threads give the defaults, and machine.toml may set each.
+machine_limits() {
+    local key value rest threads line file
+    total_kb=0
+    {
+        while read -r key value rest; do
+            [[ $key != MemTotal: ]] || total_kb=$value
+        done <"${WORKFLOW_LOCK_MEMINFO:-/proc/meminfo}"
+    } 2>/dev/null || true
+    # All of them: plain nproc follows the caller's CPU affinity and OMP_NUM_THREADS.
+    threads=${WORKFLOW_LOCK_THREADS:-$(nproc --all 2>/dev/null || true)}
+    memory_gb=32 free_builds=6 burst_builds=12 nix_cores=6 nix_jobs=2
+    if [[ $total_kb =~ ^[1-9][0-9]{0,14}$ ]]; then
+        # Half the memory, rounded up to a multiple of 4 GB.
+        memory_gb=$(((total_kb + (8 << 20) - 1) / (8 << 20)))
+        memory_gb=$((memory_gb * 4))
+    else
+        total_kb=0
+    fi
+    if [[ $threads =~ ^[1-9][0-9]{0,5}$ ]]; then
+        free_builds=$((threads / 4 > 1 ? threads / 4 : 1))
+        burst_builds=$((threads / 2 > 2 ? threads / 2 : 2))
+        nix_cores=$((threads / 4 > 2 ? threads / 4 : 2))
+    fi
+
+    file=${WORKFLOW_LOCK_MACHINE_FILE:-$HOME/.claude/workflow/machine.toml}
+    [[ -e $file ]] || return 0
+    if [[ ! -f $file || ! -r $file ]]; then
+        echo "workflow-lock: $file: not a readable file; using the defaults" >&2
+        return 0
+    fi
+    local -A default=([memory_gb]=$memory_gb [free_builds]=$free_builds [burst_builds]=$burst_builds
+        [nix_cores]=$nix_cores [nix_jobs]=$nix_jobs)
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line%%#*}
+        [[ $line =~ [^[:space:]] ]] || continue
+        if ! [[ $line =~ ^[[:space:]]*([^[:space:]=]+)[[:space:]]*=[[:space:]]*(.*)$ ]]; then
+            echo "workflow-lock: $file: not \"key = number\": '$line'" >&2
+            continue
+        fi
+        key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
+        value=${value%"${value##*[![:space:]]}"}
+        case $key in
+            memory_gb | free_builds | burst_builds | nix_cores | nix_jobs) ;;
+            *)
+                echo "workflow-lock: $file: unknown key '$key'" >&2
+                continue
+                ;;
+        esac
+        if [[ $value =~ ^[0-9]{1,3}$ ]] && ((10#$value > 0)); then
+            printf -v "$key" '%s' "$((10#$value))"
+        else
+            echo "workflow-lock: $file: $key takes 1 to 999, not '$value'; using ${default[$key]}" >&2
+            printf -v "$key" '%s' "${default[$key]}"
+        fi
+    done <"$file"
 }
 
 held_machine='' held_names=' ' held_entries=''
@@ -145,6 +207,11 @@ if [[ -z $mode && ${#wanted[@]} -eq 0 ]]; then
     exec "$@"
 fi
 
+machine_limits
+if [[ -n $memory ]] && ((total_kb > 0 && memory << 20 > total_kb)); then
+    echo "workflow-lock: --memory-limit $memory is more than this machine's $((total_kb >> 20)) GB of memory" >&2
+fi
+
 runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 [[ -d $runtime ]] || die "no runtime directory ($runtime)"
 dir=$runtime/workflow-locks
@@ -183,7 +250,7 @@ drain_again=$((${WORKFLOW_LOCK_DRAIN_AGAIN_SECONDS:-600} * 100))
 drain_most=${WORKFLOW_LOCK_DRAIN_TIMES:-3}
 ((drain_longest * 100 <= batch_every)) || drain_longest=$((batch_every / 100))
 ((drain_again <= batch_every)) || drain_again=$batch_every
-pace_free=${WORKFLOW_LOCK_PACE_FREE:-6}
+pace_free=${WORKFLOW_LOCK_PACE_FREE:-$free_builds}
 pace_apart=$((${WORKFLOW_LOCK_PACE_SECONDS:-10} * 100))
 pace_pressure=${WORKFLOW_LOCK_PACE_PRESSURE:-60}
 pace_longest=$((${WORKFLOW_LOCK_PACE_LONGEST:-600} * 100))
@@ -191,7 +258,7 @@ pace_late=$((${WORKFLOW_LOCK_PACE_LATE_SECONDS:-60} * 100))
 # Pressure shows a new build only after 20 to 30 s, so the number running is what bounds a burst.
 pace_burst=${WORKFLOW_LOCK_PACE_BURST:-3}
 pace_calm=${WORKFLOW_LOCK_PACE_CALM:-30}
-pace_burst_builds=${WORKFLOW_LOCK_PACE_BURST_BUILDS:-12}
+pace_burst_builds=${WORKFLOW_LOCK_PACE_BURST_BUILDS:-$burst_builds}
 pressure_file=${WORKFLOW_LOCK_PRESSURE_FILE:-/proc/pressure/cpu}
 io_pressure_file=${WORKFLOW_LOCK_IO_PRESSURE_FILE:-/proc/pressure/io}
 
@@ -719,6 +786,13 @@ take_machine() {
     want=machine.lock
     local kind=alone
     [[ $mode != build ]] || kind=build
+    # The hub's locks.rs reads it, to list the waiting builds in the order they will start.
+    local free=''
+    { read -r free <"$dir/machine.free"; } 2>/dev/null || true
+    if [[ $free != "$pace_free" ]]; then
+        printf '%s\n' "$pace_free" >"$dir/.machine.free.$$"
+        mv -f -- "$dir/.machine.free.$$" "$dir/machine.free"
+    fi
     take_ticket machine "$kind"
     [[ -z $need_ticket ]] || rm -f -- "$need_ticket"
     need_ticket=''
@@ -864,7 +938,7 @@ elif [[ -n $memory ]]; then
 fi
 if [[ -n $scope ]]; then
     # WORKFLOW_LOCK_MEMORY_MB is for the tests.
-    memory_bytes=$((${memory:-32} << 30))
+    memory_bytes=$((${memory:-$memory_gb} << 30))
     [[ -z ${WORKFLOW_LOCK_MEMORY_MB-} ]] || memory_bytes=$((WORKFLOW_LOCK_MEMORY_MB << 20))
     # A load inside another lock leaves that run's cgroup for a scope of its own, and mustn't get more by it.
     if [[ -n $held_entries ]]; then
@@ -924,7 +998,7 @@ launch() {
         for fd in "${fds[@]}"; do exec {fd}>&-; done
         export WORKFLOW_LOCKS=${entries% } PATH=$command_path
         # The queue counts a nix build as one build, however many compilers it runs.
-        [[ $mode != build ]] || export NIX_CONFIG=$'cores = 6\nmax-jobs = 2'${NIX_CONFIG+$'\n'$NIX_CONFIG}
+        [[ $mode != build ]] || export NIX_CONFIG="cores = $nix_cores"$'\n'"max-jobs = $nix_jobs"${NIX_CONFIG+$'\n'$NIX_CONFIG}
         exec "$env_bin" --default-signal=INT,QUIT "$setpriv_bin" --pdeathsig TERM -- "${prefix[@]}" "$@"
     ) <&0 &
     child=$! phase=running
