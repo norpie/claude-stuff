@@ -485,8 +485,24 @@ start_timer() { # <seconds>
     ) &
     timer=$!
 }
+# Centiseconds since boot, left in $now.
+uptime_now() {
+    local up
+    read -r up _ </proc/uptime
+    now=$((10#${up/./}))
+}
+# The timer for what is left of a period that began at <start>, at least 1 s.
+resume_timer() { # <seconds> <start>
+    local left
+    uptime_now
+    left=$(($1 * 100 - (now - $2)))
+    ((left >= 100)) || left=100
+    start_timer "$((left / 100)).$((left / 10 % 10))$((left % 10))"
+}
 
 started=$SECONDS
+uptime_now
+limit_from=$now stop_from=0
 # Bash starts background jobs with SIGINT and SIGQUIT ignored and stdin on /dev/null, hence env and <&0.
 (
     for fd in "${fds[@]}"; do exec {fd}>&-; done
@@ -504,9 +520,17 @@ while :; do
     else
         wait "$child" || status=$?
     fi
-    if [[ -z $signalled && -n $timer && $ended == "$timer" ]]; then
+    # An ending is acted on even with a signal pending: a second wait for a collected job gives 127.
+    if [[ -n $timer && ${ended-} == "$timer" ]]; then
         timer=''
-        if [[ -z $timed_out ]]; then
+        # A timer that didn't end with 0 was killed, as TaskStop does to every process it finds: no time ran out.
+        if ((status != 0)); then
+            if [[ -z $timed_out ]]; then
+                resume_timer "$limit_seconds" "$limit_from"
+            else
+                resume_timer 5 "$stop_from"
+            fi
+        elif [[ -z $timed_out ]]; then
             timed_out=1
             stop_pids=$(tree_of "$child")
             if ((limit_seconds % 60 == 0)); then shown="$((limit_seconds / 60)) min"; else shown="$limit_seconds s"; fi
@@ -514,6 +538,8 @@ while :; do
                 "one that needs longer takes --limit <minutes>" >&2
             # shellcheck disable=SC2086
             kill -TERM $stop_pids 2>/dev/null || true
+            uptime_now
+            stop_from=$now
             start_timer 5
         else
             # shellcheck disable=SC2086
@@ -521,7 +547,7 @@ while :; do
         fi
         continue
     fi
-    [[ -n $signalled ]] || break
+    [[ -n $signalled && ${ended-} != "$child" ]] || break
 done
 [[ -z $timer ]] || kill "$timer" 2>/dev/null || true
 if [[ -n $timed_out ]]; then
