@@ -86,6 +86,57 @@ async fn closing_the_pairing_dialog_leaves_its_pairing_running() {
     assert_eq!(saved(dir.path()), 2);
 }
 
+/// On one thread, as above.
+#[tokio::test]
+async fn a_pairing_that_ends_late_leaves_the_next_dialog_open() {
+    let (_first, dir, mut h) = two_hubs(120).await;
+    let second = common::start("beta").await;
+    h.type_text("Hp");
+    wait_for(&mut h, "Pair a hub", true).await;
+    h.type_text(&second.payload().await);
+    h.press(KeyCode::Enter);
+    h.press(KeyCode::Esc);
+    h.type_text("p");
+    h.type_text("a draft");
+    assert_eq!(saved(dir.path()), 1, "paired before the dialog opened");
+    common::wait_toast(&mut h, "Paired with beta").await;
+    let screen = h.screen();
+    assert!(screen.contains("Pair a hub"), "{screen}");
+    assert!(screen.contains("a draft"), "{screen}");
+    assert_eq!(saved(dir.path()), 2);
+}
+
+/// On one thread, as above.
+#[tokio::test]
+async fn a_pairing_that_fails_late_leaves_the_next_dialog_to_its_own_pairing() {
+    let (_first, dir, mut h) = two_hubs(120).await;
+    let second = common::start("beta").await;
+    let payload = second.payload().await;
+    h.type_text("Hp");
+    wait_for(&mut h, "Pair a hub", true).await;
+    h.type_text("not a code");
+    h.press(KeyCode::Enter);
+    h.press(KeyCode::Esc);
+    h.type_text("p");
+    h.type_text(&payload);
+    h.press(KeyCode::Enter);
+    // The bad code is refused on its task's first turn, before the hub can answer the other.
+    tokio::task::yield_now().await;
+    // The toast's slide in.
+    h.advance(Duration::from_millis(500));
+    let screen = h.screen();
+    let dialog = screen.split("Pairing code").nth(1).expect(&screen);
+    let dialog = dialog.split("Device name").next().unwrap();
+    assert!(!dialog.contains("not a claude-hub"), "{screen}");
+    assert!(screen.contains("Couldn't pair"), "{screen}");
+    // Still busy, so a second Enter doesn't send the code again to be refused.
+    h.press(KeyCode::Enter);
+    common::wait_toast(&mut h, "Paired with beta").await;
+    wait_for(&mut h, "Pair a hub", false).await;
+    assert!(!h.screen().contains("refused"), "{}", h.screen());
+    assert_eq!(saved(dir.path()), 2);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bad_payload_shows_its_error_in_the_modal() {
     let (_first, dir, mut h) = two_hubs(120).await;

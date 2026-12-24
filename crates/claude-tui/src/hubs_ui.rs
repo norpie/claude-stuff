@@ -2,13 +2,15 @@
 //! and reconnecting one.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use claude_hub::client::Credentials;
 use jiff::tz::TimeZone;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::style::{Length, Style};
 use tuidom_components::{Column, ConfirmDialog, LabelTone, Modal, Table, TextInput};
-use tuidom_ui::{Signal, View, derived, state, untracked, view};
+use tuidom_ui::{Signal, View, derived, effect, state, untracked, view};
 
 use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
@@ -72,6 +74,47 @@ pub fn count_text(n: usize) -> String {
     }
 }
 
+/// How a pairing ended, and the number of the dialog it was started from.
+struct PairingEnd {
+    dialog: u64,
+    error: Option<String>,
+}
+
+/// The pairings that ended, on their way from their tasks to the UI thread. A
+/// list, since two can end before an effect runs.
+#[derive(Clone)]
+struct Ended {
+    list: Arc<Mutex<Vec<PairingEnd>>>,
+    count: Arc<AtomicU64>,
+    revision: Signal<u64>,
+}
+
+impl Ended {
+    fn new() -> Ended {
+        Ended {
+            list: Arc::default(),
+            count: Arc::default(),
+            revision: state(0),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<PairingEnd>> {
+        self.list.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn push(&self, dialog: u64, error: Option<String>) {
+        self.lock().push(PairingEnd { dialog, error });
+        self.revision
+            .set(self.count.fetch_add(1, Ordering::Relaxed) + 1);
+    }
+
+    /// Those not taken yet; an effect that calls it runs again at the next one.
+    fn take(&self) -> Vec<PairingEnd> {
+        self.revision.get();
+        std::mem::take(&mut *self.lock())
+    }
+}
+
 #[derive(Clone)]
 pub struct HubsScreen {
     dir: PathBuf,
@@ -79,7 +122,7 @@ pub struct HubsScreen {
     sessions: SharedSessions,
     links: Links,
     toasts: Toasts,
-    tz: std::sync::Arc<TimeZone>,
+    tz: Arc<TimeZone>,
     pub open: Signal<bool>,
     selected: Signal<usize>,
     pairing: Signal<bool>,
@@ -87,6 +130,9 @@ pub struct HubsScreen {
     name: Signal<String>,
     error: Signal<String>,
     busy: Signal<bool>,
+    /// Counts the pairing dialogs opened, so a pairing knows whether its own is still the one shown.
+    dialog: Signal<u64>,
+    ended: Ended,
     confirm: Signal<bool>,
     confirm_text: Signal<String>,
     /// The hub the confirm dialog is about.
@@ -105,13 +151,13 @@ impl HubsScreen {
         links: Links,
         toasts: Toasts,
     ) -> HubsScreen {
-        HubsScreen {
+        let screen = HubsScreen {
             dir,
             board,
             sessions,
             links,
             toasts,
-            tz: std::sync::Arc::new(TimeZone::system()),
+            tz: Arc::new(TimeZone::system()),
             open: state(false),
             selected: state(0),
             pairing: state(false),
@@ -119,12 +165,17 @@ impl HubsScreen {
             name: state(String::new()),
             error: state(String::new()),
             busy: state(false),
+            dialog: state(0),
+            ended: Ended::new(),
             confirm: state(false),
             confirm_text: state(String::new()),
             removing: state(None),
             width: state(80),
             failed: state(String::new()),
-        }
+        };
+        let this = screen.clone();
+        effect(move || this.settle_ended());
+        screen
     }
 
     pub fn is_open(&self) -> bool {
@@ -197,7 +248,26 @@ impl HubsScreen {
         self.rows().into_iter().nth(at)
     }
 
+    /// Shows how pairings ended in the dialog each was started from, if that is still open. Run as
+    /// an effect, so on the UI thread: no key can close or open a dialog between the check and the
+    /// writes.
+    fn settle_ended(&self) {
+        for PairingEnd { dialog, error } in self.ended.take() {
+            let shown = untracked(|| self.pairing.get() && self.dialog.get() == dialog);
+            match error {
+                Some(e) if shown => {
+                    self.error.set(e);
+                    self.busy.set(false);
+                }
+                Some(e) => self.toasts.fail("Couldn't pair", &e),
+                None if shown => self.pairing.set(false),
+                None => {}
+            }
+        }
+    }
+
     fn begin_pairing(&self) {
+        self.dialog.set(untracked(|| self.dialog.get()) + 1);
         self.payload.set(String::new());
         self.name.set(hubs::default_device_name(&self.dir));
         self.error.set(String::new());
@@ -220,6 +290,7 @@ impl HubsScreen {
         };
         self.busy.set(true);
         self.error.set(String::new());
+        let dialog = untracked(|| self.dialog.get());
         let this = self.clone();
         tokio::spawn(async move {
             match hubs::pair(&this.dir, &payload, &name).await {
@@ -230,14 +301,10 @@ impl HubsScreen {
                     this.links.remove(&hub_id);
                     let link = hubs::connect(&this.board, &this.sessions, client);
                     this.links.add(link);
-                    this.busy.set(false);
-                    this.pairing.set(false);
+                    this.ended.push(dialog, None);
                     this.toasts.info(&format!("Paired with {machine}"));
                 }
-                Err(e) => {
-                    this.error.set(format!("{e:#}"));
-                    this.busy.set(false);
-                }
+                Err(e) => this.ended.push(dialog, Some(format!("{e:#}"))),
             }
         });
     }
